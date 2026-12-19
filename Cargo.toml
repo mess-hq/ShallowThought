@@ -8,13 +8,13 @@ license = "Apache-2.0"
 repository = "https://github.com/mess-hq/ShallowThought"
 readme = "README.md"
 publish = false
-default-run = "shallowthought"
+default-run = "tho"
 
 [lib]
 path = "src/lib.rs"
 
 [[bin]]
-name = "shallowthought"
+name = "tho"
 path = "src/main.rs"
 
 [dependencies]

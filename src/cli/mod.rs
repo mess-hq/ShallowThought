@@ -16,7 +16,7 @@ pub const EXIT_ERROR: i32 = 1;
 /// The command line could not be parsed.
 pub const EXIT_USAGE: i32 = 2;
 
-/// Build metadata reported by `shallowthought version`.
+/// Build metadata reported by `tho version`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Version {
     /// Package version (`CARGO_PKG_VERSION`).
@@ -32,7 +32,7 @@ pub struct Version {
 impl Version {
     /// One-line, human-readable description of the build.
     pub fn render(&self) -> String {
-        let mut line = format!("shallowthought {}", self.version);
+        let mut line = format!("tho {}", self.version);
         let commit: String = self.commit.chars().take(12).collect();
         let details: Vec<&str> = [commit.as_str(), self.date.as_str(), self.rustc.as_str()]
             .into_iter()
@@ -57,7 +57,7 @@ pub enum Error {
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "shallowthought",
+    name = "tho",
     about = "The second greatest computer of all time.",
     arg_required_else_help = true
 )]
@@ -86,7 +86,7 @@ where
     match execute(cli.command, version, out) {
         Ok(()) => EXIT_OK,
         Err(error) => {
-            let _ = writeln!(err, "shallowthought: {error}");
+            let _ = writeln!(err, "tho: {error}");
             EXIT_ERROR
         }
     }
@@ -133,7 +133,7 @@ mod tests {
     fn call(args: &[&str]) -> (i32, String, String) {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let argv = std::iter::once("shallowthought").chain(args.iter().copied());
+        let argv = std::iter::once("tho").chain(args.iter().copied());
         let code = run(argv, &version(), &mut out, &mut err);
         (
             code,
@@ -146,10 +146,7 @@ mod tests {
     fn version_prints_build_metadata() {
         let (code, out, err) = call(&["version"]);
         assert_eq!(code, EXIT_OK);
-        assert_eq!(
-            out,
-            "shallowthought 1.2.3 (0123456789ab, 2026-12-19, rustc 1.100.1)\n"
-        );
+        assert_eq!(out, "tho 1.2.3 (0123456789ab, 2026-12-19, rustc 1.100.1)\n");
         assert!(err.is_empty());
     }
 
@@ -159,14 +156,14 @@ mod tests {
             version: "1.2.3".into(),
             ..Version::default()
         };
-        assert_eq!(bare.render(), "shallowthought 1.2.3");
+        assert_eq!(bare.render(), "tho 1.2.3");
     }
 
     #[test]
     fn help_goes_to_stdout_and_succeeds() {
         let (code, out, err) = call(&["--help"]);
         assert_eq!(code, EXIT_OK);
-        assert!(out.contains("Usage:"), "{out}");
+        assert!(out.contains("Usage: tho "), "{out}");
         assert!(err.is_empty());
     }
 
@@ -183,7 +180,7 @@ mod tests {
         let (code, out, err) = call(&[]);
         assert_eq!(code, EXIT_USAGE);
         assert!(out.is_empty());
-        assert!(err.contains("Usage:"), "{err}");
+        assert!(err.contains("Usage: tho "), "{err}");
     }
 
     #[test]
@@ -198,17 +195,12 @@ mod tests {
             }
         }
         let mut err = Vec::new();
-        let code = run(
-            ["shallowthought", "version"],
-            &version(),
-            &mut Broken,
-            &mut err,
-        );
+        let code = run(["tho", "version"], &version(), &mut Broken, &mut err);
         assert_eq!(code, EXIT_ERROR);
         assert!(
             String::from_utf8(err)
                 .unwrap()
-                .contains("cannot write output")
+                .starts_with("tho: cannot write output: closed")
         );
     }
 }

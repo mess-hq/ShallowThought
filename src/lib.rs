@@ -1,6 +1,6 @@
-//! `shallowthought` — the second greatest computer of all time.
+//! Shallow Thought — the second greatest computer of all time.
 //!
-//! The crate is a library with a thin binary (`src/main.rs`). All logic lives
-//! here; [`cli`] parses arguments and wires commands.
+//! The `shallowthought` library owns the behaviour of the `tho` binary.
+//! [`cli`] parses arguments and dispatches commands.
 
 pub mod cli;

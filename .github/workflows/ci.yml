@@ -43,13 +43,13 @@ jobs:
         shell: bash
         run: |
           set -u
-          B=target/release/shallowthought
-          $B version
-          $B --help >/dev/null
+          B=target/release/tho
+          "$B" version | grep -E '^tho [0-9]'
+          "$B" --help | grep -F 'Usage: tho '
           expect() { want=$1; shift; set +e; "$@" >/dev/null 2>&1; got=$?; set -e; echo "$* -> $got"; test "$got" -eq "$want"; }
-          expect 0 $B version
-          expect 2 $B --no-such-flag
-          expect 2 $B
+          expect 0 "$B" version
+          expect 2 "$B" --no-such-flag
+          expect 2 "$B"
 
   deny:
     name: cargo-deny (advisories, licenses, bans, sources)
