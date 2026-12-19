@@ -1,0 +1,38 @@
+[package]
+name = "shallowthought"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "The second greatest computer of all time."
+license = "Apache-2.0"
+repository = "https://github.com/mess-hq/ShallowThought"
+readme = "README.md"
+publish = false
+default-run = "shallowthought"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "shallowthought"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+thiserror = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "allow"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+dbg_macro = "deny"
+todo = "deny"
