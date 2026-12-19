@@ -1,4 +1,4 @@
-//! `shallowthought` binary: real dependencies and exit status. All logic
+//! `tho` binary: real dependencies and exit status. All logic
 //! lives in the library (`shallowthought::cli`).
 
 use std::process::ExitCode;
@@ -8,9 +8,9 @@ use shallowthought::cli::{self, Version};
 fn main() -> ExitCode {
     let version = Version {
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        commit: env!("SHALLOWTHOUGHT_BUILD_COMMIT").to_owned(),
-        date: env!("SHALLOWTHOUGHT_BUILD_DATE").to_owned(),
-        rustc: env!("SHALLOWTHOUGHT_BUILD_RUSTC").to_owned(),
+        commit: env!("THO_BUILD_COMMIT").to_owned(),
+        date: env!("THO_BUILD_DATE").to_owned(),
+        rustc: env!("THO_BUILD_RUSTC").to_owned(),
     };
     let code = cli::run(
         std::env::args_os(),

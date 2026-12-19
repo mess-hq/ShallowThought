@@ -1,4 +1,4 @@
-//! Embeds build metadata for `shallowthought version`: the git commit and
+//! Embeds build metadata for `tho version`: the git commit and
 //! commit date (when building from a git checkout) and the compiler version.
 //! Only `git rev-parse`, `git log` and `rustc --version` are executed.
 
@@ -14,14 +14,14 @@ fn output(cmd: &str, args: &[&str]) -> Option<String> {
 }
 
 fn main() {
-    for var in ["SHALLOWTHOUGHT_GIT_COMMIT", "SHALLOWTHOUGHT_GIT_DATE"] {
+    for var in ["THO_GIT_COMMIT", "THO_GIT_DATE"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
     println!("cargo:rerun-if-changed=build.rs");
-    let commit = std::env::var("SHALLOWTHOUGHT_GIT_COMMIT")
+    let commit = std::env::var("THO_GIT_COMMIT")
         .ok()
         .or_else(|| output("git", &["rev-parse", "HEAD"]));
-    let date = std::env::var("SHALLOWTHOUGHT_GIT_DATE")
+    let date = std::env::var("THO_GIT_DATE")
         .ok()
         .or_else(|| output("git", &["log", "-1", "--format=%cs"]));
     if let Some(dir) = output("git", &["rev-parse", "--git-dir"]) {
@@ -37,12 +37,12 @@ fn main() {
         .map(|v| v.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
         .unwrap_or_default();
     println!(
-        "cargo:rustc-env=SHALLOWTHOUGHT_BUILD_COMMIT={}",
+        "cargo:rustc-env=THO_BUILD_COMMIT={}",
         commit.unwrap_or_default()
     );
     println!(
-        "cargo:rustc-env=SHALLOWTHOUGHT_BUILD_DATE={}",
+        "cargo:rustc-env=THO_BUILD_DATE={}",
         date.unwrap_or_default()
     );
-    println!("cargo:rustc-env=SHALLOWTHOUGHT_BUILD_RUSTC={rustc}");
+    println!("cargo:rustc-env=THO_BUILD_RUSTC={rustc}");
 }
