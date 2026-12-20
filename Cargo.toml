@@ -19,6 +19,8 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+# Child-side fcntl must accept raw descriptor numbers that may already be closed.
+libc = "0.2"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustix = { version = "1", features = ["fs", "process", "event", "net"] }
 serde = { version = "1", features = ["derive"] }

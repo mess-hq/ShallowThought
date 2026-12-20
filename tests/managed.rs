@@ -861,6 +861,43 @@ fn large_history_keeps_unavailable_runs_discoverable_and_controls_responsive() {
 }
 
 #[test]
+fn cold_submission_releases_inherited_locks_and_pipe_writers() {
+    let f = Fixture::new();
+    let lock = File::create_new(f.dir.join("lock")).unwrap();
+    lock.lock().unwrap();
+    let (mut reader, writer) = io::pipe().unwrap();
+    // Simulate a caller keeping a lock and a pipeline open on extra descriptors.
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"exec 8<&0 9>&1; exec "$@" </dev/null >receipt"#,
+            "wrapper",
+            BIN,
+        ])
+        .args(RUN)
+        .env_clear()
+        .env("HOME", &f.dir)
+        .env("PATH", &f.dir)
+        .current_dir(&f.dir)
+        .stdin(lock)
+        .stdout(writer)
+        .spawn()
+        .unwrap();
+    wait(&mut child);
+    assert!(child.wait().unwrap().success());
+    let id = fs::read_to_string(f.dir.join("receipt")).unwrap();
+    f.active();
+    let probe = File::open(f.dir.join("lock")).unwrap();
+    probe.try_lock().unwrap();
+    fcntl_setfl(&reader, fcntl_getfl(&reader).unwrap() | OFlags::NONBLOCK).unwrap();
+    assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+    assert!(f.ok(&["daemon", "status"]).contains("ready"));
+    f.release();
+    f.state(id.trim(), "finished");
+    f.stop();
+}
+
+#[test]
 fn failed_marker_installation_allows_a_fresh_start() {
     let f = Fixture::new();
     let home = f.dir.join(".tho");

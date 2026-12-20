@@ -2,7 +2,9 @@
 //! replace an owner, but the startup handshake contains no experiment action.
 
 use std::fs::{File, TryLockError};
-use std::io::Read;
+use std::io::{self, Read};
+use std::os::fd::RawFd;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -14,8 +16,51 @@ use super::{
     registry::Registry, view,
 };
 
+// The owner can outlive the caller by many minutes. Do not retain the
+// caller's extra pipe ends or file locks, or change the caller's fd flags.
+fn isolate_descriptors(cmd: &mut Command) -> io::Result<()> {
+    let dir = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    let mut descriptors = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let name = entry?.file_name();
+        if let Some(fd) = name.to_str().and_then(|n| n.parse::<RawFd>().ok())
+            && fd > 2
+        {
+            descriptors.push(fd);
+        }
+    }
+    // SAFETY: The child only traverses preallocated data, calls fcntl and
+    // reads errno. CLOEXEC keeps the spawn error channel usable until exec.
+    unsafe { cmd.pre_exec(move || mark_close_on_exec(&descriptors)) };
+    Ok(())
+}
+
+fn mark_close_on_exec(descriptors: &[RawFd]) -> io::Result<()> {
+    for &fd in descriptors {
+        loop {
+            // SAFETY: F_SETFD takes an integer flag and accepts raw numbers.
+            // The directory iterator's own descriptor may already be closed.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != -1 {
+                break;
+            }
+            let error = io::Error::last_os_error();
+            match error.raw_os_error() {
+                Some(libc::EBADF) => break,
+                Some(libc::EINTR) => continue,
+                _ => return Err(error),
+            }
+        }
+    }
+    Ok(())
+}
+
 fn launch(dir: &Path) -> Result<Child, Error> {
     let mut cmd = Command::new(std::env::current_exe()?);
+    isolate_descriptors(&mut cmd)?;
     #[cfg(not(test))]
     cmd.args(["daemon", "serve"]);
     // Re-enter the same dispatch path in the checkpoint test executable.
