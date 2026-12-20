@@ -185,7 +185,8 @@ impl Store {
         // copy for inspection only, leaving even the journal untouched.
         let rollback = format!("{DATABASE}-journal");
         let snapshot = if read_only && !active && dir.join(&rollback).try_exists()? {
-            let tmp = super::private_dir(&std::env::temp_dir())?;
+            // SQLite NOFOLLOW also checks the parents (e.g. macOS /var).
+            let tmp = super::private_dir(&std::env::temp_dir().canonicalize()?)?;
             for name in [DATABASE, &rollback] {
                 let file = dir.join(name);
                 if !file.symlink_metadata()?.is_file() {

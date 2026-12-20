@@ -90,6 +90,13 @@ fn worker() {
             checkpoint("live");
             return;
         }
+        "inspect" => {
+            let snapshot: Value =
+                serde_json::from_str(&status(Path::new("result"), "inspection", true).unwrap())
+                    .unwrap();
+            assert_eq!(snapshot["completed"].as_array().unwrap().len(), 3);
+            return;
+        }
         "transaction" => {
             let db = Connection::open(".result.tho/run.sqlite3").unwrap();
             db.execute_batch("BEGIN; UPDATE run SET journal=x'00'")
@@ -240,6 +247,10 @@ fn status_reads_a_hot_journal_without_repairing_it() {
     let rollback = f.database().with_file_name("run.sqlite3-journal");
     let bytes = fs::read(&rollback).unwrap();
     assert_eq!(f.snapshot(), before);
+    // macOS uses a symlinked temporary parent by default.
+    let tmp = f.root.path().join("tmp");
+    std::os::unix::fs::symlink(f.root.path(), &tmp).unwrap();
+    finish(f.cmd("inspect").env("TMPDIR", tmp), "");
     assert_eq!(fs::read(rollback).unwrap(), bytes);
     finish(&mut f.cmd("resume"), "");
     f.calls(&ALL);
