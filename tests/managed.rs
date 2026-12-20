@@ -861,6 +861,21 @@ fn large_history_keeps_unavailable_runs_discoverable_and_controls_responsive() {
 }
 
 #[test]
+fn failed_marker_installation_allows_a_fresh_start() {
+    let f = Fixture::new();
+    let home = f.dir.join(".tho");
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    let marker = home.join("daemon.identity");
+    fs::create_dir(&marker).unwrap();
+    f.fail(&["daemon", "start"], "could not start experiment owner");
+    assert!(!home.join("daemon.sock").exists());
+    fs::remove_dir(marker).unwrap();
+    f.start();
+    f.stop();
+}
+
+#[test]
 fn offline_inspection_does_not_create_state_and_start_preserves_unrelated_files() {
     let f = Fixture::new();
     let dir = f.dir.join(".tho");

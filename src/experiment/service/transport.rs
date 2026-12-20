@@ -61,7 +61,7 @@ impl Identity {
         Ok(id)
     }
 
-    pub fn install(dir: &Path) -> Result<Self, Error> {
+    pub fn install(dir: &Path, bound: &std::fs::Metadata) -> Result<Self, Error> {
         let mut file = tempfile::Builder::new().rand_bytes(24).tempfile_in(dir)?;
         let nonce = file
             .path()
@@ -69,6 +69,9 @@ impl Identity {
             .and_then(|n| n.to_str())
             .ok_or_else(|| invalid(UNKNOWN))?;
         let id = Self::new(&dir.join(SOCKET), nonce.into())?;
+        if (id.device, id.inode) != (bound.dev(), bound.ino()) {
+            return Err(invalid(UNKNOWN));
+        }
         serde_json::to_writer(&mut file, &id)?;
         file.persist(dir.join(MARKER)).map_err(|e| e.error)?;
         Ok(id)

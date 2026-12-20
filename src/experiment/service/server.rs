@@ -3,9 +3,9 @@
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,26 @@ use super::{
 
 const CONNECTIONS: usize = 32;
 
+// chmod changes ctime, so use the bound inode until the full identity is ready.
+// The listener and the exclusive directory lock outlive this guard.
+struct PendingSocket<'a> {
+    path: &'a Path,
+    bound: fs::Metadata,
+    committed: bool,
+}
+
+impl Drop for PendingSocket<'_> {
+    fn drop(&mut self) {
+        if !self.committed
+            && let Ok(current) = self.path.symlink_metadata()
+            && current.file_type().is_socket()
+            && (current.dev(), current.ino()) == (self.bound.dev(), self.bound.ino())
+        {
+            let _ = fs::remove_file(self.path);
+        }
+    }
+}
+
 struct Endpoint {
     listener: UnixListener,
     path: PathBuf,
@@ -28,7 +48,7 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    fn bind(dir: &std::path::Path) -> Result<Option<Self>, Error> {
+    fn bind(dir: &Path) -> Result<Option<Self>, Error> {
         let lock = File::open(dir)?;
         match lock.try_lock() {
             Ok(()) => {}
@@ -49,9 +69,16 @@ impl Endpoint {
             }
         }
         let listener = UnixListener::bind(&path)?;
+        let mut pending = PendingSocket {
+            path: &path,
+            bound: path.symlink_metadata()?,
+            committed: false,
+        };
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
-        let identity = Identity::install(dir)?;
+        let identity = Identity::install(dir, &pending.bound)?;
+        pending.committed = true;
+        drop(pending);
         Ok(Some(Self {
             listener,
             path,
@@ -59,6 +86,22 @@ impl Endpoint {
             _lock: lock,
         }))
     }
+}
+
+#[test]
+fn failed_bind_leaves_a_replacement_socket_alone() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join(SOCKET);
+    let _original = UnixListener::bind(&path).unwrap();
+    let guard = PendingSocket {
+        path: &path,
+        bound: path.symlink_metadata().unwrap(),
+        committed: false,
+    };
+    fs::rename(&path, dir.path().join("old")).unwrap();
+    let _replacement = UnixListener::bind(&path).unwrap();
+    drop(guard);
+    UnixStream::connect(&path).unwrap();
 }
 
 impl Drop for Endpoint {
