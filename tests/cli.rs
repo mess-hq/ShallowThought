@@ -104,6 +104,37 @@ fn run_preserves_existing_results_before_starting_a_tool() {
 }
 
 #[test]
+fn ambiguous_path_is_rejected_before_starting_a_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("result");
+    let empty = dir.path().canonicalize().unwrap();
+    let empty = empty.to_str().unwrap();
+    for path in [
+        format!("relative:{empty}"),
+        format!("{empty}:."),
+        format!(":{empty}"),
+        format!("{empty}::{empty}"),
+        format!("{empty}:"),
+        String::new(),
+        format!("{empty}%func"),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_tho"))
+            .args(["run", "examples/dedup/ordered.json", "--out"])
+            .arg(&out)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("PATH must contain only absolute"),
+            "{result:?}"
+        );
+        // Even the run directory must precede any possible launch.
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    }
+}
+
+#[test]
 fn inspection_is_read_only_and_resumption_requires_consent() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("result");

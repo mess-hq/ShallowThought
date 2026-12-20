@@ -505,7 +505,33 @@ fn recover_go() {
             let entry = entry.unwrap();
             fs::copy(entry.path(), src.join(entry.file_name())).unwrap();
         }
-        // Observe real Go invocations without changing any frozen file.
+        // A regular owner cannot execute a 0645 file, even though others can.
+        let shadow = dir.join("shadow");
+        fs::create_dir(&shadow).unwrap();
+        for name in ["go", "mv"] {
+            let file = shadow.join(name);
+            fs::write(&file, "#!/bin/sh\nexit 99\n").unwrap();
+            let mode = if rustix::process::geteuid().is_root() {
+                0o644
+            } else {
+                0o645
+            };
+            fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        // Both wrappers drop the shadow and wrapper directories before dispatch.
+        let mv = dir.join("mv");
+        fs::write(
+            &mv,
+            r#"#!/bin/sh
+set -eu
+echo mv >> "${0%/*}/moves"
+PATH=${PATH#*:*:}
+export PATH
+exec mv "$@"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&mv, fs::Permissions::from_mode(0o700)).unwrap();
         let shim = dir.join("go");
         fs::write(
             &shim,
@@ -520,19 +546,22 @@ if [ "$1" = run ]; then
     if [ "$5" = time ]; then step=$step-time; fi
 fi
 echo "$step" >> "${0%/*}/calls"
-PATH=${PATH#*:}
+PATH=${PATH#*:*:}
 export PATH
 exec go "$@"
 "#,
         )
         .unwrap();
         fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = format!(
+            "{}:{}:{}",
+            shadow.display(),
+            dir.display(),
+            std::env::var("PATH").unwrap()
+        );
         let cli = |args: &str| {
             let mut cmd = command(&dir, "go");
-            cmd.env("THO_TEST_ARGS", args).env(
-                "PATH",
-                format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
-            );
+            cmd.env("THO_TEST_ARGS", args).env("PATH", &path);
             cmd
         };
         let calls = || {
@@ -551,18 +580,65 @@ exec go "$@"
             println!("{name} {snapshot}");
             snapshot
         };
-        kill(pause(
-            &mut cli(&format!("tho run fixture/{name}.json --out result")),
-            "candidate",
-        ));
+        let run = format!("tho run fixture/{name}.json --out result");
+        for invalid in [format!("relative:{path}"), format!("{path}:")] {
+            finish(
+                cli(&run).env("PATH", invalid),
+                "PATH must contain only absolute",
+            );
+            assert!(!dir.join("calls").exists());
+            assert!(!dir.join("moves").exists());
+        }
+        kill(pause(&mut cli(&run), "candidate"));
         fs::remove_dir_all(src).unwrap();
         let before = inspect();
         assert_eq!(before["completed"].as_array().unwrap().len(), 3);
         assert_eq!(calls(), ALL[..3]);
+        let moves = || {
+            fs::read_to_string(dir.join("moves"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        assert_eq!(moves(), 4);
+        if name == "ordered" {
+            let db = dir.join(".result.tho/run.sqlite3");
+            let committed = fs::read(&db).unwrap();
+            for tool in [&shim, &mv] {
+                let original = fs::read(tool).unwrap();
+                fs::write(
+                    tool,
+                    b"#!/bin/sh\necho changed >> \"${0%/*}/calls\"\nexit 99\n",
+                )
+                .unwrap();
+                let blocked = inspect();
+                assert!(
+                    blocked["next_action"]
+                        .as_str()
+                        .unwrap()
+                        .contains("incompatible")
+                );
+                assert_eq!(blocked["completed"], before["completed"]);
+                assert!(blocked["outstanding"].is_null());
+                finish(&mut cli("tho resume --trust-local result"), "incompatible");
+                assert_eq!(fs::read(&db).unwrap(), committed);
+                assert_eq!(calls(), ALL[..3]);
+                assert_eq!(moves(), 4);
+                fs::write(tool, original).unwrap();
+                assert_eq!(inspect(), before);
+            }
+        } else {
+            // Publication of a terminal result must not need a usable PATH.
+            finish(cli("tho resume --trust-local result").env("PATH", ""), "");
+        }
         finish(&mut cli("tho resume --trust-local result"), "");
         finish(&mut cli("tho resume --trust-local result"), "");
         let after = inspect();
         assert_eq!(after["run_id"], before["run_id"]);
+        assert_eq!(
+            &after["completed"].as_array().unwrap()[..3],
+            before["completed"].as_array().unwrap()
+        );
         assert_eq!(after["publication"], "published");
         let expected = if name == "ordered" {
             &ALL[..]
@@ -570,6 +646,7 @@ exec go "$@"
             &ALL[..3]
         };
         assert_eq!(calls(), expected);
+        assert_eq!(moves(), if name == "ordered" { 8 } else { 4 });
         println!(
             "{name} before replay: 3 + {} {expected:?}",
             expected.len() - 3

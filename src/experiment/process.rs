@@ -1,16 +1,19 @@
 //! Foreground execution on Linux and macOS. A process group lets us stop
 //! the toolchain and its children together without interpreting saved argv.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::AsFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::fs::{Access, AtFlags, CWD, OFlags, accessat, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
@@ -50,6 +53,7 @@ pub(super) struct Capture {
 
 pub(super) struct Local<'a> {
     home: TempDir,
+    path: OsString,
     deadline: Instant,
     cancel: &'a AtomicBool,
 }
@@ -60,6 +64,7 @@ impl<'a> Local<'a> {
             cancel,
             deadline,
             &std::path::absolute(std::env::temp_dir())?,
+            &search_path(),
         )
     }
 
@@ -67,9 +72,11 @@ impl<'a> Local<'a> {
         cancel: &'a AtomicBool,
         deadline: Instant,
         parent: &std::path::Path,
+        path: &OsStr,
     ) -> io::Result<Self> {
         Ok(Self {
             home: super::private_dir(parent)?,
+            path: path.to_owned(),
             deadline,
             cancel,
         })
@@ -129,7 +136,7 @@ impl<'a> Local<'a> {
             .args([script, action])
             .current_dir(dir)
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", &self.path)
             .env("HOME", self.home.path())
             .env("TMPDIR", dir);
         if let Some(status) = self.stop() {
@@ -223,43 +230,67 @@ fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>) -> io::Result<bool> {
     Ok(overflow)
 }
 
+pub(super) fn search_path() -> OsString {
+    std::env::var_os("PATH").unwrap_or_default()
+}
+
+fn tools(path: &OsStr) -> io::Result<Vec<PathBuf>> {
+    // Each step changes directory. Empty and relative entries would resolve
+    // there, and some /bin/sh implementations parse '%' as a PATH directive.
+    let dirs: Vec<_> = std::env::split_paths(path).collect();
+    if path.as_bytes().contains(&b'%') || dirs.iter().any(|dir| !dir.is_absolute()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "PATH must contain only absolute directories without empty entries or '%'",
+        ));
+    }
+    let mut files = Vec::new();
+    for name in ["go", "mv"] {
+        let start = files.len();
+        for dir in &dirs {
+            let file = dir.join(name);
+            match accessat(CWD, &file, Access::EXEC_OK, AtFlags::EACCESS) {
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::ACCESS) => continue,
+                Err(e) => return Err(e.into()),
+                Ok(()) => {}
+            }
+            // A shell may continue the search if exec fails (for example,
+            // a script with a missing interpreter). Cover fallbacks in order.
+            if file.metadata()?.is_file() {
+                files.push(file);
+            }
+        }
+        if files.len() == start {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no executable {name} on PATH"),
+            ));
+        }
+    }
+    Ok(files)
+}
+
 // Re-running "go version" would itself be an extra launch. Bind continuation
 // to the actual binaries on this trusted host without executing any of them.
-pub(super) fn context() -> io::Result<String> {
+pub(super) fn context(path: &OsStr) -> io::Result<String> {
     use sha2::{Digest, Sha256};
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
 
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let find = |name: &str| {
-        std::env::split_paths(&path)
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(name))
-            .find(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-    };
+    let tools = tools(path)?;
     let mut hash = Sha256::new();
     hash.update(path.as_bytes());
-    let exe = std::env::current_exe()?.canonicalize()?;
-    for file in [
-        Some(exe.clone()),
-        Some(PathBuf::from("/bin/sh")),
-        find("go"),
-        find("mv"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let file = file.canonicalize()?;
-        // A copy of this executable is fine. Tool locations can affect
-        // toolchain selection, so include their canonical paths.
-        if file != exe {
+    hash.update([0]);
+    let files = [std::env::current_exe()?, PathBuf::from("/bin/sh")];
+    for (index, file) in files.into_iter().chain(tools).enumerate() {
+        let target = file.canonicalize()?;
+        // A copy of tho is fine. Both a tool's invocation path and its
+        // symlink target can affect toolchain selection.
+        if index != 0 {
             hash.update(file.as_os_str().as_bytes());
+            hash.update([0]);
+            hash.update(target.as_os_str().as_bytes());
+            hash.update([0]);
         }
-        let mut reader = fs::File::open(file)?;
+        let mut reader = fs::File::open(target)?;
         let mut buf = [0; 65536];
         let mut binary = Sha256::new();
         loop {
@@ -280,6 +311,40 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    #[test]
+    fn lookup_uses_effective_permissions_and_keeps_shell_fallbacks_in_order() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let dirs = ["shadow", "first", "second"].map(|name| root.path().join(name));
+        let path = std::env::join_paths(&dirs).unwrap();
+        for dir in &dirs {
+            fs::create_dir(dir).unwrap();
+            for name in ["go", "mv"] {
+                let file = dir.join(name);
+                fs::write(&file, name).unwrap();
+                let mode = if dir != &dirs[0] {
+                    0o700
+                } else if rustix::process::geteuid().is_root() {
+                    0o644
+                } else {
+                    0o645
+                };
+                fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        assert_eq!(
+            tools(&path).unwrap(),
+            [
+                dirs[1].join("go"),
+                dirs[2].join("go"),
+                dirs[1].join("mv"),
+                dirs[2].join("mv")
+            ]
+        );
+        assert!(tools(dirs[0].as_os_str()).is_err());
+    }
 
     // Re-enter the test executable so these checks need no shell or toolchain.
     fn helper(mode: &str) -> Command {

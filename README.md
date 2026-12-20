@@ -38,6 +38,10 @@ without Git, set `THO_GIT_COMMIT` and `THO_GIT_DATE` at build time.
 ## Try the deduplication experiment
 
 Use Linux or macOS with `/bin/sh`, `mv` and Go 1.21 or newer on your `PATH`.
+For `run` and for resuming unfinished checks, use only absolute directories
+in `PATH`. Empty entries and relative paths depend on the step's scratch
+directory. Some shells interpret `%` specially. The runner rejects all three
+forms before launching a tool.
 The [example](examples/dedup) uses only the Go standard library. The ordinary
 Rust tests need no Go installation.
 
@@ -114,8 +118,11 @@ the code you trust before granting `--trust-local` to `resume` or `replay`.
   `version`, `baseline` and `candidate`, ordered needs just `baseline-time` and
   `candidate-time`. Sorted already has a counterexample and needs no more
   invocations. Keep the same `tho` executable, `PATH` and toolchain. The local
-  check fingerprints the executable, shell and resolved Go and `mv` binaries.
-  Keep any other dependencies of a custom launcher unchanged yourself.
+  check fingerprints the executable, shell and the paths and contents of
+  executable `go` and `mv` files in search order, including possible fallbacks.
+  If a tool changes, restore the original setup before resuming. Keep tools
+  stable during execution and maintain any other custom launcher dependencies
+  yourself.
 * **Active owner or uncertain launch.** Wait for an active owner. If an
   intent remains without a completion after owner death, the evaluator may
   still be running. Even an elapsed deadline or absent PID cannot prove what

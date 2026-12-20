@@ -27,14 +27,15 @@ pub(super) fn local(
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
     let mut runner = None;
+    let path = process::search_path();
     drive(
         submission,
         out,
         build,
         cancel,
-        process::context,
+        || process::context(&path),
         |inputs, step, dir, deadline| {
-            let local = runner.get_or_insert_with(|| Local::in_dir(cancel, deadline, dir));
+            let local = runner.get_or_insert_with(|| Local::in_dir(cancel, deadline, dir, &path));
             match local {
                 Ok(local) => local.invoke(inputs, step),
                 Err(e) => stopped(Status::Io(e.to_string())),
@@ -198,7 +199,9 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
         "resume to finish publication"
     } else if expired {
         "deadline expired. Resume to record an unresolved evaluation"
-    } else if build != journal.build || !process::context().is_ok_and(|id| id == journal.context) {
+    } else if build != journal.build
+        || !process::context(&process::search_path()).is_ok_and(|id| id == journal.context)
+    {
         INCOMPATIBLE
     } else {
         "resume --trust-local to continue"
@@ -299,7 +302,9 @@ pub(super) fn drive(
             continue;
         }
         if !checked {
-            if build != store.journal.build || context()? != store.journal.context {
+            if build != store.journal.build
+                || !context().is_ok_and(|id| id == store.journal.context)
+            {
                 return Err(Error::Invalid(INCOMPATIBLE.into()));
             }
             checked = true;
