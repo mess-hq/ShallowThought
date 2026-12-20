@@ -29,3 +29,5 @@ rustc-ice-*.txt
 # Local experiment recovery state and private staging directories
 .*.tho/
 .tho-*/
+
+.idea/

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -28,7 +29,7 @@ pub(super) fn now_ms() -> Result<u64, Error> {
         .as_millis() as u64)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Intent {
     pub id: String,
     pub step: Step,
@@ -47,12 +48,26 @@ pub(super) struct Completed {
 pub(super) struct Publication {
     pub sha256: String,
     pub acknowledged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_ms: Option<u64>,
+}
+
+// Only an explicit, live service request authorizes dispatch. Open describes
+// admission, never authority to execute after losing the owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Managed {
+    Open,
+    Paused,
+    Cancelled,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Journal {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed: Option<Managed>,
     destination: Vec<u8>,
     pub build: String,
     pub context: String,
@@ -72,13 +87,14 @@ pub(super) struct Store {
     _snapshot: Option<tempfile::TempDir>,
     // An advisory lock spans execution, never a SQLite transaction. The
     // descriptor is close-on-exec. Losing the lock says nothing about a child.
-    _owner: Option<DirectoryLock>,
+    owner: Option<DirectoryLock>,
+    identity: (u64, u64),
     checksum: String,
     pub journal: Journal,
     pub experiment: Experiment,
 }
 
-fn paths(out: &Path) -> Result<(PathBuf, PathBuf), Error> {
+pub(super) fn paths(out: &Path) -> Result<(PathBuf, PathBuf), Error> {
     let name = out
         .file_name()
         .ok_or_else(|| Error::Invalid("expected an output directory name".into()))?;
@@ -118,26 +134,42 @@ fn lock(dir: &Path, read_only: bool) -> Result<Option<DirectoryLock>, Error> {
     if read_only {
         return Ok(shared);
     }
-    let reason = if shared.is_some() {
-        "could not acquire exclusive access. Resume after inspection finishes"
+    if shared.is_some() {
+        Err(Error::Inspecting)
     } else {
-        "another owner is advancing this run"
-    };
-    Err(Error::Invalid(reason.into()))
+        Err(Error::Invalid("another owner is advancing this run".into()))
+    }
 }
 
-fn random_id(db: &Connection) -> Result<String, Error> {
+pub(super) fn random_id(db: &Connection) -> Result<String, Error> {
     Ok(db.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?)
 }
 
+// The rename commits the freeze. Keep the directory lock across the
+// subsequent reopen, which can fail independently of installation.
+pub(super) struct Frozen {
+    out: PathBuf,
+    dir: PathBuf,
+    owner: Option<DirectoryLock>,
+}
+
+impl Frozen {
+    pub fn open(self) -> Result<Store, Error> {
+        #[cfg(test)]
+        super::tests::checkpoint("installed");
+        Store::load(self.out, self.dir, self.owner, false)
+    }
+}
+
 impl Store {
-    pub fn create(
+    pub fn freeze(
         submission: &Path,
         out: &Path,
         build: &str,
         context: impl FnOnce() -> std::io::Result<String>,
         cancel: &AtomicBool,
-    ) -> Result<Self, Error> {
+        managed_id: Option<&str>,
+    ) -> Result<Frozen, Error> {
         let deadline_ms = now_ms()? + BUDGET.as_millis() as u64;
         let (out, dir) = paths(out)?;
         bundle::check_destination(&out)?;
@@ -154,7 +186,11 @@ impl Store {
         let mut db = Connection::open(tmp.path().join(DATABASE))?;
         let cancelled = cancel.load(Ordering::Relaxed);
         let journal = Journal {
-            run_id: random_id(&db)?,
+            run_id: match managed_id {
+                Some(id) => id.to_owned(),
+                None => random_id(&db)?,
+            },
+            managed: managed_id.map(|_| Managed::Open),
             destination: out.as_os_str().as_bytes().to_vec(),
             build: build.to_owned(),
             context: if cancelled { String::new() } else { context()? },
@@ -176,6 +212,8 @@ impl Store {
         tx.execute("INSERT INTO run VALUES (1,?,?)", (&bytes, digest(&bytes)))?;
         tx.commit()?;
         drop(db);
+        #[cfg(test)]
+        super::tests::checkpoint("install");
         renameat_with(CWD, tmp.path(), CWD, &dir, RenameFlags::NOREPLACE).map_err(|e| {
             Error::Invalid(format!(
                 "cannot create {}: {e}. For an existing run use tho status",
@@ -183,7 +221,7 @@ impl Store {
             ))
         })?;
         let _ = tmp.keep();
-        Self::load(out, dir, owner, false)
+        Ok(Frozen { out, dir, owner })
     }
 
     pub fn open(out: &Path, read_only: bool) -> Result<Self, Error> {
@@ -275,17 +313,41 @@ impl Store {
         {
             return Err(Error::Invalid("invalid recovery capture limits".into()));
         }
+        let meta = dir.join(DATABASE).symlink_metadata()?;
         Ok(Self {
+            identity: (meta.dev(), meta.ino()),
             out,
             dir,
             active,
-            _owner: if read_only { None } else { guard },
+            owner: if read_only { None } else { guard },
             _snapshot: snapshot,
             db,
             checksum,
             journal,
             experiment,
         })
+    }
+
+    // An open SQLite handle and directory lock follow the old inode if a
+    // directory is moved. Never dispatch, publish or control its replacement.
+    pub fn verify_owner(&self) -> Result<(), Error> {
+        let held = self
+            .owner
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("no execution owner".into()))?
+            .0
+            .metadata()?;
+        let dir = self.dir.symlink_metadata()?;
+        let db = self.dir.join(DATABASE).symlink_metadata()?;
+        if !dir.is_dir()
+            || (held.dev(), held.ino()) != (dir.dev(), dir.ino())
+            || !db.is_file()
+            || self.identity != (db.dev(), db.ino())
+            || self.dir.canonicalize()? != self.dir
+        {
+            return Err(Error::Invalid("recovery state moved or replaced".into()));
+        }
+        Ok(())
     }
 
     pub fn remaining(&self) -> Result<Duration, Error> {
@@ -314,7 +376,10 @@ impl Store {
 
     pub fn begin(&mut self, step: Step) -> Result<String, Error> {
         let id = random_id(&self.db)?;
-        if self.journal.pending.is_some()
+        if matches!(
+            self.journal.managed,
+            Some(Managed::Paused | Managed::Cancelled)
+        ) || self.journal.pending.is_some()
             || self.journal.publication.is_some()
             || self.journal.closed.is_some()
         {

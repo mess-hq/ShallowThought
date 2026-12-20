@@ -49,7 +49,9 @@ fn no_arguments_prints_usage_to_stderr() {
 
 #[test]
 fn experiment_help_and_usage_follow_existing_stream_contracts() {
-    for command in ["run", "status", "resume", "replay"] {
+    for command in [
+        "run", "status", "resume", "replay", "daemon", "attach", "pause", "cancel",
+    ] {
         let help = bin(&[command, "--help"]);
         assert!(help.status.success(), "{help:?}");
         assert!(help.stderr.is_empty());
@@ -181,4 +183,32 @@ fn inspection_is_read_only_and_resumption_requires_consent() {
             .contains("cancelled")
     );
     assert_eq!(std::fs::read(db).unwrap(), before);
+}
+
+#[test]
+fn managed_commands_require_an_id_and_explicit_resume_consent() {
+    for args in [
+        &["resume", "run-0123456789abcdef0123456789abcdef"][..],
+        &["run", "proposal.json", "--out", "result", "--json"],
+        &["daemon", "stop", "--force"],
+        &["list", "--detach"],
+        &["list", "--limit", "0"],
+        &["list", "--limit", "101"],
+        &["list", "--before", "invalid"],
+        &["attach", "--cancel"],
+    ] {
+        let output = bin(args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.is_empty());
+    }
+    for command in ["list", "daemon", "attach", "pause", "cancel"] {
+        let help = bin(&[command, "--help"]);
+        assert!(help.status.success() && help.stderr.is_empty());
+        assert!(
+            !String::from_utf8(help.stdout)
+                .unwrap()
+                .contains("daemon serve")
+        );
+    }
 }

@@ -11,9 +11,9 @@ the engineer should be able to repeat the measurement and inspect any failures.
 
 The `shallowthought` Rust library and its command-line tool, `tho`, can check
 one local optimization and replay the evidence after cleanup. You supply the
-implementation. Each run stays in the foreground. After an interruption you
-can inspect its committed observations and explicitly resume safe work on
-the same host. There is no background service.
+implementation. Run it in the foreground or submit it to a local daemon,
+close the terminal and return from a fresh shell. Both modes use the same
+frozen inputs, recovery journal, checks and portable v1 bundle.
 
 ## Build and run from source
 
@@ -94,7 +94,123 @@ Go file defining `func dedup([]int) []int` in `package main` beside
 `ordered.json`. Change only its `candidate` filename and `claim`. The
 submission cannot select checks, a workload or a command.
 
-## Inspect and recover an interrupted run
+## Leave a run going across terminals
+
+Use the release build and trusted Go fixture described above. Open each
+terminal at the repository root. Only the first shell needs to know the
+output path. The default service directory is private to your user.
+
+**Terminal A** starts the service and submits one experiment. Close the
+terminal while the evaluator is running.
+
+```sh
+./target/release/tho daemon start
+results=$(mktemp -d "$HOME/tho-demo.XXXXXX")
+./target/release/tho run examples/dedup/ordered.json --out "$results/ordered" --detach
+```
+
+A successful submission prints a run ID. Add `--json` for an acceptance
+receipt with the original deadline. The verdict comes later. The daemon
+uses its own build and the tool search path it inherited at startup.
+The client resolves relative submission and output paths in its own
+working directory.
+
+**Terminal B** finds the run without any saved shell variables. At the
+prompt, paste the `run_id` shown by `list`, including the `run-` prefix.
+
+```sh
+./target/release/tho list --json
+printf 'Run ID? '
+read -r id
+./target/release/tho attach "$id"
+./target/release/tho status "$id" --json
+```
+
+`tho list` shows the 25 most recent submissions, newest first. When older
+runs exist, it prints the command for the next page. Choose a page size
+from 1 to 100 with `--limit`. For example, `tho list --limit 10 --before "$id"`
+shows up to ten runs submitted before that ID. New submissions between
+requests leave the boundary in place. Each page shows current run state.
+
+`tho list --json` returns one page as an array. To walk the full history,
+pass the last entry's `run_id` as `--before` on the next request and stop
+at `[]`. Unavailable runs retain their IDs and diagnostics. If the daemon
+no longer knows a boundary ID, start again from the newest page. The
+daemon checks only the requested page for listing. Startup and admission
+still account for the full history, including runs outside that page.
+
+`attach` reads a fresh snapshot about twice a second. Press **q then Enter**
+or **Ctrl-C** to leave. A hangup or closed output pipe also disconnects just
+that observer. The client leaves terminal modes unchanged. Multiple clients
+can watch, and the run can finish with none connected. A disconnected view
+is stale. Reattach to check again. A settled run prints its snapshot and
+returns immediately.
+
+Look for `state`, `outstanding`, `completed`, `latest` and `next_action`.
+The clock shows time since submission and time left in the original
+300 seconds. It freezes when evidence is prepared for publication.
+When `publication` is `published`, open `report.txt` under `destination`.
+`status` with a destination path still works without the daemon. For a
+literal directory name shaped like a managed ID, prefix it with `./`.
+
+### Control the run
+
+Use the ID in the second shell. Each command is a separate choice.
+
+| Command | Effect |
+| --- | --- |
+| `./target/release/tho pause "$id"` | Record the pause immediately. A running attempt settles under `pause_pending`. A paused run keeps the only slot. A decisive result can still publish. |
+| `./target/release/tho resume --trust-local "$id"` | Check the original build, tool identities and deadline before starting any missing step. Resume only work that has never started. |
+| `./target/release/tho cancel "$id"` | Permanently close admission and ask the owner to terminate the active group. Check `cleanup` for confirmation. Committed observations and established results survive. |
+| `./target/release/tho daemon stop` | Stop the service when idle, including while paused. During execution, wait for completion or explicitly pause or cancel first. |
+
+The deadline includes pause, time without observers and service downtime.
+Expiry with missing work leaves the result unresolved. The service refuses
+another submission while the slot is held. There is no queue or automatic
+retry. Foreground `resume` by path cannot override managed controls.
+
+### Service lifecycle and recovery
+
+`daemon start` explicitly starts a separate session with no terminal streams.
+Readiness requires a reply from that service. Inspection never starts it.
+Use the same account and environment on one trusted host. By default
+`~/.tho/` contains `daemon.sock` and `runs.sqlite3`. For an isolated environment,
+set `THO_HOME` to the same absolute private directory in each shell. Its
+parent must exist. Use mode 0700 and a short path that fits a Unix socket
+name. Managed paths must be UTF-8.
+
+The index reserves an ID and canonical destination. The daemon freezes
+the run in its private sibling and confirms the mapping before dispatch
+or acknowledgement. If the journal cannot reopen after installation,
+restore access and inspect the run by ID. The daemon must verify and
+confirm the mapping before a control or trusted resume can take effect,
+even in the same session. On restart it drops a reservation that never froze
+and recovers a matching frozen run. Progress and evidence live in the run
+journal. After a lost reply, use `list` before taking action. Repeating
+the same submission with the same six inputs and destination returns the
+original ID and deadline. Different inputs at that destination conflict.
+
+After service death, run `daemon start` and `list --json`. Restart can
+finish publication from recorded evidence. An interrupted run between
+steps needs explicit trusted resume. A recorded pause or cancellation
+survives. Missing or mismatched state needs investigation. Preserve both
+the index and the original run directory.
+
+**If cleanup is unconfirmed**, an evaluator may have outlived the daemon.
+Keep the slot blocked and preserve the scratch files. Account for the
+process tree and any effects independently. Neither lock release, a PID,
+nor deadline expiry establishes that it stopped. Never signal a remembered
+PID. There is no force release. Only after accounting for all work and
+preserving the evidence should you retire that environment and authorize
+a new experiment in a fresh one.
+
+For normal cleanup, check every mapped run and copy any bundles you want
+to keep. Once all work is accounted for, stop the daemon and retire the
+service directory and its mapped private siblings together. Removing
+individual mapped journals leaves the service unable to account for those
+runs. Portable replay needs none of this private state.
+
+## Inspect and recover an interrupted foreground run
 
 Use the original `--out` path, even if the bundle directory never appeared.
 For example, after starting the ordered run above, these commands also work
@@ -157,7 +273,7 @@ Only committed evidence drives assessment. If a crash left a rollback
 journal, each inspector lets SQLite recover a private temporary copy
 without modifying the originals.
 
-State is retained until you remove it. It can contain code, diagnostics and
+Foreground state is retained until you remove it. It can contain code, diagnostics and
 scratch caches left by a killed process. After checking a published bundle
 and confirming there is no owner or outstanding work, you may delete just
 its hidden sibling. This ends status and recovery for that run. Replay needs
@@ -204,7 +320,7 @@ command strings are never executed.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Help, version, status, a completed pass or rejection, or an agreeing replay. Results go to stdout. |
+| 0 | Help, version, inspection, accepted service operations, a completed pass or rejection, or an agreeing replay. Results go to stdout. |
 | 1 | Runtime failure, invalid evidence or replay disagreement. A broken baseline, tool error, timeout or malformed output leaves the comparison unresolved. |
 | 2 | Usage error, including no arguments or missing resume or replay consent. |
 
@@ -230,6 +346,30 @@ only into library tests.
 cargo test --locked --lib interruptions
 cargo build --locked --release
 cargo test --locked --release --lib recover_go -- --ignored --nocapture
+```
+
+### Repeat the service checks
+
+The ordinary suite uses isolated service directories, real pseudo-terminals,
+controlled shell builtins and independent invocation logs. It covers lost
+clients and replies, races, durable controls, daemon death during execution
+and the gap between bundle rename and acknowledgement. The existing
+`rustix` dependency supplies polling and the test-only pseudo-terminal APIs.
+
+```sh
+cargo test --locked --test managed -- --nocapture
+cargo test --locked --lib interruptions::daemon -- --nocapture
+```
+
+The following opt-in checks wait out the full five-minute clock and run
+the real Go fixture, respectively. The Go wrapper counts calls separately
+from the journal. Ordered needs five, sorted needs three. The test stops
+the daemon and removes the source and private state before replaying each
+copied bundle with a copied release binary.
+
+```sh
+cargo test --locked --test managed paused_wall_clock_expiry -- --ignored --nocapture
+cargo test --locked --release --test managed managed_go -- --ignored --nocapture
 ```
 
 See the [contributor guide](AGENTS.md) for engineering rules and checks, the

@@ -1,6 +1,8 @@
 //! Re-enter this test executable with a fresh address space and an independent
 //! append-only invocation log. Checkpoint handshakes exist only in lib tests.
 
+mod daemon;
+
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::ExitStatusExt;
@@ -21,7 +23,7 @@ const ALL: [&str; 5] = [
 ];
 
 pub(in crate::experiment) fn checkpoint(point: &str) {
-    if std::env::var("THO_TEST_POINT").as_deref() == Ok(point) {
+    if std::env::var("THO_TEST_POINT").is_ok_and(|points| points.split(',').any(|p| p == point)) {
         eprintln!("ready {point}");
         std::io::stdin().read_exact(&mut [0]).unwrap();
     }
