@@ -1,0 +1,4 @@
+{
+  "candidate": "sorted.go",
+  "claim": "Sorting the unique values preserves the order of first occurrences."
+}

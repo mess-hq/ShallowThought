@@ -4,3 +4,4 @@
 //! [`cli`] parses arguments and dispatches commands.
 
 pub mod cli;
+pub mod experiment;

@@ -2,8 +2,10 @@
 //! lives in the library (`shallowthought::cli`).
 
 use std::process::ExitCode;
+use std::sync::{Arc, atomic::AtomicBool};
 
 use shallowthought::cli::{self, Version};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 fn main() -> ExitCode {
     let version = Version {
@@ -12,11 +14,21 @@ fn main() -> ExitCode {
         date: env!("THO_BUILD_DATE").to_owned(),
         rustc: env!("THO_BUILD_RUSTC").to_owned(),
     };
-    let code = cli::run(
+    // The evaluator has its own process group. Let its owner stop and reap
+    // that group before returning on a terminal hangup or interruption.
+    let cancel = Arc::new(AtomicBool::new(false));
+    for signal in [SIGINT, SIGTERM, SIGHUP] {
+        if let Err(err) = signal_hook::flag::register(signal, Arc::clone(&cancel)) {
+            eprintln!("tho: cannot listen for cancellation: {err}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let code = cli::run_with_cancel(
         std::env::args_os(),
         &version,
         &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
+        &cancel,
     );
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
