@@ -78,7 +78,12 @@ impl Fixture {
         self.configured(point, &[])
     }
     fn configured(&self, point: &str, settings: &[(&str, &str)]) -> Daemon {
-        let mut child = self
+        // A status probe takes a shared lock while offline. Direct serve has
+        // no parent retry loop, so let it acquire the lock before probing.
+        // A crash can leave the previous owner's marker in place.
+        let marker = self.root.path().join(".tho/daemon.identity");
+        let previous = fs::read(&marker).ok();
+        let child = self
             .client("tho daemon serve")
             .env("THO_TEST_POINT", point)
             .envs(settings.iter().copied())
@@ -87,17 +92,23 @@ impl Fixture {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut daemon = Daemon(child);
         let until = Instant::now() + Duration::from_secs(20);
-        while !String::from_utf8_lossy(&self.client("tho daemon status").output().unwrap().stdout)
-            .contains("daemon ready")
-        {
+        while fs::read(&marker).ok() == previous {
+            let exit = daemon.0.try_wait().unwrap();
             assert!(
-                child.try_wait().unwrap().is_none() && Instant::now() < until,
-                "daemon not ready"
+                exit.is_none() && Instant::now() < until,
+                "daemon not ready: {exit:?}"
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        Daemon(child)
+        let status = self.client("tho daemon status").output().unwrap();
+        let ready = format!("daemon ready (pid {})", daemon.0.id());
+        assert!(
+            String::from_utf8_lossy(&status.stdout).contains(&ready),
+            "{status:?}"
+        );
+        daemon
     }
 }
 

@@ -577,11 +577,19 @@ fn paused_wall_clock_expiry() {
 }
 
 fn serve(f: &Fixture) -> Child {
+    // Polling status before bind can take the directory lock away from
+    // this single serve process. Wait for its marker, then prove readiness.
+    let marker = f.dir.join(".tho/daemon.identity");
+    let previous = fs::read(&marker).ok();
     let mut child = f.cmd(&["daemon", "serve"]).spawn().unwrap();
     until(|| {
         assert!(child.try_wait().unwrap().is_none());
-        f.ok(&["daemon", "status"]).contains("ready")
+        fs::read(&marker).ok() != previous
     });
+    assert_eq!(
+        f.ok(&["daemon", "status"]),
+        format!("daemon ready (pid {})", child.id())
+    );
     child
 }
 
