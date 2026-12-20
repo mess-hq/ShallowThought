@@ -35,8 +35,10 @@ fi
 printf '%s\n' "$step" >> "$PATH/calls"
 if [ "$step" = candidate ]; then
     exec 3<>"$PATH/gate"
+    printf '%s\n' "$$" > "$PATH/candidate.pid"
     printf x >&3
     read -r release <&3
+    if [ "$release" = orphan ]; then exit 0; fi
 fi
 case "$1" in
     version) printf 'fixture v1\n' ;;
@@ -167,7 +169,9 @@ impl Fixture {
         assert_eq!(text.lines().collect::<Vec<_>>(), STEPS[..count]);
     }
     fn active(&self) {
-        until(|| matches!((&self.gate).read(&mut [0]), Ok(1)));
+        // A reused PTY may still echo the previous release line.
+        let mut byte = [0];
+        until(|| matches!((&self.gate).read(&mut byte), Ok(1)) && byte == [b'x']);
         self.calls(3);
     }
     fn release(&self) {
@@ -619,13 +623,17 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     f.fail(&["resume", "--trust-local", "result"], "managed run");
     assert!(scratch.exists());
     f.calls(3);
-    // Release only our test's live child. No PID from a journal is signalled.
-    f.release();
+    // Exit without writing a result into the dead owner's pipe.
+    (&f.gate).write_all(b"orphan\n").unwrap();
     f.settled();
     #[cfg(target_os = "linux")]
     {
         use rustix::process::{WaitOptions, waitpid};
-        let (_, exit) = waitpid(None, WaitOptions::empty()).unwrap().unwrap();
+        // The adopted evaluator leads a different process group. Wait only
+        // for the fixture's child, leaving the replacement daemon alone.
+        let pid = fs::read_to_string(f.dir.join("candidate.pid")).unwrap();
+        let pid = Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        let (_, exit) = waitpid(Some(pid), WaitOptions::empty()).unwrap().unwrap();
         assert_eq!(exit.exit_status(), Some(0));
     }
     for _ in 0..2 {
@@ -665,6 +673,7 @@ fn old_id_cannot_control_a_replacement_at_the_same_path() {
     let f = Fixture::new();
     let old = f.begin();
     f.release();
+    f.settled();
     f.state(&old, "finished");
     f.stop();
     for path in ["result", ".result.tho"] {
