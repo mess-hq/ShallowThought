@@ -103,10 +103,17 @@ fn worker() {
             assert_eq!(snapshot["completed"].as_array().unwrap().len(), 3);
             return;
         }
-        "transaction" => {
-            let db = Connection::open(".result.tho/run.sqlite3").unwrap();
-            db.execute_batch("BEGIN; UPDATE run SET journal=x'00'")
-                .unwrap();
+        "transaction" | "index-transaction" => {
+            let (name, sql) = if mode == "transaction" {
+                (
+                    ".result.tho/run.sqlite3",
+                    "BEGIN; UPDATE run SET journal=x'00'",
+                )
+            } else {
+                (".tho/runs.sqlite3", "BEGIN; DELETE FROM runs")
+            };
+            let db = Connection::open(name).unwrap();
+            db.execute_batch(sql).unwrap();
             db.cache_flush().unwrap();
             checkpoint("transaction");
             panic!("owner should have died");
@@ -538,7 +545,7 @@ fn status_json(output: std::process::Output) -> Value {
 }
 
 fn cli_worker() {
-    use crate::cli::{Version, run};
+    use crate::cli::{Version, run_with_terminal};
     let version = Version {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: env!("THO_BUILD_COMMIT").into(),
@@ -546,11 +553,13 @@ fn cli_worker() {
         rustc: env!("THO_BUILD_RUSTC").into(),
     };
     let args = std::env::var("THO_TEST_ARGS").unwrap();
-    let code = run(
+    let code = run_with_terminal(
         args.split_whitespace(),
         &version,
         &mut std::io::stdout(),
         &mut std::io::stderr(),
+        &AtomicBool::new(false),
+        args == "tho",
     );
     std::process::exit(code);
 }

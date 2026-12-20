@@ -75,29 +75,40 @@ impl Fixture {
         assert_eq!(end["publication"], "published");
     }
     fn serve(&self, point: &str) -> Daemon {
-        let mut child = self
+        self.configured(point, &[])
+    }
+    fn configured(&self, point: &str, settings: &[(&str, &str)]) -> Daemon {
+        // A status probe takes a shared lock while offline. Direct serve has
+        // no parent retry loop, so let it acquire the lock before probing.
+        // A crash can leave the previous owner's marker in place.
+        let marker = self.root.path().join(".tho/daemon.identity");
+        let previous = fs::read(&marker).ok();
+        let child = self
             .client("tho daemon serve")
             .env("THO_TEST_POINT", point)
+            .envs(settings.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut daemon = Daemon(child);
         let until = Instant::now() + Duration::from_secs(20);
-        while !self
-            .client("tho list --json")
-            .output()
-            .unwrap()
-            .status
-            .success()
-        {
+        while fs::read(&marker).ok() == previous {
+            let exit = daemon.0.try_wait().unwrap();
             assert!(
-                child.try_wait().unwrap().is_none() && Instant::now() < until,
-                "daemon not ready"
+                exit.is_none() && Instant::now() < until,
+                "daemon not ready: {exit:?}"
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        Daemon(child)
+        let status = self.client("tho daemon status").output().unwrap();
+        let ready = format!("daemon ready (pid {})", daemon.0.id());
+        assert!(
+            String::from_utf8_lossy(&status.stdout).contains(&ready),
+            "{status:?}"
+        );
+        daemon
     }
 }
 
@@ -110,6 +121,17 @@ impl Daemon {
             .read_line(&mut line)
             .unwrap();
         assert_eq!(line.trim(), format!("ready {point}"));
+    }
+    fn exited(&mut self) {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(exit) = self.0.try_wait().unwrap() {
+                assert!(exit.success(), "{exit:?}");
+                return;
+            }
+            assert!(Instant::now() < until, "owner failed to exit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     fn release(&mut self) {
         self.0.stdin.as_mut().unwrap().write_all(b"x").unwrap();
@@ -336,7 +358,28 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
         if point == "rename" {
             assert_eq!(before["publication"], "unacknowledged");
         }
-        let mut restarted = f.serve("");
+        let db = f.root.path().join(".tho/runs.sqlite3");
+        let journal = f.database();
+        let original = [&db, &journal].map(|path| fs::read(path).unwrap());
+        let recorded = f.json(&format!("tho status {id} --json"));
+        assert_eq!(recorded["service_health"], "offline");
+        assert_eq!(recorded["publication"], before["publication"]);
+        assert_eq!(recorded["completed"], before["completed"]);
+        assert_eq!(f.json("tho list --json")[0]["run_id"], id);
+        assert_eq!(
+            original,
+            [&db, &journal].map(|path| fs::read(path).unwrap())
+        );
+        let published = (point == "rename")
+            .then(|| fs::read(f.root.path().join("result/record.json")).unwrap());
+        finish(&mut f.client(&format!("tho attach {id}")), "");
+        if let Some(bytes) = published {
+            assert_eq!(
+                bytes,
+                fs::read(f.root.path().join("result/record.json")).unwrap()
+            );
+        }
+        f.calls(&ALL[..count]);
         let found = f.json("tho list --json");
         assert_eq!(found.as_array().unwrap().len(), 1);
         assert_eq!(found[0]["run_id"], id);
@@ -378,7 +421,16 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
             before["publication"],
             end["publication"]
         );
-        restarted.stop(&f);
+        println!(
+            "checkpoint {point} committed attempt IDs {:?}",
+            end["completed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| &c["id"])
+                .collect::<Vec<_>>()
+        );
+        finish(&mut f.client("tho daemon stop"), "");
     }
 }
 
@@ -482,4 +534,256 @@ fn expiry_while_offline_closes_the_paused_prefix() {
     );
     f.calls(&ALL[..3]);
     restarted.stop(&f);
+}
+
+const SHORT_IDLE: (&str, &str) = ("THO_TEST_IDLE_MS", "1800");
+
+fn beyond_idle(daemon: &mut Daemon) {
+    std::thread::sleep(Duration::from_millis(2200));
+    assert!(daemon.0.try_wait().unwrap().is_none());
+}
+
+#[test]
+fn idle_waits_for_dispatch_evaluation_and_cleanup_but_not_health_or_partial_requests() {
+    let f = fixture();
+    let mut daemon = f.configured("dispatch,candidate,cleanup", &[SHORT_IDLE]);
+    let submit = f
+        .client(&format!("{SUBMIT} --json"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    daemon.checkpoint("dispatch");
+    beyond_idle(&mut daemon);
+    f.calls(&[]);
+    daemon.release();
+    assert!(submit.wait_with_output().unwrap().status.success());
+    daemon.checkpoint("candidate");
+    beyond_idle(&mut daemon);
+    f.calls(&ALL[..3]);
+    daemon.release();
+    daemon.checkpoint("cleanup");
+    let run = &f.json("tho list --json")[0];
+    assert_eq!(run["state"], "settling");
+    assert_eq!(run["publication"], "published");
+    f.calls(&ALL);
+    beyond_idle(&mut daemon);
+    let mut partial =
+        std::os::unix::net::UnixStream::connect(f.root.path().join(".tho/daemon.sock")).unwrap();
+    partial.write_all(b"{").unwrap();
+    let start = Instant::now();
+    daemon.release();
+    while daemon.0.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(12));
+        finish(&mut f.client("tho daemon status"), "");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    daemon.exited();
+    assert!(start.elapsed() >= Duration::from_millis(1800));
+    println!(
+        "idle after worker exit {:?} (1800 ms policy), {}",
+        start.elapsed(),
+        run["run_id"]
+    );
+    let after = &f.json("tho list --json")[0];
+    assert_eq!(after["service_health"], "offline");
+    assert_eq!(after["state"], "finished");
+    assert_eq!(after["completed"], run["completed"]);
+}
+
+#[test]
+fn idle_observer_disappears_without_sending_a_goodbye() {
+    let f = fixture();
+    let mut daemon = f.configured("", &[SHORT_IDLE]);
+    let mut observer = f.client("tho").stdout(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(observer.stdout.take().unwrap()).lines();
+    assert!(lines.any(|line| line.unwrap().contains("to quit")));
+    beyond_idle(&mut daemon);
+    beyond_idle(&mut daemon);
+    assert!(observer.try_wait().unwrap().is_none());
+    kill(observer);
+    let start = Instant::now();
+    daemon.exited();
+    assert!(start.elapsed() >= Duration::from_millis(1800));
+    println!(
+        "idle after last observer SIGKILL {:?} including polling grace",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_sleeping_pause_still_holds_the_slot_until_expiry() {
+    let f = fixture();
+    let mut daemon = f.configured("candidate", &[SHORT_IDLE]);
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    let id = receipt["run_id"].as_str().unwrap();
+    daemon.checkpoint("candidate");
+    finish(&mut f.client(&format!("tho pause {id}")), "");
+    daemon.release();
+    let paused = f.wait_state(id, "paused");
+    daemon.exited();
+    let offline = f.json(&format!("tho status {id} --json"));
+    assert_eq!(offline["state"], "paused");
+    assert_eq!(offline["service_health"], "offline");
+    assert_eq!(offline["deadline_unix_ms"], receipt["deadline_unix_ms"]);
+    assert_eq!(offline["completed"], paused["completed"]);
+    finish(&mut f.client(&SUBMIT.replace("result", "other")), "busy");
+    finish(&mut f.client("tho daemon stop"), "");
+    f.expire();
+    finish(&mut f.client(&format!("tho attach {id}")), "");
+    let expired = f.wait_state(id, "expired");
+    assert_eq!(expired["result"], "unresolved");
+    assert_eq!(expired["completed"], paused["completed"]);
+    f.calls(&ALL[..3]);
+    finish(&mut f.client("tho daemon stop"), "");
+}
+
+#[test]
+fn lost_reply_reconnects_without_repeating_the_run() {
+    let f = fixture();
+    let mut daemon = f.configured("", &[("THO_TEST_LOSE_REPLY", "1")]);
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    let id = receipt["run_id"].as_str().unwrap();
+    let end = f.wait_state(id, "finished");
+    assert_eq!(end["deadline_unix_ms"], receipt["deadline_unix_ms"]);
+    assert_eq!(f.json(&format!("{SUBMIT} --json")), receipt);
+    assert_eq!(f.json("tho list --json").as_array().unwrap().len(), 1);
+    f.calls(&ALL);
+    println!("dropped acceptance reply: {receipt}, 5 calls");
+    daemon.stop(&f);
+}
+
+#[test]
+fn idle_retirement_and_admission_converge_on_one_successor() {
+    let f = fixture();
+    let mut old = f.configured("idle-exit", &[SHORT_IDLE]);
+    old.checkpoint("idle-exit");
+    let clients: Vec<_> = (0..3)
+        .map(|_| {
+            f.client(&format!("{SUBMIT} --json"))
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    // The retiring owner has made its decision while clients are negotiating.
+    std::thread::sleep(Duration::from_millis(500));
+    old.release();
+    old.exited();
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    for child in clients {
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&receipt.to_string()));
+    }
+    let id = receipt["run_id"].as_str().unwrap();
+    let end = f.wait_state(id, "finished");
+    assert_eq!(receipt["deadline_unix_ms"], end["deadline_unix_ms"]);
+    f.calls(&ALL);
+    assert_eq!(f.json("tho list --json").as_array().unwrap().len(), 1);
+    println!("idle-boundary clients: {receipt}, 5 calls");
+    finish(&mut f.client("tho daemon stop"), "");
+}
+
+#[test]
+fn incompatible_clients_only_replace_an_idle_verified_owner() {
+    let f = fixture();
+    let mut owner = f.serve("candidate");
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    let different = || {
+        let mut c = f.client("tho daemon start");
+        c.env("THO_TEST_OLD_PROTOCOL", "1");
+        c
+    };
+    owner.checkpoint("candidate");
+    finish(&mut different(), "busy");
+    let id = receipt["run_id"].as_str().unwrap();
+    finish(
+        f.client(&format!("tho attach {id}"))
+            .env("THO_TEST_OLD_PROTOCOL", "1"),
+        "busy",
+    );
+    assert!(owner.0.try_wait().unwrap().is_none());
+    f.calls(&ALL[..3]);
+    owner.release();
+    let end = f.wait_state(id, "finished");
+    finish(&mut different(), "");
+    owner.exited();
+    // A submission from the original client takes the owner back through the
+    // same cooperative handoff. The already accepted work stays untouched.
+    assert_eq!(f.json(&format!("{SUBMIT} --json")), receipt);
+    assert_eq!(f.json(&format!("tho status {id} --json")), end);
+    f.calls(&ALL);
+    finish(&mut f.client("tho daemon stop"), "");
+}
+
+#[test]
+fn successor_between_marker_read_and_negotiation() {
+    let f = fixture();
+    let mut old = f.serve("");
+    let mut client = pause_with_stdout(
+        &mut f.client("tho list --json"),
+        "negotiating",
+        Stdio::piped(),
+    );
+    old.crash();
+    let mut current = f.serve("");
+    client.stdin.take().unwrap().write_all(b"x").unwrap();
+    let output = client.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line == "[]")
+    );
+    current.stop(&f);
+}
+
+#[test]
+fn death_after_acceptance_recovers_the_receipt_without_dispatch() {
+    let f = fixture();
+    let mut owner = f.serve("accepted");
+    let child = f
+        .client(&format!("{SUBMIT} --json"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    owner.checkpoint("accepted");
+    let until = Instant::now() + Duration::from_secs(5);
+    let before = loop {
+        let view = f.json("tho status result --json");
+        if view["publication"] == "published" {
+            break view;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    owner.crash();
+    let reply = child.wait_with_output().unwrap();
+    assert!(reply.status.success(), "{reply:?}");
+    let receipt = status_json(reply);
+    assert_eq!(receipt["run_id"], before["run_id"]);
+    assert_eq!(receipt["deadline_unix_ms"], before["deadline_unix_ms"]);
+    assert_eq!(receipt["accepted"], true);
+    assert_eq!(f.json("tho list --json")[0]["state"], "finished");
+    f.calls(&ALL);
+    println!("owner died before reply: {receipt}, 5 calls");
+}
+
+#[test]
+fn offline_history_reads_a_hot_index_without_repairing_it() {
+    let f = fixture();
+    let mut owner = f.serve("");
+    f.submit_and_wait("result");
+    owner.stop(&f);
+    let before = f.json("tho list --json");
+    let id = before[0]["run_id"].as_str().unwrap();
+    kill(pause(&mut f.cmd("index-transaction"), "transaction"));
+    let root = f.root.path().join(".tho");
+    let files = ["runs.sqlite3", "runs.sqlite3-journal"];
+    let bytes = files.map(|file| fs::read(root.join(file)).unwrap());
+    assert_eq!(before, f.json("tho list --json"));
+    assert_eq!(before[0], f.json(&format!("tho status {id} --json")));
+    assert_eq!(bytes, files.map(|file| fs::read(root.join(file)).unwrap()));
+    assert!(!root.join("daemon.sock").exists());
+    f.calls(&ALL);
 }

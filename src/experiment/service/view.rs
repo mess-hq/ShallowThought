@@ -2,6 +2,10 @@
 
 use std::path::PathBuf;
 
+use super::{
+    Reply, Request, invalid,
+    registry::{Entry, Registry},
+};
 use serde::{Deserialize, Serialize};
 
 use super::super::{
@@ -125,10 +129,7 @@ impl Snapshot {
             if active {
                 ("publishing", "wait for publication")
             } else {
-                (
-                    "interrupted",
-                    "resume --trust-local by ID to finish publication",
-                )
+                ("interrupted", "attach by ID to reconcile publication")
             }
         } else if active && paused {
             ("pause_pending", "wait for this attempt to settle")
@@ -182,6 +183,37 @@ impl Snapshot {
         })
     }
 
+    pub fn recorded(&self) -> bool {
+        self.service_health == "offline"
+    }
+
+    pub fn unresolved(&self) -> bool {
+        self.result == Some(Verdict::Unresolved)
+    }
+
+    pub fn complete(&self) -> bool {
+        self.publication == Destination::Published
+            && self.cleanup == "confirmed"
+            && self.state != "blocked"
+    }
+
+    fn offline(mut self) -> Self {
+        self.service_health = "offline".into();
+        if self.publication != Destination::Published
+            && self.cleanup == "confirmed"
+            && !matches!(
+                self.publication,
+                Destination::Conflict | Destination::Missing
+            )
+        {
+            self.next_action = format!(
+                "tho attach {} to reconcile recorded work without starting another step",
+                self.run_id
+            );
+        }
+        self
+    }
+
     pub fn watching(&self) -> bool {
         matches!(
             self.state.as_str(),
@@ -192,8 +224,14 @@ impl Snapshot {
     pub fn render(&self) -> String {
         let mut lines = vec![
             format!(
-                "Service      {}    Run {}    {}",
-                self.service_health, self.run_id, self.state
+                "Run          {}    {}{}",
+                self.run_id,
+                self.state,
+                if self.service_health == "offline" {
+                    " (last recorded, offline)"
+                } else {
+                    ""
+                }
             ),
             format!(
                 "Clock        {} ms elapsed, {} ms remaining (deadline {} Unix ms)",
@@ -237,4 +275,122 @@ impl Snapshot {
         lines.push(format!("Next action  {}", self.next_action));
         lines.join("\n")
     }
+}
+
+// Share pagination, identity checks and unavailable entries between live and
+// recorded views. Only the owner knows whether its worker is still supervising.
+pub(super) fn discover(
+    index: Option<&Registry>,
+    request: &Request,
+    snapshot: impl Fn(&Entry) -> Result<Snapshot, Error>,
+) -> Result<Reply, Error> {
+    match request {
+        Request::List { limit, before, .. } => {
+            let (page, next) = match index {
+                Some(index) => index.page(*limit, before.as_deref())?,
+                None if before.is_none() => (Vec::new(), None),
+                None => return Err(invalid("unknown run ID for --before. Use tho list")),
+            };
+            let entries = page
+                .into_iter()
+                .map(|entry| match snapshot(&entry) {
+                    Ok(view) => Listing::Run(Box::new(view)),
+                    Err(e) => Listing::Unavailable {
+                        run_id: entry.id,
+                        destination: entry.out,
+                        diagnostic: e.to_string(),
+                    },
+                })
+                .collect();
+            Ok(Reply::List { entries, next })
+        }
+        Request::Status(id) | Request::Attach(id) => {
+            let index = index.ok_or_else(|| invalid("unknown managed run ID. Use tho list"))?;
+            Ok(Reply::Status(Box::new(snapshot(&index.lookup(id)?)?)))
+        }
+        _ => Err(invalid("expected an inspection request")),
+    }
+}
+
+pub(super) fn history(index: Option<&Registry>, request: &Request) -> Result<Reply, Error> {
+    discover(index, request, |entry| {
+        let store = entry.open(true)?;
+        Ok(Snapshot::read(&store, false, None)?.offline())
+    })
+}
+
+pub(super) fn render(reply: Reply, json: bool, older: bool) -> Result<String, Error> {
+    match reply {
+        Reply::Accepted {
+            run_id,
+            deadline_unix_ms,
+        } if json => Ok(serde_json::json!({
+            "accepted":true,"run_id":run_id,"deadline_unix_ms":deadline_unix_ms
+        })
+        .to_string()),
+        Reply::Accepted { run_id, .. } => Ok(run_id),
+        Reply::Status(snapshot) if json => Ok(serde_json::to_string(&snapshot)?),
+        Reply::Status(snapshot) => Ok(snapshot.render()),
+        Reply::List { entries, .. } if json => Ok(serde_json::to_string(&entries)?),
+        Reply::List { entries, .. } if entries.is_empty() => Ok(if older {
+            "No older experiments".into()
+        } else {
+            "No experiments yet. Start one with tho run SUBMISSION --out DIRECTORY".into()
+        }),
+        Reply::List { entries, next } => {
+            let count = entries.len();
+            let mut text = entries
+                .into_iter()
+                .map(|entry| match entry {
+                    Listing::Run(view) => view.render(),
+                    Listing::Unavailable {
+                        run_id,
+                        destination,
+                        diagnostic,
+                    } => format!("{run_id} at {destination:?} unavailable: {diagnostic:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if let Some(id) = next {
+                text.push_str(&format!(
+                    "\n\nFor older runs, use tho list --limit {count} --before {id}"
+                ));
+            }
+            Ok(text)
+        }
+        _ => Err(invalid("unexpected experiment reply")),
+    }
+}
+
+// Leave the prompt in place when only a clock has changed.
+pub(super) fn menu(reply: Reply) -> Result<String, Error> {
+    let Reply::List { entries, next } = reply else {
+        return Err(invalid("unexpected experiment list"));
+    };
+    if entries.is_empty() {
+        return render(Reply::List { entries, next }, false, false);
+    }
+    let mut lines = vec!["Recent experiments".to_owned()];
+    for entry in entries {
+        lines.push(match entry {
+            Listing::Run(view) => format!(
+                "{}  {}{}  {:?}",
+                view.run_id,
+                view.state,
+                if view.recorded() {
+                    " (last recorded)"
+                } else {
+                    ""
+                },
+                view.destination
+            ),
+            Listing::Unavailable {
+                run_id, diagnostic, ..
+            } => format!("{run_id}  unavailable: {diagnostic:?}"),
+        });
+    }
+    if let Some(id) = next {
+        lines.push(format!("Older experiments: tho list --before {id}"));
+    }
+    Ok(lines.join("\n"))
 }

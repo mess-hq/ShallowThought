@@ -27,10 +27,15 @@ pub(super) fn local(
     build: &str,
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
-    let store = foreground(submission, out, build, cancel, || {
-        process::context(&process::search_path())
-    })?;
-    run_local(&Mutex::new(store), build, cancel, submission.is_some())
+    let path = process::search_path();
+    let store = foreground(submission, out, build, cancel, || process::context(&path))?;
+    run_local(
+        &Mutex::new(store),
+        build,
+        cancel,
+        submission.is_some(),
+        &path,
+    )
 }
 
 fn foreground(
@@ -49,7 +54,7 @@ fn foreground(
         let store = Store::open(out, false)?;
         if store.journal.managed.is_some() {
             return Err(Error::Invalid(format!(
-                "managed run {}. Use the daemon and the run ID",
+                "managed run {}. Use tho status with this run ID",
                 store.journal.run_id
             )));
         }
@@ -62,18 +67,18 @@ pub(super) fn run_local(
     build: &str,
     cancel: &AtomicBool,
     checked: bool,
+    path: &std::ffi::OsStr,
 ) -> Result<String, Error> {
     let mut runner = None;
-    let path = process::search_path();
     execute(
         store,
         build,
         cancel,
         checked,
-        || process::context(&path),
+        || process::context(path),
         |store, step, deadline| {
             let local =
-                runner.get_or_insert_with(|| Local::in_dir(cancel, deadline, &store.dir, &path));
+                runner.get_or_insert_with(|| Local::in_dir(cancel, deadline, &store.dir, path));
             let local = match local {
                 Ok(local) => local,
                 Err(e) => return Ok(Capture::stopped(Status::Io(e.to_string()))),
@@ -233,7 +238,7 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
     } else if publication == Destination::Published {
         "no action required"
     } else if journal.managed.is_some() {
-        "inspect and control this managed run through the daemon by ID"
+        "inspect and control this managed run by ID"
     } else if next.is_none() {
         "resume to finish publication"
     } else if expired {

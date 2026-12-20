@@ -19,8 +19,10 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+# Child-side fcntl must accept raw descriptor numbers that may already be closed.
+libc = "0.2"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
-rustix = { version = "1", features = ["fs", "process", "event"] }
+rustix = { version = "1", features = ["fs", "process", "event", "net"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -30,6 +32,11 @@ thiserror = "2"
 
 [dev-dependencies]
 rustix = { version = "1", features = ["pty"] }
+
+# Fingerprint the running binary even in process tests. Unoptimized hashing
+# of several concurrent debug executables can exhaust the startup deadline.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

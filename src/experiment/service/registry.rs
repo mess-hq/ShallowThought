@@ -8,7 +8,12 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use super::super::store::{self, Store};
 use super::{Error, invalid};
 
-pub(super) struct Registry(Connection);
+const DATABASE: &str = "runs.sqlite3";
+
+pub(super) struct Registry {
+    db: Connection,
+    _snapshot: Option<tempfile::TempDir>,
+}
 
 pub(super) struct Entry {
     pub id: String,
@@ -45,9 +50,24 @@ impl Entry {
 }
 
 impl Registry {
+    // Caller holds the home lock shared. No schema setup or reservation repair.
+    pub fn history(home: &Path) -> Result<Option<Self>, Error> {
+        match home.join(DATABASE).symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Ok(m) if m.is_file() => {}
+            Ok(_) => return Err(invalid("invalid experiment history")),
+            Err(e) => return Err(e.into()),
+        }
+        let (db, snapshot) = store::open_database(home, DATABASE, true, true)?;
+        Ok(Some(Self {
+            db,
+            _snapshot: snapshot,
+        }))
+    }
+
     pub fn open(home: &Path) -> Result<Self, Error> {
         let db = Connection::open_with_flags(
-            home.join("runs.sqlite3"),
+            home.join(DATABASE),
             OpenFlags::SQLITE_OPEN_READ_WRITE
                 | OpenFlags::SQLITE_OPEN_CREATE
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -57,7 +77,10 @@ impl Registry {
             id TEXT PRIMARY KEY, destination TEXT NOT NULL UNIQUE, provisional INTEGER NOT NULL
         ) STRICT;",
         )?;
-        let registry = Self(db);
+        let registry = Self {
+            db,
+            _snapshot: None,
+        };
         for entry in registry.entries()?.into_iter().filter(|e| e.provisional) {
             // Only a provisional mapping could lack a frozen run by design.
             // Leave inaccessible or mismatched state visible and fail closed.
@@ -77,7 +100,7 @@ impl Registry {
 
     pub fn entries(&self) -> Result<Vec<Entry>, Error> {
         let mut query = self
-            .0
+            .db
             .prepare("SELECT id,destination,provisional FROM runs ORDER BY rowid")?;
         Ok(query
             .query_map([], read)?
@@ -97,7 +120,7 @@ impl Registry {
         let through = match before {
             None => i64::MAX,
             Some(id) => self
-                .0
+                .db
                 .query_row("SELECT rowid FROM runs WHERE id=?", [id], |r| {
                     r.get::<_, i64>(0)
                 })
@@ -106,7 +129,7 @@ impl Registry {
                 .checked_sub(1)
                 .ok_or_else(|| invalid("invalid registry position"))?,
         };
-        let mut query = self.0.prepare(
+        let mut query = self.db.prepare(
             "SELECT id,destination,provisional FROM runs WHERE rowid<=? ORDER BY rowid DESC LIMIT ?",
         )?;
         let mut entries = query
@@ -123,7 +146,7 @@ impl Registry {
     }
 
     pub fn lookup(&self, id: &str) -> Result<Entry, Error> {
-        self.0
+        self.db
             .query_row(
                 "SELECT id,destination,provisional FROM runs WHERE id=?",
                 [id],
@@ -135,7 +158,7 @@ impl Registry {
 
     pub fn find(&self, out: &str) -> Result<Option<Entry>, Error> {
         Ok(self
-            .0
+            .db
             .query_row(
                 "SELECT id,destination,provisional FROM runs WHERE destination=?",
                 [out],
@@ -145,8 +168,8 @@ impl Registry {
     }
 
     pub fn reserve(&self, out: &str) -> Result<Entry, Error> {
-        let id = format!("run-{}", store::random_id(&self.0)?);
-        self.0
+        let id = format!("run-{}", store::random_id(&self.db)?);
+        self.db
             .execute("INSERT INTO runs VALUES (?,?,1)", (&id, out))?;
         Ok(Entry {
             id,
@@ -157,7 +180,7 @@ impl Registry {
 
     pub fn confirm(&self, entry: &Entry) -> Result<(), Error> {
         if entry.provisional
-            && self.0.execute(
+            && self.db.execute(
                 "UPDATE runs SET provisional=0 WHERE id=? AND destination=? AND provisional=1",
                 (&entry.id, entry.out.to_str()),
             )? != 1
@@ -178,7 +201,7 @@ impl Registry {
     }
 
     pub fn abort(&self, id: &str) -> Result<(), Error> {
-        self.0
+        self.db
             .execute("DELETE FROM runs WHERE id=? AND provisional=1", [id])?;
         Ok(())
     }

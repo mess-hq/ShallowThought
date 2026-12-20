@@ -101,6 +101,11 @@ impl Inputs {
         ]
     }
 
+    // Pin a managed request to all six inputs, including across a lost reply.
+    pub fn identity(&self) -> Result<String, Error> {
+        Ok(digest(&serde_json::to_vec(&self.digests())?))
+    }
+
     pub fn digests(&self) -> BTreeMap<String, String> {
         self.files()
             .into_iter()

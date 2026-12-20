@@ -71,6 +71,10 @@ fn wait(child: &mut Child) {
 }
 
 fn read_frame(stream: &mut (impl Read + std::os::fd::AsFd)) -> String {
+    read_until(stream, "Detach with")
+}
+
+fn read_until(stream: &mut (impl Read + std::os::fd::AsFd), marker: &str) -> String {
     fcntl_setfl(&*stream, fcntl_getfl(&*stream).unwrap() | OFlags::NONBLOCK).unwrap();
     let mut bytes = Vec::new();
     until(|| {
@@ -81,7 +85,7 @@ fn read_frame(stream: &mut (impl Read + std::os::fd::AsFd)) -> String {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) => panic!("{e}: {}", String::from_utf8_lossy(&bytes)),
         }
-        String::from_utf8_lossy(&bytes).contains("Detach with")
+        String::from_utf8_lossy(&bytes).contains(marker)
     });
     String::from_utf8(bytes).unwrap()
 }
@@ -145,6 +149,12 @@ impl Fixture {
             output.stdout.is_empty() && String::from_utf8_lossy(&output.stderr).contains(expected),
             "{output:?}"
         );
+    }
+    fn wire(&self, request: Value) -> Value {
+        let marker: Value =
+            serde_json::from_slice(&fs::read(self.dir.join(".tho/daemon.identity")).unwrap())
+                .unwrap();
+        serde_json::json!({"instance":marker["instance"],"request":request})
     }
     fn start(&self) {
         assert!(self.ok(&["daemon", "start"]).contains("ready"));
@@ -247,15 +257,8 @@ fn terminal_session() {
     }
     rustix::process::setsid().unwrap();
     rustix::process::ioctl_tiocsctty(io::stdin()).unwrap();
-    assert!(
-        Command::new(BIN)
-            .args(["daemon", "start"])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let id = success(Command::new(BIN).args(RUN).output().unwrap());
-    panic!("{}", Command::new(BIN).args(["attach", &id]).exec());
+    let args = std::env::var("THO_TEST_TTY").unwrap();
+    panic!("{}", Command::new(BIN).args(args.split_whitespace()).exec());
 }
 
 fn pty() -> (File, PathBuf) {
@@ -271,7 +274,11 @@ fn pty() -> (File, PathBuf) {
     )
 }
 
-fn terminal(f: &Fixture) -> (File, Child) {
+fn terminal(f: &Fixture, args: &str) -> (File, Child) {
+    terminal_with_path(f, args, f.dir.as_os_str())
+}
+
+fn terminal_pair() -> (File, File) {
     let (master, path) = pty();
     let slave = File::from(
         open(
@@ -281,13 +288,18 @@ fn terminal(f: &Fixture) -> (File, Child) {
         )
         .unwrap(),
     );
+    (master, slave)
+}
+
+fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (File, Child) {
+    let (master, slave) = terminal_pair();
     let child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "terminal_session", "--nocapture"])
         .current_dir(&f.dir)
         .env_clear()
         .env("HOME", &f.dir)
-        .env("PATH", &f.dir)
-        .env("THO_TEST_TTY", "1")
+        .env("PATH", search)
+        .env("THO_TEST_TTY", args)
         .stdin(slave.try_clone().unwrap())
         .stdout(slave.try_clone().unwrap())
         .stderr(slave)
@@ -299,8 +311,14 @@ fn terminal(f: &Fixture) -> (File, Child) {
 #[test]
 fn terminal_loss_and_killed_view_leave_the_same_attempt_running() {
     let f = Fixture::new();
-    let (mut terminal, mut session) = terminal(&f);
+    let (mut terminal, mut session) = terminal(&f, "run proposal.json --out result");
     let first = read_frame(&mut terminal);
+    assert!(
+        first.contains("Accepted run-")
+            && first.contains("tho cancel run-")
+            && !first.contains("daemon"),
+        "{first}"
+    );
     f.active();
     let before = f.list().pop().unwrap();
     let id = before["run_id"].as_str().unwrap();
@@ -395,9 +413,9 @@ fn durable_pause_and_racing_trusted_resumes() {
     writeln!(
         no_trust,
         "{}",
-        serde_json::json!({"control":{
-            "id":id,"action":{"resume":{"trust_local":false}}
-        }})
+        f.wire(serde_json::json!({"control":{
+            "id":id,"action":{"resume":{"trust_local":false}},"path":[]
+        }}))
     )
     .unwrap();
     let mut diagnostic = String::new();
@@ -471,27 +489,26 @@ fn cancellation_reaps_the_group_and_survives_restart() {
 }
 
 #[test]
-fn competing_starts_and_lost_submission_reply() {
+fn competing_starts_and_identical_submissions() {
     let f = Fixture::new();
-    let launch = || f.cmd(&["daemon", "start"]).spawn().unwrap();
-    let a = launch();
-    let b = launch();
-    let mut replies = [a.wait_with_output().unwrap(), b.wait_with_output().unwrap()];
-    replies.sort_by_key(|r| r.status.code());
-    assert_eq!(replies[0].status.code(), Some(0), "{replies:?}");
-    assert_eq!(replies[1].status.code(), Some(1), "{replies:?}");
-    assert!(String::from_utf8_lossy(&replies[1].stderr).contains("already"));
-    // Close the socket without consuming the daemon's acceptance reply.
-    let mut lost = UnixStream::connect(f.dir.join(".tho/daemon.sock")).unwrap();
-    writeln!(
-        lost,
-        "{}",
-        serde_json::json!({"submit":{
-            "submission":f.dir.join("proposal.json"),"out":f.dir.join("result")
-        }})
-    )
-    .unwrap();
-    drop(lost);
+    let clients: Vec<_> = (0..6)
+        .map(|i| {
+            let args = if i < 2 {
+                &["daemon", "start"][..]
+            } else {
+                &RUN
+            };
+            f.cmd(args).spawn().unwrap()
+        })
+        .collect();
+    let receipts: Vec<_> = clients
+        .into_iter()
+        .map(|child| success(child.wait_with_output().unwrap()))
+        .collect();
+    assert_eq!(receipts[0], receipts[1]);
+    assert_eq!(receipts[0], f.ok(&["daemon", "status"]));
+    assert!(receipts[2..].iter().all(|r| r == &receipts[2]));
+    println!("concurrent starts and submissions: {receipts:?}");
     f.active();
     let entries = f.list();
     assert_eq!(entries.len(), 1);
@@ -519,12 +536,7 @@ fn competing_starts_and_lost_submission_reply() {
     f.release();
     let end = f.state(id, "finished");
     assert_eq!(f.ok(&RUN), id);
-    f.same(
-        "competing starts, lost reply, duplicate submission",
-        before,
-        &end,
-        5,
-    );
+    f.same("competing starts, duplicate submission", before, &end, 5);
     f.stop();
 }
 
@@ -544,9 +556,13 @@ fn paused_wall_clock_expiry() {
         restarted["remaining_ms"].as_u64().unwrap() + 1900
             < paused["remaining_ms"].as_u64().unwrap()
     );
+    f.stop();
     thread::sleep(Duration::from_millis(
         restarted["remaining_ms"].as_u64().unwrap() + 500,
     ));
+    assert_eq!(f.status(&id)["service_health"], "offline");
+    assert!(!f.dir.join("result").exists());
+    f.ok(&["attach", &id]);
     until(|| f.dir.join("result/record.json").is_file());
     let end = f.status(&id);
     assert_eq!(end["result"], "unresolved");
@@ -561,15 +577,19 @@ fn paused_wall_clock_expiry() {
 }
 
 fn serve(f: &Fixture) -> Child {
+    // Polling status before bind can take the directory lock away from
+    // this single serve process. Wait for its marker, then prove readiness.
+    let marker = f.dir.join(".tho/daemon.identity");
+    let previous = fs::read(&marker).ok();
     let mut child = f.cmd(&["daemon", "serve"]).spawn().unwrap();
     until(|| {
         assert!(child.try_wait().unwrap().is_none());
-        f.cmd(&["list", "--json"])
-            .output()
-            .unwrap()
-            .status
-            .success()
+        fs::read(&marker).ok() != previous
     });
+    assert_eq!(
+        f.ok(&["daemon", "status"]),
+        format!("daemon ready (pid {})", child.id())
+    );
     child
 }
 
@@ -609,8 +629,12 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
         .map(|e| e.unwrap().path())
         .find(|p| p.is_dir())
         .unwrap();
-    let mut restarted = serve(&f);
+    let offline = f.list().pop().unwrap();
+    assert_eq!(offline["service_health"], "offline");
+    assert_eq!(offline["outstanding"], before["outstanding"]);
+    assert!(f.ok(&["attach", &id]).contains("completion unknown"));
     let entry = f.list().pop().unwrap();
+    assert_eq!(entry["service_health"], "ready");
     assert_eq!(entry["run_id"], id);
     assert_eq!(entry["outstanding"], before["outstanding"]);
     assert_eq!(entry["deadline_unix_ms"], before["deadline_unix_ms"]);
@@ -649,8 +673,8 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
         assert_eq!(status["cancel_requested"], true);
         assert!(scratch.exists());
         f.stop();
-        assert!(restarted.wait().unwrap().success());
-        restarted = serve(&f);
+        reap_replacement();
+        f.ok(&["attach", &id]);
     }
     let end = f.status(&id);
     assert_eq!(end["state"], "blocked");
@@ -668,7 +692,19 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
         end["cleanup"]
     );
     f.stop();
-    assert!(restarted.wait().unwrap().success());
+    reap_replacement();
+}
+
+// The private subreaper has already waited for the evaluator and only has
+// one adopted process left, an automatically started session leader.
+fn reap_replacement() {
+    #[cfg(target_os = "linux")]
+    {
+        let (_, status) = rustix::process::wait(rustix::process::WaitOptions::empty())
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.exit_status(), Some(0));
+    }
 }
 
 #[test]
@@ -723,7 +759,12 @@ fn list_pages_are_exclusive_and_stable_across_new_submissions() {
     assert!(f.list().is_empty());
     for limit in [0, 101] {
         let mut raw = UnixStream::connect(f.dir.join(".tho/daemon.sock")).unwrap();
-        writeln!(raw, "{}", serde_json::json!({"list":{"limit":limit}})).unwrap();
+        writeln!(
+            raw,
+            "{}",
+            f.wire(serde_json::json!({"list":{"limit":limit,"watch":false}}))
+        )
+        .unwrap();
         let reply: Value = serde_json::from_reader(raw).unwrap();
         assert!(
             reply["Error"].as_str().unwrap().contains("limit"),
@@ -803,7 +844,12 @@ fn large_history_keeps_unavailable_runs_discoverable_and_controls_responsive() {
     stalled
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    writeln!(stalled, "{}", serde_json::json!({"list":{"limit":100}})).unwrap();
+    writeln!(
+        stalled,
+        "{}",
+        f.wire(serde_json::json!({"list":{"limit":100,"watch":false}}))
+    )
+    .unwrap();
     let mut start = [0; 8];
     stalled.read_exact(&mut start).unwrap();
     assert_eq!(&start, b"{\"List\":");
@@ -823,15 +869,72 @@ fn large_history_keeps_unavailable_runs_discoverable_and_controls_responsive() {
 }
 
 #[test]
-fn service_is_explicit_and_never_replaces_an_unrelated_file() {
+fn cold_submission_releases_inherited_locks_and_pipe_writers() {
+    let f = Fixture::new();
+    let lock = File::create_new(f.dir.join("lock")).unwrap();
+    lock.lock().unwrap();
+    let (mut reader, writer) = io::pipe().unwrap();
+    // Simulate a caller keeping a lock and a pipeline open on extra descriptors.
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"exec 8<&0 9>&1; exec "$@" </dev/null >receipt"#,
+            "wrapper",
+            BIN,
+        ])
+        .args(RUN)
+        .env_clear()
+        .env("HOME", &f.dir)
+        .env("PATH", &f.dir)
+        .current_dir(&f.dir)
+        .stdin(lock)
+        .stdout(writer)
+        .spawn()
+        .unwrap();
+    wait(&mut child);
+    assert!(child.wait().unwrap().success());
+    let id = fs::read_to_string(f.dir.join("receipt")).unwrap();
+    f.active();
+    let probe = File::open(f.dir.join("lock")).unwrap();
+    probe.try_lock().unwrap();
+    fcntl_setfl(&reader, fcntl_getfl(&reader).unwrap() | OFlags::NONBLOCK).unwrap();
+    assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+    assert!(f.ok(&["daemon", "status"]).contains("ready"));
+    f.release();
+    f.state(id.trim(), "finished");
+    f.stop();
+}
+
+#[test]
+fn failed_marker_installation_allows_a_fresh_start() {
+    let f = Fixture::new();
+    let home = f.dir.join(".tho");
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    let marker = home.join("daemon.identity");
+    fs::create_dir(&marker).unwrap();
+    f.fail(&["daemon", "start"], "could not start experiment owner");
+    assert!(!home.join("daemon.sock").exists());
+    fs::remove_dir(marker).unwrap();
+    f.start();
+    f.stop();
+}
+
+#[test]
+fn offline_inspection_does_not_create_state_and_start_preserves_unrelated_files() {
     let f = Fixture::new();
     let dir = f.dir.join(".tho");
-    f.fail(&["list"], "daemon start");
-    f.fail(&RUN, "daemon start");
+    assert_eq!(f.ok(&["list", "--json"]), "[]");
+    assert!(f.ok(&["list"]).contains("tho run"));
+    assert!(f.ok(&["daemon", "status"]).contains("stopped"));
+    f.fail(&["daemon", "stop"], "not running");
     assert!(!dir.exists());
     fs::create_dir(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     f.fail(&["daemon", "start"], "private");
+    f.fail(&[&RUN[..], &["--json"]].concat(), "submission not sent");
+    f.calls(0);
+    assert!(!dir.join("daemon.sock").exists());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let file = dir.join("daemon.sock");
     fs::write(&file, "keep").unwrap();
@@ -839,19 +942,16 @@ fn service_is_explicit_and_never_replaces_an_unrelated_file() {
     assert_eq!(fs::read_to_string(file).unwrap(), "keep");
 }
 
-#[test]
-#[ignore = "explicit Go qualification with logging wrapper and portable replay"]
-fn managed_go() {
-    for (name, count, verdict) in [("ordered", 5, "passed"), ("sorted", 3, "rejected")] {
-        let f = Fixture::new();
-        for file in fs::read_dir("examples/dedup").unwrap() {
-            let file = file.unwrap();
-            fs::copy(file.path(), f.dir.join(file.file_name())).unwrap();
-        }
-        fs::remove_file(f.dir.join("mv")).unwrap();
-        fs::write(
-            f.dir.join("go"),
-            r#"#!/bin/sh
+fn go_fixture() -> (Fixture, String) {
+    let f = Fixture::new();
+    for file in fs::read_dir("examples/dedup").unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), f.dir.join(file.file_name())).unwrap();
+    }
+    fs::remove_file(f.dir.join("mv")).unwrap();
+    fs::write(
+        f.dir.join("go"),
+        r#"#!/bin/sh
 set -eu
 root=${0%/*}
 step=version
@@ -862,30 +962,30 @@ if [ "$1" = run ]; then
     done < implementation.go
     if [ "$5" = time ]; then step=$step-time; fi
 fi
+printf '%s\n' "$step" >> "$root/calls"
 if [ "$step" = candidate ]; then
     exec 3<>"$root/gate"
     printf x >&3
     read -r release <&3
     exec 3>&-
 fi
-printf '%s\n' "$step" >> "$root/calls"
 PATH=${PATH#*:}
 export PATH
 exec go "$@"
 "#,
-        )
-        .unwrap();
-        let start = || {
-            let path = format!("{}:{}", f.dir.display(), std::env::var("PATH").unwrap());
-            success(
-                f.cmd(&["daemon", "start"])
-                    .env("PATH", path)
-                    .output()
-                    .unwrap(),
-            )
-        };
-        start();
-        let id = f.ok(&[
+    )
+    .unwrap();
+    let path = format!("{}:{}", f.dir.display(), std::env::var("PATH").unwrap());
+    (f, path)
+}
+
+#[test]
+#[ignore = "explicit Go qualification with logging wrapper and portable replay"]
+fn managed_go() {
+    for (name, count, verdict) in [("ordered", 5, "passed"), ("sorted", 3, "rejected")] {
+        let (f, path) = go_fixture();
+        let execute = |args: &[&str]| success(f.cmd(args).env("PATH", &path).output().unwrap());
+        let id = execute(&[
             "run",
             &format!("{name}.json"),
             "--out",
@@ -903,49 +1003,31 @@ exec go "$@"
         }
         let before = f.list().pop().unwrap();
         assert_eq!(before["outstanding"]["step"], "candidate");
-        f.calls(2);
+        f.calls(3);
         f.ok(&["pause", &id]);
         f.release();
         let settled = f.state(&id, if count == 5 { "paused" } else { "finished" });
         assert_eq!(settled["completed"].as_array().unwrap().len(), 3);
         f.calls(3);
         f.stop();
-        start();
         f.calls(3);
-        f.ok(&["resume", "--trust-local", &id]);
-        let end = f.state(&id, "finished");
+        execute(&["resume", "--trust-local", &id]);
+        // A restart discards the Go cache. Let the real observer wait under
+        // the original run budget, beyond the fast fixture's 30-second wait.
+        f.ok(&["attach", &id]);
+        let end = f.status(&id);
+        assert_eq!(end["state"], "finished");
         assert_eq!(end["result"], verdict);
         f.same(&format!("Go {name} before replay"), &before, &end, count);
         println!("{name} independently logged {:?}", &STEPS[..count]);
         f.stop();
         let portable = tempfile::tempdir().unwrap();
         fs::copy(BIN, portable.path().join("tho")).unwrap();
-        let copy = portable.path().join(name);
-        fs::create_dir(&copy).unwrap();
-        for file in fs::read_dir(f.dir.join("result")).unwrap() {
-            let file = file.unwrap();
-            fs::copy(file.path(), copy.join(file.file_name())).unwrap();
-        }
-        let record: Value =
-            serde_json::from_slice(&fs::read(copy.join("record.json")).unwrap()).unwrap();
-        assert_eq!(record["version"], 1);
-        assert_eq!(record["attempts"].as_array().unwrap().len(), count);
-        println!("build {}", record["tho"]);
+        copy_bundle(&f.dir.join("result"), portable.path(), name, count);
         let originals = f.dir.clone();
         drop(f);
         assert!(!originals.exists());
-        let message = success(
-            Command::new(portable.path().join("tho"))
-                .current_dir(portable.path())
-                .env_clear()
-                .env("HOME", portable.path())
-                .env("PATH", std::env::var_os("PATH").unwrap())
-                .args(["replay", "--trust-local", name])
-                .output()
-                .unwrap(),
-        );
-        assert!(message.contains("REPLAY AGREES") && message.contains(&verdict.to_uppercase()));
-        println!("{message}");
+        replay_copy(portable.path(), name, verdict);
     }
 }
 
@@ -994,4 +1076,564 @@ fn terminal_quit_and_racing_controls_never_reopen_cancellation() {
     assert_eq!(end, f.status(&id));
     f.same("quit and competing controls", &before, &end, 3);
     f.stop();
+}
+
+#[test]
+fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
+    let f = Fixture::new();
+    let (mut master, mut empty) = terminal(&f, "");
+    let hint = read_until(&mut master, "to quit");
+    assert!(
+        hint.contains("tho run") && !hint.contains("daemon"),
+        "{hint}"
+    );
+    master.write_all(b"q\n").unwrap();
+    wait(&mut empty);
+    assert!(empty.wait().unwrap().success());
+    assert!(!f.dir.join(".tho").exists());
+    let (mut master, mut run) = terminal(&f, "run proposal.json --out result");
+    let first = read_frame(&mut master);
+    f.active();
+    let id = f.list()[0]["run_id"].as_str().unwrap().to_owned();
+    assert!(first.contains(&id));
+    master.write_all(b"q\n").unwrap();
+    let again = format!("tho attach {id}");
+    read_until(&mut master, &again);
+    wait(&mut run);
+    assert!(run.wait().unwrap().success());
+    let (mut master, mut list) = terminal(&f, "");
+    let choices = read_until(&mut master, "to quit");
+    assert!(choices.contains(&id));
+    writeln!(master, "{id}").unwrap();
+    assert!(read_frame(&mut master).contains("candidate"));
+    kill_process(Pid::from_child(&list), Signal::INT).unwrap();
+    read_until(&mut master, &again);
+    wait(&mut list);
+    assert!(list.wait().unwrap().success());
+    f.calls(3);
+    f.release();
+    f.state(&id, "finished");
+    f.stop();
+    let done = f.ok(&["attach", &id]);
+    assert!(
+        done.contains("Passed") && done.contains("result") && done.contains("offline"),
+        "{done}"
+    );
+    assert!(!f.dir.join(".tho/daemon.sock").exists());
+    f.calls(5);
+}
+
+#[test]
+fn interactive_run_reports_its_verdict_but_attach_only_inspects() {
+    for (verdict, exit, calls) in [("Passed", 0, 5), ("Rejected", 0, 3), ("Unresolved", 1, 1)] {
+        let f = Fixture::new();
+        if verdict == "Rejected" {
+            File::create(f.dir.join("reject")).unwrap();
+        } else if verdict == "Unresolved" {
+            fs::write(
+                f.dir.join("evaluate.sh"),
+                r#"echo version >> "$PATH/calls"
+exit 7
+"#,
+            )
+            .unwrap();
+        }
+        // Keep stderr separate from the PTY so diagnostics cannot pass as a view.
+        let (mut master, slave) = terminal_pair();
+        let mut run = f
+            .cmd(&RUN[..4])
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave)
+            .spawn()
+            .unwrap();
+        if calls > 1 {
+            f.active();
+            f.release();
+        }
+        let view = read_until(&mut master, "inspect the published bundle");
+        assert!(view.contains(verdict), "{view}");
+        wait(&mut run);
+        let output = run.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        let id = f.list()[0]["run_id"].as_str().unwrap().to_owned();
+        if exit == 1 {
+            let diagnostic = String::from_utf8(output.stderr).unwrap();
+            assert!(diagnostic.contains("UNRESOLVED") && diagnostic.contains(&id));
+        } else {
+            assert!(output.stderr.is_empty());
+        }
+        assert_eq!(f.status(&id)["publication"], "published");
+        assert_eq!(f.ok(&RUN), id);
+        assert!(f.ok(&["attach", &id]).contains(verdict));
+        f.calls(calls);
+        f.stop();
+    }
+}
+
+#[test]
+fn scripts_and_foreground_never_create_an_owner() {
+    for explicit in [false, true] {
+        let f = Fixture::new();
+        for args in [
+            &[
+                "run",
+                "proposal.json",
+                "--out",
+                "result",
+                "--detach",
+                "--foreground",
+            ][..],
+            &["run", "proposal.json", "--out", "result", "--json"],
+            &["resume", "run-0123456789abcdef0123456789abcdef"],
+            &["attach", "bogus"],
+            &[],
+        ] {
+            let o = f.cmd(args).output().unwrap();
+            assert_eq!(o.status.code(), Some(2), "{o:?}");
+            assert!(o.stdout.is_empty() && !o.stderr.is_empty());
+        }
+        f.ok(&["--help"]);
+        f.ok(&["version"]);
+        f.fail(&["status", "result"], "missing");
+        let (mut terminal, mut child) = if explicit {
+            let (m, c) = terminal(&f, "run proposal.json --out result --foreground");
+            (Some(m), c)
+        } else {
+            (None, f.cmd(&RUN[..4]).stdin(Stdio::null()).spawn().unwrap())
+        };
+        f.active();
+        assert!(!f.dir.join(".tho").exists());
+        f.release();
+        if let Some(master) = terminal.as_mut() {
+            read_until(master, "PASSED");
+        }
+        wait(&mut child);
+        assert!(child.wait().unwrap().success());
+        assert_eq!(f.status("result")["result"], "passed");
+        f.ok(&["resume", "--trust-local", "result"]);
+        f.calls(5);
+        let mut replay = f
+            .cmd(&["replay", "--trust-local", "result"])
+            .spawn()
+            .unwrap();
+        f.wait_for_candidate();
+        f.release();
+        wait(&mut replay);
+        assert!(success(replay.wait_with_output().unwrap()).contains("REPLAY AGREES"));
+        assert!(!f.dir.join(".tho").exists());
+    }
+}
+
+#[test]
+fn redirecting_either_stream_keeps_the_run_in_the_foreground() {
+    for terminal_input in [true, false] {
+        let f = Fixture::new();
+        let (_master, tty) = terminal_pair();
+        let mut command = f.cmd(&RUN[..4]);
+        if terminal_input {
+            command.stdin(tty);
+        } else {
+            command.stdin(Stdio::null()).stdout(tty);
+        }
+        let mut run = command.spawn().unwrap();
+        f.active();
+        assert!(!f.dir.join(".tho").exists());
+        f.release();
+        wait(&mut run);
+        assert!(run.wait().unwrap().success());
+        assert_eq!(f.status("result")["result"], "passed");
+        f.calls(5);
+        assert!(!f.dir.join(".tho").exists());
+    }
+}
+
+#[test]
+fn warm_and_cold_runs_use_the_submitting_shell_and_frozen_tools() {
+    for warm in [false, true] {
+        let f = Fixture::new();
+        let other = Fixture::new();
+        if warm {
+            f.start();
+        }
+        let submit = |args: &[&str]| {
+            let mut command = f.cmd(args);
+            command.current_dir(&other.dir).env("PATH", &other.dir);
+            command
+        };
+        let start = Instant::now();
+        let id = success(submit(&RUN).output().unwrap());
+        let latency = start.elapsed();
+        other.active();
+        let before = f.status(&id);
+        assert_eq!(
+            before["destination"],
+            other.dir.join("result").to_str().unwrap()
+        );
+        f.calls(0);
+        f.ok(&["pause", &id]);
+        other.release();
+        let paused = f.state(&id, "paused");
+        f.fail(&["resume", "--trust-local", &id], "incompatible");
+        other.calls(3);
+        assert_eq!(
+            f.status(&id)["deadline_unix_ms"],
+            paused["deadline_unix_ms"]
+        );
+        success(submit(&["resume", "--trust-local", &id]).output().unwrap());
+        let after = f.state(&id, "finished");
+        other.same(if warm { "warm" } else { "cold" }, &before, &after, 5);
+        f.calls(0);
+        let bad = submit(&EXTRA).env("PATH", "relative").output().unwrap();
+        assert_eq!(bad.status.code(), Some(1));
+        assert!(bad.stdout.is_empty() && String::from_utf8_lossy(&bad.stderr).contains("PATH"));
+        assert_eq!(f.list().len(), 1);
+        assert!(!other.dir.join(".other.tho").exists());
+        println!("warm={warm} submission latency {latency:?}");
+        f.stop();
+    }
+}
+
+#[test]
+fn offline_pages_preserve_unavailable_entries_and_evidence() {
+    let f = Fixture::new();
+    let id = f.ok(&RUN);
+    f.active();
+    f.release();
+    let live = f.state(&id, "finished");
+    f.stop();
+    let home = f.dir.join(".tho");
+    let db = home.join("runs.sqlite3");
+    let run = f.dir.join(".result.tho/run.sqlite3");
+    let registry = rusqlite::Connection::open(&db).unwrap();
+    let missing = "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    registry
+        .execute(
+            "INSERT INTO runs VALUES (?,?,1)",
+            (missing, f.dir.join("missing").to_str().unwrap()),
+        )
+        .unwrap();
+    drop(registry);
+    let before = [&db, &run].map(|p| fs::read(p).unwrap());
+    let list = f.list();
+    assert_eq!(list[0]["run_id"], missing);
+    assert!(list[0]["diagnostic"].is_string());
+    assert_eq!(list[1]["service_health"], "offline");
+    assert_eq!(list[1]["completed"], live["completed"]);
+    let page: Value =
+        serde_json::from_str(&f.ok(&["list", "--before", missing, "--limit", "1", "--json"]))
+            .unwrap();
+    assert_eq!(page[0], f.status(&id));
+    assert_eq!(page[0]["result"], "passed");
+    assert_eq!([&db, &run].map(|p| fs::read(p).unwrap()), before);
+    fs::write(&db, "invalid").unwrap();
+    f.fail(&["list", "--json"], "database");
+    assert_eq!(fs::read(&db).unwrap(), b"invalid");
+    assert!(!home.join("daemon.sock").exists());
+}
+
+fn copy_bundle(source: &Path, portable: &Path, name: &str, count: usize) {
+    let copy = portable.join(name);
+    fs::create_dir(&copy).unwrap();
+    for file in fs::read_dir(source).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+    }
+    let record: Value =
+        serde_json::from_slice(&fs::read(copy.join("record.json")).unwrap()).unwrap();
+    assert_eq!(record["version"], 1);
+    assert_eq!(record["attempts"].as_array().unwrap().len(), count);
+    println!("build {}", record["tho"]);
+}
+
+fn replay_copy(portable: &Path, name: &str, verdict: &str) {
+    let message = success(
+        Command::new(portable.join("tho"))
+            .current_dir(portable)
+            .env_clear()
+            .env("HOME", portable)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .args(["replay", "--trust-local", name])
+            .output()
+            .unwrap(),
+    );
+    assert!(message.contains("REPLAY AGREES") && message.contains(&verdict.to_uppercase()));
+    println!("{message}");
+}
+
+// Observe the independent gate and filesystem only during the unattended
+// interval. Even a successful status request would shift the idle boundary.
+#[test]
+#[ignore = "real Go, controlling terminal loss and the production ten-minute idle interval"]
+fn transparent_go() {
+    use std::os::unix::fs::MetadataExt;
+    let (f, path) = go_fixture();
+    let portable = tempfile::tempdir().unwrap();
+    fs::copy(BIN, portable.path().join("tho")).unwrap();
+    let socket = f.dir.join(".tho/daemon.sock");
+    let start = Instant::now();
+    let (mut master, mut first) =
+        terminal_with_path(&f, "run ordered.json --out ordered", path.as_ref());
+    let frame = read_frame(&mut master);
+    let latency = start.elapsed();
+    let wait_gate = || {
+        let end = Instant::now() + Duration::from_secs(300);
+        let mut byte = [0];
+        while !matches!((&f.gate).read(&mut byte), Ok(1) if byte[0]==b'x') {
+            assert!(Instant::now() < end, "no candidate before deadline");
+            thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait_gate();
+    let before = f.list().remove(0);
+    let id = before["run_id"].as_str().unwrap();
+    assert!(frame.contains(id) && frame.contains("Accepted"));
+    assert_eq!(before["outstanding"]["step"], "candidate");
+    drop(master);
+    wait(&mut first);
+    let mut observer = f
+        .cmd(&["attach", id])
+        .current_dir(f.dir.join("fresh"))
+        .spawn()
+        .unwrap();
+    let view = read_frame(observer.stdout.as_mut().unwrap());
+    assert!(view.contains(before["attempt_id"].as_str().unwrap()));
+    observer.kill().unwrap();
+    observer.wait().unwrap();
+    let fresh = f.list().remove(0);
+    assert_eq!(fresh["outstanding"], before["outstanding"]);
+    assert_eq!(fresh["deadline_unix_ms"], before["deadline_unix_ms"]);
+    f.calls(3);
+    println!("release PTY cold acceptance and first view {latency:?}, {id}");
+    f.release();
+    let bundle = f.dir.join("ordered");
+    let limit = Instant::now() + Duration::from_secs(300);
+    while !bundle.join("record.sha256").is_file() {
+        assert!(Instant::now() < limit);
+        thread::sleep(Duration::from_millis(50));
+    }
+    let published = Instant::now();
+    let identity = bundle.metadata().unwrap().ino();
+    let bytes = fs::read(bundle.join("record.json")).unwrap();
+    while socket.exists() {
+        assert!(published.elapsed() < Duration::from_secs(660));
+        thread::sleep(Duration::from_millis(100));
+    }
+    println!("publication to automatic exit {:?}", published.elapsed());
+    assert!(published.elapsed() >= Duration::from_secs(599));
+    let after = f.list().remove(0);
+    assert_eq!(after["service_health"], "offline");
+    assert_eq!(after["result"], "passed");
+    assert_eq!(after["publication"], "published");
+    f.same("real Go terminal loss and idle", &before, &after, 5);
+    assert!(f.ok(&["attach", id]).contains("ordered"));
+    assert_eq!(f.status(id), after);
+    assert!(!socket.exists());
+    fs::rename(f.dir.join("calls"), f.dir.join("ordered.calls")).unwrap();
+    let receipt: Value = serde_json::from_str(&success(
+        f.cmd(&[
+            "run",
+            "sorted.json",
+            "--out",
+            "sorted",
+            "--detach",
+            "--json",
+        ])
+        .env("PATH", &path)
+        .output()
+        .unwrap(),
+    ))
+    .unwrap();
+    let sorted = receipt["run_id"].as_str().unwrap();
+    assert_ne!(id, sorted);
+    wait_gate();
+    let checking = f.status(sorted);
+    f.calls(3);
+    f.release();
+    let result = f.state(sorted, "finished");
+    assert_eq!(result["result"], "rejected");
+    assert_eq!(receipt["deadline_unix_ms"], result["deadline_unix_ms"]);
+    f.same("real Go detached sorted", &checking, &result, 3);
+    assert_eq!(f.list().len(), 2);
+    assert_eq!(identity, bundle.metadata().unwrap().ino());
+    assert_eq!(bytes, fs::read(bundle.join("record.json")).unwrap());
+    f.stop();
+    copy_bundle(&bundle, portable.path(), "ordered", 5);
+    copy_bundle(&f.dir.join("sorted"), portable.path(), "sorted", 3);
+    let originals = f.dir.clone();
+    drop(f);
+    assert!(!originals.exists());
+    replay_copy(portable.path(), "ordered", "passed");
+    replay_copy(portable.path(), "sorted", "rejected");
+}
+
+#[test]
+fn unknown_socket_and_unresponsive_owner_are_preserved_with_bounded_waits() {
+    use std::os::unix::{fs::MetadataExt, net::UnixListener};
+    let f = Fixture::new();
+    let dir = f.dir.join(".tho");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = dir.join("daemon.sock");
+    let unrelated = UnixListener::bind(&socket).unwrap();
+    let ino = socket.symlink_metadata().unwrap().ino();
+    f.fail(&RUN, "cannot verify");
+    drop(unrelated);
+    f.fail(&RUN, "cannot verify");
+    assert_eq!(socket.symlink_metadata().unwrap().ino(), ino);
+    fs::remove_file(&socket).unwrap();
+
+    let mut owner = serve(&f);
+    let pid = Pid::from_child(&owner);
+    let original = f.ok(&["daemon", "status"]);
+    kill_process(pid, Signal::STOP).unwrap();
+    let start = Instant::now();
+    let contenders: Vec<_> = [&RUN[..], &["daemon", "start"], &["list", "--json"]]
+        .iter()
+        .map(|args| f.cmd(args).spawn().unwrap())
+        .collect();
+    let replies: Vec<_> = contenders
+        .into_iter()
+        .map(|c| c.wait_with_output().unwrap())
+        .collect();
+    let elapsed = start.elapsed();
+    kill_process(pid, Signal::CONT).unwrap();
+    for reply in replies {
+        assert_eq!(reply.status.code(), Some(1), "{reply:?}");
+        assert!(
+            reply.stdout.is_empty()
+                && String::from_utf8_lossy(&reply.stderr).contains("10 seconds"),
+            "{reply:?}"
+        );
+    }
+    println!("unresponsive owner, three concurrent clients, 10s limit {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(13));
+    assert_eq!(f.ok(&["daemon", "status"]), original);
+    assert!(f.list().is_empty());
+    f.calls(0);
+    f.stop();
+    assert!(owner.wait().unwrap().success());
+}
+
+// Use separately built binaries so this remains opt-in and hermetic tests
+// never depend on Git, a particular checkout or an installed toolchain.
+#[test]
+#[ignore = "requires THO_ST1B, THO_ST1C and THO_OTHER_BUILD absolute binary paths"]
+fn cross_version() {
+    let [b, c, other] = ["THO_ST1B", "THO_ST1C", "THO_OTHER_BUILD"].map(|key| {
+        let exe = PathBuf::from(std::env::var_os(key).unwrap());
+        assert!(exe.is_absolute() && exe.is_file());
+        exe
+    });
+    let command = |f: &Fixture, bin: &Path, args: &[&str]| {
+        let mut cmd = Command::new(bin);
+        cmd.current_dir(&f.dir)
+            .env_clear()
+            .env("HOME", &f.dir)
+            .env("PATH", &f.dir)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    };
+    let current = Path::new(BIN);
+    for (producer, reader) in [
+        (b.as_path(), current),
+        (c.as_path(), current),
+        (current, b.as_path()),
+        (current, c.as_path()),
+    ] {
+        let f = Fixture::new();
+        let run = command(&f, producer, &RUN[..4])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        f.active();
+        f.release();
+        assert!(success(run.wait_with_output().unwrap()).contains("PASSED"));
+        let status = |bin: &Path| {
+            success(
+                command(&f, bin, &["status", "result", "--json"])
+                    .output()
+                    .unwrap(),
+            )
+        };
+        let view = status(producer);
+        assert_eq!(view, status(reader));
+        success(
+            command(&f, reader, &["resume", "--trust-local", "result"])
+                .output()
+                .unwrap(),
+        );
+        f.calls(5);
+        let replay = command(&f, reader, &["replay", "--trust-local", "result"])
+            .spawn()
+            .unwrap();
+        f.wait_for_candidate();
+        f.release();
+        assert!(success(replay.wait_with_output().unwrap()).contains("REPLAY AGREES"));
+        assert!(!f.dir.join(".tho").exists());
+        let version = |bin: &Path| success(command(&f, bin, &["version"]).output().unwrap());
+        println!(
+            "{} -> {} matching foreground status, resume and replay",
+            version(producer),
+            version(reader)
+        );
+    }
+    let f = Fixture::new();
+    let old = |args: &[&str]| success(command(&f, &c, args).output().unwrap());
+    old(&["daemon", "start"]);
+    f.fail(&RUN, "cannot verify");
+    f.calls(0);
+    let id = old(&RUN);
+    f.active();
+    f.release();
+    until(|| {
+        let s: Value = serde_json::from_str(&old(&["status", &id, "--json"])).unwrap();
+        s["state"] == "finished"
+    });
+    old(&["daemon", "stop"]);
+    assert_eq!(f.list()[0]["run_id"], id);
+    assert_eq!(f.ok(&RUN), id);
+    f.calls(5);
+    f.stop();
+    println!("legacy owner preserved, same ID {id} after upgrade, five calls");
+
+    let f = Fixture::new();
+    let first = success(command(&f, &other, &["daemon", "start"]).output().unwrap());
+    let id = f.ok(&RUN);
+    f.active();
+    let second = f.ok(&["daemon", "status"]);
+    assert_ne!(first, second);
+    let busy = command(&f, &other, &["daemon", "start"]).output().unwrap();
+    assert_eq!(busy.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&busy.stderr).contains("busy"));
+    // Selecting an ID immediately after a menu refresh must not require
+    // retiring the very owner the menu is observing.
+    let select = |active: bool| {
+        let (mut master, slave) = terminal_pair();
+        let mut menu = command(&f, &other, &[])
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave)
+            .spawn()
+            .unwrap();
+        assert!(read_until(&mut master, "to quit").contains(&id));
+        writeln!(master, "{id}").unwrap();
+        if active {
+            assert!(read_frame(&mut master).contains("candidate"));
+            master.write_all(b"q\n").unwrap();
+        } else {
+            assert!(read_until(&mut master, "Passed").contains(&id));
+        }
+        wait(&mut menu);
+        success(menu.wait_with_output().unwrap());
+        assert_eq!(second, f.ok(&["daemon", "status"]));
+    };
+    select(true);
+    f.calls(3);
+    f.release();
+    f.state(&id, "finished");
+    select(false);
+    f.stop();
+    f.calls(5);
+    println!("idle handoff {first} -> {second}, busy replacement refused for {id}");
 }
