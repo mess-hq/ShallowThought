@@ -41,11 +41,15 @@ fn command(root: &Path, mode: &str) -> Command {
 }
 
 fn pause(cmd: &mut Command, point: &str) -> Child {
+    pause_with_stdout(cmd, point, Stdio::null())
+}
+
+fn pause_with_stdout(cmd: &mut Command, point: &str, stdout: Stdio) -> Child {
     let mut child = cmd
         .env("THO_TEST_POINT", point)
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(stdout)
         .spawn()
         .unwrap();
     let mut line = String::new();
@@ -106,7 +110,7 @@ fn worker() {
             panic!("owner should have died");
         }
         "supervisor" => return supervise_orphan(),
-        "go" => return go_worker(),
+        "cli" => return cli_worker(),
         _ => {}
     }
     let start = (mode == "run").then_some(Path::new("source/proposal.json"));
@@ -252,6 +256,57 @@ fn status_reads_a_hot_journal_without_repairing_it() {
     std::os::unix::fs::symlink(f.root.path(), &tmp).unwrap();
     finish(f.cmd("inspect").env("TMPDIR", tmp), "");
     assert_eq!(fs::read(rollback).unwrap(), bytes);
+    finish(&mut f.cmd("resume"), "");
+    f.calls(&ALL);
+}
+
+#[test]
+fn concurrent_inspections_of_idle_run() {
+    concurrent_inspections(false);
+}
+
+#[test]
+fn concurrent_inspections_of_hot_journal() {
+    concurrent_inspections(true);
+}
+
+fn concurrent_inspections(hot: bool) {
+    let f = Fixture::new();
+    f.crash("candidate");
+    let committed = f.snapshot();
+    assert_eq!(committed["owner_active"], false);
+    if hot {
+        kill(pause(&mut f.cmd("transaction"), "transaction"));
+    }
+    let rollback = f.database().with_file_name("run.sqlite3-journal");
+    let db = fs::read(f.database()).unwrap();
+    let journal = hot.then(|| fs::read(&rollback).unwrap());
+    let inspect = || {
+        pause_with_stdout(
+            f.cmd("cli")
+                .env("THO_TEST_ARGS", "tho status result --json"),
+            "snapshot",
+            Stdio::piped(),
+        )
+    };
+    // Both processes have probed the lock, but neither has opened SQLite.
+    let first = inspect();
+    let second = inspect();
+    for mut reader in [second, first] {
+        finish(
+            f.cmd("cli")
+                .env("THO_TEST_ARGS", "tho resume --trust-local result"),
+            "Resume after inspection finishes",
+        );
+        reader.stdin.take().unwrap().write_all(b"x").unwrap();
+        assert_eq!(status_json(reader.wait_with_output().unwrap()), committed);
+        assert_eq!(fs::read(f.database()).unwrap(), db);
+        assert_eq!(rollback.try_exists().unwrap(), hot);
+        if let Some(bytes) = &journal {
+            assert_eq!(&fs::read(&rollback).unwrap(), bytes);
+        }
+    }
+    f.calls(&ALL[..3]);
     finish(&mut f.cmd("resume"), "");
     f.calls(&ALL);
 }
@@ -435,7 +490,7 @@ fn changed_context_and_inconsistent_order_block_before_dispatch() {
             |_, _, _, _| panic!("changed context"),
         )
         .unwrap_err();
-        assert!(error.to_string().contains("incompatible"));
+        assert!(error.to_string().contains("incompatible"), "{error}");
     }
     let mut store = Store::open(&f.out, false).unwrap();
     store.journal.completed.swap(1, 2);
@@ -474,7 +529,13 @@ fn conflicts_and_failed_acknowledgement_preserve_exact_evidence() {
     }
 }
 
-fn go_worker() {
+fn status_json(output: std::process::Output) -> Value {
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    serde_json::from_str(stdout.lines().find(|s| s.starts_with('{')).unwrap()).unwrap()
+}
+
+fn cli_worker() {
     use crate::cli::{Version, run};
     let version = Version {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -560,7 +621,7 @@ exec go "$@"
             std::env::var("PATH").unwrap()
         );
         let cli = |args: &str| {
-            let mut cmd = command(&dir, "go");
+            let mut cmd = command(&dir, "cli");
             cmd.env("THO_TEST_ARGS", args).env("PATH", &path);
             cmd
         };
@@ -572,11 +633,7 @@ exec go "$@"
                 .collect::<Vec<_>>()
         };
         let inspect = || {
-            let output = cli("tho status result --json").output().unwrap();
-            assert!(output.status.success(), "{output:?}");
-            let stdout = String::from_utf8(output.stdout).unwrap();
-            let snapshot: Value =
-                serde_json::from_str(stdout.lines().find(|s| s.starts_with('{')).unwrap()).unwrap();
+            let snapshot = status_json(cli("tho status result --json").output().unwrap());
             println!("{name} {snapshot}");
             snapshot
         };

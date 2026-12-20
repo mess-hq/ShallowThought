@@ -150,9 +150,12 @@ For `--out /path/ordered` the private sibling is `/path/.ordered.tho/`.
 Keep it in place. Its `run.sqlite3` database holds the frozen inputs, hashes,
 build, destination, deadline and up to five attempts. Short SQLite transactions
 commit each intent before spawn and its bounded outputs and elapsed time
-before another dispatch. An OS lock allows one owner. Only committed evidence
-drives assessment. If a crash left a rollback journal, inspection lets SQLite
-recover a private temporary copy without modifying the originals.
+before another dispatch. An OS lock allows one execution owner. Concurrent
+`status` calls share access while loading an idle run. If `resume` reports
+that inspection is in progress, run it again after inspection finishes.
+Only committed evidence drives assessment. If a crash left a rollback
+journal, each inspector lets SQLite recover a private temporary copy
+without modifying the originals.
 
 State is retained until you remove it. It can contain code, diagnostics and
 scratch caches left by a killed process. After checking a published bundle

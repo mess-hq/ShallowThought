@@ -68,11 +68,11 @@ pub(super) struct Store {
     pub out: PathBuf,
     pub dir: PathBuf,
     pub active: bool,
-    // An advisory lock spans execution, never a SQLite transaction. The
-    // descriptor is close-on-exec. Losing the lock says nothing about a child.
-    _owner: Option<File>,
     db: Connection,
     _snapshot: Option<tempfile::TempDir>,
+    // An advisory lock spans execution, never a SQLite transaction. The
+    // descriptor is close-on-exec. Losing the lock says nothing about a child.
+    _owner: Option<DirectoryLock>,
     checksum: String,
     pub journal: Journal,
     pub experiment: Experiment,
@@ -89,13 +89,41 @@ fn paths(out: &Path) -> Result<(PathBuf, PathBuf), Error> {
     Ok((parent.join(name), parent.join(sibling)))
 }
 
-fn lock(dir: &Path) -> Result<Option<File>, Error> {
-    let file = File::open(dir)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(e.into()),
+struct DirectoryLock(File);
+
+impl Drop for DirectoryLock {
+    fn drop(&mut self) {
+        // A concurrent spawn can hold a duplicate until exec. Closing only
+        // our descriptor would leave the lock in place until then.
+        let _ = self.0.unlock();
     }
+}
+
+// Only an execution owner can exclude a shared probe. A failed exclusive
+// probe alone could just mean another process is taking a snapshot.
+fn lock(dir: &Path, read_only: bool) -> Result<Option<DirectoryLock>, Error> {
+    let file = File::open(dir)?;
+    if !read_only {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(DirectoryLock(file))),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+    let shared = match file.try_lock_shared() {
+        Ok(()) => Some(DirectoryLock(file)),
+        Err(TryLockError::WouldBlock) => None,
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    };
+    if read_only {
+        return Ok(shared);
+    }
+    let reason = if shared.is_some() {
+        "could not acquire exclusive access. Resume after inspection finishes"
+    } else {
+        "another owner is advancing this run"
+    };
+    Err(Error::Invalid(reason.into()))
 }
 
 fn random_id(db: &Connection) -> Result<String, Error> {
@@ -122,7 +150,7 @@ impl Store {
         // No partial run is discoverable and a competing start cannot replace
         // an earlier one. Close SQLite before moving the initialized directory.
         let tmp = super::private_dir(bundle::parent(&out))?;
-        let owner = lock(tmp.path())?;
+        let owner = lock(tmp.path(), false)?;
         let mut db = Connection::open(tmp.path().join(DATABASE))?;
         let cancelled = cancel.load(Ordering::Relaxed);
         let journal = Journal {
@@ -166,22 +194,23 @@ impl Store {
                 dir.display()
             )));
         }
-        let owner = lock(&dir)?;
-        Self::load(out, dir, owner, read_only)
+        let guard = lock(&dir, read_only)?;
+        Self::load(out, dir, guard, read_only)
     }
 
     fn load(
         out: PathBuf,
         dir: PathBuf,
-        owner: Option<File>,
+        guard: Option<DirectoryLock>,
         read_only: bool,
     ) -> Result<Self, Error> {
-        let active = owner.is_none();
-        if active && !read_only {
-            return Err(Error::Invalid("another owner is advancing this run".into()));
+        let active = guard.is_none();
+        #[cfg(test)]
+        if read_only {
+            super::tests::checkpoint("snapshot");
         }
         // SQLite cannot read through a hot rollback journal without writing.
-        // With the owner lock held, both files are stable. Recover a disposable
+        // With a shared lock held, both files are stable. Recover a disposable
         // copy for inspection only, leaving even the journal untouched.
         let rollback = format!("{DATABASE}-journal");
         let snapshot = if read_only && !active && dir.join(&rollback).try_exists()? {
@@ -250,7 +279,7 @@ impl Store {
             out,
             dir,
             active,
-            _owner: if read_only { None } else { owner },
+            _owner: if read_only { None } else { guard },
             _snapshot: snapshot,
             db,
             checksum,
@@ -313,5 +342,18 @@ impl Store {
             capture,
         });
         self.save()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn duplicate_descriptor_cannot_extend_a_snapshot_or_ownership() {
+    let dir = tempfile::tempdir().unwrap();
+    for read_only in [true, false] {
+        let guard = lock(dir.path(), read_only).unwrap().unwrap();
+        let inherited = guard.0.try_clone().unwrap();
+        drop(guard);
+        let _writer = lock(dir.path(), false).unwrap().unwrap();
+        drop(inherited);
     }
 }
