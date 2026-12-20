@@ -1116,6 +1116,53 @@ fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
 }
 
 #[test]
+fn interactive_run_reports_its_verdict_but_attach_only_inspects() {
+    for (verdict, exit, calls) in [("Passed", 0, 5), ("Rejected", 0, 3), ("Unresolved", 1, 1)] {
+        let f = Fixture::new();
+        if verdict == "Rejected" {
+            File::create(f.dir.join("reject")).unwrap();
+        } else if verdict == "Unresolved" {
+            fs::write(
+                f.dir.join("evaluate.sh"),
+                r#"echo version >> "$PATH/calls"
+exit 7
+"#,
+            )
+            .unwrap();
+        }
+        // Keep stderr separate from the PTY so diagnostics cannot pass as a view.
+        let (mut master, slave) = terminal_pair();
+        let mut run = f
+            .cmd(&RUN[..4])
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave)
+            .spawn()
+            .unwrap();
+        if calls > 1 {
+            f.active();
+            f.release();
+        }
+        let view = read_until(&mut master, "inspect the published bundle");
+        assert!(view.contains(verdict), "{view}");
+        wait(&mut run);
+        let output = run.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        let id = f.list()[0]["run_id"].as_str().unwrap().to_owned();
+        if exit == 1 {
+            let diagnostic = String::from_utf8(output.stderr).unwrap();
+            assert!(diagnostic.contains("UNRESOLVED") && diagnostic.contains(&id));
+        } else {
+            assert!(output.stderr.is_empty());
+        }
+        assert_eq!(f.status(&id)["publication"], "published");
+        assert_eq!(f.ok(&RUN), id);
+        assert!(f.ok(&["attach", &id]).contains(verdict));
+        f.calls(calls);
+        f.stop();
+    }
+}
+
+#[test]
 fn scripts_and_foreground_never_create_an_owner() {
     for explicit in [false, true] {
         let f = Fixture::new();

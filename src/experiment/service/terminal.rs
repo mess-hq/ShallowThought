@@ -35,8 +35,13 @@ pub(crate) fn run(
         })?;
         return Ok(());
     }
-    if display(out, &format!("Accepted {run_id}"))? {
-        attach(run_id.clone(), out, cancel)?;
+    if display(out, &format!("Accepted {run_id}"))?
+        && let Some(snapshot) = watch(run_id, out, cancel)?
+        && snapshot.unresolved()
+    {
+        return Err(Error::Unresolved(format!(
+            "{run_id}. Inspect with tho status {run_id}"
+        )));
     }
     Ok(())
 }
@@ -112,7 +117,17 @@ pub(crate) fn browse(out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Er
 }
 
 pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Error> {
-    let request = Request::Attach(id.clone());
+    watch(&id, out, cancel).map(|_| ())
+}
+
+// Only the submitting command interprets the verdict. A detached observer
+// has no final snapshot and must not infer one from an earlier frame.
+fn watch(
+    id: &str,
+    out: &mut impl Write,
+    cancel: &AtomicBool,
+) -> Result<Option<Box<view::Snapshot>>, Error> {
+    let request = Request::Attach(id.to_owned());
     let mut first = true;
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -140,8 +155,11 @@ pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> R
                 "\nDetach with q then Enter or Ctrl-C. To cancel, use tho cancel {id}."
             ));
         }
-        if !display(out, &text)? || !snapshot.watching() {
-            return Ok(());
+        if !display(out, &text)? {
+            return Ok(None);
+        }
+        if !snapshot.watching() {
+            return Ok(Some(snapshot));
         }
         if input(cancel)?.as_deref() == Some("q") {
             break;
@@ -151,5 +169,5 @@ pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> R
         out,
         &format!("Detached from {id}. Reattach with tho attach {id}"),
     )?;
-    Ok(())
+    Ok(None)
 }

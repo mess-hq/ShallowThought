@@ -187,6 +187,10 @@ impl Snapshot {
         self.service_health == "offline"
     }
 
+    pub fn unresolved(&self) -> bool {
+        self.result == Some(Verdict::Unresolved)
+    }
+
     pub fn complete(&self) -> bool {
         self.publication == Destination::Published
             && self.cleanup == "confirmed"

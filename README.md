@@ -58,6 +58,10 @@ tho run examples/dedup/sorted.json --out "$results/sorted" --detach --json
 | `tho run --detach` | Return the durable run ID immediately after acceptance. Add `--json` for a machine-readable receipt. |
 | Bare `tho` with either stream redirected | Print usage on stderr and exit 2. |
 
+When interactive `tho run` displays a final verdict, it exits 0 for a pass
+or rejection and 1 for an unresolved result. Detaching after acceptance
+exits 0. A successful `tho attach` also exits 0 for any verdict.
+
 `--foreground` conflicts with `--detach` and `--json`. For `run`, JSON requires
 `--detach`. Foreground runs are inspected and recovered by destination.
 Managed experiments use one execution slot across projects. Each submission
