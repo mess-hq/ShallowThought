@@ -192,6 +192,9 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
         &["run", "proposal.json", "--out", "result", "--json"],
         &["daemon", "stop", "--force"],
         &["list", "--detach"],
+        &["list", "--limit", "0"],
+        &["list", "--limit", "101"],
+        &["list", "--before", "invalid"],
         &["attach", "--cancel"],
     ] {
         let output = bin(args);

@@ -126,6 +126,19 @@ read -r id
 ./target/release/tho status "$id" --json
 ```
 
+`tho list` shows the 25 most recent submissions, newest first. When older
+runs exist, it prints the command for the next page. Choose a page size
+from 1 to 100 with `--limit`. For example, `tho list --limit 10 --before "$id"`
+shows up to ten runs submitted before that ID. New submissions between
+requests leave the boundary in place. Each page shows current run state.
+
+`tho list --json` returns one page as an array. To walk the full history,
+pass the last entry's `run_id` as `--before` on the next request and stop
+at `[]`. Unavailable runs retain their IDs and diagnostics. If the daemon
+no longer knows a boundary ID, start again from the newest page. The
+daemon checks only the requested page for listing. Startup and admission
+still account for the full history, including runs outside that page.
+
 `attach` reads a fresh snapshot about twice a second. Press **q then Enter**
 or **Ctrl-C** to leave. A hangup or closed output pipe also disconnects just
 that observer. The client leaves terminal modes unchanged. Multiple clients
@@ -168,7 +181,10 @@ name. Managed paths must be UTF-8.
 
 The index reserves an ID and canonical destination. The daemon freezes
 the run in its private sibling and confirms the mapping before dispatch
-or acknowledgement. On restart it drops a reservation that never froze
+or acknowledgement. If the journal cannot reopen after installation,
+restore access and inspect the run by ID. The daemon must verify and
+confirm the mapping before a control or trusted resume can take effect,
+even in the same session. On restart it drops a reservation that never froze
 and recovers a matching frozen run. Progress and evidence live in the run
 journal. After a lost reply, use `list` before taking action. Repeating
 the same submission with the same six inputs and destination returns the

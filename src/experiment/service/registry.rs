@@ -84,6 +84,44 @@ impl Registry {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    // Seek from the last ID instead of counting past newer submissions.
+    // Only discovery is paged. Recovery and admission must see every entry.
+    pub fn page(
+        &self,
+        limit: u16,
+        before: Option<&str>,
+    ) -> Result<(Vec<Entry>, Option<String>), Error> {
+        if !(1..=super::MAX_LIST_LIMIT).contains(&limit) {
+            return Err(invalid("list limit out of range"));
+        }
+        let through = match before {
+            None => i64::MAX,
+            Some(id) => self
+                .0
+                .query_row("SELECT rowid FROM runs WHERE id=?", [id], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .optional()?
+                .ok_or_else(|| invalid("unknown run ID for --before. Use tho list"))?
+                .checked_sub(1)
+                .ok_or_else(|| invalid("invalid registry position"))?,
+        };
+        let mut query = self.0.prepare(
+            "SELECT id,destination,provisional FROM runs WHERE rowid<=? ORDER BY rowid DESC LIMIT ?",
+        )?;
+        let mut entries = query
+            .query_map((through, limit + 1), read)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // One extra index row tells the client when to offer another page.
+        let next = if entries.len() > usize::from(limit) {
+            entries.pop();
+            entries.last().map(|entry| entry.id.clone())
+        } else {
+            None
+        };
+        Ok((entries, next))
+    }
+
     pub fn lookup(&self, id: &str) -> Result<Entry, Error> {
         self.0
             .query_row(

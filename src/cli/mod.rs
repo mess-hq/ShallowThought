@@ -105,10 +105,18 @@ enum Command {
         #[command(subcommand)]
         action: Daemon,
     },
-    /// Discover managed runs and their current state.
+    /// List managed runs, newest submissions first.
     List {
+        /// Print this page as a JSON array.
         #[arg(long)]
         json: bool,
+        /// Maximum runs per page (1 to 100).
+        #[arg(long, default_value_t = service::DEFAULT_LIST_LIMIT,
+            value_parser = clap::value_parser!(u16).range(1..=i64::from(service::MAX_LIST_LIMIT)))]
+        limit: u16,
+        /// Show runs submitted before this ID, excluding the ID itself.
+        #[arg(long, value_name = "RUN_ID", value_parser = parse_run_id)]
+        before: Option<String>,
     },
     /// Watch a managed run. Ctrl-C or q then Enter detaches.
     Attach { run_id: String },
@@ -139,6 +147,10 @@ enum Command {
         trust_local: bool,
         bundle: PathBuf,
     },
+}
+
+fn parse_run_id(text: &str) -> Result<String, &'static str> {
+    service::run_id(text.as_ref()).ok_or("expected a managed run ID from tho list")
 }
 
 /// Parses `args` (including the program name), runs the command and returns
@@ -198,7 +210,11 @@ fn execute(
             Daemon::Stop => service::request(Request::Stop, false)?,
             Daemon::Serve => return Ok(service::serve(&version.render(), cancel)?),
         },
-        Command::List { json } => service::request(Request::List, json)?,
+        Command::List {
+            json,
+            limit,
+            before,
+        } => service::request(Request::List { limit, before }, json)?,
         Command::Attach { run_id } => return Ok(service::attach(run_id, out, cancel)?),
         Command::Pause { run_id } => service::request(
             Request::Control {

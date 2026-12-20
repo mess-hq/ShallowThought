@@ -168,10 +168,13 @@ impl Fixture {
         let text = fs::read_to_string(self.dir.join("calls")).unwrap_or_default();
         assert_eq!(text.lines().collect::<Vec<_>>(), STEPS[..count]);
     }
-    fn active(&self) {
+    fn wait_for_candidate(&self) {
         // A reused PTY may still echo the previous release line.
         let mut byte = [0];
         until(|| matches!((&self.gate).read(&mut byte), Ok(1)) && byte[0] == b'x');
+    }
+    fn active(&self) {
+        self.wait_for_candidate();
         self.calls(3);
     }
     fn release(&self) {
@@ -710,6 +713,112 @@ fn old_id_cannot_control_a_replacement_at_the_same_path() {
     f.ok(&["resume", "--trust-local", &new]);
     f.state(&new, "finished");
     f.calls(5);
+    f.stop();
+}
+
+#[test]
+fn list_pages_are_exclusive_and_stable_across_new_submissions() {
+    let f = Fixture::new();
+    f.start();
+    assert!(f.list().is_empty());
+    for limit in [0, 101] {
+        let mut raw = UnixStream::connect(f.dir.join(".tho/daemon.sock")).unwrap();
+        writeln!(raw, "{}", serde_json::json!({"list":{"limit":limit}})).unwrap();
+        let reply: Value = serde_json::from_reader(raw).unwrap();
+        assert!(
+            reply["Error"].as_str().unwrap().contains("limit"),
+            "{reply}"
+        );
+    }
+    f.fail(
+        &["list", "--before", "run-0123456789abcdef0123456789abcdef"],
+        "unknown",
+    );
+    let submit = |out: &str| {
+        let id = f.ok(&["run", "proposal.json", "--out", out, "--detach"]);
+        f.wait_for_candidate();
+        f.release();
+        f.state(&id, "finished");
+        id
+    };
+    let a = submit("first");
+    let b = submit("second");
+    let c = submit("third");
+    let page = |before: &str| -> Vec<Value> {
+        serde_json::from_str(&f.ok(&["list", "--limit", "2", "--before", before, "--json"]))
+            .unwrap()
+    };
+    let first: Vec<Value> =
+        serde_json::from_str(&f.ok(&["list", "--limit", "2", "--json"])).unwrap();
+    assert_eq!(first, [f.status(&c), f.status(&b)]);
+    assert!(
+        f.ok(&["list", "--limit", "2"])
+            .contains(&format!("tho list --limit 2 --before {b}"))
+    );
+    let d = submit("fourth");
+    assert_eq!(page(&b), [f.status(&a)]);
+    assert!(page(&a).is_empty());
+    assert_eq!(page(&c), [f.status(&b), f.status(&a)]);
+    assert!(
+        !f.ok(&["list", "--limit", "2", "--before", &c])
+            .contains("--before")
+    );
+    assert_eq!(f.list()[0]["run_id"], d);
+    f.stop();
+}
+
+#[test]
+fn large_history_keeps_unavailable_runs_discoverable_and_controls_responsive() {
+    let f = Fixture::new();
+    let id = f.begin();
+    // A full listing would exceed the 8 MiB response cap even counting
+    // only the destination and its repetition in the missing-run diagnostic.
+    let mut parent = f.dir.clone();
+    for _ in 0..4 {
+        parent.push("x".repeat(180));
+    }
+    fs::create_dir_all(&parent).unwrap();
+    const COUNT: usize = 6000;
+    let key = |n: usize| format!("run-{n:032x}");
+    let mut db = rusqlite::Connection::open(f.dir.join(".tho/runs.sqlite3")).unwrap();
+    let tx = db.transaction().unwrap();
+    {
+        let mut insert = tx.prepare("INSERT INTO runs VALUES (?,?,0)").unwrap();
+        for n in 1..=COUNT {
+            insert
+                .execute((key(n), parent.join(n.to_string()).to_str().unwrap()))
+                .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    let recent = f.list();
+    assert_eq!(recent.len(), 25);
+    for (offset, entry) in recent.iter().enumerate() {
+        assert_eq!(entry["run_id"], key(COUNT - offset));
+        assert!(entry["diagnostic"].is_string());
+        assert!(serde_json::to_vec(entry).unwrap().len() * COUNT > 8 * 1024 * 1024);
+    }
+    // Leave a large response unread while another client controls the worker.
+    let mut stalled = UnixStream::connect(f.dir.join(".tho/daemon.sock")).unwrap();
+    stalled
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    writeln!(stalled, "{}", serde_json::json!({"list":{"limit":100}})).unwrap();
+    let mut start = [0; 8];
+    stalled.read_exact(&mut start).unwrap();
+    assert_eq!(&start, b"{\"List\":");
+    f.ok(&["pause", &id]);
+    assert_eq!(f.status(&id)["state"], "pause_pending");
+    let last: Vec<Value> =
+        serde_json::from_str(&f.ok(&["list", "--before", &key(2), "--json"])).unwrap();
+    assert_eq!(last.len(), 2);
+    assert_eq!(last[0]["run_id"], key(1));
+    assert_eq!(last[1]["run_id"], id);
+    assert_eq!(last[1]["state"], "pause_pending");
+    f.ok(&["cancel", &id]);
+    f.state(&id, "cancelled");
+    f.calls(3);
+    f.fail(&EXTRA, "busy");
     f.stop();
 }
 

@@ -314,9 +314,9 @@ impl Owner {
             )),
             Request::Stop => Ok(Reply::Stopped),
             Request::Submit { submission, out } => self.submit(&submission, &out),
-            Request::List => Ok(Reply::List(
-                self.index
-                    .entries()?
+            Request::List { limit, before } => {
+                let (page, next) = self.index.page(limit, before.as_deref())?;
+                let entries = page
                     .into_iter()
                     .map(|entry| match self.inspect(&entry) {
                         Ok(view) => Listing::Run(Box::new(view)),
@@ -326,8 +326,9 @@ impl Owner {
                             diagnostic: e.to_string(),
                         },
                     })
-                    .collect(),
-            )),
+                    .collect();
+                Ok(Reply::List { entries, next })
+            }
             Request::Status(id) => Ok(Reply::Status(Box::new(
                 self.inspect(&self.index.lookup(&id)?)?,
             ))),

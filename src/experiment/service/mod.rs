@@ -26,6 +26,8 @@ pub(crate) use server::serve;
 const SOCKET: &str = "daemon.sock";
 const MAX_REQUEST: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
+pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
@@ -42,7 +44,7 @@ pub(crate) enum Request {
     Ping,
     Stop,
     Submit { submission: PathBuf, out: PathBuf },
-    List,
+    List { limit: u16, before: Option<String> },
     Status(String),
     Control { id: String, action: Control },
 }
@@ -55,7 +57,10 @@ enum Reply {
         run_id: String,
         deadline_unix_ms: u64,
     },
-    List(Vec<Listing>),
+    List {
+        entries: Vec<Listing>,
+        next: Option<String>,
+    },
     Status(Box<Snapshot>),
     Error(String),
 }
@@ -180,20 +185,34 @@ pub(crate) fn request(mut request: Request, json: bool) -> Result<String, Error>
         Reply::Accepted { run_id, .. } => Ok(run_id),
         Reply::Status(snapshot) if json => Ok(serde_json::to_string(&snapshot)?),
         Reply::Status(snapshot) => Ok(snapshot.render()),
-        Reply::List(entries) if json => Ok(serde_json::to_string(&entries)?),
-        Reply::List(entries) if entries.is_empty() => Ok("daemon ready. No managed runs".into()),
-        Reply::List(entries) => Ok(entries
-            .into_iter()
-            .map(|entry| match entry {
-                Listing::Run(view) => view.render(),
-                Listing::Unavailable {
-                    run_id,
-                    destination,
-                    diagnostic,
-                } => format!("{run_id} at {destination:?} unavailable: {diagnostic:?}"),
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")),
+        Reply::List { entries, .. } if json => Ok(serde_json::to_string(&entries)?),
+        Reply::List { entries, .. } if entries.is_empty() => Ok(match request {
+            Request::List {
+                before: Some(_), ..
+            } => "No older managed runs".into(),
+            _ => "daemon ready. No managed runs".into(),
+        }),
+        Reply::List { entries, next } => {
+            let count = entries.len();
+            let mut text = entries
+                .into_iter()
+                .map(|entry| match entry {
+                    Listing::Run(view) => view.render(),
+                    Listing::Unavailable {
+                        run_id,
+                        destination,
+                        diagnostic,
+                    } => format!("{run_id} at {destination:?} unavailable: {diagnostic:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if let Some(id) = next {
+                text.push_str(&format!(
+                    "\n\nFor older runs, use tho list --limit {count} --before {id}"
+                ));
+            }
+            Ok(text)
+        }
         _ => Err(invalid("unexpected daemon reply")),
     }
 }
