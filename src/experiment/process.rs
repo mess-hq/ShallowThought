@@ -221,16 +221,15 @@ impl<'a> Local<'a> {
                 "cannot stop evaluator group: {error}"
             )));
         }
-        if matches!(reason, Ok(Some(Status::Cancelled))) {
-            // A successful group signal alone need not mean every member
-            // has exited yet. Never transfer this probe to a new owner.
-            let until = Instant::now() + Duration::from_millis(500);
-            while test_kill_process_group(pid) != Err(Errno::SRCH) {
-                if Instant::now() >= until {
-                    return Err(io::Error::other("cannot confirm evaluator group cleanup"));
-                }
-                thread::sleep(Duration::from_millis(5));
+        // A successful group signal alone need not mean every member has
+        // exited yet, even on a normal exit, timeout or output overflow.
+        // Never transfer this probe to a new owner.
+        let until = Instant::now() + Duration::from_millis(500);
+        while test_kill_process_group(pid) != Err(Errno::SRCH) {
+            if Instant::now() >= until {
+                return Err(io::Error::other("cannot confirm evaluator group cleanup"));
             }
+            thread::sleep(Duration::from_millis(5));
         }
         match reason {
             Ok(Some(reason)) => return Ok(reason),

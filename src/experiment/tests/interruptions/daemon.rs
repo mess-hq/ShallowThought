@@ -119,6 +119,8 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
         ("reserved", 0),
         ("frozen", 0),
         ("candidate", 3),
+        ("candidate-time", 5),
+        ("prepared", 5),
         ("rename", 5),
     ] {
         let f = fixture();
@@ -150,7 +152,7 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
         assert_eq!(found.as_array().unwrap().len(), 1);
         assert_eq!(found[0]["run_id"], id);
         assert_eq!(found[0]["deadline_unix_ms"], before["deadline_unix_ms"]);
-        if point == "rename" {
+        if count == 5 {
             assert_eq!(found[0]["publication"], "published");
         } else {
             assert_eq!(found[0]["state"], "interrupted");
@@ -189,6 +191,48 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
         );
         restarted.stop(&f);
     }
+}
+
+#[test]
+fn crash_with_a_durable_intent_before_spawn_never_grants_a_retry() {
+    let f = fixture();
+    let mut service = f.serve("intent");
+    finish(&mut f.client(SUBMIT), "");
+    service.checkpoint("intent");
+    service.crash();
+    let before = f.snapshot();
+    let id = before["run_id"].as_str().unwrap();
+    assert_eq!(before["outstanding"]["step"], "version");
+    f.calls(&[]);
+
+    // Only this test knows that the OS never saw the spawn. A new owner
+    // must treat the intent exactly like a lost, possibly live attempt.
+    for _ in 0..2 {
+        let mut restarted = f.serve("");
+        let found = f.json("tho list --json");
+        assert_eq!(found[0]["state"], "blocked");
+        assert_eq!(found[0]["cleanup"], "unconfirmed");
+        assert_eq!(found[0]["outstanding"], before["outstanding"]);
+        assert_eq!(found[0]["run_id"], id);
+        assert_eq!(found[0]["deadline_unix_ms"], before["deadline_unix_ms"]);
+        finish(&mut f.client(SUBMIT), "");
+        finish(
+            &mut f.client(&format!("tho resume --trust-local {id}")),
+            "completion unknown",
+        );
+        finish(&mut f.client(&SUBMIT.replace("result", "other")), "busy");
+        restarted.stop(&f);
+        f.calls(&[]);
+    }
+    let end = f.snapshot();
+    println!(
+        "daemon SIGKILL before spawn: {id} -> {}, outstanding {} -> {}, deadline {} -> {}, calls 0 -> 0, blocked",
+        end["run_id"],
+        before["outstanding"]["id"],
+        end["outstanding"]["id"],
+        before["deadline_unix_ms"],
+        end["deadline_unix_ms"],
+    );
 }
 
 #[test]

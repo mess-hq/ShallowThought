@@ -171,7 +171,7 @@ impl Fixture {
     fn active(&self) {
         // A reused PTY may still echo the previous release line.
         let mut byte = [0];
-        until(|| matches!((&self.gate).read(&mut byte), Ok(1)) && byte == [b'x']);
+        until(|| matches!((&self.gate).read(&mut byte), Ok(1)) && byte[0] == b'x');
         self.calls(3);
     }
     fn release(&self) {
