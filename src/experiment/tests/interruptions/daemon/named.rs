@@ -428,6 +428,28 @@ fn integrity_checks_bind_the_plan_to_frozen_inputs_and_the_accepted_budget() {
 }
 
 #[test]
+fn a_named_journal_cannot_be_recovered_under_the_legacy_schema() {
+    let f = fixture();
+    let draft = project(&f, false);
+    let run = SUBMIT_NAMED.replace("--detach --json", "--foreground");
+    let mut cmd = f.client(&run);
+    cmd.current_dir(&draft);
+    kill(pause(&mut cmd, "candidate"));
+    // An older owner accepts only schema 1. A named run must never appear
+    // there, or it could recover with the legacy budget and no plan.
+    Connection::open(f.database())
+        .unwrap()
+        .execute_batch("PRAGMA user_version=1")
+        .unwrap();
+    finish(
+        &mut f.client("tho resume --trust-local result"),
+        "unsupported recovery schema 1 for this frozen definition",
+    );
+    assert!(!f.out.exists());
+    f.calls(&ALL[..3]);
+}
+
+#[test]
 fn copied_record_cannot_substitute_another_plan_under_a_new_checksum() {
     let f = fixture();
     let draft = project(&f, false);
