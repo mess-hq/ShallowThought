@@ -41,7 +41,7 @@ fn foreground(
     context: impl FnOnce() -> io::Result<String>,
 ) -> Result<Store, Error> {
     if let Some(path) = submission {
-        let store = Store::create(path, out, build, context, cancel, None)?;
+        let store = Store::freeze(path, out, build, context, cancel, None)?.open()?;
         #[cfg(test)]
         super::tests::checkpoint("freeze");
         Ok(store)
@@ -393,7 +393,12 @@ fn execute(
         let mut store = lock(owner)?;
         let step = match advance(&mut store, cancel.load(Ordering::Relaxed))? {
             Next::Done(result) => return Ok(result),
-            Next::Paused => return Ok("paused".into()),
+            Next::Paused => {
+                drop(store);
+                #[cfg(test)]
+                super::tests::checkpoint("paused");
+                return Ok("paused".into());
+            }
             Next::Need(step) => step,
         };
         if !checked {

@@ -57,6 +57,23 @@ impl Fixture {
         )
         .unwrap()
     }
+    fn wait_state(&self, id: &str, state: &str) -> Value {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let view = self.json(&format!("tho status {id} --json"));
+            if view["state"] == state {
+                return view;
+            }
+            assert!(Instant::now() < until, "expected {state}, got {view}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    fn submit_and_wait(&self, out: &str) {
+        let receipt = self.json(&format!("{} --json", SUBMIT.replace("result", out)));
+        let end = self.wait_state(receipt["run_id"].as_str().unwrap(), "finished");
+        assert_eq!(end["result"], "passed");
+        assert_eq!(end["publication"], "published");
+    }
     fn serve(&self, point: &str) -> Daemon {
         let mut child = self
             .client("tho daemon serve")
@@ -94,6 +111,9 @@ impl Daemon {
             .unwrap();
         assert_eq!(line.trim(), format!("ready {point}"));
     }
+    fn release(&mut self) {
+        self.0.stdin.as_mut().unwrap().write_all(b"x").unwrap();
+    }
     fn crash(&mut self) {
         self.0.kill().unwrap();
         assert_eq!(self.0.wait().unwrap().signal(), Some(9));
@@ -111,6 +131,108 @@ impl Drop for Daemon {
             let _ = self.0.wait();
         }
     }
+}
+
+#[test]
+fn losing_the_freeze_to_a_foreground_run_releases_the_reservation() {
+    let f = fixture();
+    let mut service = f.serve("install");
+    let detached = f
+        .client(SUBMIT)
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    service.checkpoint("install");
+    finish(
+        &mut f.client("tho run source/proposal.json --out result"),
+        "",
+    );
+    let winner = f.snapshot();
+    assert_eq!(winner["result"], "passed");
+    service.release();
+    let lost = detached.wait_with_output().unwrap();
+    assert_eq!(lost.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&lost.stderr).contains("cannot create"));
+    assert_eq!(f.json("tho list --json"), json!([]));
+    f.calls(&ALL);
+
+    // Let the next install pass through the same checkpoint.
+    service.release();
+    f.submit_and_wait("second");
+    service.stop(&f);
+    let mut restarted = f.serve("");
+    f.submit_and_wait("third");
+    assert_eq!(f.json("tho list --json").as_array().unwrap().len(), 2);
+    assert_eq!(f.snapshot(), winner);
+    f.calls(&ALL.repeat(3));
+    restarted.stop(&f);
+}
+
+#[test]
+fn failure_reopening_an_installed_run_preserves_its_identity() {
+    let f = fixture();
+    let mut service = f.serve("installed");
+    let mut detached = f
+        .client(SUBMIT)
+        .stderr(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    service.checkpoint("installed");
+    let before = f.snapshot();
+    let saved = f.root.path().join("saved");
+    fs::rename(f.database(), &saved).unwrap();
+    service.release();
+    assert_eq!(detached.wait().unwrap().code(), Some(1));
+    let found = f.json("tho list --json");
+    assert_eq!(found[0]["run_id"], before["run_id"]);
+    assert!(found[0]["diagnostic"].is_string());
+    finish(&mut f.client(&SUBMIT.replace("result", "other")), "busy");
+    service.stop(&f);
+
+    fs::rename(saved, f.database()).unwrap();
+    let mut restarted = f.serve("");
+    let run = &f.json("tho list --json")[0];
+    assert_eq!(run["run_id"], before["run_id"]);
+    assert_eq!(run["deadline_unix_ms"], before["deadline_unix_ms"]);
+    assert_eq!(run["state"], "interrupted");
+    f.calls(&[]);
+    let id = run["run_id"].as_str().unwrap();
+    finish(&mut f.client(&format!("tho resume --trust-local {id}")), "");
+    assert_eq!(f.wait_state(id, "finished")["result"], "passed");
+    f.calls(&ALL);
+    restarted.stop(&f);
+}
+
+#[test]
+fn cancellation_during_pause_cleanup_publishes_and_releases_the_slot() {
+    let f = fixture();
+    let mut service = f.serve("candidate,paused");
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    let id = receipt["run_id"].as_str().unwrap();
+    service.checkpoint("candidate");
+    finish(&mut f.client(&format!("tho pause {id}")), "");
+    service.release();
+    service.checkpoint("paused");
+    let before = f.snapshot();
+    finish(&mut f.client(&format!("tho cancel {id}")), "");
+    service.release();
+
+    let end = f.wait_state(id, "cancelled");
+    assert_eq!(end["completed"], before["completed"]);
+    assert_eq!(end["deadline_unix_ms"], before["deadline_unix_ms"]);
+    assert_eq!(end["cancel_requested"], true);
+    assert_eq!(end["cleanup"], "confirmed");
+    assert_eq!(end["result"], "unresolved");
+    assert_eq!(end["publication"], "published");
+    assert_eq!(f.record()["verdict"], "unresolved");
+    f.calls(&ALL[..3]);
+    // The next candidate needs no pause or cancellation.
+    service.release();
+    f.submit_and_wait("second");
+    f.calls(&[&ALL[..3], &ALL].concat());
+    service.stop(&f);
 }
 
 #[test]
@@ -249,7 +371,7 @@ fn lose_the_client_between_acceptance_and_reply() {
     kill(client);
     // The worker is still committing observations while the reply is held.
     let before = f.json("tho status result --json");
-    service.0.stdin.take().unwrap().write_all(b"x").unwrap();
+    service.release();
     let found = f.json("tho list --json");
     assert_eq!(found[0]["run_id"], before["run_id"]);
     let receipt = f.json(&format!("{SUBMIT} --json"));

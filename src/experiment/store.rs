@@ -145,15 +145,31 @@ pub(super) fn random_id(db: &Connection) -> Result<String, Error> {
     Ok(db.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?)
 }
 
+// The rename commits the freeze. Keep the directory lock across the
+// subsequent reopen, which can fail independently of installation.
+pub(super) struct Frozen {
+    out: PathBuf,
+    dir: PathBuf,
+    owner: Option<DirectoryLock>,
+}
+
+impl Frozen {
+    pub fn open(self) -> Result<Store, Error> {
+        #[cfg(test)]
+        super::tests::checkpoint("installed");
+        Store::load(self.out, self.dir, self.owner, false)
+    }
+}
+
 impl Store {
-    pub fn create(
+    pub fn freeze(
         submission: &Path,
         out: &Path,
         build: &str,
         context: impl FnOnce() -> std::io::Result<String>,
         cancel: &AtomicBool,
         managed_id: Option<&str>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Frozen, Error> {
         let deadline_ms = now_ms()? + BUDGET.as_millis() as u64;
         let (out, dir) = paths(out)?;
         bundle::check_destination(&out)?;
@@ -196,6 +212,8 @@ impl Store {
         tx.execute("INSERT INTO run VALUES (1,?,?)", (&bytes, digest(&bytes)))?;
         tx.commit()?;
         drop(db);
+        #[cfg(test)]
+        super::tests::checkpoint("install");
         renameat_with(CWD, tmp.path(), CWD, &dir, RenameFlags::NOREPLACE).map_err(|e| {
             Error::Invalid(format!(
                 "cannot create {}: {e}. For an existing run use tho status",
@@ -203,7 +221,7 @@ impl Store {
             ))
         })?;
         let _ = tmp.keep();
-        Self::load(out, dir, owner, false)
+        Ok(Frozen { out, dir, owner })
     }
 
     pub fn open(out: &Path, read_only: bool) -> Result<Self, Error> {

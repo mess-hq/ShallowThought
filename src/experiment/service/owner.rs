@@ -79,24 +79,30 @@ impl Owner {
         Ok(owner)
     }
 
+    // No authority to dispatch. A pause can become a cancellation while
+    // the worker is cleaning up its cache after the last admission check.
+    fn settle(&mut self, store: &mut Store) -> Result<(), Error> {
+        if store.journal.pending.is_some() || published(store) {
+            return Ok(());
+        }
+        match recovery::advance(store, false) {
+            Ok(Next::Paused | Next::Need(_)) => {
+                self.expires
+                    .insert(store.journal.run_id.clone(), store.journal.deadline_ms);
+            }
+            Ok(Next::Done(_)) | Err(Error::Unresolved(_)) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
     fn reconcile(&mut self, entry: &Entry) {
         let id = &entry.id;
         self.expires.remove(id);
         self.errors.remove(id);
-        let result = (|| {
-            let mut store = entry.open(false)?;
-            if store.journal.pending.is_some() || published(&store) {
-                return Ok(());
-            }
-            match recovery::advance(&mut store, false) {
-                Ok(Next::Paused | Next::Need(_)) => {
-                    self.expires.insert(id.clone(), store.journal.deadline_ms);
-                }
-                Ok(Next::Done(_)) | Err(Error::Unresolved(_)) => {}
-                Err(e) => return Err(e),
-            }
-            Ok::<_, Error>(())
-        })();
+        let result = entry
+            .open(false)
+            .and_then(|mut store| self.settle(&mut store));
         match result {
             // A concurrent path reader can briefly prevent reconciliation.
             // Revisit the journal without ever granting dispatch authority.
@@ -121,16 +127,15 @@ impl Owner {
                 .handle
                 .join()
                 .unwrap_or_else(|_| Err(invalid("execution worker failed")));
-            match result {
+            let settled = match result {
                 Ok(_) | Err(Error::Unresolved(_)) => {
-                    let store = recovery::lock(&worker.store)?;
-                    if !published(&store) {
-                        self.expires.insert(id, store.journal.deadline_ms);
-                    }
+                    let mut store = recovery::lock(&worker.store)?;
+                    self.settle(&mut store)
                 }
-                Err(error) => {
-                    self.errors.insert(id, error.to_string());
-                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = settled {
+                self.errors.insert(id, error.to_string());
             }
         }
         let now = now_ms()?;
@@ -202,7 +207,7 @@ impl Owner {
         let id = self.index.reserve(path)?;
         #[cfg(test)]
         super::super::tests::checkpoint("reserved");
-        let store = match Store::create(
+        let frozen = match Store::freeze(
             submission,
             &out,
             &self.build,
@@ -210,18 +215,15 @@ impl Owner {
             &AtomicBool::new(false),
             Some(&id),
         ) {
-            Ok(store) => store,
+            Ok(frozen) => frozen,
             Err(e) => {
-                // An error reopening the renamed database must not orphan it.
-                if dir
-                    .symlink_metadata()
-                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
-                {
-                    self.index.abort(&id)?;
-                }
+                // A competing owner may have installed its own directory.
+                // Only our provisional mapping belongs to this failed freeze.
+                self.index.abort(&id)?;
                 return Err(e);
             }
         };
+        let store = frozen.open()?;
         #[cfg(test)]
         super::super::tests::checkpoint("frozen");
         self.index.confirm(&id)?;
