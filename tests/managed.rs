@@ -1552,9 +1552,32 @@ fn cross_version() {
     let busy = command(&f, &other, &["daemon", "start"]).output().unwrap();
     assert_eq!(busy.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&busy.stderr).contains("busy"));
-    assert_eq!(second, f.ok(&["daemon", "status"]));
+    // Selecting an ID immediately after a menu refresh must not require
+    // retiring the very owner the menu is observing.
+    let select = |active: bool| {
+        let (mut master, slave) = terminal_pair();
+        let mut menu = command(&f, &other, &[])
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave)
+            .spawn()
+            .unwrap();
+        assert!(read_until(&mut master, "to quit").contains(&id));
+        writeln!(master, "{id}").unwrap();
+        if active {
+            assert!(read_frame(&mut master).contains("candidate"));
+            master.write_all(b"q\n").unwrap();
+        } else {
+            assert!(read_until(&mut master, "Passed").contains(&id));
+        }
+        wait(&mut menu);
+        success(menu.wait_with_output().unwrap());
+        assert_eq!(second, f.ok(&["daemon", "status"]));
+    };
+    select(true);
+    f.calls(3);
     f.release();
     f.state(&id, "finished");
+    select(false);
     f.stop();
     f.calls(5);
     println!("idle handoff {first} -> {second}, busy replacement refused for {id}");

@@ -82,8 +82,9 @@ is normal on first use. Inspection by destination also works offline.
 Prefix a literal directory name shaped like a run ID with `./`.
 
 `attach` refreshes about twice per second while work is active. Multiple
-observers may come and go. Losing a terminal or output pipe disconnects
-only that observer. Check `outstanding`, `completed`, `cleanup`, `publication`
+observers may come and go. A different build with the same protocol can
+watch the run without replacing its owner. Losing a terminal or output pipe
+disconnects only that observer. Check `outstanding`, `completed`, `cleanup`, `publication`
 and `next_action` before making another decision.
 
 | Command | Effect |

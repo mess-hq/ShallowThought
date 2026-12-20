@@ -196,10 +196,16 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
         )),
         _ => e,
     };
-    let Some(dir) = home(ensure && !matches!(request, Request::Attach(_))).map_err(unsent)? else {
+    let attaching = matches!(request, Request::Attach(_));
+    let Some(dir) = home(ensure && !attaching).map_err(unsent)? else {
         return offline(None, request);
     };
-    let executable = ensure.then(executable).transpose().map_err(unsent)?;
+    // A compatible owner can reconcile and display its own evidence. Asking
+    // it to retire here would conflict with the menu's live observation.
+    let executable = (ensure && !attaching)
+        .then(executable)
+        .transpose()
+        .map_err(unsent)?;
     let mut candidate = None;
     let mut lost = false;
     let mut rejected = false;
@@ -214,7 +220,7 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                 if !ensure {
                     return offline(Some(&dir), request);
                 }
-                if matches!(request, Request::Attach(_)) {
+                if attaching {
                     let reply = offline(Some(&dir), request)?;
                     if matches!(&reply, Reply::Status(view) if view.complete()) {
                         return Ok(reply);

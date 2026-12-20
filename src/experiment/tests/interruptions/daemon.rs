@@ -685,10 +685,15 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
     };
     owner.checkpoint("candidate");
     finish(&mut different(), "busy");
+    let id = receipt["run_id"].as_str().unwrap();
+    finish(
+        f.client(&format!("tho attach {id}"))
+            .env("THO_TEST_OLD_PROTOCOL", "1"),
+        "busy",
+    );
     assert!(owner.0.try_wait().unwrap().is_none());
     f.calls(&ALL[..3]);
     owner.release();
-    let id = receipt["run_id"].as_str().unwrap();
     let end = f.wait_state(id, "finished");
     finish(&mut different(), "");
     owner.exited();
