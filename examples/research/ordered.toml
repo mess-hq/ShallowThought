@@ -1,0 +1,5 @@
+version = 1
+claim = "Using a set preserves the order of first occurrences."
+candidate = "ordered.go"
+evaluator = "dedup"
+budget_seconds = 240

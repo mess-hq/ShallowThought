@@ -6,6 +6,43 @@ Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
 tests whether a faster implementation preserves first-occurrence order.
 
+## Define and inspect a local investigation
+
+Put a [release build](#build-and-run-from-source) of `tho` on your PATH.
+In a disposable directory, create an editable project with two campaigns
+and one shared evaluator. Repeating `init` preserves existing files.
+Validation and previews need no Go installation or running service.
+
+```sh
+project=$(mktemp -d)
+results=$(mktemp -d)
+cd "$project" || exit 1
+tho init
+tho validate
+tho plan ordered
+tho plan ordered --json
+```
+
+Review the plan and code before running them. **Use only trusted local
+code.** Execution needs Linux or macOS, `/bin/sh`, `mv` and Go 1.21 or
+newer. It runs with your permissions without a sandbox or memory limit.
+Let `attach` finish before submitting the second campaign.
+
+```sh
+id=$(tho run ordered --out "$results/ordered" --detach)
+tho attach "$id"
+tho status "$id" --json
+tho run sorted --out "$results/sorted"
+```
+
+Ordered should pass six cases and record two timings. Sorted should
+fail on first-occurrence order and skip timing. The accepted plan ID
+in status and `report.txt` identifies the frozen definition and inputs.
+After acceptance, editing `ordered.toml` or its candidate affects only a
+new submission. See the [file format and recovery walkthrough](docs/investigations.md)
+for operator limits, projects beside a checkout, and the repeatable pause,
+edit and replay test. Existing JSON paths still work as shown below.
+
 ## Start in one terminal and return in another
 
 Use a [release build](#build-and-run-from-source) of `tho` on your PATH,
@@ -65,9 +102,10 @@ exits 0. A successful `tho attach` also exits 0 for any verdict.
 `--foreground` conflicts with `--detach` and `--json`. For `run`, JSON requires
 `--detach`. Foreground runs are inspected and recovered by destination.
 Managed experiments use one execution slot across projects. Each submission
-uses the calling shell's paths and tool search order. The same five-minute
-budget, frozen inputs, evaluator, process supervision and portable v1
-evidence format apply in both modes.
+uses the calling shell's paths and tool search order. Both modes use the
+same evaluator, process supervision and frozen inputs. JSON submissions
+keep their five-minute budget and portable v1 record. Named campaigns
+can request shorter budgets and include their plan in a v2 record.
 
 ### Inspect and control an experiment
 
@@ -97,8 +135,8 @@ and `next_action` before making another decision.
 | `tho resume --trust-local RUN_ID` | Explicitly allow only missing, never-started steps after verifying the frozen build, tools and deadline. |
 | `tho cancel RUN_ID` | Permanently close admission and ask the owner to stop the active group. Check `cleanup` for confirmation. |
 
-A settled pause keeps the slot. The original 300 seconds include pause
-and downtime. Expiry with missing work leaves the result unresolved.
+A settled pause keeps the slot. The original budget includes pause and
+downtime. Expiry with missing work leaves the result unresolved.
 There is no queue or automatic retry. Foreground recovery cannot override
 managed controls.
 
@@ -112,6 +150,8 @@ Install a C compiler too. For the walkthrough, put the resulting
 The `rusqlite` dependency builds bundled SQLite so
 Linux and macOS use the same database features without a server, SQLite CLI
 or system SQLite development package.
+The `toml` dependency parses versioned definitions with Serde and rejects
+duplicate keys. The CLI never executes a configuration script.
 
 ```sh
 cargo build --locked --release
@@ -193,8 +233,9 @@ evaluator call. An interruption between steps needs an explicit
 Recorded pauses and cancellations survive restarts.
 
 If an acceptance reply was lost, inspect the original destination and ID
-first. Repeating the same six inputs at the same destination recovers the
-original ID and deadline. Changed inputs conflict. If a frozen journal
+first. Repeating the same named plan or the same six JSON submission
+inputs at the same destination recovers the original ID and deadline.
+Changed plans or inputs conflict. If a frozen journal
 cannot reopen, restore access and keep the original mapping. The owner
 must verify the ID and destination before dispatch or control.
 
@@ -274,11 +315,11 @@ the code you trust before granting `--trust-local` to `resume` or `replay`.
   investigate the process tree and any effects independently, and never
   signal a process based on a recorded PID. Only after accounting for the
   work, use a new destination for a separately authorized experiment.
-* **Cancellation or expiry.** The original 300 seconds include downtime.
+* **Cancellation or expiry.** The original budget includes downtime.
   Ctrl-C, termination and hangup request cancellation. A recorded stop closes
   admission. Resume can still publish an established result. A missing
   required measurement leaves the evaluation unresolved. A stop before
-  launch appears in v1 as a failed step with empty streams and is distinct
+  launch appears in the record as a failed step with empty streams and is distinct
   from a completed invocation in local status.
 * **Publication trouble.** Resume verifies every file before acknowledging
   a matching rename. Repeating it on a published result runs nothing.
@@ -321,7 +362,9 @@ long fields. Read the full claim in `submission.json` and the full observations
 in the raw output files.
 
 The versioned `record.json` lists the build, commands, status, elapsed time,
-SHA-256 digests and verdict. Each attempted step has raw `.stdout` and
+SHA-256 digests and verdict. For named campaigns it also contains the
+[effective plan and definition digests](docs/investigations.md#what-the-plan-id-covers).
+Each attempted step has raw `.stdout` and
 `.stderr` files, including the tool version in `version.stdout`. The report
 is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.

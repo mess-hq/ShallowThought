@@ -24,6 +24,13 @@ publication. Only trusted resume may add the two missing timings. Unknown
 cleanup must retain the slot. Keep these local checks separate from live
 provider qualification.
 
+**Named investigations (ST.1e).** [Preview a local campaign](docs/investigations.md)
+offline. Pause after the third committed call, edit the four definitions
+and move the source away. Recover under the original ID, plan and deadline.
+Verify that only the two timings run. Submit the same name again to a new
+destination and show the changed plan and rejection. Check both portable
+replays and refuse a damaged input before launching a tool.
+
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?
 

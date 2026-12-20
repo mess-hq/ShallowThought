@@ -14,7 +14,7 @@ use serde_json::json;
 use super::bundle::{self, Bundle};
 use super::process::{self, Status};
 use super::store::{Managed, Publication, Store, now_ms};
-use super::{Assessment, Capture, Error, Failure, Local, Step, assess, report, verdict};
+use super::{Assessment, Capture, Error, Failure, Local, Source, Step, assess, report, verdict};
 
 /// Continue only trusted frozen code, or finish a pending publication.
 pub fn resume(out: &Path, build: &str, cancel: &AtomicBool) -> Result<String, Error> {
@@ -22,7 +22,7 @@ pub fn resume(out: &Path, build: &str, cancel: &AtomicBool) -> Result<String, Er
 }
 
 pub(super) fn local(
-    submission: Option<&Path>,
+    submission: Option<&Source>,
     out: &Path,
     build: &str,
     cancel: &AtomicBool,
@@ -39,7 +39,7 @@ pub(super) fn local(
 }
 
 fn foreground(
-    submission: Option<&Path>,
+    submission: Option<&Source>,
     out: &Path,
     build: &str,
     cancel: &AtomicBool,
@@ -148,7 +148,11 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
         }
         return Ok(Progress::Need(step));
     }
-    let mut bundle = Bundle::new(&store.experiment.inputs, &journal.build);
+    let mut bundle = Bundle::new(
+        &store.experiment.inputs,
+        &journal.build,
+        journal.plan.as_ref(),
+    );
     for c in &journal.completed {
         bundle.append(c.intent.step, c.elapsed_ms, &c.capture);
     }
@@ -254,11 +258,15 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
         let completed: Vec<_> = journal.completed.iter().map(|c| json!({
             "step": c.intent.step, "id": c.intent.id, "status": c.capture.status, "elapsed_ms": c.elapsed_ms
         })).collect();
-        return Ok(json!({
+        let mut snapshot = json!({
             "run_id": journal.run_id, "deadline_unix_ms": journal.deadline_ms, "expired": expired,
             "owner_active": store.active, "completed": completed, "outstanding": journal.pending,
             "closed": journal.closed, "required": next, "result": result, "publication": publication, "next_action": action
-        }).to_string());
+        });
+        if let Some(id) = journal.plan_id() {
+            snapshot["plan_id"] = id.into();
+        }
+        return Ok(snapshot.to_string());
     }
     let mut lines = vec![
         format!("Run          {}", journal.run_id),
@@ -268,6 +276,9 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
             if expired { " (expired)" } else { "" }
         ),
     ];
+    if let Some(id) = journal.plan_id() {
+        lines.push(format!("Plan ID      {id}"));
+    }
     for c in &journal.completed {
         lines.push(format!(
             "Completed    {:14} {} ({} ms)",
@@ -306,7 +317,8 @@ pub(super) fn drive(
     context: impl Fn() -> io::Result<String>,
     mut invoke: impl FnMut(&super::Inputs, Step, &Path, Instant) -> Capture,
 ) -> Result<String, Error> {
-    let store = foreground(submission, out, build, cancel, &context)?;
+    let source = submission.map(|path| Source::File(path.to_owned()));
+    let store = foreground(source.as_ref(), out, build, cancel, &context)?;
     execute(
         &Mutex::new(store),
         build,
@@ -452,8 +464,12 @@ fn publish(store: &mut Store, outcome: Outcome, publication: Destination) -> Res
         intent.acknowledged = true;
         store.save()?;
     }
-    Ok(outcome
+    let mut description = outcome
         .result
         .map_err(|e| Error::Unresolved(e.to_string()))?
-        .describe())
+        .describe();
+    if let Some(id) = store.journal.plan_id() {
+        description.push_str(&format!("\nPlan ID      {id}"));
+    }
+    Ok(description)
 }

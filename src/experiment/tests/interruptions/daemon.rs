@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod named;
+
 const SUBMIT: &str = "tho run source/proposal.json --out result --detach";
 
 fn fixture() -> Fixture {
@@ -21,16 +23,19 @@ if [ "$1" != version ]; then
     step=baseline
     impl=
     read -r impl < implementation || :
-    if [ "$impl" = optimized ]; then step=candidate; fi
+    if [ "$impl" = optimized ] || [ "$impl" = sorted ]; then step=candidate; fi
     if [ "$1" = time ]; then step=$step-time; fi
 fi
 printf '%s\n' "$step" >> "$PATH/calls"
 case "$1" in
     version) printf 'fixture v1\n' ;;
-    check) printf '%s\n' '{CORRECT}' ;;
+    check)
+        if [ "$impl" = sorted ]; then printf '%s\n' '{}'
+        else printf '%s\n' '{CORRECT}'; fi ;;
     time) printf '{{"nanoseconds":5}}\n' ;;
 esac
-"#
+"#,
+            CORRECT.replace("[3,1,2]", "[1,2,3]")
         ),
     )
     .unwrap();

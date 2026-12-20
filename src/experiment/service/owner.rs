@@ -18,7 +18,7 @@ use super::super::{
 };
 use super::registry::{Entry, Registry};
 use super::view::{self, Snapshot};
-use super::{Control, Reply, Request, invalid};
+use super::{Control, Reply, Request, Source, invalid};
 
 struct Worker {
     id: String,
@@ -190,7 +190,7 @@ impl Owner {
 
     fn submit(
         &mut self,
-        submission: &Path,
+        submission: &Source,
         out: &Path,
         inputs: &str,
         search: OsString,
@@ -209,7 +209,7 @@ impl Owner {
                     entry.id
                 ))
             })?;
-            if inputs != store.experiment.inputs.identity()? {
+            if inputs != store.identity()? {
                 return Err(invalid(format!(
                     "conflicting submission at this destination. Inspect tho status {} or choose a new output",
                     entry.id
@@ -383,6 +383,7 @@ pub(super) fn accepted(store: &Store) -> Reply {
     Reply::Accepted {
         run_id: store.journal.run_id.clone(),
         deadline_unix_ms: store.journal.deadline_ms,
+        plan_id: store.journal.plan_id(),
     }
 }
 

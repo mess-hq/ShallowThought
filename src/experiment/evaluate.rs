@@ -42,7 +42,7 @@ impl Contract {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Case {
-    name: String,
+    pub name: String,
     input: Sample,
     expected: Sample,
 }
@@ -113,6 +113,14 @@ pub(super) enum Step {
 }
 
 impl Step {
+    pub const ORDER: [Self; 5] = [
+        Self::Version,
+        Self::Baseline,
+        Self::Candidate,
+        Self::BaselineTime,
+        Self::CandidateTime,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Version => "version",

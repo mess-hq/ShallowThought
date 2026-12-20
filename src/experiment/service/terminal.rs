@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::{DEFAULT_LIST_LIMIT, Error, Reply, Request, client, invalid, run_id, view};
+use super::{DEFAULT_LIST_LIMIT, Error, Reply, Request, Source, client, invalid, run_id, view};
 
 pub(crate) fn run(
-    submission: PathBuf,
+    submission: Source,
     destination: PathBuf,
     detach: bool,
     json: bool,

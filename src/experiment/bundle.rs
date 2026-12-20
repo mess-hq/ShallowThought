@@ -12,16 +12,17 @@ use sha2::{Digest, Sha256};
 
 use super::Error;
 use super::evaluate::{Contract, Step, Verdict};
-use super::process::{BUDGET, Capture, LIMIT, Status};
+use super::plan::{self, Plan};
+use super::process::{Capture, LIMIT, Status};
 
 pub(super) const FILE_LIMIT: usize = 1024 * 1024;
 const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit supplied by tho. Correctness covers only the specified cases. Timings do not establish a speedup.";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Submission {
-    candidate: String,
-    claim: String,
+pub(super) struct Submission {
+    pub candidate: String,
+    pub claim: String,
 }
 
 #[derive(Debug)]
@@ -41,6 +42,64 @@ pub(super) struct Experiment {
     pub contract: Contract,
 }
 
+// An evaluator can be validated even when no campaign selects it. Only the
+// trusted contract names its implementations. The launcher is always fixed.
+pub(super) struct Checks {
+    spec: Contract,
+    contract: Vec<u8>,
+    launcher: Vec<u8>,
+    evaluator: Vec<u8>,
+    baseline: Vec<u8>,
+}
+
+fn filename<'a>(role: &str, name: &'a str) -> Result<&'a str, Error> {
+    if Path::new(name).file_name() != Some(name.as_ref()) {
+        return Err(Error::Invalid(format!(
+            "expected a single file name for {role}"
+        )));
+    }
+    Ok(name)
+}
+
+impl Checks {
+    pub fn load(mut load: impl FnMut(&str, &str) -> Result<Vec<u8>, Error>) -> Result<Self, Error> {
+        let contract = load("contract.json", "contract.json")?;
+        let spec: Contract = serde_json::from_slice(&contract)?;
+        spec.validate()?;
+        Ok(Self {
+            launcher: load("evaluate.sh", "evaluate.sh")?,
+            evaluator: load("evaluator", filename("evaluator", &spec.evaluator)?)?,
+            baseline: load("baseline", filename("baseline", &spec.baseline)?)?,
+            spec,
+            contract,
+        })
+    }
+
+    pub fn with_submission(
+        self,
+        submission: Vec<u8>,
+        load_candidate: impl FnOnce(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<Experiment, Error> {
+        let proposal: Submission = serde_json::from_slice(&submission)?;
+        if proposal.claim.trim().is_empty() {
+            return Err(Error::Invalid("missing submission claim".into()));
+        }
+        let inputs = Inputs {
+            submission,
+            contract: self.contract,
+            launcher: self.launcher,
+            evaluator: self.evaluator,
+            baseline: self.baseline,
+            candidate: load_candidate(filename("candidate", &proposal.candidate)?)?,
+        };
+        Ok(Experiment {
+            inputs,
+            claim: proposal.claim,
+            contract: self.spec,
+        })
+    }
+}
+
 impl Experiment {
     pub fn load(submission: &Path, saved: bool) -> Result<Self, Error> {
         let root = parent(submission);
@@ -58,34 +117,7 @@ impl Experiment {
         mut load: impl FnMut(&str, &str) -> Result<Vec<u8>, Error>,
     ) -> Result<Self, Error> {
         let submission = load("submission.json", "submission.json")?;
-        let contract = load("contract.json", "contract.json")?;
-        let proposal: Submission = serde_json::from_slice(&submission)?;
-        let spec: Contract = serde_json::from_slice(&contract)?;
-        spec.validate()?;
-        if proposal.claim.trim().is_empty() {
-            return Err(Error::Invalid("missing submission claim".into()));
-        }
-        let mut source = |name: &str, role: &str| {
-            if Path::new(name).file_name() != Some(name.as_ref()) {
-                return Err(Error::Invalid(format!(
-                    "expected a single file name for {role}"
-                )));
-            }
-            load(role, name)
-        };
-        let inputs = Inputs {
-            submission,
-            contract,
-            launcher: source("evaluate.sh", "evaluate.sh")?,
-            evaluator: source(&spec.evaluator, "evaluator")?,
-            baseline: source(&spec.baseline, "baseline")?,
-            candidate: source(&proposal.candidate, "candidate")?,
-        };
-        Ok(Self {
-            inputs,
-            claim: proposal.claim,
-            contract: spec,
-        })
+        Checks::load(&mut load)?.with_submission(submission, |name| load("candidate", name))
     }
 }
 
@@ -101,9 +133,12 @@ impl Inputs {
         ]
     }
 
-    // Pin a managed request to all six inputs, including across a lost reply.
-    pub fn identity(&self) -> Result<String, Error> {
-        Ok(digest(&serde_json::to_vec(&self.digests())?))
+    // A named plan binds the same six digests plus the effective definition.
+    pub fn identity(&self, plan: Option<&Plan>) -> Result<String, Error> {
+        match plan {
+            Some(plan) => Ok(plan.plan_id.clone()),
+            None => Ok(digest(&serde_json::to_vec(&self.digests())?)),
+        }
     }
 
     pub fn digests(&self) -> BTreeMap<String, String> {
@@ -120,7 +155,7 @@ pub(super) fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn read(path: &Path, max: usize) -> Result<Vec<u8>, Error> {
+pub(super) fn read(path: &Path, max: usize) -> Result<Vec<u8>, Error> {
     let read_file = || {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
         let file = File::from(open(path, flags, Mode::empty())?);
@@ -154,6 +189,8 @@ pub(super) struct Record {
     version: u32,
     pub tho: String,
     deadline_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
     input_sha256: BTreeMap<String, String>,
     attempts: Vec<Attempt>,
     pub verdict: Verdict,
@@ -185,7 +222,7 @@ pub(super) fn check_destination(out: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-// Render the exact bounded v1 file set before touching the destination. The
+// Render the exact bounded file set before touching the destination. The
 // same bytes are used to recognize a rename whose acknowledgement was lost.
 pub(super) struct Bundle {
     files: BTreeMap<String, Vec<u8>>,
@@ -193,16 +230,17 @@ pub(super) struct Bundle {
 }
 
 impl Bundle {
-    pub fn new(inputs: &Inputs, build: &str) -> Self {
+    pub fn new(inputs: &Inputs, build: &str, plan: Option<&Plan>) -> Self {
         let files = inputs
             .files()
             .into_iter()
             .map(|(name, bytes)| (name.to_owned(), bytes.to_vec()))
             .collect();
         let record = Record {
-            version: 1,
+            version: if plan.is_some() { 2 } else { 1 },
             tho: build.to_owned(),
-            deadline_seconds: BUDGET.as_secs(),
+            deadline_seconds: plan::budget(plan).as_secs(),
+            plan: plan.cloned(),
             input_sha256: inputs.digests(),
             attempts: Vec::new(),
             verdict: Verdict::Unresolved,
@@ -291,8 +329,7 @@ impl Saved {
             return Err(Error::Invalid("record.json checksum mismatch".into()));
         }
         let record: Record = serde_json::from_slice(&bytes)?;
-        if record.version != 1
-            || record.deadline_seconds != BUDGET.as_secs()
+        if !matches!((record.version, &record.plan), (1, None) | (2, Some(_)))
             || record.limitations != LIMITATIONS
             || record.attempts.len() > 5
         {
@@ -309,6 +346,12 @@ impl Saved {
         }
         if digests.len() != record.input_sha256.len() {
             return Err(Error::Invalid("unexpected input in evidence record".into()));
+        }
+        if let Some(plan) = &record.plan {
+            plan.verify(&digests)?;
+        }
+        if record.deadline_seconds != plan::budget(record.plan.as_ref()).as_secs() {
+            return Err(Error::Invalid("invalid evidence record deadline".into()));
         }
         let mut observations = Vec::new();
         for attempt in &record.attempts {
