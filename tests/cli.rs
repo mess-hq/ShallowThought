@@ -262,6 +262,39 @@ fn invalid_definitions_never_reach_managed_startup_or_create_a_run() {
 }
 
 #[test]
+fn an_extensionless_file_is_never_guessed_against_a_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    inspect(root, &["init"]);
+    fs::write(
+        root.join("ordered"),
+        r#"{"candidate":"sorted.go","claim":"literal"}"#,
+    )
+    .unwrap();
+    let project = fs::read_to_string(root.join("tho.toml")).unwrap();
+    let incomplete = project.replace("source = \"source\"\n", "");
+    assert_ne!(project, incomplete);
+    for (text, code, expected) in [
+        // The project registers the name, so both readings would run.
+        (&project, 2, "ambiguous submission ordered"),
+        // A project that cannot be read cannot rule out the campaign.
+        (&incomplete, 1, "missing field `source`"),
+    ] {
+        fs::write(root.join("tho.toml"), text).unwrap();
+        let out = offline(root, &["run", "ordered", "--out", "result", "--foreground"]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{err}");
+        assert!(out.stdout.is_empty());
+        for message in [expected, "./ordered", "--project"] {
+            assert!(err.contains(message), "{err}");
+        }
+        for absent in [".tho", ".result.tho", "result"] {
+            assert!(!root.join(absent).exists());
+        }
+    }
+}
+
+#[test]
 fn version_reports_package_version() {
     let out = bin(&["version"]);
     assert!(out.status.success(), "{out:?}");

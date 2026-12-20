@@ -249,8 +249,12 @@ where
         Ok(()) => EXIT_OK,
         Err(error) => {
             let _ = writeln!(err, "tho: {error}");
+            // Both are resolved by changing the arguments, not the files.
             match error {
-                Error::Experiment(crate::experiment::Error::CampaignOptionsOnFile) => EXIT_USAGE,
+                Error::Experiment(
+                    crate::experiment::Error::CampaignOptionsOnFile
+                    | crate::experiment::Error::AmbiguousSubmission { .. },
+                ) => EXIT_USAGE,
                 _ => EXIT_ERROR,
             }
         }

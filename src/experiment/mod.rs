@@ -38,6 +38,14 @@ fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 pub enum Error {
     #[error("--project and --environment require a campaign name. Omit them for a JSON path")]
     CampaignOptionsOnFile,
+    #[error(
+        "ambiguous submission {campaign}. Use ./{campaign} for the file or --project {} for the campaign",
+        project.display()
+    )]
+    AmbiguousSubmission {
+        campaign: String,
+        project: std::path::PathBuf,
+    },
     #[error("{0}")]
     Invalid(String),
     #[error("could not acquire exclusive access. Resume after inspection finishes")]

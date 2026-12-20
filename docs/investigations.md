@@ -252,8 +252,11 @@ and copy the candidate filename and claim into a campaign. Keep old bundles
 as they are.
 
 An existing extensionless JSON file still works. If its name matches a
-campaign, choose `./name` for the literal path or `--project FILE` for the
-campaign. Project and operator options apply only to named runs. Use an
+campaign in the nearest `tho.toml`, `tho run` refuses to guess and exits 2.
+Choose `./name` for the literal path or `--project FILE` for the campaign.
+Project and operator options apply only to named runs, so `--environment`
+also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
+cannot rule out a campaign. Use `./name` for the file. Use an
 ST.1e-capable build for named records and journals. The existing
 [terminal and script rules](../README.md#terminals-and-scripts) apply to
 both submission formats.

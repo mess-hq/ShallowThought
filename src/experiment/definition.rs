@@ -149,8 +149,9 @@ impl Source {
         environment: Option<PathBuf>,
     ) -> Result<Self, Error> {
         let name = argument.to_str().filter(|s| valid_name(s));
+        let options = project.is_some() || environment.is_some();
         let file = || {
-            if project.is_some() || environment.is_some() {
+            if options {
                 return Err(Error::CampaignOptionsOnFile);
             }
             Ok(Self::File(absolute(&argument)?))
@@ -160,22 +161,28 @@ impl Source {
         };
         // An extensionless file can be an existing JSON submission. Never
         // silently execute a different input when both interpretations work.
-        if project.is_none() && possible_file(&argument)? {
-            if let Some(path) = discover()?
-                && definition::<Project>(&path)?
-                    .0
-                    .campaigns
-                    .contains_key(campaign)
-            {
-                return Err(Error::Invalid(format!(
-                    "ambiguous submission {campaign}. Use ./{campaign} for the file or --project {} for the campaign",
-                    path.display()
-                )));
+        let project = match project {
+            None if possible_file(&argument)? => {
+                let Some(path) = discover()? else {
+                    return file();
+                };
+                if !registers(&path, campaign)? {
+                    return file();
+                }
+                // Operator limits apply only to campaigns, so the file
+                // reading would be a usage error rather than an alternative.
+                if environment.is_none() {
+                    return Err(Error::AmbiguousSubmission {
+                        campaign: campaign.to_owned(),
+                        project: path,
+                    });
+                }
+                path
             }
-            return file();
-        }
+            project => project_path(project)?,
+        };
         Ok(Self::Named {
-            project: project_path(project)?,
+            project,
             campaign: campaign.to_owned(),
             environment: environment.map(absolute).transpose()?,
         })
@@ -206,6 +213,17 @@ impl Source {
             }
         }
     }
+}
+
+// A project that cannot be read cannot rule out the campaign reading. Fail
+// closed, but name both ways to make the choice explicit.
+fn registers(project: &Path, campaign: &str) -> Result<bool, Error> {
+    let (definition, _) = definition::<Project>(project).map_err(|e| {
+        Error::Invalid(format!(
+            "cannot tell whether {campaign} is a file or a campaign ({e}). Use ./{campaign} for the file, or fix the project or select --project FILE for the campaign"
+        ))
+    })?;
+    Ok(definition.campaigns.contains_key(campaign))
 }
 
 fn possible_file(argument: &Path) -> Result<bool, Error> {

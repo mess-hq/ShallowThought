@@ -486,8 +486,18 @@ fn a_matching_extensionless_file_requires_an_explicit_selection() {
     let source = draft.join("source");
     let legacy = r#"{"candidate":"sorted.go","claim":"literal"}"#;
     fs::write(source.join("ordered"), legacy).unwrap();
-    let mut ambiguous = f.client("tho run ordered --out ../../result --detach");
-    finish(ambiguous.current_dir(&source), "ambiguous submission");
+    let ambiguous = f
+        .client("tho run ordered --out ../../result --detach")
+        .current_dir(&source)
+        .output()
+        .unwrap();
+    // Choosing an interpretation is a usage decision, not a runtime failure.
+    assert_eq!(ambiguous.status.code(), Some(2), "{ambiguous:?}");
+    let message = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(
+        message.contains("ambiguous submission") && message.contains("./ordered"),
+        "{message}"
+    );
     f.calls(&[]);
     assert!(!f.root.path().join(".tho").exists());
     finish(
@@ -500,9 +510,19 @@ fn a_matching_extensionless_file_requires_an_explicit_selection() {
             .current_dir(&source),
         "",
     );
+    // Operator limits apply only to campaigns, so they settle the choice.
+    finish(
+        f.client("tho run ordered --environment ../operator.toml --out ../../limited")
+            .current_dir(&source),
+        "",
+    );
     let legacy_view = f.json("tho status literal --json");
     assert!(legacy_view.get("plan_id").is_none());
     assert_eq!(legacy_view["result"], "rejected");
     assert_eq!(f.snapshot()["result"], "passed");
-    f.calls(&[&ALL[..3], &ALL[..]].concat());
+    let limited = f.json("tho status limited --json");
+    assert_eq!(limited["plan_id"], preview(&draft)["plan_id"]);
+    assert_ne!(limited["plan_id"], f.snapshot()["plan_id"]);
+    assert_eq!(limited["result"], "passed");
+    f.calls(&[&ALL[..3], &ALL[..], &ALL[..]].concat());
 }
