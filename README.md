@@ -60,6 +60,12 @@ non-nil. The evaluator also checks duplicates and already unique values.
 The quadratic baseline must meet every explicit expectation before the
 candidate runs.
 
+The v1 evaluator returns a JSON array in contract order for each correctness
+check. Each row must be an object with exactly one `name`, `actual` and
+`after` field. Both samples distinguish `null` from `[]`. Each timing response
+must be an object with a single `nanoseconds` field containing a nonnegative
+integer. Positional rows and timing arrays leave the result unresolved.
+
 The ordered set implementation passes all six cases. You get one elapsed
 time per implementation for 16 calls on the same 4,096 integers with 1,024
 distinct values. Timing excludes compilation and has no pass threshold.
@@ -88,6 +94,9 @@ with `report.txt`, then follow the case name in `candidate.stdout` and
 `baseline.stdout` to the inputs and expectations in `contract.json`.
 The bundle contains the exact `candidate`, `baseline`, `evaluator`,
 `evaluate.sh` and `submission.json` bytes.
+If the rendered report would exceed 1 MiB, it shows marked previews of
+long fields. Read the full claim in `submission.json` and the full observations
+in the raw output files.
 
 The versioned `record.json` lists the build, commands, status, elapsed time,
 SHA-256 digests and verdict. Each attempted step has raw `.stdout` and

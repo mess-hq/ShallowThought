@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use super::process::{Capture, Status};
@@ -60,6 +61,30 @@ impl fmt::Display for Sample {
             Self::List(values) => write!(f, "{values:?}"),
             Self::Null => f.write_str("null"),
         }
+    }
+}
+
+// Derived structs also accept positional sequences. Require a map at the
+// evaluator boundary, then let the derive see every key, including duplicates.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NamedFields<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for NamedFields<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object with named fields")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+
+        deserializer.deserialize_map(NamedFields(std::marker::PhantomData))
     }
 }
 
@@ -177,21 +202,21 @@ impl Assessment {
 }
 
 fn check(step: Step, cases: &[Case], bytes: &[u8]) -> Result<Vec<Observation>, Failure> {
-    let rows: Vec<Observation> = serde_json::from_slice(bytes)
+    let rows: Vec<Object<Observation>> = serde_json::from_slice(bytes)
         .map_err(|e| Failure::Malformed(step.name(), e.to_string()))?;
     // Validate the entire response before accepting even the first mismatch.
     if rows.len() != cases.len()
         || rows
             .iter()
             .zip(cases)
-            .any(|(row, case)| row.name != case.name)
+            .any(|(Object(row), case)| row.name != case.name)
     {
         return Err(Failure::Malformed(
             step.name(),
             "expected one result per case in contract order".into(),
         ));
     }
-    Ok(rows)
+    Ok(rows.into_iter().map(|Object(row)| row).collect())
 }
 
 fn first_failure(cases: &[Case], rows: &[Observation]) -> Option<String> {
@@ -250,8 +275,8 @@ pub(super) fn assess(
     let counterexample = first_failure(cases, &observations);
     let timings = if time_passing && counterexample.is_none() {
         let mut time = |step: Step| {
-            serde_json::from_slice::<Timing>(&output(step)?)
-                .map(|t| t.nanoseconds)
+            serde_json::from_slice::<Object<Timing>>(&output(step)?)
+                .map(|Object(t)| t.nanoseconds)
                 .map_err(|e| Failure::Malformed(step.name(), e.to_string()))
         };
         Some((time(Step::BaselineTime)?, time(Step::CandidateTime)?))

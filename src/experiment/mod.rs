@@ -93,16 +93,59 @@ fn report(
         Ok(assessment) => format!("{}\nTool: {}", assessment.describe(), assessment.tool),
         Err(error) => format!("UNRESOLVED — {error}"),
     };
-    format!(
-        "{description}\nBuild: {}\nSubmitted claim: {:?}\n\n\
-         Cases and workload: contract.json\n\
-         Proposal: submission.json and candidate\n\
-         Reference: baseline\n\
-         Checks: evaluator and evaluate.sh\n\
-         Commands, status and SHA-256 digests: record.json\n\
-         Raw output for each attempted step: <step>.stdout and <step>.stderr\n\n{}\n",
-        record.tho, experiment.claim, record.limitations
+    let render = |detail: &str, build: &str, claim: &str| {
+        format!(
+            "{detail}\nBuild: {build}\nSubmitted claim: {claim}\n\n\
+             Cases and workload: contract.json\n\
+             Proposal: submission.json and candidate\n\
+             Reference: baseline\n\
+             Checks: evaluator and evaluate.sh\n\
+             Commands, status and SHA-256 digests: record.json\n\
+             Raw output for each attempted step: <step>.stdout and <step>.stderr\n\n{}\n",
+            record.limitations
+        )
+    };
+    // Replay compares reports byte for byte. Keep the original v1 rendering
+    // whenever it fits, accounting for escaping and the complete diagnostic.
+    let full = render(
+        &description,
+        &record.tho,
+        &format!("{:?}", experiment.claim),
+    );
+    if full.len() <= bundle::FILE_LIMIT {
+        return full;
+    }
+
+    // Bound each variable part independently so even a huge counterexample
+    // leaves room for the outcome, evidence locations and limitations.
+    let preview = |text: &str, limit: usize, source: &str| {
+        if text.len() <= limit {
+            return text.to_owned();
+        }
+        let prefix = &text[..text.floor_char_boundary(limit)];
+        format!("{prefix}… [truncated, see {source}]")
+    };
+    render(
+        &preview(&description, 64 * 1024, "contract.json and raw output"),
+        &preview(&record.tho, 4096, "record.json"),
+        &claim_preview(&experiment.claim),
     )
+}
+
+fn claim_preview(claim: &str) -> String {
+    let mut text = String::from("\"");
+    for ch in claim.chars() {
+        let start = text.len();
+        text.extend(ch.escape_debug());
+        // Keep the closing quote and never split an escape sequence.
+        if text.len() >= 4096 {
+            text.truncate(start);
+            text.push_str("\"… [truncated, see full claim in submission.json]");
+            return text;
+        }
+    }
+    text.push('"');
+    text
 }
 
 /// Verify and recompute before executing any code. Call only for a bundle

@@ -241,9 +241,26 @@ fn infrastructure_failures_preserve_raw_diagnostics_without_retry() {
 
 #[test]
 fn malformed_output_is_never_a_counterexample() {
+    let row = r#"{"name":"order","actual":[3,1,2],"after":[3,1,3,2]}"#;
+    let positional = CORRECT.replace(row, r#"["order",[3,1,2],[3,1,3,2]]"#);
     for (target, bytes) in [
         (Step::Version, String::new()),
         (Step::Baseline, "not JSON".into()),
+        (Step::Baseline, positional.clone()),
+        (Step::Candidate, positional),
+        (
+            Step::Candidate,
+            CORRECT.replace(row, r#"["order",[3,1,3,2],[3,1,2]]"#),
+        ),
+        (Step::Candidate, row.into()),
+        (
+            Step::Candidate,
+            CORRECT.replace(r#""actual":null"#, r#""actual":null,"actual":null"#),
+        ),
+        (
+            Step::Candidate,
+            CORRECT.replace(r#""after":null"#, r#""after":null,"extra":1"#),
+        ),
         (
             Step::Candidate,
             r#"[{"name":"order","actual":[],"after":[]}]"#.into(),
@@ -257,22 +274,165 @@ fn malformed_output_is_never_a_counterexample() {
         (Step::Candidate, CORRECT.replace("[3,1,2]", "[1.5]")),
         (Step::Candidate, format!("{CORRECT} extra")),
         (Step::BaselineTime, r#"{"nanoseconds":-1}"#.into()),
+        (Step::BaselineTime, "[500]".into()),
+        (Step::CandidateTime, "[500]".into()),
+        (
+            Step::CandidateTime,
+            r#"{"nanoseconds":1,"nanoseconds":1}"#.into(),
+        ),
+        (Step::CandidateTime, r#"{"nanoseconds":1,"extra":1}"#.into()),
         (Step::CandidateTime, "{}".into()),
     ] {
         let f = Fixture::new();
+        let mut stopped = false;
         let error = f
             .run(|inputs, step| {
+                assert!(!stopped, "continued after {target:?}");
                 if step == target {
+                    stopped = true;
                     success(&bytes)
                 } else {
                     passing(inputs, step)
                 }
             })
             .unwrap_err();
-        assert!(error.to_string().contains("malformed"), "{error}");
+        let reason = format!("malformed {} output", target.name());
+        assert!(
+            matches!(error, Error::Unresolved(_)) && error.to_string().contains(&reason),
+            "{error}"
+        );
         assert_eq!(f.record()["verdict"], "unresolved");
         assert_eq!(f.file(&format!("{}.stdout", target.name())), bytes);
+        assert!(refuse_before_execution(&f.out).contains(&reason));
     }
+}
+
+#[test]
+fn replay_rechecks_named_fields_even_when_checksums_and_values_match() {
+    for (index, bytes) in [
+        (
+            2,
+            CORRECT.replace(
+                r#"{"name":"nil","actual":null,"after":null}"#,
+                r#"["nil",null,null]"#,
+            ),
+        ),
+        (4, "[70]".into()),
+    ] {
+        let f = Fixture::new();
+        f.run(passing).unwrap();
+        let mut record = f.record();
+        let attempt = &mut record["attempts"][index];
+        let name = format!("{}.stdout", attempt["step"].as_str().unwrap());
+        fs::write(f.out.join(name), &bytes).unwrap();
+        let checksum = bundle::record_checksum(bytes.as_bytes());
+        attempt["stdout_sha256"] = json!(checksum.split_whitespace().next().unwrap());
+        f.replace_record(&record);
+        Saved::open(&f.out).unwrap();
+        refuse_before_execution(&f.out);
+    }
+}
+
+fn run_large_claim(claim: String, fail: bool) {
+    let f = Fixture::new();
+    let submission = json!({"candidate":"impl", "claim": claim}).to_string();
+    assert!(submission.len() <= 1024 * 1024);
+    fs::write(&f.submission, &submission).unwrap();
+    let diagnostic = "界".repeat(20_000);
+    let result = f.run(|inputs, step| {
+        if fail && step == Step::Baseline {
+            return Capture {
+                status: Status::Exit(42),
+                stdout: b"partial result".into(),
+                stderr: diagnostic.as_bytes().into(),
+            };
+        }
+        passing(inputs, step)
+    });
+    if fail {
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("baseline failed (exit 42)"), "{error}");
+        assert_eq!(f.file("baseline.stderr"), diagnostic);
+        assert_eq!(f.file("baseline.stdout"), "partial result");
+        assert_eq!(f.record()["attempts"].as_array().unwrap().len(), 2);
+        assert_eq!(f.record()["verdict"], "unresolved");
+        assert!(refuse_before_execution(&f.out).contains("exit 42"));
+    } else {
+        assert!(result.unwrap().starts_with("PASSED"));
+        assert_eq!(f.record()["attempts"].as_array().unwrap().len(), 5);
+        assert_eq!(f.record()["verdict"], "passed");
+        assert!(
+            replay_with(&f.out, passing)
+                .unwrap()
+                .contains("REPLAY AGREES")
+        );
+    }
+    assert_eq!(f.file("submission.json"), submission);
+    let report = f.file("report.txt");
+    assert!(report.len() <= 1024 * 1024);
+    assert!(report.starts_with(if fail {
+        "UNRESOLVED — baseline failed (exit 42)"
+    } else {
+        "PASSED"
+    }));
+    let (_, claim) = report.split_once("Submitted claim: ").unwrap();
+    let (preview, _) = claim
+        .split_once("… [truncated, see full claim in submission.json]")
+        .unwrap();
+    assert!(preview.starts_with('"') && preview.ends_with('"') && preview.len() <= 4096);
+}
+
+#[test]
+fn near_limit_claim_preserves_passing_evidence() {
+    run_large_claim("x".repeat(1_048_400), false);
+}
+
+#[test]
+fn near_limit_claim_preserves_tool_failure() {
+    run_large_claim("x".repeat(1_048_400), true);
+}
+
+#[test]
+fn claim_preview_accounts_for_escaping_and_multibyte_characters() {
+    run_large_claim(
+        format!("x{}{}", "界".repeat(2000), "\u{200b}".repeat(150_000)),
+        false,
+    );
+}
+
+#[test]
+fn exact_limit_report_keeps_the_full_v1_claim() {
+    let small = Fixture::new();
+    small.run(passing).unwrap();
+    let original = small.file("report.txt");
+    let padding = "x".repeat(1024 * 1024 - original.len());
+    let claim = format!("preserves order{padding}");
+    let f = Fixture::new();
+    fs::write(
+        &f.submission,
+        json!({"candidate":"impl","claim":claim}).to_string(),
+    )
+    .unwrap();
+    f.run(passing).unwrap();
+    assert_eq!(
+        f.file("report.txt"),
+        original.replace("preserves order", &claim)
+    );
+    replay_with(&f.out, passing).unwrap();
+}
+
+#[test]
+fn oversized_baseline_detail_cannot_prevent_publication() {
+    let f = Fixture::new();
+    let contract = CONTRACT.replace("[3,1,2]", &format!("[{}1]", "1,".repeat(360_000)));
+    fs::write(f.submission.with_file_name("contract.json"), &contract).unwrap();
+    let error = f.run(passing).unwrap_err().to_string();
+    assert!(error.starts_with("UNRESOLVED — invalid baseline"));
+    let report = f.file("report.txt");
+    assert!(report.starts_with("UNRESOLVED — invalid baseline"));
+    assert!(report.len() <= 1024 * 1024 && report.contains("contract.json"));
+    assert_eq!(f.file("contract.json"), contract);
+    assert!(refuse_before_execution(&f.out).contains("invalid baseline"));
 }
 
 #[test]

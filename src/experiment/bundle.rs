@@ -15,7 +15,7 @@ use super::Error;
 use super::evaluate::{Contract, Step, Verdict};
 use super::process::{BUDGET, Capture, LIMIT, Status};
 
-const FILE_LIMIT: usize = 1024 * 1024;
+pub(super) const FILE_LIMIT: usize = 1024 * 1024;
 const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit supplied by tho. Correctness covers only the specified cases. Timings do not establish a speedup.";
 
 #[derive(Debug, Deserialize)]
