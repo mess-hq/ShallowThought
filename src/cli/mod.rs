@@ -5,6 +5,8 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
@@ -50,6 +52,9 @@ impl Version {
 /// Errors a command can fail with at runtime.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The experiment could not be completed or verified.
+    #[error(transparent)]
+    Experiment(#[from] crate::experiment::Error),
     /// Writing to the output stream failed.
     #[error("cannot write output: {0}")]
     Output(#[from] io::Error),
@@ -70,6 +75,20 @@ struct Cli {
 enum Command {
     /// Print version and build information.
     Version,
+    /// Run one trusted local submission and save its evidence.
+    Run {
+        submission: PathBuf,
+        /// New directory for the completed evidence bundle.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Verify saved evidence and repeat the trusted correctness checks.
+    Replay {
+        /// Allow the retained code to execute with your local permissions.
+        #[arg(long, required = true)]
+        trust_local: bool,
+        bundle: PathBuf,
+    },
 }
 
 /// Parses `args` (including the program name), runs the command and returns
@@ -79,11 +98,26 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    run_with_cancel(args, version, out, err, &AtomicBool::new(false))
+}
+
+/// Like [`run`], with a cancellation flag supplied by the process owner.
+pub fn run_with_cancel<I, T>(
+    args: I,
+    version: &Version,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    cancel: &AtomicBool,
+) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error) => return usage(&error, out, err),
     };
-    match execute(cli.command, version, out) {
+    match execute(cli.command, version, out, cancel) {
         Ok(()) => EXIT_OK,
         Err(error) => {
             let _ = writeln!(err, "tho: {error}");
@@ -92,10 +126,20 @@ where
     }
 }
 
-fn execute(command: Command, version: &Version, out: &mut impl Write) -> Result<(), Error> {
-    match command {
-        Command::Version => writeln!(out, "{}", version.render())?,
-    }
+fn execute(
+    command: Command,
+    version: &Version,
+    out: &mut impl Write,
+    cancel: &AtomicBool,
+) -> Result<(), Error> {
+    let message = match command {
+        Command::Version => version.render(),
+        Command::Run { submission, out } => {
+            crate::experiment::run(&submission, &out, &version.render(), cancel)?
+        }
+        Command::Replay { bundle, .. } => crate::experiment::replay(&bundle, cancel)?,
+    };
+    writeln!(out, "{message}")?;
     Ok(())
 }
 
@@ -181,6 +225,50 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert!(out.is_empty());
         assert!(err.contains("Usage: tho "), "{err}");
+    }
+
+    #[test]
+    fn run_and_replay_require_explicit_output_and_trust() {
+        for (args, expected) in [
+            (["run", "submission.json"], "--out"),
+            (["replay", "bundle"], "--trust-local"),
+        ] {
+            let (code, out, err) = call(&args);
+            assert_eq!(code, EXIT_USAGE);
+            assert!(out.is_empty());
+            assert!(err.contains(expected), "{err}");
+        }
+    }
+
+    #[test]
+    fn cancellation_before_spawn_keeps_diagnostics_and_returns_runtime_error() {
+        let root = tempfile::tempdir().unwrap();
+        let bundle = root.path().join("evidence");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_cancel(
+            [
+                "tho",
+                "run",
+                "examples/dedup/ordered.json",
+                "--out",
+                bundle.to_str().unwrap(),
+            ],
+            &version(),
+            &mut out,
+            &mut err,
+            &AtomicBool::new(true),
+        );
+        assert_eq!(code, EXIT_ERROR);
+        assert!(out.is_empty());
+        assert!(String::from_utf8(err).unwrap().contains("cancelled"));
+        let (code, out, err) = call(&["replay", "--trust-local", bundle.to_str().unwrap()]);
+        assert_eq!(code, EXIT_ERROR);
+        assert!(out.is_empty());
+        assert!(
+            err.contains("UNRESOLVED") && err.contains("cancelled"),
+            "{err}"
+        );
     }
 
     #[test]
