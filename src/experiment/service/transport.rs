@@ -130,10 +130,10 @@ pub(super) fn call(
         instance: instance.into(),
         request,
     })
-    .map_err(Error::from)?;
+    .map_err(|_| invalid("request not sent. Use UTF-8 for managed paths"))?;
     frame.push(b'\n');
     if frame.len() > MAX_REQUEST {
-        return Err(invalid("request too large").into());
+        return Err(invalid("request not sent. Shorten the paths or tool search list").into());
     }
     let mut stream = connect(&dir.join(SOCKET), until)?;
     let mut rest = &frame[..];

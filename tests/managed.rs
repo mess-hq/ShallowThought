@@ -278,7 +278,7 @@ fn terminal(f: &Fixture, args: &str) -> (File, Child) {
     terminal_with_path(f, args, f.dir.as_os_str())
 }
 
-fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (File, Child) {
+fn terminal_pair() -> (File, File) {
     let (master, path) = pty();
     let slave = File::from(
         open(
@@ -288,6 +288,11 @@ fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (Fil
         )
         .unwrap(),
     );
+    (master, slave)
+}
+
+fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (File, Child) {
+    let (master, slave) = terminal_pair();
     let child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "terminal_session", "--nocapture"])
         .current_dir(&f.dir)
@@ -867,6 +872,9 @@ fn offline_inspection_does_not_create_state_and_start_preserves_unrelated_files(
     fs::create_dir(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     f.fail(&["daemon", "start"], "private");
+    f.fail(&[&RUN[..], &["--json"]].concat(), "submission not sent");
+    f.calls(0);
+    assert!(!dir.join("daemon.sock").exists());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let file = dir.join("daemon.sock");
     fs::write(&file, "keep").unwrap();
@@ -944,7 +952,11 @@ fn managed_go() {
         f.stop();
         f.calls(3);
         execute(&["resume", "--trust-local", &id]);
-        let end = f.state(&id, "finished");
+        // A restart discards the Go cache. Let the real observer wait under
+        // the original run budget, beyond the fast fixture's 30-second wait.
+        f.ok(&["attach", &id]);
+        let end = f.status(&id);
+        assert_eq!(end["state"], "finished");
         assert_eq!(end["result"], verdict);
         f.same(&format!("Go {name} before replay"), &before, &end, count);
         println!("{name} independently logged {:?}", &STEPS[..count]);
@@ -1101,6 +1113,29 @@ fn scripts_and_foreground_never_create_an_owner() {
         f.release();
         wait(&mut replay);
         assert!(success(replay.wait_with_output().unwrap()).contains("REPLAY AGREES"));
+        assert!(!f.dir.join(".tho").exists());
+    }
+}
+
+#[test]
+fn redirecting_either_stream_keeps_the_run_in_the_foreground() {
+    for terminal_input in [true, false] {
+        let f = Fixture::new();
+        let (_master, tty) = terminal_pair();
+        let mut command = f.cmd(&RUN[..4]);
+        if terminal_input {
+            command.stdin(tty);
+        } else {
+            command.stdin(Stdio::null()).stdout(tty);
+        }
+        let mut run = command.spawn().unwrap();
+        f.active();
+        assert!(!f.dir.join(".tho").exists());
+        f.release();
+        wait(&mut run);
+        assert!(run.wait().unwrap().success());
+        assert_eq!(f.status("result")["result"], "passed");
+        f.calls(5);
         assert!(!f.dir.join(".tho").exists());
     }
 }

@@ -145,10 +145,16 @@ pub(super) fn managed(request: &Request) -> Result<Reply, Error> {
 
 fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
     let until = Instant::now() + TIMEOUT;
-    let Some(dir) = home(ensure && !matches!(request, Request::Attach(_)))? else {
+    let unsent = |e: Error| match request {
+        Request::Submit { .. } => invalid(format!(
+            "submission not sent ({e}). Inspect tho list before retrying"
+        )),
+        _ => e,
+    };
+    let Some(dir) = home(ensure && !matches!(request, Request::Attach(_))).map_err(unsent)? else {
         return offline(None, request);
     };
-    let executable = ensure.then(executable).transpose()?;
+    let executable = ensure.then(executable).transpose().map_err(unsent)?;
     let mut candidate = None;
     let mut lost = false;
     let mut rejected = false;
@@ -264,12 +270,8 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                 "acceptance unconfirmed ({e}). Check tho list before retrying the same destination"
             ))
         })
-    } else if !rejected && matches!(request, Request::Submit { .. }) {
-        result.map_err(|e| {
-            invalid(format!(
-                "submission not sent ({e}). Inspect tho list before retrying"
-            ))
-        })
+    } else if !rejected {
+        result.map_err(unsent)
     } else {
         result
     }
