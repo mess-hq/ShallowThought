@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use serde::Serialize;
@@ -12,8 +13,8 @@ use serde_json::json;
 
 use super::bundle::{self, Bundle};
 use super::process::{self, Status};
-use super::store::{Publication, Store, now_ms};
-use super::{Assessment, Capture, Error, Failure, Inputs, Local, Step, assess, report, verdict};
+use super::store::{Managed, Publication, Store, now_ms};
+use super::{Assessment, Capture, Error, Failure, Local, Step, assess, report, verdict};
 
 /// Continue only trusted frozen code, or finish a pending publication.
 pub fn resume(out: &Path, build: &str, cancel: &AtomicBool) -> Result<String, Error> {
@@ -26,44 +27,79 @@ pub(super) fn local(
     build: &str,
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
+    let store = foreground(submission, out, build, cancel, || {
+        process::context(&process::search_path())
+    })?;
+    run_local(&Mutex::new(store), build, cancel, submission.is_some())
+}
+
+fn foreground(
+    submission: Option<&Path>,
+    out: &Path,
+    build: &str,
+    cancel: &AtomicBool,
+    context: impl FnOnce() -> io::Result<String>,
+) -> Result<Store, Error> {
+    if let Some(path) = submission {
+        let store = Store::create(path, out, build, context, cancel, None)?;
+        #[cfg(test)]
+        super::tests::checkpoint("freeze");
+        Ok(store)
+    } else {
+        let store = Store::open(out, false)?;
+        if store.journal.managed.is_some() {
+            return Err(Error::Invalid(format!(
+                "managed run {}. Use the daemon and the run ID",
+                store.journal.run_id
+            )));
+        }
+        Ok(store)
+    }
+}
+
+pub(super) fn run_local(
+    store: &Mutex<Store>,
+    build: &str,
+    cancel: &AtomicBool,
+    checked: bool,
+) -> Result<String, Error> {
     let mut runner = None;
     let path = process::search_path();
-    drive(
-        submission,
-        out,
+    execute(
+        store,
         build,
         cancel,
+        checked,
         || process::context(&path),
-        |inputs, step, dir, deadline| {
-            let local = runner.get_or_insert_with(|| Local::in_dir(cancel, deadline, dir, &path));
-            match local {
-                Ok(local) => local.invoke(inputs, step),
-                Err(e) => stopped(Status::Io(e.to_string())),
-            }
+        |store, step, deadline| {
+            let local =
+                runner.get_or_insert_with(|| Local::in_dir(cancel, deadline, &store.dir, &path));
+            let local = match local {
+                Ok(local) => local,
+                Err(e) => return Ok(Capture::stopped(Status::Io(e.to_string()))),
+            };
+            let running = match local.start(&store.experiment.inputs, step) {
+                Ok(child) => child,
+                Err(status) => return Ok(Capture::stopped(status)),
+            };
+            drop(store);
+            Ok(local.finish(running)?)
         },
     )
 }
 
-fn stopped(status: Status) -> Capture {
-    Capture {
-        status,
-        stdout: vec![],
-        stderr: vec![],
-    }
-}
-
-struct Outcome {
-    result: Result<Assessment, Failure>,
+pub(super) struct Outcome {
+    pub result: Result<Assessment, Failure>,
     bundle: Bundle,
     sha256: String,
 }
 
-enum Progress {
+pub(super) enum Progress {
     Need(Step),
     Done(Box<Outcome>),
 }
 
-fn progress(store: &Store) -> Result<Progress, Error> {
+pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
     let journal = &store.journal;
     let mut ids = BTreeSet::new();
     for intent in journal
@@ -85,7 +121,7 @@ fn progress(store: &Store) -> Result<Progress, Error> {
             return Some(c.capture.clone());
         }
         missing = Some(step);
-        journal.closed.clone().map(stopped)
+        journal.closed.clone().map(Capture::stopped)
     });
     if tape.next().is_some()
         || journal
@@ -114,7 +150,7 @@ fn progress(store: &Store) -> Result<Progress, Error> {
     // v1 represents a pre-spawn stop as a failed step with empty streams.
     // Keep it distinct from an admitted attempt in the recovery log.
     if let (Some(step), Some(status)) = (missing, &journal.closed) {
-        bundle.append(step, 0, &stopped(status.clone()));
+        bundle.append(step, 0, &Capture::stopped(status.clone()));
     }
     bundle.record.verdict = verdict(&result);
     let sha256 = bundle.seal(report(&store.experiment, &bundle.record, &result))?;
@@ -132,9 +168,9 @@ fn progress(store: &Store) -> Result<Progress, Error> {
     })))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Destination {
+pub(super) enum Destination {
     Unpublished,
     Prepared,
     Unacknowledged,
@@ -143,7 +179,7 @@ enum Destination {
     Conflict,
 }
 
-fn destination(store: &Store, progress: &Progress) -> Result<Destination, Error> {
+pub(super) fn destination(store: &Store, progress: &Progress) -> Result<Destination, Error> {
     use Destination::*;
     let intent = &store.journal.publication;
     match store.out.symlink_metadata() {
@@ -168,11 +204,12 @@ fn destination(store: &Store, progress: &Progress) -> Result<Destination, Error>
     }
 }
 
-const UNCERTAIN: &str = "launch possible, completion unknown. The evaluator may still be running. Do not retry or clean up scratch";
-const INCOMPATIBLE: &str =
+pub(super) const UNCERTAIN: &str = "launch possible, completion unknown. The evaluator may still be running. Do not retry or clean up scratch";
+pub(super) const INCOMPATIBLE: &str =
     "incompatible execution context. Restore the original tho build, PATH and toolchain";
-const CONFLICT: &str = "conflicting destination. Preserve it and move it aside before resuming";
-const MISSING: &str = "published destination missing. Restore the original bundle";
+pub(super) const CONFLICT: &str =
+    "conflicting destination. Preserve it and move it aside before resuming";
+pub(super) const MISSING: &str = "published destination missing. Restore the original bundle";
 
 /// Inspect one snapshot without executing retained code or repairing state.
 pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
@@ -195,6 +232,8 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
         MISSING
     } else if publication == Destination::Published {
         "no action required"
+    } else if journal.managed.is_some() {
+        "inspect and control this managed run through the daemon by ID"
     } else if next.is_none() {
         "resume to finish publication"
     } else if expired {
@@ -253,25 +292,46 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
     Ok(lines.join("\n"))
 }
 
+#[cfg(test)]
 pub(super) fn drive(
     submission: Option<&Path>,
     out: &Path,
     build: &str,
     cancel: &AtomicBool,
     context: impl Fn() -> io::Result<String>,
-    mut invoke: impl FnMut(&Inputs, Step, &Path, Instant) -> Capture,
+    mut invoke: impl FnMut(&super::Inputs, Step, &Path, Instant) -> Capture,
 ) -> Result<String, Error> {
-    let mut store = if let Some(path) = submission {
-        let store = Store::create(path, out, build, &context, cancel)?;
-        #[cfg(test)]
-        super::tests::checkpoint("freeze");
-        store
-    } else {
-        Store::open(out, false)?
-    };
-    let mut checked = submission.is_some();
+    let store = foreground(submission, out, build, cancel, &context)?;
+    execute(
+        &Mutex::new(store),
+        build,
+        cancel,
+        submission.is_some(),
+        context,
+        |store, step, deadline| Ok(invoke(&store.experiment.inputs, step, &store.dir, deadline)),
+    )
+}
+
+pub(super) fn lock(store: &Mutex<Store>) -> Result<MutexGuard<'_, Store>, Error> {
+    store
+        .lock()
+        .map_err(|_| Error::Invalid("execution owner failed. Inspect the recovery journal".into()))
+}
+
+pub(super) enum Next {
+    Done(String),
+    Paused,
+    Need(Step),
+}
+
+// Startup and expiry use this same path without authority to invoke a tool.
+// A committed result always takes precedence over a later control request.
+pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
+    if store.journal.managed.is_some() {
+        store.verify_owner()?;
+    }
     loop {
-        let progress = progress(&store)?;
+        let progress = progress(store)?;
         if let Some(intent) = &store.journal.pending {
             return Err(Error::Invalid(format!(
                 "blocked at {} (attempt {}): {UNCERTAIN}",
@@ -279,19 +339,21 @@ pub(super) fn drive(
                 intent.id
             )));
         }
-        let publication = destination(&store, &progress)?;
+        let publication = destination(store, &progress)?;
         match publication {
             Destination::Conflict => return Err(Error::Invalid(CONFLICT.into())),
             Destination::Missing => return Err(Error::Invalid(MISSING.into())),
             _ => {}
         }
         let step = match progress {
-            Progress::Done(outcome) => return publish(&mut store, *outcome, publication),
+            Progress::Done(outcome) => {
+                return publish(store, *outcome, publication).map(Next::Done);
+            }
             Progress::Need(step) => step,
         };
-        let deadline = Instant::now() + store.remaining()?;
-        if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
-            store.journal.closed = Some(if cancel.load(Ordering::Relaxed) {
+        let cancelled = cancel || store.journal.managed == Some(Managed::Cancelled);
+        if cancelled || store.remaining()?.is_zero() {
+            store.journal.closed = Some(if cancelled {
                 Status::Cancelled
             } else {
                 Status::Timeout
@@ -301,21 +363,54 @@ pub(super) fn drive(
             super::tests::checkpoint("closed");
             continue;
         }
+        if store.journal.managed == Some(Managed::Paused) {
+            return Ok(Next::Paused);
+        }
+        return Ok(Next::Need(step));
+    }
+}
+
+pub(super) fn check_context(
+    store: &Store,
+    build: &str,
+    context: impl FnOnce() -> io::Result<String>,
+) -> Result<(), Error> {
+    if build != store.journal.build || !context().is_ok_and(|id| id == store.journal.context) {
+        return Err(Error::Invalid(INCOMPATIBLE.into()));
+    }
+    Ok(())
+}
+
+fn execute(
+    owner: &Mutex<Store>,
+    build: &str,
+    cancel: &AtomicBool,
+    mut checked: bool,
+    context: impl Fn() -> io::Result<String>,
+    mut invoke: impl FnMut(MutexGuard<'_, Store>, Step, Instant) -> Result<Capture, Error>,
+) -> Result<String, Error> {
+    loop {
+        let mut store = lock(owner)?;
+        let step = match advance(&mut store, cancel.load(Ordering::Relaxed))? {
+            Next::Done(result) => return Ok(result),
+            Next::Paused => return Ok("paused".into()),
+            Next::Need(step) => step,
+        };
         if !checked {
-            if build != store.journal.build
-                || !context().is_ok_and(|id| id == store.journal.context)
-            {
-                return Err(Error::Invalid(INCOMPATIBLE.into()));
-            }
+            check_context(&store, build, &context)?;
             checked = true;
+            continue;
+        }
+        let deadline = Instant::now() + store.remaining()?;
+        if Instant::now() >= deadline {
             continue;
         }
         let id = store.begin(step)?;
         #[cfg(test)]
         super::tests::checkpoint("intent");
         let start = Instant::now();
-        let capture = invoke(&store.experiment.inputs, step, &store.dir, deadline);
-        store.complete(&id, start.elapsed(), capture)?;
+        let capture = invoke(store, step, deadline)?;
+        lock(owner)?.complete(&id, start.elapsed(), capture)?;
         #[cfg(test)]
         super::tests::checkpoint(step.name());
     }
@@ -326,6 +421,7 @@ fn publish(store: &mut Store, outcome: Outcome, publication: Destination) -> Res
         store.journal.publication = Some(Publication {
             sha256: outcome.sha256,
             acknowledged: false,
+            prepared_ms: store.journal.managed.map(|_| now_ms()).transpose()?,
         });
         store.save()?;
         #[cfg(test)]

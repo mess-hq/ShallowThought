@@ -6,6 +6,7 @@ mod bundle;
 mod evaluate;
 mod process;
 mod recovery;
+pub(crate) mod service;
 mod store;
 
 pub use recovery::{resume, status};
@@ -34,6 +35,8 @@ fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 pub enum Error {
     #[error("{0}")]
     Invalid(String),
+    #[error("could not acquire exclusive access. Resume after inspection finishes")]
+    Inspecting,
     #[error("invalid JSON: {0}")]
     Json(#[from] serde_json::Error),
     #[error("experiment I/O: {0}")]
@@ -146,7 +149,7 @@ fn claim_preview(claim: &str) -> String {
 /// Verify and recompute before executing any code. Call only for a bundle
 /// whose code the user has explicitly agreed to run on this host.
 pub fn replay(bundle: &Path, cancel: &AtomicBool) -> Result<String, Error> {
-    let runner = Local::new(cancel, Instant::now() + BUDGET)?;
+    let mut runner = Local::new(cancel, Instant::now() + BUDGET)?;
     replay_with(bundle, |inputs, step| runner.invoke(inputs, step))
 }
 

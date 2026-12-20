@@ -1,0 +1,252 @@
+//! Kill a separate service at precise boundaries in the production engine.
+//! Only the library test executable has the checkpoint handshake.
+
+use super::*;
+
+const SUBMIT: &str = "tho run source/proposal.json --out result --detach";
+
+fn fixture() -> Fixture {
+    let f = Fixture::new();
+    for tool in ["go", "mv"] {
+        let p = f.root.path().join(tool);
+        fs::write(&p, "unused").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::write(
+        f.root.path().join("source/evaluate.sh"),
+        format!(
+            r#"set -eu
+step=version
+if [ "$1" != version ]; then
+    step=baseline
+    impl=
+    read -r impl < implementation || :
+    if [ "$impl" = optimized ]; then step=candidate; fi
+    if [ "$1" = time ]; then step=$step-time; fi
+fi
+printf '%s\n' "$step" >> "$PATH/calls"
+case "$1" in
+    version) printf 'fixture v1\n' ;;
+    check) printf '%s\n' '{CORRECT}' ;;
+    time) printf '{{"nanoseconds":5}}\n' ;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    f
+}
+
+impl Fixture {
+    fn client(&self, args: &str) -> Command {
+        let mut cmd = self.cmd("cli");
+        cmd.env("HOME", self.root.path())
+            .env("PATH", self.root.path())
+            .env("THO_TEST_ARGS", args);
+        cmd
+    }
+    fn json(&self, args: &str) -> Value {
+        let o = self.client(args).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        serde_json::from_str(
+            String::from_utf8(o.stdout)
+                .unwrap()
+                .lines()
+                .find(|s| s.starts_with('[') || s.starts_with('{'))
+                .unwrap(),
+        )
+        .unwrap()
+    }
+    fn serve(&self, point: &str) -> Daemon {
+        let mut child = self
+            .client("tho daemon serve")
+            .env("THO_TEST_POINT", point)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !self
+            .client("tho list --json")
+            .output()
+            .unwrap()
+            .status
+            .success()
+        {
+            assert!(
+                child.try_wait().unwrap().is_none() && Instant::now() < until,
+                "daemon not ready"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Daemon(child)
+    }
+}
+
+struct Daemon(Child);
+
+impl Daemon {
+    fn checkpoint(&mut self, point: &str) {
+        let mut line = String::new();
+        BufReader::new(self.0.stderr.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line.trim(), format!("ready {point}"));
+    }
+    fn crash(&mut self) {
+        self.0.kill().unwrap();
+        assert_eq!(self.0.wait().unwrap().signal(), Some(9));
+    }
+    fn stop(&mut self, f: &Fixture) {
+        finish(&mut f.client("tho daemon stop"), "");
+        assert!(self.0.wait().unwrap().success());
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[test]
+fn crash_before_and_after_freeze_between_steps_and_after_rename() {
+    for (point, count) in [
+        ("reserved", 0),
+        ("frozen", 0),
+        ("candidate", 3),
+        ("rename", 5),
+    ] {
+        let f = fixture();
+        let mut service = f.serve(point);
+        let mut submit = f
+            .client(SUBMIT)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        service.checkpoint(point);
+        service.crash();
+        let _ = submit.wait().unwrap();
+        f.calls(&ALL[..count]);
+        if point == "reserved" {
+            assert!(!f.database().exists());
+            let mut restarted = f.serve("");
+            assert_eq!(f.json("tho list --json"), json!([]));
+            restarted.stop(&f);
+            continue;
+        }
+        let before = f.snapshot();
+        let id = before["run_id"].as_str().unwrap();
+        if point == "rename" {
+            assert_eq!(before["publication"], "unacknowledged");
+        }
+        let mut restarted = f.serve("");
+        let found = f.json("tho list --json");
+        assert_eq!(found.as_array().unwrap().len(), 1);
+        assert_eq!(found[0]["run_id"], id);
+        assert_eq!(found[0]["deadline_unix_ms"], before["deadline_unix_ms"]);
+        if point == "rename" {
+            assert_eq!(found[0]["publication"], "published");
+        } else {
+            assert_eq!(found[0]["state"], "interrupted");
+        }
+        let inspect = format!("tho status {id} --json");
+        for _ in 0..2 {
+            assert_eq!(f.json(&inspect)["completed"], before["completed"]);
+            finish(&mut f.client(SUBMIT), "");
+            f.calls(&ALL[..count]);
+        }
+        fs::remove_dir_all(f.root.path().join("source")).unwrap();
+        let resume = format!("tho resume --trust-local {id}");
+        finish(&mut f.client(&resume), "");
+        let until = Instant::now() + Duration::from_secs(20);
+        while f.json(&inspect)["publication"] != "published" {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        finish(&mut f.client(&resume), "");
+        let end = f.json(&inspect);
+        f.calls(&ALL[..5]);
+        assert_eq!(end["result"], "passed");
+        assert_eq!(end["run_id"], id);
+        assert_eq!(end["deadline_unix_ms"], before["deadline_unix_ms"]);
+        assert_eq!(
+            &end["completed"].as_array().unwrap()[..count],
+            before["completed"].as_array().unwrap()
+        );
+        println!(
+            "daemon SIGKILL at {point}: {id} -> {}, deadline {} -> {}, calls {count} -> 5, {} -> {}",
+            end["run_id"],
+            before["deadline_unix_ms"],
+            end["deadline_unix_ms"],
+            before["publication"],
+            end["publication"]
+        );
+        restarted.stop(&f);
+    }
+}
+
+#[test]
+fn lose_the_client_between_acceptance_and_reply() {
+    let f = fixture();
+    let mut service = f.serve("accepted");
+    let client = f
+        .client(SUBMIT)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    service.checkpoint("accepted");
+    kill(client);
+    // The worker is still committing observations while the reply is held.
+    let before = f.json("tho status result --json");
+    service.0.stdin.take().unwrap().write_all(b"x").unwrap();
+    let found = f.json("tho list --json");
+    assert_eq!(found[0]["run_id"], before["run_id"]);
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    assert_eq!(receipt["run_id"], before["run_id"]);
+    assert_eq!(receipt["deadline_unix_ms"], before["deadline_unix_ms"]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while f.json("tho list --json")[0]["publication"] != "published" {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    f.calls(&ALL[..5]);
+    println!(
+        "killed client before reply: {} -> {}, deadline {} -> {}, 5 invocations",
+        before["run_id"],
+        receipt["run_id"],
+        before["deadline_unix_ms"],
+        receipt["deadline_unix_ms"]
+    );
+    service.stop(&f);
+}
+
+#[test]
+fn expiry_while_offline_closes_the_paused_prefix() {
+    let f = fixture();
+    let mut service = f.serve("candidate");
+    finish(&mut f.client(SUBMIT), "");
+    service.checkpoint("candidate");
+    service.crash();
+    let id = f.snapshot()["run_id"].as_str().unwrap().to_owned();
+    let mut restarted = f.serve("");
+    finish(&mut f.client(&format!("tho pause {id}")), "");
+    restarted.stop(&f);
+    f.expire();
+    let mut restarted = f.serve("");
+    let end = f.json("tho list --json");
+    assert_eq!(end[0]["result"], "unresolved");
+    assert_eq!(end[0]["state"], "expired");
+    finish(
+        &mut f.client(&format!("tho resume --trust-local {id}")),
+        "timeout",
+    );
+    f.calls(&ALL[..3]);
+    restarted.stop(&f);
+}

@@ -1,6 +1,8 @@
 //! Re-enter this test executable with a fresh address space and an independent
 //! append-only invocation log. Checkpoint handshakes exist only in lib tests.
 
+mod daemon;
+
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::ExitStatusExt;

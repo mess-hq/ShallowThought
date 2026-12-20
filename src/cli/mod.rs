@@ -11,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 
+use crate::experiment::service::{self, Control, Request};
+
 /// Successful run.
 pub const EXIT_OK: i32 = 0;
 /// The command failed at runtime.
@@ -72,6 +74,16 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+enum Daemon {
+    /// Start the private service and wait for readiness.
+    Start,
+    /// Stop an idle service. Active work must first settle.
+    Stop,
+    #[command(hide = true)]
+    Serve,
+}
+
+#[derive(Debug, Subcommand)]
 enum Command {
     /// Print version and build information.
     Version,
@@ -81,9 +93,32 @@ enum Command {
         /// New directory for the completed evidence bundle.
         #[arg(long)]
         out: PathBuf,
+        /// Submit to a running daemon. Print the accepted run ID.
+        #[arg(long)]
+        detach: bool,
+        /// Print the detached acceptance receipt as JSON.
+        #[arg(long, requires = "detach")]
+        json: bool,
     },
-    /// Inspect a run at its intended destination without executing code.
+    /// Start or stop the user-local service.
+    Daemon {
+        #[command(subcommand)]
+        action: Daemon,
+    },
+    /// Discover managed runs and their current state.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Watch a managed run. Ctrl-C or q then Enter detaches.
+    Attach { run_id: String },
+    /// Pause after the current step. The deadline continues.
+    Pause { run_id: String },
+    /// Close admission permanently and stop owned work.
+    Cancel { run_id: String },
+    /// Inspect a destination or managed run ID without executing code.
     Status {
+        #[arg(value_name = "OUT_OR_RUN_ID")]
         out: PathBuf,
         /// Print a machine-readable snapshot.
         #[arg(long)]
@@ -94,6 +129,7 @@ enum Command {
         /// Allow the frozen code to execute with your local permissions.
         #[arg(long, required = true)]
         trust_local: bool,
+        #[arg(value_name = "OUT_OR_RUN_ID")]
         out: PathBuf,
     },
     /// Verify saved evidence and repeat the trusted correctness checks.
@@ -148,11 +184,50 @@ fn execute(
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
-        Command::Run { submission, out } => {
-            crate::experiment::run(&submission, &out, &version.render(), cancel)?
-        }
-        Command::Status { out, json } => crate::experiment::status(&out, &version.render(), json)?,
-        Command::Resume { out, .. } => crate::experiment::resume(&out, &version.render(), cancel)?,
+        Command::Run {
+            submission,
+            out,
+            detach: true,
+            json,
+        } => service::request(Request::Submit { submission, out }, json)?,
+        Command::Run {
+            submission, out, ..
+        } => crate::experiment::run(&submission, &out, &version.render(), cancel)?,
+        Command::Daemon { action } => match action {
+            Daemon::Start => service::start()?,
+            Daemon::Stop => service::request(Request::Stop, false)?,
+            Daemon::Serve => return Ok(service::serve(&version.render(), cancel)?),
+        },
+        Command::List { json } => service::request(Request::List, json)?,
+        Command::Attach { run_id } => return Ok(service::attach(run_id, out, cancel)?),
+        Command::Pause { run_id } => service::request(
+            Request::Control {
+                id: run_id,
+                action: Control::Pause,
+            },
+            false,
+        )?,
+        Command::Cancel { run_id } => service::request(
+            Request::Control {
+                id: run_id,
+                action: Control::Cancel,
+            },
+            false,
+        )?,
+        Command::Status { out, json } => match service::run_id(&out) {
+            Some(id) => service::request(Request::Status(id), json)?,
+            None => crate::experiment::status(&out, &version.render(), json)?,
+        },
+        Command::Resume { out, trust_local } => match service::run_id(&out) {
+            Some(id) => service::request(
+                Request::Control {
+                    id,
+                    action: Control::Resume { trust_local },
+                },
+                false,
+            )?,
+            None => crate::experiment::resume(&out, &version.render(), cancel)?,
+        },
         Command::Replay { bundle, .. } => crate::experiment::replay(&bundle, cancel)?,
     };
     writeln!(out, "{message}")?;

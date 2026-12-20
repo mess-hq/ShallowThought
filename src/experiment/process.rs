@@ -1,4 +1,4 @@
-//! Foreground execution on Linux and macOS. A process group lets us stop
+//! Local execution on Linux and macOS. A process group lets us stop
 //! the toolchain and its children together without interpreting saved argv.
 
 use std::ffi::{OsStr, OsString};
@@ -44,11 +44,41 @@ pub(super) enum Status {
     Io(String),
 }
 
+impl From<io::Error> for Status {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Capture {
     pub status: Status,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+}
+
+impl Capture {
+    pub fn stopped(status: Status) -> Self {
+        Self {
+            status,
+            stdout: vec![],
+            stderr: vec![],
+        }
+    }
+}
+
+pub(super) struct Running {
+    child: Child,
+    scratch: TempDir,
+}
+
+fn spawn(command: &mut Command) -> io::Result<Child> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
 }
 
 pub(super) struct Local<'a> {
@@ -82,17 +112,43 @@ impl<'a> Local<'a> {
         })
     }
 
-    pub fn invoke(&self, inputs: &Inputs, step: Step) -> Capture {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let status = self
-            .execute(inputs, step, &mut stdout, &mut stderr)
-            .unwrap_or_else(|err| Status::Io(err.to_string()));
-        Capture {
+    pub fn invoke(&mut self, inputs: &Inputs, step: Step) -> Capture {
+        match self.start(inputs, step) {
+            Ok(running) => self
+                .finish(running)
+                .unwrap_or_else(|e| Capture::stopped(Status::Io(e.to_string()))),
+            Err(status) => Capture::stopped(status),
+        }
+    }
+
+    // Hold the dispatch guard through spawn, then release it while waiting.
+    // Only the owner with a live Child handle can stop this process group.
+    pub fn start(&self, inputs: &Inputs, step: Step) -> Result<Running, Status> {
+        if let Some(status) = self.stop() {
+            return Err(status);
+        }
+        self.prepare(inputs, step)
+    }
+
+    pub fn finish(&mut self, running: Running) -> io::Result<Capture> {
+        let (mut stdout, mut stderr) = (vec![], vec![]);
+        let status = match self.supervise(running.child, &mut stdout, &mut stderr) {
+            Ok(status) => status,
+            Err(e) => {
+                // Cleanup was not confirmed. Leave the intent outstanding
+                // and retain both the work tree and the partial observations.
+                self.home.disable_cleanup(true);
+                let scratch = running.scratch.keep();
+                let _ = fs::write(scratch.join("partial.stdout"), stdout);
+                let _ = fs::write(scratch.join("partial.stderr"), stderr);
+                return Err(e);
+            }
+        };
+        Ok(Capture {
             status,
             stdout,
             stderr,
-        }
+        })
     }
 
     fn stop(&self) -> Option<Status> {
@@ -105,16 +161,7 @@ impl<'a> Local<'a> {
         }
     }
 
-    fn execute(
-        &self,
-        inputs: &Inputs,
-        step: Step,
-        stdout: &mut Vec<u8>,
-        stderr: &mut Vec<u8>,
-    ) -> io::Result<Status> {
-        if let Some(status) = self.stop() {
-            return Ok(status);
-        }
+    fn prepare(&self, inputs: &Inputs, step: Step) -> Result<Running, Status> {
         // Each invocation sees a fresh copy. Only the disposable tool cache
         // in HOME is shared across invocations of this one experiment.
         let scratch = tempfile::tempdir_in(&self.home)?;
@@ -140,23 +187,20 @@ impl<'a> Local<'a> {
             .env("HOME", self.home.path())
             .env("TMPDIR", dir);
         if let Some(status) = self.stop() {
-            return Ok(status);
+            return Err(status);
         }
-        self.supervise(&mut command, stdout, stderr)
+        Ok(Running {
+            child: spawn(&mut command)?,
+            scratch,
+        })
     }
 
     fn supervise(
         &self,
-        command: &mut Command,
+        mut child: Child,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> io::Result<Status> {
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
         let pid = Pid::from_child(&child);
         let reason = self.monitor(&mut child, pid, stdout, stderr);
 
@@ -177,8 +221,21 @@ impl<'a> Local<'a> {
                 "cannot stop evaluator group: {error}"
             )));
         }
-        if let Some(reason) = reason? {
-            return Ok(reason);
+        if matches!(reason, Ok(Some(Status::Cancelled))) {
+            // A successful group signal alone need not mean every member
+            // has exited yet. Never transfer this probe to a new owner.
+            let until = Instant::now() + Duration::from_millis(500);
+            while test_kill_process_group(pid) != Err(Errno::SRCH) {
+                if Instant::now() >= until {
+                    return Err(io::Error::other("cannot confirm evaluator group cleanup"));
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        match reason {
+            Ok(Some(reason)) => return Ok(reason),
+            Err(error) => return Ok(Status::Io(error.to_string())),
+            Ok(None) => {}
         }
         Ok(match exit.code() {
             Some(code) => Status::Exit(code),
@@ -391,7 +448,7 @@ mod tests {
             let (mut stdout, mut stderr) = (vec![], vec![]);
             let status = local
                 .supervise(
-                    helper(mode).current_dir(local.home.path()),
+                    spawn(helper(mode).current_dir(local.home.path())).unwrap(),
                     &mut stdout,
                     &mut stderr,
                 )
