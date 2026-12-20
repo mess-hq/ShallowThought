@@ -295,6 +295,36 @@ fn an_extensionless_file_is_never_guessed_against_a_project() {
 }
 
 #[test]
+fn definition_errors_name_only_the_lines_they_concern() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    inspect(root, &["init"]);
+    let project = fs::read_to_string(root.join("tho.toml")).unwrap();
+    let field = "source = \"source\"\n";
+    for (text, expected, unexpected) in [
+        // A missing field concerns the whole table, not its first key.
+        (
+            project.replace(field, ""),
+            "fix the v1 TOML definition: missing field `source`",
+            " at line ",
+        ),
+        // A duplicate key keeps its line and name.
+        (
+            project.replace(field, &format!("{field}name = \"other\"\n")),
+            "fix the v1 TOML definition at line 4 (name): duplicate key",
+            "other",
+        ),
+    ] {
+        assert_ne!(text, project);
+        fs::write(root.join("tho.toml"), text).unwrap();
+        let out = offline(root, &["validate"]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(err.contains(expected) && !err.contains(unexpected), "{err}");
+    }
+}
+
+#[test]
 fn version_reports_package_version() {
     let out = bin(&["version"]);
     assert!(out.status.success(), "{out:?}");

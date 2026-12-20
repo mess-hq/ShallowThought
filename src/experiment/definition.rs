@@ -65,6 +65,9 @@ fn definition<T: DeserializeOwned>(path: &Path) -> Result<(T, String), Error> {
         // diagnostics. Keep the location and the parser's field names.
         let line = e
             .span()
+            // The parser reports errors about the whole document, such as a
+            // missing field, at 0..0. A line there would name an unrelated key.
+            .filter(|span| !(span.is_empty() && span.start == 0))
             .map(|span| {
                 let n = bytes
                     .iter()
