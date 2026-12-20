@@ -39,7 +39,7 @@ fn unknown_flag_exits_with_usage_error() {
 }
 
 #[test]
-fn no_arguments_prints_usage_to_stderr() {
+fn no_arguments_without_terminals_prints_usage_to_stderr() {
     let out = bin(&[]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(out.stdout.is_empty());
@@ -196,6 +196,25 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
         &["list", "--limit", "101"],
         &["list", "--before", "invalid"],
         &["attach", "--cancel"],
+        &["attach", "invalid"],
+        &["pause", "invalid"],
+        &["cancel", "invalid"],
+        &[
+            "run",
+            "proposal.json",
+            "--out",
+            "result",
+            "--foreground",
+            "--detach",
+        ],
+        &[
+            "run",
+            "proposal.json",
+            "--out",
+            "result",
+            "--foreground",
+            "--json",
+        ],
     ] {
         let output = bin(args);
         assert_eq!(output.status.code(), Some(2), "{output:?}");

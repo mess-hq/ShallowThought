@@ -2,6 +2,8 @@
 //! worker. Its journal mutex covers dispatch and commit, never client I/O.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
@@ -10,12 +12,12 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 
 use super::super::{
-    Error, Experiment, process,
+    Error, process,
     recovery::{self, Next},
     store::{self, Managed, Store, now_ms},
 };
 use super::registry::{Entry, Registry};
-use super::view::{Listing, Snapshot};
+use super::view::{self, Snapshot};
 use super::{Control, Reply, Request, invalid};
 
 struct Worker {
@@ -26,14 +28,19 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(store: Store, build: String) -> Result<Self, Error> {
+    fn start(store: Store, build: String, path: OsString) -> Result<Self, Error> {
         let id = store.journal.run_id.clone();
         let store = Arc::new(Mutex::new(store));
         let cancel = Arc::new(AtomicBool::new(false));
         let handle = thread::Builder::new().name("evaluation".into()).spawn({
             let store = Arc::clone(&store);
             let cancel = Arc::clone(&cancel);
-            move || recovery::run_local(&store, &build, &cancel, true)
+            move || {
+                let result = recovery::run_local(&store, &build, &cancel, true, &path);
+                #[cfg(test)]
+                super::super::tests::checkpoint("cleanup");
+                result
+            }
         })?;
         Ok(Self {
             id,
@@ -119,7 +126,8 @@ impl Owner {
         }
     }
 
-    pub fn tick(&mut self) -> Result<(), Error> {
+    pub fn tick(&mut self) -> Result<bool, Error> {
+        let mut active = self.executing();
         if self.worker.as_ref().is_some_and(|w| w.handle.is_finished())
             && let Some(worker) = self.worker.take()
         {
@@ -142,8 +150,9 @@ impl Owner {
         let now = now_ms()?;
         if let Some((id, _)) = self.expires.iter().find(|(_, deadline)| **deadline <= now) {
             self.reconcile(&self.index.lookup(id)?);
+            active = true;
         }
-        Ok(())
+        Ok(active)
     }
 
     pub fn executing(&self) -> bool {
@@ -171,15 +180,21 @@ impl Owner {
         Ok(())
     }
 
-    fn launch(&mut self, store: Store) -> Result<(), Error> {
-        let worker = Worker::start(store, self.build.clone())?;
+    fn launch(&mut self, store: Store, path: OsString) -> Result<(), Error> {
+        let worker = Worker::start(store, self.build.clone(), path)?;
         self.expires.remove(&worker.id);
         self.errors.remove(&worker.id);
         self.worker = Some(worker);
         Ok(())
     }
 
-    fn submit(&mut self, submission: &Path, out: &Path) -> Result<Reply, Error> {
+    fn submit(
+        &mut self,
+        submission: &Path,
+        out: &Path,
+        inputs: &str,
+        search: OsString,
+    ) -> Result<Reply, Error> {
         if !submission.is_absolute() || !out.is_absolute() {
             return Err(invalid("expected absolute client paths"));
         }
@@ -188,54 +203,78 @@ impl Owner {
             .to_str()
             .ok_or_else(|| invalid("managed paths must be UTF-8"))?;
         if let Some(entry) = self.index.find(path)? {
-            let store = entry.open(true)?;
-            if Experiment::load(submission, false)?.inputs.digests()
-                != store.experiment.inputs.digests()
-            {
-                return Err(invalid("conflicting submission at this destination"));
+            let store = entry.open(true).map_err(|e| {
+                invalid(format!(
+                    "{} unavailable ({e}). Preserve the original destination and inspect tho list",
+                    entry.id
+                ))
+            })?;
+            if inputs != store.experiment.inputs.identity()? {
+                return Err(invalid(format!(
+                    "conflicting submission at this destination. Inspect tho status {} or choose a new output",
+                    entry.id
+                )));
             }
             // A lost reply gives no authority to resume the first submission.
             self.index.confirm(&entry)?;
             return Ok(accepted(&store));
         }
-        self.available(None)?;
-        super::super::bundle::check_destination(&out)?;
+        let rejected = |e: Error| {
+            invalid(format!(
+                "submission not accepted ({e}). Check inputs and tho list before retrying"
+            ))
+        };
+        self.available(None).map_err(rejected)?;
+        super::super::bundle::check_destination(&out).map_err(rejected)?;
         if dir.try_exists()? {
-            return Err(invalid("recovery directory already exists"));
+            return Err(rejected(invalid("recovery directory already exists")));
         }
-        let entry = self.index.reserve(path)?;
+        let entry = self.index.reserve(path).map_err(rejected)?;
         #[cfg(test)]
         super::super::tests::checkpoint("reserved");
         let frozen = match Store::freeze(
             submission,
             &out,
             &self.build,
-            || process::context(&process::search_path()),
+            || process::context(&search),
             &AtomicBool::new(false),
-            Some(&entry.id),
+            Some((&entry.id, inputs)),
         ) {
             Ok(frozen) => frozen,
             Err(e) => {
                 // A competing owner may have installed its own directory.
                 // Only our provisional mapping belongs to this failed freeze.
                 self.index.abort(&entry.id)?;
-                return Err(e);
+                return Err(rejected(e));
             }
         };
-        let store = frozen.open()?;
+        let installed = |e: Error| {
+            invalid(format!(
+                "{} frozen, acceptance unconfirmed ({e}). Inspect with tho status {}",
+                entry.id, entry.id
+            ))
+        };
+        let store = frozen.open().map_err(&installed)?;
         #[cfg(test)]
         super::super::tests::checkpoint("frozen");
-        store.verify_owner()?;
-        entry.verify(&store)?;
-        self.index.confirm(&entry)?;
+        store.verify_owner().map_err(&installed)?;
+        entry.verify(&store).map_err(&installed)?;
+        self.index.confirm(&entry).map_err(&installed)?;
         let reply = accepted(&store);
-        self.launch(store)?;
+        #[cfg(test)]
+        super::super::tests::checkpoint("dispatch");
+        self.launch(store, search).map_err(|e| {
+            invalid(format!(
+                "{} accepted, dispatch failed ({e}). Inspect with tho status {}",
+                entry.id, entry.id
+            ))
+        })?;
         #[cfg(test)]
         super::super::tests::checkpoint("accepted");
         Ok(reply)
     }
 
-    fn control(&mut self, id: &str, control: Control) -> Result<(), Error> {
+    fn control(&mut self, id: &str, control: Control, path: OsString) -> Result<(), Error> {
         let resume = match control {
             Control::Resume { trust_local: false } => {
                 return Err(invalid("resume requires --trust-local"));
@@ -290,12 +329,10 @@ impl Owner {
         }
         if resume {
             self.available(Some(id))?;
-            recovery::check_context(&store, &self.build, || {
-                process::context(&process::search_path())
-            })?;
+            recovery::check_context(&store, &self.build, || process::context(&path))?;
             store.journal.managed = Some(Managed::Open);
             store.save()?;
-            self.launch(store)?;
+            self.launch(store, path)?;
         }
         Ok(())
     }
@@ -308,32 +345,32 @@ impl Owner {
 
     pub fn handle(&mut self, request: Request) -> Result<Reply, Error> {
         match request {
-            Request::Ping => Ok(Reply::Ready(std::process::id())),
-            Request::Stop if self.executing() => Err(invalid(
-                "busy executing a run. Pause and wait, or explicitly cancel",
-            )),
-            Request::Stop => Ok(Reply::Stopped),
-            Request::Submit { submission, out } => self.submit(&submission, &out),
-            Request::List { limit, before } => {
-                let (page, next) = self.index.page(limit, before.as_deref())?;
-                let entries = page
-                    .into_iter()
-                    .map(|entry| match self.inspect(&entry) {
-                        Ok(view) => Listing::Run(Box::new(view)),
-                        Err(e) => Listing::Unavailable {
-                            run_id: entry.id,
-                            destination: entry.out,
-                            diagnostic: e.to_string(),
-                        },
-                    })
-                    .collect();
-                Ok(Reply::List { entries, next })
+            Request::Hello | Request::Start => Err(invalid("unexpected negotiation")),
+            Request::Stop | Request::Retire => match &self.worker {
+                Some(worker) => Err(invalid(format!(
+                    "busy executing {}. Wait for completion or use the original build to pause or cancel",
+                    worker.id
+                ))),
+                None => Ok(Reply::Stopped),
+            },
+            Request::Submit {
+                submission,
+                out,
+                inputs,
+                path,
+            } => self.submit(&submission, &out, &inputs, OsString::from_vec(path)),
+            Request::List { .. } | Request::Status(_) => {
+                view::discover(Some(&self.index), &request, |entry| self.inspect(entry))
             }
-            Request::Status(id) => Ok(Reply::Status(Box::new(
-                self.inspect(&self.index.lookup(&id)?)?,
-            ))),
-            Request::Control { id, action } => {
-                self.control(&id, action)?;
+            Request::Attach(id) => {
+                let entry = self.index.lookup(&id)?;
+                if !self.worker.as_ref().is_some_and(|w| w.id == id) {
+                    self.reconcile(&entry);
+                }
+                Ok(Reply::Status(Box::new(self.inspect(&entry)?)))
+            }
+            Request::Control { id, action, path } => {
+                self.control(&id, action, OsString::from_vec(path))?;
                 Ok(Reply::Status(Box::new(
                     self.inspect(&self.index.lookup(&id)?)?,
                 )))
@@ -342,7 +379,7 @@ impl Owner {
     }
 }
 
-fn accepted(store: &Store) -> Reply {
+pub(super) fn accepted(store: &Store) -> Reply {
     Reply::Accepted {
         run_id: store.journal.run_id.clone(),
         deadline_unix_ms: store.journal.deadline_ms,

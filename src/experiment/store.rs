@@ -161,6 +161,41 @@ impl Frozen {
     }
 }
 
+pub(super) fn open_database(
+    dir: &Path,
+    name: &str,
+    read_only: bool,
+    locked: bool,
+) -> Result<(Connection, Option<tempfile::TempDir>), Error> {
+    // SQLite cannot read through a hot rollback journal without writing.
+    // With a shared lock held, both files are stable. Recover a disposable
+    // copy for inspection only, leaving even the journal untouched.
+    let rollback = format!("{name}-journal");
+    let snapshot = if read_only && locked && dir.join(&rollback).try_exists()? {
+        // SQLite NOFOLLOW also checks the parents (e.g. macOS /var).
+        let tmp = super::private_dir(&std::env::temp_dir().canonicalize()?)?;
+        for name in [name, &rollback] {
+            let file = dir.join(name);
+            if !file.symlink_metadata()?.is_file() {
+                return Err(Error::Invalid(format!("invalid recovery file {name}")));
+            }
+            fs::copy(file, tmp.path().join(name))?;
+        }
+        Some(tmp)
+    } else {
+        None
+    };
+    let access = if read_only && snapshot.is_none() {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    let root = snapshot.as_ref().map_or(dir, |t| t.path());
+    let db =
+        Connection::open_with_flags(root.join(name), access | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    Ok((db, snapshot))
+}
+
 impl Store {
     pub fn freeze(
         submission: &Path,
@@ -168,7 +203,7 @@ impl Store {
         build: &str,
         context: impl FnOnce() -> std::io::Result<String>,
         cancel: &AtomicBool,
-        managed_id: Option<&str>,
+        managed: Option<(&str, &str)>,
     ) -> Result<Frozen, Error> {
         let deadline_ms = now_ms()? + BUDGET.as_millis() as u64;
         let (out, dir) = paths(out)?;
@@ -179,6 +214,13 @@ impl Store {
             ));
         }
         let experiment = Experiment::load(submission, false)?;
+        if let Some((_, expected)) = managed
+            && experiment.inputs.identity()? != expected
+        {
+            return Err(Error::Invalid(
+                "submission changed before acceptance. Inspect the inputs".into(),
+            ));
+        }
         // No partial run is discoverable and a competing start cannot replace
         // an earlier one. Close SQLite before moving the initialized directory.
         let tmp = super::private_dir(bundle::parent(&out))?;
@@ -186,11 +228,11 @@ impl Store {
         let mut db = Connection::open(tmp.path().join(DATABASE))?;
         let cancelled = cancel.load(Ordering::Relaxed);
         let journal = Journal {
-            run_id: match managed_id {
-                Some(id) => id.to_owned(),
+            run_id: match managed {
+                Some((id, _)) => id.to_owned(),
                 None => random_id(&db)?,
             },
-            managed: managed_id.map(|_| Managed::Open),
+            managed: managed.map(|_| Managed::Open),
             destination: out.as_os_str().as_bytes().to_vec(),
             build: build.to_owned(),
             context: if cancelled { String::new() } else { context()? },
@@ -247,34 +289,7 @@ impl Store {
         if read_only {
             super::tests::checkpoint("snapshot");
         }
-        // SQLite cannot read through a hot rollback journal without writing.
-        // With a shared lock held, both files are stable. Recover a disposable
-        // copy for inspection only, leaving even the journal untouched.
-        let rollback = format!("{DATABASE}-journal");
-        let snapshot = if read_only && !active && dir.join(&rollback).try_exists()? {
-            // SQLite NOFOLLOW also checks the parents (e.g. macOS /var).
-            let tmp = super::private_dir(&std::env::temp_dir().canonicalize()?)?;
-            for name in [DATABASE, &rollback] {
-                let file = dir.join(name);
-                if !file.symlink_metadata()?.is_file() {
-                    return Err(Error::Invalid(format!("invalid recovery file {name}")));
-                }
-                fs::copy(file, tmp.path().join(name))?;
-            }
-            Some(tmp)
-        } else {
-            None
-        };
-        let access = if read_only && snapshot.is_none() {
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-        } else {
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-        };
-        let root = snapshot.as_ref().map_or(dir.as_path(), |t| t.path());
-        let db = Connection::open_with_flags(
-            root.join(DATABASE),
-            access | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
+        let (db, snapshot) = open_database(&dir, DATABASE, read_only, !active)?;
         let schema: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if schema != SCHEMA {
             return Err(Error::Invalid(format!(

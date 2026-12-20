@@ -326,6 +326,21 @@ fn tools(path: &OsStr) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+pub(super) fn file_digest(target: PathBuf) -> io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut reader = fs::File::open(target)?;
+    let mut buf = [0; 65536];
+    let mut binary = Sha256::new();
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        binary.update(&buf[..n]);
+    }
+    Ok(binary.finalize().into())
+}
+
 // Re-running "go version" would itself be an extra launch. Bind continuation
 // to the actual binaries on this trusted host without executing any of them.
 pub(super) fn context(path: &OsStr) -> io::Result<String> {
@@ -346,17 +361,7 @@ pub(super) fn context(path: &OsStr) -> io::Result<String> {
             hash.update(target.as_os_str().as_bytes());
             hash.update([0]);
         }
-        let mut reader = fs::File::open(target)?;
-        let mut buf = [0; 65536];
-        let mut binary = Sha256::new();
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            binary.update(&buf[..n]);
-        }
-        hash.update(binary.finalize());
+        hash.update(file_digest(target)?);
     }
     Ok(super::bundle::digest(&hash.finalize()))
 }

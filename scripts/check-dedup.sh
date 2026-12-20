@@ -25,8 +25,8 @@ cp -R examples/dedup "$root/work/fixture"
 export TMPDIR="$root/scratch"
 cd "$root/work"
 
-../portable/tho run fixture/ordered.json --out ordered
-../portable/tho run fixture/sorted.json --out sorted
+../portable/tho run --foreground fixture/ordered.json --out ordered
+../portable/tho run --foreground fixture/sorted.json --out sorted
 grep -q '^PASSED' ordered/report.txt
 grep -Eq '^baseline  [0-9]+ ns$' ordered/report.txt
 grep -Eq '^candidate [0-9]+ ns$' ordered/report.txt
@@ -45,7 +45,7 @@ cmp fixture/sorted.go sorted/candidate
 # Keep the submission path and claim unchanged. Disconnect the reader before
 # the verdict is printed and check that the saved evidence still survives.
 cp fixture/sorted.go fixture/ordered.go
-../portable/tho run fixture/ordered.json --out swapped 2>write-error | :
+../portable/tho run --foreground fixture/ordered.json --out swapped 2>write-error | :
 grep -Fq 'cannot write output' write-error
 grep -q '^REJECTED' swapped/report.txt
 cmp ordered/submission.json swapped/submission.json
@@ -53,7 +53,7 @@ cmp sorted/candidate.stdout swapped/candidate.stdout
 echo "Same filename, changed behavior. Evidence survived a closed output pipe."
 
 printf 'invalid source\n' > fixture/ordered.go
-expect_failure 'candidate failed' ../portable/tho run fixture/ordered.json --out broken
+expect_failure 'candidate failed' ../portable/tho run --foreground fixture/ordered.json --out broken
 test -s broken/candidate.stderr
 grep -q '^UNRESOLVED' broken/report.txt
 
@@ -62,11 +62,11 @@ package main
 import "fmt"
 func dedup(input []int) []int { fmt.Println("extra output"); return input }
 GO
-expect_failure 'malformed candidate output' ../portable/tho run fixture/ordered.json --out malformed
+expect_failure 'malformed candidate output' ../portable/tho run --foreground fixture/ordered.json --out malformed
 grep -Fq 'extra output' malformed/candidate.stdout
 
 cp fixture/sorted.go fixture/baseline.go
-expect_failure 'invalid baseline' ../portable/tho run fixture/sorted.json --out invalid
+expect_failure 'invalid baseline' ../portable/tho run --foreground fixture/sorted.json --out invalid
 test ! -e invalid/candidate.stdout
 
 cp -R ordered sorted ../portable/

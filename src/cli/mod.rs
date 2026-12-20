@@ -79,6 +79,8 @@ enum Daemon {
     Start,
     /// Stop an idle service. Active work must first settle.
     Stop,
+    /// Check availability without starting anything.
+    Status,
     #[command(hide = true)]
     Serve,
 }
@@ -93,14 +95,17 @@ enum Command {
         /// New directory for the completed evidence bundle.
         #[arg(long)]
         out: PathBuf,
-        /// Submit to a running daemon. Print the accepted run ID.
+        /// Submit once and print the accepted run ID without watching.
         #[arg(long)]
         detach: bool,
+        /// Run in this process even in a terminal. Interrupting cancels.
+        #[arg(long, conflicts_with_all = ["detach","json"])]
+        foreground: bool,
         /// Print the detached acceptance receipt as JSON.
         #[arg(long, requires = "detach")]
         json: bool,
     },
-    /// Start or stop the user-local service.
+    /// Troubleshoot the user-local service.
     Daemon {
         #[command(subcommand)]
         action: Daemon,
@@ -119,11 +124,20 @@ enum Command {
         before: Option<String>,
     },
     /// Watch a managed run. Ctrl-C or q then Enter detaches.
-    Attach { run_id: String },
+    Attach {
+        #[arg(value_parser=parse_run_id)]
+        run_id: String,
+    },
     /// Pause after the current step. The deadline continues.
-    Pause { run_id: String },
+    Pause {
+        #[arg(value_parser=parse_run_id)]
+        run_id: String,
+    },
     /// Close admission permanently and stop owned work.
-    Cancel { run_id: String },
+    Cancel {
+        #[arg(value_parser=parse_run_id)]
+        run_id: String,
+    },
     /// Inspect a destination or managed run ID without executing code.
     Status {
         #[arg(value_name = "OUT_OR_RUN_ID")]
@@ -175,11 +189,34 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let cli = match Cli::try_parse_from(args) {
-        Ok(cli) => cli,
-        Err(error) => return usage(&error, out, err),
+    run_with_terminal(args, version, out, err, cancel, false)
+}
+
+/// The executable supplies true only when both input and output are terminals.
+/// In-process callers using arbitrary writers retain the scripted behavior.
+pub fn run_with_terminal<I, T>(
+    args: I,
+    version: &Version,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    cancel: &AtomicBool,
+    interactive: bool,
+) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let result = if interactive && args.len() == 1 {
+        service::browse(out, cancel).map_err(Error::from)
+    } else {
+        let cli = match Cli::try_parse_from(args) {
+            Ok(cli) => cli,
+            Err(error) => return usage(&error, out, err),
+        };
+        execute(cli.command, version, out, cancel, interactive)
     };
-    match execute(cli.command, version, out, cancel) {
+    match result {
         Ok(()) => EXIT_OK,
         Err(error) => {
             let _ = writeln!(err, "tho: {error}");
@@ -193,55 +230,62 @@ fn execute(
     version: &Version,
     out: &mut impl Write,
     cancel: &AtomicBool,
+    interactive: bool,
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
         Command::Run {
             submission,
-            out,
-            detach: true,
+            out: destination,
+            detach,
+            foreground,
             json,
-        } => service::request(Request::Submit { submission, out }, json)?,
+        } if detach || (interactive && !foreground) => {
+            return Ok(service::run(
+                submission,
+                destination,
+                detach,
+                json,
+                out,
+                cancel,
+            )?);
+        }
         Command::Run {
             submission, out, ..
         } => crate::experiment::run(&submission, &out, &version.render(), cancel)?,
         Command::Daemon { action } => match action {
-            Daemon::Start => service::start()?,
-            Daemon::Stop => service::request(Request::Stop, false)?,
+            Daemon::Start => service::admin(Request::Start)?,
+            Daemon::Stop => service::admin(Request::Stop)?,
+            Daemon::Status => service::admin(Request::Hello)?,
             Daemon::Serve => return Ok(service::serve(&version.render(), cancel)?),
         },
         Command::List {
             json,
             limit,
             before,
-        } => service::request(Request::List { limit, before }, json)?,
+        } => service::request(
+            Request::List {
+                limit,
+                before,
+                watch: false,
+            },
+            json,
+        )?,
         Command::Attach { run_id } => return Ok(service::attach(run_id, out, cancel)?),
-        Command::Pause { run_id } => service::request(
-            Request::Control {
-                id: run_id,
-                action: Control::Pause,
-            },
-            false,
-        )?,
-        Command::Cancel { run_id } => service::request(
-            Request::Control {
-                id: run_id,
-                action: Control::Cancel,
-            },
-            false,
-        )?,
+        Command::Pause { run_id } => {
+            service::request(Request::control(run_id, Control::Pause), false)?
+        }
+        Command::Cancel { run_id } => {
+            service::request(Request::control(run_id, Control::Cancel), false)?
+        }
         Command::Status { out, json } => match service::run_id(&out) {
             Some(id) => service::request(Request::Status(id), json)?,
             None => crate::experiment::status(&out, &version.render(), json)?,
         },
         Command::Resume { out, trust_local } => match service::run_id(&out) {
-            Some(id) => service::request(
-                Request::Control {
-                    id,
-                    action: Control::Resume { trust_local },
-                },
-                false,
-            )?,
+            Some(id) => {
+                service::request(Request::control(id, Control::Resume { trust_local }), false)?
+            }
             None => crate::experiment::resume(&out, &version.render(), cancel)?,
         },
         Command::Replay { bundle, .. } => crate::experiment::replay(&bundle, cancel)?,

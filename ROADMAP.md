@@ -12,6 +12,18 @@ recover the work. Show that independent checks reject a wrong candidate and
 that the evidence can be replayed after cleanup. Report deterministic checks
 and live adapter qualification separately.
 
+**Local lifecycle evidence (ST.1b–ST.1d).** Use the
+[two-terminal walkthrough](README.md#start-in-one-terminal-and-return-in-another)
+and [repeatable process checks](README.md#repeat-the-service-checks) to
+trace one accepted ID, attempt and deadline through terminal loss, idle
+exit and offline discovery. Independent logs must show five calls for
+ordered and three for sorted, with no timings for the rejection. Check
+both portable replays. Race startup and retirement, then interrupt the
+owner before dispatch, between steps, during an attempt and around
+publication. Only trusted resume may add the two missing timings. Unknown
+cleanup must retain the slot. Keep these local checks separate from live
+provider qualification.
+
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?
 

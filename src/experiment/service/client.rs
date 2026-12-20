@@ -1,0 +1,289 @@
+//! Discovery never launches. Managed requests may start or cooperatively
+//! replace an owner, but the startup handshake contains no experiment action.
+
+use std::fs::{File, TryLockError};
+use std::io::Read;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::transport::{Failure, Identity, UNKNOWN, call};
+use super::{
+    Error, Ready, Reply, Request, SOCKET, TIMEOUT, executable, home, invalid, protocol,
+    registry::Registry, view,
+};
+
+fn launch(dir: &Path) -> Result<Child, Error> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    #[cfg(not(test))]
+    cmd.args(["daemon", "serve"]);
+    // Re-enter the same dispatch path in the checkpoint test executable.
+    #[cfg(test)]
+    cmd.args([
+        "--exact",
+        "experiment::tests::interruptions::worker",
+        "--nocapture",
+    ])
+    .env("THO_TEST_MODE", "cli")
+    .env("THO_TEST_ARGS", "tho daemon serve")
+    .env_remove("THO_TEST_POINT");
+    Ok(cmd
+        .current_dir("/")
+        .env("THO_HOME", dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?)
+}
+
+fn check_child(child: &mut Option<Child>) -> Result<(), Error> {
+    if let Some(candidate) = child
+        && let Some(exit) = candidate.try_wait()?
+    {
+        let mut diagnostic = String::new();
+        if let Some(stderr) = candidate.stderr.take() {
+            stderr.take(4096).read_to_string(&mut diagnostic)?;
+        }
+        *child = None;
+        if !exit.success() {
+            return Err(invalid(format!(
+                "could not start experiment owner ({}). Check private history and retry",
+                diagnostic.trim()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn pause(until: Instant) -> Result<(), Error> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(timeout());
+    }
+    thread::sleep(left.min(Duration::from_millis(25)));
+    Ok(())
+}
+
+fn timeout() -> Error {
+    invalid(
+        "owner did not respond within 10 seconds. Preserve existing work and check tho list before retrying",
+    )
+}
+
+enum State {
+    Offline(File),
+    Live(Ready),
+    Changing,
+}
+
+fn probe(dir: &Path, until: Instant) -> Result<State, Error> {
+    let lock = File::open(dir)?;
+    match lock.try_lock_shared() {
+        Ok(()) => return Ok(State::Offline(lock)),
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    }
+    let Ok(identity) = Identity::read(dir) else {
+        // The lock precedes bind and identity installation. Never send a
+        // request to a socket that cannot be tied to this private home.
+        return Ok(State::Changing);
+    };
+    #[cfg(test)]
+    super::super::tests::checkpoint("negotiating");
+    match call(dir, "", &Request::Hello, until) {
+        Ok(Reply::Ready(ready)) => {
+            // An idle exit or stale-socket recovery may have replaced the
+            // endpoint between reading its marker and connecting.
+            match Identity::read(dir) {
+                Ok(current) if current.instance == ready.instance => Ok(State::Live(ready)),
+                Ok(current) if current.instance == identity.instance => Err(invalid(UNKNOWN)),
+                _ => Ok(State::Changing),
+            }
+        }
+        Err(Failure::Before(_) | Failure::Lost(_)) => Ok(State::Changing),
+        _ => Err(invalid(UNKNOWN)),
+    }
+}
+
+fn offline(dir: Option<&Path>, request: &Request) -> Result<Reply, Error> {
+    match request {
+        Request::Hello => Ok(Reply::Stopped),
+        Request::Stop => Err(invalid("daemon is not running")),
+        _ => {
+            let registry = dir.map(Registry::history).transpose()?.flatten();
+            view::history(registry.as_ref(), request)
+        }
+    }
+}
+
+fn recorded_receipt(dir: &Path, out: &Path, inputs: &str) -> Result<Reply, Error> {
+    let missing = || invalid("owner stopped before acknowledgement");
+    let index = Registry::history(dir)?.ok_or_else(missing)?;
+    let entry = index
+        .find(out.to_str().ok_or_else(missing)?)?
+        .ok_or_else(missing)?;
+    if !entry.provisional
+        && let Ok(store) = entry.open(true)
+        && store.experiment.inputs.identity()? == inputs
+    {
+        return Ok(super::owner::accepted(&store));
+    }
+    Err(invalid(format!(
+        "inspect tho status {} before retrying",
+        entry.id
+    )))
+}
+
+pub(super) fn inspect(request: &Request) -> Result<Reply, Error> {
+    interact(request, false)
+}
+
+pub(super) fn managed(request: &Request) -> Result<Reply, Error> {
+    interact(request, true)
+}
+
+fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
+    let until = Instant::now() + TIMEOUT;
+    let Some(dir) = home(ensure && !matches!(request, Request::Attach(_)))? else {
+        return offline(None, request);
+    };
+    let executable = ensure.then(executable).transpose()?;
+    let mut candidate = None;
+    let mut lost = false;
+    let mut rejected = false;
+    let mut changing_since = None;
+    let result = (|| loop {
+        if Instant::now() >= until {
+            return Err(timeout());
+        }
+        check_child(&mut candidate)?;
+        let ready = match probe(&dir, until)? {
+            State::Offline(guard) => {
+                if !ensure {
+                    return offline(Some(&dir), request);
+                }
+                if matches!(request, Request::Attach(_)) {
+                    let reply = offline(Some(&dir), request)?;
+                    if matches!(&reply, Reply::Status(view) if view.complete()) {
+                        return Ok(reply);
+                    }
+                }
+                if let Ok(meta) = dir.join(SOCKET).symlink_metadata() {
+                    use std::os::unix::fs::FileTypeExt;
+                    if !meta.file_type().is_socket() {
+                        return Err(invalid("refusing to replace a non-socket endpoint"));
+                    }
+                    Identity::read(&dir).map_err(|_| invalid(UNKNOWN))?;
+                    // A crash after sending a frame is not permission to
+                    // recreate a reservation that may never have frozen.
+                    if lost && let Request::Submit { out, inputs, .. } = request {
+                        return recorded_receipt(&dir, out, inputs);
+                    }
+                }
+                drop(guard);
+                if candidate.is_none() {
+                    candidate = Some(launch(&dir)?);
+                }
+                pause(until)?;
+                continue;
+            }
+            State::Changing => {
+                if changing_since.get_or_insert_with(Instant::now).elapsed()
+                    >= Duration::from_secs(1)
+                    && dir.join(SOCKET).symlink_metadata().is_ok()
+                    && Identity::read(&dir).is_err()
+                {
+                    return Err(invalid(UNKNOWN));
+                }
+                pause(until)?;
+                continue;
+            }
+            State::Live(ready) => ready,
+        };
+        // The child which won is independent. Reap any losing contender.
+        if let Some(child) = &candidate
+            && child.id() != ready.pid
+        {
+            pause(until)?;
+            continue;
+        }
+        candidate = None;
+        if matches!(request, Request::Hello) {
+            return Ok(Reply::Ready(ready));
+        }
+        let incompatible = ready.protocol != protocol()
+            || executable
+                .as_ref()
+                .is_some_and(|id| *id != ready.executable);
+        if incompatible && !ensure {
+            return Err(invalid(UNKNOWN));
+        }
+        let action = if incompatible {
+            &Request::Retire
+        } else {
+            request
+        };
+        match call(&dir, &ready.instance, action, until) {
+            Ok(Reply::Changed) | Err(Failure::Before(_)) => pause(until)?,
+            Ok(Reply::Stopped) if incompatible => continue,
+            Ok(_) if incompatible => return Err(invalid(UNKNOWN)),
+            Ok(reply) => return Ok(reply),
+            Err(Failure::Rejected(error)) => {
+                rejected = !incompatible;
+                return Err(error);
+            }
+            Err(Failure::Lost(_)) if incompatible => {
+                return Err(invalid(
+                    "handoff unconfirmed. Check tho daemon status before retrying",
+                ));
+            }
+            Err(Failure::Lost(_)) => {
+                match request {
+                    Request::Control { id, .. } => {
+                        return Err(invalid(format!(
+                            "action unconfirmed. Check tho status {id} before taking another action"
+                        )));
+                    }
+                    Request::Stop => {
+                        return Err(invalid("stop unconfirmed. Check tho daemon status"));
+                    }
+                    // The owner checks the canonical destination and all six
+                    // digests before any admission, including this retry.
+                    Request::Submit { .. } if lost => return Err(invalid("reply lost again")),
+                    Request::Submit { .. } => lost = true,
+                    _ => {}
+                }
+                pause(until)?;
+            }
+        }
+    })();
+    if lost {
+        result.map_err(|e| {
+            invalid(format!(
+                "acceptance unconfirmed ({e}). Check tho list before retrying the same destination"
+            ))
+        })
+    } else if !rejected && matches!(request, Request::Submit { .. }) {
+        result.map_err(|e| {
+            invalid(format!(
+                "submission not sent ({e}). Inspect tho list before retrying"
+            ))
+        })
+    } else {
+        result
+    }
+}
+
+pub(crate) fn admin(request: Request) -> Result<String, Error> {
+    let reply = if matches!(request, Request::Start) {
+        managed(&request)?
+    } else {
+        inspect(&request)?
+    };
+    match reply {
+        Reply::Ready(info) => Ok(format!("daemon ready (pid {})", info.pid)),
+        Reply::Stopped => Ok("daemon stopped".into()),
+        _ => Err(invalid(UNKNOWN)),
+    }
+}

@@ -1,6 +1,7 @@
 //! `tho` binary: real dependencies and exit status. All logic
 //! lives in the library (`shallowthought::cli`).
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -23,12 +24,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let code = cli::run_with_cancel(
+    let code = cli::run_with_terminal(
         std::env::args_os(),
         &version,
         &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
         &cancel,
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
     );
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
