@@ -170,7 +170,7 @@ fn recorded_receipt(dir: &Path, out: &Path, inputs: &str) -> Result<Reply, Error
         .ok_or_else(missing)?;
     if !entry.provisional
         && let Ok(store) = entry.open(true)
-        && store.experiment.inputs.identity()? == inputs
+        && store.identity()? == inputs
     {
         return Ok(super::owner::accepted(&store));
     }
@@ -305,8 +305,8 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                     Request::Stop => {
                         return Err(invalid("stop unconfirmed. Check tho daemon status"));
                     }
-                    // The owner checks the canonical destination and all six
-                    // digests before any admission, including this retry.
+                    // The owner checks the destination and submission
+                    // identity before admission, including this retry.
                     Request::Submit { .. } if lost => return Err(invalid("reply lost again")),
                     Request::Submit { .. } => lost = true,
                     _ => {}

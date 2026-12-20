@@ -11,7 +11,10 @@ use std::sync::atomic::AtomicBool;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 
-use crate::experiment::service::{self, Control, Request};
+use crate::experiment::{
+    definition::{self, Source},
+    service::{self, Control, Request},
+};
 
 /// Successful run.
 pub const EXIT_OK: i32 = 0;
@@ -85,13 +88,39 @@ enum Daemon {
     Serve,
 }
 
+#[derive(Debug, clap::Args)]
+struct Selection {
+    /// Select this project file instead of the nearest ancestor tho.toml.
+    #[arg(long, value_name = "FILE")]
+    project: Option<PathBuf>,
+    /// Apply operator limits from this file to a named campaign.
+    #[arg(long, value_name = "FILE")]
+    environment: Option<PathBuf>,
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Print version and build information.
     Version,
-    /// Run one trusted local submission and save its evidence.
+    /// Create an editable dedup project here, preserving existing files.
+    Init,
+    /// Check all local definitions and referenced inputs offline.
+    Validate(Selection),
+    /// Preview a named campaign without running any code.
+    Plan {
+        campaign: String,
+        #[command(flatten)]
+        selection: Selection,
+        /// Print a deterministic JSON preview.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run one trusted local campaign or JSON submission and save its evidence.
     Run {
+        #[arg(value_name = "CAMPAIGN_OR_JSON")]
         submission: PathBuf,
+        #[command(flatten)]
+        selection: Selection,
         /// New directory for the completed evidence bundle.
         #[arg(long)]
         out: PathBuf,
@@ -220,7 +249,14 @@ where
         Ok(()) => EXIT_OK,
         Err(error) => {
             let _ = writeln!(err, "tho: {error}");
-            EXIT_ERROR
+            // Both are resolved by changing the arguments, not the files.
+            match error {
+                Error::Experiment(
+                    crate::experiment::Error::CampaignOptionsOnFile
+                    | crate::experiment::Error::AmbiguousSubmission { .. },
+                ) => EXIT_USAGE,
+                _ => EXIT_ERROR,
+            }
         }
     }
 }
@@ -234,25 +270,36 @@ fn execute(
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
+        Command::Init => definition::init(".".as_ref())?,
+        Command::Validate(selection) => {
+            definition::validate(selection.project, selection.environment)?
+        }
+        Command::Plan {
+            campaign,
+            selection,
+            json,
+        } => definition::preview(selection.project, selection.environment, &campaign, json)?,
         Command::Run {
             submission,
+            selection,
             out: destination,
             detach,
             foreground,
             json,
-        } if detach || (interactive && !foreground) => {
-            return Ok(service::run(
-                submission,
-                destination,
-                detach,
-                json,
-                out,
-                cancel,
-            )?);
+        } => {
+            let source = Source::select(submission, selection.project, selection.environment)?;
+            if detach || (interactive && !foreground) {
+                return Ok(service::run(
+                    source,
+                    destination,
+                    detach,
+                    json,
+                    out,
+                    cancel,
+                )?);
+            }
+            crate::experiment::run_source(&source, &destination, &version.render(), cancel)?
         }
-        Command::Run {
-            submission, out, ..
-        } => crate::experiment::run(&submission, &out, &version.render(), cancel)?,
         Command::Daemon { action } => match action {
             Daemon::Start => service::admin(Request::Start)?,
             Daemon::Stop => service::admin(Request::Stop)?,
@@ -376,6 +423,46 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert!(out.is_empty());
         assert!(err.contains("Usage: tho "), "{err}");
+    }
+
+    #[test]
+    fn offline_commands_inspect_the_sibling_checkout_and_operator_limits() {
+        let selection = [
+            "--project",
+            "examples/research/tho.toml",
+            "--environment",
+            "examples/operator.toml",
+        ];
+        let validate = call(&[&["validate"][..], &selection].concat());
+        assert_eq!(validate.0, EXIT_OK, "{validate:?}");
+        assert!(validate.1.contains("ordered, sorted"));
+        assert!(validate.2.is_empty());
+        let args = [&["plan", "ordered"][..], &selection].concat();
+        let (code, out, err) = call(&args);
+        assert_eq!(code, EXIT_OK, "{err}");
+        for expected in [
+            "dedup / ordered",
+            "first occurrences",
+            "candidate-time",
+            "240 s (campaign.budget_seconds)",
+            "270 s (environment.max_elapsed_seconds)",
+            "unknown",
+            "SHA-256",
+        ] {
+            assert!(out.contains(expected), "{out}");
+        }
+        let (code, out, err) = call(&["plan", "unknown", "--project", selection[1]]);
+        assert_eq!(code, EXIT_ERROR);
+        assert!(out.is_empty() && err.contains("unknown campaign") && err.contains("[campaigns]"));
+        for args in [
+            &["plan"][..],
+            &["init", "--unknown"],
+            &["validate", "--project"],
+        ] {
+            let (code, out, err) = call(args);
+            assert_eq!(code, EXIT_USAGE);
+            assert!(out.is_empty() && !err.is_empty());
+        }
     }
 
     #[test]

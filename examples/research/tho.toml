@@ -1,0 +1,10 @@
+version = 1
+name = "dedup"
+source = "../dedup"
+
+[campaigns]
+ordered = "ordered.toml"
+sorted = "sorted.toml"
+
+[evaluators]
+dedup = "dedup.toml"

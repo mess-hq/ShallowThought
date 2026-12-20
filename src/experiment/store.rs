@@ -16,10 +16,12 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
 use super::bundle::{self, FILE_LIMIT, digest};
+use super::plan::{self, Plan};
 use super::process::{LIMIT, Status};
-use super::{BUDGET, Capture, Error, Experiment, Step};
+use super::{Capture, Error, Experiment, Source, Step};
 
-const SCHEMA: i64 = 1;
+const LEGACY_SCHEMA: i64 = 1;
+const NAMED_SCHEMA: i64 = 2;
 const DATABASE: &str = "run.sqlite3";
 
 pub(super) fn now_ms() -> Result<u64, Error> {
@@ -72,11 +74,23 @@ pub(super) struct Journal {
     pub build: String,
     pub context: String,
     pub deadline_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
     input_sha256: BTreeMap<String, String>,
     pub completed: Vec<Completed>,
     pub pending: Option<Intent>,
     pub publication: Option<Publication>,
     pub closed: Option<Status>,
+}
+
+impl Journal {
+    pub fn plan_id(&self) -> Option<String> {
+        self.plan.as_ref().map(|p| p.plan_id.clone())
+    }
+
+    pub fn budget(&self) -> Duration {
+        plan::budget(self.plan.as_ref())
+    }
 }
 
 pub(super) struct Store {
@@ -198,14 +212,14 @@ pub(super) fn open_database(
 
 impl Store {
     pub fn freeze(
-        submission: &Path,
+        submission: &Source,
         out: &Path,
         build: &str,
         context: impl FnOnce() -> std::io::Result<String>,
         cancel: &AtomicBool,
         managed: Option<(&str, &str)>,
     ) -> Result<Frozen, Error> {
-        let deadline_ms = now_ms()? + BUDGET.as_millis() as u64;
+        let started_ms = now_ms()?;
         let (out, dir) = paths(out)?;
         bundle::check_destination(&out)?;
         if dir.try_exists()? {
@@ -213,9 +227,10 @@ impl Store {
                 "run already exists. Use tho status on the intended destination".into(),
             ));
         }
-        let experiment = Experiment::load(submission, false)?;
+        let (experiment, plan) = submission.resolve()?;
+        let deadline_ms = started_ms + plan::budget(plan.as_ref()).as_millis() as u64;
         if let Some((_, expected)) = managed
-            && experiment.inputs.identity()? != expected
+            && experiment.inputs.identity(plan.as_ref())? != expected
         {
             return Err(Error::Invalid(
                 "submission changed before acceptance. Inspect the inputs".into(),
@@ -237,6 +252,7 @@ impl Store {
             build: build.to_owned(),
             context: if cancelled { String::new() } else { context()? },
             deadline_ms,
+            plan,
             input_sha256: experiment.inputs.digests(),
             completed: vec![],
             pending: None,
@@ -245,7 +261,14 @@ impl Store {
         };
         let bytes = serde_json::to_vec(&journal)?;
         let tx = db.transaction()?;
-        tx.pragma_update(None, "user_version", SCHEMA)?;
+        // Older owners must not silently recover a named run with the
+        // legacy five-minute budget or publish it without its plan.
+        let schema = if journal.plan.is_some() {
+            NAMED_SCHEMA
+        } else {
+            LEGACY_SCHEMA
+        };
+        tx.pragma_update(None, "user_version", schema)?;
         tx.execute_batch("CREATE TABLE inputs(name TEXT PRIMARY KEY, data BLOB NOT NULL) STRICT;
             CREATE TABLE run(id INTEGER PRIMARY KEY CHECK(id=1), journal BLOB NOT NULL, sha256 TEXT NOT NULL) STRICT;")?;
         for (name, data) in experiment.inputs.files() {
@@ -291,7 +314,7 @@ impl Store {
         }
         let (db, snapshot) = open_database(&dir, DATABASE, read_only, !active)?;
         let schema: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if schema != SCHEMA {
+        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -304,6 +327,11 @@ impl Store {
             return Err(Error::Invalid("run journal checksum mismatch".into()));
         }
         let journal: Journal = serde_json::from_slice(&bytes)?;
+        if (schema == NAMED_SCHEMA) != journal.plan.is_some() {
+            return Err(Error::Invalid(format!(
+                "unsupported recovery schema {schema} for this frozen definition"
+            )));
+        }
         if journal.destination != out.as_os_str().as_bytes() {
             return Err(Error::Invalid("recovery destination mismatch".into()));
         }
@@ -320,6 +348,15 @@ impl Store {
             }
             Ok(data)
         })?;
+        let count: i64 = db.query_row("SELECT count(*) FROM inputs", [], |r| r.get(0))?;
+        if count != experiment.inputs.files().len() as i64
+            || count != journal.input_sha256.len() as i64
+        {
+            return Err(Error::Invalid("unexpected input in frozen run".into()));
+        }
+        if let Some(plan) = &journal.plan {
+            plan.verify(&journal.input_sha256)?;
+        }
         if journal.completed.len() > 5
             || journal
                 .completed
@@ -365,9 +402,13 @@ impl Store {
         Ok(())
     }
 
+    pub fn identity(&self) -> Result<String, Error> {
+        self.experiment.inputs.identity(self.journal.plan.as_ref())
+    }
+
     pub fn remaining(&self) -> Result<Duration, Error> {
         let left = Duration::from_millis(self.journal.deadline_ms.saturating_sub(now_ms()?));
-        if left > BUDGET {
+        if left > self.journal.budget() {
             return Err(Error::Invalid("system clock precedes run start".into()));
         }
         Ok(left)

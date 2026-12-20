@@ -1,5 +1,7 @@
 //! End-to-end tests of the `tho` binary.
 
+use std::fs;
+use std::path::Path;
 use std::process::{Command, Output};
 
 fn bin(args: &[&str]) -> Output {
@@ -7,6 +9,319 @@ fn bin(args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("binary runs")
+}
+
+fn offline(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tho"))
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .env("HOME", dir)
+        .env("PATH", "")
+        .output()
+        .unwrap()
+}
+
+fn inspect(dir: &Path, args: &[&str]) -> String {
+    let output = offline(dir, args);
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn nested_and_explicit_previews_are_offline_stable_and_preserve_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for action in ["init", "validate", "plan"] {
+        assert!(inspect(root, &[action, "--help"]).contains("Usage: tho"));
+    }
+    assert!(root.read_dir().unwrap().next().is_none());
+    inspect(root, &["init"]);
+    let nested = root.join("source/nested");
+    fs::create_dir(&nested).unwrap();
+    // Neither command may resolve tools, touch private state, or run a launcher.
+    fs::write(root.join("source/evaluate.sh"), "exit 99").unwrap();
+    fs::write(
+        root.join("operator.toml"),
+        "version = 1\nmax_elapsed_seconds = 1\n",
+    )
+    .unwrap();
+    inspect(&nested, &["validate"]);
+    let args = ["plan", "ordered", "--json"];
+    let first = inspect(&nested, &args);
+    assert_eq!(first, inspect(&nested, &args));
+    assert_eq!(
+        first,
+        inspect(
+            &nested,
+            &["plan", "ordered", "--project", "../../tho.toml", "--json"]
+        )
+    );
+    let plan: serde_json::Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(plan["effective"]["max_elapsed_seconds"], 300);
+    assert_eq!(plan["effective"]["budget_seconds"], 240);
+    assert_eq!(plan["effective"]["output_bytes_per_stream"], 65536);
+    assert_eq!(plan["input_sha256"].as_object().unwrap().len(), 6);
+    assert_eq!(plan["cases"].as_array().unwrap().len(), 6);
+    assert_eq!(plan["workload"]["iterations"], 16);
+    assert!(
+        plan["runtime"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|v| v.is_null())
+    );
+    assert!(plan["sources"]["environment_sha256"].is_null());
+    let denied = offline(
+        &nested,
+        &["validate", "--environment", "../../operator.toml"],
+    );
+    assert_eq!(denied.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("budget_seconds"));
+    fs::write(nested.join("tho.toml"), "version = 9").unwrap();
+    assert_eq!(offline(&nested, &args).status.code(), Some(1));
+    assert_eq!(
+        first,
+        inspect(
+            &nested,
+            &["plan", "ordered", "--project", "../../tho.toml", "--json"]
+        )
+    );
+    let file = root.join("ordered.toml");
+    let edited = format!(
+        "# private comment\n{}",
+        fs::read_to_string(&file).unwrap().replace(" = ", "=")
+    );
+    fs::write(&file, &edited).unwrap();
+    assert!(inspect(root, &["init"]).contains("Created 0"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    assert_eq!(
+        fs::read_to_string(root.join("source/evaluate.sh")).unwrap(),
+        "exit 99"
+    );
+    let changed = inspect(root, &args);
+    assert!(!changed.contains("private comment"));
+    let formatted: serde_json::Value = serde_json::from_str(&changed).unwrap();
+    assert_eq!(formatted["plan_id"], plan["plan_id"]);
+    assert_ne!(
+        formatted["sources"]["campaign_sha256"],
+        plan["sources"]["campaign_sha256"]
+    );
+    assert!(!root.join(".tho").exists() && !nested.join(".tho").exists());
+}
+
+#[test]
+fn references_follow_their_owners_and_default_budgets_follow_the_operator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    inspect(root, &["init"]);
+    let author = root.join("research");
+    fs::create_dir_all(author.join("checks")).unwrap();
+    fs::create_dir(author.join("claims")).unwrap();
+    let project = r#"version = 1
+name = "research"
+source = "../source"
+[campaigns]
+proposal = "claims/claim.toml"
+[evaluators]
+shared = "checks/spec.toml"
+"#;
+    fs::write(author.join("project.toml"), project).unwrap();
+    fs::write(
+        author.join("checks/spec.toml"),
+        "version = 1\ncontract = '../../source/contract.json'",
+    )
+    .unwrap();
+    fs::write(
+        author.join("claims/claim.toml"),
+        "version = 1\nclaim = 'test'\ncandidate = 'ordered.go'\nevaluator = 'shared'",
+    )
+    .unwrap();
+    let args = [
+        "plan",
+        "proposal",
+        "--project",
+        "research/project.toml",
+        "--json",
+    ];
+    let default: serde_json::Value = serde_json::from_str(&inspect(root, &args)).unwrap();
+    assert_eq!(default["effective"]["budget_seconds"], 300);
+    let chosen = [&args[..], &["--environment", "operator.toml"]].concat();
+    let selected: serde_json::Value = serde_json::from_str(&inspect(root, &chosen)).unwrap();
+    assert_eq!(selected["effective"]["budget_seconds"], 270);
+    assert_ne!(default["plan_id"], selected["plan_id"]);
+    assert_eq!(default["input_sha256"], selected["input_sha256"]);
+    fs::write(root.join("operator.toml"), "version = 1").unwrap();
+    let empty: serde_json::Value = serde_json::from_str(&inspect(root, &chosen)).unwrap();
+    assert_eq!(empty["plan_id"], default["plan_id"]);
+    assert_ne!(empty["sources"], default["sources"]);
+    fs::write(
+        author.join("project.toml"),
+        format!("{project}unused = 'missing.toml'\n"),
+    )
+    .unwrap();
+    let out = offline(root, &["validate", "--project", "research/project.toml"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        err.contains("evaluators.unused") && err.contains("missing.toml"),
+        "{err}"
+    );
+}
+
+#[test]
+fn invalid_definitions_never_reach_managed_startup_or_create_a_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    inspect(root, &["init"]);
+    for (file, old, new, field) in [
+        ("tho.toml", "version = 1", "version = 2", "version"),
+        (
+            "tho.toml",
+            "version = 1",
+            "version = 1\nenvironment = 'other'",
+            "environment",
+        ),
+        ("tho.toml", "sorted =", "ordered =", "ordered"),
+        ("tho.toml", "ordered =", "Ordered =", "Ordered"),
+        (
+            "tho.toml",
+            "source = \"source\"",
+            "source = \"unknown\"",
+            "source",
+        ),
+        ("ordered.toml", "version = 1", "version = 2", "version"),
+        (
+            "ordered.toml",
+            "version = 1",
+            "version = 1\ncommand = 'other'",
+            "command",
+        ),
+        ("ordered.toml", "ordered.go", "../ordered.go", "candidate"),
+        ("ordered.toml", "ordered.go", "missing.go", "candidate"),
+        ("ordered.toml", "dedup", "unknown", "evaluator"),
+        ("ordered.toml", "240", "0", "budget_seconds"),
+        ("ordered.toml", "240", "271", "budget_seconds"),
+        ("dedup.toml", "version = 1", "version = 3", "version"),
+        (
+            "dedup.toml",
+            "version = 1",
+            "version = 1\ncases = []",
+            "cases",
+        ),
+        ("dedup.toml", "contract.json", "missing.json", "contract"),
+        ("operator.toml", "version = 1", "version = 2", "version"),
+        ("operator.toml", "270", "301", "max_elapsed_seconds"),
+        ("operator.toml", "270", "0", "max_elapsed_seconds"),
+        ("operator.toml", "270", "270\nsecret = 'other'", "secret"),
+    ] {
+        let path = root.join(file);
+        let before = fs::read_to_string(&path).unwrap();
+        let updated = before.replace(old, new);
+        assert_ne!(before, updated);
+        fs::write(&path, updated).unwrap();
+        for args in [
+            &["validate", "--environment", "operator.toml"][..],
+            &["plan", "ordered", "--environment", "operator.toml"],
+            &[
+                "run",
+                "ordered",
+                "--environment",
+                "operator.toml",
+                "--out",
+                "result",
+                "--detach",
+            ],
+            &[
+                "run",
+                "ordered",
+                "--environment",
+                "operator.toml",
+                "--out",
+                "result",
+                "--foreground",
+            ],
+        ] {
+            let out = offline(root, args);
+            let message = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(1), "{args:?} {message}");
+            assert!(out.stdout.is_empty());
+            assert!(
+                message.contains(file) && message.contains(field),
+                "{args:?}: {message}"
+            );
+            for absent in [".tho", ".result.tho", "result"] {
+                assert!(!root.join(absent).exists());
+            }
+        }
+        fs::write(path, before).unwrap();
+    }
+}
+
+#[test]
+fn an_extensionless_file_is_never_guessed_against_a_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    inspect(root, &["init"]);
+    fs::write(
+        root.join("ordered"),
+        r#"{"candidate":"sorted.go","claim":"literal"}"#,
+    )
+    .unwrap();
+    let project = fs::read_to_string(root.join("tho.toml")).unwrap();
+    let incomplete = project.replace("source = \"source\"\n", "");
+    assert_ne!(project, incomplete);
+    for (text, code, expected) in [
+        // The project registers the name, so both readings would run.
+        (&project, 2, "ambiguous submission ordered"),
+        // A project that cannot be read cannot rule out the campaign.
+        (&incomplete, 1, "missing field `source`"),
+    ] {
+        fs::write(root.join("tho.toml"), text).unwrap();
+        let out = offline(root, &["run", "ordered", "--out", "result", "--foreground"]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{err}");
+        assert!(out.stdout.is_empty());
+        for message in [expected, "./ordered", "--project"] {
+            assert!(err.contains(message), "{err}");
+        }
+        for absent in [".tho", ".result.tho", "result"] {
+            assert!(!root.join(absent).exists());
+        }
+    }
+}
+
+#[test]
+fn definition_errors_name_only_the_lines_they_concern() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    inspect(root, &["init"]);
+    let project = fs::read_to_string(root.join("tho.toml")).unwrap();
+    let field = "source = \"source\"\n";
+    for (text, expected, unexpected) in [
+        // A missing field concerns the whole table, not its first key.
+        (
+            project.replace(field, ""),
+            "fix the v1 TOML definition: missing field `source`",
+            " at line ",
+        ),
+        // A duplicate key keeps its line and name.
+        (
+            project.replace(field, &format!("{field}name = \"other\"\n")),
+            "fix the v1 TOML definition at line 4 (name): duplicate key",
+            "other",
+        ),
+    ] {
+        assert_ne!(text, project);
+        fs::write(root.join("tho.toml"), text).unwrap();
+        let out = offline(root, &["validate"]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(err.contains(expected) && !err.contains(unexpected), "{err}");
+    }
 }
 
 #[test]
@@ -190,6 +505,22 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
     for args in [
         &["resume", "run-0123456789abcdef0123456789abcdef"][..],
         &["run", "proposal.json", "--out", "result", "--json"],
+        &[
+            "run",
+            "proposal.json",
+            "--out",
+            "result",
+            "--project",
+            "tho.toml",
+        ],
+        &[
+            "run",
+            "./proposal",
+            "--out",
+            "result",
+            "--environment",
+            "operator.toml",
+        ],
         &["daemon", "stop", "--force"],
         &["list", "--detach"],
         &["list", "--limit", "0"],

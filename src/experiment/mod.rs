@@ -3,7 +3,9 @@
 //! corruption, but cannot establish the origin of a bundle.
 
 mod bundle;
+pub(crate) mod definition;
 mod evaluate;
+mod plan;
 mod process;
 mod recovery;
 pub(crate) mod service;
@@ -19,8 +21,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use bundle::{Experiment, Inputs, Record, Saved};
+use definition::Source;
 use evaluate::{Assessment, Failure, Step, Verdict, assess};
-use process::{BUDGET, Capture, Local};
+use process::{Capture, Local};
 
 // Scratch, staging and the published bundle can contain source and diagnostics.
 fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
@@ -33,6 +36,16 @@ fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 /// A command can fail without establishing whether a candidate is correct.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("--project and --environment require a campaign name. Omit them for a JSON path")]
+    CampaignOptionsOnFile,
+    #[error(
+        "ambiguous submission {campaign}. Use ./{campaign} for the file or --project {} for the campaign",
+        project.display()
+    )]
+    AmbiguousSubmission {
+        campaign: String,
+        project: std::path::PathBuf,
+    },
     #[error("{0}")]
     Invalid(String),
     #[error("could not acquire exclusive access. Resume after inspection finishes")]
@@ -52,6 +65,15 @@ pub enum Error {
 /// Freeze a submission and the adjacent trusted contract, then run them once.
 pub fn run(
     submission: &Path,
+    out: &Path,
+    build: &str,
+    cancel: &AtomicBool,
+) -> Result<String, Error> {
+    run_source(&Source::File(submission.to_owned()), out, build, cancel)
+}
+
+pub(crate) fn run_source(
+    submission: &Source,
     out: &Path,
     build: &str,
     cancel: &AtomicBool,
@@ -91,9 +113,19 @@ fn report(
         Ok(assessment) => format!("{}\nTool: {}", assessment.describe(), assessment.tool),
         Err(error) => format!("UNRESOLVED — {error}"),
     };
+    let plan = record.plan.as_ref().map_or_else(String::new, |p| {
+        format!(
+            "Plan ID: {}\nCampaign: {} / {} (evaluator {}, budget {} s)\n",
+            p.plan_id,
+            p.effective.project,
+            p.effective.campaign,
+            p.effective.evaluator,
+            p.effective.budget_seconds
+        )
+    });
     let render = |detail: &str, build: &str, claim: &str| {
         format!(
-            "{detail}\nBuild: {build}\nSubmitted claim: {claim}\n\n\
+            "{detail}\nBuild: {build}\n{plan}Submitted claim: {claim}\n\n\
              Cases and workload: contract.json\n\
              Proposal: submission.json and candidate\n\
              Reference: baseline\n\
@@ -149,12 +181,23 @@ fn claim_preview(claim: &str) -> String {
 /// Verify and recompute before executing any code. Call only for a bundle
 /// whose code the user has explicitly agreed to run on this host.
 pub fn replay(bundle: &Path, cancel: &AtomicBool) -> Result<String, Error> {
-    let mut runner = Local::new(cancel, Instant::now() + BUDGET)?;
-    replay_with(bundle, |inputs, step| runner.invoke(inputs, step))
+    let start = Instant::now();
+    let saved = Saved::open(bundle)?;
+    let budget = plan::budget(saved.record.plan.as_ref());
+    let mut runner = Local::new(cancel, start + budget)?;
+    replay_saved(saved, |inputs, step| runner.invoke(inputs, step))
 }
 
+#[cfg(test)]
 fn replay_with(
     bundle: &Path,
+    invoke: impl FnMut(&Inputs, Step) -> Capture,
+) -> Result<String, Error> {
+    replay_saved(Saved::open(bundle)?, invoke)
+}
+
+fn replay_saved(
+    saved: Saved,
     mut invoke: impl FnMut(&Inputs, Step) -> Capture,
 ) -> Result<String, Error> {
     let Saved {
@@ -162,7 +205,7 @@ fn replay_with(
         record,
         observations,
         report: saved_report,
-    } = Saved::open(bundle)?;
+    } = saved;
     let mut tape = observations.into_iter().peekable();
     let result = assess(&experiment.contract, true, |step| {
         tape.next_if(|(expected, _)| *expected == step)

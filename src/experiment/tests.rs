@@ -544,7 +544,7 @@ fn checksums_do_not_substitute_for_recomputation_or_authorize_commands() {
 fn a_partial_write_or_concurrent_destination_never_replaces_a_result() {
     let f = Fixture::new();
     let experiment = Experiment::load(&f.submission, false).unwrap();
-    let staging = bundle::Bundle::new(&experiment.inputs, "test");
+    let staging = bundle::Bundle::new(&experiment.inputs, "test", None);
     assert!(!f.out.exists());
     let failure = f.run(|inputs, step| {
         if step == Step::Version {

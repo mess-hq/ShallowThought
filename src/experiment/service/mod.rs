@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Experiment, process, store};
+use super::{Error, Source, process, store};
 use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
@@ -55,7 +55,7 @@ pub(crate) enum Request {
     Stop,
     Retire,
     Submit {
-        submission: PathBuf,
+        submission: Source,
         out: PathBuf,
         inputs: String,
         path: Vec<u8>,
@@ -84,10 +84,10 @@ impl Request {
         Self::Control { id, action, path }
     }
 
-    fn submission(submission: PathBuf, out: PathBuf) -> Result<Self, Error> {
-        let submission = std::path::absolute(submission)?;
+    fn submission(submission: Source, out: PathBuf) -> Result<Self, Error> {
         let (out, _) = store::paths(&out)?;
-        let inputs = Experiment::load(&submission, false)?.inputs.identity()?;
+        let (experiment, plan) = submission.resolve()?;
+        let inputs = experiment.inputs.identity(plan.as_ref())?;
         Ok(Self::Submit {
             submission,
             out,
@@ -121,6 +121,8 @@ enum Reply {
     Accepted {
         run_id: String,
         deadline_unix_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan_id: Option<String>,
     },
     List {
         entries: Vec<Listing>,

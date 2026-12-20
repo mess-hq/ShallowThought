@@ -457,7 +457,18 @@ fn damaged_state_or_failed_commit_never_admits_another_step() {
             3,
         ),
         ("UPDATE run SET journal=x'00'", "checksum mismatch", 3),
-        ("PRAGMA user_version=2", "unsupported recovery schema", 3),
+        (
+            "INSERT INTO inputs VALUES('extra', x'00')",
+            "unexpected input in frozen run",
+            3,
+        ),
+        // A legacy journal cannot claim the named schema.
+        (
+            "PRAGMA user_version=2",
+            "unsupported recovery schema 2 for this frozen definition",
+            3,
+        ),
+        ("PRAGMA user_version=3", "unsupported recovery schema 3", 3),
         (
             "CREATE TRIGGER fail BEFORE UPDATE ON run BEGIN SELECT RAISE(ABORT, 'write failed'); END",
             "write failed",

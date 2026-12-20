@@ -9,7 +9,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 
 use super::super::{
-    BUDGET, Error, Step, Verdict,
+    Error, Step, Verdict,
     process::Status,
     recovery::{self, Destination, Progress},
     store::{Intent, Managed, Store, now_ms},
@@ -39,6 +39,8 @@ struct Observation {
 pub(super) struct Snapshot {
     service_health: String,
     run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan_id: Option<String>,
     state: String,
     destination: PathBuf,
     deadline_unix_ms: u64,
@@ -71,7 +73,7 @@ impl Snapshot {
         };
         let remaining_ms = j.deadline_ms.saturating_sub(time);
         let elapsed_ms =
-            time.saturating_sub(j.deadline_ms.saturating_sub(BUDGET.as_millis() as u64));
+            time.saturating_sub(j.deadline_ms.saturating_sub(j.budget().as_millis() as u64));
         let active = executing && store.active;
         let paused = j.managed == Some(Managed::Paused);
         let cancelled = j.managed == Some(Managed::Cancelled);
@@ -154,6 +156,7 @@ impl Snapshot {
         Ok(Self {
             service_health: "ready".into(),
             run_id: j.run_id.clone(),
+            plan_id: j.plan_id(),
             state: state.into(),
             destination: store.out.clone(),
             deadline_unix_ms: j.deadline_ms,
@@ -238,6 +241,9 @@ impl Snapshot {
                 self.elapsed_ms, self.remaining_ms, self.deadline_unix_ms
             ),
         ];
+        if let Some(id) = &self.plan_id {
+            lines.push(format!("Plan ID      {id}"));
+        }
         if let (Some(step), Some(id)) = (self.step, &self.attempt_id) {
             let label = if self.outstanding.is_some() {
                 "Outstanding"
@@ -324,10 +330,16 @@ pub(super) fn render(reply: Reply, json: bool, older: bool) -> Result<String, Er
         Reply::Accepted {
             run_id,
             deadline_unix_ms,
-        } if json => Ok(serde_json::json!({
-            "accepted":true,"run_id":run_id,"deadline_unix_ms":deadline_unix_ms
-        })
-        .to_string()),
+            plan_id,
+        } if json => {
+            let mut receipt = serde_json::json!({
+                "accepted":true,"run_id":run_id,"deadline_unix_ms":deadline_unix_ms
+            });
+            if let Some(id) = plan_id {
+                receipt["plan_id"] = id.into();
+            }
+            Ok(receipt.to_string())
+        }
         Reply::Accepted { run_id, .. } => Ok(run_id),
         Reply::Status(snapshot) if json => Ok(serde_json::to_string(&snapshot)?),
         Reply::Status(snapshot) => Ok(snapshot.render()),

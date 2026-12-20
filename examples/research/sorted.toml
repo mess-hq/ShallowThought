@@ -1,0 +1,5 @@
+version = 1
+claim = "Sorting the unique values preserves the order of first occurrences."
+candidate = "sorted.go"
+evaluator = "dedup"
+budget_seconds = 240

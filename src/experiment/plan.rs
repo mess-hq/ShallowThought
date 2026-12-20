@@ -1,0 +1,125 @@
+//! Portable, resolved settings. Admission, recovery and replay all bind the
+//! same settings to the exact six inputs, without consulting authoring paths.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use super::bundle::{Submission, digest};
+use super::process::{BUDGET, LIMIT};
+use super::{Error, Step};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Plan {
+    pub plan_id: String,
+    pub effective: Effective,
+    pub sources: Sources,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Effective {
+    pub version: u32,
+    pub project: String,
+    pub campaign: String,
+    pub evaluator: String,
+    pub submission: Submission,
+    pub steps: [Step; 5],
+    pub max_elapsed_seconds: u64,
+    pub budget_seconds: u64,
+    pub output_bytes_per_stream: usize,
+}
+
+// Source bytes explain which files the operator supplied. Host paths and
+// comments may be private, and neither contributes to the effective ID.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Sources {
+    pub project_sha256: String,
+    pub campaign_sha256: String,
+    pub evaluator_sha256: String,
+    pub environment_sha256: Option<String>,
+    pub environment_max_elapsed_seconds: Option<u64>,
+    pub campaign_budget_seconds: Option<u64>,
+}
+
+pub(super) fn valid_name(name: &str) -> bool {
+    name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+}
+
+impl Sources {
+    pub fn ceiling(&self) -> u64 {
+        self.environment_max_elapsed_seconds
+            .unwrap_or(BUDGET.as_secs())
+    }
+
+    pub fn budget(&self) -> u64 {
+        self.campaign_budget_seconds
+            .unwrap_or_else(|| self.ceiling())
+    }
+}
+
+impl Effective {
+    fn identity(&self, inputs: &BTreeMap<String, String>) -> Result<String, Error> {
+        // Fixed field order and a sorted role map form the v1 encoding.
+        Ok(digest(&serde_json::to_vec(&("tho.plan.v1", self, inputs))?))
+    }
+}
+
+impl Plan {
+    pub fn new(
+        effective: Effective,
+        sources: Sources,
+        inputs: &BTreeMap<String, String>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            plan_id: effective.identity(inputs)?,
+            effective,
+            sources,
+        })
+    }
+
+    pub fn verify(&self, inputs: &BTreeMap<String, String>) -> Result<(), Error> {
+        let e = &self.effective;
+        let s = &self.sources;
+        let valid_digest = |hash: &String| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        };
+        if e.version != 1
+            || !valid_name(&e.project)
+            || !valid_name(&e.campaign)
+            || !valid_name(&e.evaluator)
+            || e.steps != Step::ORDER
+            || e.output_bytes_per_stream != LIMIT
+            || !(1..=BUDGET.as_secs()).contains(&e.max_elapsed_seconds)
+            || !(1..=e.max_elapsed_seconds).contains(&e.budget_seconds)
+            || s.ceiling() != e.max_elapsed_seconds
+            || s.budget() != e.budget_seconds
+            || (s.environment_sha256.is_none() && s.environment_max_elapsed_seconds.is_some())
+            || !valid_digest(&s.project_sha256)
+            || !valid_digest(&s.campaign_sha256)
+            || !valid_digest(&s.evaluator_sha256)
+            || !s.environment_sha256.as_ref().is_none_or(valid_digest)
+            || inputs.get("submission.json") != Some(&digest(&serde_json::to_vec(&e.submission)?))
+            || self.plan_id != e.identity(inputs)?
+        {
+            return Err(Error::Invalid(
+                "frozen plan disagrees with execution inputs or limits".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn budget(plan: Option<&Plan>) -> Duration {
+    plan.map_or(BUDGET, |p| Duration::from_secs(p.effective.budget_seconds))
+}

@@ -309,6 +309,77 @@ fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (Fil
 }
 
 #[test]
+fn closing_a_named_terminal_keeps_the_accepted_plan_and_attempt() {
+    let f = Fixture::new();
+    for (file, text) in [
+        (
+            "tho.toml",
+            r#"version=1
+name="fixture"
+source="."
+[campaigns]
+ordered="ordered.toml"
+[evaluators]
+shared="shared.toml""#,
+        ),
+        (
+            "ordered.toml",
+            "version=1\nclaim='ordered'\ncandidate='impl'\nevaluator='shared'",
+        ),
+        ("shared.toml", "version=1\ncontract='contract.json'"),
+        ("operator.toml", "version=1\nmax_elapsed_seconds=120"),
+    ] {
+        fs::write(f.dir.join(file), text).unwrap();
+    }
+    let preview: Value = serde_json::from_str(&f.ok(&[
+        "plan",
+        "ordered",
+        "--environment",
+        "operator.toml",
+        "--json",
+    ]))
+    .unwrap();
+    let (mut terminal, mut client) =
+        terminal(&f, "run ordered --environment operator.toml --out ordered");
+    let frame = read_frame(&mut terminal);
+    assert!(
+        frame.contains(preview["plan_id"].as_str().unwrap()),
+        "{frame}"
+    );
+    f.active();
+    let before = f.list().pop().unwrap();
+    let id = before["run_id"].as_str().unwrap();
+    assert_eq!(before["plan_id"], preview["plan_id"]);
+    assert_eq!(
+        before["elapsed_ms"].as_u64().unwrap() + before["remaining_ms"].as_u64().unwrap(),
+        120_000
+    );
+    drop(terminal);
+    wait(&mut client);
+    assert_eq!(f.status(id)["outstanding"], before["outstanding"]);
+    f.release();
+    let after = f.state(id, "finished");
+    assert_eq!(after["plan_id"], preview["plan_id"]);
+    assert_eq!(after["result"], "passed");
+    // The published directory now has the campaign name. It cannot be a
+    // legacy submission and must not interfere with receipt recovery.
+    assert_eq!(
+        f.ok(&[
+            "run",
+            "ordered",
+            "--environment",
+            "operator.toml",
+            "--out",
+            "ordered",
+            "--detach"
+        ]),
+        id
+    );
+    f.same("named terminal hangup", &before, &after, 5);
+    f.stop();
+}
+
+#[test]
 fn terminal_loss_and_killed_view_leave_the_same_attempt_running() {
     let f = Fixture::new();
     let (mut terminal, mut session) = terminal(&f, "run proposal.json --out result");
