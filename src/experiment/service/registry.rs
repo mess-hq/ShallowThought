@@ -27,6 +27,11 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Entry> {
 impl Entry {
     pub fn open(&self, read_only: bool) -> Result<Store, Error> {
         let store = Store::open(&self.out, read_only)?;
+        self.verify(&store)?;
+        Ok(store)
+    }
+
+    pub fn verify(&self, store: &Store) -> Result<(), Error> {
         if store.out != self.out
             || store.journal.run_id != self.id
             || store.journal.managed.is_none()
@@ -35,7 +40,7 @@ impl Entry {
                 "managed identity or destination mismatch. Preserve both stores",
             ));
         }
-        Ok(store)
+        Ok(())
     }
 }
 
@@ -57,7 +62,7 @@ impl Registry {
             // Only a provisional mapping could lack a frozen run by design.
             // Leave inaccessible or mismatched state visible and fail closed.
             if entry.open(true).is_ok() {
-                registry.confirm(&entry.id)?;
+                registry.confirm(&entry)?;
             } else if let Ok((out, dir)) = store::paths(&entry.out)
                 && out == entry.out
                 && dir
@@ -101,22 +106,37 @@ impl Registry {
             .optional()?)
     }
 
-    pub fn reserve(&self, out: &str) -> Result<String, Error> {
+    pub fn reserve(&self, out: &str) -> Result<Entry, Error> {
         let id = format!("run-{}", store::random_id(&self.0)?);
         self.0
             .execute("INSERT INTO runs VALUES (?,?,1)", (&id, out))?;
-        Ok(id)
+        Ok(Entry {
+            id,
+            out: out.into(),
+            provisional: true,
+        })
     }
 
-    pub fn confirm(&self, id: &str) -> Result<(), Error> {
-        if self
-            .0
-            .execute("UPDATE runs SET provisional=0 WHERE id=?", [id])?
-            != 1
+    pub fn confirm(&self, entry: &Entry) -> Result<(), Error> {
+        if entry.provisional
+            && self.0.execute(
+                "UPDATE runs SET provisional=0 WHERE id=? AND destination=? AND provisional=1",
+                (&entry.id, entry.out.to_str()),
+            )? != 1
         {
             return Err(invalid("lost managed run mapping"));
         }
         Ok(())
+    }
+
+    // A failed reopen can leave a frozen run provisional in this very
+    // daemon. Restart may discard a missing provisional entry, so confirm
+    // the verified mapping before any control, publication or dispatch.
+    pub fn open_owned(&self, entry: &Entry) -> Result<Store, Error> {
+        let store = entry.open(false)?;
+        store.verify_owner()?;
+        self.confirm(entry)?;
+        Ok(store)
     }
 
     pub fn abort(&self, id: &str) -> Result<(), Error> {

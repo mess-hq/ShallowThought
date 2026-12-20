@@ -169,10 +169,7 @@ fn losing_the_freeze_to_a_foreground_run_releases_the_reservation() {
     restarted.stop(&f);
 }
 
-#[test]
-fn failure_reopening_an_installed_run_preserves_its_identity() {
-    let f = fixture();
-    let mut service = f.serve("installed");
+fn fail_reopen(f: &Fixture, service: &mut Daemon) -> (Value, PathBuf) {
     let mut detached = f
         .client(SUBMIT)
         .stderr(Stdio::null())
@@ -189,8 +186,15 @@ fn failure_reopening_an_installed_run_preserves_its_identity() {
     assert_eq!(found[0]["run_id"], before["run_id"]);
     assert!(found[0]["diagnostic"].is_string());
     finish(&mut f.client(&SUBMIT.replace("result", "other")), "busy");
-    service.stop(&f);
+    (before, saved)
+}
 
+#[test]
+fn failure_reopening_an_installed_run_preserves_its_identity() {
+    let f = fixture();
+    let mut service = f.serve("installed");
+    let (before, saved) = fail_reopen(&f, &mut service);
+    service.stop(&f);
     fs::rename(saved, f.database()).unwrap();
     let mut restarted = f.serve("");
     let run = &f.json("tho list --json")[0];
@@ -202,6 +206,69 @@ fn failure_reopening_an_installed_run_preserves_its_identity() {
     finish(&mut f.client(&format!("tho resume --trust-local {id}")), "");
     assert_eq!(f.wait_state(id, "finished")["result"], "passed");
     f.calls(&ALL);
+    restarted.stop(&f);
+}
+
+#[test]
+fn restored_run_must_confirm_before_control_or_dispatch() {
+    let f = fixture();
+    let mut service = f.serve("installed,intent");
+    let (before, saved) = fail_reopen(&f, &mut service);
+    let id = before["run_id"].as_str().unwrap();
+    fs::rename(&saved, f.database()).unwrap();
+    let registry = Connection::open(f.root.path().join(".tho/runs.sqlite3")).unwrap();
+    let provisional = || {
+        registry
+            .query_row("SELECT provisional FROM runs WHERE id=?", [id], |r| {
+                r.get::<_, bool>(0)
+            })
+            .unwrap()
+    };
+    registry
+        .execute_batch(
+            "CREATE TRIGGER refuse_confirmation BEFORE UPDATE OF provisional ON runs
+             BEGIN SELECT RAISE(ABORT, 'confirmation failed'); END;",
+        )
+        .unwrap();
+    let resume = format!("tho resume --trust-local {id}");
+    for cmd in [
+        &resume,
+        &format!("tho pause {id}"),
+        &format!("tho cancel {id}"),
+    ] {
+        finish(&mut f.client(cmd), "confirmation failed");
+        let view = f.json(&format!("tho status {id} --json"));
+        assert_eq!(view["state"], "interrupted");
+        assert_eq!(view["deadline_unix_ms"], before["deadline_unix_ms"]);
+        assert!(provisional());
+        f.calls(&[]);
+    }
+    registry
+        .execute_batch("DROP TRIGGER refuse_confirmation")
+        .unwrap();
+    finish(&mut f.client(&resume), "");
+    service.checkpoint("intent");
+    assert!(!provisional());
+    service.crash();
+    let pending = f.snapshot();
+    assert_eq!(pending["run_id"], id);
+    assert_eq!(pending["deadline_unix_ms"], before["deadline_unix_ms"]);
+    assert_eq!(pending["outstanding"]["step"], "version");
+
+    // The successor cannot know whether the first attempt actually spawned.
+    let dir = f.root.path().join(".result.tho");
+    fs::rename(&dir, &saved).unwrap();
+    let mut restarted = f.serve("");
+    let found = f.json("tho list --json");
+    assert_eq!(found[0]["run_id"], id);
+    assert!(found[0]["diagnostic"].is_string());
+    finish(&mut f.client(&SUBMIT.replace("result", "other")), "busy");
+    fs::rename(&saved, &dir).unwrap();
+    let blocked = f.json(&format!("tho status {id} --json"));
+    assert_eq!(blocked["outstanding"], pending["outstanding"]);
+    assert_eq!(blocked["cleanup"], "unconfirmed");
+    finish(&mut f.client(&resume), "completion unknown");
+    f.calls(&[]);
     restarted.stop(&f);
 }
 

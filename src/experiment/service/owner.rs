@@ -100,8 +100,9 @@ impl Owner {
         let id = &entry.id;
         self.expires.remove(id);
         self.errors.remove(id);
-        let result = entry
-            .open(false)
+        let result = self
+            .index
+            .open_owned(entry)
             .and_then(|mut store| self.settle(&mut store));
         match result {
             // A concurrent path reader can briefly prevent reconciliation.
@@ -194,9 +195,7 @@ impl Owner {
                 return Err(invalid("conflicting submission at this destination"));
             }
             // A lost reply gives no authority to resume the first submission.
-            if entry.provisional {
-                self.index.confirm(&entry.id)?;
-            }
+            self.index.confirm(&entry)?;
             return Ok(accepted(&store));
         }
         self.available(None)?;
@@ -204,7 +203,7 @@ impl Owner {
         if dir.try_exists()? {
             return Err(invalid("recovery directory already exists"));
         }
-        let id = self.index.reserve(path)?;
+        let entry = self.index.reserve(path)?;
         #[cfg(test)]
         super::super::tests::checkpoint("reserved");
         let frozen = match Store::freeze(
@@ -213,20 +212,22 @@ impl Owner {
             &self.build,
             || process::context(&process::search_path()),
             &AtomicBool::new(false),
-            Some(&id),
+            Some(&entry.id),
         ) {
             Ok(frozen) => frozen,
             Err(e) => {
                 // A competing owner may have installed its own directory.
                 // Only our provisional mapping belongs to this failed freeze.
-                self.index.abort(&id)?;
+                self.index.abort(&entry.id)?;
                 return Err(e);
             }
         };
         let store = frozen.open()?;
         #[cfg(test)]
         super::super::tests::checkpoint("frozen");
-        self.index.confirm(&id)?;
+        store.verify_owner()?;
+        entry.verify(&store)?;
+        self.index.confirm(&entry)?;
         let reply = accepted(&store);
         self.launch(store)?;
         #[cfg(test)]
@@ -246,9 +247,7 @@ impl Owner {
         if let Some(worker) = self.worker.as_ref().filter(|w| w.id == id) {
             let mut store = recovery::lock(&worker.store)?;
             store.verify_owner()?;
-            if store.out != entry.out || store.journal.run_id != entry.id {
-                return Err(invalid("managed run identity changed"));
-            }
+            entry.verify(&store)?;
             if resume {
                 return match store.journal.managed {
                     Some(Managed::Open) => Ok(()),
@@ -264,8 +263,7 @@ impl Owner {
             }
             return Ok(());
         }
-        let mut store = entry.open(false)?;
-        store.verify_owner()?;
+        let mut store = self.index.open_owned(&entry)?;
         if !resume {
             persist(&mut store, control)?;
         }
@@ -284,7 +282,11 @@ impl Owner {
                 return if resume { result.map(|_| ()) } else { Ok(()) };
             }
             Err(error) => return Err(error),
-            _ => {}
+            Ok(Next::Paused | Next::Need(_)) => {
+                // A restored journal may have missed startup reconciliation.
+                self.expires
+                    .insert(id.to_owned(), store.journal.deadline_ms);
+            }
         }
         if resume {
             self.available(Some(id))?;
