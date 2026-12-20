@@ -82,6 +82,20 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Inspect a run at its intended destination without executing code.
+    Status {
+        out: PathBuf,
+        /// Print a machine-readable snapshot.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Continue a trusted local run or finish its publication.
+    Resume {
+        /// Allow the frozen code to execute with your local permissions.
+        #[arg(long, required = true)]
+        trust_local: bool,
+        out: PathBuf,
+    },
     /// Verify saved evidence and repeat the trusted correctness checks.
     Replay {
         /// Allow the retained code to execute with your local permissions.
@@ -137,6 +151,8 @@ fn execute(
         Command::Run { submission, out } => {
             crate::experiment::run(&submission, &out, &version.render(), cancel)?
         }
+        Command::Status { out, json } => crate::experiment::status(&out, &version.render(), json)?,
+        Command::Resume { out, .. } => crate::experiment::resume(&out, &version.render(), cancel)?,
         Command::Replay { bundle, .. } => crate::experiment::replay(&bundle, cancel)?,
     };
     writeln!(out, "{message}")?;

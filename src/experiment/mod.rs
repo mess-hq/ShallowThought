@@ -5,6 +5,10 @@
 mod bundle;
 mod evaluate;
 mod process;
+mod recovery;
+mod store;
+
+pub use recovery::{resume, status};
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +17,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use bundle::{Experiment, Inputs, Record, Saved, Staging};
+use bundle::{Experiment, Inputs, Record, Saved};
 use evaluate::{Assessment, Failure, Step, Verdict, assess};
 use process::{BUDGET, Capture, Local};
 
@@ -34,6 +38,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("experiment I/O: {0}")]
     Io(#[from] std::io::Error),
+    #[error("recovery database: {0}")]
+    Database(#[from] rusqlite::Error),
     #[error("UNRESOLVED — {0}")]
     Unresolved(String),
     #[error("REPLAY DISAGREEMENT\n{0}")]
@@ -47,35 +53,24 @@ pub fn run(
     build: &str,
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
-    let runner = Local::new(cancel, Instant::now() + BUDGET)?;
-    run_with(submission, out, build, |inputs, step| {
-        runner.invoke(inputs, step)
-    })
+    recovery::local(Some(submission), out, build, cancel)
 }
 
+#[cfg(test)]
 fn run_with(
     submission: &Path,
     out: &Path,
     build: &str,
     mut invoke: impl FnMut(&Inputs, Step) -> Capture,
 ) -> Result<String, Error> {
-    let experiment = Experiment::load(submission, false)?;
-    let mut staging = Staging::freeze(out, &experiment.inputs, build)?;
-    let mut attempts = Vec::new();
-    let result = assess(&experiment.contract, true, |step| {
-        let start = Instant::now();
-        let capture = invoke(&experiment.inputs, step);
-        attempts.push((step, start.elapsed().as_millis() as u64, capture.clone()));
-        Some(capture)
-    });
-    for (step, elapsed, capture) in attempts {
-        staging.append(step, elapsed, &capture)?;
-    }
-    staging.record.verdict = verdict(&result);
-    let report = report(&experiment, &staging.record, &result);
-    staging.publish(out, &report)?;
-    let assessment = result.map_err(|e| Error::Unresolved(e.to_string()))?;
-    Ok(assessment.describe())
+    recovery::drive(
+        Some(submission),
+        out,
+        build,
+        &AtomicBool::new(false),
+        || Ok("test".into()),
+        |inputs, step, _, _| invoke(inputs, step),
+    )
 }
 
 fn verdict(result: &Result<Assessment, Failure>) -> Verdict {
