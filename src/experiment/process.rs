@@ -41,7 +41,7 @@ pub(super) enum Status {
     Io(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Capture {
     pub status: Status,
     pub stdout: Vec<u8>,
@@ -56,8 +56,20 @@ pub(super) struct Local<'a> {
 
 impl<'a> Local<'a> {
     pub fn new(cancel: &'a AtomicBool, deadline: Instant) -> io::Result<Self> {
+        Self::in_dir(
+            cancel,
+            deadline,
+            &std::path::absolute(std::env::temp_dir())?,
+        )
+    }
+
+    pub fn in_dir(
+        cancel: &'a AtomicBool,
+        deadline: Instant,
+        parent: &std::path::Path,
+    ) -> io::Result<Self> {
         Ok(Self {
-            home: super::private_dir(&std::path::absolute(std::env::temp_dir())?)?,
+            home: super::private_dir(parent)?,
             deadline,
             cancel,
         })
@@ -120,6 +132,9 @@ impl<'a> Local<'a> {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
             .env("TMPDIR", dir);
+        if let Some(status) = self.stop() {
+            return Ok(status);
+        }
         self.supervise(&mut command, stdout, stderr)
     }
 
@@ -206,6 +221,57 @@ fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>) -> io::Result<bool> {
     let overflow = bytes.len() > LIMIT;
     bytes.truncate(LIMIT);
     Ok(overflow)
+}
+
+// Re-running "go version" would itself be an extra launch. Bind continuation
+// to the actual binaries on this trusted host without executing any of them.
+pub(super) fn context() -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let find = |name: &str| {
+        std::env::split_paths(&path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(name))
+            .find(|p| {
+                p.metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+    };
+    let mut hash = Sha256::new();
+    hash.update(path.as_bytes());
+    let exe = std::env::current_exe()?.canonicalize()?;
+    for file in [
+        Some(exe.clone()),
+        Some(PathBuf::from("/bin/sh")),
+        find("go"),
+        find("mv"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let file = file.canonicalize()?;
+        // A copy of this executable is fine. Tool locations can affect
+        // toolchain selection, so include their canonical paths.
+        if file != exe {
+            hash.update(file.as_os_str().as_bytes());
+        }
+        let mut reader = fs::File::open(file)?;
+        let mut buf = [0; 65536];
+        let mut binary = Sha256::new();
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            binary.update(&buf[..n]);
+        }
+        hash.update(binary.finalize());
+    }
+    Ok(super::bundle::digest(&hash.finalize()))
 }
 
 #[cfg(test)]

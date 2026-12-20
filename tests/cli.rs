@@ -49,7 +49,7 @@ fn no_arguments_prints_usage_to_stderr() {
 
 #[test]
 fn experiment_help_and_usage_follow_existing_stream_contracts() {
-    for command in ["run", "replay"] {
+    for command in ["run", "status", "resume", "replay"] {
         let help = bin(&[command, "--help"]);
         assert!(help.status.success(), "{help:?}");
         assert!(help.stderr.is_empty());
@@ -101,4 +101,53 @@ fn run_preserves_existing_results_before_starting_a_tool() {
             .contains("new output directory")
     );
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn inspection_is_read_only_and_resumption_requires_consent() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("result");
+    let path = out.to_str().unwrap();
+    let status = bin(&["status", path, "--json"]);
+    assert_eq!(status.status.code(), Some(1));
+    assert!(status.stdout.is_empty());
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+
+    let denied = bin(&["resume", path]);
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(denied.stdout.is_empty());
+    assert!(
+        String::from_utf8(denied.stderr)
+            .unwrap()
+            .contains("--trust-local")
+    );
+
+    // Close admission before spawning any tool. The portable v1 result and
+    // the recovery journal must agree across the library and binary.
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    shallowthought::experiment::run(
+        std::path::Path::new("examples/dedup/ordered.json"),
+        &out,
+        "test",
+        &cancelled,
+    )
+    .unwrap_err();
+    let db = dir.path().join(".result.tho/run.sqlite3");
+    let before = std::fs::read(&db).unwrap();
+    let status = bin(&["status", path, "--json"]);
+    assert!(status.status.success(), "{status:?}");
+    assert!(status.stderr.is_empty());
+    let snapshot: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(snapshot["result"], "unresolved");
+    assert_eq!(snapshot["publication"], "published");
+    assert_eq!(snapshot["closed"], "cancelled");
+    assert_eq!(snapshot["completed"].as_array().unwrap().len(), 0);
+    let repeat = bin(&["resume", "--trust-local", path]);
+    assert_eq!(repeat.status.code(), Some(1));
+    assert!(
+        String::from_utf8(repeat.stderr)
+            .unwrap()
+            .contains("cancelled")
+    );
+    assert_eq!(std::fs::read(db).unwrap(), before);
 }

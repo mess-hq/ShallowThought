@@ -1,6 +1,9 @@
 //! Controlled observations exercise the entire workflow without a local
 //! evaluator, toolchain, shell or provider.
 
+mod interruptions;
+pub(super) use interruptions::checkpoint;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -541,10 +544,7 @@ fn checksums_do_not_substitute_for_recomputation_or_authorize_commands() {
 fn a_partial_write_or_concurrent_destination_never_replaces_a_result() {
     let f = Fixture::new();
     let experiment = Experiment::load(&f.submission, false).unwrap();
-    {
-        let _staging = Staging::freeze(&f.out, &experiment.inputs, "test").unwrap();
-        assert!(!f.out.exists());
-    }
+    let staging = bundle::Bundle::new(&experiment.inputs, "test");
     assert!(!f.out.exists());
     let failure = f.run(|inputs, step| {
         if step == Step::Version {
@@ -553,6 +553,9 @@ fn a_partial_write_or_concurrent_destination_never_replaces_a_result() {
         passing(inputs, step)
     });
     assert!(failure.is_err());
+    // Exercise the final no-replace rename even if the competitor appeared
+    // too late for the driver's destination check.
+    assert!(staging.publish(f.root.path(), &f.out).is_err());
     assert_eq!(fs::read_dir(&f.out).unwrap().count(), 0);
     refuse_before_execution(&f.out);
 }

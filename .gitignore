@@ -25,3 +25,7 @@ rustc-ice-*.txt
 
 # macOS
 .DS_Store
+
+# Local experiment recovery state and private staging directories
+.*.tho/
+.tho-*/

@@ -9,7 +9,6 @@ use std::path::Path;
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, renameat_with};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tempfile::TempDir;
 
 use super::Error;
 use super::evaluate::{Contract, Step, Verdict};
@@ -45,26 +44,39 @@ pub(super) struct Experiment {
 impl Experiment {
     pub fn load(submission: &Path, saved: bool) -> Result<Self, Error> {
         let root = parent(submission);
-        let submission = read(submission, FILE_LIMIT)?;
-        let contract = read(&root.join("contract.json"), FILE_LIMIT)?;
+        Self::from_files(|role, name| {
+            let file = if role == "submission.json" {
+                submission.to_owned()
+            } else {
+                root.join(if saved { role } else { name })
+            };
+            read(&file, FILE_LIMIT)
+        })
+    }
+
+    pub fn from_files(
+        mut load: impl FnMut(&str, &str) -> Result<Vec<u8>, Error>,
+    ) -> Result<Self, Error> {
+        let submission = load("submission.json", "submission.json")?;
+        let contract = load("contract.json", "contract.json")?;
         let proposal: Submission = serde_json::from_slice(&submission)?;
         let spec: Contract = serde_json::from_slice(&contract)?;
         spec.validate()?;
         if proposal.claim.trim().is_empty() {
             return Err(Error::Invalid("missing submission claim".into()));
         }
-        let source = |name: &str, role: &str| {
+        let mut source = |name: &str, role: &str| {
             if Path::new(name).file_name() != Some(name.as_ref()) {
                 return Err(Error::Invalid(format!(
                     "expected a single file name for {role}"
                 )));
             }
-            read(&root.join(if saved { role } else { name }), FILE_LIMIT)
+            load(role, name)
         };
         let inputs = Inputs {
             submission,
             contract,
-            launcher: read(&root.join("evaluate.sh"), FILE_LIMIT)?,
+            launcher: source("evaluate.sh", "evaluate.sh")?,
             evaluator: source(&spec.evaluator, "evaluator")?,
             baseline: source(&spec.baseline, "baseline")?,
             candidate: source(&proposal.candidate, "candidate")?,
@@ -78,7 +90,7 @@ impl Experiment {
 }
 
 impl Inputs {
-    fn files(&self) -> [(&'static str, &[u8]); 6] {
+    pub fn files(&self) -> [(&'static str, &[u8]); 6] {
         [
             ("submission.json", &self.submission),
             ("contract.json", &self.contract),
@@ -89,7 +101,7 @@ impl Inputs {
         ]
     }
 
-    fn digests(&self) -> BTreeMap<String, String> {
+    pub fn digests(&self) -> BTreeMap<String, String> {
         self.files()
             .into_iter()
             .map(|(name, bytes)| (name.to_owned(), digest(bytes)))
@@ -97,7 +109,7 @@ impl Inputs {
     }
 }
 
-fn parent(path: &Path) -> &Path {
+pub(super) fn parent(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
@@ -124,7 +136,7 @@ pub(super) fn record_checksum(bytes: &[u8]) -> String {
     format!("{}  record.json\n", digest(bytes))
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -154,25 +166,34 @@ struct Attempt {
     stderr_sha256: String,
 }
 
-pub(super) struct Staging {
-    directory: TempDir,
+pub(super) fn check_destination(out: &Path) -> Result<(), Error> {
+    if out.file_name().is_none()
+        || out.symlink_metadata().is_ok()
+        || parent(out).join("record.sha256").try_exists()?
+        || (parent(out).extension().is_some_and(|s| s == "tho")
+            && parent(out).join("run.sqlite3").try_exists()?)
+    {
+        return Err(Error::Invalid(
+            "choose a new output directory outside earlier bundles and recovery directories".into(),
+        ));
+    }
+    Ok(())
+}
+
+// Render the exact bounded v1 file set before touching the destination. The
+// same bytes are used to recognize a rename whose acknowledgement was lost.
+pub(super) struct Bundle {
+    files: BTreeMap<String, Vec<u8>>,
     pub record: Record,
 }
 
-impl Staging {
-    pub fn freeze(out: &Path, inputs: &Inputs, build: &str) -> Result<Self, Error> {
-        if out.file_name().is_none()
-            || out.try_exists()?
-            || parent(out).join("record.sha256").exists()
-        {
-            return Err(Error::Invalid(
-                "choose a new output directory outside earlier bundles".into(),
-            ));
-        }
-        let directory = super::private_dir(parent(out))?;
-        for (name, bytes) in inputs.files() {
-            fs::write(directory.path().join(name), bytes)?;
-        }
+impl Bundle {
+    pub fn new(inputs: &Inputs, build: &str) -> Self {
+        let files = inputs
+            .files()
+            .into_iter()
+            .map(|(name, bytes)| (name.to_owned(), bytes.to_vec()))
+            .collect();
         let record = Record {
             version: 1,
             tho: build.to_owned(),
@@ -182,44 +203,70 @@ impl Staging {
             verdict: Verdict::Unresolved,
             limitations: LIMITATIONS.into(),
         };
-        Ok(Self { directory, record })
+        Self { files, record }
     }
 
-    pub fn append(&mut self, step: Step, elapsed_ms: u64, capture: &Capture) -> Result<(), Error> {
-        let save = |suffix: &str, bytes: &[u8]| -> io::Result<String> {
-            fs::write(
-                self.directory
-                    .path()
-                    .join(format!("{}.{suffix}", step.name())),
-                bytes,
-            )?;
-            Ok(digest(bytes))
+    pub fn append(&mut self, step: Step, elapsed_ms: u64, capture: &Capture) {
+        let mut save = |suffix: &str, bytes: &[u8]| {
+            self.files
+                .insert(format!("{}.{suffix}", step.name()), bytes.to_vec());
+            digest(bytes)
         };
         self.record.attempts.push(Attempt {
             step,
             command: step.command().map(str::to_owned),
             elapsed_ms,
             status: capture.status.clone(),
-            stdout_sha256: save("stdout", &capture.stdout)?,
-            stderr_sha256: save("stderr", &capture.stderr)?,
+            stdout_sha256: save("stdout", &capture.stdout),
+            stderr_sha256: save("stderr", &capture.stderr),
         });
-        Ok(())
     }
 
-    pub fn publish(self, out: &Path, report: &str) -> Result<(), Error> {
-        let root = self.directory.path();
+    pub fn seal(&mut self, report: String) -> Result<String, Error> {
         let mut bytes = serde_json::to_vec_pretty(&self.record)?;
         bytes.push(b'\n');
         if report.len() > FILE_LIMIT || bytes.len() > FILE_LIMIT {
             return Err(Error::Invalid("evidence exceeds the per-file limit".into()));
         }
-        fs::write(root.join("report.txt"), report)?;
-        fs::write(root.join("record.json"), &bytes)?;
-        fs::write(root.join("record.sha256"), record_checksum(&bytes))?;
-        // A reader sees the entire bundle at once. A concurrent writer that
-        // claimed the destination first wins, even if it created an empty dir.
-        renameat_with(CWD, root, CWD, out, RenameFlags::NOREPLACE).map_err(io::Error::from)?;
-        let _ = self.directory.keep();
+        self.files.insert("report.txt".into(), report.into_bytes());
+        self.files
+            .insert("record.sha256".into(), record_checksum(&bytes).into_bytes());
+        self.files.insert("record.json".into(), bytes);
+        let hashes: BTreeMap<_, _> = self
+            .files
+            .iter()
+            .map(|(name, bytes)| (name, digest(bytes)))
+            .collect();
+        Ok(digest(&serde_json::to_vec(&hashes)?))
+    }
+
+    pub fn matches(&self, out: &Path) -> Result<bool, Error> {
+        if !out.symlink_metadata()?.is_dir() {
+            return Ok(false);
+        }
+        let mut count = 0;
+        for entry in out.read_dir()? {
+            let name = entry?.file_name();
+            let Some(expected) = name.to_str().and_then(|name| self.files.get(name)) else {
+                return Ok(false);
+            };
+            if read(&out.join(name), FILE_LIMIT)? != *expected {
+                return Ok(false);
+            }
+            count += 1;
+        }
+        Ok(count == self.files.len())
+    }
+
+    pub fn publish(&self, state: &Path, out: &Path) -> Result<(), Error> {
+        let directory = super::private_dir(state)?;
+        for (name, bytes) in &self.files {
+            fs::write(directory.path().join(name), bytes)?;
+        }
+        // A concurrent writer that claimed even an empty directory wins.
+        renameat_with(CWD, directory.path(), CWD, out, RenameFlags::NOREPLACE)
+            .map_err(io::Error::from)?;
+        let _ = directory.keep();
         Ok(())
     }
 }
