@@ -6,6 +6,11 @@ Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
 tests whether a faster implementation preserves first-occurrence order.
 
+The [Ferret rehearsal](examples/ferret/README.md) takes a real string
+formatting question through two workflows. Run a direct Codex double or
+recover a managed proposal after owner loss. Both use the same independent
+Go checks. Neither makes a provider call.
+
 ## Define and inspect a local investigation
 
 Put a [release build](#build-and-run-from-source) of `tho` on your PATH.

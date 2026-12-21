@@ -33,6 +33,9 @@ pub(super) const EVENT_LIMIT: usize = 4096;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Assignment {
     pub question: String,
+    // Absence preserves the original prompt and serialized plan identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<String>,
     pub revision: String,
     pub output: String,
     #[serde(flatten)]
@@ -47,6 +50,12 @@ impl Assignment {
     pub fn valid(&self) -> bool {
         !self.question.trim().is_empty()
             && self.question.len() <= 4096
+            && self.requirements.as_deref().is_none_or(|text| {
+                self.runtime.live().is_some()
+                    && !text.trim().is_empty()
+                    && text.len() <= 4096
+                    && reviewable(text)
+            })
             && matches!(self.revision.len(), 40 | 64)
             && self
                 .revision

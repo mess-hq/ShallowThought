@@ -1,0 +1,9 @@
+version = 1
+evaluator = "strings"
+budget_seconds = 300
+
+[assignment]
+question = "Can Ferret append quoted strings faster on a mix of object keys, values, escaped text and Unicode without changing output bytes or increasing allocations?"
+requirements = """Define func writeString(buf *strings.Builder, s string) using only the Go standard library. Append one quoted string per call, preserving existing bytes and earlier appends. Match the pinned implementation for every byte string, including empty input, controls, quotes, backslashes, literal Unicode and malformed UTF-8. Preserve the exact escape spelling. Avoid regressions on short values and repeated calls. Do not use unsafe, global state or special cases for test inputs."""
+revision = "4d055c2dce0e5926d98e617f0cc862e2345e1fda"
+output = "candidate.go"

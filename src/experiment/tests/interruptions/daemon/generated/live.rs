@@ -5,6 +5,7 @@ mod auth;
 mod authority;
 mod evidence;
 mod protocol;
+mod requirements;
 mod selection;
 
 use super::*;
@@ -295,8 +296,18 @@ fn check_command(cli: Cli, f: &Fixture, go: bool) {
         assert!(prompt.contains("Can a set preserve first-occurrence order?"));
         assert!(prompt.ends_with(include_str!("../../../../../../examples/dedup/baseline.go")));
     } else {
-        assert!(prompt.contains("Does a set preserve order?"));
-        assert!(prompt.ends_with("original\n"));
+        assert_eq!(
+            prompt,
+            concat!(
+                "Propose one Go implementation for this deduplication assignment. ",
+                "Return only a JSON object with a short claim and the entire source for candidate.go. ",
+                "Do not use tools or write files. Begin the file with package main on its own line. ",
+                "Define func dedup(input []int) []int using the standard library only. ",
+                "Keep first-occurrence order, leave the input unchanged, preserve nil and non-nil empty slices. ",
+                "Do not include main or tests. State a claim, not test results.\n",
+                "Question: Does a set preserve order?\nPinned baseline:\noriginal"
+            )
+        );
     }
 
     for forbidden in [
