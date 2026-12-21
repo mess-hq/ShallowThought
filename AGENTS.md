@@ -37,6 +37,9 @@ the [roadmap](ROADMAP.md) to identify the evidence your change should enable.
 
 ## Rust and CLI conventions
 
+Follow the [Rust style guide](STYLE.md) for module boundaries, file layout,
+function design and tests. Explain review threshold exceptions in the PR.
+
 - Keep behaviour in the `shallowthought` library. The `cli` module parses
   arguments and dispatches commands. The thin `tho` binary in `src/main.rs`
   supplies build metadata, arguments and streams and returns the exit status.
