@@ -80,7 +80,9 @@ Only `--allow-codex` authorizes generation. A valid answer **pauses before
 any local execution**. Inspect the exact source with `tho candidate RUN_ID`
 and verify its SHA-256 before granting local trust. The 240 seconds include
 review. The [executable double](docs/investigations.md#verify-the-adapter-offline)
-tests this path without credentials. Live qualification is pending.
+tests this path without credentials. The [live attempt](docs/investigations.md#live-qualification)
+recovered the accepted source after interruption. Its review deadline
+expired before evaluation.
 
 ## Start in one terminal and return in another
 

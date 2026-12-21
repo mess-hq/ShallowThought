@@ -595,8 +595,30 @@ copy caused zero launches. Malformed output, process failure, dangling
 pipes, quota, missing authentication and refusal admitted no candidate
 and ran no checks. Cancellation, expiry and late delivery added no work.
 
-**Live qualification is pending.** The double provides no evidence about
-a model's ability to solve the assignment.
+### Live qualification
+
+**The original live run ended unresolved.** On 2026-12-21, release
+`5f1823f3d338` on macOS arm64 delegated the pinned question to Codex
+CLI 0.179.0. The operator requested `gpt-6.2-sol` with a ChatGPT login
+and the read-only invocation above. The worker proposed scanning the
+input in order and using a set to decide when to append.
+
+| Observation | Recorded value |
+| --- | --- |
+| CLI launches | 1, exit 0 after 10,747 ms |
+| Token usage | 8,797 input and 158 output |
+| Served model, internal retries and monetary cost | Unknown |
+| Accepted source | 319 bytes, SHA-256 `0bdadb71203fb4bd7fc0e7fe91696546421392efb185f4a287d27abbd104f05d` |
+| Evaluator launches and timings | 0 and 0 |
+
+After detached submission, the owner was killed at the durable review
+pause. Offline inspection recovered the same run, assignment, attempt,
+digest and deadline after writer cleanup. Two source extractions matched
+byte for byte. The 240-second deadline expired before approval arrived.
+Reconciliation published one unresolved bundle. The zero-duration
+`version` timeout marks closure before launch. A later trusted resume with
+the approved digest left the record unchanged. There is no correctness
+verdict to replay from this run.
 
 ## Keep using JSON
 
