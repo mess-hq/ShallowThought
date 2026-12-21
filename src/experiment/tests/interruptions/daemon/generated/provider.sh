@@ -3,8 +3,13 @@
 # Use only shell builtins, including when PATH holds nothing but fixtures.
 set -eu
 root=${0%/*}
-printf '%s\n' "$1" >> "$root/workers"
-printf '%s\n' "$@" > "$root/argv"
+if [ "$1" = --restricted ]; then
+    echo status >> "$root/preflights"
+    printf '%s\n' "$@" > "$root/status-argv"
+else
+    printf '%s\n' "$1" >> "$root/workers"
+    printf '%s\n' "$@" > "$root/argv"
+fi
 [ -z "${OPENAI_API_KEY-}${CODEX_API_KEY-}${THO_HOME-}${THO_TEST_WORKER_DIR-}${PRIVATE_MARKER-}" ]
 [ -z "${ANTHROPIC_API_KEY-}${ANTHROPIC_AUTH_TOKEN-}${CLAUDE_CODE_OAUTH_TOKEN-}${ANTHROPIC_BASE_URL-}" ]
 codex_home=$root/.codex
@@ -21,8 +26,11 @@ case "$1" in
         for p in *; do [ "$p" = response.schema.json ] || exit 95; done
         IFS= read -r schema < response.schema.json || :
         ;;
-    -p)
+    -p|--restricted)
         [ "$HOME" = "$root" ] && [ "$TMPDIR" != "$root" ] || exit 93
+        [ "$TMPDIR" -ef . ] && [ "${USER-}" != private-marker ] || exit 93
+        if [ -f "$root/require-user" ]; then [ -n "${USER-}" ] || exit 93; fi
+        if [ -f "$root/omit-user" ]; then [ -z "${USER+x}" ] || exit 93; fi
         [ -z "${CODEX_HOME-}" ] && [ "${CLAUDE_CONFIG_DIR-}" = "$claude_config" ] || exit 94
         [ "$CLAUDE_CODE_MAX_RETRIES" = 0 ] || exit 95
         [ "$MAX_STRUCTURED_OUTPUT_RETRIES" = 1 ] || exit 95
@@ -40,6 +48,31 @@ case "$1" in
         [ "$CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK" = 1 ] || exit 96
         [ "$CLAUDE_CODE_DISABLE_REPLAYED_THINKING_PROBE" = 1 ] || exit 96
         for p in *; do [ "$p" = '*' ] || exit 97; done
+        if [ "$1" = --restricted ]; then
+            [ "$#" = 8 ] && [ "$6 $7 $8" = "auth status --json" ] || exit 98
+            if IFS= read -r line; then exit 99; fi
+            IFS= read -r mode < "$root/mode" || :
+            case "$mode" in
+                check-hold)
+                    echo "$$" > "$root/status.ready"
+                    while [ -d "$root" ] && [ ! -f "$root/release" ]; do :; done
+                    : > "$root/released"
+                    ;;
+                check-flood) printf '%65537s' x; exit 0 ;;
+                check-stderr) echo 'diagnostic-marker' >&2 ;;
+                check-file) echo 'private-marker' > .unexpected ;;
+                check-pipe) (while [ -d "$root" ]; do :; done) & ;;
+            esac
+            if [ -f "$root/status-json" ]; then
+                while IFS= read -r line || [ -n "$line" ]; do
+                    printf '%s\n' "$line"
+                done < "$root/status-json"
+            else
+                printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max","storedClaudeAiLogin":true,"email":"private-marker","orgId":"transcript-marker","configDirectory":"diagnostic-marker"}'
+            fi
+            if [ "$mode" = check-exit ]; then exit 1; fi
+            exit 0
+        fi
         while [ "$1" != "--json-schema" ]; do shift; done
         schema=$2
         ;;

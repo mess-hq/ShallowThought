@@ -1,5 +1,6 @@
 //! One local Claude Code print session. Authentication belongs to the CLI.
 
+mod auth;
 mod result;
 
 use std::ffi::OsStr;
@@ -9,7 +10,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use super::provider::{Info, Login, executable, selector_digest};
+use super::provider::{Info, Invocation, Login, Preflight, executable, selector_digest};
 use super::{Error, digest, live::SCHEMA};
 
 pub(super) use result::decode;
@@ -17,11 +18,14 @@ pub(super) const INFO: Info = Info {
     name: "claude",
     label: "Claude Code",
     grant: "--allow-provider claude",
-    login: "approved Claude subscription login with no extra charges",
+    login: "approved Claude subscription login with no extra charges and a private subscription check before generation",
+    // This description is included verbatim in historical v5 reports.
     controls: "restricted, safe mode, no built-in tools or configured MCP, MCP tools denied, managed policy may still apply",
 };
 pub(super) const REQUIREMENTS: &str = "select worker = \"claude\" with [claude] executable, cli_version and a full versioned model ID";
-const POLICY: &str = "restricted-print-v1";
+const POLICY: &str = "restricted-print-v2";
+const CLI_SETTINGS: &str =
+    r#"{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}"#;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,7 +80,9 @@ impl Settings {
                 && patch.parse::<u32>().is_ok_and(|n| n >= 353)
         }) && model_id(&self.model)
             && selector_digest(&self.executable_sha256)
-            && self.policy == POLICY
+            // Old v5 evidence remains readable. Operator::settings only
+            // emits the checked policy, so an old selection cannot launch.
+            && matches!(self.policy.as_str(), "restricted-print-v1" | POLICY)
     }
 }
 
@@ -96,12 +102,55 @@ pub(super) fn login() -> Result<Login, Error> {
     Ok(login)
 }
 
-pub(super) fn command(
+pub(super) fn prepare(
     config: &Operator,
     login: &Login,
     dir: &Path,
     path: &OsStr,
-) -> io::Result<Command> {
+) -> io::Result<Invocation> {
+    // Resolve once for both processes. Neither the operator nor a warm
+    // daemon's environment is authoritative for the Keychain account.
+    let mut status = environment(config, login, dir, path);
+    let mut generate = environment(config, login, dir, path);
+    #[cfg(target_os = "macos")]
+    {
+        let user = auth::account_name()?;
+        status.env("USER", &user);
+        generate.env("USER", user);
+    }
+    status.args([
+        "--restricted",
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--settings",
+        CLI_SETTINGS,
+        "auth",
+        "status",
+        "--json",
+    ]);
+    generate.args([
+        "-p", "--restricted", "--safe-mode", "--tools", "", "--strict-mcp-config",
+        "--disallowedTools", "mcp__*",
+        "--settings", CLI_SETTINGS,
+        "--disable-slash-commands", "--no-chrome",
+        "--permission-mode", "dontAsk", "--permission-prompts", "none",
+        "--no-session-persistence", "--system-prompt-snapshot", "off",
+        "--prompt-suggestions", "false", "--max-turns", "1",
+        "--system-prompt", "Return the requested structured proposal using only the supplied assignment. Do not access files or run commands.",
+        "--model", &config.model, "--output-format", "json", "--json-schema", SCHEMA,
+    ]);
+    Ok(Invocation {
+        generate,
+        preflight: Some(Preflight {
+            command: status,
+            confirmed: auth::subscription,
+            confirmation: "Claude Code subscription authentication confirmed. No generation authorized",
+            refusal: "Claude Code subscription authentication unconfirmed. Generation was not started",
+        }),
+    })
+}
+
+fn environment(config: &Operator, login: &Login, dir: &Path, path: &OsStr) -> Command {
     // Bare mode skips the subscription login. Safe mode preserves it, but
     // neither these flags nor a clean environment override managed policy.
     let mut cmd = Command::new(&config.executable);
@@ -133,16 +182,5 @@ pub(super) fn command(
     ] {
         cmd.env(format!("CLAUDE_CODE_DISABLE_{feature}"), "1");
     }
-    cmd.args([
-        "-p", "--restricted", "--safe-mode", "--tools", "", "--strict-mcp-config",
-        "--disallowedTools", "mcp__*",
-        "--settings", r#"{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}"#,
-        "--disable-slash-commands", "--no-chrome",
-        "--permission-mode", "dontAsk", "--permission-prompts", "none",
-        "--no-session-persistence", "--system-prompt-snapshot", "off",
-        "--prompt-suggestions", "false", "--max-turns", "1",
-        "--system-prompt", "Return the requested structured proposal using only the supplied assignment. Do not access files or run commands.",
-        "--model", &config.model, "--output-format", "json", "--json-schema", SCHEMA,
-    ]);
-    Ok(cmd)
+    cmd
 }

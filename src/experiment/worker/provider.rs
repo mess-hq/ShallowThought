@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 use std::{ffi::OsStr, io};
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,10 @@ use serde::{Deserialize, Serialize};
 mod echo;
 
 use super::{Error, MAX_ATTEMPTS, Observation, Proposal, claude, codex, live::ProtocolError};
-use crate::experiment::{plan::Plan, process::BUDGET};
+use crate::experiment::{
+    plan::Plan,
+    process::{self, BUDGET, Local, Running, Status},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -180,6 +185,40 @@ impl Login {
     }
 }
 
+// Both commands are transient and built together. Only the owner may
+// launch the generation command, after the check has settled successfully.
+pub(super) struct Invocation {
+    pub generate: Command,
+    pub preflight: Option<Preflight>,
+}
+
+pub(super) struct Preflight {
+    pub command: Command,
+    pub confirmed: fn(&[u8]) -> bool,
+    pub confirmation: &'static str,
+    pub refusal: &'static str,
+}
+
+impl Preflight {
+    pub fn start(&mut self, local: &Local<'_>) -> Result<Running, Status> {
+        let scratch = crate::experiment::private_dir(local.home())?;
+        local.launch_private(&mut self.command, scratch, std::process::Stdio::null())
+    }
+
+    // Never return the native streams, even on a failure or an interrupted
+    // write. An error collecting the group must leave the intent outstanding.
+    pub fn rejection(&self, local: &mut Local<'_>, running: Running) -> io::Result<Option<Status>> {
+        let capture = local.finish(running)?;
+        let confirmed = capture.status == Status::Exit(0)
+            && capture.stderr.iter().all(u8::is_ascii_whitespace)
+            // Never pass a context file left by the status process to
+            // the generation process in the same private directory.
+            && std::fs::read_dir(local.home()).is_ok_and(|mut entries| entries.next().is_none())
+            && (self.confirmed)(&capture.stdout);
+        Ok((!confirmed).then_some(capture.status))
+    }
+}
+
 impl Launch {
     pub(in crate::experiment) fn new(
         grant: Provider,
@@ -200,13 +239,38 @@ impl Launch {
         })
     }
 
-    pub(super) fn command(&self, dir: &Path, path: &OsStr) -> io::Result<Command> {
-        match &self.operator {
-            Operator::Codex(config) => codex::command(config, &self.login, dir, path),
-            Operator::Claude(config) => claude::command(config, &self.login, dir, path),
+    pub(super) fn prepare(&self, dir: &Path, path: &OsStr) -> io::Result<Invocation> {
+        let generate = match &self.operator {
+            Operator::Codex(config) => codex::command(config, &self.login, dir, path)?,
+            Operator::Claude(config) => return claude::prepare(config, &self.login, dir, path),
             #[cfg(test)]
-            Operator::Echo(_) => Ok(echo::command(dir, path)),
+            Operator::Echo(_) => echo::command(dir, path),
+        };
+        Ok(Invocation {
+            generate,
+            preflight: None,
+        })
+    }
+
+    // The operator can test the exact selection without a project, prompt,
+    // run or generation grant. Never cache the answer for a later run.
+    pub(crate) fn preflight(&self, cancel: &AtomicBool) -> Result<String, Error> {
+        let path = process::search_path();
+        process::search_dirs(&path)?;
+        let deadline = Instant::now() + Duration::from_secs(self.ceiling.min(10));
+        let mut local = Local::new(cancel, deadline)?;
+        let label = self.grant.info().label;
+        let mut check = self
+            .prepare(local.home(), &path)?
+            .preflight
+            .ok_or_else(|| Error::Invalid(format!("{label} has no built-in login check")))?;
+        let child = check
+            .start(&local)
+            .map_err(|_| Error::Invalid(check.refusal.into()))?;
+        if check.rejection(&mut local, child)?.is_some() {
+            return Err(Error::Invalid(check.refusal.into()));
         }
+        Ok(check.confirmation.into())
     }
 
     pub(super) fn decode(

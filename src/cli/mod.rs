@@ -127,6 +127,15 @@ enum Command {
     Init,
     /// Check all local definitions and referenced inputs offline.
     Validate(Selection),
+    /// Check the selected CLI login without sending a prompt.
+    Preflight {
+        /// Provider with a built-in login check (currently claude).
+        #[arg(value_enum, hide_possible_values = true)]
+        provider: Provider,
+        /// Operator file selecting the trusted CLI executable.
+        #[arg(long, value_name = "FILE")]
+        environment: PathBuf,
+    },
     /// Preview a named campaign without running any code.
     Plan {
         campaign: String,
@@ -335,6 +344,10 @@ fn execute(
         Command::Validate(selection) => {
             definition::validate(selection.project, selection.environment)?
         }
+        Command::Preflight {
+            provider,
+            environment,
+        } => definition::launch(&environment, provider)?.preflight(cancel)?,
         Command::Plan {
             campaign,
             selection,

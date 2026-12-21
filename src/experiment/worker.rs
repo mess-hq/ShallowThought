@@ -432,8 +432,7 @@ fn start(
     local: &Local<'_>,
     store: &Store,
     dispatch: &Dispatch,
-    launch: Option<&Launch>,
-    path: &std::ffi::OsStr,
+    command: Option<std::process::Command>,
 ) -> Result<super::process::Running, Status> {
     let Material::Awaiting(checks) = &store.material else {
         return Err(Status::Io("candidate already accepted".into()));
@@ -443,9 +442,8 @@ fn start(
     fs::write(dir.join("baseline.go"), &checks.baseline)?;
     let assignment = serde_json::to_vec(dispatch).map_err(std::io::Error::other)?;
     fs::write(dir.join("assignment.json"), assignment)?;
-    if let Some(launch) = launch {
+    if let Some(mut cmd) = command {
         let input = live::prompt(local.home(), &dispatch.assignment, &checks.baseline)?;
-        let mut cmd = launch.command(local.home(), path)?;
         local.launch_private(&mut cmd, scratch, input)
     } else {
         local.launch(&mut scripted::command(dir)?, scratch)
@@ -492,15 +490,45 @@ pub(super) fn generate(
     };
     #[cfg(test)]
     super::tests::checkpoint("worker-intent");
-    let child = start(&local, &guard, &dispatch, launch, path);
+    let mut invocation = launch
+        .map(|l| l.prepare(local.home(), path))
+        .transpose()
+        .map_err(Status::from);
+    let mut reason = "worker could not start";
+    if let Ok(Some(commands)) = &mut invocation
+        && let Some(mut check) = commands.preflight.take()
+    {
+        // One durable intent covers both processes. Never hold the dispatch
+        // lock while waiting for status: cancel must be able to stop it.
+        let checking = check.start(&local);
+        drop(guard);
+        let rejected = match checking {
+            Ok(child) => check.rejection(&mut local, child)?,
+            Err(status) => Some(status),
+        };
+        #[cfg(test)]
+        super::tests::checkpoint("worker-preflight");
+        guard = recovery::lock(store)?;
+        guard.verify_owner()?;
+        if let Some(status) = rejected {
+            invocation = Err(status);
+            reason = check.refusal;
+        } else if guard.journal.managed != Some(super::store::Managed::Open) {
+            // The status process exited successfully, but a pause cannot
+            // leave a reusable authorization behind. complete_worker also
+            // handles a concurrent cancellation or an expired deadline.
+            invocation = Err(Status::Exit(0));
+            reason = "worker paused before generation. No prompt sent";
+        } else if guard.remaining()?.is_zero() {
+            invocation = Err(Status::Timeout);
+        }
+    }
+    let child = invocation
+        .and_then(|commands| start(&local, &guard, &dispatch, commands.map(|c| c.generate)));
     drop(guard);
     let mut observation = Observation::default();
     let (capture, answer, workspace) = match child {
-        Err(status) => (
-            Capture::stopped(status),
-            Err(failure("worker could not start")),
-            None,
-        ),
+        Err(status) => (Capture::stopped(status), Err(failure(reason)), None),
         Ok(running) => {
             // An error here leaves the durable intent outstanding. No other
             // owner has a live Child with which to confirm group cleanup.

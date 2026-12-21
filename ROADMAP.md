@@ -72,7 +72,10 @@ produced identical bytes.
   calls and published once. Each sorted run failed in three calls without
   timing and published once. All four copies replayed without either CLI.
   New Codex writes stay on v4. Claude and the [test-only third adapter](docs/providers.md)
-  share v5.
+  share v5. [Claude preflight](docs/investigations.md#use-one-claude-code-worker)
+  and the managed worker use the same subscription check. On macOS both
+  derive `USER` from the effective user ID. Fifteen denial cases made
+  zero generation and evaluator calls in both paths.
 - **Live Claude qualification pending.** Verify a subscription login,
   controls and no extra charges before a separately approved turn.
   Keep review and execution approval inside the original deadline.

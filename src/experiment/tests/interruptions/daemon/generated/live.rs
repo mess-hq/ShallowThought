@@ -4,6 +4,7 @@
 use super::*;
 use crate::experiment::store::Managed;
 
+mod auth;
 mod authority;
 mod evidence;
 mod protocol;
@@ -130,6 +131,12 @@ fn setup(cli: Cli, go: bool) -> Fixture {
     let fake = root.join("fixture-cli");
     fs::write(&fake, include_bytes!("provider.sh")).unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let marker = if cfg!(target_os = "macos") {
+        "require-user"
+    } else {
+        "omit-user"
+    };
+    fs::write(root.join(marker), "").unwrap();
     // Use the same executable selector in each lab. Random temporary
     // paths must not account for a difference between assignment IDs.
     fs::write(
@@ -220,6 +227,19 @@ fn check_command(cli: Cli, f: &Fixture, go: bool) {
             ]
         ),
         Claude => {
+            assert_eq!(
+                read_log(f, "status-argv"),
+                [
+                    "--restricted",
+                    "--safe-mode",
+                    "--strict-mcp-config",
+                    "--settings",
+                    r#"{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}"#,
+                    "auth",
+                    "status",
+                    "--json",
+                ]
+            );
             assert_eq!(
                 args,
                 [
@@ -320,6 +340,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
             ("OPENAI_API_KEY", "private-marker"),
             ("CODEX_API_KEY", "private-marker"),
             ("PRIVATE_MARKER", "private-marker"),
+            ("USER", "private-marker"),
             ("ANTHROPIC_API_KEY", "private-marker"),
             ("ANTHROPIC_AUTH_TOKEN", "private-marker"),
             ("ANTHROPIC_BASE_URL", "private-marker"),
@@ -549,6 +570,10 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     );
     f.calls(&[&ALL[..], &ALL[..3]].concat());
     assert_eq!(read_log(&f, "workers"), [cli.verb(), cli.verb()]);
+    assert_eq!(
+        read_log(&f, "preflights").len(),
+        if cli == Claude { 2 } else { 0 }
+    );
     assert_eq!(read_log(&f, "publications"), ["published", "published"]);
     println!(
         "{cli:?} double sorted {second_id} digest {second_sha}. Generation 1, evaluator 3, timings 0, publication 1. Expected [3,1,2], observed [1,2,3]."

@@ -131,7 +131,7 @@ impl Environment {
     }
 }
 
-// Only an explicit run or generation control captures the caller's CLI
+// Only explicit preflight or generation requests capture the caller's CLI
 // location and login directory. Neither belongs in a plan or journal.
 pub(crate) fn launch(file: &Path, grant: Provider) -> Result<Box<Launch>, Error> {
     let (env, _) = Environment::read(file)?;

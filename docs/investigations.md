@@ -460,40 +460,52 @@ additional turn. Keep the same `tho` build, PATH and tools through resume.
 
 ### Use one Claude Code worker
 
-**Live qualification is pending.** The executable double passed the
-[offline checks](#verify-the-adapter-offline). The installed 2.1.353 CLI
-and its help were checked separately. The restricted login preflight
-found no subscription login, so no live turn or evaluation was attempted.
+**Live qualification is pending.** The [offline checks](#verify-the-adapter-offline)
+use executable doubles. A read-only check with Claude Code 2.1.353 on
+macOS found no confirmed subscription. No live turn or evaluation followed.
 
 Use the unmodified local CLI and your own approved Claude subscription.
 Check the [authentication guidance](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)
 and [login precedence](https://code.claude.com/docs/en/authentication).
-The following private preflight uses `jq` to omit account identifiers.
-It checks login type only. Verify model access, the account's included
-allowance, disabled extra usage and any managed settings separately.
+From the disposable project's research directory, use the same operator
+file and trusted PATH you will use for generation. Check the selected
+executable's version separately. For the example above, run
 
 ```sh
 claude --version
 claude --help
-(
-    cd "$lab" || exit 1
-    set --
-    if [ "${CLAUDE_CONFIG_DIR+x}" = x ]; then
-        set -- "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"
-    fi
-    env -i PATH="$PATH" HOME="$HOME" TMPDIR="$lab" "$@" \
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-        claude --restricted --safe-mode --strict-mcp-config \
-        --settings '{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}' \
-        auth status --json | jq '{loggedIn,authMethod,apiProvider,subscriptionType}'
-)
+"$tho" preflight claude --environment ../claude.toml || exit 1
 ```
 
-**Stop** on a missing or unexpected login, API key, gateway, uncertain
-billing or unverified controls. Never substitute a key or another model.
-`--bare` skips the subscription login. Requesting `claudeai` cannot prove
-which credential or billing path the CLI will use. An existing Console
-login or administrator policy can affect the result.
+Preflight starts only the selected CLI's `auth status --json` with
+`--restricted`, `--safe-mode`, `--strict-mcp-config` and the same
+`--settings` as the print command below. It sends no prompt. It needs
+no project, daemon or generation grant. The standalone check waits at
+most ten seconds or the operator ceiling, whichever is shorter.
+
+A pass requires exit 0, a single complete JSON object, `loggedIn: true`,
+`authMethod: "claude.ai"`, `apiProvider: "firstParty"` and a recognized
+`subscriptionType` (`pro`, `max`, `ultra`, `team` or `enterprise`).
+A saved login alone is insufficient. API keys, helpers, token overrides,
+gateways, contradictory reports, an expired or malformed end date,
+diagnostics on stderr and incomplete process cleanup all stop generation.
+The check prints a fixed result. Native streams and account details
+stay private.
+
+**Stop** on a failed check, uncertain billing or unverified controls.
+Verify access to the model, remaining included allowance, disabled extra
+usage and managed settings separately. Never substitute a key or another
+model. `--bare` skips the subscription login. A saved Console key can
+remain active with `forceLoginMethod` set to `claudeai`.
+
+Even after a successful manual check, generation requires separate
+approval. The owner repeats the check under the original deadline
+immediately before `-p`, using the same executable, directory and
+environment. Both processes belong to one recorded worker attempt.
+The owner sends the assignment only after the status process and its
+children have settled. A failed check or pause before dispatch consumes
+that attempt without starting a turn. No result is cached for a later
+run. A login or policy change between the two processes is still possible.
 
 The adapter expects a declared 2.1.x version from 2.1.353 onward, when
 [JSON output can include earlier answers](https://code.claude.com/docs/en/headless).
@@ -517,8 +529,14 @@ claude -p --restricted --safe-mode --tools "" --strict-mcp-config
 [The adapter](../src/experiment/worker/claude.rs) clears the environment.
 It supplies the caller's PATH, HOME and optional absolute
 `CLAUDE_CONFIG_DIR`, a private TMPDIR and fixed
-[Claude controls](https://code.claude.com/docs/en/env-vars). It sets
-`CLAUDE_CODE_MAX_RETRIES=0`, `MAX_STRUCTURED_OUTPUT_RETRIES=1` (the initial
+[Claude controls](https://code.claude.com/docs/en/env-vars). On macOS
+it looks up the account for the effective user ID and sets `USER` to
+that verified name for both processes. Omitting it can hide the
+[Keychain login](https://code.claude.com/docs/en/authentication#credential-management).
+An account lookup failure blocks the check. No caller or daemon `USER`
+override is trusted. Other platforms keep the previous allowlist.
+
+The adapter sets `CLAUDE_CODE_MAX_RETRIES=0`, `MAX_STRUCTURED_OUTPUT_RETRIES=1` (the initial
 attempt counts) and `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1`. It sets
 each of these `CLAUDE_CODE_DISABLE_` suffixes to `1`.
 
@@ -778,7 +796,8 @@ All four runs made zero evaluator calls before their own approval.
 | Sorted | 1 | 3 | 0 | 1 | Agreed on rejection in three calls |
 
 The real Git fixture with executable selector `fixture-cli` produced plan
-IDs beginning `db9cdca90bc2` (Codex) and `6979962fe46f` (Claude). Both
+IDs beginning `db9cdca90bc2` (Codex) and `a82adcfe44a2` (Claude with
+`restricted-print-v2`). Both
 ordered candidates hashed to `5786b908e2a9…` and both sorted candidates
 to `4da441fc19e3…`. Use the full digest from your own run for approval.
 
@@ -789,6 +808,13 @@ copy caused zero launches. Malformed output, process failure, dangling
 pipes, hidden characters, quota, missing authentication and refusal
 admitted no candidate and ran no checks. Cancellation, expiry and late
 delivery added no work.
+
+Claude ran one private status check per managed attempt before the
+generation counts above. Fifteen negative cases exercised both the
+standalone check and the managed path. None sent a prompt, started a
+generation or invoked Go. Killing the owner between check and generation
+kept the run blocked. Cancellation and expiry during or after the check
+also prevented generation.
 
 ### Live qualification
 

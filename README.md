@@ -76,6 +76,10 @@ and [reproduce the crash after acceptance](docs/investigations.md#reproduce-work
 
 To [switch between Claude Code and Codex](docs/investigations.md#switch-between-claude-code-and-codex),
 change the operator file and preview the same pinned campaign offline.
+For Claude Code, check the selected executable with
+`tho preflight claude --environment ../claude.toml`. This runs only a
+private login check. The owner repeats it before sending the assignment
+and stops if Claude Code cannot confirm an active subscription login.
 Generation needs the matching `--allow-provider claude` or
 `--allow-provider codex` grant. `--allow-codex` remains a Codex-only alias.
 An accepted proposal **pauses before any local evaluation**. Review the

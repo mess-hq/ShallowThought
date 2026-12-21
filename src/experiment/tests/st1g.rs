@@ -86,6 +86,39 @@ fn paused_journal_and_historical_assignment_ids() {
 }
 
 #[test]
+fn previous_claude_policy_preserves_plan_id_and_report_line() {
+    // 919ae91 used the same inputs with a Claude double. Replay compares
+    // the regenerated report byte for byte, including the controls text.
+    let files = copy_bundle();
+    let mut saved = Saved::open(files.path()).unwrap();
+    let plan = saved.record.plan.as_mut().unwrap();
+    plan.effective.assignment.as_mut().unwrap().runtime = serde_json::from_value(json!({
+        "runtime": "claude",
+        "provider": {
+            "executable_sha256": bundle::digest(b"st-fixture"),
+            "cli_version": "2.1.353",
+            "model": "claude-sonnet-4-6",
+            "policy": "restricted-print-v1"
+        }
+    }))
+    .unwrap();
+    plan.sources.environment_sha256 =
+        Some("52fe3f38a6d892e5f8db8b5a2106005fdf58700f1145ad9b7fafcc8c445b2d07".into());
+    plan.plan_id = "fd66c54e44e645078a5aec586edfdf58d90c946bd62acc6924a4db5cdc08df9f".into();
+    plan.verify(&saved.experiment.inputs.digests()).unwrap();
+    let text = report(
+        &saved.experiment,
+        &saved.record,
+        &Err(Failure::Missing("version")),
+    );
+    assert!(text.lines().any(|line| line == concat!(
+        "Claude Code CLI 2.1.353 (operator declared), restricted, safe mode, ",
+        "no built-in tools or configured MCP, MCP tools denied, managed policy may still apply, ",
+        "requested model claude-sonnet-4-6"
+    )));
+}
+
+#[test]
 fn v4_reseals_and_replays_offline() {
     let files = copy_bundle();
     let saved = Saved::open(files.path()).unwrap();

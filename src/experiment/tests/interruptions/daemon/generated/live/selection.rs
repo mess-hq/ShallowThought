@@ -112,7 +112,16 @@ fn missing_selected_executable_never_falls_back_to_path() {
         let receipt = f.json(&cli.submit());
         let id = receipt["run_id"].as_str().unwrap();
         let view = f.wait_state(id, "worker_failed");
-        assert_eq!(view["latest"], "worker could not start");
+        if cli == Claude {
+            assert!(
+                view["latest"]
+                    .as_str()
+                    .unwrap()
+                    .contains("subscription authentication unconfirmed")
+            );
+        } else {
+            assert_eq!(view["latest"], "worker could not start");
+        }
         assert!(view["worker"]["candidate_sha256"].is_null());
         assert_eq!(view["worker"]["attempts"].as_array().unwrap().len(), 1);
         no_leaks(&view["worker"].to_string(), root);
@@ -152,7 +161,7 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
     assert_eq!(task["runtime"], "claude");
     assert!(task.get("codex").is_none());
     assert_eq!(task["provider"]["model"], MODEL);
-    assert_eq!(task["provider"]["policy"], "restricted-print-v1");
+    assert_eq!(task["provider"]["policy"], "restricted-print-v2");
     assert_eq!(task["max_attempts"], 1);
     assert_eq!(initial["authorization"]["login_checked"], false);
     assert!(initial["authorization"]["observed_model"].is_null());
@@ -175,6 +184,7 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
         MODEL,
         "2.1.353",
         "restricted",
+        "subscription check",
         "pinned baseline",
         "240 s",
         "--allow-provider claude",

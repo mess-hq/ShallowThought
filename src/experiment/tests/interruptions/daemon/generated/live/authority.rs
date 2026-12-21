@@ -54,6 +54,7 @@ fn lost_dispatch_needs_fresh_generation_consent_for_the_same_selection() {
         };
         finish(f.client(&cli.generate(id)).env(key, "relative"), "absolute");
         assert!(read_log(&f, "workers").is_empty());
+        assert!(read_log(&f, "preflights").is_empty());
         finish(f.client(&cli.generate(id)).env(key, login), "");
         let end = f.wait_state(id, "paused");
         no_leaks(&end["worker"].to_string(), f.root.path());
@@ -65,6 +66,7 @@ fn lost_dispatch_needs_fresh_generation_consent_for_the_same_selection() {
         assert_eq!(end["deadline_unix_ms"], receipt["deadline_unix_ms"]);
         finish(&mut f.client(&cli.generate(id)), "unstarted");
         assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+        assert_eq!(read_log(&f, "preflights").len(), usize::from(cli == Claude));
         f.calls(&[]);
         restarted.stop(&f);
     }
@@ -72,13 +74,20 @@ fn lost_dispatch_needs_fresh_generation_consent_for_the_same_selection() {
 
 #[test]
 fn losing_a_live_child_blocks_even_after_a_late_reply() {
-    for cli in PROVIDERS {
+    for (cli, checking) in [(Codex, false), (Claude, false), (Claude, true)] {
         let f = setup(cli, false);
-        mode(&f, "hold");
+        mode(&f, if checking { "check-hold" } else { "hold" });
         let mut owner = f.serve("");
         let receipt = f.json(&cli.submit());
         let id = receipt["run_id"].as_str().unwrap();
-        wait_for(&f, "writer.ready");
+        wait_for(
+            &f,
+            if checking {
+                "status.ready"
+            } else {
+                "writer.ready"
+            },
+        );
         owner.crash();
         let offline = f.wait_state(id, "blocked");
         assert_eq!(offline["cleanup"], "unconfirmed");
@@ -108,7 +117,13 @@ fn losing_a_live_child_blocks_even_after_a_late_reply() {
         for key in ["outstanding", "worker", "deadline_unix_ms", "cleanup"] {
             assert_eq!(end[key], offline[key]);
         }
-        assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+        assert_eq!(read_log(&f, "preflights").len(), usize::from(cli == Claude));
+        if checking {
+            assert!(read_log(&f, "workers").is_empty());
+            assert!(!f.root.path().join("prompt").exists());
+        } else {
+            assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+        }
         assert!(read_log(&f, "publications").is_empty());
         f.calls(&[]);
         next.stop(&f);
