@@ -32,12 +32,15 @@ const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
 pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
+// Inspection skips the executable check, so this number alone tells a client
+// whether it can decode the owner's replies. Bump it whenever the wire shape
+// of a Request, Reply or Snapshot changes. Version 2 added worker snapshots.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
-    1
+    2
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

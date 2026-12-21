@@ -795,6 +795,17 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
             .env("THO_TEST_OLD_PROTOCOL", "1"),
         "busy",
     );
+    // Inspection never replaces the owner. A client that may not decode its
+    // replies must get the compatibility error, not a malformed response.
+    for inspect in [
+        "tho list --json".to_owned(),
+        format!("tho status {id} --json"),
+    ] {
+        finish(
+            f.client(&inspect).env("THO_TEST_OLD_PROTOCOL", "1"),
+            "cannot verify the existing owner",
+        );
+    }
     assert!(owner.0.try_wait().unwrap().is_none());
     f.calls(&ALL[..3]);
     owner.release();
