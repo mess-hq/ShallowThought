@@ -187,11 +187,13 @@ production frequency trace or evidence of an end-to-end bottleneck.
   frame is a big-endian unsigned 16-bit length followed by raw bytes.
   Frame zero seeds a fresh builder verbatim. Each remaining frame calls
   the real function once. Compare **all** builder bytes. After those calls,
-  frame the same strings again and compare them with the input vector. Python JSON quoting with literal Unicode gives the expected
-  bytes after replacing each malformed byte with one U+FFFD. The 19 fixed
-  cases include all 32 control bytes, delimiters, prefixes, empty strings,
-  mixed text, invalid UTF-8, a valid U+FFFD and repeated calls. Another 96 use deterministic
-  byte slices from SHA-256 of `ferret-v1/0` through `ferret-v1/95`.
+  frame the same strings again and compare them with the input vector.
+  Python JSON quoting with literal Unicode gives the expected bytes after
+  replacing each malformed byte with one U+FFFD. The 19 fixed cases include
+  all 32 control bytes, delimiters, prefixes, empty strings, mixed text,
+  invalid UTF-8, a valid U+FFFD and repeated calls. Another 96 use
+  deterministic byte slices from SHA-256 of `ferret-v1/0` through
+  `ferret-v1/95`.
 - A mix runs 43 builders. The five groups have 6, 3, 4, 2 and 1 builders
   each with weights 4, 2, 2, 2 and 1. All timed recipes must pass first.
   Keep the contract, answers, workloads and [scoring rules](PROTOCOL.md)

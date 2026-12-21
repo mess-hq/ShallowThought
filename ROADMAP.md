@@ -92,8 +92,9 @@ reproducibility and active human minutes.
 **Offline rehearsal (ST.2a).** The [Ferret walkthrough](examples/ferret/README.md)
 uses a direct Codex double and a managed double with the same public
 assignment. Both passed the unchanged builder and rejected a different
-escape spelling, a corrupted U+FFFD and a changed input before timing. The [matched trial](examples/ferret/PROTOCOL.md)
-requires separate approval. Human savings and solution quality are unknown.
+escape spelling, a corrupted U+FFFD and a changed input before timing.
+The [matched trial](examples/ferret/PROTOCOL.md) requires separate approval.
+Human savings and solution quality are unknown.
 
 **Decision** — Does the measured value justify expanding the approach, or
 should we simplify it?
