@@ -3,12 +3,18 @@
 //! These tests run the installed `git`, so they are opt-in like the other
 //! Git qualifications in this repository:
 //! `cargo test --manifest-path tools/rust-spacing/Cargo.toml -- --ignored`.
+//! Every subprocess drops the inherited `GIT_*` environment and the
+//! developer's configuration, so it touches only its own repository.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const BASE: &str = "fn old(x: bool) {\n    let y = x;\n    if y {\n        drop(y);\n    }\n\n    drop(x);\n}\nfn next() {}\n";
+
+/// Names the probe fixture, so a direct run and a run under an inherited
+/// repository never share a directory.
+const PROBE: &str = "RUST_SPACING_PROBE";
 
 struct Repo {
     dir: PathBuf,
@@ -52,9 +58,20 @@ impl Repo {
     }
 }
 
-/// A command isolated from the developer's Git configuration.
+/// A command isolated from the developer's Git configuration and from any
+/// repository the test process inherits.
 fn isolated(program: &str, dir: &Path) -> Command {
     let mut command = Command::new(program);
+
+    // Git takes its repository, index, object store, configuration and
+    // pathspec rules from `GIT_*` variables before the working directory.
+    // A pre-commit hook sets `GIT_INDEX_FILE`, for example, and a fixture
+    // must never write to that index.
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(name);
+        }
+    }
 
     command
         .current_dir(dir)
@@ -246,4 +263,96 @@ fn a_shallow_merge_checkout_compares_with_its_first_parent() {
             assert!(out.starts_with("src/new.rs:2: S001 "), "{out}");
         }
     }
+}
+
+#[test]
+#[ignore = "explicit local Git qualification of the changed-boundary gate"]
+fn fixture_commands_leave_an_inherited_repository_unchanged() {
+    let outer = Repo::new("outer");
+    outer.write("src/lib.rs", BASE);
+    outer.commit("base");
+    outer.write("src/lib.rs", &BASE.replace("drop(x);", "drop((x, 1));"));
+    outer.git(&["add", "src/lib.rs"]);
+    outer.write("src/lib.rs", &BASE.replace("drop(x);", "drop((x, 2));"));
+    outer.write("notes.txt", "untracked\n");
+    let before = state(&outer);
+
+    let git_dir = outer.dir.join(".git");
+    let index = git_dir.join("index");
+    let objects = git_dir.join("objects");
+
+    // A pre-commit hook names the index. Other callers name the repository.
+    let inherited: [&[(&str, &Path)]; 2] = [
+        &[("GIT_INDEX_FILE", &index)],
+        &[
+            ("GIT_DIR", &git_dir),
+            ("GIT_WORK_TREE", &outer.dir),
+            ("GIT_INDEX_FILE", &index),
+            ("GIT_OBJECT_DIRECTORY", &objects),
+            ("GIT_COMMON_DIR", &git_dir),
+        ],
+    ];
+
+    for (at, variables) in inherited.into_iter().enumerate() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "fixture_commands_run_in_their_own_repository"])
+            .arg("--ignored")
+            .env(PROBE, format!("inherited-{at}"))
+            .envs(variables.iter().copied())
+            .output()
+            .unwrap();
+
+        let (seen, index) = state(&outer);
+        assert_eq!(seen, before.0, "{variables:?}: {output:?}");
+        assert!(index == before.1, "{variables:?} changed the index");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{variables:?}: {output:?}");
+        assert!(stdout.contains("test result: ok. 1 passed"), "{stdout}");
+    }
+}
+
+/// Builds, checks and commits a fixture. Run directly, it is a control. The
+/// test above runs it again with an inherited repository environment.
+#[test]
+#[ignore = "explicit local Git qualification of the changed-boundary gate"]
+fn fixture_commands_run_in_their_own_repository() {
+    let name = std::env::var(PROBE).unwrap_or_else(|_| "direct".into());
+    let repo = Repo::with_base(&format!("probe-{name}"));
+    repo.write("src/lib.rs", &BASE.replace("let y = x;", "let y = !x;"));
+
+    let (status, out, err) = repo.spacing(&["check", "--base", "main"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(out.starts_with("src/lib.rs:3: S002 "), "{out}");
+
+    repo.commit("edge");
+    assert_eq!(repo.git(&["rev-list", "--count", "main..change"]), "1\n");
+    assert_eq!(repo.spacing(&["check", "--base", "main"]).0, 1);
+}
+
+/// What a stray fixture command could change in `repo`: HEAD, refs, the
+/// working tree, the object store and the raw index.
+fn state(repo: &Repo) -> (String, Vec<u8>) {
+    let mut seen = String::new();
+
+    for args in [
+        &["symbolic-ref", "HEAD"][..],
+        &["for-each-ref"],
+        &["ls-files", "--stage"],
+        &["status", "--porcelain", "--untracked-files=all"],
+        &["diff", "--cached", "--text"],
+        &["diff", "--text"],
+        &["count-objects", "-v"],
+    ] {
+        // Errors count too: a corrupted index fails these commands.
+        let output = isolated("git", &repo.dir)
+            .arg("--no-optional-locks")
+            .args(args)
+            .output()
+            .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&output.stdout));
+        seen.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+
+    (seen, fs::read(repo.dir.join(".git/index")).unwrap())
 }
