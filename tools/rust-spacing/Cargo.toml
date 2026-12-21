@@ -1,0 +1,35 @@
+[package]
+name = "rust-spacing"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Syntax-aware blank-line checks for docs/rust-style.md, with opt-in whitespace patches."
+license = "Apache-2.0"
+publish = false
+
+# A standalone workspace keeps this development tool out of the product's
+# dependency graph, lockfile and build.
+[workspace]
+
+[dependencies]
+# Spans with exact lines and byte offsets outside a procedural macro. Without
+# the default `proc-macro` feature the parser never links the compiler bridge.
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+# Walk the tokens of a parsed node to find its first, head and last token.
+quote = { version = "1", default-features = false }
+# A complete stable Rust parser. The product already locks this version.
+syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "visit"] }
+# Typed errors, as in the product. Shares the parser crates above.
+thiserror = "2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "allow"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+dbg_macro = "deny"
+todo = "deny"
+allow_attributes_without_reason = "deny"
