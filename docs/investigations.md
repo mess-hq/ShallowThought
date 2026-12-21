@@ -1,7 +1,8 @@
 # Named local investigations
 
-Supply an implementation and claim, or ask a [scripted worker](#ask-for-a-candidate)
-or [Codex CLI](#use-one-codex-worker) for one. You can preview a campaign offline, submit it,
+Supply an implementation and claim, use a [scripted worker](#ask-for-a-candidate)
+or ask [Claude Code or Codex](#switch-between-claude-code-and-codex) for a
+proposal. You can preview a campaign offline, submit it,
 edit your working files, and still recover the original investigation.
 Use a new output directory to try the edits.
 
@@ -150,7 +151,7 @@ the run ID so scripts can capture it.
 | Move the project with identical settings and inputs | Same. Private directories are excluded. |
 | Change the claim, selected names, budget or ceiling | Different. |
 | Change the question, revision or selected scripted response | Different. |
-| Change the selected Codex executable, declared version or model | Different. |
+| Change provider, executable selector, declared version, model or controls | Different. |
 | Change the bytes of a submitted input, including the contract | Different, even under the same filename. |
 | Accept a generated file and claim | Same. The answer has its own digest. |
 
@@ -325,9 +326,9 @@ shell to restore your usual service selection.
 | Boundary | Evidence and authority |
 | --- | --- |
 | Assignment accepted | The receipt identifies the run, original deadline and `plan_id`. That ID is the assignment ID. The journal already contains the effective settings and exact baseline, contract, launcher and evaluator. A matching resubmission to this destination returns the same receipt even after a file arrives. |
-| Worker admitted | The owner records its service instance, a new attempt ID and start time before spawning the child. A scripted worker has at most two attempts. Codex has one. `status --json` shows `worker.attempts`, `outstanding` and `cleanup`. |
+| Worker admitted | The owner records its service instance, a new attempt ID and start time before spawning the child. A scripted worker has at most two attempts. A live worker has one. `status --json` shows `worker.attempts`, `outstanding` and `cleanup`. |
 | Candidate accepted | After the writer group settles, the owner checks the current attempt, zero exit, one matching completion, claim, digest and file set. One SQLite transaction saves and verifies the candidate, submission and provenance. The claim supplies no measurement or verdict. |
-| Evaluation | The same five-step assessor reads the frozen candidate in fresh build directories. A v3 scripted record includes worker output, status and elapsed time alongside the plan and independent evaluator observations. Codex v4 adds a separate execution grant. Replay checks their linkage before repeating correctness. |
+| Evaluation | The same five-step assessor reads the frozen candidate in fresh build directories. A v3 scripted record includes worker output, status and elapsed time alongside the plan and independent evaluator observations. Live records (v4 and v5) bind local execution to a separate grant. Replay checks their linkage before repeating correctness. |
 
 The pinned revision must name a local commit with a regular baseline blob
 at the checkout root. Git reads that blob directly. The index, working
@@ -401,11 +402,12 @@ fail before any tool runs. Separate tests interrupt acceptance, reject
 invalid responses, account for descendants and exercise pause, cancellation,
 expiry, explicit retry and late results.
 
-## Use one Codex worker
+## Switch between Claude Code and Codex
 
-Use the same [disposable Git fixture](../scripts/init-worker.sh) in a fresh
-shell. Keep it outside your checkout. The plan needs Git but no installed
-provider, credentials or running service.
+Use the same [disposable Git fixture](../scripts/init-worker.sh) in a
+fresh shell. Only the operator file changes. Neither preview starts the
+service, checks a login or runs a provider. Build `tho` first, then run
+these commands from the repository root.
 
 ```sh
 tho="$PWD/target/release/tho"
@@ -413,6 +415,15 @@ lab=$(TMPDIR=/tmp ./scripts/init-worker.sh) || exit 1
 export THO_HOME="$lab/state"
 results="$lab/results"
 cd "$lab/research" || exit 1
+cat > ../claude.toml <<'TOML'
+version = 1
+worker = "claude"
+
+[claude]
+executable = "claude"
+cli_version = "2.1.353"
+model = "claude-sonnet-4-6"
+TOML
 cat > ../codex.toml <<'TOML'
 version = 1
 worker = "codex"
@@ -423,25 +434,115 @@ cli_version = "0.179.0"
 model = "gpt-6.2-sol"
 sandbox = "read-only"
 TOML
-"$tho" validate --environment ../codex.toml
-"$tho" plan propose --environment ../codex.toml --json
+for provider in claude codex; do
+    "$tho" validate --environment "../$provider.toml" || exit 1
+    "$tho" plan propose --environment "../$provider.toml" --json || exit 1
+done
 ```
 
-Check the question, pinned revision, `candidate.go`, dedup evaluator,
-one attempt, 240 seconds and both missing permissions under `authorization`.
-The operator selects an executable name on a trusted absolute PATH or an
-absolute file path. Arguments and shell commands are unsupported. The plan
-binds the SHA-256 of that selector string. It does not attest to the binary.
-Only read-only Codex sessions are supported.
+Compare the identical input hashes, question, revision, evaluator and
+output name. The provider and effective settings change the plan ID.
+Check the requested model, declared version, one attempt, time budget
+and `authorization`. A campaign cannot choose a provider, supply a host
+command or grant either permission. The operator names one executable
+on a trusted absolute PATH or supplies its absolute path. The plan binds
+the selector string by SHA-256. Verify the installed binary separately.
 
-For a longer review window, set `budget_seconds = 300` in the disposable
-`propose.toml` **before** validation and preview. Confirm the new plan ID
-and budget. Review, downtime and evaluation all consume that budget.
-Changing a file after submission cannot extend the deadline.
+The fixture allows **240 seconds total**. To allow 300 seconds, change
+`budget_seconds` in the disposable `propose.toml` and repeat the preview
+before submission. The absolute deadline starts at acceptance and covers
+generation, review, downtime and evaluation. A later edit cannot extend it.
 
-### Check the runtime and budget
+**Authorize one provider only.** Budget one local session, one turn, one
+Go file and no extra charges. Check the selected runtime below. The
+invocations are shown for review. Running one directly would spend an
+additional turn. Keep the same `tho` build, PATH and tools through resume.
 
-Check the installed CLI against the [noninteractive guide](https://developers.openai.com/codex/noninteractive/)
+### Use one Claude Code worker
+
+**Live qualification is pending.** The executable double passed the
+[offline checks](#verify-the-adapter-offline). The installed 2.1.353 CLI
+and its help were checked separately. The restricted login preflight
+found no subscription login, so no live turn or evaluation was attempted.
+
+Use the unmodified local CLI and your own approved Claude subscription.
+Check the [authentication guidance](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)
+and [login precedence](https://code.claude.com/docs/en/authentication).
+The following private preflight uses `jq` to omit account identifiers.
+It checks login type only. Verify model access, the account's included
+allowance, disabled extra usage and any managed settings separately.
+
+```sh
+claude --version
+claude --help
+(
+    cd "$lab" || exit 1
+    set --
+    if [ "${CLAUDE_CONFIG_DIR+x}" = x ]; then
+        set -- "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"
+    fi
+    env -i PATH="$PATH" HOME="$HOME" TMPDIR="$lab" "$@" \
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+        claude --restricted --safe-mode --strict-mcp-config \
+        --settings '{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}' \
+        auth status --json | jq '{loggedIn,authMethod,apiProvider,subscriptionType}'
+)
+```
+
+**Stop** on a missing or unexpected login, API key, gateway, uncertain
+billing or unverified controls. Never substitute a key or another model.
+`--bare` skips the subscription login. Requesting `claudeai` cannot prove
+which credential or billing path the CLI will use. An existing Console
+login or administrator policy can affect the result.
+
+The adapter expects a declared 2.1.x version from 2.1.353 onward, when
+[JSON output can include earlier answers](https://code.claude.com/docs/en/headless).
+Select an explicit numeric [model ID](https://code.claude.com/docs/en/model-config)
+such as `claude-sonnet-4-6`. Moving aliases such as `sonnet` and `latest`
+fail validation. Availability is unchecked. Verify the flags against
+the installed [CLI reference](https://code.claude.com/docs/en/cli-reference).
+
+```text
+claude -p --restricted --safe-mode --tools "" --strict-mcp-config
+  --disallowedTools "mcp__*"
+  --settings '{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}'
+  --disable-slash-commands --no-chrome --permission-mode dontAsk
+  --permission-prompts none --no-session-persistence --system-prompt-snapshot off
+  --prompt-suggestions false --max-turns 1
+  --system-prompt "Return the requested structured proposal using only the supplied assignment. Do not access files or run commands."
+  --model claude-sonnet-4-6 --output-format json
+  --json-schema '{"type":"object","properties":{"claim":{"type":"string"},"source":{"type":"string"}},"required":["claim","source"],"additionalProperties":false}'
+```
+
+[The adapter](../src/experiment/worker/claude.rs) clears the environment.
+It supplies the caller's PATH, HOME and optional absolute
+`CLAUDE_CONFIG_DIR`, a private TMPDIR and fixed
+[Claude controls](https://code.claude.com/docs/en/env-vars). It sets
+`CLAUDE_CODE_MAX_RETRIES=0`, `MAX_STRUCTURED_OUTPUT_RETRIES=1` (the initial
+attempt counts) and `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1`. It sets
+each of these `CLAUDE_CODE_DISABLE_` suffixes to `1`.
+
+```text
+AGENT_VIEW              BACKGROUND_TASKS     BUNDLED_SKILLS
+CLAUDE_MDS              FILE_MENTIONS        GIT_INSTRUCTIONS
+LEGACY_MODEL_REMAP      MODEL_ACCESS_FALLBACK
+NONESSENTIAL_TRAFFIC    NONSTREAMING_FALLBACK
+REFUSAL_FALLBACK        REPLAYED_THINKING_PROBE
+```
+
+The working directory starts empty. The flags exclude ordinary local
+settings, installed customizations, built-in task tools and configured MCP
+servers. MCP tools are explicitly denied. The CLI can use its internal
+[structured output mechanism](https://code.claude.com/docs/en/agent-sdk/structured-outputs).
+[Managed hooks](https://code.claude.com/docs/en/hooks) and policy can still
+apply. These controls cannot attest to provider internals, enforce a
+spending cap or isolate a hostile process. If the controls and approved
+login cannot coexist, keep qualification pending.
+
+### Use one Codex worker
+
+Only read-only Codex sessions are supported. Check the installed CLI
+against the [noninteractive guide](https://developers.openai.com/codex/noninteractive/)
 and confirm access to the [requested model](https://developers.openai.com/codex/models/).
 The operator records the version because the JSONL stream omits it.
 Use the same login directory and PATH at submission. Check the
@@ -454,12 +555,6 @@ codex --version
 codex exec --help
 codex login status
 ```
-
-Keep the same `tho` build, PATH and toolchain through resume. If you count
-calls with a `go` wrapper, install the logging wrapper before submission
-and leave its bytes unchanged. Replacing a blocking wrapper after review
-changes the [execution context](../src/experiment/process.rs) and prevents
-resume. Use the built-in pause and digest check to gate execution.
 
 Obtain explicit authorization for this host, account, model and invocation
 before submitting. The adapter launches the following command directly.
@@ -493,21 +588,69 @@ transport retries or a hard spending cap is required, do not submit.
 
 ### Generate, interrupt and review
 
-After generation authorization, submit once and detach. Reattach to the
-same ID. Do not submit to a new destination if the receipt is lost.
+For qualification, install the [Go logging wrapper](../src/experiment/tests/interruptions/daemon.rs)
+before submission and keep its bytes and PATH unchanged through resume.
+This optional step records each call independently of the journal.
 
 ```sh
-id=$("$tho" run propose --environment ../codex.toml --allow-codex --out "$results/live" --detach) || exit 1
+mkdir "$lab/bin" || exit 1
+cat > "$lab/bin/go" <<'SH'
+#!/bin/sh
+set -eu
+step=version
+if [ "$1" = run ]; then
+    step=candidate
+    while read -r line; do
+        if [ "$line" = next: ]; then step=baseline; fi
+    done < implementation.go
+    if [ "$5" = time ]; then step=$step-time; fi
+fi
+echo "$step" >> "${0%/*}/calls"
+PATH=${PATH#*:}
+export PATH
+exec go "$@"
+SH
+chmod 700 "$lab/bin/go"
+export PATH="$lab/bin:$PATH"
+```
+
+**Only after approval for the selected account, model and invocation**,
+run one of the following commands in `$lab/research`. Pick one provider
+per investigation. Each example uses the same project and evaluator.
+
+For Claude Code, after its preflight and separate approval, use
+
+```sh
+out="$results/claude"
+id=$("$tho" run propose --environment ../claude.toml --allow-provider claude --out "$out" --detach) || exit 1
+```
+
+For Codex, with its own approval, use
+
+```sh
+out="$results/codex"
+id=$("$tho" run propose --environment ../codex.toml --allow-provider codex --out "$out" --detach) || exit 1
+```
+
+`--allow-codex` remains a Codex-only alias. The two generation flags
+conflict. Neither authorizes local execution. Record `$id`, `$lab`, `$out`,
+`$tho`, `$THO_HOME` and the original PATH for another terminal. If a reply
+is lost, inspect `"$tho" list --json` before doing anything else. A repeat
+of the same submission at the same destination returns the original receipt.
+
+```sh
 "$tho" attach "$id"
 "$tho" status "$id" --json
 ```
 
-The durable checkpoint is `state: "paused"` with confirmed cleanup, a
-candidate digest, one completed worker attempt, no approval and zero
-evaluator steps. Saving the claim, source, digest and pause is atomic.
-Interrupt only the disposable owner at this checkpoint. The following
-uses a controlled stop. The [offline test](#verify-the-adapter-offline)
-also kills the owner with SIGKILL and deletes the writer workspace.
+**Stop at the review checkpoint.** Require `state: "paused"`,
+`cleanup: "confirmed"`, one completed worker attempt, a candidate digest,
+no approval and zero evaluator steps. The log at `$lab/bin/calls` should
+still be absent. The owner saved the attempt, claim, source, digest and
+pause in one transaction. Interrupt only the disposable daemon. The
+controlled stop below permits offline inspection. The
+[conformance test](#verify-the-adapter-offline) also kills the owner at
+this point and removes the writer workspace and original files.
 
 ```sh
 "$tho" daemon stop
@@ -517,94 +660,130 @@ cd "$lab" || exit 1
 shasum -a 256 review.go
 ```
 
-Check that the run, plan, attempt, digest and deadline match. Review
-`review.go` as untrusted text and check its hash against
-`worker.candidate_sha256`. Inspect the frozen inputs and trusted evaluator.
-Acceptance alone does not grant local execution. Without approval, leave
-the source available for inspection. The clock keeps running through
-downtime, review and evaluation. Cancellation or expiry closes admission.
+Verify the run, plan, attempt, digest and deadline. Read the exact file
+as untrusted text. Compare its hash to `worker.candidate_sha256`. Review
+the frozen inputs and evaluator. An identical hash in a different run
+needs its own approval. Cancellation or expiry closes admission.
 
-**Only after separate approval of those exact bytes**, set
-`reviewed_sha256` to the reviewed hash. Go executes with your local
+**Only after separate execution approval for this run and these bytes**,
+set `reviewed_sha256` to the approved hash. Go runs with your local
 privileges, without a sandbox, network isolation or memory limit. The
-owner checks the digest before continuing. The evaluator has no prompts.
+owner rechecks the digest and execution context before admission.
 
 ```sh
-"$tho" resume --trust-local --candidate-sha256 "${reviewed_sha256:?review the source first}" "$id"
+"$tho" resume --trust-local --candidate-sha256 "${reviewed_sha256:?review the source first}" "$id" || exit 1
 "$tho" attach "$id"
 "$tho" status "$id" --json
-cat "$results/live/report.txt"
+cat "$out/report.txt"
+if [ -f "$lab/bin/calls" ]; then cat "$lab/bin/calls"; fi
 ```
 
-Inspect the recorded worker attempt, approval digest and `completed` steps
-before replay. Count five invocations for a pass or three for a correctness
-rejection. Preserve any earlier stop and its reason. After publication and
-confirmed cleanup, copy the bundle and executable outside the lab. With
-permission to repeat the correctness checks, replay the copy independently.
+Expect five invocations for a pass or three for a correctness rejection.
+Record any earlier stop, including expiry during review. Never launch
+another generation to improve a result. After publication and confirmed
+cleanup, copy the release binary and bundle. With permission to repeat the
+correctness checks, replay the copy on a machine with Go and `mv`.
+Neither provider, Git, a login nor the original service is required.
 
 ```sh
 "$tho" daemon stop
 copy=$(mktemp -d) || exit 1
-cp "$tho" "$copy/tho" && cp -R "$results/live" "$copy/live" || exit 1
+cp "$tho" "$copy/tho" && cp -R "$out" "$copy/live" || exit 1
 cd "$copy" || exit 1
-# Only remove this disposable lab once its evidence has been retained.
-case "$lab" in /tmp/tho-worker.????????) rm -rf "$lab" ;; *) exit 1 ;; esac
 unset THO_HOME
 ./tho replay --trust-local live
 ```
 
+If admission was interrupted **before any worker intent**, inspect the
+original receipt and `next_action`. Only a new generation approval for
+the original selection allows continuation. From `$lab/research`, choose
+the matching command.
+
+```sh
+# Claude Code only
+"$tho" resume --allow-provider claude --environment ../claude.toml "$id"
+```
+
+```sh
+# Codex only
+"$tho" resume --allow-provider codex --environment ../codex.toml "$id"
+```
+
+Once an intent exists, neither CLI can be retried. Unknown cleanup holds
+the slot. A settled generation failure leaves an unresolved private
+journal with no accepted candidate. Review quota, login and refusal
+failures separately.
+
 ### What the adapter records
 
-A complete newline-delimited stream must identify one thread, one turn,
-one final message with a nonempty claim and source, and a successful end.
-The writer must also exit zero and its group must settle. Unexpected events,
-contradictory endings, reported model switches and either stream exceeding
-64 KiB invalidate the response. Only the adapter writes `candidate.go`.
-It hashes the bytes and feeds the normalized 4 KiB terminal event through
-the existing handoff. JSON escaping and event overhead reduce the usable
-source size below the stream limit. The source may contain tabs and
-newlines but no other control characters, bidirectional overrides or
-invisible formatting. Go accepts those in comments and strings, where a
-terminal or editor could show different text than the compiler reads.
-Such a source is refused before it can be reviewed or approved.
+Both providers receive the same question, public Go requirements and
+pinned UTF-8 baseline over private stdin. The shared schema requires just
+`claim` and `source`. The prompt excludes prepared answers, evaluator,
+contract, host settings and journal. Treat the question and baseline as
+data you explicitly agree to send.
 
-A v4 record preserves the declared CLI version, requested model, available
-model observation and token counts, attempt ID, owner, elapsed time, exit
-status, candidate digest and execution approval. Missing or all-zero CLI
-usage counters mean unknown. A request does not establish the served model.
-Cost remains unknown. Raw provider streams are discarded. Review the claim,
-source and independent outputs for private content before sharing.
+- **Codex v4.** Require one thread, one turn, one final answer and a
+  successful end in newline-delimited JSON. Cached input is part of the
+  input total. Missing or all-zero usage and cost remain unknown.
+- **Claude Code v5.** Require one JSON result with a success subtype,
+  `is_error: false` and one complete `structured_output`. Reject reported
+  errors, additional answers, conflicting text, truncation and unexpected
+  tool use. A repeated JSON answer must match both fields. Count
+  [uncached input, cache reads and cache writes](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+  once. For example, 50 + 1,000 + 100 gives 1,150 total input tokens.
+  Missing components leave the total unknown. The per-model and top-level
+  [usage reports](https://code.claude.com/docs/en/agent-sdk/cost-tracking)
+  must agree on shared counts. `total_cost_usd` is a CLI estimate.
+  Billed charges remain unknown.
 
-Follow `next_action` on failure. An unstarted assignment can receive a
-fresh generation grant with `tho resume --allow-codex --environment FILE RUN_ID`
-and the matching operator settings. Once an intent exists, no Codex retry
-is available. Uncertain cleanup retains the slot. A settled failure leaves
-the private journal unresolved with no candidate. Quota, login and refusal
-need separate operator review. A wrong answer with verified observations
-and agreeing replay is a valid result. An unverifiable one remains open.
+A requested model is distinct from an observed one. Missing observations
+stay unknown. A reported switch or conflicting observations invalidate
+the answer. Both protocols require exit zero, confirmed cleanup and
+bounded streams (64 KiB each). The owner writes and hashes `candidate.go`,
+creates the canonical event (4 KiB maximum) and verifies the attempt and
+workspace. Escaping and protocol overhead limit the usable source size.
+Control characters other than tab and newline, bidirectional overrides
+and invisible formatting can conceal source and fail review admission.
+
+Records preserve declared settings, observations, attempt ID, owner,
+elapsed time, termination, candidate digest and any execution approval.
+Raw provider streams are discarded. Review the claim, source and
+independent outputs for private content before sharing. The
+[provider guide](providers.md) lists the registration points and
+compatibility rules.
 
 ### Verify the adapter offline
 
-The executable double gets the production argv, environment, schema and
-stdin. It emits fixture JSONL under the real supervisor. The second test
-uses real Git and Go with a separate invocation log. Neither calls Codex.
+One [conformance suite](../src/experiment/tests/interruptions/daemon/generated/live.rs)
+exercises both production adapters with executable doubles. It checks the
+argv, private environment, schema and prompt, then emits native JSONL or
+JSON. Ordinary tests use isolated Git and evaluator fixtures. The ignored
+test uses real Git and Go with a separate invocation log. Neither uses a
+provider login or performs inference.
 
 ```sh
-cargo test --locked --lib codex -- --nocapture
+cargo test --locked --lib generated::live -- --nocapture
 cargo build --locked --release
-cargo test --locked --release --lib codex_double_go -- --ignored --nocapture
+cargo test --locked --release --lib claude_and_codex_double_go -- --ignored --nocapture
 ```
 
-Redacted observations on macOS arm64 with Go 1.27.4 follow. The double
-claimed both candidates preserved first occurrences.
+On macOS arm64 with Go 1.27.4, Codex and Claude produced distinct
+assignment IDs and matching candidate digests. Both doubles claimed each
+answer preserved first occurrences. Counts below are **per provider**.
+All four runs made zero evaluator calls before their own approval.
 
 | Control | Generations | Evaluator calls before replay | Timings | Publications | Copied replay |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Ordered | 1 | 5 | 2 | 1 | Agreed on six cases in three calls |
 | Sorted | 1 | 3 | 0 | 1 | Agreed on rejection in three calls |
 
-Ordered survived owner death and writer removal. Sorted returned
-`[1,2,3]` for `[3,1,3,2]` where `[3,1,2]` was required. Both replays ran
+The real Git fixture with executable selector `fixture-cli` produced plan
+IDs beginning `db9cdca90bc2` (Codex) and `6979962fe46f` (Claude). Both
+ordered candidates hashed to `5786b908e2a9…` and both sorted candidates
+to `4da441fc19e3…`. Use the full digest from your own run for approval.
+
+Each ordered run survived owner death and writer removal. Sorted returned
+`[1,2,3]` for `[3,1,3,2]` where `[3,1,2]` was required. All four replays ran
 after removal of the original project and service state. Damage to the
 copy caused zero launches. Malformed output, process failure, dangling
 pipes, hidden characters, quota, missing authentication and refusal
@@ -612,6 +791,9 @@ admitted no candidate and ran no checks. Cancellation, expiry and late
 delivery added no work.
 
 ### Live qualification
+
+The following is the historical ST.1g Codex qualification. ST.1h used
+executable doubles for both CLIs.
 
 **The third managed run passed.** On 2026-12-21, release `5f1823f3d338`
 on macOS arm64 used the pinned baseline and a 300-second campaign.
@@ -707,6 +889,7 @@ Project and operator options apply only to named runs, so `--environment`
 also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
 cannot rule out a campaign. Use `./name` for the file. Use an
 ST.1e-capable build for supplied named records and journals, ST.1f or later
-for scripted workers and ST.1g or later for Codex. The existing
+for scripted workers, ST.1g or later for Codex and ST.1h or later for
+Claude Code. The existing
 [terminal and script rules](../README.md#terminals-and-scripts) apply to
 both submission formats.
