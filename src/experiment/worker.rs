@@ -194,27 +194,34 @@ fn event(
     if *status != Status::Exit(0) {
         return Err(failure(&format!("worker {status}")));
     }
+
     let invalid = || failure("missing or invalid worker terminal event");
+
     if stdout.len() > EVENT_LIMIT || !stdout.starts_with(b"{") {
         return Err(invalid());
     }
+
     let event: Event = serde_json::from_slice(stdout).map_err(|_| invalid())?;
+
     if event.assignment_id != assignment_id || event.attempt_id != attempt_id {
         return Err(failure(
             "worker terminal event belongs to another assignment or attempt",
         ));
     }
+
     Ok(event.result)
 }
 
 fn regular(dir: &Path, name: &str, limit: usize) -> Result<Vec<u8>, Disposition> {
     let path = dir.join(name);
+
     if !path
         .symlink_metadata()
         .is_ok_and(|m| m.is_file() && m.nlink() == 1)
     {
         return Err(failure("missing or linked worker file"));
     }
+
     bundle::read(&path, limit).map_err(|_| failure("unreadable or oversized worker file"))
 }
 
@@ -248,6 +255,7 @@ fn submission(claim: String, output: &str) -> Result<Vec<u8>, Disposition> {
     if claim.trim().is_empty() {
         return Err(failure("empty worker claim"));
     }
+
     serde_json::to_vec(&Submission {
         candidate: output.into(),
         claim,
@@ -264,19 +272,24 @@ impl Dispatch {
             &self.attempt_id,
         )?;
         let invalid = || failure("worker changed forbidden files");
+
         if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err(invalid());
         }
+
         let mut allowed = vec!["assignment.json", "baseline.go"];
+
         if matches!(response, Response::Completed { .. }) {
             allowed.push(&self.assignment.output);
         }
+
         for entry in fs::read_dir(dir).map_err(|_| invalid())? {
             let name = entry.map_err(|_| invalid())?.file_name();
             if !allowed.iter().any(|file| name == *file) {
                 return Err(invalid());
             }
         }
+
         if regular(dir, "assignment.json", LIMIT)?
             != serde_json::to_vec(self).map_err(|_| invalid())?
             || digest(&regular(
@@ -287,6 +300,7 @@ impl Dispatch {
         {
             return Err(invalid());
         }
+
         match response {
             Response::Completed {
                 claim,
@@ -307,14 +321,17 @@ impl Dispatch {
                                 package.trim_end() == "package main" && !body.trim().is_empty()
                             })
                 });
+
                 if digest(&candidate) != candidate_sha256 || !valid_source {
                     return Err(failure("invalid candidate bytes or digest"));
                 }
+
                 if !std::str::from_utf8(&candidate).is_ok_and(reviewable) {
                     return Err(failure(
                         "candidate contains control or invisible characters that can hide code from review",
                     ));
                 }
+
                 Ok(Answer {
                     submission: submission(claim, &self.assignment.output)?,
                     candidate,
@@ -348,10 +365,13 @@ pub(super) fn verify(
 ) -> Result<(), Error> {
     let invalid = || Error::Invalid("inconsistent worker evidence".into());
     let task = plan.effective.assignment.as_ref().ok_or_else(invalid)?;
+
     if attempts.len() > task.max_attempts || !hashes.contains_key("baseline") {
         return Err(invalid());
     }
+
     let mut earliest = deadline_ms.saturating_sub(plan.effective.budget_seconds * 1000);
+
     for (index, attempt) in attempts.iter().enumerate() {
         if attempt.id.len() != 32
             || !attempt.id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -367,13 +387,16 @@ pub(super) fn verify(
         {
             return Err(invalid());
         }
+
         earliest = attempt.started_ms;
         let Some(done) = &attempt.completion else {
             continue;
         };
+
         if done.stdout.bytes().len() > LIMIT || done.stderr.bytes().len() > LIMIT {
             return Err(invalid());
         }
+
         if let Some(settings) = task.runtime.live() {
             if !done.stderr.bytes().is_empty()
                 || done.stdout.bytes().len() > EVENT_LIMIT
@@ -387,6 +410,7 @@ pub(super) fn verify(
             {
                 return Err(invalid());
             }
+
             if matches!(
                 done.disposition,
                 Disposition::Quota | Disposition::Unauthenticated | Disposition::Refused
@@ -395,6 +419,7 @@ pub(super) fn verify(
                 continue;
             }
         }
+
         let response = event(
             &done.status,
             done.stdout.bytes(),
@@ -422,9 +447,11 @@ pub(super) fn verify(
             _ => return Err(invalid()),
         }
     }
+
     if accepted(attempts) != hashes.contains_key("candidate") {
         return Err(invalid());
     }
+
     Ok(())
 }
 
@@ -459,6 +486,7 @@ pub(super) fn generate(
     path: &std::ffi::OsStr,
 ) -> Result<(), Error> {
     let mut guard = recovery::lock(store)?;
+
     // A control can arrive between admission by the service and thread start.
     match recovery::advance(&mut guard, false)? {
         recovery::Next::Paused => return Ok(()),
@@ -469,6 +497,7 @@ pub(super) fn generate(
             ));
         }
     }
+
     let deadline = Instant::now() + guard.remaining()?;
     authorize(guard.journal.plan.as_ref(), launch)?;
     let mut local = Local::in_dir(cancel, deadline, &guard.dir, std::ffi::OsStr::new(""))?;
@@ -495,6 +524,7 @@ pub(super) fn generate(
         .transpose()
         .map_err(Status::from);
     let mut reason = "worker could not start";
+
     if let Ok(Some(commands)) = &mut invocation
         && let Some(mut check) = commands.preflight.take()
     {
@@ -523,6 +553,7 @@ pub(super) fn generate(
             invocation = Err(Status::Timeout);
         }
     }
+
     let child = invocation
         .and_then(|commands| start(&local, &guard, &dispatch, commands.map(|c| c.generate)));
     drop(guard);
@@ -533,10 +564,12 @@ pub(super) fn generate(
             // An error here leaves the durable intent outstanding. No other
             // owner has a live Child with which to confirm group cleanup.
             let (mut capture, scratch) = local.collect(running)?;
+
             #[cfg(test)]
             if launch.is_none() {
                 capture = scripted::without_test_banner(capture);
             }
+
             let result = if let Some(launch) = launch {
                 live::normalize(
                     launch,
@@ -577,6 +610,7 @@ pub(super) fn generate(
             if let Some(scratch) = workspace {
                 preserve(scratch, &capture);
             }
+
             #[cfg(test)]
             super::tests::checkpoint("worker-record");
             let reason = format!(
@@ -585,11 +619,13 @@ pub(super) fn generate(
             record(Err(Disposition::Failed(reason))).map_err(|_| error)?
         }
     };
+
     if !admitted {
         return Err(Error::Unresolved(
             "worker did not supply an accepted candidate".into(),
         ));
     }
+
     #[cfg(test)]
     super::tests::checkpoint("worker-accepted");
     Ok(())

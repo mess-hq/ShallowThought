@@ -182,6 +182,7 @@ fn failed_turns_never_release_a_candidate_or_retry() {
             "claim exceeds",
         ),
     ];
+
     for (n, (fault, tail, reason)) in cases.into_iter().enumerate() {
         mode(&f, fault);
         let mut rows = valid[..3].to_vec();
@@ -189,6 +190,7 @@ fn failed_turns_never_release_a_candidate_or_retry() {
         events(&f, &rows);
         check_failure(Codex, &f, n, fault, reason);
     }
+
     assert!(read_log(&f, "publications").is_empty());
     owner.stop(&f);
 }
@@ -221,6 +223,7 @@ fn check_failure(cli: Cli, f: &Fixture, n: usize, fault: &str, reason: &str) {
     assert_eq!(worker["attempts"].as_array().unwrap().len(), 1);
     let attempt = &worker["attempts"][0];
     assert!(attempt["elapsed_ms"].is_number());
+
     if cli == Codex
         && matches!(
             fault,
@@ -247,10 +250,13 @@ fn check_failure(cli: Cli, f: &Fixture, n: usize, fault: &str, reason: &str) {
     {
         assert!(attempt["usage"].is_null());
     }
+
     no_leaks(&worker.to_string(), f.root.path());
+
     for field in ["latest", "next_action"] {
         no_leaks(status[field].as_str().unwrap(), f.root.path());
     }
+
     let saved = Store::open(&f.root.path().join(format!("trial{n}")), true).unwrap();
     assert_eq!(saved.journal.input_sha256.len(), 4);
     let encoded = serde_json::to_string(&saved.journal.worker_attempts).unwrap();
@@ -400,11 +406,13 @@ fn claude_failures_never_release_a_candidate_or_retry() {
         ("flood", vec![], "output limit"),
         ("flood-err", vec![], "output limit"),
     ];
+
     for (n, (fault, rows, reason)) in cases.into_iter().enumerate() {
         mode(&f, fault);
         events(&f, &rows);
         check_failure(Claude, &f, n, fault, reason);
     }
+
     assert!(read_log(&f, "publications").is_empty());
     owner.stop(&f);
 }

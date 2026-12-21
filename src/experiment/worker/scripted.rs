@@ -25,11 +25,13 @@ pub(crate) fn scripted_worker(out: &mut impl Write) -> Result<(), Error> {
     let dispatch: Dispatch =
         serde_json::from_slice(&bundle::read(Path::new("assignment.json"), LIMIT)?)?;
     let task = &dispatch.assignment;
+
     if !task.valid()
         || digest(&bundle::read(Path::new("baseline.go"), LIMIT)?) != dispatch.baseline_sha256
     {
         return Err(Error::Invalid("invalid scripted assignment".into()));
     }
+
     let code: &[u8] = match &task.runtime {
         Runtime::ScriptedOrdered {} => include_bytes!("../../../examples/dedup/ordered.go"),
         Runtime::ScriptedSorted {} => include_bytes!("../../../examples/dedup/sorted.go"),
@@ -45,9 +47,11 @@ pub(crate) fn scripted_worker(out: &mut impl Write) -> Result<(), Error> {
     };
     #[cfg(test)]
     let event = fixtures::before_write(event)?;
+
     if matches!(event.result, Response::Completed { .. }) {
         File::create_new(&task.output)?.write_all(code)?;
     }
+
     #[cfg(test)]
     let event = fixtures::after_write(event, &task.output, out)?;
     serde_json::to_writer(out, &event)?;
@@ -62,8 +66,10 @@ mod fixtures;
 #[cfg(test)]
 pub(super) fn without_test_banner(mut capture: super::Capture) -> super::Capture {
     let prefix = b"\nrunning 1 test\n";
+
     if capture.stdout.starts_with(prefix) {
         capture.stdout.drain(..prefix.len());
     }
+
     capture
 }

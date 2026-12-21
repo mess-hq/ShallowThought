@@ -82,10 +82,12 @@ pub(crate) fn run_source(
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
     let (material, plan) = submission.resolve(&process::search_path())?;
+
     if matches!(material, bundle::Material::Awaiting(_)) {
         // Even a waiting script must share the managed writer slot.
         return service::foreground(submission, out, material.identity(plan.as_ref())?, cancel);
     }
+
     recovery::local(Some((material, plan)), out, build, cancel)
 }
 
@@ -131,6 +133,7 @@ fn report(
             p.effective.budget_seconds
         )
     });
+
     if let Some(evidence) = &record.worker
         && let Some(assignment) = record
             .plan
@@ -141,12 +144,14 @@ fn report(
             "Run {} (deadline {} Unix ms)\nQuestion {:?}\nSource {}\n",
             evidence.run_id, evidence.deadline_unix_ms, assignment.question, assignment.revision
         ));
+
         if let Some(live) = assignment.runtime.live() {
             plan.push_str(&format!("{} CLI {} (operator declared), {}, requested model {}\nLocal execution approval {}\n",
                 live.provider.info().label, live.cli_version, live.provider.info().controls, live.model, evidence.approved_candidate_sha256.as_deref().unwrap_or("not granted")));
         } else {
             plan.push_str(&format!("Scripted worker {}\n", assignment.runtime.name()));
         }
+
         for attempt in &evidence.attempts {
             if let Some(done) = &attempt.completion {
                 plan.push_str(&format!(
@@ -176,11 +181,13 @@ fn report(
                 }
             }
         }
+
         plan.push_str(&format!(
             "Candidate SHA-256 {}\n",
             bundle::digest(&experiment.inputs.candidate)
         ));
     }
+
     let label = if record.worker.is_some() {
         "Worker claim"
     } else {
@@ -205,6 +212,7 @@ fn report(
         &record.tho,
         &format!("{:?}", experiment.claim),
     );
+
     if full.len() <= bundle::FILE_LIMIT {
         return full;
     }
@@ -215,6 +223,7 @@ fn report(
         if text.len() <= limit {
             return text.to_owned();
         }
+
         let prefix = &text[..text.floor_char_boundary(limit)];
         format!("{prefix}… [truncated, see {source}]")
     };
@@ -227,6 +236,7 @@ fn report(
 
 fn claim_preview(claim: &str) -> String {
     let mut text = String::from("\"");
+
     for ch in claim.chars() {
         let start = text.len();
         text.extend(ch.escape_debug());
@@ -237,6 +247,7 @@ fn claim_preview(claim: &str) -> String {
             return text;
         }
     }
+
     text.push('"');
     text
 }
@@ -274,27 +285,33 @@ fn replay_saved(
         tape.next_if(|(expected, _)| *expected == step)
             .map(|(_, capture)| capture)
     });
+
     if tape.peek().is_some() || matches!(result, Err(Failure::Missing(_))) {
         return Err(Error::Invalid(
             "inconsistent sequence of observations".into(),
         ));
     }
+
     if record.verdict != verdict(&result) {
         return Err(Error::Invalid(
             "recorded verdict disagrees with observations".into(),
         ));
     }
+
     if report(&experiment, &record, &result).as_bytes() != saved_report {
         return Err(Error::Invalid("report.txt disagrees with evidence".into()));
     }
+
     let recorded = result.map_err(|e| Error::Unresolved(format!("saved run: {e}")))?;
     let fresh = assess(&experiment.inputs.checks.spec, false, |step| {
         Some(invoke(&experiment.inputs, step))
     })
     .map_err(|e| Error::Unresolved(format!("replay: {e}")))?;
+
     if let Some(detail) = recorded.difference(&fresh) {
         return Err(Error::Disagreement(detail));
     }
+
     Ok(format!(
         "REPLAY AGREES — verified evidence and repeated correctness checks\n{}\nRecorded tool: {}\nReplay tool: {}",
         fresh.describe(),

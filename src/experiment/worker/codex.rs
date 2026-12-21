@@ -109,6 +109,7 @@ pub(super) fn command(
             "--ignore-rules",
             "--no-subagents",
         ]);
+
     for feature in [
         "multi_agent_v2",
         "shell_tool",
@@ -125,6 +126,7 @@ pub(super) fn command(
     ] {
         cmd.args(["--disable", feature]);
     }
+
     cmd.args([
         "-c",
         "approval_policy=\"never\"",
@@ -151,6 +153,7 @@ pub(super) fn decode(
     observation: &mut Observation,
 ) -> Result<Proposal, ProtocolError> {
     let result = events::parse(stdout, observation);
+
     if !success
         && !matches!(
             result,
@@ -160,5 +163,6 @@ pub(super) fn decode(
     {
         return Err(reason);
     }
+
     result
 }

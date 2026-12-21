@@ -23,6 +23,7 @@ pub(super) struct Contract {
 impl Contract {
     pub fn validate(&self) -> Result<(), super::Error> {
         let mut names = BTreeSet::new();
+
         if self.version != 1
             || self.cases.is_empty()
             || self
@@ -35,6 +36,7 @@ impl Contract {
                 "expected contract v1 with unique named cases and a workload".into(),
             ));
         }
+
         Ok(())
     }
 }
@@ -199,12 +201,15 @@ impl Assessment {
         if let Some(example) = &self.counterexample {
             return format!("REJECTED\n{example}\ntiming    skipped");
         }
+
         let mut summary = format!("PASSED — {} correctness cases", self.observations.len());
+
         if let Some((baseline, candidate)) = self.timings {
             summary.push_str(&format!(
                 "\nbaseline  {baseline} ns\ncandidate {candidate} ns\nOne fixed workload, descriptive timings only."
             ));
         }
+
         summary
     }
 }
@@ -212,6 +217,7 @@ impl Assessment {
 fn check(step: Step, cases: &[Case], bytes: &[u8]) -> Result<Vec<Observation>, Failure> {
     let rows: Vec<Object<Observation>> = serde_json::from_slice(bytes)
         .map_err(|e| Failure::Malformed(step.name(), e.to_string()))?;
+
     // Validate the entire response before accepting even the first mismatch.
     if rows.len() != cases.len()
         || rows
@@ -224,6 +230,7 @@ fn check(step: Step, cases: &[Case], bytes: &[u8]) -> Result<Vec<Observation>, F
             "expected one result per case in contract order".into(),
         ));
     }
+
     Ok(rows.into_iter().map(|Object(row)| row).collect())
 }
 
@@ -235,12 +242,15 @@ fn first_failure(cases: &[Case], rows: &[Observation]) -> Option<String> {
                 "case      {}\ninput     {}\nexpected  {}\nactual    {}",
                 case.name, case.input, case.expected, row.actual
             );
+
             if mutated {
                 detail.push_str(&format!("\ninput mutated to {}", row.after));
             }
+
             return Some(detail);
         }
     }
+
     None
 }
 
@@ -251,6 +261,7 @@ pub(super) fn assess(
 ) -> Result<Assessment, Failure> {
     let mut output = |step: Step| {
         let capture = observe(step).ok_or(Failure::Missing(step.name()))?;
+
         if capture.status != Status::Exit(0) {
             let diagnostic = String::from_utf8_lossy(&capture.stderr);
             return Err(Failure::Tool {
@@ -266,6 +277,7 @@ pub(super) fn assess(
                 },
             });
         }
+
         Ok(capture.stdout)
     };
     let version = output(Step::Version)?;
@@ -276,9 +288,11 @@ pub(super) fn assess(
         .ok_or_else(|| Failure::Malformed("version", "expected one tool version line".into()))?;
     let cases = &contract.cases;
     let baseline = check(Step::Baseline, cases, &output(Step::Baseline)?)?;
+
     if let Some(detail) = first_failure(cases, &baseline) {
         return Err(Failure::Baseline(detail));
     }
+
     let observations = check(Step::Candidate, cases, &output(Step::Candidate)?)?;
     let counterexample = first_failure(cases, &observations);
     let timings = if time_passing && counterexample.is_none() {

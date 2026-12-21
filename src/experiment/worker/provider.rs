@@ -267,9 +267,11 @@ impl Launch {
         let child = check
             .start(&local)
             .map_err(|_| Error::Invalid(check.refusal.into()))?;
+
         if check.rejection(&mut local, child)?.is_some() {
             return Err(Error::Invalid(check.refusal.into()));
         }
+
         Ok(check.confirmation.into())
     }
 

@@ -51,21 +51,26 @@ struct ModelUsage(Vec<(String, Counts)>);
 impl<'de> Deserialize<'de> for ModelUsage {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         struct Entries;
+
         impl<'de> Visitor<'de> for Entries {
             type Value = ModelUsage;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str("model usage entries with distinct names")
             }
+
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut entries: Vec<(String, Counts)> = Vec::new();
+
                 while let Some((name, Object(counts))) =
                     map.next_entry::<String, Object<Counts>>()?
                 {
                     if entries.iter().any(|(seen, _)| *seen == name) {
                         return Err(de::Error::custom("repeated model report"));
                     }
+
                     entries.push((name, counts));
                 }
+
                 Ok(ModelUsage(entries))
             }
         }
@@ -106,6 +111,7 @@ fn agree<T: Eq>(left: Option<T>, right: Option<T>) -> Result<Option<T>, Protocol
     {
         return Err(malformed());
     }
+
     Ok(left.or(right))
 }
 
@@ -194,6 +200,7 @@ fn observe(report: Report, requested: &str, obs: &mut Observation) -> Result<boo
         if !cost.as_f64().is_some_and(|d| d >= 0.0) {
             return Err(malformed());
         }
+
         obs.estimated_cost_usd = Some(cost);
     }
 
@@ -220,6 +227,7 @@ fn observe(report: Report, requested: &str, obs: &mut Observation) -> Result<boo
         if !super::model_id(&name) {
             return Err(malformed());
         }
+
         obs.observed_model = Some(name);
     }
 
@@ -250,9 +258,11 @@ pub(in crate::experiment::worker) fn decode(
 
     let Object(result) = serde_json::from_slice::<Object<ResultMessage>>(stdout)
         .map_err(|_| stderr_reason().unwrap_or_else(malformed))?;
+
     if result.kind != "result" {
         return Err(malformed());
     }
+
     // Both passes read the same object. Only an invalid or repeated
     // accounting field can fail the first one here.
     let used_tools = observed.ok_or_else(|| stderr_reason().unwrap_or_else(malformed))??;
@@ -260,6 +270,7 @@ pub(in crate::experiment::worker) fn decode(
     if result.refusal.is_some() || result.stop_reason.as_deref() == Some("refusal") {
         return Err(ProtocolError::Refused);
     }
+
     if result.is_error
         || result.subtype != "success"
         || !result.errors.is_empty()
@@ -277,11 +288,13 @@ pub(in crate::experiment::worker) fn decode(
                 .unwrap_or(ProtocolError::Invalid("Claude reported a failed turn")),
         });
     }
+
     if used_tools {
         return Err(ProtocolError::Invalid(
             "Claude reported unexpected tool use",
         ));
     }
+
     if !result.earlier_results.is_empty()
         || !result.permission_denials.is_empty()
         || result.num_turns.is_some_and(|n| n != 1)
@@ -292,9 +305,11 @@ pub(in crate::experiment::worker) fn decode(
     {
         return Err(malformed());
     }
+
     let Object(proposal) = result
         .structured_output
         .ok_or(ProtocolError::Invalid("missing structured Claude proposal"))?;
+
     if let Some(text) = result.result.filter(|text| !text.trim().is_empty()) {
         // Some builds repeat the answer as a JSON string. A second answer
         // must agree exactly. Never extract a proposal from arbitrary prose.
@@ -304,6 +319,7 @@ pub(in crate::experiment::worker) fn decode(
             return Err(malformed());
         }
     }
+
     Ok(proposal)
 }
 

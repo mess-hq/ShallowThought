@@ -35,9 +35,11 @@ fn inspect(dir: &Path, args: &[&str]) -> String {
 fn nested_and_explicit_previews_are_offline_stable_and_preserve_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
+
     for action in ["init", "validate", "plan"] {
         assert!(inspect(root, &[action, "--help"]).contains("Usage: tho"));
     }
+
     assert!(root.read_dir().unwrap().next().is_none());
     inspect(root, &["init"]);
     let nested = root.join("source/nested");
@@ -223,6 +225,7 @@ fn invalid_definitions_never_reach_managed_startup_or_create_a_run() {
         let updated = before.replace(old, new);
         assert_ne!(before, updated);
         fs::write(&path, updated).unwrap();
+
         for args in [
             &["validate", "--environment", "operator.toml"][..],
             &["plan", "ordered", "--environment", "operator.toml"],
@@ -257,6 +260,7 @@ fn invalid_definitions_never_reach_managed_startup_or_create_a_run() {
                 assert!(!root.join(absent).exists());
             }
         }
+
         fs::write(path, before).unwrap();
     }
 }
@@ -285,9 +289,11 @@ fn an_extensionless_file_is_never_guessed_against_a_project() {
         let err = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(code), "{err}");
         assert!(out.stdout.is_empty());
+
         for message in [expected, "./ordered", "--project"] {
             assert!(err.contains(message), "{err}");
         }
+
         for absent in [".tho", ".result.tho", "result"] {
             assert!(!root.join(absent).exists());
         }
@@ -504,6 +510,7 @@ fn inspection_is_read_only_and_resumption_requires_consent() {
 fn managed_commands_require_an_id_and_explicit_resume_consent() {
     let id = "run-0123456789abcdef0123456789abcdef";
     let digest = "f".repeat(64);
+
     for args in [
         &["resume", id][..],
         &["candidate", "./path"],
@@ -671,6 +678,7 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
         assert!(output.stdout.is_empty());
         assert!(!output.stderr.is_empty());
     }
+
     for command in ["list", "daemon", "attach", "pause", "cancel", "candidate"] {
         let help = bin(&[command, "--help"]);
         assert!(help.status.success() && help.stderr.is_empty());
@@ -710,10 +718,13 @@ output = "candidate.go"
             assert!(!root.join(name).exists());
         }
     };
+
     for args in [&["validate"][..], &["plan", "ordered"], &run, &selected] {
         denied(args, "enable a scripted worker");
     }
+
     let env = root.join("operator.toml");
+
     for setting in [
         "worker = 'automatic'",
         "command = 'touch executed'",
@@ -728,19 +739,23 @@ output = "candidate.go"
         fs::write(&env, format!("version = 1\n{setting}")).unwrap();
         denied(&selected, "operator.toml");
     }
+
     fs::write(&env, "version = 1\nworker = 'scripted-ordered'").unwrap();
     denied(
         &[&selected[..], &["--allow-codex"]].concat(),
         "Codex environment",
     );
     assert!(inspect(root, &["run", "--help"]).contains("--allow-codex"));
+
     for command in ["run", "resume"] {
         let help = inspect(root, &[command, "--help"]);
         assert!(
             help.contains("--allow-provider") && help.contains("claude") && help.contains("codex")
         );
     }
+
     assert!(inspect(root, &["resume", "--help"]).contains("--candidate-sha256"));
+
     for (field, reason) in [
         ("candidate = 'ordered.go'", "choose either"),
         ("claim = 'known'", "choose either"),
@@ -751,6 +766,7 @@ output = "candidate.go"
         fs::write(&campaign, format!("{field}\n{assignment}")).unwrap();
         denied(&selected, reason);
     }
+
     for changed in [
         assignment.replace("candidate.go", "../candidate.go"),
         assignment.replace("0123456789abcdef0123456789abcdef01234567", "HEAD"),
@@ -761,6 +777,7 @@ output = "candidate.go"
         fs::write(&campaign, changed).unwrap();
         denied(&selected, "ordered.toml");
     }
+
     let help = inspect(root, &["retry", "--help"]);
     assert!(help.contains("--trust-local") && help.contains("ATTEMPT_ID"));
     assert_eq!(
@@ -782,6 +799,7 @@ fn preflight_checks_only_the_selected_login_and_never_prints_native_output() {
     let root = tmp.path();
     let args = ["preflight", "claude", "--environment", "operator.toml"];
     assert!(inspect(root, &["preflight", "--help"]).contains("login"));
+
     for invalid in [
         &args[..1],
         &args[..2],
@@ -789,6 +807,7 @@ fn preflight_checks_only_the_selected_login_and_never_prints_native_output() {
     ] {
         assert_eq!(offline(root, invalid).status.code(), Some(2));
     }
+
     fs::write(
         root.join("operator.toml"),
         r#"version=1

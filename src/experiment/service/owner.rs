@@ -57,6 +57,7 @@ impl Worker {
                         &path,
                     )?;
                 }
+
                 let result = recovery::run_local(&store, &build, &cancel, true, &path);
                 #[cfg(test)]
                 super::super::tests::checkpoint("cleanup");
@@ -103,9 +104,11 @@ impl Owner {
             expires: BTreeMap::new(),
             errors: BTreeMap::new(),
         };
+
         for entry in owner.index.entries()? {
             owner.reconcile(&entry);
         }
+
         Ok(owner)
     }
 
@@ -115,6 +118,7 @@ impl Owner {
         if store.journal.outstanding() || settled(store) {
             return Ok(());
         }
+
         match recovery::advance(store, false) {
             Ok(Next::Paused | Next::Need(_) | Next::Generate) => {
                 self.expires
@@ -123,6 +127,7 @@ impl Owner {
             Ok(Next::Done(_)) | Err(Error::Unresolved(_)) => {}
             Err(e) => return Err(e),
         }
+
         Ok(())
     }
 
@@ -151,6 +156,7 @@ impl Owner {
 
     pub fn tick(&mut self) -> Result<bool, Error> {
         let mut active = self.executing();
+
         if self.worker.as_ref().is_some_and(|w| w.handle.is_finished())
             && let Some(worker) = self.worker.take()
         {
@@ -170,11 +176,14 @@ impl Owner {
                 self.errors.insert(id, error.to_string());
             }
         }
+
         let now = now_ms()?;
+
         if let Some((id, _)) = self.expires.iter().find(|(_, deadline)| **deadline <= now) {
             self.reconcile(&self.index.lookup(id)?);
             active = true;
         }
+
         Ok(active)
     }
 
@@ -186,10 +195,12 @@ impl Owner {
         if let Some(w) = &self.worker {
             return Err(invalid(format!("busy executing {}", w.id)));
         }
+
         for entry in self.index.entries()? {
             if except == Some(&entry.id) {
                 continue;
             }
+
             let run = entry
                 .open(true)
                 .map_err(|e| invalid(format!("busy: cannot account for {}: {e}", entry.id)))?;
@@ -200,6 +211,7 @@ impl Owner {
                 )));
             }
         }
+
         Ok(())
     }
 
@@ -234,10 +246,12 @@ impl Owner {
         if !submission.is_absolute() || !out.is_absolute() {
             return Err(invalid("expected absolute client paths"));
         }
+
         let (out, dir) = store::paths(out)?;
         let path = out
             .to_str()
             .ok_or_else(|| invalid("managed paths must be UTF-8"))?;
+
         if let Some(entry) = self.index.find(path)? {
             let store = entry.open(true).map_err(|e| {
                 invalid(format!(
@@ -245,16 +259,19 @@ impl Owner {
                     entry.id
                 ))
             })?;
+
             if inputs != store.identity()? {
                 return Err(invalid(format!(
                     "conflicting submission at this destination. Inspect tho status {} or choose a new output",
                     entry.id
                 )));
             }
+
             // A lost reply gives no authority to resume the first submission.
             self.index.confirm(&entry)?;
             return Ok(accepted(&store));
         }
+
         let rejected = |e: Error| {
             invalid(format!(
                 "submission not accepted ({e}). Check inputs and tho list before retrying"
@@ -262,9 +279,11 @@ impl Owner {
         };
         self.available(None).map_err(rejected)?;
         super::super::bundle::check_destination(&out).map_err(rejected)?;
+
         if dir.try_exists()? {
             return Err(rejected(invalid("recovery directory already exists")));
         }
+
         let entry = self.index.reserve(path).map_err(rejected)?;
         #[cfg(test)]
         super::super::tests::checkpoint("reserved");
@@ -325,13 +344,16 @@ impl Owner {
             _ => false,
         };
         let entry = self.index.lookup(id)?;
+
         if let Some(worker) = self.worker.as_ref().filter(|w| w.id == id) {
             let mut store = recovery::lock(&worker.store)?;
             store.verify_owner()?;
             entry.verify(&store)?;
+
             if matches!(control, Control::Retry { .. }) {
                 return Err(invalid("worker retry requires a settled failed attempt"));
             }
+
             if resume {
                 validate_control(&store, &control)?;
                 return match store.journal.managed {
@@ -342,16 +364,22 @@ impl Owner {
                     _ => Err(invalid("cancellation is permanent")),
                 };
             }
+
             persist(&mut store, &control)?;
+
             if control == Control::Cancel {
                 worker.cancel.store(true, Ordering::Relaxed);
             }
+
             return Ok(());
         }
+
         let mut store = self.index.open_owned(&entry)?;
+
         if !resume {
             persist(&mut store, &control)?;
         }
+
         if store.journal.outstanding() {
             return if control == Control::Cancel {
                 Ok(())
@@ -361,15 +389,18 @@ impl Owner {
                 Err(invalid(recovery::UNCERTAIN))
             };
         }
+
         let retry = match &control {
             Control::Retry { attempt_id, .. } => {
                 if store.journal.retry_id() != Some(attempt_id) || store.journal.closed.is_some() {
                     return Err(invalid("stale or unauthorized worker retry"));
                 }
+
                 Some(attempt_id.clone())
             }
             _ => None,
         };
+
         match recovery::advance(&mut store, false) {
             result @ (Ok(Next::Done(_)) | Err(Error::Unresolved(_))) => {
                 self.errors.remove(id);
@@ -384,22 +415,27 @@ impl Owner {
                     .insert(id.to_owned(), store.journal.deadline_ms);
             }
         }
+
         if resume {
             validate_control(&store, &control)?;
+
             if store.journal.managed == Some(Managed::Paused) && store.journal.retry_id().is_some()
             {
                 if retry.is_some() {
                     return Err(invalid("paused. Use trusted resume before retry"));
                 }
+
                 // Clear the pause without authorizing a second attempt.
                 store.journal.managed = Some(Managed::Open);
                 return store.save();
             }
+
             if store.journal.retry_id() != retry.as_deref() {
                 return Err(invalid(
                     "explicit worker retry required. Inspect tho status by ID",
                 ));
             }
+
             self.available(Some(id))?;
             recovery::check_context(&store, &self.build, || process::context(&path))?;
             let launch = match control {
@@ -416,6 +452,7 @@ impl Owner {
             store.save()?;
             self.launch(store, path, retry, launch)?;
         }
+
         Ok(())
     }
 
@@ -446,9 +483,11 @@ impl Owner {
             }
             Request::Attach(id) => {
                 let entry = self.index.lookup(&id)?;
+
                 if !self.worker.as_ref().is_some_and(|w| w.id == id) {
                     self.reconcile(&entry);
                 }
+
                 Ok(Reply::Status(Box::new(self.inspect(&entry)?)))
             }
             Request::Control { id, action, path } => {
@@ -472,6 +511,7 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
                     "provider generation requires an unstarted assignment",
                 ));
             }
+
             worker::authorize(j.plan.as_ref(), Some(launch))
         }
         Control::Resume {
@@ -480,11 +520,13 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
             let digest = j.input_sha256.get("candidate").ok_or_else(|| invalid(format!(
                 "no accepted candidate. Only unstarted generation can resume with {} and --environment FILE", live.provider.info().grant
             )))?;
+
             if candidate_sha256.as_ref() != Some(digest) {
                 return Err(invalid(
                     "review the frozen source with tho candidate and supply its matching --candidate-sha256",
                 ));
             }
+
             Ok(())
         }
         Control::Resume {
@@ -515,6 +557,7 @@ fn settled(store: &Store) -> bool {
 
 fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
     let journal = &mut store.journal;
+
     if journal.worker_failed()
         || journal.publication.is_some()
         || journal.closed.is_some()
@@ -522,6 +565,7 @@ fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
     {
         return Ok(());
     }
+
     let state = match control {
         Control::Pause => Managed::Paused,
         Control::Cancel => Managed::Cancelled,
@@ -529,6 +573,7 @@ fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
             return Err(invalid("unexpected resume"));
         }
     };
+
     if journal.managed != Some(state) {
         let prev = journal.managed.replace(state);
         if let Err(e) = store.save() {
@@ -536,5 +581,6 @@ fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
             return Err(e);
         }
     }
+
     Ok(())
 }

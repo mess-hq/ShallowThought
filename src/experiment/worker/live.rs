@@ -103,6 +103,7 @@ impl Usage {
                 _ => {}
             }
         }
+
         self != Self::default()
             && self
                 .input_tokens
@@ -148,6 +149,7 @@ impl Observation {
                 && self.observed_model.is_none()
                 && self.estimated_cost_usd.is_none();
         }
+
         self.observed_model.as_deref().is_none_or(identifier)
             && if task.runtime.evidence_version() == 4 {
                 self.estimated_cost_usd.is_none() && self.usage.is_none_or(Usage::valid_legacy)
@@ -182,6 +184,7 @@ pub(super) fn normalize(
         .live()
         .ok_or_else(|| failure("missing live assignment"))?;
     let proposal = launch.decode(&stdout, &stderr, success, observation);
+
     // An apparent answer never overrides supervisor termination or a
     // nonzero exit. Only a classified, non-retryable failure can add detail.
     if !success {
@@ -194,13 +197,16 @@ pub(super) fn normalize(
         {
             return Err(reason.into());
         }
+
         return Err(failure(&format!(
             "{} {}",
             live.provider.info().label,
             capture.status
         )));
     }
+
     let proposal = proposal?;
+
     if observation
         .observed_model
         .as_deref()
@@ -208,13 +214,16 @@ pub(super) fn normalize(
     {
         return Err(failure("worker reported a different model"));
     }
+
     let source = proposal.source.as_bytes();
+
     if proposal.claim.trim().is_empty()
         || source.is_empty()
         || source.len() > task.max_candidate_bytes
     {
         return Err(failure("invalid worker claim or source size"));
     }
+
     let event = Event {
         assignment_id: dispatch.assignment_id.clone(),
         attempt_id: dispatch.attempt_id.clone(),
@@ -224,9 +233,11 @@ pub(super) fn normalize(
         },
     };
     let bytes = serde_json::to_vec(&event).map_err(|_| failure("invalid worker proposal"))?;
+
     if bytes.len() > task.max_event_bytes {
         return Err(failure("claim exceeds the worker event limit"));
     }
+
     File::create_new(dir.join(&task.output))
         .and_then(|mut file| file.write_all(source))
         .map_err(|_| failure("cannot materialize worker candidate"))?;

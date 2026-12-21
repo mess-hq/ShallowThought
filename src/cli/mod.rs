@@ -46,11 +46,13 @@ impl Version {
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect();
+
         if !details.is_empty() {
             line.push_str(" (");
             line.push_str(&details.join(", "));
             line.push(')');
         }
+
         line
     }
 }
@@ -368,6 +370,7 @@ fn execute(
                 selection.environment,
                 generation.grant(),
             )?;
+
             if detach || (interactive && !foreground) {
                 return Ok(service::run(
                     source,
@@ -378,6 +381,7 @@ fn execute(
                     cancel,
                 )?);
             }
+
             crate::experiment::run_source(source, &destination, &version.render(), cancel)?
         }
         Command::Daemon { action } => match action {
@@ -466,6 +470,7 @@ fn usage(error: &clap::Error, out: &mut impl Write, err: &mut impl Write) -> i32
             if write!(out, "{text}").is_err() {
                 return EXIT_ERROR;
             }
+
             EXIT_OK
         }
         _ => {
@@ -556,6 +561,7 @@ mod tests {
         let args = [&["plan", "ordered"][..], &selection].concat();
         let (code, out, err) = call(&args);
         assert_eq!(code, EXIT_OK, "{err}");
+
         for expected in [
             "dedup / ordered",
             "first occurrences",
@@ -567,6 +573,7 @@ mod tests {
         ] {
             assert!(out.contains(expected), "{out}");
         }
+
         let (code, out, err) = call(&["plan", "unknown", "--project", selection[1]]);
         assert_eq!(code, EXIT_ERROR);
         assert!(out.is_empty() && err.contains("unknown campaign") && err.contains("[campaigns]"));
@@ -628,10 +635,12 @@ mod tests {
     #[test]
     fn write_failure_is_a_runtime_error() {
         struct Broken;
+
         impl Write for Broken {
             fn write(&mut self, _: &[u8]) -> io::Result<usize> {
                 Err(io::Error::other("closed"))
             }
+
             fn flush(&mut self) -> io::Result<()> {
                 Ok(())
             }

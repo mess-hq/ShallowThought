@@ -68,9 +68,11 @@ impl Cli {
         let rows = match self {
             Codex => {
                 let mut rows = transcript(source);
+
                 if !usage {
                     rows[4] = json!({"type":"turn.completed","model":self.model()});
                 }
+
                 rows
             }
             Claude => vec![claude_result(source, usage)],
@@ -87,6 +89,7 @@ fn claude_result(source: &str, usage: bool) -> Value {
         "structured_output":{"claim":"Preserves first occurrences.", "source":source},
         "permission_denials":[]
     });
+
     if usage {
         result["total_cost_usd"] = json!(0.0123);
         result["usage"] = json!({"input_tokens":50, "cache_read_input_tokens":1000, "cache_creation_input_tokens":100, "output_tokens":200, "service_tier":"standard", "server_tool_use":{"web_search_requests":0,"web_fetch_requests":0}});
@@ -94,6 +97,7 @@ fn claude_result(source: &str, usage: bool) -> Value {
     } else {
         result["model"] = json!(MODEL);
     }
+
     result
 }
 
@@ -117,10 +121,12 @@ fn transcript(source: &str) -> Vec<Value> {
 
 fn events(f: &Fixture, rows: &[Value]) {
     let mut bytes = Vec::new();
+
     for row in rows {
         serde_json::to_writer(&mut bytes, row).unwrap();
         bytes.push(b'\n');
     }
+
     fs::write(f.root.path().join("events"), bytes).unwrap();
 }
 
@@ -173,6 +179,7 @@ fn trust(id: &str, sha: &str) -> String {
 fn check_command(cli: Cli, f: &Fixture, go: bool) {
     let root = f.root.path();
     let args = read_log(f, "argv");
+
     match cli {
         Codex => assert_eq!(
             args,
@@ -277,11 +284,13 @@ fn check_command(cli: Cli, f: &Fixture, go: bool) {
             );
         }
     }
+
     let schema: Value = serde_json::from_slice(&fs::read(root.join("schema")).unwrap()).unwrap();
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(schema["required"], json!(["claim", "source"]));
     let prompt = fs::read_to_string(root.join("prompt")).unwrap();
     assert!(prompt.contains("first-occurrence order") && prompt.contains("candidate.go"));
+
     if go {
         assert!(prompt.contains("Can a set preserve first-occurrence order?"));
         assert!(prompt.ends_with(include_str!("../../../../../../examples/dedup/baseline.go")));
@@ -289,6 +298,7 @@ fn check_command(cli: Cli, f: &Fixture, go: bool) {
         assert!(prompt.contains("Does a set preserve order?"));
         assert!(prompt.ends_with("original\n"));
     }
+
     for forbidden in [
         "contract.json",
         "evaluate.sh",
@@ -378,6 +388,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     assert_eq!(accepted["worker"]["attempts"][0]["id"], attempt);
     let observed = &accepted["worker"]["attempts"][0];
     assert_eq!(accepted["worker"]["runtime"], cli.name());
+
     match cli {
         Codex => {
             assert_eq!(observed["usage"]["input_tokens"], 400);
@@ -390,6 +401,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
             assert_eq!(observed["observed_model"], MODEL);
         }
     }
+
     let prompt = fs::read_to_string(root.join("prompt")).unwrap();
     let schema = fs::read_to_string(root.join("schema")).unwrap();
     let database = Connection::open(f.database()).unwrap();
@@ -405,6 +417,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     owner.crash();
 
     let mut writers = 0;
+
     for entry in fs::read_dir(f.database().parent().unwrap()).unwrap() {
         let dir = entry.unwrap().path();
         if dir.is_dir()
@@ -421,9 +434,11 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
                 );
                 writers += 1;
             }
+
             fs::remove_dir_all(dir).unwrap();
         }
     }
+
     assert_eq!(writers, 1);
     let mut originals = vec![
         "draft",
@@ -433,14 +448,17 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
         "claude.toml",
         "events",
     ];
+
     if go {
         originals.push("checks");
     } else {
         originals.extend(["git", "checkout"]);
     }
+
     for name in &originals {
         fs::rename(root.join(name), away.join(name)).unwrap();
     }
+
     let offline = status_json(
         other_shell(&format!("tho status {id} --json"))
             .output()
@@ -461,13 +479,16 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     );
     assert!(!root.join(".codex").exists());
     finish(&mut other_shell(&format!("tho attach {id}")), "");
+
     for snapshot in [&accepted, &offline, &f.json("tho list --json")[0]] {
         for key in ["run_id", "plan_id", "deadline_unix_ms"] {
             assert_eq!(snapshot[key], receipt[key]);
         }
+
         assert_eq!(snapshot["worker"], accepted["worker"]);
         assert!(snapshot["completed"].as_array().unwrap().is_empty());
     }
+
     finish(
         &mut other_shell(&format!("tho resume --trust-local {id}")),
         "--candidate-sha256",
@@ -482,6 +503,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
         other_shell(&resume).env("PATH", format!("{path}:{}", away.display())),
         "incompatible execution context",
     );
+
     if !go {
         let tool = root.join("go");
         let original = fs::read(&tool).unwrap();
@@ -489,6 +511,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
         finish(&mut other_shell(&resume), "incompatible execution context");
         fs::write(&tool, original).unwrap();
     }
+
     let still_paused = f.json(&format!("tho status {id} --json"));
     assert_eq!(still_paused["state"], "paused");
     assert!(still_paused["approved_candidate_sha256"].is_null());
@@ -510,6 +533,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     let task = &record["plan"]["effective"]["assignment"];
     assert_eq!(task[key]["model"], cli.model());
     let report = f.file("report.txt");
+
     if cli == Codex {
         assert!(report.contains("Observed model unknown") && report.contains("400 input"));
     } else {
@@ -518,6 +542,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
         );
         assert!(report.contains("CLI estimate (USD) 0.0123, billed charges unknown"));
     }
+
     no_leaks(&report, root);
     no_leaks(&record.to_string(), root);
     finish(&mut other_shell(&resume), "");
@@ -533,6 +558,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     for name in &originals {
         fs::rename(away.join(name), root.join(name)).unwrap();
     }
+
     mode(&f, "normal");
     cli.respond(&f, SORTED, false);
     let sorted_cmd = cli.submit().replace("--out result", "--out sorted");
@@ -554,6 +580,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     assert_eq!(rejected["publication"], "published");
     let sorted = root.join("sorted");
     let report = fs::read_to_string(sorted.join("report.txt")).unwrap();
+
     for marker in [
         "[3, 1, 3, 2]",
         "[3, 1, 2]",
@@ -563,6 +590,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     ] {
         assert!(report.contains(marker), "{report}");
     }
+
     assert!(
         !sorted.join("baseline-time.stdout").exists()
             && !sorted.join("candidate-time.stdout").exists()

@@ -98,8 +98,10 @@ fn observe(model: Option<String>, obs: &mut Observation) -> Result<(), ProtocolE
                 "invalid or conflicting Codex model observations",
             ));
         }
+
         obs.observed_model = Some(model);
     }
+
     Ok(())
 }
 
@@ -113,19 +115,23 @@ fn decode(bytes: &[u8], obs: &mut Observation) -> Result<Vec<Event>, ProtocolErr
     let mut completed = false;
     let mut events = Vec::new();
     let mut invalid = false;
+
     for line in bytes.split_inclusive(|b| *b == b'\n') {
         let Ok(Object(event)) = serde_json::from_slice::<Object<Event>>(line) else {
             invalid = true;
             continue;
         };
+
         if !line.ends_with(b"\n") {
             return Err(malformed());
         }
+
         if let Event::Complete { usage, .. } = &event {
             if completed {
                 obs.usage = None;
                 return Err(malformed());
             }
+
             completed = true;
             if let Some(Object(counts)) = usage {
                 // The CLI emits default zero counters without a usage
@@ -137,11 +143,14 @@ fn decode(bytes: &[u8], obs: &mut Observation) -> Result<Vec<Event>, ProtocolErr
                 }
             }
         }
+
         events.push(event);
     }
+
     if invalid {
         return Err(malformed());
     }
+
     Ok(events)
 }
 
@@ -154,6 +163,7 @@ pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, Pro
     }
     let mut state = State::Initial;
     let mut answer = None;
+
     for event in decode(bytes, obs)? {
         match event {
             Event::Thread { thread_id, model }
@@ -208,15 +218,19 @@ pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, Pro
             _ => return Err(malformed()),
         }
     }
+
     if !matches!(state, State::Done) {
         return Err(malformed());
     }
+
     let message = answer.ok_or(ProtocolError::Invalid("missing Codex proposal"))?;
     let Object(proposal): Object<Proposal> = serde_json::from_str(&message)
         .map_err(|_| ProtocolError::Invalid("invalid Codex claim or source"))?;
+
     if proposal.claim.trim().is_empty() || proposal.source.trim().is_empty() {
         return Err(ProtocolError::Invalid("empty Codex claim or source"));
     }
+
     Ok(proposal)
 }
 
@@ -246,6 +260,7 @@ mod tests {
         assert_eq!(proposal.source, "file");
         assert_eq!(obs.usage, None);
         assert_eq!(obs.observed_model, None);
+
         for invalid in [
             stream.trim_end().to_owned(),
             stream.replace(
@@ -271,6 +286,7 @@ mod tests {
         ] {
             assert!(parse(invalid.as_bytes(), &mut Observation::default()).is_err());
         }
+
         assert_eq!(classify("connection refused"), None);
     }
 }

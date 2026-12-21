@@ -108,6 +108,7 @@ fn filename<'a>(role: &str, name: &'a str) -> Result<&'a str, Error> {
             "expected a single file name for {role}"
         )));
     }
+
     Ok(name)
 }
 
@@ -140,9 +141,11 @@ impl Checks {
         load_candidate: impl FnOnce(&str) -> Result<Vec<u8>, Error>,
     ) -> Result<Experiment, Error> {
         let proposal: Submission = serde_json::from_slice(&submission)?;
+
         if proposal.claim.trim().is_empty() {
             return Err(Error::Invalid("missing submission claim".into()));
         }
+
         let inputs = Inputs {
             submission,
             checks: self,
@@ -199,14 +202,18 @@ pub(super) fn read(path: &Path, max: usize) -> Result<Vec<u8>, Error> {
     let read_file = || {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
         let file = File::from(open(path, flags, Mode::empty())?);
+
         if !file.metadata()?.is_file() {
             return Err(io::Error::other("expected a regular file"));
         }
+
         let mut bytes = Vec::new();
         file.take(max as u64 + 1).read_to_end(&mut bytes)?;
+
         if bytes.len() > max {
             return Err(io::Error::other("file size limit exceeded"));
         }
+
         Ok(bytes)
     };
     read_file().map_err(|err| Error::Invalid(format!("cannot read {}: {err}", path.display())))
@@ -271,6 +278,7 @@ pub(super) fn check_destination(out: &Path) -> Result<(), Error> {
             "choose a new output directory outside earlier bundles and recovery directories".into(),
         ));
     }
+
     Ok(())
 }
 
@@ -331,14 +339,18 @@ impl Bundle {
 
     pub fn seal(&mut self, report: String) -> Result<String, Error> {
         let mut bytes = serde_json::to_vec_pretty(&self.record)?;
+
         if self.record.worker.is_some() && bytes.len() >= FILE_LIMIT {
             // Binary worker diagnostics expand into arrays when indented.
             bytes = serde_json::to_vec(&self.record)?;
         }
+
         bytes.push(b'\n');
+
         if report.len() > FILE_LIMIT || bytes.len() > FILE_LIMIT {
             return Err(Error::Invalid("evidence exceeds the per-file limit".into()));
         }
+
         self.files.insert("report.txt".into(), report.into_bytes());
         self.files
             .insert("record.sha256".into(), record_checksum(&bytes).into_bytes());
@@ -355,25 +367,32 @@ impl Bundle {
         if !out.symlink_metadata()?.is_dir() {
             return Ok(false);
         }
+
         let mut count = 0;
+
         for entry in out.read_dir()? {
             let name = entry?.file_name();
             let Some(expected) = name.to_str().and_then(|name| self.files.get(name)) else {
                 return Ok(false);
             };
+
             if read(&out.join(name), FILE_LIMIT)? != *expected {
                 return Ok(false);
             }
+
             count += 1;
         }
+
         Ok(count == self.files.len())
     }
 
     pub fn publish(&self, state: &Path, out: &Path) -> Result<(), Error> {
         let directory = super::private_dir(state)?;
+
         for (name, bytes) in &self.files {
             fs::write(directory.path().join(name), bytes)?;
         }
+
         // A concurrent writer that claimed even an empty directory wins.
         renameat_with(CWD, directory.path(), CWD, out, RenameFlags::NOREPLACE)
             .map_err(io::Error::from)?;
@@ -393,9 +412,11 @@ impl Saved {
     pub fn open(root: &Path) -> Result<Self, Error> {
         let checksum = read(&root.join("record.sha256"), 128)?;
         let bytes = read(&root.join("record.json"), FILE_LIMIT)?;
+
         if checksum != record_checksum(&bytes).as_bytes() {
             return Err(Error::Invalid("record.json checksum mismatch".into()));
         }
+
         let record: Record = serde_json::from_slice(&bytes)?;
         let valid = match (record.version, &record.plan, &record.worker) {
             (1, None, None) => record.limitations == LIMITATIONS,
@@ -436,21 +457,26 @@ impl Saved {
             }
             _ => false,
         };
+
         if !valid || record.attempts.len() > 5 {
             return Err(Error::Invalid(
                 "unsupported or invalid evidence record".into(),
             ));
         }
+
         let experiment = Experiment::load(&root.join("submission.json"), true)?;
         let digests = experiment.inputs.digests();
+
         for (name, hash) in &digests {
             if record.input_sha256.get(name) != Some(hash) {
                 return Err(Error::Invalid(format!("{name} checksum mismatch")));
             }
         }
+
         if digests.len() != record.input_sha256.len() {
             return Err(Error::Invalid("unexpected input in evidence record".into()));
         }
+
         if let Some(plan) = &record.plan {
             plan.verify(&digests)?;
             if let Some(evidence) = &record.worker {
@@ -462,24 +488,31 @@ impl Saved {
                 )?;
             }
         }
+
         if record.deadline_seconds != plan::budget(record.plan.as_ref()).as_secs() {
             return Err(Error::Invalid("invalid evidence record deadline".into()));
         }
+
         let mut observations = Vec::new();
+
         for attempt in &record.attempts {
             let step = attempt.step;
+
             if attempt.command != step.command() {
                 return Err(Error::Invalid(format!(
                     "unexpected command for {}",
                     step.name()
                 )));
             }
+
             let raw = |suffix: &str, expected: &str| {
                 let name = format!("{}.{suffix}", step.name());
                 let bytes = read(&root.join(&name), LIMIT)?;
+
                 if digest(&bytes) != expected {
                     return Err(Error::Invalid(format!("{name} checksum mismatch")));
                 }
+
                 Ok(bytes)
             };
             observations.push((
@@ -491,6 +524,7 @@ impl Saved {
                 },
             ));
         }
+
         let report = read(&root.join("report.txt"), FILE_LIMIT)?;
         Ok(Self {
             experiment,

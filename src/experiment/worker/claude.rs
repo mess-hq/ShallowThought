@@ -93,6 +93,7 @@ pub(super) fn login() -> Result<Login, Error> {
     // select a different keychain entry, even for the default directory.
     let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
     let login = Login { home, config };
+
     if !login.valid() {
         return Err(Error::Invalid(
             "Claude login needs an absolute HOME and, if set, absolute CLAUDE_CONFIG_DIR".into(),

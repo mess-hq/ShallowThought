@@ -82,6 +82,7 @@ impl Effective {
                 frozen,
             ))?));
         }
+
         // Fixed field order and a sorted role map form the v1 encoding.
         Ok(digest(&serde_json::to_vec(&("tho.plan.v1", self, inputs))?))
     }
@@ -116,6 +117,7 @@ impl Plan {
             (None, Some(assignment)) => s.environment_sha256.is_some() && assignment.valid(),
             _ => false,
         };
+
         if e.version != 1
             || !valid_name(&e.project)
             || !valid_name(&e.campaign)
@@ -138,6 +140,7 @@ impl Plan {
                 "frozen plan disagrees with execution inputs or limits".into(),
             ));
         }
+
         Ok(())
     }
 }

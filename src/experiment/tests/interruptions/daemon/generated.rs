@@ -46,6 +46,7 @@ output = "candidate.go"
         "version = 1\ncontract = '../source/contract.json'",
     )
     .unwrap();
+
     for mode in ["ordered", "sorted"] {
         fs::write(
             root.join(format!("{mode}.toml")),
@@ -53,6 +54,7 @@ output = "candidate.go"
         )
         .unwrap();
     }
+
     // The working file disagrees with the commit, and no candidate exists.
     fs::write(root.join("checkout/reference"), "local edits").unwrap();
     let git = root.join("git");
@@ -183,12 +185,15 @@ fn accepted_assignment_survives_owner_loss_before_worker_dispatch() {
     assert!(reply.status.success(), "{reply:?}");
     let receipt = status_json(reply);
     let id = receipt["run_id"].as_str().unwrap();
+
     for key in ["run_id", "plan_id", "deadline_unix_ms"] {
         assert_eq!(receipt[key], waiting[key]);
     }
+
     for name in ["draft", "checkout", "source", "git", "ordered.toml"] {
         fs::rename(root.join(name), root.join(format!("absent-{name}"))).unwrap();
     }
+
     finish(&mut f.client(&format!("tho attach {id}")), "");
     let view = f.json(&format!("tho status {id} --json"));
     assert_eq!(view["state"], "interrupted");
@@ -240,9 +245,11 @@ fn git_project() -> Fixture {
     assert!(output.status.success(), "{output:?}");
     let lab = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
     fs::remove_dir_all(root.join("source")).unwrap();
+
     for name in ["source", "checks", "ordered.toml", "sorted.toml"] {
         fs::rename(lab.join(name), root.join(name)).unwrap();
     }
+
     fs::rename(lab.join("research"), root.join("draft")).unwrap();
     let source = root.join("source");
     assert_eq!(git(&source, &["ls-files"]), b"baseline.go\n");
@@ -262,9 +269,11 @@ fn observe(reader: impl Read, needle: &str) {
             0,
             "observer exited before {needle}"
         );
+
         if line.contains(needle) {
             return;
         }
+
         line.clear();
     }
 }
@@ -370,9 +379,11 @@ fn exercise(go: bool) {
     fs::write(root.join("release"), "settle").unwrap();
     owner.checkpoint("worker-accepted");
     let accepted = f.json(&format!("tho status {id} --json"));
+
     for key in ["run_id", "plan_id", "deadline_unix_ms"] {
         assert_eq!(accepted[key], live[key]);
     }
+
     assert_eq!(accepted["worker"]["attempts"][0]["id"], attempt);
     assert_eq!(accepted["worker"]["attempts"][0]["disposition"], "accepted");
     assert_eq!(accepted["required"], "version");
@@ -387,6 +398,7 @@ fn exercise(go: bool) {
     // The owner died before normal RAII cleanup. The log and journal, not
     // these scratch copies, must be enough for every remaining operation.
     let mut writers = 0;
+
     for entry in fs::read_dir(f.database().parent().unwrap()).unwrap() {
         let dir = entry.unwrap().path();
         if dir.is_dir()
@@ -399,21 +411,26 @@ fn exercise(go: bool) {
             if dir.join("candidate.go").is_file() {
                 writers += 1;
             }
+
             fs::remove_dir_all(dir).unwrap();
         }
     }
+
     assert_eq!(writers, 1);
     let archive = root.join("archive");
     fs::create_dir(&archive).unwrap();
     let mut originals = vec!["draft", "source", "ordered.toml", "sorted.toml"];
+
     if go {
         originals.push("checks");
     } else {
         originals.extend(["checkout", "git"]);
     }
+
     for name in &originals {
         fs::rename(root.join(name), archive.join(name)).unwrap();
     }
+
     let offline = f.json("tho list --json")[0].clone();
     assert_eq!(offline["service_health"], "offline");
     let command_away = |args: &str| {
@@ -427,10 +444,12 @@ fn exercise(go: bool) {
             .output()
             .unwrap(),
     );
+
     for key in ["run_id", "plan_id", "deadline_unix_ms", "worker"] {
         assert_eq!(offline[key], accepted[key]);
         assert_eq!(inspect[key], accepted[key]);
     }
+
     assert_eq!(inspect["state"], "interrupted");
     assert!(inspect["completed"].as_array().unwrap().is_empty());
     f.calls(&[]);
@@ -470,6 +489,7 @@ fn exercise(go: bool) {
     for name in &originals {
         fs::rename(archive.join(name), root.join(name)).unwrap();
     }
+
     mode(&f, "");
     let submit = SUBMIT
         .replace("ordered.toml", "sorted.toml")
@@ -480,12 +500,14 @@ fn exercise(go: bool) {
     assert_eq!(sorted["worker"]["claim"], accepted["worker"]["claim"]);
     assert_eq!(sorted["worker"]["runtime"], "scripted-sorted");
     let output = root.join("sorted");
+
     for name in ["baseline", "contract.json", "evaluate.sh", "evaluator"] {
         assert_eq!(
             fs::read(f.out.join(name)).unwrap(),
             fs::read(output.join(name)).unwrap()
         );
     }
+
     for text in [
         "[3, 1, 3, 2]",
         "[3, 1, 2]",
@@ -501,6 +523,7 @@ fn exercise(go: bool) {
             "{text}"
         );
     }
+
     assert!(!output.join("candidate-time.stdout").exists());
     let workers = read_log(&f, "workers");
     assert_eq!(workers.len(), 2);
@@ -522,15 +545,19 @@ fn exercise(go: bool) {
         sorted["worker"]["candidate_sha256"],
         &ALL[..3]
     );
+
     if let Some(before) = before {
         assert_eq!(dirty_tree(&source), before);
         println!("Staged, unstaged and untracked edits preserved.");
     }
+
     finish(&mut f.client("tho daemon stop"), "");
     let copy = tempdir().unwrap();
+
     for (src, name) in [(&f.out, "ordered"), (&output, "sorted")] {
         copy_files(src, &copy.path().join(name));
     }
+
     let original = root.to_path_buf();
     drop(f);
     assert!(!original.exists());

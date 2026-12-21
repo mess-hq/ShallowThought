@@ -10,11 +10,13 @@ const SUBMIT: &str = "tho run source/proposal.json --out result --detach";
 
 fn fixture() -> Fixture {
     let f = Fixture::new();
+
     for tool in ["go", "mv"] {
         let p = f.root.path().join(tool);
         fs::write(&p, "unused").unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
     }
+
     fs::write(
         f.root.path().join("source/evaluate.sh"),
         format!(
@@ -55,6 +57,7 @@ fn search_path(root: &Path, go: bool) -> String {
     if !go {
         return root.display().to_string();
     }
+
     let wrapper = root.join("go");
     fs::write(
         &wrapper,
@@ -89,11 +92,13 @@ fn copy_files(source: &Path, dest: &Path) {
 
 fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
     let mut path = search_path(dest, go);
+
     if go {
         // The logging wrapper delegates to the real toolchain. Keep both
         // provider CLIs and Git off the copied replay's search path.
         let tools = dest.join("tools");
         fs::create_dir(&tools).unwrap();
+
         for tool in ["go", "mv"] {
             let original = std::env::split_paths(&std::env::var_os("PATH").unwrap())
                 .map(|dir| dir.join(tool))
@@ -101,9 +106,11 @@ fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
                 .unwrap();
             std::os::unix::fs::symlink(original, tools.join(tool)).unwrap();
         }
+
         path = format!("{}:{}", dest.display(), tools.display());
         fs::copy("target/release/tho", dest.join("tho")).unwrap();
     }
+
     let replay = |name: &str| {
         let mut cmd = if go {
             let mut cmd = Command::new(dest.join("tho"));
@@ -118,6 +125,7 @@ fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
         };
         cmd.env("HOME", dest).env("PATH", &path).output().unwrap()
     };
+
     for (name, verdict) in [(passing, "PASSED"), (rejected, "REJECTED")] {
         let result = replay(name);
         assert!(result.status.success(), "{result:?}");
@@ -128,6 +136,7 @@ fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
         );
         println!("{name} {text}");
     }
+
     let calls = fs::read_to_string(dest.join("calls")).unwrap();
     assert_eq!(calls.lines().collect::<Vec<_>>(), ALL[..3].repeat(2));
     fs::write(dest.join(passing).join("candidate"), "changed").unwrap();
@@ -150,6 +159,7 @@ impl Fixture {
             .env("THO_TEST_ARGS", args);
         cmd
     }
+
     fn json(&self, args: &str) -> Value {
         let o = self.client(args).output().unwrap();
         assert!(o.status.success(), "{o:?}");
@@ -162,26 +172,32 @@ impl Fixture {
         )
         .unwrap()
     }
+
     fn wait_state(&self, id: &str, state: &str) -> Value {
         let until = Instant::now() + Duration::from_secs(20);
         loop {
             let view = self.json(&format!("tho status {id} --json"));
+
             if view["state"] == state {
                 return view;
             }
+
             assert!(Instant::now() < until, "expected {state}, got {view}");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+
     fn submit_and_wait(&self, out: &str) {
         let receipt = self.json(&format!("{} --json", SUBMIT.replace("result", out)));
         let end = self.wait_state(receipt["run_id"].as_str().unwrap(), "finished");
         assert_eq!(end["result"], "passed");
         assert_eq!(end["publication"], "published");
     }
+
     fn serve(&self, point: &str) -> Daemon {
         self.configured(point, &[])
     }
+
     fn configured(&self, point: &str, settings: &[(&str, &str)]) -> Daemon {
         // A status probe takes a shared lock while offline. Direct serve has
         // no parent retry loop, so let it acquire the lock before probing.
@@ -199,6 +215,7 @@ impl Fixture {
             .unwrap();
         let mut daemon = Daemon(child);
         let until = Instant::now() + Duration::from_secs(20);
+
         while fs::read(&marker).ok() == previous {
             let exit = daemon.0.try_wait().unwrap();
             assert!(
@@ -207,6 +224,7 @@ impl Fixture {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+
         let status = self.client("tho daemon status").output().unwrap();
         let ready = format!("daemon ready (pid {})", daemon.0.id());
         assert!(
@@ -227,6 +245,7 @@ impl Daemon {
             .unwrap();
         assert_eq!(line.trim(), format!("ready {point}"));
     }
+
     fn exited(&mut self) {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
@@ -234,17 +253,21 @@ impl Daemon {
                 assert!(exit.success(), "{exit:?}");
                 return;
             }
+
             assert!(Instant::now() < until, "owner failed to exit");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+
     fn release(&mut self) {
         self.0.stdin.as_mut().unwrap().write_all(b"x").unwrap();
     }
+
     fn crash(&mut self) {
         self.0.kill().unwrap();
         assert_eq!(self.0.wait().unwrap().signal(), Some(9));
     }
+
     fn stop(&mut self, f: &Fixture) {
         finish(&mut f.client("tho daemon stop"), "");
         assert!(self.0.wait().unwrap().success());
@@ -358,6 +381,7 @@ fn restored_run_must_confirm_before_control_or_dispatch() {
         )
         .unwrap();
     let resume = format!("tho resume --trust-local {id}");
+
     for cmd in [
         &resume,
         &format!("tho pause {id}"),
@@ -370,6 +394,7 @@ fn restored_run_must_confirm_before_control_or_dispatch() {
         assert!(provisional());
         f.calls(&[]);
     }
+
     registry
         .execute_batch("DROP TRIGGER refuse_confirmation")
         .unwrap();
@@ -451,6 +476,7 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
         service.crash();
         let _ = submit.wait().unwrap();
         f.calls(&ALL[..count]);
+
         if point == "reserved" {
             assert!(!f.database().exists());
             let mut restarted = f.serve("");
@@ -458,11 +484,14 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
             restarted.stop(&f);
             continue;
         }
+
         let before = f.snapshot();
         let id = before["run_id"].as_str().unwrap();
+
         if point == "rename" {
             assert_eq!(before["publication"], "unacknowledged");
         }
+
         let db = f.root.path().join(".tho/runs.sqlite3");
         let journal = f.database();
         let original = [&db, &journal].map(|path| fs::read(path).unwrap());
@@ -478,36 +507,44 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
         let published = (point == "rename")
             .then(|| fs::read(f.root.path().join("result/record.json")).unwrap());
         finish(&mut f.client(&format!("tho attach {id}")), "");
+
         if let Some(bytes) = published {
             assert_eq!(
                 bytes,
                 fs::read(f.root.path().join("result/record.json")).unwrap()
             );
         }
+
         f.calls(&ALL[..count]);
         let found = f.json("tho list --json");
         assert_eq!(found.as_array().unwrap().len(), 1);
         assert_eq!(found[0]["run_id"], id);
         assert_eq!(found[0]["deadline_unix_ms"], before["deadline_unix_ms"]);
+
         if count == 5 {
             assert_eq!(found[0]["publication"], "published");
         } else {
             assert_eq!(found[0]["state"], "interrupted");
         }
+
         let inspect = format!("tho status {id} --json");
+
         for _ in 0..2 {
             assert_eq!(f.json(&inspect)["completed"], before["completed"]);
             finish(&mut f.client(SUBMIT), "");
             f.calls(&ALL[..count]);
         }
+
         fs::remove_dir_all(f.root.path().join("source")).unwrap();
         let resume = format!("tho resume --trust-local {id}");
         finish(&mut f.client(&resume), "");
         let until = Instant::now() + Duration::from_secs(20);
+
         while f.json(&inspect)["publication"] != "published" {
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(10));
         }
+
         finish(&mut f.client(&resume), "");
         let end = f.json(&inspect);
         f.calls(&ALL[..5]);
@@ -570,6 +607,7 @@ fn crash_with_a_durable_intent_before_spawn_never_grants_a_retry() {
         restarted.stop(&f);
         f.calls(&[]);
     }
+
     let end = f.snapshot();
     println!(
         "daemon SIGKILL before spawn: {id} -> {}, outstanding {} -> {}, deadline {} -> {}, calls 0 -> 0, blocked",
@@ -602,10 +640,12 @@ fn lose_the_client_between_acceptance_and_reply() {
     assert_eq!(receipt["run_id"], before["run_id"]);
     assert_eq!(receipt["deadline_unix_ms"], before["deadline_unix_ms"]);
     let until = Instant::now() + Duration::from_secs(20);
+
     while f.json("tho list --json")[0]["publication"] != "published" {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(10));
     }
+
     f.calls(&ALL[..5]);
     println!(
         "killed client before reply: {} -> {}, deadline {} -> {}, 5 invocations",
@@ -677,11 +717,13 @@ fn idle_waits_for_dispatch_evaluation_and_cleanup_but_not_health_or_partial_requ
     partial.write_all(b"{").unwrap();
     let start = Instant::now();
     daemon.release();
+
     while daemon.0.try_wait().unwrap().is_none() {
         assert!(start.elapsed() < Duration::from_secs(12));
         finish(&mut f.client("tho daemon status"), "");
         std::thread::sleep(Duration::from_millis(100));
     }
+
     daemon.exited();
     assert!(start.elapsed() >= Duration::from_millis(1800));
     println!(
@@ -775,11 +817,13 @@ fn idle_retirement_and_admission_converge_on_one_successor() {
     old.release();
     old.exited();
     let receipt = f.json(&format!("{SUBMIT} --json"));
+
     for child in clients {
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains(&receipt.to_string()));
     }
+
     let id = receipt["run_id"].as_str().unwrap();
     let end = f.wait_state(id, "finished");
     assert_eq!(receipt["deadline_unix_ms"], end["deadline_unix_ms"]);
@@ -807,6 +851,7 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
             .env("THO_TEST_OLD_PROTOCOL", "1"),
         "busy",
     );
+
     // Inspection never replaces the owner. A client that may not decode its
     // replies must get the compatibility error, not a malformed response.
     for inspect in [
@@ -818,6 +863,7 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
             "cannot verify the existing owner",
         );
     }
+
     assert!(owner.0.try_wait().unwrap().is_none());
     f.calls(&ALL[..3]);
     owner.release();
@@ -867,9 +913,11 @@ fn death_after_acceptance_recovers_the_receipt_without_dispatch() {
     let until = Instant::now() + Duration::from_secs(5);
     let before = loop {
         let view = f.json("tho status result --json");
+
         if view["publication"] == "published" {
             break view;
         }
+
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(10));
     };

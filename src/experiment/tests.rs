@@ -40,6 +40,7 @@ impl Fixture {
         let root = tempdir().unwrap();
         let src = root.path().join("source");
         fs::create_dir(&src).unwrap();
+
         for (name, contents) in [
             (
                 "proposal.json",
@@ -53,6 +54,7 @@ impl Fixture {
         ] {
             fs::write(src.join(name), contents).unwrap();
         }
+
         let out = root.path().join("result");
         Self {
             root,
@@ -125,6 +127,7 @@ fn freezes_bytes_before_any_evaluation_and_never_overwrites() {
             if step == Step::Version {
                 fs::write(&source, "changed").unwrap();
             }
+
             assert_eq!(inputs.candidate, b"optimized");
             assert!(!f.out.exists());
             passing(inputs, step)
@@ -223,10 +226,12 @@ fn infrastructure_failures_preserve_raw_diagnostics_without_retry() {
         let error = f
             .run(|inputs, step| {
                 let mut capture = rejecting(inputs, step);
+
                 if step == Step::Candidate {
                     capture.status = status.clone();
                     capture.stderr = b"tool diagnostic\n".into();
                 }
+
                 capture
             })
             .unwrap_err()
@@ -351,8 +356,10 @@ fn run_large_claim(claim: String, fail: bool) {
                 stderr: diagnostic.as_bytes().into(),
             };
         }
+
         passing(inputs, step)
     });
+
     if fail {
         let error = result.unwrap_err().to_string();
         assert!(error.contains("baseline failed (exit 42)"), "{error}");
@@ -371,6 +378,7 @@ fn run_large_claim(claim: String, fail: bool) {
                 .contains("REPLAY AGREES")
         );
     }
+
     assert_eq!(f.file("submission.json"), submission);
     let report = f.file("report.txt");
     assert!(report.len() <= 1024 * 1024);
@@ -446,19 +454,23 @@ fn replay_survives_cleanup_and_agrees_across_readers_without_timing() {
         let respond = if reject { rejecting } else { passing };
         f.run(respond).unwrap();
         let moved = tempdir().unwrap();
+
         for file in fs::read_dir(&f.out).unwrap() {
             let file = file.unwrap();
             fs::copy(file.path(), moved.path().join(file.file_name())).unwrap();
         }
+
         f.root.close().unwrap();
         let replay = || {
             let mut steps = vec![];
             let text = replay_with(moved.path(), |inputs, step| {
                 steps.push(step);
                 assert_eq!(inputs.candidate, b"optimized");
+
                 if step == Step::Version {
                     return success("test evaluator v2");
                 }
+
                 respond(inputs, step)
             })
             .unwrap();
@@ -485,10 +497,12 @@ fn compares_all_observations_even_when_the_first_failure_is_unchanged() {
     assert!(matches!(changed, Error::Disagreement(_)));
     let error = replay_with(&f.out, |inputs, step| {
         let mut capture = rejecting(inputs, step);
+
         if step == Step::Candidate {
             let text = String::from_utf8(capture.stdout).unwrap();
             capture.stdout = text.replace(r#""actual":null"#, r#""actual":[]"#).into();
         }
+
         capture
     })
     .unwrap_err();
@@ -502,6 +516,7 @@ fn compares_all_observations_even_when_the_first_failure_is_unchanged() {
 fn corruption_or_loss_of_any_required_file_blocks_execution() {
     let f = Fixture::new();
     f.run(passing).unwrap();
+
     for file in fs::read_dir(&f.out).unwrap() {
         let path = file.unwrap().path();
         let original = fs::read(&path).unwrap();
@@ -511,6 +526,7 @@ fn corruption_or_loss_of_any_required_file_blocks_execution() {
         refuse_before_execution(&f.out);
         fs::write(&path, original).unwrap();
     }
+
     assert!(replay_with(&f.out, passing).is_ok());
 }
 
@@ -551,6 +567,7 @@ fn a_partial_write_or_concurrent_destination_never_replaces_a_result() {
         if step == Step::Version {
             fs::create_dir(&f.out).unwrap();
         }
+
         passing(inputs, step)
     });
     assert!(failure.is_err());

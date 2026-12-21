@@ -201,6 +201,7 @@ fn interruption_between_login_and_print_cannot_reuse_the_check() {
         let receipt = f.json(&Claude.submit());
         let id = receipt["run_id"].as_str().unwrap();
         owner.checkpoint("worker-preflight");
+
         if crash {
             owner.crash();
             owner = f.serve("");
@@ -224,6 +225,7 @@ fn interruption_between_login_and_print_cannot_reuse_the_check() {
             );
             finish(&mut f.client(&Claude.generate(id)), "UNRESOLVED");
         }
+
         assert_eq!(f.json(&Claude.submit()), receipt);
         assert_eq!(read_log(&f, "preflights"), ["status"]);
         assert!(read_log(&f, "workers").is_empty());
