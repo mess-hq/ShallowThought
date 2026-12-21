@@ -20,7 +20,11 @@ Inspect findings in the code you touched.
 - **Required spacing check.** After `git fetch origin main`, run
   `./scripts/style-spacing.sh check --base origin/main`. It compares the
   merge base with your working tree, including staged and unstaged edits to
-  tracked files, so run `git add -N` on a new file first. A missing blank
+  tracked files, so run `git add -N` on a new file first. The
+  [script](../scripts/style-spacing.sh) installs the pinned
+  [rust-spacing CLI](https://crates.io/crates/rust-spacing) from crates.io
+  with its locked dependencies on first use. It reuses the binary under
+  `target/rust-spacing/` and leaves global tools alone. A missing blank
   line from [logical paragraphs](#logical-paragraphs--review) blocks only at
   a boundary you touched: the gap between two siblings plus their edge lines,
   attached comments and attributes. A deleted blank line counts. A new file
@@ -41,11 +45,8 @@ Inspect findings in the code you touched.
   green. Look for a late type or constant, a second inherent implementation
   in the same file, or a local item declared after statements.
   `./scripts/style-spacing.sh check --all` lists every spacing finding in
-  tracked Rust files, including tests and the [checker](../tools/rust-spacing),
-  without blocking. Add `--show-skips` to list comment placements and
-  same-line layouts it leaves to you. The repository has no Rust fixture
-  files: the checker's counterexamples are string literals in its tests,
-  which it never reads as code.
+  tracked Rust files, including tests, without blocking. Add `--show-skips`
+  to list comment placements and same-line layouts it leaves to you.
 - **Review.** A clean run cannot tell whether a file is cohesive, a caller
   can find the API or a blank line separates two ideas.
 
@@ -84,13 +85,16 @@ statements. Group setup, validation, processing and output into paragraphs.
 Keep comments and attributes attached. Keep a chain, related bindings or
 match arms together. Avoid empty lines just inside braces.
 
-The spacing check covers the first two sentences. S001 asks for a blank line
-between sibling functions, methods with bodies, types, traits and
-implementation blocks. S002 asks for one around a complete standalone `if`,
-`match` or loop and the statement or tail expression beside it. Control flow
-used as a value, such as an initializer, argument, return value or match arm,
-needs none, and imports, constants, fields, variants and trait signatures
-stay compact. The advisory A001 names a type separated from its
+The [spacing rules](https://github.com/ziflex/rust-spacing#rules) cover
+three kinds of boundary. S001 asks for a blank line between sibling functions,
+methods with bodies, types, traits and implementation blocks. S002 asks for
+one around a complete standalone `if`,
+`match` or loop and the statement or tail expression beside it. S003
+separates a local `let` from its neighbours when its initializer is a
+multiline `if`, `match`, `loop`, `async` block or closure with a block body.
+Single-line bindings, arguments, return values, match arms, imports,
+constants, fields, variants and trait signatures can stay compact.
+The advisory A001 names a type separated from its
 implementations by unrelated items and never moves code.
 
 ### Before

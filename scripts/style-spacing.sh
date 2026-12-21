@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
-# Check blank lines between Rust definitions and around standalone control
-# flow (docs/rust-style.md, "Logical paragraphs").
-#
-#   ./scripts/style-spacing.sh check --base origin/main   # changed code; gaps block
-#   ./scripts/style-spacing.sh fix --base origin/main     # reviewable patch on stdout
-#   ./scripts/style-spacing.sh check --all                # advisory full scan
-#
-# Exit status: 0 no blocking gap, 1 blocking gaps in changed code, any other
-# value means the check itself failed (2 from the checker, 101 from Cargo).
+# Keep local checks and CI on the same release without replacing a user's CLI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-exec cargo run --quiet --locked --release --manifest-path tools/rust-spacing/Cargo.toml -- "$@"
+version=0.1.0
+root="target/rust-spacing/$version"
+checker="$root/bin/rust-spacing"
+
+# Only the checker may write to stdout: fix produces a patch there.
+if [[ ! -x "$checker" ]]; then
+    cargo install --locked --registry crates-io --version "=$version" \
+        --root "$root" rust-spacing >&2 || exit 2
+fi
+
+if [[ $("$checker" --version) != "rust-spacing $version" ]]; then
+    echo "Expected rust-spacing $version in $root. Remove that directory and try again." >&2
+    exit 2
+fi
+
+exec "$checker" "$@"
