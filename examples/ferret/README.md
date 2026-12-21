@@ -3,8 +3,8 @@
 Can Ferret append quoted strings faster without changing a byte or
 increasing allocations? Run the same two known answers through an
 ordinary Codex workflow and a managed one. This is an **offline** check
-of the workflows. The [ST.2b protocol](PROTOCOL.md) freezes a proposal
-for a separately authorized comparison.
+of the workflows. See the [control results and noise](RESULTS.md) and
+the [frozen ST.2b protocol](PROTOCOL.md) for a separately authorized comparison.
 
 ## Walkthrough
 
