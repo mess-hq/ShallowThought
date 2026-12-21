@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+import re
 import shutil
 from statistics import median
 import subprocess
@@ -49,6 +50,51 @@ def sample(root, env):
     return rows
 
 
+def parse_power(battery, settings):
+    source = re.search(r"^Now drawing from '([^']+)'", battery, re.M)
+    modes = re.findall(r"^\s*(powermode|lowpowermode)\s+(\d+)\s*$", settings, re.M)
+    # A state that is only half known cannot show equal conditions.
+    return dict(source=source[1], **{k: int(v) for k, v in modes}) if source and modes else None
+
+
+def power(env):
+    """The macOS power source and mode, or None when either is unknown."""
+    try:
+        battery, settings = [
+            subprocess.check_output(["pmset", "-g", *topic], env=env, timeout=10,
+                                    encoding="utf-8", errors="replace")
+            for topic in (["batt"], [])]
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_power(battery, settings)
+
+
+def collect(out, run, read):
+    """Refuse to start off AC. Read the power state before the first pair and after each."""
+    state = read()
+    require(state is not None, "not started, no samples taken: macOS power source and mode are unknown")
+    require(state["source"] == "AC Power", "not started, no samples taken: connect AC power")
+    out.mkdir(mode=0o700)
+    # Record every change with its place in the series. One entry means none.
+    pairs, states = [], [dict(after_pair=0, state=state)]
+    with (out / "samples.csv").open("x", newline="") as f:
+        log = csv.writer(f, lineterminator="\n")
+        log.writerow(["pair", "order", "arm", "group", "N", "ns/op", "B/op", "allocs/op"])
+        for i in range(PAIRS):
+            order = "BA" if i % 2 else "AB"
+            pair = {}
+            for label in order:
+                pair[label] = run(label)
+                for group, values in pair[label].items():
+                    log.writerow([i + 1, order, label, group, *values])
+                f.flush()
+            pairs.append(pair)
+            state = read()
+            if state != states[-1]["state"]:
+                states.append(dict(after_pair=i + 1, state=state))
+    return pairs, states
+
+
 def summarize(pairs):
     require(len(pairs) == PAIRS, "incomplete series")
     stats = {}
@@ -83,6 +129,18 @@ def comparison(stats):
     return "comparable" if low > .95 else "inconclusive"
 
 
+def conclude(stats, states, noise):
+    """Keep the numbers from a held series, but never a comparison."""
+    numeric = quiet(stats) if noise else None
+    hold = None
+    if len(states) > 1:
+        hold = "the power state changed or became unknown during the series"
+    elif numeric is False:
+        hold = "identical baseline copies exceeded the noise limits"
+    return dict(power=states, noise_pass=numeric, hold=hold,
+                comparison=None if noise or hold else comparison(stats))
+
+
 def measure(tmp, out, inputs):
     env = dict(PATH=f"{Path(shutil.which('go')).parent}:/usr/bin:/bin", HOME=tmp,
                GO111MODULE="on", GOENV="off", GOTOOLCHAIN="local", GOWORK="off",
@@ -92,26 +150,12 @@ def measure(tmp, out, inputs):
     candidates = {label: sha(entry["candidate"]) for label, entry in inputs.items()}
     if candidates["A"] == candidates["B"]:
         require(binaries["A"] == binaries["B"], "unequal builds for identical files")
-    pairs = []
-    with (out / "samples.csv").open("x", newline="") as f:
-        log = csv.writer(f, lineterminator="\n")
-        log.writerow(["pair", "order", "arm", "group", "N", "ns/op", "B/op", "allocs/op"])
-        for i in range(PAIRS):
-            order = "BA" if i % 2 else "AB"
-            pair = {}
-            for label in order:
-                pair[label] = sample(tmp / label, env)
-                for group, values in pair[label].items():
-                    log.writerow([i + 1, order, label, group, *values])
-                f.flush()
-            pairs.append(pair)
+    pairs, states = collect(out, lambda label: sample(tmp / label, env), lambda: power(env))
     stats = summarize(pairs)
     noise = all(value == PIN["checks"]["baseline"] for value in candidates.values())
     return dict(go=version, pairs=PAIRS, benchtime=DURATION, gomaxprocs=1,
                 checks=PIN["checks"], candidates=candidates, binaries=binaries,
-                benchmark=PIN["benchmark_test.go"], stats=stats,
-                noise_pass=quiet(stats) if noise else None,
-                comparison=None if noise else comparison(stats))
+                benchmark=PIN["benchmark_test.go"], stats=stats, **conclude(stats, states, noise))
 
 
 if __name__ == "__main__":
@@ -125,7 +169,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     start = time.monotonic_ns()
     data = {k: passed(path, digest) for k, path, digest in zip("AB", [args.a, args.b], args.reviewed)}
-    args.out.mkdir(mode=0o700)
+    require(not args.out.exists(), "choose a new output directory")
     with tempfile.TemporaryDirectory() as directory:
         summary = measure(Path(directory), args.out, data)
     summary["elapsed_ms"] = (time.monotonic_ns() - start) // 1_000_000
@@ -133,5 +177,5 @@ if __name__ == "__main__":
     text = json.dumps(summary, indent=2) + "\n"
     (args.out / "summary.json").write_text(text)
     print(text)
-    if summary["noise_pass"] is False:
-        raise SystemExit("Hold: identical baseline copies exceeded the noise limits")
+    if summary["hold"]:
+        raise SystemExit("Hold: " + summary["hold"])

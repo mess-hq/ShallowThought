@@ -112,6 +112,60 @@ class FixtureTests(unittest.TestCase):
                                     time.time_ns() // 1_000_000 + 200_000)
                 self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_power_state_is_unknown_unless_source_and_mode_are_reported(self):
+        battery = ("Now drawing from '{}'\n -InternalBattery-0 (id=1)\t80%; charging; 1:02 remaining"
+                   " present: true\n").format
+        settings = ("System-wide power settings:\nCurrently in use:\n sleep                1 (sleep prevented"
+                    " by powerd)\n powernap             1\n powermode            {}\n womp                 1\n").format
+        self.assertEqual(measure.parse_power(battery("AC Power"), settings(0)),
+                         dict(source="AC Power", powermode=0))
+        older = settings(1).replace("powermode", "lowpowermode")
+        self.assertEqual(measure.parse_power(battery("Battery Power"), older),
+                         dict(source="Battery Power", lowpowermode=1))
+        for unknown in [("", settings(0)), (battery("AC Power"), ""),
+                        (battery("AC Power"), " powernap             1\n")]:
+            self.assertIsNone(measure.parse_power(*unknown))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(measure.power(dict(PATH=tmp)))
+
+    def test_series_starts_only_on_ac_and_holds_when_power_changes(self):
+        ac, battery = dict(source="AC Power", powermode=0), dict(source="Battery Power", powermode=0)
+        row = {name: (100, 100.0, 128, 2) for name in measure.GROUPS}
+
+        def series(states):
+            runs, reads = [], iter(states)
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                try:
+                    pairs, seen = measure.collect(out, lambda label: runs.append(label) or row, lambda: next(reads))
+                except ValueError as error:
+                    self.assertIn("no samples taken", str(error))
+                    self.assertEqual((runs, out.exists()), ([], False))
+                    return None
+                self.assertEqual("".join(runs), "ABBA" * 12)
+                self.assertEqual(len((out / "samples.csv").read_text().splitlines()), 289)
+                self.assertEqual(list(reads), [])
+                return measure.summarize(pairs), seen
+
+        for refused in (battery, dict(ac, source="UPS Power"), None):
+            self.assertIsNone(series([refused]))
+        stats, seen = series([ac] * 25)
+        self.assertEqual(seen, [dict(after_pair=0, state=ac)])
+        self.assertEqual({k: v for k, v in measure.conclude(stats, seen, True).items() if k != "power"},
+                         dict(noise_pass=True, hold=None, comparison=None))
+        self.assertEqual(measure.conclude(stats, seen, False)["comparison"], "comparable")
+        for change in (battery, dict(ac, powermode=1), None):
+            # Returning to the first state does not undo the change.
+            for states in ([ac] * 9 + [change] + [ac] * 15, [ac] * 24 + [change]):
+                with self.subTest(change=change, last=states[-1]):
+                    stats, seen = series(states)
+                    self.assertEqual(seen[1], dict(after_pair=states.index(change), state=change))
+                    calibration, compared = (measure.conclude(stats, seen, noise) for noise in (True, False))
+                    self.assertTrue(calibration["noise_pass"])
+                    self.assertIn("power state", calibration["hold"])
+                    self.assertEqual(compared["hold"], calibration["hold"])
+                    self.assertIsNone(compared["comparison"])
+
     def test_comparison_requires_complete_stable_pairs_and_no_regression(self):
         def sample(ns):
             return {name: (100, ns, 128, 2) for name in measure.GROUPS}

@@ -1,11 +1,12 @@
-# ST.2b · One matched pair, version 3
+# ST.2b · One matched pair, version 4
 
-**Frozen proposal.** Live budget and final approval are pending. Obtain
-both before either prompt. Record the reviewed Git revision and binary
-digests. Any change needs a new protocol before generation. Never move a
-threshold after seeing a proposal.
+**Frozen proposal.** Approval of this version, its calibration and the
+live budget are pending. Approve this version before calibrating. Obtain
+the live budget and final approval before either prompt. Record the
+reviewed Git revision and binary digests. Any change needs a new protocol
+before generation. Never move a threshold after seeing a proposal.
 
-Version 3 replaces both earlier versions before any generation. Workloads
+Version 4 replaces the earlier versions before any generation. Workloads
 and thresholds are the same throughout.
 
 - Version 2 added two cases with a valid U+FFFD and a control that corrupts
@@ -13,6 +14,11 @@ and thresholds are the same throughout.
 - Version 3 compares the strings each file received, after its calls, with
   the original input. Earlier versions echoed the contract, so that check
   could not fail. A fourth control overwrites its input.
+- Version 4 checks the power state during every series. The [version 3
+  calibration](ST.2b-offline.md) met the noise limits but the host moved
+  from battery to AC partway through. That hold stands. Its samples are
+  neither reused nor pooled with a new series. Cases, controls and frozen
+  files are the same as in version 3.
 
 ## Allocate the pair
 
@@ -49,12 +55,13 @@ and thresholds are the same throughout.
 ## Score once, withhold results from workers
 
 Run [identical controls and calibration](README.md#walkthrough) before
-either turn. Keep the host idle and the same power policy. Use fresh
-evaluation directories, equal warm-up and the same private v1 contract
-(115 cases, 4,096 mixes for the descriptive pair). For each arm require
-a pass, copied replay after cleanup and exact agreement back in the
-disposable package. Name a failed arm and its costs. Without two verified
-answers there is no performance comparison or adoption.
+either turn. Keep the host idle and on AC power in one power mode, and let
+the battery finish charging first. Use fresh evaluation directories, equal
+warm-up and the same private v1 contract (115 cases, 4,096 mixes for the
+descriptive pair). For each arm require a pass, copied replay after cleanup
+and exact agreement back in the disposable package. Name a failed arm and
+its costs. Without two verified answers there is no performance comparison
+or adoption.
 
 Use [measure.py](measure.py) for every series. First A and B are identical
 baseline copies. Then compare baseline to ordinary, baseline to managed
@@ -64,12 +71,22 @@ CGO off, 24 adjacent pairs alternating AB, BA, 150 ms per batch benchmark
 per side. Keep all samples. One mix contains 4 short, 2 escape, 2 text,
 2 repeat and 1 long batch. Also guard each group separately.
 
+- `measure.py` reads the macOS power source and mode before the first pair
+  and after each of the 24. It refuses to start unless both are known and
+  the source is AC. A refusal takes no samples and does not use up the
+  calibration or a comparison.
+- Once sampling starts, any change or unknown reading holds the series,
+  even if the first state returns. The series runs to the end and keeps
+  every sample and each change. It reports no comparison.
+- Every comparison must start in the state its calibration recorded.
+  Otherwise hold. Charging, temperature and other load are not checked.
 - For each group and mix sort paired B/A ns/op ratios. Report the median,
   7th–18th order statistics and median absolute distance from 1. This band
   is a consistency check. Require identical builds for identical sources.
   Calibration requires every median in [0.98, 1.02], every band strictly
-  inside (0.95, 1.05) and equal median B/op and allocs/op. Hold on noise,
-  missing samples or unequal conditions. Do not discard outliers or retry.
+  inside (0.95, 1.05), equal median B/op and allocs/op and a steady power
+  state. Hold on noise, missing samples or unequal conditions. Do not
+  discard outliers or retry.
 - Any increase in median bytes or allocations per operation is a regression.
   A lower band endpoint ≥1.05 anywhere is a time regression. Otherwise an
   upper endpoint ≥1.05 anywhere is inconclusive. With those guards clear,
