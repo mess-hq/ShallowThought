@@ -20,11 +20,6 @@ struct ResultMessage {
     result: Option<String>,
     stop_reason: Option<String>,
     num_turns: Option<u64>,
-    model: Option<String>,
-    #[serde(rename = "modelUsage")]
-    model_usage: Option<ModelUsage>,
-    usage: Option<Object<Counts>>,
-    total_cost_usd: Option<Number>,
     #[serde(default)]
     earlier_results: Vec<IgnoredAny>,
     #[serde(default)]
@@ -36,27 +31,45 @@ struct ResultMessage {
     api_error_status: Option<u16>,
 }
 
+// Only the accounting fields, read before the strict pass so that a spent
+// turn keeps its estimate and usage even when its answer is rejected.
+#[derive(Deserialize)]
+struct Report {
+    #[serde(rename = "type")]
+    kind: String,
+    model: Option<String>,
+    #[serde(rename = "modelUsage")]
+    model_usage: Option<ModelUsage>,
+    usage: Option<Object<Counts>>,
+    total_cost_usd: Option<Number>,
+}
+
 // A map can repeat a key on the wire. A normal map would silently keep
-// the last report. This session permits at most one observed model.
-struct ModelUsage(Option<(String, Counts)>);
+// the last report. Helper models can report beside the requested one.
+struct ModelUsage(Vec<(String, Counts)>);
 
 impl<'de> Deserialize<'de> for ModelUsage {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        struct Single;
-        impl<'de> Visitor<'de> for Single {
+        struct Entries;
+        impl<'de> Visitor<'de> for Entries {
             type Value = ModelUsage;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("zero or one model usage entry")
+                f.write_str("model usage entries with distinct names")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let model = map.next_entry::<String, Object<Counts>>()?;
-                if map.next_key::<IgnoredAny>()?.is_some() {
-                    return Err(de::Error::custom("multiple model reports"));
+                let mut entries: Vec<(String, Counts)> = Vec::new();
+                while let Some((name, Object(counts))) =
+                    map.next_entry::<String, Object<Counts>>()?
+                {
+                    if entries.iter().any(|(seen, _)| *seen == name) {
+                        return Err(de::Error::custom("repeated model report"));
+                    }
+                    entries.push((name, counts));
                 }
-                Ok(ModelUsage(model.map(|(key, Object(value))| (key, value))))
+                Ok(ModelUsage(entries))
             }
         }
-        de.deserialize_map(Single)
+        de.deserialize_map(Entries)
     }
 }
 
@@ -173,7 +186,48 @@ fn classify(text: &str) -> Option<ProtocolError> {
     }
 }
 
+// The cost estimate covers every model. Only the requested model's entry is
+// a second view of the top-level usage. Without it, several entries are
+// ambiguous and cannot identify the answering model.
+fn observe(report: Report, requested: &str, obs: &mut Observation) -> Result<bool, ProtocolError> {
+    if let Some(cost) = report.total_cost_usd {
+        if !cost.as_f64().is_some_and(|d| d >= 0.0) {
+            return Err(malformed());
+        }
+        obs.estimated_cost_usd = Some(cost);
+    }
+
+    let mut entries = report.model_usage.map_or_else(Vec::new, |ModelUsage(e)| e);
+    let counts = report.usage.map(|Object(c)| c).unwrap_or_default();
+    let used_tools = counts.used_tools() || entries.iter().any(|(_, c)| c.used_tools());
+
+    let selected = match entries.iter().position(|(name, _)| name == requested) {
+        Some(index) => Some(entries.swap_remove(index)),
+        None if entries.len() > 1 => {
+            obs.usage = counts.combine(Counts::default())?;
+            return Err(malformed());
+        }
+        None => entries.pop(),
+    };
+
+    let (model, by_model) = selected.map_or_else(
+        || (None, Counts::default()),
+        |(name, counts)| (Some(name), counts),
+    );
+    obs.usage = counts.combine(by_model)?;
+
+    if let Some(name) = agree(model, report.model)? {
+        if !super::model_id(&name) {
+            return Err(malformed());
+        }
+        obs.observed_model = Some(name);
+    }
+
+    Ok(used_tools)
+}
+
 pub(in crate::experiment::worker) fn decode(
+    requested: &str,
     stdout: &[u8],
     stderr: &[u8],
     success: bool,
@@ -186,30 +240,23 @@ pub(in crate::experiment::worker) fn decode(
             classify(&String::from_utf8_lossy(stderr))
         }
     };
+
+    // Account for the turn before the strict pass can reject its answer,
+    // for example for an unexpected key in the structured proposal.
+    let observed = match serde_json::from_slice::<Object<Report>>(stdout) {
+        Ok(Object(report)) if report.kind == "result" => Some(observe(report, requested, obs)),
+        _ => None,
+    };
+
     let Object(result) = serde_json::from_slice::<Object<ResultMessage>>(stdout)
         .map_err(|_| stderr_reason().unwrap_or_else(malformed))?;
     if result.kind != "result" {
         return Err(malformed());
     }
-    let (model, by_model) = match result.model_usage {
-        Some(ModelUsage(Some((name, counts)))) => (Some(name), counts),
-        _ => (None, Counts::default()),
-    };
-    if let Some(cost) = result.total_cost_usd {
-        if !cost.as_f64().is_some_and(|d| d >= 0.0) {
-            return Err(malformed());
-        }
-        obs.estimated_cost_usd = Some(cost);
-    }
-    let counts = result.usage.map(|Object(c)| c).unwrap_or_default();
-    let used_tools = counts.used_tools() || by_model.used_tools();
-    obs.usage = counts.combine(by_model)?;
-    if let Some(name) = agree(model, result.model)? {
-        if !super::model_id(&name) {
-            return Err(malformed());
-        }
-        obs.observed_model = Some(name);
-    }
+    // Both passes read the same object. Only an invalid or repeated
+    // accounting field can fail the first one here.
+    let used_tools = observed.ok_or_else(|| stderr_reason().unwrap_or_else(malformed))??;
+
     if result.refusal.is_some() || result.stop_reason.as_deref() == Some("refusal") {
         return Err(ProtocolError::Refused);
     }
@@ -261,111 +308,4 @@ pub(in crate::experiment::worker) fn decode(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    const OK: &str = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"claim":"one","source":"two"}}"#;
-
-    fn terminal(more: &str) -> Result<Observation, ProtocolError> {
-        let bytes = format!("{},{more}}}", OK.strip_suffix('}').unwrap());
-        let mut observation = Observation::default();
-        decode(bytes.as_bytes(), b"auth warning", true, &mut observation)?;
-        Ok(observation)
-    }
-
-    #[test]
-    fn only_one_complete_structured_terminal_is_an_answer() {
-        for bytes in [
-            "not json".to_owned(),
-            OK.replace(r#""result""#, r#""assistant""#),
-            OK.replace(r#""type":"result","#, ""),
-            OK.replace(r#""subtype":"success","#, ""),
-            OK.replace(r#""is_error":false,"#, ""),
-            OK.replace(r#""one""#, r#""one","claim":"one""#),
-            OK.replace(r#""two""#, r#""two","extra":1"#),
-            OK.replace(r#"{"claim":"one","source":"two"}"#, r#"["one","two"]"#),
-            format!("[{OK}]"),
-            format!("{OK}{OK}"),
-            json!({"type":"result","subtype":"success","is_error":false,"result":r#"{"claim":"one","source":"two"}"#}).to_string(),
-        ] {
-            assert!(decode(bytes.as_bytes(), &[], true, &mut Observation::default()).is_err(), "{bytes}");
-        }
-        for fields in [
-            r#""is_error":false"#,
-            r#""structured_output":{"claim":"one","source":"two"}"#,
-            r#""result":"{\"claim\":\"one\",\"source\":\"other\"}""#,
-            r#""errors":["diagnostic-marker"]"#,
-            r#""error":{}"#,
-            r#""model":"sonnet""#,
-            r#""model":"claude-sonnet-4-6","modelUsage":{"claude-opus-4-6":{}}"#,
-            r#""modelUsage":{"claude-sonnet-4-6":{},"claude-sonnet-4-6":{}}"#,
-            r#""modelUsage":{"claude-sonnet-4-6":{"webSearchRequests":1}}"#,
-            r#""usage":{"server_tool_use":{"web_fetch_requests":1}}"#,
-            r#""usage":{"inputTokens":1,"input_tokens":1}"#,
-            r#""usage":{"input_tokens":18446744073709551615,"cache_read_input_tokens":1,"cache_creation_input_tokens":0}"#,
-            r#""usage":{"input_tokens":-1}"#,
-            r#""total_cost_usd":-1"#,
-        ] {
-            assert!(terminal(fields).is_err(), "{fields}");
-        }
-        terminal(r#""result":"{\"claim\":\"one\",\"source\":\"two\"}""#).unwrap();
-    }
-
-    #[test]
-    fn partial_usage_preserves_unknowns_and_agreeing_reports_count_once() {
-        let unknown = terminal(r#""usage":{},"modelUsage":{}"#).unwrap();
-        assert!(unknown.observed_model.is_none());
-        assert!(unknown.usage.is_none());
-        assert!(unknown.estimated_cost_usd.is_none());
-
-        let partial =
-            terminal(r#""usage":{"input_tokens":50,"cache_read_input_tokens":1000}"#).unwrap();
-        assert_eq!(
-            partial.usage,
-            Some(Usage {
-                uncached_input_tokens: Some(50),
-                cached_input_tokens: Some(1000),
-                ..Usage::default()
-            })
-        );
-        let observed = terminal(r#""usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100},"modelUsage":{"claude-sonnet-4-6":{"inputTokens":50,"cacheReadInputTokens":1000,"cacheCreationInputTokens":100,"outputTokens":0,"webSearchRequests":0}}"#).unwrap();
-        assert_eq!(
-            observed.observed_model.as_deref(),
-            Some("claude-sonnet-4-6")
-        );
-        let usage = observed.usage.unwrap();
-        assert_eq!(usage.input_tokens, Some(1150));
-        assert_eq!(usage.output_tokens, Some(0));
-        assert!(usage.reasoning_output_tokens.is_none());
-    }
-
-    #[test]
-    fn estimates_retain_the_same_bytes_through_checkpoint_and_publication() {
-        for price in [
-            "0.007365000000000002",
-            "0.0000123456789101112",
-            "0.04320000000000001",
-            "0",
-        ] {
-            let observed = terminal(&format!(r#""total_cost_usd":{price}"#)).unwrap();
-            let first = serde_json::to_vec(&observed).unwrap();
-            let decoded: Observation = serde_json::from_slice(&first).unwrap();
-            assert_eq!(serde_json::to_vec(&decoded).unwrap(), first, "{price}");
-        }
-    }
-
-    #[test]
-    fn categorized_errors_do_not_include_transcript_text() {
-        for (fields, expected) in [
-            (r#""api_error_status":401"#, ProtocolError::Unauthenticated),
-            (r#""api_error_status":429"#, ProtocolError::Quota),
-            (
-                r#""error":{"message":"refusal diagnostic-marker"}"#,
-                ProtocolError::Refused,
-            ),
-        ] {
-            assert_eq!(terminal(fields).unwrap_err(), expected);
-        }
-    }
-}
+mod tests;

@@ -282,7 +282,7 @@ impl Launch {
     ) -> Result<Proposal, ProtocolError> {
         match &self.operator {
             Operator::Codex(_) => codex::decode(stdout, stderr, success, obs),
-            Operator::Claude(_) => claude::decode(stdout, stderr, success, obs),
+            Operator::Claude(config) => claude::decode(config, stdout, stderr, success, obs),
             #[cfg(test)]
             Operator::Echo(_) => echo::decode(stdout),
         }

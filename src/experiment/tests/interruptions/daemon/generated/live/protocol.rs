@@ -380,7 +380,7 @@ fn claude_failures_never_release_a_candidate_or_retry() {
             "conflicting-usage",
             vec![change(
                 "modelUsage",
-                json!({MODEL:{}, "claude-opus-4-6":{}}),
+                json!({"claude-haiku-4-5":{}, "claude-opus-4-6":{}}),
             )],
             "malformed",
         ),
