@@ -151,6 +151,7 @@ the run ID so scripts can capture it.
 | Move the project with identical settings and inputs | Same. Private directories are excluded. |
 | Change the claim, selected names, budget or ceiling | Different. |
 | Change the question, revision or selected scripted response | Different. |
+| Add or edit the public requirements for a CLI worker | Different. |
 | Change provider, executable selector, declared version, model or controls | Different. |
 | Change the bytes of a submitted input, including the contract | Different, even under the same filename. |
 | Accept a generated file and claim | Same. The answer has its own digest. |
@@ -291,6 +292,18 @@ question = "Can a set preserve first-occurrence order?"
 revision = "09feee4acbdc6de65247d11e1d50f78c728f6527"
 output = "candidate.go"
 ```
+
+For a CLI worker, set `requirements` under `[assignment]` to describe
+the public Go signature, behavior and constraints. Use 1–4,096 UTF-8
+bytes of nonblank, reviewable text. Tabs and newlines are allowed.
+The text appears in the preview, frozen plan, prompt and report. Keep
+scoring cases and private data out. The CLI still asks for one JSON
+claim and one complete Go file.
+
+Omitting the field preserves the original dedup prompt and plan encoding.
+The scripted writers only know the two dedup responses and reject custom
+requirements. See the [Ferret assignment](../examples/ferret/propose.toml)
+and [exact CLI input](../examples/ferret/public/prompt.txt).
 
 The operator explicitly selects a fixture with `--environment`. The file
 contains `version = 1`, `max_elapsed_seconds = 270` and either

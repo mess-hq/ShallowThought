@@ -45,6 +45,7 @@ struct Campaign {
 #[serde(deny_unknown_fields)]
 struct Task {
     question: String,
+    requirements: Option<String>,
     revision: String,
     output: String,
 }
@@ -533,6 +534,7 @@ impl<'a> ProjectFiles<'a> {
                 })?;
                 let assignment = Assignment {
                     question: task.question,
+                    requirements: task.requirements,
                     revision: task.revision,
                     output: task.output,
                     runtime: runtime.clone(),
@@ -546,7 +548,7 @@ impl<'a> ProjectFiles<'a> {
                     return Err(invalid(
                         &file,
                         "assignment",
-                        "supply a question of 1–4096 bytes, full lowercase Git commit ID and output = \"candidate.go\"",
+                        "supply a question of 1–4096 bytes, full lowercase Git commit ID and output = \"candidate.go\". Optional requirements need a CLI worker and 1–4096 visible UTF-8 bytes",
                     ));
                 }
 
@@ -756,8 +758,13 @@ pub(crate) fn preview(
     ];
 
     if let Some(task) = &effective.assignment {
+        lines.push(format!("Question     {:?}", task.question));
+
+        if let Some(requirements) = &task.requirements {
+            lines.push(format!("Requirements {requirements:?}"));
+        }
+
         lines.extend([
-            format!("Question     {:?}", task.question),
             format!("Source       {} at {}", contract.baseline, task.revision),
             match task.runtime.live() {
                 Some(live) => format!("Worker       {} {} (operator declared), model {}, {}, one attempt\nSends        question, public Go requirements, pinned baseline and response schema\nGeneration   requires {} and an {} (unchecked), internal transport retries possible\nEvaluation   review frozen source, then resume --trust-local --candidate-sha256 SHA\nDeadline     includes generation, review and evaluation",

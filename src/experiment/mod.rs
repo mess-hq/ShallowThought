@@ -145,6 +145,10 @@ fn report(
             evidence.run_id, evidence.deadline_unix_ms, assignment.question, assignment.revision
         ));
 
+        if let Some(requirements) = &assignment.requirements {
+            plan.push_str(&format!("Requirements {requirements:?}\n"));
+        }
+
         if let Some(live) = assignment.runtime.live() {
             plan.push_str(&format!("{} CLI {} (operator declared), {}, requested model {}\nLocal execution approval {}\n",
                 live.provider.info().label, live.cli_version, live.provider.info().controls, live.model, evidence.approved_candidate_sha256.as_deref().unwrap_or("not granted")));
@@ -161,6 +165,7 @@ fn report(
                     done.elapsed_ms,
                     done.disposition.explanation()
                 ));
+
                 if assignment.runtime.live().is_some() {
                     plan.push_str(&format!(
                         "Observed model {}, termination {}\nToken usage {}\n",
@@ -172,6 +177,7 @@ fn report(
                         done.status,
                         worker::Usage::describe(attempt.observation.usage)
                     ));
+
                     if assignment.runtime.evidence_version() >= 5 {
                         plan.push_str(&format!(
                             "CLI estimate (USD) {}, billed charges unknown\n",
@@ -193,6 +199,7 @@ fn report(
     } else {
         "Submitted claim:"
     };
+
     let render = |detail: &str, build: &str, claim: &str| {
         format!(
             "{detail}\nBuild: {build}\n{plan}{label} {claim}\n\n\

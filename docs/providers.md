@@ -56,6 +56,13 @@ no preflight. Tool sessions and multiple files need a separate design.
 
 ## Compatibility
 
+The optional `assignment.requirements` field is part of the effective
+assignment and reaches both CLIs through the shared prompt. Older plans
+omit the key entirely. Preserve their exact stdin, serialized bytes and
+report when changing the common response instructions. The
+[Ferret rehearsal](../examples/ferret/README.md) compares the direct and
+managed Codex inputs byte for byte.
+
 The effective plan's serialized field names and order participate in its
 ID. Keep the v1 JSON and v2 supplied-input records, v3 scripted runtime tags
 and v4 `runtime: "codex"` with `codex` settings intact. New Codex writes

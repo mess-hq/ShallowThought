@@ -1,0 +1,22 @@
+{
+  "ferret": "57927983c2074eeb133f5be4cee1cac598c99af2",
+  "pkg/runtime/string_utils.go": "f184bb23e99c44fa9eee9b12660ffcc934da5803d9cdd0768b5af878c0f27868",
+  "LICENSE": "9e227718eb525525091692f917a610b8bf85d384a29a6a7786523a5a5ac9f8ec",
+  "propose.toml": "7de4ff5b76eab697767739e257c43e2d650c080ff690093b900a52dfa00d75dd",
+  "public": {
+    "argv.txt": "2a9d5bccc76d7423c6bf3172ac6913fb00de7d9da22c64ab7fad12206701e7f5",
+    "prompt.txt": "4618d0a43d59e21cf9d21e2815dd42b48cfafa55806685c63c112da12457f978",
+    "response.schema.json": "212517046f6b1d5e204cfa75983d73188fee800d1e5ab7f57cda1821f5dba239"
+  },
+  "checks": {
+    "baseline": "ecf7a78029ba29367f7eb973b2fa3108b5455757fb06b168ee8cbb312a919a31",
+    "contract.json": "f14dc6c40c821b6b7a051b3ef1dbac9b7abe3d4ba16bd68e2f2314e19215c2b6",
+    "evaluate.sh": "c08300829fd3eed88f10d4cac3c96e75d36c1a3d87918db8c6fdda6d8d74520a",
+    "evaluator": "45bb4451395033925d7d6cd4ed0d5d7cfdf15efdfa7df29e03f305d1e8956330"
+  },
+  "wrong": "4988de6e7a62481b1e060147102094a5bd445b850ddd87d5f1e86f3db3523fef",
+  "replacement": "e980bd5827128fd395adda60d2c7602520dc01f4355ac2c4e19a4ce0e9e69ae3",
+  "mutation": "1e39e20d984cb5826ff075c28541338d32e095a1b2f164aa5e94d925fe78f35d",
+  "benchmark_test.go": "70a7c044f78b9b48326f1f412cc08efa06fad947085aae47525955923896fd43",
+  "medium.sh": "8925cc8c244a12de7ba1bd72da108a8772c72b787bed89305c306381796597f0"
+}

@@ -81,9 +81,13 @@ case "$1" in
     *) exit 98 ;;
 esac
 printf '%s\n' "$schema" > "$root/schema"
-while IFS= read -r line || [ -n "$line" ]; do
-    printf '%s\n' "$line"
-done > "$root/prompt"
+{
+    while IFS= read -r line; do
+        printf '%s\n' "$line"
+    done
+    # Preserve a final line that has no newline.
+    printf '%s' "$line"
+} > "$root/prompt"
 IFS= read -r mode < "$root/mode" || :
 printf 'diagnostic-marker %s\n' "$HOME" >&2
 case "$mode" in

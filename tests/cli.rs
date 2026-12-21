@@ -771,6 +771,7 @@ output = "candidate.go"
         assignment.replace("candidate.go", "../candidate.go"),
         assignment.replace("0123456789abcdef0123456789abcdef01234567", "HEAD"),
         assignment.replace("Can a set preserve order?", " "),
+        format!("{assignment}requirements = 'A different task'"),
         format!("{assignment}runtime = 'scripted-ordered'"),
         format!("{assignment}max_attempts = 3"),
     ] {

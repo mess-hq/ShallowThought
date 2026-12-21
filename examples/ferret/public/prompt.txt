@@ -1,0 +1,44 @@
+Propose one Go implementation for this assignment. Return only a JSON object with a short claim and the entire source for candidate.go. Do not use tools or write files. Begin the file with package main on its own line. Define func writeString(buf *strings.Builder, s string) using only the Go standard library. Append one quoted string per call, preserving existing bytes and earlier appends. Match the pinned implementation for every byte string, including empty input, controls, quotes, backslashes, literal Unicode and malformed UTF-8. Preserve the exact escape spelling. Avoid regressions on short values and repeated calls. Do not use unsafe, global state or special cases for test inputs. Do not include main or tests. State a claim, not test results.
+Question: Can Ferret append quoted strings faster on a mix of object keys, values, escaped text and Unicode without changing output bytes or increasing allocations?
+Pinned baseline:
+package main
+
+// Copyright 2018-2026 MontFerret. Apache-2.0 (see LICENSE).
+// Extracted from pkg/runtime/string_utils.go. Package and imports changed.
+import "strings"
+
+const jsonHex = "0123456789abcdef"
+
+func writeString(buf *strings.Builder, s string) {
+	buf.WriteByte('"')
+
+	for _, r := range s {
+		switch r {
+		case '\\', '"':
+			buf.WriteByte('\\')
+			buf.WriteRune(r)
+		case '\b':
+			buf.WriteString(`\b`)
+		case '\f':
+			buf.WriteString(`\f`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case '\t':
+			buf.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				buf.WriteString(`\u00`)
+				buf.WriteByte(jsonHex[r>>4])
+				buf.WriteByte(jsonHex[r&0x0f])
+
+				continue
+			}
+
+			buf.WriteRune(r)
+		}
+	}
+
+	buf.WriteByte('"')
+}

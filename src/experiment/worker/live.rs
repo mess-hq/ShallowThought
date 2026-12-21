@@ -13,12 +13,21 @@ use super::{Assignment, Capture, Dispatch, Disposition, Event, Response, Status,
 pub(super) const SCHEMA: &str = r#"{"type":"object","properties":{"claim":{"type":"string"},"source":{"type":"string"}},"required":["claim","source"],"additionalProperties":false}"#;
 
 pub(super) fn prompt(dir: &Path, task: &Assignment, baseline: &[u8]) -> io::Result<File> {
+    // Historical plans did not carry requirements. Keep their exact stdin,
+    // including the introduction, without mixing it into a new assignment.
+    let (subject, requirements) = match &task.requirements {
+        Some(text) => ("assignment", text.as_str()),
+        None => (
+            "deduplication assignment",
+            "Define func dedup(input []int) []int using the standard library only. Keep first-occurrence order, leave the input unchanged, preserve nil and non-nil empty slices.",
+        ),
+    };
     // A private seekable file avoids argv disclosure and blocking the
     // supervisor on a child that stops reading its input.
     let mut prompt = tempfile::tempfile_in(dir)?;
     writeln!(
         prompt,
-        "Propose one Go implementation for this deduplication assignment. Return only a JSON object with a short claim and the entire source for candidate.go. Do not use tools or write files. Begin the file with package main on its own line. Define func dedup(input []int) []int using the standard library only. Keep first-occurrence order, leave the input unchanged, preserve nil and non-nil empty slices. Do not include main or tests. State a claim, not test results.\nQuestion: {}\nPinned baseline:",
+        "Propose one Go implementation for this {subject}. Return only a JSON object with a short claim and the entire source for candidate.go. Do not use tools or write files. Begin the file with package main on its own line. {requirements} Do not include main or tests. State a claim, not test results.\nQuestion: {}\nPinned baseline:",
         task.question
     )?;
     prompt.write_all(baseline)?;
