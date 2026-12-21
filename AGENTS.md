@@ -81,14 +81,14 @@ cargo build --locked --release
 cargo deny check
 ```
 
-When `tools/rust-spacing` changes, also run its formatting, strict Clippy,
-`cargo test --locked --all-targets -- --include-ignored` and `cargo deny check`
-with `--manifest-path tools/rust-spacing/Cargo.toml`.
+The [spacing script](scripts/style-spacing.sh) installs the pinned
+[rust-spacing CLI](https://crates.io/crates/rust-spacing) under `target/`
+on first use. Use the same script for local checks and CI.
 
 The Ferret check needs Python 3.11+ and its standard library.
 
 CI checks formatting, Clippy, tests, the Ferret rehearsal inputs, release
-builds, CLI smoke tests and the spacing checker's own tests on Linux and
-macOS. Linux also checks dependency policy, runs the style audit and a full
+builds and CLI smoke tests on Linux and macOS.
+Linux also checks dependency policy, runs the style audit and a full
 spacing scan. Style findings invite review. A failed audit command or a
 missing blank line at a changed boundary in a pull request blocks CI.
