@@ -434,6 +434,11 @@ absolute file path. Arguments and shell commands are unsupported. The plan
 binds the SHA-256 of that selector string. It does not attest to the binary.
 Only read-only Codex sessions are supported.
 
+For a longer review window, set `budget_seconds = 300` in the disposable
+`propose.toml` **before** validation and preview. Confirm the new plan ID
+and budget. Review, downtime and evaluation all consume that budget.
+Changing a file after submission cannot extend the deadline.
+
 ### Check the runtime and budget
 
 Check the installed CLI against the [noninteractive guide](https://developers.openai.com/codex/noninteractive/)
@@ -449,6 +454,12 @@ codex --version
 codex exec --help
 codex login status
 ```
+
+Keep the same `tho` build, PATH and toolchain through resume. If you count
+calls with a `go` wrapper, install the logging wrapper before submission
+and leave its bytes unchanged. Replacing a blocking wrapper after review
+changes the [execution context](../src/experiment/process.rs) and prevents
+resume. Use the built-in pause and digest check to gate execution.
 
 Obtain explicit authorization for this host, account, model and invocation
 before submitting. The adapter launches the following command directly.
@@ -619,6 +630,26 @@ Reconciliation published one unresolved bundle. The zero-duration
 `version` timeout marks closure before launch. A later trusted resume with
 the approved digest left the record unchanged. There is no correctness
 verdict to replay from this run.
+
+**Separate check of the first source.** Under a new 120-second approval,
+the supplied-candidate path used the same six frozen inputs. All six cases
+passed in five Go calls. The copied replay agreed in three more calls.
+The check and replay took 6.961 seconds together. This v2 result belongs
+to a separate plan. The original v4 record stayed unchanged.
+
+**A changed Go wrapper blocked the next run.** A separately authorized
+300-second run used the same release, account type, CLI and requested
+model. One generation took 6,337 ms and reported 8,797 input and 160
+output tokens. The owner was killed at acceptance. Offline inspection
+recovered the same attempt and 319 bytes with SHA-256
+`3fcb985db9710f400ca1d87999b8359b776fb7800e3e4f00bc88909ddc75b17d`.
+
+The operator approved that digest in time. The qualification script
+replaced its blocking Go wrapper with a logging wrapper after approval.
+Recovery refused the changed execution context before recording the grant.
+The run expired with zero Go calls and one unresolved publication.
+There was no correctness verdict to replay. Repeating both **offline**
+controls with a fixed logging wrapper reproduced the table above.
 
 ## Keep using JSON
 

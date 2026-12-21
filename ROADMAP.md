@@ -52,11 +52,12 @@ execution policy.
   One generation per control yielded five checks for ordered and three for
   sorted. Both published once and replayed after cleanup. Failure cases
   admitted no candidate. Unknown ownership kept the slot.
-- **Live qualification unresolved.** One [real Codex turn](docs/investigations.md#live-qualification)
-  produced a candidate that survived owner loss. The 240-second deadline
-  expired during review. Late approval did not reopen the run. Keep ST.1
-  open until an authorized run also completes independent evaluation and
-  copied replay without further inference. A verified rejection counts.
+- **Live qualification unresolved.** Both [real proposals](docs/investigations.md#live-qualification)
+  survived owner loss. The first run expired during review. Its candidate
+  passed a separate local check. The second received timely approval, but
+  a changed Go wrapper prevented resume. Keep ST.1 open until one managed
+  run completes independent evaluation and its copy replays without
+  further inference. A verified rejection counts.
 
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?

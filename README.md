@@ -78,11 +78,10 @@ The [Codex CLI walkthrough](docs/investigations.md#use-one-codex-worker)
 uses the same assignment with a separate operator file. Preview it offline.
 Only `--allow-codex` authorizes generation. A valid answer **pauses before
 any local execution**. Inspect the exact source with `tho candidate RUN_ID`
-and verify its SHA-256 before granting local trust. The 240 seconds include
-review. The [executable double](docs/investigations.md#verify-the-adapter-offline)
-tests this path without credentials. The [live attempt](docs/investigations.md#live-qualification)
-recovered the accepted source after interruption. Its review deadline
-expired before evaluation.
+and verify its SHA-256 before granting local trust. The fixture's 240 seconds
+include review. Keep the Go toolchain and any logging wrapper unchanged
+through resume. See the [offline controls](docs/investigations.md#verify-the-adapter-offline)
+and [live qualification evidence](docs/investigations.md#live-qualification).
 
 ## Start in one terminal and return in another
 
