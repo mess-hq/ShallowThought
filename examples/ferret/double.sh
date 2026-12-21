@@ -3,7 +3,9 @@
 set -eu
 root=${0%/*}
 printf '%s\n' "$1" >> "$root/launches"
-[ "$HOME" = "$TMPDIR" ] && [ "$HOME" -ef . ]
+# One test per line. `set -e` ignores a failure on the left of `&&`.
+[ "$HOME" = "$TMPDIR" ]
+[ "$HOME" -ef . ]
 [ -z "${THO_HOME-}${OPENAI_API_KEY-}${CODEX_API_KEY-}" ]
 for file in *; do [ "$file" = response.schema.json ]; done
 printf '%s\n' "$@" > "$root/argv.txt"

@@ -51,6 +51,8 @@ jobs:
         run: ./scripts/style-spacing.sh check --all
       - name: Tests
         run: cargo test --locked --all-targets
+      - name: Ferret rehearsal inputs (offline, no Go or provider)
+        run: python3 -B examples/ferret/test_rehearsal.py
       - name: Release build
         run: cargo build --locked --release
       - name: CLI smoke
