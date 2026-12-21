@@ -37,6 +37,13 @@ A gap whose comments could belong to either side, a same-line layout and a
 `#[rustfmt::skip]` region are reported as skips, not findings. Macro bodies
 and literals are single tokens and are never inspected.
 
+A region is any node rustfmt keeps as written under the attribute: an item,
+an associated item, a statement, any expression including a call or method
+call, a match arm, a variant, a field or a struct literal field. Nothing
+inside is checked or fixed. As in rustfmt, the attribute on an assignment
+or binary operation covers only its left operand, and foreign items stay
+checked.
+
 ## Checks
 
 ```sh
@@ -47,4 +54,6 @@ cargo test --locked --all-targets --manifest-path $M -- --include-ignored
 cargo deny --manifest-path $M check
 ```
 
-The ignored tests build disposable Git repositories and need `git`.
+The ignored tests build disposable Git repositories and need `git`. They
+drop every inherited `GIT_*` variable, so a hook's index or repository is
+never touched.

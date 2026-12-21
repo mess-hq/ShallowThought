@@ -80,7 +80,9 @@ impl Walker<'_> {
         Ok(())
     }
 
-    /// Records a node that `#[rustfmt::skip]` keeps as written.
+    /// Records a node that `#[rustfmt::skip]` keeps as written. Rustfmt
+    /// formats a foreign item despite the attribute, so foreign items have
+    /// no such override.
     fn opaque(&mut self, node: &dyn ToTokens) {
         let result = node::bounds(self.source, node).map(|bounds| {
             if let Some(Bounds { start, head, end }) = bounds {
@@ -213,6 +215,24 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         visit::visit_trait_item(self, item);
     }
 
+    /// A discriminant can hold a block.
+    fn visit_variant(&mut self, variant: &'ast syn::Variant) {
+        if node::format_skip(&variant.attrs) {
+            return self.opaque(variant);
+        }
+
+        visit::visit_variant(self, variant);
+    }
+
+    /// An array length in the field's type can hold a block.
+    fn visit_field(&mut self, field: &'ast syn::Field) {
+        if node::format_skip(&field.attrs) {
+            return self.opaque(field);
+        }
+
+        visit::visit_field(self, field);
+    }
+
     fn visit_local(&mut self, local: &'ast syn::Local) {
         if node::format_skip(&local.attrs) {
             return self.opaque(local);
@@ -221,12 +241,30 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         visit::visit_local(self, local);
     }
 
+    /// The macro body is a single token either way. The region is counted
+    /// like any other that rustfmt keeps as written.
+    fn visit_stmt_macro(&mut self, statement: &'ast syn::StmtMacro) {
+        if node::format_skip(&statement.attrs) {
+            return self.opaque(statement);
+        }
+
+        visit::visit_stmt_macro(self, statement);
+    }
+
     fn visit_expr(&mut self, expr: &'ast Expr) {
         if node::format_skip(node::expr_attrs(expr)) {
             return self.opaque(expr);
         }
 
         visit::visit_expr(self, expr);
+    }
+
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        if node::format_skip(&field.attrs) {
+            return self.opaque(field);
+        }
+
+        visit::visit_field_value(self, field);
     }
 
     fn visit_arm(&mut self, arm: &'ast syn::Arm) {

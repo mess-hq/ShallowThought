@@ -71,3 +71,12 @@ pub fn clean(text: &str) {
     assert_eq!(render(&report), "", "{text}");
     assert!(report.skips.is_empty(), "{:?}", report.skips);
 }
+
+/// `text` without its `#[rustfmt::skip]` lines, to compare with the same
+/// code checked normally.
+pub fn unskipped(text: &str) -> String {
+    text.lines()
+        .filter(|line| line.trim() != "#[rustfmt::skip]")
+        .map(|line| format!("{line}\n"))
+        .collect()
+}

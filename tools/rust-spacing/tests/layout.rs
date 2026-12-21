@@ -2,7 +2,62 @@
 
 mod common;
 
-use common::{clean, code, diff, findings, fixed, lines, skips};
+use common::{clean, code, diff, findings, fixed, lines, skips, unskipped};
+use rust_spacing::check;
+
+/// Nested control flow in containers that rustfmt keeps as written under
+/// `#[rustfmt::skip]`. The attribute on an assignment belongs to its left
+/// operand, so rustfmt and the checker still format and check the right.
+const SKIPPED_EXPRESSIONS: &str = r#"
+fn skipped(items: &[u8], mut total: u8) -> u8 {
+    #[rustfmt::skip]
+    run(|| {
+        let a = 1;
+        for _ in 0..a {
+            let b = a;
+            if b > 0 {}
+            drop(b);
+        }
+        a
+    });
+    #[rustfmt::skip]
+    items.iter().for_each(|item| {
+        let c = *item;
+        match c { _ => {} }
+        drop(c);
+    });
+    let point = Point {
+        #[rustfmt::skip]
+        x: {
+            let d = 1;
+            while d > 2 {}
+            d
+        },
+        y: 0,
+    };
+    #[rustfmt::skip]
+    (point.x, {
+        let e = 2;
+        loop { break; }
+        e
+    });
+    if items.is_empty() {}
+    #[rustfmt::skip]
+    total = {
+        let f = 3;
+        if f > 0 {}
+        f
+    };
+    #[rustfmt::skip]
+    assert!(total > 0);
+    total
+}
+"#;
+
+/// S002 findings on `at`, as `lines` lists them.
+fn s002(at: &[usize]) -> Vec<(usize, String)> {
+    at.iter().map(|&line| (line, "S002".into())).collect()
+}
 
 #[test]
 fn attributes_documentation_and_leading_comments_move_with_the_next_node() {
@@ -163,6 +218,40 @@ fn normal() {
         skips("#![rustfmt::skip]\nfn a() {}\nfn b() {}\n"),
         ["1 - rustfmt::skip region"]
     );
+}
+
+#[test]
+fn rustfmt_skip_covers_calls_method_calls_and_other_expression_containers() {
+    let text = code(SKIPPED_EXPRESSIONS);
+
+    assert_eq!(
+        findings(text),
+        code(
+            r#"
+33: S002 blank line needed above: separate the standalone `if` on line 33 from the statement ending on line 32
+34: S002 blank line needed above: separate the statement on line 35 from the standalone `if` ending on line 33
+37: S002 blank line needed above: separate the standalone `if` on line 37 from the statement ending on line 36
+38: S002 blank line needed above: separate the tail expression on line 38 from the standalone `if` ending on line 37
+"#
+        )
+    );
+
+    let regions = [3, 13, 20, 28, 35, 41].map(|line| format!("{line} - rustfmt::skip region"));
+    assert_eq!(skips(text), regions);
+    assert_eq!(check(text).unwrap().gaps(), [33, 34, 37, 38]);
+    fixed(text);
+}
+
+#[test]
+fn the_same_expressions_without_rustfmt_skip_are_checked() {
+    let plain = unskipped(code(SKIPPED_EXPRESSIONS));
+
+    assert_eq!(
+        lines(&plain),
+        s002(&[4, 6, 7, 9, 13, 14, 19, 20, 26, 27, 29, 30, 32, 33])
+    );
+    assert!(skips(&plain).is_empty());
+    fixed(&plain);
 }
 
 #[test]

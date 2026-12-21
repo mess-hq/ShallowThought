@@ -135,20 +135,54 @@ pub(crate) fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
     }
 }
 
-/// Attributes of the expressions that can hold statement blocks.
+/// Attributes of any expression. Any of them can contain a closure or block,
+/// such as a call argument or a struct literal field.
+///
+/// The parser, like rustc, puts a statement's attributes on its outermost
+/// call or method call, but on the left operand of an assignment, binary
+/// operation or cast. Rustfmt skips exactly that expression.
 pub(crate) fn expr_attrs(expr: &Expr) -> &[Attribute] {
     match expr {
+        Expr::Array(expr) => &expr.attrs,
+        Expr::Assign(expr) => &expr.attrs,
         Expr::Async(expr) => &expr.attrs,
+        Expr::Await(expr) => &expr.attrs,
+        Expr::Binary(expr) => &expr.attrs,
         Expr::Block(expr) => &expr.attrs,
+        Expr::Break(expr) => &expr.attrs,
+        Expr::Call(expr) => &expr.attrs,
+        Expr::Cast(expr) => &expr.attrs,
         Expr::Closure(expr) => &expr.attrs,
         Expr::Const(expr) => &expr.attrs,
+        Expr::Continue(expr) => &expr.attrs,
+        Expr::Field(expr) => &expr.attrs,
         Expr::ForLoop(expr) => &expr.attrs,
+        Expr::Group(expr) => &expr.attrs,
         Expr::If(expr) => &expr.attrs,
+        Expr::Index(expr) => &expr.attrs,
+        Expr::Infer(expr) => &expr.attrs,
+        Expr::Let(expr) => &expr.attrs,
+        Expr::Lit(expr) => &expr.attrs,
         Expr::Loop(expr) => &expr.attrs,
+        Expr::Macro(expr) => &expr.attrs,
         Expr::Match(expr) => &expr.attrs,
+        Expr::MethodCall(expr) => &expr.attrs,
+        Expr::Paren(expr) => &expr.attrs,
+        Expr::Path(expr) => &expr.attrs,
+        Expr::Range(expr) => &expr.attrs,
+        Expr::RawAddr(expr) => &expr.attrs,
+        Expr::Reference(expr) => &expr.attrs,
+        Expr::Repeat(expr) => &expr.attrs,
+        Expr::Return(expr) => &expr.attrs,
+        Expr::Struct(expr) => &expr.attrs,
+        Expr::Try(expr) => &expr.attrs,
         Expr::TryBlock(expr) => &expr.attrs,
+        Expr::Tuple(expr) => &expr.attrs,
+        Expr::Unary(expr) => &expr.attrs,
         Expr::Unsafe(expr) => &expr.attrs,
         Expr::While(expr) => &expr.attrs,
+        Expr::Yield(expr) => &expr.attrs,
+        // Verbatim tokens have no attributes, and `Expr` is non-exhaustive.
         _ => &[],
     }
 }

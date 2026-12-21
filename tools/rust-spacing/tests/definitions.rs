@@ -2,7 +2,37 @@
 
 mod common;
 
-use common::{clean, code, diff, findings, lines};
+use common::{clean, code, diff, findings, fixed, lines, skips, unskipped};
+
+/// Variants and fields keep a skip. rustfmt formats a foreign item despite
+/// one, so the checker does too.
+const SKIPPED_DEFINITIONS: &str = r#"
+#[repr(u8)]
+enum Code {
+    #[rustfmt::skip]
+    A = {
+        let n = 1;
+        if n > 0 {}
+        n
+    },
+}
+struct Table {
+    #[rustfmt::skip]
+    cells: [u8; {
+        let n = 2;
+        if n > 0 {}
+        n
+    }],
+}
+unsafe extern "C" {
+    #[rustfmt::skip]
+    static TABLE: [u8; {
+        let n = 3;
+        if n > 0 {}
+        n
+    }];
+}
+"#;
 
 #[test]
 fn functions_types_traits_and_implementations_need_a_gap() {
@@ -176,4 +206,39 @@ fn uses() {
 }
 "#,
     ));
+}
+
+#[test]
+fn rustfmt_skip_covers_variants_and_fields_but_not_foreign_items() {
+    let text = code(SKIPPED_DEFINITIONS);
+
+    assert_eq!(
+        findings(text),
+        code(
+            r#"
+10: S001 blank line needed above: separate `struct Table` from `enum Code` ending on line 9
+22: S002 blank line needed above: separate the standalone `if` on line 22 from the statement ending on line 21
+23: S002 blank line needed above: separate the tail expression on line 23 from the standalone `if` ending on line 22
+"#
+        )
+    );
+
+    assert_eq!(
+        skips(text),
+        ["4 - rustfmt::skip region", "12 - rustfmt::skip region"]
+    );
+
+    let plain = unskipped(text);
+    let found: Vec<String> = lines(&plain)
+        .iter()
+        .map(|(at, rule)| format!("{at} {rule}"))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "5 S002", "6 S002", "9 S001", "12 S002", "13 S002", "19 S002", "20 S002"
+        ]
+    );
+    assert!(skips(&plain).is_empty());
+    fixed(&plain);
 }
