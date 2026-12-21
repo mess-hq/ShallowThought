@@ -1,0 +1,8 @@
+# Keep these advisory thresholds outside the strict Clippy pass.
+source-item-ordering = ["module"]
+module-items-ordered-within-groupings = "none"
+inherent-impl-lint-scope = "file"
+too-many-lines-threshold = 80
+too-many-arguments-threshold = 6
+excessive-nesting-threshold = 3
+cognitive-complexity-threshold = 25
