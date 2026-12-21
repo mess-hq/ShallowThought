@@ -28,9 +28,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request runs on GitHub's merge revision. Two levels of
+          # history keep both of its parents for the spacing comparison.
+          fetch-depth: 2
       - name: Toolchain (pinned by rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            tools/rust-spacing -> target
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -38,6 +46,9 @@ jobs:
       - name: Rust style audit (advisory findings)
         if: runner.os == 'Linux'
         run: ./scripts/style-audit.sh
+      - name: Rust spacing (full-tree advisory)
+        if: runner.os == 'Linux'
+        run: ./scripts/style-spacing.sh check --all
       - name: Tests
         run: cargo test --locked --all-targets
       - name: Release build
@@ -53,6 +64,34 @@ jobs:
           expect 0 "$B" version
           expect 2 "$B" --no-such-flag
           expect 2 "$B"
+      - name: Spacing checker (fmt, clippy, tests with the Git gate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          M=tools/rust-spacing/Cargo.toml
+          cargo fmt --all --check --manifest-path "$M"
+          cargo clippy --locked --all-targets --all-features --manifest-path "$M" -- -D warnings
+          cargo test --locked --all-targets --manifest-path "$M" -- --include-ignored
+      - name: Rust spacing (changed boundaries, blocking)
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # HEAD is GitHub's merge revision: HEAD^2 is the pull request head and
+          # HEAD^1 the base tip it was merged onto. Compare with that tip.
+          head=$(git rev-parse --verify HEAD^2)
+          if [ "$head" != "$PR_HEAD" ]; then
+            echo "::error::merge revision parent $head is not the pull request head $PR_HEAD"
+            exit 2
+          fi
+          base=$(git rev-parse --verify HEAD^1)
+          if [ "$base" != "$PR_BASE" ]; then
+            echo "::notice::comparing with base tip $base, which GitHub merged onto; the event recorded $PR_BASE"
+          fi
+          ./scripts/style-spacing.sh check --base "$base"
 
   deny:
     name: cargo-deny (advisories, licenses, bans, sources)
@@ -61,4 +100,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
+          command: check advisories licenses bans sources
+      - name: Spacing checker dependencies (same deny.toml, found in a parent directory)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: tools/rust-spacing/Cargo.toml
           command: check advisories licenses bans sources

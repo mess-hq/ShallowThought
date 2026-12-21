@@ -17,10 +17,35 @@ Inspect findings in the code you touched.
   and items after a test module where detected. Our [lint policy](../Cargo.toml)
   requires a `reason` for `#[allow]` and `#[expect]`. A failed command,
   including a broken audit, blocks CI.
+- **Required spacing check.** After `git fetch origin main`, run
+  `./scripts/style-spacing.sh check --base origin/main`. It compares the
+  merge base with your working tree, including staged and unstaged edits to
+  tracked files, so run `git add -N` on a new file first. A missing blank
+  line from [logical paragraphs](#logical-paragraphs--review) blocks only at
+  a boundary you touched: the gap between two siblings plus their edge lines,
+  attached comments and attributes. A deleted blank line counts. A new file
+  is checked in full, and a pure rename keeps its inherited gaps. Status 1
+  means blocking gaps and status 2 means the check could not run. Review the
+  opt-in patch, which only inserts line breaks, then apply it:
+
+  ```sh
+  ./scripts/style-spacing.sh fix --base origin/main > spacing.patch
+  git apply --check spacing.patch && git apply spacing.patch
+  ```
+
+  Pull request CI compares the merge revision GitHub tests with the base tip
+  it merged onto. It needs both parents of that revision, so a single-commit
+  shallow clone fails visibly.
 - **Advisory diagnostic.** The [audit settings](../scripts/style/clippy.toml)
   apply only to the script. Its warnings prompt inspection and leave CI
   green. Look for a late type or constant, a second inherent implementation
   in the same file, or a local item declared after statements.
+  `./scripts/style-spacing.sh check --all` lists every spacing finding in
+  tracked Rust files, including tests and the [checker](../tools/rust-spacing),
+  without blocking. Add `--show-skips` to list comment placements and
+  same-line layouts it leaves to you. The repository has no Rust fixture
+  files: the checker's counterexamples are string literals in its tests,
+  which it never reads as code.
 - **Review.** A clean run cannot tell whether a file is cohesive, a caller
   can find the API or a blank line separates two ideas.
 
@@ -58,6 +83,15 @@ blocks. Separate a complete standalone `if`, `match` or loop from neighbouring
 statements. Group setup, validation, processing and output into paragraphs.
 Keep comments and attributes attached. Keep a chain, related bindings or
 match arms together. Avoid empty lines just inside braces.
+
+The spacing check covers the first two sentences. S001 asks for a blank line
+between sibling functions, methods with bodies, types, traits and
+implementation blocks. S002 asks for one around a complete standalone `if`,
+`match` or loop and the statement or tail expression beside it. Control flow
+used as a value, such as an initializer, argument, return value or match arm,
+needs none, and imports, constants, fields, variants and trait signatures
+stay compact. The advisory A001 names a type separated from its
+implementations by unrelated items and never moves code.
 
 ### Before
 
