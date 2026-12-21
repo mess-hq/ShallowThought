@@ -1,0 +1,148 @@
+//! One local Claude Code print session. Authentication belongs to the CLI.
+
+mod result;
+
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+use super::provider::{Info, Login, executable, selector_digest};
+use super::{Error, digest, live::SCHEMA};
+
+pub(super) use result::decode;
+pub(super) const INFO: Info = Info {
+    name: "claude",
+    label: "Claude Code",
+    grant: "--allow-provider claude",
+    login: "approved Claude subscription login with no extra charges",
+    controls: "restricted, safe mode, no built-in tools or configured MCP, MCP tools denied, managed policy may still apply",
+};
+pub(super) const REQUIREMENTS: &str = "select worker = \"claude\" with [claude] executable, cli_version and a full versioned model ID";
+const POLICY: &str = "restricted-print-v1";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Operator {
+    executable: String,
+    cli_version: String,
+    model: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Settings {
+    executable_sha256: String,
+    pub cli_version: String,
+    pub model: String,
+    policy: String,
+}
+
+impl Operator {
+    pub fn valid(&self) -> bool {
+        executable(&self.executable) && self.settings().valid()
+    }
+
+    pub fn settings(&self) -> Settings {
+        Settings {
+            executable_sha256: digest(self.executable.as_bytes()),
+            cli_version: self.cli_version.clone(),
+            model: self.model.clone(),
+            policy: POLICY.into(),
+        }
+    }
+}
+
+// Short aliases can change resolution between preview and launch. Keep
+// the operator's explicit version, including any date suffix, verbatim.
+fn model_id(model: &str) -> bool {
+    let mut parts = model.split('-');
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    model.len() <= 96
+        && parts.next() == Some("claude")
+        && matches!(parts.next(), Some("sonnet" | "opus" | "haiku" | "fable"))
+        && parts.next().is_some_and(numeric)
+        && parts.all(numeric)
+}
+
+impl Settings {
+    pub fn valid(&self) -> bool {
+        // 2.1.353 makes earlier background answers visible in JSON.
+        self.cli_version.strip_prefix("2.1.").is_some_and(|patch| {
+            !patch.starts_with('0')
+                && patch.bytes().all(|b| b.is_ascii_digit())
+                && patch.parse::<u32>().is_ok_and(|n| n >= 353)
+        }) && model_id(&self.model)
+            && selector_digest(&self.executable_sha256)
+            && self.policy == POLICY
+    }
+}
+
+pub(super) fn login() -> Result<Login, Error> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    // Setting CLAUDE_CONFIG_DIR when the client did not supply it can
+    // select a different keychain entry, even for the default directory.
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    let login = Login { home, config };
+    if !login.valid() {
+        return Err(Error::Invalid(
+            "Claude login needs an absolute HOME and, if set, absolute CLAUDE_CONFIG_DIR".into(),
+        ));
+    }
+    Ok(login)
+}
+
+pub(super) fn command(
+    config: &Operator,
+    login: &Login,
+    dir: &Path,
+    path: &OsStr,
+) -> io::Result<Command> {
+    // Bare mode skips the subscription login. Safe mode preserves it, but
+    // neither these flags nor a clean environment override managed policy.
+    let mut cmd = Command::new(&config.executable);
+    cmd.current_dir(dir)
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", &login.home)
+        .env("TMPDIR", dir)
+        .env("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS", "1")
+        .env("CLAUDE_CODE_MAX_RETRIES", "0")
+        // This limit counts the first attempt, unlike transport retries.
+        .env("MAX_STRUCTURED_OUTPUT_RETRIES", "1");
+    if let Some(config_dir) = &login.config {
+        cmd.env("CLAUDE_CONFIG_DIR", config_dir);
+    }
+    for feature in [
+        "AGENT_VIEW",
+        "BACKGROUND_TASKS",
+        "BUNDLED_SKILLS",
+        "CLAUDE_MDS",
+        "FILE_MENTIONS",
+        "GIT_INSTRUCTIONS",
+        "LEGACY_MODEL_REMAP",
+        "MODEL_ACCESS_FALLBACK",
+        "NONESSENTIAL_TRAFFIC",
+        "NONSTREAMING_FALLBACK",
+        "REFUSAL_FALLBACK",
+        "REPLAYED_THINKING_PROBE",
+    ] {
+        cmd.env(format!("CLAUDE_CODE_DISABLE_{feature}"), "1");
+    }
+    cmd.args([
+        "-p", "--restricted", "--safe-mode", "--tools", "", "--strict-mcp-config",
+        "--disallowedTools", "mcp__*",
+        "--settings", r#"{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}"#,
+        "--disable-slash-commands", "--no-chrome",
+        "--permission-mode", "dontAsk", "--permission-prompts", "none",
+        "--no-session-persistence", "--system-prompt-snapshot", "off",
+        "--prompt-suggestions", "false", "--max-turns", "1",
+        "--system-prompt", "Return the requested structured proposal using only the supplied assignment. Do not access files or run commands.",
+        "--model", &config.model, "--output-format", "json", "--json-schema", SCHEMA,
+    ]);
+    Ok(cmd)
+}

@@ -88,8 +88,20 @@ fn copy_files(source: &Path, dest: &Path) {
 }
 
 fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
-    let path = search_path(dest, go);
+    let mut path = search_path(dest, go);
     if go {
+        // The logging wrapper delegates to the real toolchain. Keep both
+        // provider CLIs and Git off the copied replay's search path.
+        let tools = dest.join("tools");
+        fs::create_dir(&tools).unwrap();
+        for tool in ["go", "mv"] {
+            let original = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join(tool))
+                .find(|p| p.is_file())
+                .unwrap();
+            std::os::unix::fs::symlink(original, tools.join(tool)).unwrap();
+        }
+        path = format!("{}:{}", dest.display(), tools.display());
         fs::copy("target/release/tho", dest.join("tho")).unwrap();
     }
     let replay = |name: &str| {

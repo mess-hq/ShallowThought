@@ -14,6 +14,7 @@ use clap::{Parser, Subcommand};
 use crate::experiment::{
     definition::{self, Source},
     service::{self, Control, Request},
+    worker::Provider,
 };
 
 /// Successful run.
@@ -98,6 +99,24 @@ struct Selection {
     environment: Option<PathBuf>,
 }
 
+#[derive(Debug, clap::Args)]
+#[group(id = "generation", multiple = false)]
+struct Generation {
+    /// Authorize one generation by the selected provider.
+    #[arg(long, value_enum, requires = "environment")]
+    allow_provider: Option<Provider>,
+    /// Compatibility alias for --allow-provider codex.
+    #[arg(long, requires = "environment")]
+    allow_codex: bool,
+}
+
+impl Generation {
+    fn grant(self) -> Option<Provider> {
+        self.allow_provider
+            .or(self.allow_codex.then_some(Provider::Codex))
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Print version and build information.
@@ -123,9 +142,8 @@ enum Command {
         submission: PathBuf,
         #[command(flatten)]
         selection: Selection,
-        /// Authorize one Codex generation with this operator environment.
-        #[arg(long, requires = "environment")]
-        allow_codex: bool,
+        #[command(flatten)]
+        generation: Generation,
         /// New directory for the completed evidence bundle.
         #[arg(long)]
         out: PathBuf,
@@ -190,20 +208,19 @@ enum Command {
         /// Allow the frozen code to execute with your local permissions.
         #[arg(
             long,
-            required_unless_present = "allow_codex",
-            conflicts_with = "allow_codex"
+            required_unless_present = "generation",
+            conflicts_with = "generation"
         )]
         trust_local: bool,
         /// Bind local execution to the SHA-256 of the source you reviewed.
-        #[arg(long, requires = "trust_local", conflicts_with = "allow_codex", value_name = "SHA", value_parser=parse_digest)]
+        #[arg(long, requires = "trust_local", conflicts_with = "generation", value_name = "SHA", value_parser=parse_digest)]
         candidate_sha256: Option<String>,
-        /// Authorize generation only if the original attempt never started.
-        #[arg(long, requires = "environment")]
-        allow_codex: bool,
+        #[command(flatten)]
+        generation: Generation,
         /// Supply the original operator selection for unstarted generation.
         #[arg(
             long,
-            requires = "allow_codex",
+            requires = "generation",
             conflicts_with = "trust_local",
             value_name = "FILE"
         )]
@@ -326,7 +343,7 @@ fn execute(
         Command::Run {
             submission,
             selection,
-            allow_codex,
+            generation,
             out: destination,
             detach,
             foreground,
@@ -336,7 +353,7 @@ fn execute(
                 submission,
                 selection.project,
                 selection.environment,
-                allow_codex,
+                generation.grant(),
             )?;
             if detach || (interactive && !foreground) {
                 return Ok(service::run(
@@ -388,11 +405,13 @@ fn execute(
             trust_local,
             candidate_sha256,
             environment,
-            allow_codex,
+            generation,
         } => match service::run_id(&out) {
             Some(id) => {
-                let action = match (allow_codex, environment) {
-                    (true, Some(file)) => Control::Generate(definition::codex_launch(&file)?),
+                let action = match (generation.grant(), environment) {
+                    (Some(grant), Some(file)) => {
+                        Control::Generate(definition::launch(&file, grant)?)
+                    }
                     _ => Control::Resume {
                         trust_local,
                         candidate_sha256,

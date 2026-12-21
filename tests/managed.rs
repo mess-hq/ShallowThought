@@ -130,7 +130,10 @@ impl Fixture {
         }
     }
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(BIN);
+        self.cmd_with(Path::new(BIN), args)
+    }
+    fn cmd_with(&self, bin: &Path, args: &[&str]) -> Command {
+        let mut cmd = Command::new(bin);
         cmd.env_clear()
             .current_dir(&self.dir)
             .env("HOME", &self.dir)
@@ -1589,6 +1592,51 @@ fn unknown_socket_and_unresponsive_owner_are_preserved_with_bounded_waits() {
 // Use separately built binaries so this remains opt-in and hermetic tests
 // never depend on Git, a particular checkout or an installed toolchain.
 #[test]
+#[ignore = "requires THO_ST1G pointing to the ST.1g binary"]
+fn st1g_busy_owner_survives_protocol_change_in_both_directions() {
+    let old = PathBuf::from(std::env::var_os("THO_ST1G").unwrap());
+    assert!(old.is_absolute() && old.is_file());
+    let current = Path::new(BIN);
+    for (owner, client) in [(old.as_path(), current), (current, old.as_path())] {
+        let f = Fixture::new();
+        let run = |bin: &Path, args: &[&str]| f.cmd_with(bin, args).output().unwrap();
+        let original = success(run(owner, &["daemon", "start"]));
+        let id = success(run(owner, &RUN));
+        f.active();
+        let marker = f.dir.join(".tho/daemon.identity");
+        let identity = fs::read(&marker).unwrap();
+        for (args, reason) in [
+            (&["status", &id, "--json"][..], "cannot verify"),
+            (&RUN[..], "busy"),
+            (&["daemon", "start"][..], "busy"),
+        ] {
+            let denied = run(client, args);
+            assert_eq!(denied.status.code(), Some(1), "{denied:?}");
+            assert!(
+                String::from_utf8_lossy(&denied.stderr).contains(reason),
+                "{denied:?}"
+            );
+            assert_eq!(fs::read(&marker).unwrap(), identity);
+            f.calls(3);
+        }
+        f.release();
+        until(|| {
+            let status = success(run(owner, &["status", &id, "--json"]));
+            serde_json::from_str::<Value>(&status).unwrap()["state"] == "finished"
+        });
+        assert_ne!(success(run(client, &["daemon", "start"])), original);
+        assert_eq!(success(run(client, &RUN)), id);
+        success(run(client, &["daemon", "stop"]));
+        assert_eq!(f.list()[0]["run_id"], id);
+        f.calls(5);
+        println!(
+            "{} preserved {id}, idle handover, five calls",
+            success(run(owner, &["version"]))
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires THO_ST1B, THO_ST1C and THO_OTHER_BUILD absolute binary paths"]
 fn cross_version() {
     let [b, c, other] = ["THO_ST1B", "THO_ST1C", "THO_OTHER_BUILD"].map(|key| {
@@ -1596,17 +1644,7 @@ fn cross_version() {
         assert!(exe.is_absolute() && exe.is_file());
         exe
     });
-    let command = |f: &Fixture, bin: &Path, args: &[&str]| {
-        let mut cmd = Command::new(bin);
-        cmd.current_dir(&f.dir)
-            .env_clear()
-            .env("HOME", &f.dir)
-            .env("PATH", &f.dir)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        cmd
-    };
+    let command = Fixture::cmd_with;
     let current = Path::new(BIN);
     for (producer, reader) in [
         (b.as_path(), current),

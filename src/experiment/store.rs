@@ -22,8 +22,7 @@ use super::{Capture, Error, Experiment, Step, worker};
 
 const LEGACY_SCHEMA: i64 = 1;
 const NAMED_SCHEMA: i64 = 2;
-const WORKER_SCHEMA: i64 = 3;
-const CODEX_SCHEMA: i64 = 4;
+
 const DATABASE: &str = "run.sqlite3";
 
 pub(super) fn now_ms() -> Result<u64, Error> {
@@ -95,10 +94,8 @@ impl Journal {
     }
 
     fn schema(&self) -> i64 {
-        if self.codex() {
-            CODEX_SCHEMA
-        } else if self.assignment().is_some() {
-            WORKER_SCHEMA
+        if let Some(task) = self.assignment() {
+            i64::from(task.runtime.evidence_version())
         } else if self.plan.is_some() {
             NAMED_SCHEMA
         } else {
@@ -106,8 +103,9 @@ impl Journal {
         }
     }
 
-    pub fn codex(&self) -> bool {
-        self.assignment().is_some_and(|a| a.codex.is_some())
+    pub fn requires_review(&self) -> bool {
+        self.assignment()
+            .is_some_and(|a| a.runtime.live().is_some())
     }
 
     pub fn pending_worker(&self) -> Option<&worker::Attempt> {
@@ -371,10 +369,7 @@ impl Store {
         // journal with post-acceptance bytes during concurrent inspection.
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if !matches!(
-            schema,
-            LEGACY_SCHEMA | NAMED_SCHEMA | WORKER_SCHEMA | CODEX_SCHEMA
-        ) {
+        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=5) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -466,12 +461,12 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
         return Err(Error::Invalid("unexpected worker attempts".into()));
     }
     if let Some(approved) = &journal.approved_candidate_sha256 {
-        if !journal.codex() || journal.input_sha256.get("candidate") != Some(approved) {
+        if !journal.requires_review() || journal.input_sha256.get("candidate") != Some(approved) {
             return Err(Error::Invalid(
                 "candidate approval disagrees with frozen input".into(),
             ));
         }
-    } else if journal.codex()
+    } else if journal.requires_review()
         && matches!(material, Material::Ready(_))
         && (journal.managed == Some(Managed::Open)
             || journal.pending.is_some()
@@ -573,8 +568,7 @@ impl Store {
             id: id.clone(),
             owner: owner.into(),
             started_ms,
-            usage: None,
-            observed_model: None,
+            observation: worker::Observation::default(),
             completion: None,
         });
         self.save()?;
@@ -590,12 +584,12 @@ impl Store {
         id: &str,
         elapsed: Duration,
         capture: &Capture,
-        observation: &worker::codex::Observation,
+        observation: &worker::Observation,
         result: Result<worker::Answer, worker::Disposition>,
     ) -> Result<(), Error> {
         self.verify_owner()?;
         let mut next = self.journal.clone();
-        let requires_review = next.codex();
+        let requires_review = next.requires_review();
         let attempt = next
             .worker_attempts
             .last_mut()
@@ -649,8 +643,7 @@ impl Store {
         if requires_review && disposition == worker::Disposition::Accepted {
             next.managed = Some(Managed::Paused);
         }
-        attempt.usage = observation.usage;
-        attempt.observed_model = observation.observed_model.clone();
+        attempt.observation = observation.clone();
         attempt.completion = Some(worker::Completion {
             elapsed_ms,
             status: capture.status.clone(),
@@ -669,7 +662,7 @@ impl Store {
 
     pub fn begin(&mut self, step: Step) -> Result<String, Error> {
         self.experiment()?;
-        if self.journal.codex()
+        if self.journal.requires_review()
             && self
                 .journal
                 .approved_candidate_sha256

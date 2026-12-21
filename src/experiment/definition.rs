@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use super::bundle::{Checks, FILE_LIMIT, Material, Submission, digest, parent, read};
 use super::plan::{Effective, Plan, Sources, valid_name};
 use super::process::{BUDGET, LIMIT, search_path};
-use super::worker::{Assignment, EVENT_LIMIT, Runtime, codex};
+use super::worker::{self, Assignment, EVENT_LIMIT, Launch, Operator, Provider, Runtime};
 use super::{Error, Experiment, Step};
 
 const DEFINITION_LIMIT: usize = 64 * 1024;
@@ -57,12 +57,35 @@ struct Evaluator {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Environment {
     version: u32,
     max_elapsed_seconds: Option<u64>,
-    worker: Option<Runtime>,
-    codex: Option<codex::Operator>,
+    worker: Option<String>,
+    #[serde(flatten, deserialize_with = "provider_table")]
+    provider: Option<Operator>,
+}
+
+// Flattening Option<Operator> directly would treat a malformed provider
+// table as absent, which could silently admit a scripted worker instead.
+fn provider_table<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Operator>, D::Error> {
+    use serde::de::Error as _;
+    let fields = toml::Table::deserialize(de)?;
+    let Some(key) = fields.keys().next() else {
+        return Ok(None);
+    };
+    if fields.len() != 1 {
+        return Err(D::Error::custom("expected at most one provider table"));
+    }
+    let label = if valid_name(key) {
+        key.as_str()
+    } else {
+        "provider"
+    }
+    .to_owned();
+    toml::Value::Table(fields)
+        .try_into()
+        .map(Some)
+        .map_err(|_| D::Error::custom(format!("unknown field or invalid settings for {label}")))
 }
 
 impl Environment {
@@ -79,29 +102,61 @@ impl Environment {
                 format!("use 1–{} seconds", BUDGET.as_secs()),
             ));
         }
-        match (&env.worker, &env.codex) {
-            (Some(Runtime::Codex), Some(config)) if config.valid() => {}
-            (Some(Runtime::Codex), _) | (_, Some(_)) => {
-                return Err(invalid(
-                    file,
-                    "codex",
-                    "select worker = \"codex\" with [codex] executable, cli_version, model and sandbox = \"read-only\"",
-                ));
-            }
-            _ => {}
-        }
         Ok((env, hash))
+    }
+
+    fn runtime(&self, file: &Path) -> Result<Option<Runtime>, Error> {
+        let mismatch = || {
+            invalid(
+                file,
+                "worker",
+                "select one worker and its matching settings table",
+            )
+        };
+        match (self.worker.as_deref(), &self.provider) {
+            (None, None) => Ok(None),
+            (Some("scripted-ordered"), None) => Ok(Some(Runtime::ScriptedOrdered {})),
+            (Some("scripted-sorted"), None) => Ok(Some(Runtime::ScriptedSorted {})),
+            (Some(name), Some(config)) => {
+                let runtime = config
+                    .runtime()
+                    .map_err(|reason| invalid(file, "worker", reason))?;
+                if runtime.name() != name {
+                    return Err(mismatch());
+                }
+                Ok(Some(runtime))
+            }
+            _ => Err(mismatch()),
+        }
     }
 }
 
 // Only an explicit run or generation control captures the caller's CLI
 // location and login directory. Neither belongs in a plan or journal.
-pub(crate) fn codex_launch(file: &Path) -> Result<Box<codex::Launch>, Error> {
+pub(crate) fn launch(file: &Path, grant: Provider) -> Result<Box<Launch>, Error> {
     let (env, _) = Environment::read(file)?;
-    let config = env
-        .codex
-        .ok_or_else(|| invalid(file, "worker", "--allow-codex requires a Codex environment"))?;
-    Ok(Box::new(codex::Launch::new(
+    let selected = env.runtime(file)?;
+    let mismatch = || {
+        invalid(
+            file,
+            "worker",
+            format!(
+                "{} requires a matching {} environment",
+                grant.info().grant,
+                grant.info().label
+            ),
+        )
+    };
+    if selected
+        .as_ref()
+        .and_then(Runtime::live)
+        .is_none_or(|live| live.provider != grant)
+    {
+        return Err(mismatch());
+    }
+    let config = env.provider.ok_or_else(mismatch)?;
+    Ok(Box::new(Launch::new(
+        grant,
         config,
         env.max_elapsed_seconds,
     )?))
@@ -198,7 +253,7 @@ pub(crate) enum Source {
         project: PathBuf,
         campaign: String,
         environment: Option<PathBuf>,
-        codex: Option<Box<codex::Launch>>,
+        launch: Option<Box<Launch>>,
     },
 }
 
@@ -207,7 +262,7 @@ impl Source {
         argument: PathBuf,
         project: Option<PathBuf>,
         environment: Option<PathBuf>,
-        allow_codex: bool,
+        grant: Option<Provider>,
     ) -> Result<Self, Error> {
         let name = argument.to_str().filter(|s| valid_name(s));
         let options = project.is_some() || environment.is_some();
@@ -245,20 +300,21 @@ impl Source {
         Ok(Self::Named {
             project,
             campaign: campaign.to_owned(),
-            codex: if allow_codex {
-                Some(codex_launch(environment.as_deref().ok_or_else(|| {
-                    Error::Invalid("--allow-codex requires --environment".into())
-                })?)?)
-            } else {
-                None
-            },
+            launch: grant
+                .map(|provider| {
+                    let file = environment.as_deref().ok_or_else(|| {
+                        Error::Invalid("generation requires --environment".into())
+                    })?;
+                    launch(file, provider)
+                })
+                .transpose()?,
             environment: environment.map(absolute).transpose()?,
         })
     }
 
-    pub(super) fn codex(&self) -> Option<&codex::Launch> {
+    pub(super) fn launch(&self) -> Option<&Launch> {
         match self {
-            Self::Named { codex, .. } => codex.as_deref(),
+            Self::Named { launch, .. } => launch.as_deref(),
             Self::File(_) => None,
         }
     }
@@ -281,11 +337,11 @@ impl Source {
                 project,
                 campaign,
                 environment,
-                codex,
+                launch,
             } => {
                 let (experiment, plan) =
                     ProjectFiles::open(project, environment.as_deref())?.resolve(campaign, path)?;
-                codex::authorize(Some(&plan), codex.as_deref())?;
+                worker::authorize(Some(&plan), launch.as_deref())?;
                 Ok((experiment, Some(plan)))
             }
         }
@@ -323,7 +379,6 @@ struct ProjectFiles<'a> {
     environment_sha256: Option<String>,
     max_elapsed_seconds: Option<u64>,
     worker: Option<Runtime>,
-    codex: Option<codex::Settings>,
 }
 
 impl<'a> ProjectFiles<'a> {
@@ -357,18 +412,12 @@ impl<'a> ProjectFiles<'a> {
                 format!("select an existing source directory ({})", source.display()),
             ));
         }
-        let (environment_sha256, max_elapsed_seconds, worker, codex) =
-            if let Some(file) = environment {
-                let (env, hash) = Environment::read(file)?;
-                (
-                    Some(hash),
-                    env.max_elapsed_seconds,
-                    env.worker,
-                    env.codex.map(|c| c.settings()),
-                )
-            } else {
-                (None, None, None, None)
-            };
+        let (environment_sha256, max_elapsed_seconds, worker) = if let Some(file) = environment {
+            let (env, hash) = Environment::read(file)?;
+            (Some(hash), env.max_elapsed_seconds, env.runtime(file)?)
+        } else {
+            (None, None, None)
+        };
         Ok(Self {
             path,
             project,
@@ -377,7 +426,6 @@ impl<'a> ProjectFiles<'a> {
             environment_sha256,
             max_elapsed_seconds,
             worker,
-            codex,
         })
     }
 
@@ -451,19 +499,18 @@ impl<'a> ProjectFiles<'a> {
                 (Some(Submission { candidate, claim }), None)
             }
             (None, None, Some(task)) => {
-                let runtime = self.worker.ok_or_else(|| {
+                let runtime = self.worker.as_ref().ok_or_else(|| {
                     invalid(
                         &file,
                         "assignment",
-                        "enable a scripted worker or Codex explicitly with --environment FILE",
+                        "enable a scripted worker or a CLI provider explicitly with --environment FILE",
                     )
                 })?;
                 let assignment = Assignment {
                     question: task.question,
                     revision: task.revision,
                     output: task.output,
-                    runtime,
-                    codex: self.codex.clone(),
+                    runtime: runtime.clone(),
                     max_attempts: runtime.attempts(),
                     max_source_bytes: LIMIT,
                     max_candidate_bytes: FILE_LIMIT,
@@ -504,13 +551,15 @@ impl<'a> ProjectFiles<'a> {
         let revision = assignment.as_ref().map(|a| a.revision.as_str());
         let (checks, evaluator_sha256) =
             self.checks(&campaign.evaluator, evaluator, revision, search)?;
-        if assignment.as_ref().is_some_and(|a| a.codex.is_some())
+        if assignment
+            .as_ref()
+            .is_some_and(|a| a.runtime.live().is_some())
             && std::str::from_utf8(&checks.baseline).is_err()
         {
             return Err(invalid(
                 &file,
                 "assignment",
-                "Codex requires a UTF-8 baseline",
+                "a CLI worker requires a UTF-8 baseline",
             ));
         }
         let sources = Sources {
@@ -649,8 +698,11 @@ pub(crate) fn preview(
             timing: "only after both correctness checks pass",
             execution: serde_json::json!({ "trust": "local", "sandbox": false, "memory_limit": false, "network_isolation": false }),
             runtime: serde_json::json!({ "run_id": null, "deadline_unix_ms": null, "tool_version": null, "result": null }),
-            authorization: effective.assignment.as_ref().and_then(|a| a.codex.as_ref()).map(|_| serde_json::json!({
-                "generation": "requires --allow-codex and an approved ChatGPT login",
+            authorization: effective.assignment.as_ref().and_then(|a| a.runtime.live()).map(|live| serde_json::json!({
+                "generation": format!("requires {} and an {}", live.provider.info().grant, live.provider.info().login),
+                "sends": ["question", "public Go requirements", "pinned baseline", "response schema"],
+                "controls": live.provider.info().controls,
+                "deadline": "starts at acceptance and includes generation, review and evaluation",
                 "evaluation": "requires review and resume --trust-local --candidate-sha256 SHA",
                 "login_checked": false, "observed_model": null,
                 "provider_retries": "internal transport retries possible"
@@ -670,8 +722,9 @@ pub(crate) fn preview(
         lines.extend([
             format!("Question     {:?}", task.question),
             format!("Source       {} at {}", contract.baseline, task.revision),
-            match &task.codex {
-                Some(c) => format!("Worker       codex {} (operator declared), model {}, read-only, one attempt\nGeneration   requires --allow-codex and approved ChatGPT login (unchecked), internal transport retries possible\nEvaluation   review frozen source, then resume --trust-local --candidate-sha256 SHA", c.cli_version, c.model),
+            match task.runtime.live() {
+                Some(live) => format!("Worker       {} {} (operator declared), model {}, {}, one attempt\nSends        question, public Go requirements, pinned baseline and response schema\nGeneration   requires {} and an {} (unchecked), internal transport retries possible\nEvaluation   review frozen source, then resume --trust-local --candidate-sha256 SHA\nDeadline     includes generation, review and evaluation",
+                    live.provider.info().name, live.cli_version, live.model, live.provider.info().controls, live.provider.info().grant, live.provider.info().login),
                 None => format!("Worker       {} (scripted fixture, at most {} attempts)", task.runtime.name(), task.max_attempts),
             },
             format!(

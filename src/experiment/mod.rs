@@ -37,7 +37,7 @@ fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 /// A command can fail without establishing whether a candidate is correct.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("resume with --allow-codex or --candidate-sha256 requires a managed run ID")]
+    #[error("resume with a provider grant or --candidate-sha256 requires a managed run ID")]
     ManagedIdRequired,
     #[error("--project and --environment require a campaign name. Omit them for a JSON path")]
     CampaignOptionsOnFile,
@@ -141,9 +141,9 @@ fn report(
             "Run {} (deadline {} Unix ms)\nQuestion {:?}\nSource {}\n",
             evidence.run_id, evidence.deadline_unix_ms, assignment.question, assignment.revision
         ));
-        if let Some(settings) = &assignment.codex {
-            plan.push_str(&format!("Codex CLI {} (operator declared), read-only, requested model {}\nLocal execution approval {}\n",
-                settings.cli_version, settings.model, evidence.approved_candidate_sha256.as_deref().unwrap_or("not granted")));
+        if let Some(live) = assignment.runtime.live() {
+            plan.push_str(&format!("{} CLI {} (operator declared), {}, requested model {}\nLocal execution approval {}\n",
+                live.provider.info().label, live.cli_version, live.provider.info().controls, live.model, evidence.approved_candidate_sha256.as_deref().unwrap_or("not granted")));
         } else {
             plan.push_str(&format!("Scripted worker {}\n", assignment.runtime.name()));
         }
@@ -156,13 +156,23 @@ fn report(
                     done.elapsed_ms,
                     done.disposition.explanation()
                 ));
-                if assignment.codex.is_some() {
+                if assignment.runtime.live().is_some() {
                     plan.push_str(&format!(
                         "Observed model {}, termination {}\nToken usage {}\n",
-                        attempt.observed_model.as_deref().unwrap_or("unknown"),
+                        attempt
+                            .observation
+                            .observed_model
+                            .as_deref()
+                            .unwrap_or("unknown"),
                         done.status,
-                        worker::codex::Usage::describe(attempt.usage)
+                        worker::Usage::describe(attempt.observation.usage)
                     ));
+                    if assignment.runtime.evidence_version() >= 5 {
+                        plan.push_str(&format!(
+                            "CLI estimate (USD) {}, billed charges unknown\n",
+                            attempt.observation.cost()
+                        ));
+                    }
                 }
             }
         }

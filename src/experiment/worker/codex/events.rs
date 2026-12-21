@@ -3,8 +3,9 @@
 
 use serde::Deserialize;
 
-use super::{Disposition, Observation, Usage, failure, identifier};
+use super::{Observation, Proposal, ProtocolError, identifier};
 use crate::experiment::evaluate::Object;
+use crate::experiment::worker::Usage;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
@@ -47,16 +48,9 @@ struct Item {
     message: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Proposal {
-    pub claim: String,
-    pub source: String,
-}
-
 // Provider error text can contain paths or credentials. Retain only known
 // categories, never the matching line or an excerpt of the transcript.
-pub(super) fn classify(message: &str) -> Option<Disposition> {
+pub(super) fn classify(message: &str) -> Option<ProtocolError> {
     let text = message.to_ascii_lowercase();
     let contains = |patterns: &[&str]| patterns.iter().any(|p| text.contains(p));
     if contains(&[
@@ -67,7 +61,7 @@ pub(super) fn classify(message: &str) -> Option<Disposition> {
         "insufficient credits",
         "too many requests",
     ]) {
-        Some(Disposition::Quota)
+        Some(ProtocolError::Quota)
     } else if contains(&[
         "unauthenticated",
         "unauthorized",
@@ -78,38 +72,42 @@ pub(super) fn classify(message: &str) -> Option<Disposition> {
         "please log in",
         "invalid_api_key",
     ]) {
-        Some(Disposition::Unauthenticated)
+        Some(ProtocolError::Unauthenticated)
     } else if contains(&[
         "refusal",
         "request refused",
         "model refused",
         "content policy",
     ]) {
-        Some(Disposition::Refused)
+        Some(ProtocolError::Refused)
     } else {
         None
     }
 }
 
-fn problem(message: &str) -> Disposition {
-    classify(message).unwrap_or_else(|| failure("Codex reported a failed turn or a model switch"))
+fn problem(message: &str) -> ProtocolError {
+    classify(message).unwrap_or(ProtocolError::Invalid(
+        "Codex reported a failed turn or a model switch",
+    ))
 }
 
-fn observe(model: Option<String>, obs: &mut Observation) -> Result<(), Disposition> {
+fn observe(model: Option<String>, obs: &mut Observation) -> Result<(), ProtocolError> {
     if let Some(model) = model {
         if !identifier(&model) || obs.observed_model.as_ref().is_some_and(|m| *m != model) {
-            return Err(failure("invalid or conflicting Codex model observations"));
+            return Err(ProtocolError::Invalid(
+                "invalid or conflicting Codex model observations",
+            ));
         }
         obs.observed_model = Some(model);
     }
     Ok(())
 }
 
-fn malformed() -> Disposition {
-    failure("malformed, incomplete or unexpected Codex event stream")
+fn malformed() -> ProtocolError {
+    ProtocolError::Invalid("malformed, incomplete or unexpected Codex event stream")
 }
 
-fn decode(bytes: &[u8], obs: &mut Observation) -> Result<Vec<Event>, Disposition> {
+fn decode(bytes: &[u8], obs: &mut Observation) -> Result<Vec<Event>, ProtocolError> {
     // Account for an unambiguous usage report even when another event
     // precludes acceptance. Never combine contradictory terminal reports.
     let mut completed = false;
@@ -132,7 +130,7 @@ fn decode(bytes: &[u8], obs: &mut Observation) -> Result<Vec<Event>, Disposition
             if let Some(Object(counts)) = usage {
                 // The CLI emits default zero counters without a usage
                 // notification. They do not establish a zero-cost turn.
-                if counts.valid() {
+                if counts.valid_legacy() {
                     obs.usage = Some(*counts);
                 } else if !counts.empty() {
                     return Err(malformed());
@@ -147,7 +145,7 @@ fn decode(bytes: &[u8], obs: &mut Observation) -> Result<Vec<Event>, Disposition
     Ok(events)
 }
 
-pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, Disposition> {
+pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, ProtocolError> {
     enum State {
         Initial,
         Thread,
@@ -180,7 +178,7 @@ pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, Dis
                             && item.text.is_none()
                             && item.phase.is_none() => {}
                     "error" => return Err(problem(&item.message.unwrap_or_default())),
-                    "refusal" => return Err(Disposition::Refused),
+                    "refusal" => return Err(ProtocolError::Refused),
                     _ if !matches!(state, State::Turn) || answer.is_some() => {
                         return Err(malformed());
                     }
@@ -213,11 +211,11 @@ pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, Dis
     if !matches!(state, State::Done) {
         return Err(malformed());
     }
-    let message = answer.ok_or_else(|| failure("missing Codex proposal"))?;
-    let Object(proposal): Object<Proposal> =
-        serde_json::from_str(&message).map_err(|_| failure("invalid Codex claim or source"))?;
+    let message = answer.ok_or(ProtocolError::Invalid("missing Codex proposal"))?;
+    let Object(proposal): Object<Proposal> = serde_json::from_str(&message)
+        .map_err(|_| ProtocolError::Invalid("invalid Codex claim or source"))?;
     if proposal.claim.trim().is_empty() || proposal.source.trim().is_empty() {
-        return Err(failure("empty Codex claim or source"));
+        return Err(ProtocolError::Invalid("empty Codex claim or source"));
     }
     Ok(proposal)
 }

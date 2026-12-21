@@ -3,8 +3,8 @@
 
 use super::*;
 
-mod codex;
 mod failures;
+mod live;
 
 const SUBMIT: &str = "tho run propose --project draft/tho.toml --environment ordered.toml --out result --detach --json";
 const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -307,7 +307,7 @@ fn redeliver(f: &Fixture, index: usize) {
             &attempt.id,
             Duration::from_millis(done.elapsed_ms),
             &capture,
-            &worker::codex::Observation::default(),
+            &worker::Observation::default(),
             Ok(answer),
         )
         .unwrap_err();

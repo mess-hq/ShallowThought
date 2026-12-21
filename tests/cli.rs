@@ -509,6 +509,85 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
         &["candidate", "./path"],
         &["candidate"],
         &["run", "propose", "--allow-codex", "--out", "out"],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "claude",
+            "--out",
+            "out",
+        ],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "any",
+            "--environment",
+            "op.toml",
+            "--out",
+            "out",
+        ],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "codex",
+            "--allow-codex",
+            "--environment",
+            "op.toml",
+            "--out",
+            "out",
+        ],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "claude",
+            "--allow-provider",
+            "codex",
+            "--environment",
+            "op.toml",
+            "--out",
+            "out",
+        ],
+        &["resume", "--allow-provider", "claude", id],
+        &["resume", "--environment", "op.toml", id],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "--allow-codex",
+            id,
+        ],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "--trust-local",
+            id,
+        ],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "--candidate-sha256",
+            &digest,
+            id,
+        ],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "./path",
+        ],
         &["resume", "--allow-codex", id],
         &[
             "resume",
@@ -639,6 +718,12 @@ output = "candidate.go"
         "worker = 'automatic'",
         "command = 'touch executed'",
         "worker = 'scripted-ordered'\nnetwork = true",
+        "worker = 'scripted-ordered'\n[claude]\nmodel='hidden'",
+        "worker = 'scripted-sorted'\n[codex]\nargs=['hidden']",
+        "worker = 'claude'\n[claude]\nmodel='sonnet'",
+        "worker = 'claude'\n[codex]",
+        "worker = 'claude'\n[claude]\nexecutable='fixture'\nmodel='claude-sonnet-4-6'\ncli_version='2.1.353'\n[codex]",
+        "worker = 'claude'\n[claude]\nexecutable='fixture'\nmodel='claude-sonnet-4-6'\ncli_version='2.1.353'\nargs=['--tools','default']",
     ] {
         fs::write(&env, format!("version = 1\n{setting}")).unwrap();
         denied(&selected, "operator.toml");
@@ -649,6 +734,12 @@ output = "candidate.go"
         "Codex environment",
     );
     assert!(inspect(root, &["run", "--help"]).contains("--allow-codex"));
+    for command in ["run", "resume"] {
+        let help = inspect(root, &[command, "--help"]);
+        assert!(
+            help.contains("--allow-provider") && help.contains("claude") && help.contains("codex")
+        );
+    }
     assert!(inspect(root, &["resume", "--help"]).contains("--candidate-sha256"));
     for (field, reason) in [
         ("candidate = 'ordered.go'", "choose either"),

@@ -1,7 +1,15 @@
 //! Only the owner can turn a successful terminal event and a settled
 //! workspace into an evaluator submission.
 
-pub(crate) mod codex;
+mod claude;
+mod codex;
+mod live;
+mod provider;
+
+use live::Proposal;
+pub(super) use live::{Observation, Usage};
+pub(crate) use provider::{Launch, Provider};
+pub(super) use provider::{Operator, Runtime, authorize};
 mod scripted;
 pub(crate) use scripted::scripted_worker;
 
@@ -22,40 +30,13 @@ use super::{Error, recovery};
 pub(super) const MAX_ATTEMPTS: usize = 2;
 pub(super) const EVENT_LIMIT: usize = 4096;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub(super) enum Runtime {
-    ScriptedOrdered,
-    ScriptedSorted,
-    Codex,
-}
-
-impl Runtime {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ScriptedOrdered => "scripted-ordered",
-            Self::ScriptedSorted => "scripted-sorted",
-            Self::Codex => "codex",
-        }
-    }
-
-    pub fn attempts(self) -> usize {
-        match self {
-            Self::Codex => 1,
-            Self::ScriptedOrdered | Self::ScriptedSorted => MAX_ATTEMPTS,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Assignment {
     pub question: String,
     pub revision: String,
     pub output: String,
+    #[serde(flatten)]
     pub runtime: Runtime,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub codex: Option<codex::Settings>,
     pub max_attempts: usize,
     pub max_source_bytes: usize,
     pub max_candidate_bytes: usize,
@@ -73,11 +54,7 @@ impl Assignment {
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             && self.output == "candidate.go"
             && self.max_attempts == self.runtime.attempts()
-            && match (&self.codex, self.runtime) {
-                (Some(settings), Runtime::Codex) => settings.valid(),
-                (None, Runtime::ScriptedOrdered | Runtime::ScriptedSorted) => true,
-                _ => false,
-            }
+            && self.runtime.valid()
             && self.max_source_bytes == LIMIT
             && self.max_candidate_bytes == FILE_LIMIT
             && self.max_event_bytes == EVENT_LIMIT
@@ -94,9 +71,8 @@ pub(super) struct Attempt {
     pub id: String,
     pub owner: String,
     pub started_ms: u64,
-    pub usage: Option<codex::Usage>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub observed_model: Option<String>,
+    #[serde(flatten)]
+    pub observation: Observation,
     pub completion: Option<Completion>,
 }
 
@@ -380,9 +356,9 @@ pub(super) fn verify(
         if attempt.id.len() != 32
             || !attempt.id.bytes().all(|b| b.is_ascii_hexdigit())
             || attempt.owner.trim().is_empty()
-            || ((task.codex.is_none() || attempt.completion.is_none())
-                && (attempt.usage.is_some() || attempt.observed_model.is_some()))
-            || attempt.usage.is_some_and(|u| !u.valid())
+            || !attempt
+                .observation
+                .valid(task, attempt.completion.is_some())
             || attempt.started_ms < earliest
             || attempt.started_ms >= deadline_ms
             || (index > 0
@@ -398,15 +374,16 @@ pub(super) fn verify(
         if done.stdout.bytes().len() > LIMIT || done.stderr.bytes().len() > LIMIT {
             return Err(invalid());
         }
-        if let Some(settings) = &task.codex {
+        if let Some(settings) = task.runtime.live() {
             if !done.stderr.bytes().is_empty()
                 || done.stdout.bytes().len() > EVENT_LIMIT
                 || done.disposition == Disposition::Retryable
                 || (done.disposition == Disposition::Accepted
                     && attempt
+                        .observation
                         .observed_model
                         .as_ref()
-                        .is_some_and(|m| *m != settings.model))
+                        .is_some_and(|m| m != settings.model))
             {
                 return Err(invalid());
             }
@@ -455,7 +432,7 @@ fn start(
     local: &Local<'_>,
     store: &Store,
     dispatch: &Dispatch,
-    launch: Option<&codex::Launch>,
+    launch: Option<&Launch>,
     path: &std::ffi::OsStr,
 ) -> Result<super::process::Running, Status> {
     let Material::Awaiting(checks) = &store.material else {
@@ -467,13 +444,8 @@ fn start(
     let assignment = serde_json::to_vec(dispatch).map_err(std::io::Error::other)?;
     fs::write(dir.join("assignment.json"), assignment)?;
     if let Some(launch) = launch {
-        let (mut cmd, input) = codex::command(
-            launch,
-            &dispatch.assignment,
-            &checks.baseline,
-            local.home(),
-            path,
-        )?;
+        let input = live::prompt(local.home(), &dispatch.assignment, &checks.baseline)?;
+        let mut cmd = launch.command(local.home(), path)?;
         local.launch_private(&mut cmd, scratch, input)
     } else {
         local.launch(&mut scripted::command(dir)?, scratch)
@@ -485,7 +457,7 @@ pub(super) fn generate(
     owner: &str,
     retry: Option<&str>,
     cancel: &AtomicBool,
-    launch: Option<&codex::Launch>,
+    launch: Option<&Launch>,
     path: &std::ffi::OsStr,
 ) -> Result<(), Error> {
     let mut guard = recovery::lock(store)?;
@@ -500,7 +472,7 @@ pub(super) fn generate(
         }
     }
     let deadline = Instant::now() + guard.remaining()?;
-    codex::authorize(guard.journal.plan.as_ref(), launch)?;
+    authorize(guard.journal.plan.as_ref(), launch)?;
     let mut local = Local::in_dir(cancel, deadline, &guard.dir, std::ffi::OsStr::new(""))?;
     let attempt_id = guard.begin_worker(owner, retry)?;
     // Start timing only once the intent records its wall-clock start, so the
@@ -522,7 +494,7 @@ pub(super) fn generate(
     super::tests::checkpoint("worker-intent");
     let child = start(&local, &guard, &dispatch, launch, path);
     drop(guard);
-    let mut observation = codex::Observation::default();
+    let mut observation = Observation::default();
     let (capture, answer, workspace) = match child {
         Err(status) => (
             Capture::stopped(status),
@@ -537,8 +509,14 @@ pub(super) fn generate(
             if launch.is_none() {
                 capture = scripted::without_test_banner(capture);
             }
-            let result = if launch.is_some() {
-                codex::normalize(&dispatch, scratch.path(), &mut capture, &mut observation)
+            let result = if let Some(launch) = launch {
+                live::normalize(
+                    launch,
+                    &dispatch,
+                    scratch.path(),
+                    &mut capture,
+                    &mut observation,
+                )
             } else {
                 Ok(())
             }
