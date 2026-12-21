@@ -1,8 +1,10 @@
 # ST.2a · Offline results
 
-[Protocol version 3](PROTOCOL.md) followed a review of the first run. [Its
-controls](#version-3-controls) come first. The measurements in later sections
-are from version 1 with 113 cases.
+[Protocol version 3](https://github.com/mess-hq/ShallowThought/blob/149309f03b721cacd95ea3911f10f0fee39da5ae/examples/ferret/PROTOCOL.md)
+followed a review of the first run. [Its controls](#version-3-controls) come
+first. The measurements in later sections are from version 1 with 113 cases.
+[Version 4](PROTOCOL.md) adds a power check to the measurements and leaves
+these controls unchanged.
 
 ## Version 3 controls
 
@@ -31,9 +33,10 @@ The largest correctness stream is now 49,344 of 65,536 bytes. All managed
 controls share assignment
 `ee840c6372e12f9323efb5b936fea34c13487649a7ce02dd891524a5a4a14b3f`.
 
-**Calibration is outstanding.** The workload did not change, but this shared
-machine exceeded the noise limits under version 1 and was not calibrated
-again. Repeat the controls and calibration on the trial host first.
+**Calibration is on hold.** This shared machine exceeded the noise limits
+under version 1 and was not calibrated again. The [version 3
+series](ST.2b-offline.md) on the trial host met them, but the power source
+changed while it ran. A new one needs approval of version 4 first.
 
 ## Version 1 run
 
@@ -126,7 +129,8 @@ equality removed the difference. The first matched development run also
 passed (mix median −0.43%, median absolute gap 1.19%). The table above
 uses the committed implementation's full series.
 
-**Ready for a matched trial** once version 3 is calibrated on the trial
-host, subject to a separate protocol and live budget decision. No control established a speedup, live model capability,
-human time saving or reason to change Ferret. One file fit these examples.
+**Ready for a matched trial** once version 4 is approved and calibrated on
+the trial host, subject to a separate live budget decision. No control
+established a speedup, live model capability, human time saving or reason
+to change Ferret. One file fit these examples.
 The live response size and time needed for a real review remain unknown.

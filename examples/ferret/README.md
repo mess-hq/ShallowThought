@@ -141,6 +141,18 @@ package declaration changes on import.
 
 ### Measure baseline noise
 
+This step needs macOS on AC power, because the [protocol](PROTOCOL.md)
+requires a known, steady power state. Check it first. The first line should
+name `AC Power` and the second should show `powermode` or `lowpowermode`.
+
+```sh
+pmset -g batt | head -n 1
+pmset -g | grep powermode
+```
+
+On any other host or on battery the script stops before taking a sample
+and leaves no output directory. That does not count as a calibration.
+
 ```sh
 python3 -B "$f/measure.py" "$out/ordinary/baseline/bundle" \
     "$out/managed/baseline/bundle" "$out/noise" --trust-local
@@ -150,7 +162,9 @@ cat "$out/noise/summary.json"
 The assessor's one timing pair is descriptive. Replay rechecks
 correctness. This separate [Go benchmark](benchmark_test.go) runs the
 same predecoded batches on verified frozen files, records all 288 rows
-in `samples.csv` and applies the [frozen rules](PROTOCOL.md). A failed
+in `samples.csv` and applies the [frozen rules](PROTOCOL.md). It reads the
+power state around every pair and lists each change under `power` in
+`summary.json`. `hold` gives the reason a series cannot be used. A failed
 calibration stops the walkthrough. Later comparisons must supply
 `--reviewed SHA_A SHA_B` after both passes, replays and package checks.
 No benchmark changes the recorded verdict.
