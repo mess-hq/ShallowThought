@@ -188,3 +188,24 @@ fn the_parser_reads_each_hunk_by_its_declared_length() {
         assert!(scope::parse(bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn a_binary_section_fails_instead_of_dropping_its_file() {
+    for binary in [
+        "Binary files /dev/null and b/case.rs differ\n",
+        "GIT binary patch\nliteral 0\nHcmV?d00001\n\n",
+    ] {
+        let diff =
+            format!("diff --git a/case.rs b/case.rs\nindex 1111111..2222222 100644\n{binary}");
+        let error = scope::parse(&diff).unwrap_err();
+        assert!(
+            error.to_string().starts_with("line 3 of the diff: "),
+            "{error}"
+        );
+        assert!(error.to_string().contains("binary"), "{error}");
+    }
+
+    // A NUL inside a textual hunk is ordinary content.
+    let diff = format!("{}@@ -1,0 +2 @@\n+const NUL: &str = \"\0\";\n", header());
+    assert!(scope::parse(&diff).unwrap()["case.rs"].adds_all(2, 2));
+}

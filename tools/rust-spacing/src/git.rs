@@ -92,6 +92,9 @@ impl Repo {
             .to_owned();
 
         // Pin every option that user configuration could otherwise change.
+        // `--text` keeps hunks for a Rust file Git would call binary, such as
+        // one with a NUL in a literal or a `-diff` attribute. A binary
+        // section has no hunks, so the file would drop out of the check.
         let diff = git(
             &self.root,
             &[
@@ -101,6 +104,7 @@ impl Repo {
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
+                "--text",
                 "--no-color",
                 "--no-relative",
                 "--unified=0",

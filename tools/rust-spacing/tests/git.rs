@@ -267,6 +267,51 @@ fn a_shallow_merge_checkout_compares_with_its_first_parent() {
 
 #[test]
 #[ignore = "explicit local Git qualification of the changed-boundary gate"]
+fn rust_files_with_nul_characters_are_compared_as_text() {
+    // Valid Rust with a NUL in a string literal, which Git calls binary.
+    let text = format!("{BASE}const NUL: &str = \"\0\";\n");
+    let repo = Repo::new("nul");
+    repo.write("src/lib.rs", &text);
+    repo.commit("base");
+    assert_eq!(repo.spacing(&["check", "--base", "HEAD"]).0, 0);
+
+    repo.write("src/lib.rs", &text.replace("let y = x;", "let y = !x;"));
+    repo.write("src/new.rs", "fn a() {}\nfn b() -> char {\n    '\0'\n}\n");
+    repo.git(&["add", "-N", "src/new.rs"]);
+
+    let (status, out, err) = repo.spacing(&["check", "--base", "HEAD"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(err.contains(" in 2 changed file(s) "), "{err}");
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(out.starts_with("src/lib.rs:3: S002 "), "{out}");
+    assert!(out.contains("\nsrc/new.rs:2: S001 "), "{out}");
+}
+
+#[test]
+#[ignore = "explicit local Git qualification of the changed-boundary gate"]
+fn a_diff_attribute_cannot_hide_a_rust_file() {
+    let repo = Repo::with_base("diff-attribute");
+    repo.write(".gitattributes", "*.rs -diff\n");
+    repo.git(&["mv", "src/lib.rs", "src/moved.rs"]);
+    repo.commit("rename");
+    let (status, out, err) = repo.spacing(&["check", "--base", "main"]);
+    assert_eq!((status, out.as_str()), (0, ""), "{err}");
+
+    repo.write("src/moved.rs", &BASE.replacen("    }\n\n", "    }\n", 1));
+    repo.commit("join");
+    let (status, out, err) = repo.spacing(&["check", "--base", "main"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(out.starts_with("src/moved.rs:6: S002 "), "{out}");
+
+    repo.git(&["rm", "-q", "src/moved.rs"]);
+    repo.commit("delete");
+    let (status, out, err) = repo.spacing(&["check", "--base", "main"]);
+    assert_eq!((status, out.as_str()), (0, ""), "{err}");
+    assert!(err.contains(" in 0 changed file(s) "), "{err}");
+}
+
+#[test]
+#[ignore = "explicit local Git qualification of the changed-boundary gate"]
 fn fixture_commands_leave_an_inherited_repository_unchanged() {
     let outer = Repo::new("outer");
     outer.write("src/lib.rs", BASE);
@@ -278,22 +323,16 @@ fn fixture_commands_leave_an_inherited_repository_unchanged() {
     let before = state(&outer);
 
     let git_dir = outer.dir.join(".git");
-    let index = git_dir.join("index");
-    let objects = git_dir.join("objects");
-
-    // A pre-commit hook names the index. Other callers name the repository.
-    let inherited: [&[(&str, &Path)]; 2] = [
-        &[("GIT_INDEX_FILE", &index)],
-        &[
-            ("GIT_DIR", &git_dir),
-            ("GIT_WORK_TREE", &outer.dir),
-            ("GIT_INDEX_FILE", &index),
-            ("GIT_OBJECT_DIRECTORY", &objects),
-            ("GIT_COMMON_DIR", &git_dir),
-        ],
+    let all = [
+        ("GIT_INDEX_FILE", &git_dir.join("index")),
+        ("GIT_DIR", &git_dir),
+        ("GIT_WORK_TREE", &outer.dir),
+        ("GIT_OBJECT_DIRECTORY", &git_dir.join("objects")),
+        ("GIT_COMMON_DIR", &git_dir),
     ];
 
-    for (at, variables) in inherited.into_iter().enumerate() {
+    // A pre-commit hook names the index. Other callers name the repository.
+    for (at, variables) in [&all[..1], &all[..]].into_iter().enumerate() {
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "fixture_commands_run_in_their_own_repository"])
             .arg("--ignored")
@@ -307,7 +346,7 @@ fn fixture_commands_leave_an_inherited_repository_unchanged() {
         assert!(index == before.1, "{variables:?} changed the index");
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{variables:?}: {output:?}");
+        assert!(output.status.success(), "{output:?}");
         assert!(stdout.contains("test result: ok. 1 passed"), "{stdout}");
     }
 }

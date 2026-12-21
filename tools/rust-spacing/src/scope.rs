@@ -2,7 +2,9 @@
 //!
 //! The diff format is plain unified diff with Git's `a/` and `b/` prefixes.
 //! Nothing here runs Git. A file without hunks, such as a pure rename, has no
-//! changed boundaries, and a new file is changed everywhere.
+//! changed boundaries, and a new file is changed everywhere. A binary
+//! section is an error: its changed lines cannot be read, and leaving the
+//! file out would hide them.
 
 use std::collections::BTreeMap;
 
@@ -124,6 +126,10 @@ pub fn parse(diff: &str) -> Result<BTreeMap<String, FileChange>, DiffError> {
             .ok_or_else(|| error("hunk before a `+++` line"))?;
 
             hunk(&mut lines, change, old, start, new)?;
+        } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+            return Err(error(&format!(
+                "git compared a file as binary, so its changed lines cannot be inspected: {line}"
+            )));
         }
     }
 
