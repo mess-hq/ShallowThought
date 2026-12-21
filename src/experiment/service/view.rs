@@ -49,9 +49,8 @@ enum Outstanding {
 
 #[derive(Serialize, Deserialize)]
 struct WorkerView {
+    #[serde(flatten)]
     runtime: worker::Runtime,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    codex: Option<worker::codex::Settings>,
     assignment_id: String,
     attempts: Vec<WorkerAttempt>,
     candidate_sha256: Option<String>,
@@ -67,8 +66,11 @@ struct WorkerAttempt {
     status: Option<Status>,
     disposition: Option<worker::Disposition>,
     diagnostic: String,
-    usage: Option<worker::codex::Usage>,
+    // Historical status snapshots show unknown model and usage as null.
+    usage: Option<worker::Usage>,
     observed_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_cost_usd: Option<serde_json::Number>,
 }
 
 impl WorkerView {
@@ -76,8 +78,7 @@ impl WorkerView {
         let j = &store.journal;
         let assignment = j.assignment()?;
         Some(Self {
-            runtime: assignment.runtime,
-            codex: assignment.codex.clone(),
+            runtime: assignment.runtime.clone(),
             assignment_id: j.plan_id()?,
             attempts: j
                 .worker_attempts
@@ -99,8 +100,9 @@ impl WorkerView {
                                     .collect()
                             })
                             .unwrap_or_default(),
-                        usage: attempt.usage,
-                        observed_model: attempt.observed_model.clone(),
+                        usage: attempt.observation.usage,
+                        observed_model: attempt.observation.observed_model.clone(),
+                        estimated_cost_usd: attempt.observation.estimated_cost_usd.clone(),
                     }
                 })
                 .collect(),
@@ -277,7 +279,7 @@ impl Snapshot {
             && !paused
         {
             ("retryable", retry.as_str())
-        } else if j.codex() {
+        } else if let Some(live) = j.assignment().and_then(|task| task.runtime.live()) {
             instruction = if j.input_sha256.contains_key("candidate") {
                 format!(
                     "review tho candidate {} and verify SHA-256. Only after approval use tho resume --trust-local --candidate-sha256 SHA {}",
@@ -285,7 +287,8 @@ impl Snapshot {
                 )
             } else {
                 format!(
-                    "generation never started. Only with approval use tho resume --allow-codex --environment FILE {}",
+                    "generation never started. Only with approval use tho resume --allow-provider {} --environment FILE {}",
+                    live.provider.info().name,
                     j.run_id
                 )
             };
@@ -417,10 +420,12 @@ impl Snapshot {
             lines.push(format!("Plan ID      {id}"));
         }
         if let Some(worker) = &self.worker {
-            let kind = match &worker.codex {
+            let kind = match worker.runtime.live() {
                 Some(settings) => format!(
-                    "CLI {} declared, requested {}, read-only",
-                    settings.cli_version, settings.model
+                    "CLI {} declared, requested {}, {}",
+                    settings.cli_version,
+                    settings.model,
+                    settings.provider.info().controls
                 ),
                 None => "scripted fixture".into(),
             };
@@ -442,15 +447,15 @@ impl Snapshot {
                     "Attempt      {} {disposition} (owner {}, elapsed {elapsed}, usage {})",
                     a.id,
                     a.owner,
-                    worker::codex::Usage::describe(a.usage)
+                    worker::Usage::describe(a.usage)
                 ));
-                if worker.codex.is_some() {
+                if let Some(live) = worker.runtime.live() {
                     lines.push(format!(
-                        "Codex        observed model {}, termination {}, cost unknown",
-                        a.observed_model.as_deref().unwrap_or("unknown"),
+                        "{:12} observed model {}, termination {}, CLI estimate (USD) {}, billed charges unknown",
+                        live.provider.info().label, a.observed_model.as_deref().unwrap_or("unknown"),
                         a.status
                             .as_ref()
-                            .map_or_else(|| "unknown".into(), ToString::to_string)
+                            .map_or_else(|| "unknown".into(), ToString::to_string), a.estimated_cost_usd.as_ref().map_or_else(|| "unknown".into(), ToString::to_string)
                     ));
                 }
                 if !a.diagnostic.is_empty() {
@@ -471,7 +476,7 @@ impl Snapshot {
             if let Some(claim) = &worker.claim {
                 lines.push(format!("Worker claim {claim:?}"));
             }
-            if worker.codex.is_some() {
+            if worker.runtime.live().is_some() {
                 lines.push(format!(
                     "Local trust  {}",
                     self.approved_candidate_sha256

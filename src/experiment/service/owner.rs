@@ -37,7 +37,7 @@ impl Worker {
         path: OsString,
         instance: String,
         retry: Option<String>,
-        codex: Option<worker::codex::Launch>,
+        launch: Option<worker::Launch>,
     ) -> Result<Self, Error> {
         let id = store.journal.run_id.clone();
         let generate = matches!(store.material, Material::Awaiting(_));
@@ -53,7 +53,7 @@ impl Worker {
                         &instance,
                         retry.as_deref(),
                         &cancel,
-                        codex.as_ref(),
+                        launch.as_ref(),
                         &path,
                     )?;
                 }
@@ -208,7 +208,7 @@ impl Owner {
         store: Store,
         path: OsString,
         retry: Option<String>,
-        codex: Option<worker::codex::Launch>,
+        launch: Option<worker::Launch>,
     ) -> Result<(), Error> {
         let worker = Worker::start(
             store,
@@ -216,7 +216,7 @@ impl Owner {
             path,
             self.instance.clone(),
             retry,
-            codex,
+            launch,
         )?;
         self.expires.remove(&worker.id);
         self.errors.remove(&worker.id);
@@ -299,7 +299,7 @@ impl Owner {
         let reply = accepted(&store);
         #[cfg(test)]
         super::super::tests::checkpoint("dispatch");
-        self.launch(store, search, None, submission.codex().cloned())
+        self.launch(store, search, None, submission.launch().cloned())
             .map_err(|e| {
                 invalid(format!(
                     "{} accepted, dispatch failed ({e}). Inspect with tho status {}",
@@ -402,7 +402,7 @@ impl Owner {
             }
             self.available(Some(id))?;
             recovery::check_context(&store, &self.build, || process::context(&path))?;
-            let codex = match control {
+            let launch = match control {
                 Control::Generate(launch) => Some(*launch),
                 Control::Resume {
                     candidate_sha256, ..
@@ -414,7 +414,7 @@ impl Owner {
             };
             store.journal.managed = Some(Managed::Open);
             store.save()?;
-            self.launch(store, path, retry, codex)?;
+            self.launch(store, path, retry, launch)?;
         }
         Ok(())
     }
@@ -468,16 +468,18 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
     match control {
         Control::Generate(launch) => {
             if !j.worker_attempts.is_empty() || !matches!(store.material, Material::Awaiting(_)) {
-                return Err(invalid("Codex generation requires an unstarted assignment"));
+                return Err(invalid(
+                    "provider generation requires an unstarted assignment",
+                ));
             }
-            worker::codex::authorize(j.plan.as_ref(), Some(launch))
+            worker::authorize(j.plan.as_ref(), Some(launch))
         }
         Control::Resume {
             candidate_sha256, ..
-        } if j.codex() => {
-            let digest = j.input_sha256.get("candidate").ok_or_else(|| invalid(
-                "no Codex candidate. Only unstarted generation can resume with --allow-codex --environment FILE",
-            ))?;
+        } if let Some(live) = j.assignment().and_then(|a| a.runtime.live()) => {
+            let digest = j.input_sha256.get("candidate").ok_or_else(|| invalid(format!(
+                "no accepted candidate. Only unstarted generation can resume with {} and --environment FILE", live.provider.info().grant
+            )))?;
             if candidate_sha256.as_ref() != Some(digest) {
                 return Err(invalid(
                     "review the frozen source with tho candidate and supply its matching --candidate-sha256",
@@ -488,7 +490,7 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
         Control::Resume {
             candidate_sha256: Some(_),
             ..
-        } => Err(invalid("--candidate-sha256 requires a Codex assignment")),
+        } => Err(invalid("--candidate-sha256 requires a live assignment")),
         _ => Ok(()),
     }
 }

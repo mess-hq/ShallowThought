@@ -509,6 +509,85 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
         &["candidate", "./path"],
         &["candidate"],
         &["run", "propose", "--allow-codex", "--out", "out"],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "claude",
+            "--out",
+            "out",
+        ],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "any",
+            "--environment",
+            "op.toml",
+            "--out",
+            "out",
+        ],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "codex",
+            "--allow-codex",
+            "--environment",
+            "op.toml",
+            "--out",
+            "out",
+        ],
+        &[
+            "run",
+            "propose",
+            "--allow-provider",
+            "claude",
+            "--allow-provider",
+            "codex",
+            "--environment",
+            "op.toml",
+            "--out",
+            "out",
+        ],
+        &["resume", "--allow-provider", "claude", id],
+        &["resume", "--environment", "op.toml", id],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "--allow-codex",
+            id,
+        ],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "--trust-local",
+            id,
+        ],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "--candidate-sha256",
+            &digest,
+            id,
+        ],
+        &[
+            "resume",
+            "--allow-provider",
+            "claude",
+            "--environment",
+            "op.toml",
+            "./path",
+        ],
         &["resume", "--allow-codex", id],
         &[
             "resume",
@@ -639,6 +718,12 @@ output = "candidate.go"
         "worker = 'automatic'",
         "command = 'touch executed'",
         "worker = 'scripted-ordered'\nnetwork = true",
+        "worker = 'scripted-ordered'\n[claude]\nmodel='hidden'",
+        "worker = 'scripted-sorted'\n[codex]\nargs=['hidden']",
+        "worker = 'claude'\n[claude]\nmodel='sonnet'",
+        "worker = 'claude'\n[codex]",
+        "worker = 'claude'\n[claude]\nexecutable='fixture'\nmodel='claude-sonnet-4-6'\ncli_version='2.1.353'\n[codex]",
+        "worker = 'claude'\n[claude]\nexecutable='fixture'\nmodel='claude-sonnet-4-6'\ncli_version='2.1.353'\nargs=['--tools','default']",
     ] {
         fs::write(&env, format!("version = 1\n{setting}")).unwrap();
         denied(&selected, "operator.toml");
@@ -649,6 +734,12 @@ output = "candidate.go"
         "Codex environment",
     );
     assert!(inspect(root, &["run", "--help"]).contains("--allow-codex"));
+    for command in ["run", "resume"] {
+        let help = inspect(root, &[command, "--help"]);
+        assert!(
+            help.contains("--allow-provider") && help.contains("claude") && help.contains("codex")
+        );
+    }
     assert!(inspect(root, &["resume", "--help"]).contains("--candidate-sha256"));
     for (field, reason) in [
         ("candidate = 'ordered.go'", "choose either"),
@@ -681,4 +772,82 @@ output = "candidate.go"
         .code(),
         Some(2)
     );
+}
+
+#[test]
+fn preflight_checks_only_the_selected_login_and_never_prints_native_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let args = ["preflight", "claude", "--environment", "operator.toml"];
+    assert!(inspect(root, &["preflight", "--help"]).contains("login"));
+    for invalid in [
+        &args[..1],
+        &args[..2],
+        &["preflight", "any", "--environment", "operator.toml"],
+    ] {
+        assert_eq!(offline(root, invalid).status.code(), Some(2));
+    }
+    fs::write(
+        root.join("operator.toml"),
+        r#"version=1
+worker="claude"
+[claude]
+executable="fixture"
+cli_version="2.1.353"
+model="claude-sonnet-4-6"
+"#,
+    )
+    .unwrap();
+    let fixture = root.join("fixture");
+    fs::write(
+        &fixture,
+        include_bytes!("../src/experiment/tests/interruptions/daemon/generated/provider.sh"),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("mode"), "normal").unwrap();
+    fs::write(
+        root.join(if cfg!(target_os = "macos") {
+            "require-user"
+        } else {
+            "omit-user"
+        }),
+        "",
+    )
+    .unwrap();
+    let preflight = || {
+        Command::new(env!("CARGO_BIN_EXE_tho"))
+            .args(args)
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("USER", "private-marker")
+            .env("ANTHROPIC_API_KEY", "private-marker")
+            .env("PATH", root)
+            .output()
+            .unwrap()
+    };
+    let allowed = preflight();
+    assert!(allowed.status.success() && allowed.stderr.is_empty());
+    assert_eq!(
+        allowed.stdout,
+        b"Claude Code subscription authentication confirmed. No generation authorized\n"
+    );
+    fs::write(root.join("status-json"), r#"{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","apiKeySource":"/login managed key","subscriptionType":null,"email":"private-marker"}"#).unwrap();
+    let refused = preflight();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    assert_eq!(
+        refused.stderr,
+        b"tho: Claude Code subscription authentication unconfirmed. Generation was not started\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("preflights")).unwrap(),
+        "status\nstatus\n"
+    );
+    for file in ["workers", "prompt", ".tho", "publications"] {
+        assert!(!root.join(file).exists());
+    }
 }

@@ -61,6 +61,25 @@ execution policy.
   Go wrapper. Each of the three runs had separate authorization and one
   generation.
 
+**Shared CLI workers (ST.1h).** [Switch between Claude Code and Codex](docs/investigations.md#switch-between-claude-code-and-codex)
+on the same pinned assignment. A named grant authorizes one generation.
+Execution requires the reviewed digest on that run, even if another run
+produced identical bytes.
+
+- **Deterministic evidence.** [Both executable doubles](docs/investigations.md#verify-the-adapter-offline)
+  produced distinct plan IDs and identical candidate digests per control.
+  Each ordered run recovered from owner loss, passed six cases in five Go
+  calls and published once. Each sorted run failed in three calls without
+  timing and published once. All four copies replayed without either CLI.
+  New Codex writes stay on v4. Claude and the [test-only third adapter](docs/providers.md)
+  share v5. [Claude preflight](docs/investigations.md#use-one-claude-code-worker)
+  and the managed worker use the same subscription check. On macOS both
+  derive `USER` from the effective user ID. Fifteen denial cases made
+  zero generation and evaluator calls in both paths.
+- **Live Claude qualification pending.** Verify a subscription login,
+  controls and no extra charges before a separately approved turn.
+  Keep review and execution approval inside the original deadline.
+
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?
 
@@ -83,8 +102,8 @@ effort with the fixed plan.
 
 ## ST.4 · Test diversity
 
-Evaluate a second runtime and optional model pools against the best
-single-agent run. Account for the extra effort and cost.
+Compare runtimes and optional model pools against the best single-agent
+run. ST.1h supplies the second runtime. Account for the extra effort and cost.
 
 **Decision** — Which combinations, if any, improve results enough to keep?
 

@@ -20,6 +20,16 @@ const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit suppli
 const WORKER_LIMITATIONS: &str = "Scripted fixture only. No model capability is measured. Provider usage is unknown. Trusted local code with separate workspaces, no sandbox, network isolation or memory limit. Correctness covers only the specified cases. One timing pair does not establish a speedup.";
 const CODEX_LIMITATIONS: &str = "One Codex CLI generation attempt. The operator reports the CLI version. Read-only requests and separate workspaces do not guarantee blind evaluation. Internal transport retries and cost are unknown. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup.";
 
+const LIVE_LIMITATIONS: &str = "One CLI generation attempt. The operator declares the CLI version and requests a model. Runtime controls do not guarantee blind evaluation or a spending cap. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup.";
+
+fn worker_limitations(version: u32) -> &'static str {
+    match version {
+        3 => WORKER_LIMITATIONS,
+        4 => CODEX_LIMITATIONS,
+        _ => LIVE_LIMITATIONS,
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Submission {
@@ -293,20 +303,14 @@ impl Bundle {
     }
 
     pub fn include_worker(&mut self, evidence: WorkerEvidence) {
-        let codex = self
+        self.record.version = self
             .record
             .plan
             .as_ref()
             .and_then(|p| p.effective.assignment.as_ref())
-            .is_some_and(|a| a.codex.is_some());
-        self.record.version = if codex { 4 } else { 3 };
+            .map_or(3, |a| a.runtime.evidence_version());
         self.record.worker = Some(evidence);
-        self.record.limitations = if codex {
-            CODEX_LIMITATIONS
-        } else {
-            WORKER_LIMITATIONS
-        }
-        .into();
+        self.record.limitations = worker_limitations(self.record.version).into();
     }
 
     pub fn append(&mut self, step: Step, elapsed_ms: u64, capture: &Capture) {
@@ -398,38 +402,35 @@ impl Saved {
             (2, Some(plan), None) => {
                 plan.effective.assignment.is_none() && record.limitations == LIMITATIONS
             }
-            (version @ (3 | 4), Some(plan), Some(evidence)) => {
+            (version @ 3..=5, Some(plan), Some(evidence)) => {
+                let task = plan
+                    .effective
+                    .assignment
+                    .as_ref()
+                    .ok_or_else(|| Error::Invalid("missing worker assignment".into()))?;
+                let live = task.runtime.live().is_some();
                 let authorized = match &evidence.approved_candidate_sha256 {
-                    Some(hash) => {
-                        version == 4 && record.input_sha256.get("candidate") == Some(hash)
-                    }
+                    Some(hash) => live && record.input_sha256.get("candidate") == Some(hash),
                     // An expired or cancelled review can publish without
                     // ever admitting even the version check.
                     None => {
-                        version == 3
+                        !live
                             || matches!(
                                 record.attempts.as_slice(),
                                 [Attempt {
                                     step: Step::Version,
                                     status: Status::Timeout | Status::Cancelled,
                                     elapsed_ms: 0,
+                                    stdout_sha256,
+                                    stderr_sha256,
                                     ..
-                                }]
+                                }] if stdout_sha256 == &digest(&[]) && stderr_sha256 == stdout_sha256
                             )
                     }
                 };
                 authorized
-                    && plan
-                        .effective
-                        .assignment
-                        .as_ref()
-                        .is_some_and(|a| a.codex.is_some() == (version == 4))
-                    && record.limitations
-                        == if version == 4 {
-                            CODEX_LIMITATIONS
-                        } else {
-                            WORKER_LIMITATIONS
-                        }
+                    && task.runtime.evidence_version() == version
+                    && record.limitations == worker_limitations(version)
                     && worker::accepted(&evidence.attempts)
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
             }

@@ -1,0 +1,88 @@
+# Adding a CLI worker
+
+A provider answers one frozen assignment. It has no authority to approve
+a candidate, choose a retry or determine the verdict. For operator commands
+see [the walkthrough](investigations.md#switch-between-claude-code-and-codex).
+
+## Where decisions live
+
+| Decision | Owner |
+| --- | --- |
+| What the worker receives | [Definition resolution](../src/experiment/definition.rs) pins the question, revision, inputs and limits. The [shared prompt and schema](../src/experiment/worker/live.rs) give both CLIs the same task. |
+| Which CLI may start | [Registration and authorization](../src/experiment/worker/provider.rs) separate the portable `Runtime` from the operator table, named grant and private login context. The client and owner resolve the inputs. The owner checks the grant, effective settings and ceiling again before intent. |
+| How to propose | [Codex](../src/experiment/worker/codex.rs) and [Claude Code](../src/experiment/worker/claude.rs) supply typed settings, commands and native decoders. Claude also supplies a [subscription check](../src/experiment/worker/claude/auth.rs). Its private result cannot grant execution. A decoder fills observations even on a failed turn where possible. It returns a `Proposal` or a non-retryable `ProtocolError` with a fixed diagnostic. |
+| Whether an answer is admissible | The [worker owner](../src/experiment/worker.rs) records intent. The [supervisor](../src/experiment/process.rs) enforces the deadline, stream bounds, cancellation and cleanup. The shared live path consumes private streams, checks termination and model agreement, writes the file and hashes it. The owner verifies the canonical event, attempt and workspace. |
+| Whether local code can run | The [store](../src/experiment/store.rs) derives review from the live assignment. It commits the proposal, evidence and pause together. A [control](../src/experiment/service/owner.rs) names the run and reviewed digest. Recovery validates the saved grant and evaluator admission rechecks it before each step. |
+| What was proved | The existing [assessor](../src/experiment/evaluate.rs) checks frozen inputs. [Bundle verification](../src/experiment/bundle.rs) checks linkage and approval before offline replay. A claim never supplies an observation. |
+
+## Add one more built-in
+
+[Echo](../src/experiment/worker/provider/echo.rs) is a test-only third
+protocol. Its fixed fixture executable returns a bare JSON object. It
+has no login, model observation or usage report. The test goes through
+real grant parsing, owner death, paused recovery, independent evaluation,
+v5 publication and replay after removing the executable.
+
+1. Add `src/experiment/worker/<name>.rs` and declare it in
+   [worker.rs](../src/experiment/worker.rs). Define a strict operator
+   table, portable settings and validation. Bind the executable selector
+   by digest and version the effective policy. Keep login paths transient.
+   Describe the controls and required grant in `Info`. Build a command
+   directly in the private directory and decode bounded streams. Never
+   spawn, persist a transcript or supply a verdict from the adapter.
+2. In [worker/provider.rs](../src/experiment/worker/provider.rs) register
+   the name and metadata in `Provider`, the v5 `provider` settings in
+   `Runtime` (`live`, `valid`, `name`) and the typed table in `Operator`
+   (`runtime`). Route login capture, command creation and decoding through
+   `Launch`. The CLI value list and operator table follow the enum tags.
+   The compiler checks the explicit matches. Echo lives under `provider/`
+   to keep its module declaration and registrations behind `cfg(test)`.
+3. Extend the [conformance suite](../src/experiment/tests/interruptions/daemon/generated/live.rs)
+   and [executable double](../src/experiment/tests/interruptions/daemon/generated/provider.sh).
+   Add native success and failure cases under `generated/live/`, including
+   partial observations, private markers and contradictory reports. Run
+   [the offline checks](investigations.md#verify-the-adapter-offline)
+   before requesting any live qualification. Update the operator example
+   and the qualification status in the roadmap.
+
+One worker attempt admits at most one generation process, a private
+stdin prompt, one bounded result and one Go file. Claude's `Invocation`
+also provides a `Preflight` command and a predicate over its private
+stdout. The manual check and the managed owner use that same code. The
+owner records one intent before starting either child, supervises each
+group separately and rechecks controls before dispatching the prompt.
+No login result is cached or copied into evidence. Codex and Echo have
+no preflight. Tool sessions and multiple files need a separate design.
+
+## Compatibility
+
+The effective plan's serialized field names and order participate in its
+ID. Keep the v1 JSON and v2 supplied-input records, v3 scripted runtime tags
+and v4 `runtime: "codex"` with `codex` settings intact. New Codex writes
+still use v4, including the historical report and limitations. New live
+workers use v5 with a runtime tag and `provider` settings. New readers
+still need to know that tag and policy. Unknown tags and schemas fail
+before execution. Never infer approval from a format number.
+
+New Claude assignments bind `restricted-print-v2` to the plan ID. The
+earlier `restricted-print-v1` remains readable for inspection and replay.
+An operator file cannot select the old policy or use a new generation
+grant to launch that earlier assignment.
+
+[ST.1g fixtures](../src/experiment/tests/st1g.rs) pin preview identities,
+a paused journal and exact publication bytes from `f220b6a`. The daemon
+[protocol](../src/experiment/service/mod.rs) is now 4 because generation
+requests and inspection replies changed. A busy incompatible owner keeps
+its slot. Use its original client until idle. Cross-build inspection of
+supported offline evidence is possible. Resumption still requires the
+original build, PATH, shell and evaluator tools.
+
+To exercise busy handover in both directions, build the ST.1g merge commit
+separately and set `THO_ST1G` to its absolute release binary path.
+
+```sh
+cargo test --locked --lib st1g
+THO_ST1G="${THO_ST1G:?supply the ST.1g binary}" \
+  cargo test --locked --release --test managed st1g_busy -- --ignored --nocapture
+cargo test --locked --lib a_third_protocol
+```

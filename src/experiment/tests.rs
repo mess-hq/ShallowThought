@@ -2,6 +2,7 @@
 //! evaluator, toolchain, shell or provider.
 
 mod interruptions;
+mod st1g;
 pub(super) use interruptions::checkpoint;
 
 use std::fs;

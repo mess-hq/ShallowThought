@@ -592,7 +592,7 @@ fn stale_success_cannot_fill_an_outstanding_second_attempt() {
                 attempt,
                 Duration::from_millis(1),
                 &capture,
-                &worker::codex::Observation::default(),
+                &worker::Observation::default(),
                 Ok(answer),
             )
             .unwrap_err();
@@ -630,7 +630,7 @@ fn completion_beyond_the_recorded_budget_settles_as_expired() {
             &attempt.id,
             Duration::from_millis(over),
             &capture,
-            &worker::codex::Observation::default(),
+            &worker::Observation::default(),
             Ok(answer),
         )
         .unwrap();

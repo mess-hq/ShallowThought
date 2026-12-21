@@ -148,13 +148,13 @@ impl<'a> Local<'a> {
         self.home.path()
     }
 
-    // The private prompt and its response stay out of partial diagnostics.
+    // Private prompts, login checks and replies stay out of partial diagnostics.
     // Accept this stream only when the writer has actually closed its pipes.
     pub fn launch_private(
         &self,
         command: &mut Command,
         scratch: TempDir,
-        input: fs::File,
+        input: impl Into<Stdio>,
     ) -> Result<Running, Status> {
         self.launch_with_input(command.stdin(input), scratch, true)
     }

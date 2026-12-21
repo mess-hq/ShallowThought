@@ -74,16 +74,24 @@ does the run acquire a candidate digest. The evaluator then checks behavior.
 See the [sorted control and sample report](docs/investigations.md#sample-report)
 and [reproduce the crash after acceptance](docs/investigations.md#reproduce-worker-recovery).
 
-The [Codex CLI walkthrough](docs/investigations.md#use-one-codex-worker)
-uses the same assignment with a separate operator file. Preview it offline.
-Only `--allow-codex` authorizes generation. A valid answer **pauses before
-any local execution**. Inspect the exact source with `tho candidate RUN_ID`
-and verify its SHA-256 before granting local trust. The fixture's 240 seconds
-include review. Keep the Go toolchain and any logging wrapper unchanged
-through resume. In a [300-second live run](docs/investigations.md#live-qualification),
-one Codex proposal survived owner loss, passed all six cases and replayed
-after cleanup without another model call. The [offline controls](docs/investigations.md#verify-the-adapter-offline)
-also demonstrate rejection of an incorrect proposal.
+To [switch between Claude Code and Codex](docs/investigations.md#switch-between-claude-code-and-codex),
+change the operator file and preview the same pinned campaign offline.
+For Claude Code, check the selected executable with
+`tho preflight claude --environment ../claude.toml`. This runs only a
+private login check. The owner repeats it before sending the assignment
+and stops if Claude Code cannot confirm an active subscription login.
+Generation needs the matching `--allow-provider claude` or
+`--allow-provider codex` grant. `--allow-codex` remains a Codex-only alias.
+An accepted proposal **pauses before any local evaluation**. Review the
+exact file with `tho candidate RUN_ID` and approve its SHA-256 for that run.
+The fixture's 240 seconds include review. Keep the build, PATH and tools
+unchanged through resume.
+
+Both adapters passed the [offline controls](docs/investigations.md#verify-the-adapter-offline)
+with executable doubles and real Go. [Live Claude qualification](docs/investigations.md#use-one-claude-code-worker)
+is pending. The [earlier live Codex run](docs/investigations.md#live-qualification)
+passed all six cases and replayed after cleanup. See the
+[provider guide](docs/providers.md) for the shared boundary and extension test.
 
 ## Start in one terminal and return in another
 
@@ -150,7 +158,8 @@ uses the calling shell's paths and tool search order. Both modes use the
 same evaluator, process supervision and frozen inputs. JSON submissions
 keep their five-minute budget and portable v1 record. Named campaigns
 can request shorter budgets. Their records include the plan in v2 for
-supplied candidates, v3 for scripted workers and v4 for Codex. A waiting
+supplied candidates, v3 for scripted workers, v4 for Codex and v5 for
+Claude Code. A waiting
 foreground client exits 1 with an unresolved result at the review pause.
 
 ### Inspect and control an experiment
@@ -180,8 +189,8 @@ and `next_action` before making another decision.
 | `tho pause RUN_ID` | Persist the pause. The active attempt settles under `pause_pending`. A decisive result can still publish. |
 | `tho candidate RUN_ID` | Write the exact accepted worker file to stdout. Redirect to a file for review. |
 | `tho resume --trust-local RUN_ID` | Continue missing steps for a supplied or scripted candidate with the original build, tools and deadline. |
-| `tho resume --trust-local --candidate-sha256 SHA RUN_ID` | Allow local evaluation of the reviewed Codex candidate only if its digest matches. |
-| `tho resume --allow-codex --environment FILE RUN_ID` | Authorize the original Codex assignment only if no worker attempt was ever admitted. |
+| `tho resume --trust-local --candidate-sha256 SHA RUN_ID` | Allow local evaluation of this run's reviewed CLI proposal only if its digest matches. |
+| `tho resume --allow-provider NAME --environment FILE RUN_ID` | Authorize the original `claude` or `codex` selection only if no worker attempt was ever admitted. |
 | `tho retry --trust-local RUN_ID ATTEMPT_ID` | Authorize one more scripted attempt after a confirmed retryable failure. Use the ID shown by status. |
 | `tho cancel RUN_ID` | Permanently close admission and ask the owner to stop the active group. Check `cleanup` for confirmation. |
 
@@ -416,8 +425,9 @@ The versioned `record.json` lists the build, commands, status, elapsed time,
 SHA-256 digests and verdict. For named campaigns it also contains the
 [effective plan and definition digests](docs/investigations.md#what-the-plan-id-covers).
 For a generated candidate, inspect `worker.attempts` for ownership, elapsed
-time and the terminal event. Codex records contain the normalized response,
-available usage and any observed model. Provider transcripts are discarded.
+time and the terminal event. Live worker records contain the normalized
+response, available usage and any observed model. A Claude cost estimate
+does not establish billed charges. Provider transcripts are discarded.
 Replay verifies this evidence
 and uses the retained candidate without Git, the worker or service state.
 Each attempted step has raw `.stdout` and
