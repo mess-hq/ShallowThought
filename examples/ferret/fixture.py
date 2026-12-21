@@ -1,4 +1,4 @@
-"""Frozen public inputs, trusted contract and the three offline answers."""
+"""Frozen public inputs, trusted contract and the four offline answers."""
 import hashlib
 import json
 from pathlib import Path
@@ -64,6 +64,17 @@ def control(name):
 \t\ts = s[size:]
 """)
         return checked(source, PIN["replacement"])
+    if name == "mutation":
+        # Correct output, but the caller's string is overwritten. Go shares
+        # one read-only copy of each single-byte string, so leave those alone.
+        source = source.replace(b'import "strings"', b'import (\n\t"strings"\n\t"unsafe"\n)')
+        source = source.removesuffix(b"}\n") + b"""
+\tif len(s) > 1 {
+\t\tclear(unsafe.Slice(unsafe.StringData(s), len(s)))
+\t}
+}
+"""
+        return checked(source, PIN["mutation"])
     require(name == "baseline", "unknown control")
     return checked(source, PIN["checks"]["baseline"])
 

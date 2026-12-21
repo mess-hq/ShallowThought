@@ -17,7 +17,7 @@ class FixtureTests(unittest.TestCase):
     def test_inputs_match_the_frozen_protocol(self):
         baseline = control("baseline")
         wrong = control("wrong")
-        self.assertEqual(len({baseline, wrong, control("replacement")}), 3)
+        self.assertEqual(len({baseline, wrong, control("replacement"), control("mutation")}), 4)
         self.assertTrue(public("prompt.txt").endswith(baseline))
         self.assertNotIn(b"dedup", public("prompt.txt"))
         self.assertNotIn(wrong, public("prompt.txt"))

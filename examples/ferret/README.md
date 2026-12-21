@@ -1,7 +1,7 @@
 # Rehearse Ferret string quoting
 
 Can Ferret append quoted strings faster without changing a byte or
-increasing allocations? Run the same three known answers through an
+increasing allocations? Run the same four known answers through an
 ordinary Codex workflow and a managed one. This is an **offline** check
 of the workflows. See the [control results and noise](RESULTS.md) and
 the [frozen ST.2b protocol](PROTOCOL.md) for a separately authorized comparison.
@@ -33,6 +33,7 @@ python3 -B "$f/rehearse.py" ordinary "$out/ordinary"
 cat "$out/ordinary/baseline/bundle/report.txt"
 cat "$out/ordinary/wrong/bundle/report.txt"
 cat "$out/ordinary/replacement/bundle/report.txt"
+cat "$out/ordinary/mutation/bundle/report.txt"
 ```
 
 [Direct generation](ordinary.py) starts one executable per control in a
@@ -50,6 +51,7 @@ python3 -B "$f/rehearse.py" managed "$out/managed"
 cat "$out/managed/baseline/bundle/report.txt"
 cat "$out/managed/wrong/bundle/report.txt"
 cat "$out/managed/replacement/bundle/report.txt"
+cat "$out/managed/mutation/bundle/report.txt"
 ```
 
 [The rehearsal](rehearse.py) checks the preview, detaches from the real
@@ -65,7 +67,7 @@ start from one assignment with no submitted answer.
 ### Inspect the evidence
 
 ```sh
-for control in baseline wrong replacement; do
+for control in baseline wrong replacement mutation; do
     a="$out/ordinary/$control"
     b="$out/managed/$control"
     for file in prompt.txt argv.txt response.schema.json; do
@@ -95,6 +97,7 @@ inspect `bundle/record.json` and the adjacent streams.
 | Byte-identical [baseline](baseline.go) | Pass 115 cases | 5 | 2 |
 | Spell a tab as `\u0009` | Reject on `tab` | 3 | 0 |
 | Count a valid U+FFFD as malformed | Reject on `replacement` | 3 | 0 |
+| Overwrite the input through `unsafe` | Reject on `ascii` | 3 | 0 |
 
 The second file passes printable ASCII and still outputs valid JSON.
 For input `[0, 0, 0, 1, 9]` the builder must contain `[34, 92, 116, 34]`
@@ -106,6 +109,10 @@ The third file decodes by hand and ignores the width that Go returns with
 `utf8.RuneError`. It handles malformed input correctly but turns one valid
 U+FFFD into three. For `[0, 0, 0, 3, 239, 191, 189]` the builder must
 contain `[34, 239, 191, 189, 34]`.
+
+The fourth file writes the correct bytes and then clears the string it was
+given. The report shows matching output and `input mutated to` with zeros.
+This check does not detect other uses of `unsafe`, so review the source.
 
 ### Verify against the original package
 
@@ -179,8 +186,8 @@ production frequency trace or evidence of an end-to-end bottleneck.
 - [corpus.py](corpus.py) serializes v1 integer lists losslessly. Each
   frame is a big-endian unsigned 16-bit length followed by raw bytes.
   Frame zero seeds a fresh builder verbatim. Each remaining frame calls
-  the real function once. Compare **all** builder bytes and the unchanged
-  input vector. Python JSON quoting with literal Unicode gives the expected
+  the real function once. Compare **all** builder bytes. After those calls,
+  frame the same strings again and compare them with the input vector. Python JSON quoting with literal Unicode gives the expected
   bytes after replacing each malformed byte with one U+FFFD. The 19 fixed
   cases include all 32 control bytes, delimiters, prefixes, empty strings,
   mixed text, invalid UTF-8, a valid U+FFFD and repeated calls. Another 96 use deterministic

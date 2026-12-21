@@ -1,13 +1,18 @@
-# ST.2b · One matched pair, version 2
+# ST.2b · One matched pair, version 3
 
 **Frozen proposal.** Live budget and final approval are pending. Obtain
 both before either prompt. Record the reviewed Git revision and binary
 digests. Any change needs a new protocol before generation. Never move a
 threshold after seeing a proposal.
 
-Version 2 replaces version 1 before any generation. It adds two cases with
-a valid U+FFFD and a control that corrupts it, and the ordinary handoff now
-enforces the shared admission limits. Workloads and thresholds are the same.
+Version 3 replaces both earlier versions before any generation. Workloads
+and thresholds are the same throughout.
+
+- Version 2 added two cases with a valid U+FFFD and a control that corrupts
+  it. The ordinary handoff began to enforce the shared admission limits.
+- Version 3 compares the strings each file received, after its calls, with
+  the original input. Earlier versions echoed the contract, so that check
+  could not fail. A fourth control overwrites its input.
 
 ## Allocate the pair
 

@@ -1,4 +1,4 @@
-"""One offline workflow at a time. Only the three pinned controls may execute."""
+"""One offline workflow at a time. Only the four pinned controls may execute."""
 import argparse
 import json
 import os
@@ -19,6 +19,10 @@ COUNTEREXAMPLES = {
     "replacement": ("case      replacement", "input     [0, 0, 0, 3, 239, 191, 189]",
                     "expected  [34, 239, 191, 189, 34]",
                     "actual    [34, 239, 191, 189, 239, 191, 189, 239, 191, 189, 34]"),
+    "mutation": ("case      ascii", "input     [0, 0, 0, 6, 70, 101, 114, 114, 101, 116]",
+                 "expected  [34, 70, 101, 114, 114, 101, 116, 34]",
+                 "actual    [34, 70, 101, 114, 114, 101, 116, 34]",
+                 "input mutated to [0, 0, 0, 6, 0, 0, 0, 0, 0, 0]"),
 }
 GO_LOG = """#!/bin/sh
 set -eu

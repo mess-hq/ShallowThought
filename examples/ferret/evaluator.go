@@ -59,6 +59,19 @@ func (c stringCase) frames() ([]string, error) {
 	return parts, nil
 }
 
+// Rebuild the input from the strings a candidate received. The contract's
+// own copy never reaches writeString, so it cannot show a change.
+func encodeFrames(parts []string) []int {
+	var data []int
+	for _, s := range parts {
+		data = append(data, len(s)>>8, len(s)&0xff)
+		for i := range len(s) {
+			data = append(data, int(s[i]))
+		}
+	}
+	return data
+}
+
 func appendStrings(parts []string) string {
 	var buf strings.Builder
 	buf.WriteString(parts[0])
@@ -80,7 +93,7 @@ func (c stringContract) checkStrings() ([]stringObservation, error) {
 		for i := range actual {
 			actual[i] = int(got[i])
 		}
-		rows = append(rows, stringObservation{test.Name, actual, test.Input})
+		rows = append(rows, stringObservation{test.Name, actual, encodeFrames(parts)})
 	}
 	return rows, nil
 }
