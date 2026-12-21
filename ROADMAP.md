@@ -96,6 +96,22 @@ escape spelling, a corrupted U+FFFD and a changed input before timing.
 The [matched trial](examples/ferret/PROTOCOL.md) requires separate approval.
 Human savings and solution quality are unknown.
 
+**Matched trial on hold (ST.2b).** During the [only v3 calibration](examples/ferret/ST.2b-offline.md)
+the host switched from battery to AC. All six groups met the numerical
+limits, but equal sampling conditions remain unverified. Both live turns
+are unused. The [v4 proposal](examples/ferret/PROTOCOL.md) adds power
+checks and requires separate approval before a new calibration and a
+separately approved live budget. The v3 samples stay out of future series.
+
+**Choose one follow-up (ST.2c).** A person supplies the question, trusted
+code, hypotheses, exact predictions, allowed inputs and budget. Delegate
+one decision to the owner. After an independent check it runs the unused
+input that best separates the surviving explanations, or explains why it
+stopped. In the [offline controls](examples/follow-up/README.md), one
+rejection leads to line feed and another to the euro sign. The choice
+survives owner loss and can be checked from the bundle alone. These known
+examples leave model reasoning, performance and human savings unmeasured.
+
 **Decision** — Does the measured value justify expanding the approach, or
 should we simplify it?
 

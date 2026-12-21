@@ -11,6 +11,13 @@ formatting question through two workflows. Run a direct Codex double or
 recover a managed proposal after owner loss. Both use the same independent
 Go checks. Neither makes a provider call.
 
+In the separate [follow-up demonstration](examples/follow-up/README.md),
+give `tho` a question, a trusted implementation and five competing
+predictions. After checking the first input, it can choose and run one
+more test while the terminal is closed. Two different failures lead to
+different probes. Check the decision from a copied bundle with
+`tho verify BUNDLE` without executing the saved code.
+
 ## Define and inspect a local investigation
 
 Put a [release build](#build-and-run-from-source) of `tho` on your PATH.
@@ -155,17 +162,19 @@ or rejection and 1 for an unresolved result. Detaching after acceptance
 exits 0. A successful `tho attach` also exits 0 for any verdict.
 
 `--foreground` conflicts with `--detach` and `--json`. For `run`, JSON requires
-`--detach`. Foreground runs with supplied candidates are inspected and
-recovered by destination. Worker assignments always use the managed owner,
-including when a foreground client waits. Use the run ID for controls.
+`--detach`. Ordinary foreground runs with supplied candidates are inspected
+and recovered by destination. Worker assignments and
+[bounded investigations](docs/investigations.md#choose-one-follow-up)
+always use the managed owner, including when a foreground client waits.
+Use the run ID for controls.
 Managed experiments use one execution slot across projects. Each submission
 uses the calling shell's paths and tool search order. Both modes use the
 same evaluator, process supervision and frozen inputs. JSON submissions
 keep their five-minute budget and portable v1 record. Named campaigns
 can request shorter budgets. Their records include the plan in v2 for
-supplied candidates, v3 for scripted workers, v4 for Codex and v5 for
-Claude Code. A waiting
-foreground client exits 1 with an unresolved result at the review pause.
+ordinary supplied candidates, v3 for scripted workers, v4 for Codex, v5 for
+Claude Code and v6 for bounded investigations. A waiting foreground client
+exits 1 with an unresolved result at a live worker's review pause.
 
 ### Inspect and control an experiment
 
@@ -440,6 +449,11 @@ Each attempted step has raw `.stdout` and
 is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.
 
+Use `tho verify BUNDLE` to check a v1–v6 record, raw captures, recomputed
+verdict and report without launching tools. Add `--json` to print the checked
+record. For v6 this also reconstructs the choice and finding. A valid record
+of an unresolved run passes verification and remains unresolved.
+
 Copy just the binary and bundles to a fresh directory on the same host.
 `--trust-local` explicitly permits execution of the retained code.
 
@@ -449,6 +463,7 @@ cp "$tho" "$portable/tho"
 cp -R "$results/ordered" "$results/sorted" "$portable/"
 (
   cd "$portable" || exit 1
+  ./tho verify ordered
   ./tho replay --trust-local ordered
   ./tho replay --trust-local sorted
 )
@@ -464,7 +479,7 @@ command strings are never executed.
 | --- | --- |
 | 0 | Help, version, inspection, accepted service operations, a completed pass or rejection, or an agreeing replay. Results go to stdout. |
 | 1 | Runtime failure, invalid evidence or replay disagreement. A broken baseline, tool error, timeout or malformed output leaves the comparison unresolved. |
-| 2 | Usage error, including a missing command in a script or missing resume or replay consent. |
+| 2 | Usage error, including a missing command in a script, missing or mismatched investigation approval, or missing resume or replay consent. |
 
 Diagnostics go to stderr. An unresolved evaluation saves its available
 observations and diagnostics. Replay refuses to retry it automatically.
