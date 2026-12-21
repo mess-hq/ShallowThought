@@ -2,6 +2,7 @@
 //! real Git/Go runs use the normal daemon, process group, handoff and replay.
 
 use super::*;
+use crate::experiment::store::Managed;
 
 const SUBMIT: &str = "tho run propose --project draft/tho.toml --environment codex.toml --allow-codex --out result --detach --json";
 const PLAN: &str = "tho plan propose --project draft/tho.toml --environment codex.toml";
@@ -535,6 +536,24 @@ fn failed_turns_never_release_a_candidate_or_retry() {
             "invalid candidate",
         ),
         (
+            "concealed",
+            vec![
+                proposal(&format!(
+                    "{ORDERED}// review\u{1b}[8m hidden\u{1b}[0m\r// overwritten\n"
+                )),
+                terminal.clone(),
+            ],
+            "hide code from review",
+        ),
+        (
+            "reordered",
+            vec![
+                proposal(&format!("{ORDERED}// \u{202e}desrever\u{202c}\n")),
+                terminal.clone(),
+            ],
+            "hide code from review",
+        ),
+        (
             "array",
             vec![
                 message(r#"["works","package main\nfunc dedup() {}"]"#),
@@ -686,7 +705,13 @@ fn failed_turns_never_release_a_candidate_or_retry() {
         assert!(attempt["elapsed_ms"].is_number());
         if matches!(
             fault,
-            "nonzero" | "truncated" | "unexpected-tool" | "rerouted" | "missing"
+            "nonzero"
+                | "truncated"
+                | "unexpected-tool"
+                | "rerouted"
+                | "missing"
+                | "concealed"
+                | "reordered"
         ) {
             assert_eq!(attempt["usage"]["input_tokens"], 400);
         } else if matches!(fault, "repeated-terminal" | "bad-counts" | "quota" | "auth") {
@@ -920,6 +945,79 @@ fn damaged_source_cannot_be_reviewed_or_approved() {
     assert_eq!(read_log(&f, "workers"), ["exec"]);
     f.calls(&[]);
     next.stop(&f);
+}
+
+// Rewrite the committed journal with a valid checksum, as a buggy owner or
+// a later code path that skipped the control checks could have saved it.
+fn rewrite_journal(f: &Fixture, edit: impl FnOnce(&mut Value)) {
+    let db = Connection::open(f.database()).unwrap();
+    let bytes: Vec<u8> = db
+        .query_row("SELECT journal FROM run WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    let mut journal: Value = serde_json::from_slice(&bytes).unwrap();
+    edit(&mut journal);
+    let bytes = serde_json::to_vec(&journal).unwrap();
+    let checksum = bundle::digest(&bytes);
+    db.execute(
+        "UPDATE run SET journal=?, sha256=? WHERE id=1",
+        (bytes, checksum),
+    )
+    .unwrap();
+}
+
+// The owner refuses an unapproved resume first, so these checks never run
+// in the lifecycle tests. They must hold on their own.
+#[test]
+fn the_store_admits_codex_execution_only_for_the_approved_digest() {
+    let f = setup(false);
+    let mut owner = f.serve("");
+    let receipt = f.json(SUBMIT);
+    let id = receipt["run_id"].as_str().unwrap();
+    f.wait_state(id, "paused");
+    owner.stop(&f);
+    let sha = bundle::digest(ORDERED.as_bytes());
+    let other = bundle::digest(SORTED.as_bytes());
+
+    // A writable owner that bypassed the control checks still records nothing.
+    let before = fs::read(f.database()).unwrap();
+    let mut store = Store::open(&f.out, false).unwrap();
+    for approval in [None, Some(other.clone())] {
+        store.journal.managed = Some(Managed::Open);
+        store.journal.approved_candidate_sha256 = approval;
+        let error = store.begin(Step::Version).unwrap_err().to_string();
+        assert!(error.contains("has not been authorized"), "{error}");
+    }
+    drop(store);
+    assert_eq!(fs::read(f.database()).unwrap(), before);
+
+    // A committed journal cannot claim a grant the owner never made.
+    for (managed, approval, reason) in [
+        ("open", Value::Null, "missing candidate approval"),
+        (
+            "paused",
+            json!(other),
+            "approval disagrees with frozen input",
+        ),
+    ] {
+        rewrite_journal(&f, |j| {
+            j["managed"] = json!(managed);
+            j["approved_candidate_sha256"] = approval;
+        });
+        let error = Store::open(&f.out, true).err().unwrap().to_string();
+        assert!(error.contains(reason), "{managed}: {error}");
+        finish(&mut f.client(&format!("tho candidate {id}")), reason);
+    }
+
+    // Control: the matching digest loads and admits the first step.
+    rewrite_journal(&f, |j| {
+        j["managed"] = json!("open");
+        j["approved_candidate_sha256"] = json!(sha);
+    });
+    let mut store = Store::open(&f.out, false).unwrap();
+    assert_eq!(store.journal.approved_candidate_sha256, Some(sha));
+    store.begin(Step::Version).unwrap();
+    assert_eq!(read_log(&f, "workers"), ["exec"]);
+    f.calls(&[]);
 }
 
 #[test]

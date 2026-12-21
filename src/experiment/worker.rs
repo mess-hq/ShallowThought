@@ -242,6 +242,27 @@ fn regular(dir: &Path, name: &str, limit: usize) -> Result<Vec<u8>, Disposition>
     bundle::read(&path, limit).map_err(|_| failure("unreadable or oversized worker file"))
 }
 
+// Approval binds local execution to these exact bytes, so a reviewer must
+// see what the compiler reads. Terminals act on control characters, and
+// editors reorder or hide bidirectional and zero-width formatting. Go
+// accepts all of them in comments and strings. A Go source file needs only
+// tab and newline.
+fn reviewable(source: &str) -> bool {
+    !source.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\t' | '\n'))
+            || matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{2028}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{FEFF}'
+            )
+    })
+}
+
 pub(super) struct Answer {
     pub submission: Vec<u8>,
     pub candidate: Vec<u8>,
@@ -312,6 +333,11 @@ impl Dispatch {
                 });
                 if digest(&candidate) != candidate_sha256 || !valid_source {
                     return Err(failure("invalid candidate bytes or digest"));
+                }
+                if !std::str::from_utf8(&candidate).is_ok_and(reviewable) {
+                    return Err(failure(
+                        "candidate contains control or invisible characters that can hide code from review",
+                    ));
                 }
                 Ok(Answer {
                     submission: submission(claim, &self.assignment.output)?,
@@ -569,4 +595,42 @@ fn preserve(scratch: tempfile::TempDir, capture: &Capture) {
     let dir = scratch.keep();
     let _ = fs::write(dir.join("worker.stdout"), &capture.stdout);
     let _ = fs::write(dir.join("worker.stderr"), &capture.stderr);
+}
+
+#[cfg(test)]
+#[test]
+fn review_refuses_text_that_can_display_differently_from_the_source() {
+    let ordered = include_str!("../../examples/dedup/ordered.go");
+    assert!(reviewable(ordered));
+    assert!(reviewable(
+        "package main\n\n// Ünïcode prose stays readable.\n"
+    ));
+    for hidden in [
+        "\0",
+        "\u{7}",
+        "\u{8}",
+        "\r",
+        "\u{b}",
+        "\u{c}",
+        "\u{1b}[8m",
+        "\u{7f}",
+        "\u{85}",
+        "\u{9b}",
+        "\u{ad}",
+        "\u{61c}",
+        "\u{180e}",
+        "\u{200b}",
+        "\u{200f}",
+        "\u{2028}",
+        "\u{202e}",
+        "\u{2060}",
+        "\u{2066}",
+        "\u{2069}",
+        "\u{feff}",
+    ] {
+        assert!(
+            !reviewable(&format!("{ordered}// {hidden}\n")),
+            "{hidden:?} accepted"
+        );
+    }
 }

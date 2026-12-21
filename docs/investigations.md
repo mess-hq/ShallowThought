@@ -562,7 +562,11 @@ contradictory endings, reported model switches and either stream exceeding
 64 KiB invalidate the response. Only the adapter writes `candidate.go`.
 It hashes the bytes and feeds the normalized 4 KiB terminal event through
 the existing handoff. JSON escaping and event overhead reduce the usable
-source size below the stream limit.
+source size below the stream limit. The source may contain tabs and
+newlines but no other control characters, bidirectional overrides or
+invisible formatting. Go accepts those in comments and strings, where a
+terminal or editor could show different text than the compiler reads.
+Such a source is refused before it can be reviewed or approved.
 
 A v4 record preserves the declared CLI version, requested model, available
 model observation and token counts, attempt ID, owner, elapsed time, exit
@@ -603,8 +607,9 @@ Ordered survived owner death and writer removal. Sorted returned
 `[1,2,3]` for `[3,1,3,2]` where `[3,1,2]` was required. Both replays ran
 after removal of the original project and service state. Damage to the
 copy caused zero launches. Malformed output, process failure, dangling
-pipes, quota, missing authentication and refusal admitted no candidate
-and ran no checks. Cancellation, expiry and late delivery added no work.
+pipes, hidden characters, quota, missing authentication and refusal
+admitted no candidate and ran no checks. Cancellation, expiry and late
+delivery added no work.
 
 ### Live qualification
 
