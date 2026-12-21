@@ -244,6 +244,11 @@ impl<'a> Local<'a> {
         // Never transfer this probe to a new owner.
         let until = Instant::now() + Duration::from_millis(500);
         while test_kill_process_group(pid) != Err(Errno::SRCH) {
+            // Members left only as zombies have stopped. Their reaper may be
+            // an init that reaps slowly, or never, so do not wait for it.
+            if matches!(group_live(pid), Ok(false)) {
+                break;
+            }
             if Instant::now() >= until {
                 return Err(io::Error::other(
                     "cannot confirm child process group cleanup",
@@ -287,6 +292,51 @@ impl<'a> Local<'a> {
             thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+// Whether any member of the process group can still run code. A zombie holds
+// only its process ID, so a group of zombies counts as stopped. An error means
+// the answer is unknown, and the caller keeps probing as before.
+#[cfg(target_os = "linux")]
+fn group_live(group: Pid) -> io::Result<bool> {
+    let group = group.as_raw_nonzero().to_string();
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        if !entry.file_name().as_bytes().iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let stat = match fs::read(entry.path().join("stat")) {
+            Ok(stat) => stat,
+            // The process exited between listing and reading.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) if e.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => continue,
+            Err(e) => return Err(e),
+        };
+        // The command name may contain spaces and parentheses. The fields
+        // after its closing parenthesis start with state, ppid and pgrp.
+        let malformed = || io::Error::other("unexpected /proc stat format");
+        let end = stat
+            .iter()
+            .rposition(|&b| b == b')')
+            .ok_or_else(malformed)?;
+        let mut fields = stat[end + 1..]
+            .split(u8::is_ascii_whitespace)
+            .filter(|field| !field.is_empty());
+        let (Some(state), Some(_), Some(pgrp)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(malformed());
+        };
+        if pgrp == group.as_bytes() && !matches!(state, b"Z" | b"X") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// macOS has no procfs here. Keep relying on the group probe alone.
+#[cfg(not(target_os = "linux"))]
+fn group_live(_: Pid) -> io::Result<bool> {
+    Ok(true)
 }
 
 fn nonblocking<T: AsFd>(pipe: Option<T>) -> io::Result<T> {
@@ -443,6 +493,24 @@ mod tests {
         .env_clear()
         .env("THO_SUPERVISOR_TEST_CHILD", mode);
         cmd
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_left_only_as_zombies_counts_as_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = spawn(helper("sleeper").current_dir(dir.path())).unwrap();
+        let pid = Pid::from_child(&child);
+        assert!(group_live(pid).unwrap());
+        child.kill().unwrap();
+        // Leave the leader unreaped. The group still exists for signals.
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        assert!(waitid(WaitId::Pid(pid), options).unwrap().is_some());
+        assert_eq!(test_kill_process_group(pid), Ok(()));
+        assert!(!group_live(pid).unwrap());
+        child.wait().unwrap();
+        assert_eq!(test_kill_process_group(pid), Err(Errno::SRCH));
+        assert!(!group_live(pid).unwrap());
     }
 
     #[test]
