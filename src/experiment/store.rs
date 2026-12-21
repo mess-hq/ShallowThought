@@ -15,13 +15,14 @@ use rusqlite::{Connection, OpenFlags, params};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
-use super::bundle::{self, FILE_LIMIT, digest};
+use super::bundle::{self, Checks, FILE_LIMIT, Material, digest};
 use super::plan::{self, Plan};
 use super::process::{LIMIT, Status};
-use super::{Capture, Error, Experiment, Source, Step};
+use super::{Capture, Error, Experiment, Step, worker};
 
 const LEGACY_SCHEMA: i64 = 1;
 const NAMED_SCHEMA: i64 = 2;
+const WORKER_SCHEMA: i64 = 3;
 const DATABASE: &str = "run.sqlite3";
 
 pub(super) fn now_ms() -> Result<u64, Error> {
@@ -39,14 +40,14 @@ pub(super) struct Intent {
     pub started_ms: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Completed {
     pub intent: Intent,
     pub elapsed_ms: u64,
     pub capture: Capture,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Publication {
     pub sha256: String,
     pub acknowledged: bool,
@@ -64,7 +65,7 @@ pub(super) enum Managed {
     Cancelled,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Journal {
     pub run_id: String,
@@ -76,7 +77,9 @@ pub(super) struct Journal {
     pub deadline_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
-    input_sha256: BTreeMap<String, String>,
+    pub input_sha256: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worker_attempts: Vec<worker::Attempt>,
     pub completed: Vec<Completed>,
     pub pending: Option<Intent>,
     pub publication: Option<Publication>,
@@ -84,6 +87,46 @@ pub(super) struct Journal {
 }
 
 impl Journal {
+    pub fn assignment(&self) -> Option<&worker::Assignment> {
+        self.plan.as_ref()?.effective.assignment.as_ref()
+    }
+
+    fn schema(&self) -> i64 {
+        if self.assignment().is_some() {
+            WORKER_SCHEMA
+        } else if self.plan.is_some() {
+            NAMED_SCHEMA
+        } else {
+            LEGACY_SCHEMA
+        }
+    }
+
+    pub fn pending_worker(&self) -> Option<&worker::Attempt> {
+        self.worker_attempts
+            .last()
+            .filter(|a| a.completion.is_none())
+    }
+
+    pub fn outstanding(&self) -> bool {
+        self.pending.is_some() || self.pending_worker().is_some()
+    }
+
+    pub fn retry_id(&self) -> Option<&str> {
+        let last = self.worker_attempts.last()?;
+        (self.worker_attempts.len() < worker::MAX_ATTEMPTS
+            && last.disposition() == Some(&worker::Disposition::Retryable))
+        .then_some(&last.id)
+    }
+
+    // A settled terminal worker failure has no comparison to publish.
+    pub fn worker_failed(&self) -> bool {
+        self.assignment().is_some()
+            && !worker::accepted(&self.worker_attempts)
+            && !self.outstanding()
+            && (self.closed.is_some()
+                || (!self.worker_attempts.is_empty() && self.retry_id().is_none()))
+    }
+
     pub fn plan_id(&self) -> Option<String> {
         self.plan.as_ref().map(|p| p.plan_id.clone())
     }
@@ -105,7 +148,7 @@ pub(super) struct Store {
     identity: (u64, u64),
     checksum: String,
     pub journal: Journal,
-    pub experiment: Experiment,
+    pub material: Material,
 }
 
 pub(super) fn paths(out: &Path) -> Result<(PathBuf, PathBuf), Error> {
@@ -212,7 +255,7 @@ pub(super) fn open_database(
 
 impl Store {
     pub fn freeze(
-        submission: &Source,
+        resolve: impl FnOnce() -> Result<(Material, Option<Plan>), Error>,
         out: &Path,
         build: &str,
         context: impl FnOnce() -> std::io::Result<String>,
@@ -227,10 +270,15 @@ impl Store {
                 "run already exists. Use tho status on the intended destination".into(),
             ));
         }
-        let (experiment, plan) = submission.resolve()?;
+        let (material, plan) = resolve()?;
+        if managed.is_none() && matches!(material, Material::Awaiting(_)) {
+            return Err(Error::Invalid(
+                "worker assignment requires a managed owner".into(),
+            ));
+        }
         let deadline_ms = started_ms + plan::budget(plan.as_ref()).as_millis() as u64;
         if let Some((_, expected)) = managed
-            && experiment.inputs.identity(plan.as_ref())? != expected
+            && material.identity(plan.as_ref())? != expected
         {
             return Err(Error::Invalid(
                 "submission changed before acceptance. Inspect the inputs".into(),
@@ -253,7 +301,8 @@ impl Store {
             context: if cancelled { String::new() } else { context()? },
             deadline_ms,
             plan,
-            input_sha256: experiment.inputs.digests(),
+            input_sha256: material.digests(),
+            worker_attempts: vec![],
             completed: vec![],
             pending: None,
             publication: None,
@@ -263,15 +312,10 @@ impl Store {
         let tx = db.transaction()?;
         // Older owners must not silently recover a named run with the
         // legacy five-minute budget or publish it without its plan.
-        let schema = if journal.plan.is_some() {
-            NAMED_SCHEMA
-        } else {
-            LEGACY_SCHEMA
-        };
-        tx.pragma_update(None, "user_version", schema)?;
+        tx.pragma_update(None, "user_version", journal.schema())?;
         tx.execute_batch("CREATE TABLE inputs(name TEXT PRIMARY KEY, data BLOB NOT NULL) STRICT;
             CREATE TABLE run(id INTEGER PRIMARY KEY CHECK(id=1), journal BLOB NOT NULL, sha256 TEXT NOT NULL) STRICT;")?;
-        for (name, data) in experiment.inputs.files() {
+        for (name, data) in material.files() {
             tx.execute("INSERT INTO inputs VALUES (?,?)", (name, data))?;
         }
         tx.execute("INSERT INTO run VALUES (1,?,?)", (&bytes, digest(&bytes)))?;
@@ -312,22 +356,25 @@ impl Store {
         if read_only {
             super::tests::checkpoint("snapshot");
         }
-        let (db, snapshot) = open_database(&dir, DATABASE, read_only, !active)?;
-        let schema: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA) {
+        let (mut db, snapshot) = open_database(&dir, DATABASE, read_only, !active)?;
+        // Acceptance adds two input rows. Never combine a pre-acceptance
+        // journal with post-acceptance bytes during concurrent inspection.
+        let tx = db.transaction()?;
+        let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | WORKER_SCHEMA) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
         }
         let (bytes, checksum): (Vec<u8>, String) =
-            db.query_row("SELECT journal, sha256 FROM run WHERE id=1", [], |row| {
+            tx.query_row("SELECT journal, sha256 FROM run WHERE id=1", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
         if digest(&bytes) != checksum {
             return Err(Error::Invalid("run journal checksum mismatch".into()));
         }
         let journal: Journal = serde_json::from_slice(&bytes)?;
-        if (schema == NAMED_SCHEMA) != journal.plan.is_some() {
+        if schema != journal.schema() {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema} for this frozen definition"
             )));
@@ -335,36 +382,8 @@ impl Store {
         if journal.destination != out.as_os_str().as_bytes() {
             return Err(Error::Invalid("recovery destination mismatch".into()));
         }
-        let experiment = Experiment::from_files(|role, _| {
-            let data: Vec<u8> = db
-                .query_row(
-                    "SELECT data FROM inputs WHERE name=? AND length(data)<=?",
-                    (role, FILE_LIMIT as i64),
-                    |r| r.get(0),
-                )
-                .map_err(|e| Error::Invalid(format!("cannot load frozen {role}: {e}")))?;
-            if journal.input_sha256.get(role) != Some(&digest(&data)) {
-                return Err(Error::Invalid(format!("frozen {role} checksum mismatch")));
-            }
-            Ok(data)
-        })?;
-        let count: i64 = db.query_row("SELECT count(*) FROM inputs", [], |r| r.get(0))?;
-        if count != experiment.inputs.files().len() as i64
-            || count != journal.input_sha256.len() as i64
-        {
-            return Err(Error::Invalid("unexpected input in frozen run".into()));
-        }
-        if let Some(plan) = &journal.plan {
-            plan.verify(&journal.input_sha256)?;
-        }
-        if journal.completed.len() > 5
-            || journal
-                .completed
-                .iter()
-                .any(|c| c.capture.stdout.len() > LIMIT || c.capture.stderr.len() > LIMIT)
-        {
-            return Err(Error::Invalid("invalid recovery capture limits".into()));
-        }
+        let material = load_material(&tx, &journal)?;
+        tx.commit()?;
         let meta = dir.join(DATABASE).symlink_metadata()?;
         Ok(Self {
             identity: (meta.dev(), meta.ino()),
@@ -376,8 +395,80 @@ impl Store {
             db,
             checksum,
             journal,
-            experiment,
+            material,
         })
+    }
+}
+
+fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> {
+    let load = |role: &str, _: &str| {
+        let data: Vec<u8> = db
+            .query_row(
+                "SELECT data FROM inputs WHERE name=? AND length(data)<=?",
+                (role, FILE_LIMIT as i64),
+                |r| r.get(0),
+            )
+            .map_err(|e| Error::Invalid(format!("cannot load frozen {role}: {e}")))?;
+        if journal.input_sha256.get(role) != Some(&digest(&data)) {
+            return Err(Error::Invalid(format!("frozen {role} checksum mismatch")));
+        }
+        Ok(data)
+    };
+    let material = if journal.assignment().is_some() && !worker::accepted(&journal.worker_attempts)
+    {
+        if !journal.completed.is_empty()
+            || journal.pending.is_some()
+            || journal.publication.is_some()
+            || (journal.closed.is_some()
+                && (journal.pending_worker().is_some()
+                    || !matches!(journal.closed, Some(Status::Timeout | Status::Cancelled))))
+        {
+            return Err(Error::Invalid(
+                "invalid state before candidate acceptance".into(),
+            ));
+        }
+        Material::Awaiting(Checks::load(load)?)
+    } else {
+        Material::Ready(Experiment::from_files(load)?)
+    };
+    let count: i64 = db.query_row("SELECT count(*) FROM inputs", [], |r| r.get(0))?;
+    if count != material.files().len() as i64 || count != journal.input_sha256.len() as i64 {
+        return Err(Error::Invalid("unexpected input in frozen run".into()));
+    }
+    if let Some(plan) = &journal.plan {
+        plan.verify(&journal.input_sha256)?;
+        if journal.assignment().is_some() {
+            if journal.managed.is_none() {
+                return Err(Error::Invalid("unmanaged worker assignment".into()));
+            }
+            worker::verify(
+                &journal.worker_attempts,
+                plan,
+                journal.deadline_ms,
+                &journal.input_sha256,
+            )?;
+        }
+    }
+    if journal.assignment().is_none() && !journal.worker_attempts.is_empty() {
+        return Err(Error::Invalid("unexpected worker attempts".into()));
+    }
+    if journal.completed.len() > 5
+        || journal
+            .completed
+            .iter()
+            .any(|c| c.capture.stdout.len() > LIMIT || c.capture.stderr.len() > LIMIT)
+    {
+        return Err(Error::Invalid("invalid recovery capture limits".into()));
+    }
+    Ok(material)
+}
+
+impl Store {
+    pub fn experiment(&self) -> Result<&Experiment, Error> {
+        match &self.material {
+            Material::Ready(experiment) => Ok(experiment),
+            Material::Awaiting(_) => Err(Error::Invalid("candidate pending".into())),
+        }
     }
 
     // An open SQLite handle and directory lock follow the old inode if a
@@ -403,7 +494,7 @@ impl Store {
     }
 
     pub fn identity(&self) -> Result<String, Error> {
-        self.experiment.inputs.identity(self.journal.plan.as_ref())
+        self.material.identity(self.journal.plan.as_ref())
     }
 
     pub fn remaining(&self) -> Result<Duration, Error> {
@@ -417,20 +508,129 @@ impl Store {
     // Compare-and-swap the entire prefix, including outstanding identity. A
     // stale writer cannot roll back a completion or charge elapsed time twice.
     pub fn save(&mut self) -> Result<(), Error> {
-        let bytes = serde_json::to_vec(&self.journal)?;
+        self.checksum = Self::update(&self.db, &self.journal, &self.checksum)?;
+        Ok(())
+    }
+
+    fn update(db: &Connection, journal: &Journal, previous: &str) -> Result<String, Error> {
+        let bytes = serde_json::to_vec(journal)?;
         let checksum = digest(&bytes);
-        if self.db.execute(
+        if db.execute(
             "UPDATE run SET journal=?, sha256=? WHERE id=1 AND sha256=?",
-            params![bytes, checksum, self.checksum],
+            params![bytes, checksum, previous],
         )? != 1
         {
             return Err(Error::Invalid("stale run state".into()));
         }
+        Ok(checksum)
+    }
+
+    pub fn begin_worker(&mut self, owner: &str, retry: Option<&str>) -> Result<String, Error> {
+        self.verify_owner()?;
+        let j = &self.journal;
+        let started_ms = now_ms()?;
+        if !matches!(self.material, Material::Awaiting(_))
+            || j.managed != Some(Managed::Open)
+            || j.outstanding()
+            || j.closed.is_some()
+            || j.worker_failed()
+            || j.worker_attempts.len() >= worker::MAX_ATTEMPTS
+            || j.retry_id() != retry
+            || started_ms >= j.deadline_ms
+        {
+            return Err(Error::Invalid("worker attempt not authorized".into()));
+        }
+        let id = random_id(&self.db)?;
+        self.journal.worker_attempts.push(worker::Attempt {
+            id: id.clone(),
+            owner: owner.into(),
+            started_ms,
+            usage: None,
+            completion: None,
+        });
+        self.save()?;
+        Ok(id)
+    }
+
+    // The owner never commits an accepted event without the corresponding
+    // bytes. Reopen the staged rows under the same transaction and verify
+    // the event, claim, hashes and input set before exposing an Experiment.
+    pub fn complete_worker(
+        &mut self,
+        owner: &str,
+        id: &str,
+        elapsed: Duration,
+        capture: &Capture,
+        result: Result<worker::Answer, worker::Disposition>,
+    ) -> Result<(), Error> {
+        self.verify_owner()?;
+        let mut next = self.journal.clone();
+        let attempt = next
+            .worker_attempts
+            .last_mut()
+            .filter(|a| a.owner == owner && a.id == id && a.completion.is_none())
+            .ok_or_else(|| Error::Invalid("stale or duplicate worker completion".into()))?;
+        let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        // The wall clock and the monotonic attempt timer can disagree by
+        // rounding or a clock step. `worker::verify` charges the recorded
+        // elapsed time from the recorded start, so judge expiry the same way.
+        let overran = attempt.started_ms.saturating_add(elapsed_ms) > next.deadline_ms;
+        let tx = self.db.transaction()?;
+        let mut disposition = if next.managed == Some(Managed::Cancelled)
+            || capture.status == Status::Cancelled
+        {
+            next.closed = Some(Status::Cancelled);
+            worker::Disposition::Failed("worker cancelled".into())
+        } else if overran || now_ms()? >= next.deadline_ms || capture.status == Status::Timeout {
+            next.closed = Some(Status::Timeout);
+            worker::Disposition::Failed("worker deadline expired".into())
+        } else {
+            match result {
+                Ok(answer) => {
+                    for (name, bytes) in [
+                        ("submission.json", answer.submission),
+                        ("candidate", answer.candidate),
+                    ] {
+                        tx.execute("INSERT INTO inputs VALUES (?,?)", (name, &bytes))?;
+                        next.input_sha256.insert(name.into(), digest(&bytes));
+                    }
+                    #[cfg(test)]
+                    super::tests::checkpoint("worker-transaction");
+                    worker::Disposition::Accepted
+                }
+                Err(reason) => reason,
+            }
+        };
+        // Staging the file can consume the last of the budget. The same
+        // transaction can still close admission without installing bytes.
+        if disposition == worker::Disposition::Accepted && now_ms()? >= next.deadline_ms {
+            tx.execute(
+                "DELETE FROM inputs WHERE name IN ('candidate','submission.json')",
+                [],
+            )?;
+            next.input_sha256.remove("candidate");
+            next.input_sha256.remove("submission.json");
+            next.closed = Some(Status::Timeout);
+            disposition = worker::Disposition::Failed("worker deadline expired".into());
+        }
+        attempt.completion = Some(worker::Completion {
+            elapsed_ms,
+            status: capture.status.clone(),
+            stdout: capture.stdout.clone().into(),
+            stderr: capture.stderr.clone().into(),
+            disposition,
+        });
+        let material = load_material(&tx, &next)?;
+        let checksum = Self::update(&tx, &next, &self.checksum)?;
+        tx.commit()?;
         self.checksum = checksum;
+        self.journal = next;
+        self.material = material;
         Ok(())
     }
 
     pub fn begin(&mut self, step: Step) -> Result<String, Error> {
+        self.experiment()?;
         let id = random_id(&self.db)?;
         if matches!(
             self.journal.managed,

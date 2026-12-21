@@ -43,6 +43,38 @@ new submission. See the [file format and recovery walkthrough](docs/investigatio
 for operator limits, projects beside a checkout, and the repeatable pause,
 edit and replay test. Existing JSON paths still work as shown below.
 
+## Ask for a candidate
+
+You can also submit just a question, a pinned Git baseline, an evaluator
+and a budget. The [scripted worker walkthrough](docs/investigations.md#ask-for-a-candidate)
+creates a disposable checkout containing only `baseline.go`. You explicitly
+enable one of two responses from the same local fixture. A real child
+process writes the proposed Go file. No provider or credentials are used.
+
+From the repository root with the release build and local Git installed,
+run the trusted dedup example in its own service directory.
+
+```sh
+tho="$PWD/target/release/tho"
+lab=$(TMPDIR=/tmp ./scripts/init-worker.sh)
+export THO_HOME="$lab/state"
+cd "$lab/research" || exit 1
+"$tho" validate --environment ../ordered.toml
+"$tho" plan propose --environment ../ordered.toml --json
+id=$("$tho" run propose --environment ../ordered.toml --out "$lab/results/ordered" --detach)
+"$tho" attach "$id"
+"$tho" status "$id" --json
+"$tho" replay --trust-local "$lab/results/ordered"
+"$tho" daemon stop
+```
+
+The receipt accepts an **assignment**. The candidate starts pending.
+Only after the writer settles and its response and file pass validation
+does the run acquire a candidate digest. The evaluator then checks behavior.
+See the [sorted control and sample report](docs/investigations.md#sample-report)
+and [reproduce the crash after acceptance](docs/investigations.md#reproduce-worker-recovery).
+The fixture tests recovery and evaluation. Live Codex qualification is pending.
+
 ## Start in one terminal and return in another
 
 Use a [release build](#build-and-run-from-source) of `tho` on your PATH,
@@ -100,12 +132,15 @@ or rejection and 1 for an unresolved result. Detaching after acceptance
 exits 0. A successful `tho attach` also exits 0 for any verdict.
 
 `--foreground` conflicts with `--detach` and `--json`. For `run`, JSON requires
-`--detach`. Foreground runs are inspected and recovered by destination.
+`--detach`. Foreground runs with supplied candidates are inspected and
+recovered by destination. Worker assignments always use the managed owner,
+including when a foreground client waits. Use the run ID for controls.
 Managed experiments use one execution slot across projects. Each submission
 uses the calling shell's paths and tool search order. Both modes use the
 same evaluator, process supervision and frozen inputs. JSON submissions
 keep their five-minute budget and portable v1 record. Named campaigns
-can request shorter budgets and include their plan in a v2 record.
+can request shorter budgets. Their records include the plan in v2 for
+supplied candidates or the plan and worker evidence in v3 for assignments.
 
 ### Inspect and control an experiment
 
@@ -133,6 +168,7 @@ and `next_action` before making another decision.
 | --- | --- |
 | `tho pause RUN_ID` | Persist the pause. The active attempt settles under `pause_pending`. A decisive result can still publish. |
 | `tho resume --trust-local RUN_ID` | Explicitly allow only missing, never-started steps after verifying the frozen build, tools and deadline. |
+| `tho retry --trust-local RUN_ID ATTEMPT_ID` | Authorize one more worker attempt after a confirmed retryable failure. Use the ID shown by status. |
 | `tho cancel RUN_ID` | Permanently close admission and ask the owner to stop the active group. Check `cleanup` for confirmation. |
 
 A settled pause keeps the slot. The original budget includes pause and
@@ -227,8 +263,8 @@ submission cannot select checks, a workload or a command.
 
 **Start with `tho list` and `tho status RUN_ID`.** If a view disconnected,
 `tho attach RUN_ID` can reconcile the journal and finish publication from
-established evidence. Starting or reconnecting never authorizes another
-evaluator call. An interruption between steps needs an explicit
+established evidence. Starting or reconnecting never authorizes a worker
+or evaluator call. An interruption between steps needs an explicit
 `tho resume --trust-local RUN_ID` with the original executable and tools.
 Recorded pauses and cancellations survive restarts.
 
@@ -265,7 +301,7 @@ and reconnection share a ten-second client wait bound.
   whole history. If a mapping is unavailable or mismatched, preserve the
   index, original recovery directory and output together.
 
-**If cleanup is unconfirmed**, an evaluator may have outlived the daemon.
+**If cleanup is unconfirmed**, a writer or evaluator may have outlived the daemon.
 Keep the slot blocked and preserve the scratch files. Account for the
 process tree and any effects independently. Neither lock release, a PID,
 nor deadline expiry establishes that it stopped. Never signal a remembered
@@ -364,6 +400,9 @@ in the raw output files.
 The versioned `record.json` lists the build, commands, status, elapsed time,
 SHA-256 digests and verdict. For named campaigns it also contains the
 [effective plan and definition digests](docs/investigations.md#what-the-plan-id-covers).
+For a generated candidate, inspect `worker.attempts` for ownership, elapsed
+time, bounded output and the terminal event. Replay verifies this evidence
+and uses the retained candidate without Git, the worker or service state.
 Each attempted step has raw `.stdout` and
 `.stderr` files, including the tool version in `version.stdout`. The report
 is generated from this evidence. `record.sha256` checks the record itself.

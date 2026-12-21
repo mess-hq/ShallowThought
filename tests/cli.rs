@@ -562,3 +562,77 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
         );
     }
 }
+
+#[test]
+fn a_worker_requires_operator_selection_and_an_unambiguous_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    inspect(root, &["init"]);
+    let campaign = root.join("ordered.toml");
+    let assignment = r#"version = 1
+evaluator = "dedup"
+[assignment]
+question = "Can a set preserve order?"
+revision = "0123456789abcdef0123456789abcdef01234567"
+output = "candidate.go"
+"#;
+    fs::write(&campaign, assignment).unwrap();
+    let run = ["run", "ordered", "--detach", "--out", "answer"];
+    let operator = ["--environment", "operator.toml"];
+    let selected = [&run[..], &operator[..]].concat();
+    let denied = |args: &[&str], reason: &str| {
+        let result = offline(root, args);
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(
+            result.stdout.is_empty() && String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{result:?}"
+        );
+        for name in [".tho", "answer", ".answer.tho", "executed"] {
+            assert!(!root.join(name).exists());
+        }
+    };
+    for args in [&["validate"][..], &["plan", "ordered"], &run, &selected] {
+        denied(args, "enable a scripted worker");
+    }
+    let env = root.join("operator.toml");
+    for setting in [
+        "worker = 'automatic'",
+        "command = 'touch executed'",
+        "worker = 'scripted-ordered'\nnetwork = true",
+    ] {
+        fs::write(&env, format!("version = 1\n{setting}")).unwrap();
+        denied(&selected, "operator.toml");
+    }
+    fs::write(&env, "version = 1\nworker = 'scripted-ordered'").unwrap();
+    for (field, reason) in [
+        ("candidate = 'ordered.go'", "choose either"),
+        ("claim = 'known'", "choose either"),
+        ("candidate = 'ordered.go'\nclaim = 'known'", "choose either"),
+        ("worker = 'scripted-sorted'", "unknown field"),
+        ("command = 'touch executed'", "unknown field"),
+    ] {
+        fs::write(&campaign, format!("{field}\n{assignment}")).unwrap();
+        denied(&selected, reason);
+    }
+    for changed in [
+        assignment.replace("candidate.go", "../candidate.go"),
+        assignment.replace("0123456789abcdef0123456789abcdef01234567", "HEAD"),
+        assignment.replace("Can a set preserve order?", " "),
+        format!("{assignment}runtime = 'scripted-ordered'"),
+        format!("{assignment}max_attempts = 3"),
+    ] {
+        fs::write(&campaign, changed).unwrap();
+        denied(&selected, "ordered.toml");
+    }
+    let help = inspect(root, &["retry", "--help"]);
+    assert!(help.contains("--trust-local") && help.contains("ATTEMPT_ID"));
+    assert_eq!(
+        offline(
+            root,
+            &["retry", "run-0123456789abcdef0123456789abcdef", "x"]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+}

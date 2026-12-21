@@ -1,5 +1,5 @@
 //! Private, user-local execution. A connection carries one request. Only a
-//! new submission or an explicit trusted resume can authorize evaluation.
+//! new submission or explicit trusted control can authorize execution.
 
 mod client;
 mod owner;
@@ -23,6 +23,7 @@ use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
 pub(crate) use server::serve;
+pub(super) use terminal::foreground;
 pub(crate) use terminal::{attach, browse, run};
 
 const SOCKET: &str = "daemon.sock";
@@ -31,19 +32,28 @@ const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
 pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
+// Inspection skips the executable check, so this number alone tells a client
+// whether it can decode the owner's replies. Bump it whenever the wire shape
+// of a Request, Reply or Snapshot changes. Version 2 added worker snapshots.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
-    1
+    2
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Control {
     Pause,
-    Resume { trust_local: bool },
+    Resume {
+        trust_local: bool,
+    },
+    Retry {
+        trust_local: bool,
+        attempt_id: String,
+    },
     Cancel,
 }
 
@@ -76,7 +86,7 @@ pub(crate) enum Request {
 
 impl Request {
     pub(crate) fn control(id: String, action: Control) -> Self {
-        let path = if matches!(action, Control::Resume { .. }) {
+        let path = if matches!(action, Control::Resume { .. } | Control::Retry { .. }) {
             process::search_path().into_vec()
         } else {
             Vec::new()
@@ -85,9 +95,12 @@ impl Request {
     }
 
     fn submission(submission: Source, out: PathBuf) -> Result<Self, Error> {
-        let (out, _) = store::paths(&out)?;
-        let (experiment, plan) = submission.resolve()?;
-        let inputs = experiment.inputs.identity(plan.as_ref())?;
+        let (material, plan) = submission.resolve(&process::search_path())?;
+        Self::resolved(submission, &out, material.identity(plan.as_ref())?)
+    }
+
+    fn resolved(submission: Source, out: &Path, inputs: String) -> Result<Self, Error> {
+        let (out, _) = store::paths(out)?;
         Ok(Self::Submit {
             submission,
             out,
@@ -95,6 +108,11 @@ impl Request {
             path: process::search_path().into_vec(),
         })
     }
+}
+
+pub(super) fn worker_status(store: &store::Store, json: bool) -> Result<String, Error> {
+    let view = Snapshot::by_path(store)?;
+    view::render(Reply::Status(Box::new(view)), json, false)
 }
 
 // Keep negotiation and conditional retirement stable across protocol changes.

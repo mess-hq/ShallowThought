@@ -10,6 +10,7 @@ mod process;
 mod recovery;
 pub(crate) mod service;
 mod store;
+pub(crate) mod worker;
 
 pub use recovery::{resume, status};
 #[cfg(test)]
@@ -69,16 +70,21 @@ pub fn run(
     build: &str,
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
-    run_source(&Source::File(submission.to_owned()), out, build, cancel)
+    run_source(Source::File(submission.to_owned()), out, build, cancel)
 }
 
 pub(crate) fn run_source(
-    submission: &Source,
+    submission: Source,
     out: &Path,
     build: &str,
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
-    recovery::local(Some(submission), out, build, cancel)
+    let (material, plan) = submission.resolve(&process::search_path())?;
+    if matches!(material, bundle::Material::Awaiting(_)) {
+        // Even a waiting script must share the managed writer slot.
+        return service::foreground(submission, out, material.identity(plan.as_ref())?, cancel);
+    }
+    recovery::local(Some((material, plan)), out, build, cancel)
 }
 
 #[cfg(test)]
@@ -113,7 +119,7 @@ fn report(
         Ok(assessment) => format!("{}\nTool: {}", assessment.describe(), assessment.tool),
         Err(error) => format!("UNRESOLVED — {error}"),
     };
-    let plan = record.plan.as_ref().map_or_else(String::new, |p| {
+    let mut plan = record.plan.as_ref().map_or_else(String::new, |p| {
         format!(
             "Plan ID: {}\nCampaign: {} / {} (evaluator {}, budget {} s)\n",
             p.plan_id,
@@ -123,9 +129,44 @@ fn report(
             p.effective.budget_seconds
         )
     });
+    if let Some(evidence) = &record.worker
+        && let Some(assignment) = record
+            .plan
+            .as_ref()
+            .and_then(|p| p.effective.assignment.as_ref())
+    {
+        plan.push_str(&format!(
+            "Run {} (deadline {} Unix ms)\nQuestion {:?}\nSource {}\nScripted worker {}\n",
+            evidence.run_id,
+            evidence.deadline_unix_ms,
+            assignment.question,
+            assignment.revision,
+            assignment.runtime.name()
+        ));
+        for attempt in &evidence.attempts {
+            if let Some(done) = &attempt.completion {
+                plan.push_str(&format!(
+                    "Attempt {} (owner {:?}, {} ms) {}\n",
+                    attempt.id,
+                    attempt.owner,
+                    done.elapsed_ms,
+                    done.disposition.explanation()
+                ));
+            }
+        }
+        plan.push_str(&format!(
+            "Candidate SHA-256 {}\n",
+            bundle::digest(&experiment.inputs.candidate)
+        ));
+    }
+    let label = if record.worker.is_some() {
+        "Worker claim"
+    } else {
+        "Submitted claim:"
+    };
     let render = |detail: &str, build: &str, claim: &str| {
         format!(
-            "{detail}\nBuild: {build}\n{plan}Submitted claim: {claim}\n\n\
+            "{detail}\nBuild: {build}\n{plan}{label} {claim}\n\n\
              Cases and workload: contract.json\n\
              Proposal: submission.json and candidate\n\
              Reference: baseline\n\
@@ -207,7 +248,7 @@ fn replay_saved(
         report: saved_report,
     } = saved;
     let mut tape = observations.into_iter().peekable();
-    let result = assess(&experiment.contract, true, |step| {
+    let result = assess(&experiment.inputs.checks.spec, true, |step| {
         tape.next_if(|(expected, _)| *expected == step)
             .map(|(_, capture)| capture)
     });
@@ -225,7 +266,7 @@ fn replay_saved(
         return Err(Error::Invalid("report.txt disagrees with evidence".into()));
     }
     let recorded = result.map_err(|e| Error::Unresolved(format!("saved run: {e}")))?;
-    let fresh = assess(&experiment.contract, false, |step| {
+    let fresh = assess(&experiment.inputs.checks.spec, false, |step| {
         Some(invoke(&experiment.inputs, step))
     })
     .map_err(|e| Error::Unresolved(format!("replay: {e}")))?;

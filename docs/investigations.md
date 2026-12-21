@@ -1,8 +1,9 @@
 # Named local investigations
 
-A campaign asks one question about one supplied implementation. You can
-preview it offline, submit it, edit your working files, and still recover
-the original investigation. Use a new output directory to try the edits.
+Supply an implementation and claim, or [ask a scripted worker for
+one](#ask-for-a-candidate). You can preview a campaign offline, submit it,
+edit your working files, and still recover the original investigation.
+Use a new output directory to try the edits.
 
 ## Start with the dedup example
 
@@ -58,7 +59,8 @@ max_elapsed_seconds = 270
 ```
 
 **[Project](../examples/research/tho.toml).** The name identifies the
-project. The source directory contains candidate files. Both maps register
+project. The source directory holds supplied candidates or a Git checkout
+for worker assignments. Both maps register
 names and locate definitions. All three kinds of paths are relative to
 the project file.
 
@@ -103,8 +105,9 @@ budget_seconds = 240
 **[Evaluator](../examples/research/dedup.toml).** Locate the trusted
 [contract](../examples/dedup/contract.json) relative to the evaluator
 definition. Contract v1 owns the baseline and evaluator filenames, ordered
-cases, expectations and timing workload. Its directory supplies both
-implementations and the fixed `evaluate.sh` launcher. Each execution input
+cases, expectations and timing workload. Its directory supplies the evaluator,
+the fixed `evaluate.sh` launcher and, for supplied candidates, the baseline.
+Each execution input
 must be a regular file of at most 1 MiB. Input files may not be symlinks.
 
 ```toml
@@ -123,8 +126,9 @@ in this example, use `tho plan ordered --project ../research/tho.toml`.
 
 `tho validate` checks all registrations, including unused evaluators.
 `tho plan NAME` checks the selected campaign and displays its proposed
-execution. Neither command starts a service, creates run state, searches
-for tools or executes project code. In JSON, unknown runtime facts such as
+execution. Neither starts a service, creates run state, launches a worker
+or runs the evaluator. Worker assignments use local Git to read the pinned
+baseline. Supplied candidates need no tools for preview. In JSON, unknown runtime facts such as
 tool version, run ID, absolute deadline and result are `null`.
 
 The steps are `version`, `baseline`, `candidate`, `baseline-time` and
@@ -135,8 +139,8 @@ both the default 300-second ceiling and the optional 270-second ceiling.
 
 A preview reserves nothing. `run` resolves the files again. For managed
 work the owner checks that its resolution matches the client's plan before
-accepting it. The journal commits the plan and the exact six execution
-inputs together. Read the accepted `plan_id` in `run --detach --json`,
+accepting it. The journal commits the plan and all inputs known at submission
+together. Read the accepted `plan_id` in `run --detach --json`,
 `status --json` or `record.json` under `plan`. Plain `--detach` prints only
 the run ID so scripts can capture it.
 
@@ -145,17 +149,21 @@ the run ID so scripts can capture it.
 | Edit TOML comments, spacing or key order | Same. The source digest changes. |
 | Move the project with identical settings and inputs | Same. Private directories are excluded. |
 | Change the claim, selected names, budget or ceiling | Different. |
-| Change the bytes of any execution input, including the contract | Different, even under the same filename. |
+| Change the question, revision or selected scripted response | Different. |
+| Change the bytes of a submitted input, including the contract | Different, even under the same filename. |
+| Accept a generated file and claim | Same. The answer has its own digest. |
 
-Named runs use a v2 evidence record. `plan.effective` describes the selected
+Named runs with supplied candidates use a v2 evidence record. `plan.effective` describes the selected
 project, campaign, evaluator, candidate, claim, ordered steps and limits.
 `plan.sources` records the original requested settings and SHA-256 digests
 of the selected TOML files. The input map covers `submission.json`,
 `contract.json`, `evaluate.sh`, `baseline`, `evaluator` and `candidate`.
 The generated submission contains only the candidate filename and claim.
 
-For an independent check, SHA-256 the compact UTF-8 JSON array
-`["tho.plan.v1", effective, input_sha256]`. Keep the field order in
+For supplied candidates, SHA-256 the compact UTF-8 JSON array
+`["tho.plan.v1", effective, input_sha256]`. For a worker assignment use
+`["tho.assignment.v1", effective, submitted_inputs]` with only the four
+roles known at submission. Keep the field order in
 `tho plan --json` or `record.json` and sort the input map by role. Include no trailing
 newline. The following optional Python check recomputes all six hashes
 from a bundle in the current directory.
@@ -172,7 +180,11 @@ roles = ["baseline", "candidate", "contract.json", "evaluate.sh",
 inputs = {role: hashlib.sha256(Path(role).read_bytes()).hexdigest()
           for role in roles}
 assert inputs == record["input_sha256"]
-data = json.dumps(["tho.plan.v1", plan["effective"], inputs],
+domain = "tho.plan.v1"
+if "assignment" in plan["effective"]:
+    domain = "tho.assignment.v1"
+    del inputs["candidate"], inputs["submission.json"]
+data = json.dumps([domain, plan["effective"], inputs],
                   ensure_ascii=False, separators=(",", ":")).encode()
 assert hashlib.sha256(data).hexdigest() == plan["plan_id"]
 ```
@@ -242,6 +254,152 @@ The test copies both bundles away, removes the original project and private
 state, and repeats three correctness calls for each replay. Damaging the
 retained candidate must cause verification to fail with zero new calls.
 
+## Ask for a candidate
+
+Use a fresh shell in the repository root after building release. This
+trusted local example needs Git with `--object-format=sha1`, Go 1.21 or
+newer, `/bin/sh` and `mv`. The [setup script](../scripts/init-worker.sh)
+creates a disposable Git checkout, separate checks and two operator files.
+Only `baseline.go` is committed. There is no candidate in the source.
+The two scripted responses are built into the worker executable.
+
+```sh
+tho="$PWD/target/release/tho"
+lab=$(TMPDIR=/tmp ./scripts/init-worker.sh)
+export THO_HOME="$lab/state"
+results="$lab/results"
+cd "$lab/research" || exit 1
+git -C ../source ls-files
+cat propose.toml ../ordered.toml
+"$tho" validate --environment ../ordered.toml
+"$tho" plan propose --environment ../ordered.toml --json
+```
+
+The script writes this campaign with the full local commit ID. A campaign
+must choose exactly one form. Omit both `claim` and `candidate` when using
+`[assignment]`. The question must be nonblank and at most 4,096 UTF-8 bytes.
+
+```toml
+version = 1
+evaluator = "dedup"
+budget_seconds = 240
+
+[assignment]
+question = "Can a set preserve first-occurrence order?"
+revision = "09feee4acbdc6de65247d11e1d50f78c728f6527"
+output = "candidate.go"
+```
+
+The operator explicitly selects a fixture with `--environment`. The file
+contains `version = 1`, `max_elapsed_seconds = 270` and either
+`worker = "scripted-ordered"` or `worker = "scripted-sorted"`. The project
+cannot select a runtime, set a host command or widen permissions. Both
+settings exercise one deterministic child process implementation. There is
+no model call, authentication, model switch or paid fallback.
+
+Check for `candidate: "pending"` and four input hashes in the preview.
+Let each `attach` finish before submitting another run. To watch from a
+different directory, use the same absolute `THO_HOME` and `tho` paths.
+
+```sh
+id=$("$tho" run propose --environment ../ordered.toml --out "$results/ordered" --detach)
+"$tho" attach "$id"
+"$tho" status "$id" --json
+control=$("$tho" run propose --environment ../sorted.toml --out "$results/sorted" --detach)
+"$tho" attach "$control"
+"$tho" status "$control" --json
+cat "$results/sorted/report.txt"
+"$tho" daemon stop
+"$tho" replay --trust-local "$results/ordered"
+"$tho" replay --trust-local "$results/sorted"
+```
+
+After reviewing both results, keep any portable copies you need. Once
+cleanup is confirmed and the daemon has stopped, leave the lab and remove
+the entire disposable directory, including its private state. Exit the
+shell to restore your usual service selection.
+
+### What survives interruption
+
+| Boundary | Evidence and authority |
+| --- | --- |
+| Assignment accepted | The receipt identifies the run, original deadline and `plan_id`. That ID is the assignment ID. The journal already contains the effective settings and exact baseline, contract, launcher and evaluator. A matching resubmission to this destination returns the same receipt even after a file arrives. |
+| Worker admitted | The owner records its service instance, a new attempt ID and start time before spawning the child. Each entry consumes one of two attempts. `status --json` shows `worker.attempts`, `outstanding` and `cleanup`. |
+| Candidate accepted | After the writer group settles, the owner checks the current attempt, zero exit, one matching completion, claim, digest and file set. One SQLite transaction saves and verifies the candidate, submission and provenance. The claim supplies no measurement or verdict. |
+| Evaluation | The same five-step assessor reads the frozen candidate in fresh build directories. A v3 record includes worker output, status and elapsed time alongside the plan and independent evaluator observations. Replay checks their linkage before repeating correctness. |
+
+The pinned revision must name a local commit with a regular baseline blob
+at the checkout root. Git reads that blob directly. The index, working
+files and untracked files are left alone. The writer sees a private working
+directory with only `assignment.json` and `baseline.go` (up to 64 KiB each).
+The only new file allowed is `candidate.go` (up to 1 MiB). The fixture
+requires UTF-8 source beginning with a `package main` line and a nonempty
+body. Links, other files, changed inputs and malformed events fail the
+handoff. The event is limited to 4 KiB, with 64 KiB captured per stream.
+These are admission and capture bounds. Separate directories and process
+groups provide no hostile-code containment, network isolation, memory
+limit or disk quota. Only use trusted local inputs and tools.
+
+The same deadline covers writing, waiting, downtime and evaluation. A
+pause allows the admitted writer to settle, then holds the slot. Use
+`tho resume --trust-local RUN_ID` for the remaining steps. Cancellation
+and expiry close admission. A settled worker failure without a candidate
+leaves an unresolved private journal and no comparison bundle. Inspect
+the cause and action in status. Quota, authentication and refusal responses
+require operator review. Unknown provider usage is `null`.
+
+Only a clean retryable first failure allows
+`tho retry --trust-local RUN_ID ATTEMPT_ID`. Clear any pause with trusted
+resume first. Ordinary resume never spends the retry. Both attempts stay
+in the evidence. A duplicate or superseded completion cannot replace an
+accepted file. If the owner disappears with an outstanding writer intent,
+the run stays blocked even if a file exists or the deadline passes. Follow
+the [unconfirmed cleanup guidance](../README.md#troubleshooting-managed-experiments).
+
+### Sample report
+
+Both workers claim “This set implementation preserves first-occurrence
+order.” The same evaluator checks the claim independently.
+
+| Evidence | Ordered | Sorted |
+| --- | --- | --- |
+| Candidate handoff | Accepted | Accepted |
+| Observation for `[3,1,3,2]` | `[3,1,2]` as expected | Expected `[3,1,2]`, got `[1,2,3]` |
+| Disposition | Passed all six cases | Rejected on first occurrences |
+| Timing | One baseline and one candidate measurement | Skipped |
+
+Read the actual measurements in `report.txt` and the raw observations in
+the step streams. Six examples do not prove general correctness. One
+timing pair cannot establish a reliable speedup. Scripted output provides
+no evidence of model capability.
+
+### Reproduce worker recovery
+
+From the repository root, run the ordinary controlled checks first.
+The last command separately opts into real Git and Go. Fault controls and
+the independent launch logs exist only in the test harness.
+
+```sh
+cargo test --locked --lib daemon::generated -- --nocapture
+cargo build --locked --release
+cargo test --locked --release --lib generated_go -- --ignored --nocapture
+```
+
+The test closes a controlling terminal during writing, reattaches from
+elsewhere, then kills the owner after candidate acceptance and before
+the first evaluator call. It deletes the writer workspace and moves
+the authoring files away. List, status and attach recover the same IDs,
+deadline and digest without executing anything. Trusted resume must bring
+the ordered total to one worker, five calls and one publication. Repeated
+resume and redelivery add zero. Sorted takes one worker and three calls.
+The real Git check also compares staged, unstaged and untracked edits.
+
+The test copies both bundles out, deletes the original state and replays
+each with three additional correctness calls. A changed candidate must
+fail before any tool runs. Separate tests interrupt acceptance, reject
+invalid responses, account for descendants and exercise pause, cancellation,
+expiry, explicit retry and late results.
+
 ## Keep using JSON
 
 Existing `tho run path/to/proposal.json --out DIRECTORY` commands require no
@@ -257,6 +415,7 @@ Choose `./name` for the literal path or `--project FILE` for the campaign.
 Project and operator options apply only to named runs, so `--environment`
 also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
 cannot rule out a campaign. Use `./name` for the file. Use an
-ST.1e-capable build for named records and journals. The existing
+ST.1e-capable build for supplied named records and journals and ST.1f
+or later for worker assignments. The existing
 [terminal and script rules](../README.md#terminals-and-scripts) apply to
 both submission formats.

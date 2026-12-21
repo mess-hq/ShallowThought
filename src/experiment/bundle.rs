@@ -10,13 +10,14 @@ use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, renameat_with};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::Error;
 use super::evaluate::{Contract, Step, Verdict};
 use super::plan::{self, Plan};
 use super::process::{Capture, LIMIT, Status};
+use super::{Error, worker};
 
 pub(super) const FILE_LIMIT: usize = 1024 * 1024;
 const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit supplied by tho. Correctness covers only the specified cases. Timings do not establish a speedup.";
+const WORKER_LIMITATIONS: &str = "Scripted fixture only. No model capability is measured. Provider usage is unknown. Trusted local code with separate workspaces, no sandbox, network isolation or memory limit. Correctness covers only the specified cases. One timing pair does not establish a speedup.";
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -28,10 +29,7 @@ pub(super) struct Submission {
 #[derive(Debug)]
 pub(super) struct Inputs {
     submission: Vec<u8>,
-    pub contract: Vec<u8>,
-    pub launcher: Vec<u8>,
-    pub evaluator: Vec<u8>,
-    pub baseline: Vec<u8>,
+    pub checks: Checks,
     pub candidate: Vec<u8>,
 }
 
@@ -39,17 +37,58 @@ pub(super) struct Inputs {
 pub(super) struct Experiment {
     pub inputs: Inputs,
     pub claim: String,
-    pub contract: Contract,
 }
 
 // An evaluator can be validated even when no campaign selects it. Only the
 // trusted contract names its implementations. The launcher is always fixed.
+#[derive(Debug)]
 pub(super) struct Checks {
-    spec: Contract,
-    contract: Vec<u8>,
-    launcher: Vec<u8>,
-    evaluator: Vec<u8>,
-    baseline: Vec<u8>,
+    pub spec: Contract,
+    pub contract: Vec<u8>,
+    pub launcher: Vec<u8>,
+    pub evaluator: Vec<u8>,
+    pub baseline: Vec<u8>,
+}
+
+// Only Ready can enter the assessor. An unanswered assignment has neither a
+// placeholder submission nor an answer digest.
+pub(super) enum Material {
+    Awaiting(Checks),
+    Ready(Experiment),
+}
+
+impl Material {
+    pub fn contract(&self) -> &Contract {
+        match self {
+            Self::Awaiting(checks) => &checks.spec,
+            Self::Ready(experiment) => &experiment.inputs.checks.spec,
+        }
+    }
+
+    pub fn files(&self) -> Vec<(&'static str, &[u8])> {
+        match self {
+            Self::Awaiting(checks) => checks.files(),
+            Self::Ready(experiment) => experiment.inputs.files(),
+        }
+    }
+
+    pub fn digests(&self) -> BTreeMap<String, String> {
+        digests(self.files())
+    }
+
+    pub fn identity(&self, plan: Option<&Plan>) -> Result<String, Error> {
+        match plan {
+            Some(plan) => Ok(plan.plan_id.clone()),
+            None => Ok(digest(&serde_json::to_vec(&self.digests())?)),
+        }
+    }
+}
+
+fn digests(files: Vec<(&str, &[u8])>) -> BTreeMap<String, String> {
+    files
+        .into_iter()
+        .map(|(name, bytes)| (name.to_owned(), digest(bytes)))
+        .collect()
 }
 
 fn filename<'a>(role: &str, name: &'a str) -> Result<&'a str, Error> {
@@ -62,6 +101,15 @@ fn filename<'a>(role: &str, name: &'a str) -> Result<&'a str, Error> {
 }
 
 impl Checks {
+    fn files(&self) -> Vec<(&'static str, &[u8])> {
+        vec![
+            ("contract.json", &self.contract),
+            ("evaluate.sh", &self.launcher),
+            ("evaluator", &self.evaluator),
+            ("baseline", &self.baseline),
+        ]
+    }
+
     pub fn load(mut load: impl FnMut(&str, &str) -> Result<Vec<u8>, Error>) -> Result<Self, Error> {
         let contract = load("contract.json", "contract.json")?;
         let spec: Contract = serde_json::from_slice(&contract)?;
@@ -86,16 +134,12 @@ impl Checks {
         }
         let inputs = Inputs {
             submission,
-            contract: self.contract,
-            launcher: self.launcher,
-            evaluator: self.evaluator,
-            baseline: self.baseline,
+            checks: self,
             candidate: load_candidate(filename("candidate", &proposal.candidate)?)?,
         };
         Ok(Experiment {
             inputs,
             claim: proposal.claim,
-            contract: self.spec,
         })
     }
 }
@@ -122,30 +166,15 @@ impl Experiment {
 }
 
 impl Inputs {
-    pub fn files(&self) -> [(&'static str, &[u8]); 6] {
-        [
-            ("submission.json", &self.submission),
-            ("contract.json", &self.contract),
-            ("evaluate.sh", &self.launcher),
-            ("evaluator", &self.evaluator),
-            ("baseline", &self.baseline),
-            ("candidate", &self.candidate),
-        ]
-    }
-
-    // A named plan binds the same six digests plus the effective definition.
-    pub fn identity(&self, plan: Option<&Plan>) -> Result<String, Error> {
-        match plan {
-            Some(plan) => Ok(plan.plan_id.clone()),
-            None => Ok(digest(&serde_json::to_vec(&self.digests())?)),
-        }
+    fn files(&self) -> Vec<(&'static str, &[u8])> {
+        let mut files = self.checks.files();
+        files.push(("submission.json", &self.submission));
+        files.push(("candidate", &self.candidate));
+        files
     }
 
     pub fn digests(&self) -> BTreeMap<String, String> {
-        self.files()
-            .into_iter()
-            .map(|(name, bytes)| (name.to_owned(), digest(bytes)))
-            .collect()
+        digests(self.files())
     }
 }
 
@@ -185,12 +214,22 @@ pub(super) fn digest(bytes: &[u8]) -> String {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct WorkerEvidence {
+    pub run_id: String,
+    pub deadline_unix_ms: u64,
+    pub attempts: Vec<worker::Attempt>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Record {
     version: u32,
     pub tho: String,
     deadline_seconds: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<WorkerEvidence>,
     input_sha256: BTreeMap<String, String>,
     attempts: Vec<Attempt>,
     pub verdict: Verdict,
@@ -241,12 +280,19 @@ impl Bundle {
             tho: build.to_owned(),
             deadline_seconds: plan::budget(plan).as_secs(),
             plan: plan.cloned(),
+            worker: None,
             input_sha256: inputs.digests(),
             attempts: Vec::new(),
             verdict: Verdict::Unresolved,
             limitations: LIMITATIONS.into(),
         };
         Self { files, record }
+    }
+
+    pub fn include_worker(&mut self, evidence: WorkerEvidence) {
+        self.record.version = 3;
+        self.record.worker = Some(evidence);
+        self.record.limitations = WORKER_LIMITATIONS.into();
     }
 
     pub fn append(&mut self, step: Step, elapsed_ms: u64, capture: &Capture) {
@@ -267,6 +313,10 @@ impl Bundle {
 
     pub fn seal(&mut self, report: String) -> Result<String, Error> {
         let mut bytes = serde_json::to_vec_pretty(&self.record)?;
+        if self.record.worker.is_some() && bytes.len() >= FILE_LIMIT {
+            // Binary worker diagnostics expand into arrays when indented.
+            bytes = serde_json::to_vec(&self.record)?;
+        }
         bytes.push(b'\n');
         if report.len() > FILE_LIMIT || bytes.len() > FILE_LIMIT {
             return Err(Error::Invalid("evidence exceeds the per-file limit".into()));
@@ -329,10 +379,20 @@ impl Saved {
             return Err(Error::Invalid("record.json checksum mismatch".into()));
         }
         let record: Record = serde_json::from_slice(&bytes)?;
-        if !matches!((record.version, &record.plan), (1, None) | (2, Some(_)))
-            || record.limitations != LIMITATIONS
-            || record.attempts.len() > 5
-        {
+        let valid = match (record.version, &record.plan, &record.worker) {
+            (1, None, None) => record.limitations == LIMITATIONS,
+            (2, Some(plan), None) => {
+                plan.effective.assignment.is_none() && record.limitations == LIMITATIONS
+            }
+            (3, Some(plan), Some(evidence)) => {
+                plan.effective.assignment.is_some()
+                    && record.limitations == WORKER_LIMITATIONS
+                    && worker::accepted(&evidence.attempts)
+                    && super::service::run_id(Path::new(&evidence.run_id)).is_some()
+            }
+            _ => false,
+        };
+        if !valid || record.attempts.len() > 5 {
             return Err(Error::Invalid(
                 "unsupported or invalid evidence record".into(),
             ));
@@ -349,6 +409,14 @@ impl Saved {
         }
         if let Some(plan) = &record.plan {
             plan.verify(&digests)?;
+            if let Some(evidence) = &record.worker {
+                worker::verify(
+                    &evidence.attempts,
+                    plan,
+                    evidence.deadline_unix_ms,
+                    &digests,
+                )?;
+            }
         }
         if record.deadline_seconds != plan::budget(record.plan.as_ref()).as_secs() {
             return Err(Error::Invalid("invalid evidence record deadline".into()));

@@ -1,5 +1,5 @@
 //! Canonical input throughout. A killed observer cannot strand a terminal
-//! in raw mode, and its cancellation flag never crosses the owner boundary.
+//! in raw mode. Only a foreground wait translates interruption to cancellation.
 
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
@@ -8,6 +8,39 @@ use std::thread;
 use std::time::Duration;
 
 use super::{DEFAULT_LIST_LIMIT, Error, Reply, Request, Source, client, invalid, run_id, view};
+
+pub(in crate::experiment) fn foreground(
+    submission: Source,
+    out: &std::path::Path,
+    inputs: String,
+    cancel: &AtomicBool,
+) -> Result<String, Error> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(invalid("cancelled before submission"));
+    }
+    let request = Request::resolved(submission, out, inputs)?;
+    let Reply::Accepted { run_id, .. } = client::managed(&request)? else {
+        return Err(invalid("acceptance unconfirmed. Check tho list"));
+    };
+    let status = Request::Status(run_id.clone());
+    let mut cancelled = false;
+    loop {
+        if !cancelled && cancel.load(Ordering::Relaxed) {
+            client::managed(&Request::control(run_id.clone(), super::Control::Cancel))?;
+            cancelled = true;
+        }
+        let Reply::Status(view) = client::inspect(&status)? else {
+            return Err(invalid(format!("inspect tho status {run_id}")));
+        };
+        if !view.watching() {
+            if view.unresolved() || !view.complete() {
+                return Err(Error::Unresolved(view.render()));
+            }
+            return Ok(view.render());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
 
 pub(crate) fn run(
     submission: Source,

@@ -100,41 +100,7 @@ fn copy_bundle(out: &Path, destination: &Path, plan: &Value, verdict: &str) {
     for key in ["plan_id", "effective", "sources"] {
         assert_eq!(record["plan"][key], plan[key]);
     }
-    fs::create_dir(destination).unwrap();
-    for entry in fs::read_dir(out).unwrap() {
-        let entry = entry.unwrap();
-        fs::copy(entry.path(), destination.join(entry.file_name())).unwrap();
-    }
-}
-
-// In the real check the wrapper records each tool call before delegating to
-// the installed Go. It lives outside the files removed during the pause.
-fn search_path(root: &Path, go: bool) -> String {
-    if !go {
-        return root.display().to_string();
-    }
-    let wrapper = root.join("go");
-    fs::write(
-        &wrapper,
-        r#"#!/bin/sh
-set -eu
-step=version
-if [ "$1" = run ]; then
-    step=candidate
-    while read -r line; do
-        if [ "$line" = next: ]; then step=baseline; fi
-    done < implementation.go
-    if [ "$5" = time ]; then step=$step-time; fi
-fi
-echo "$step" >> "${0%/*}/calls"
-PATH=${PATH#*:}
-export PATH
-exec go "$@"
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-    format!("{}:{}", root.display(), std::env::var("PATH").unwrap())
+    copy_files(out, destination);
 }
 
 fn exercise(go: bool) {
@@ -238,42 +204,7 @@ fn exercise(go: bool) {
         "rejected",
     );
     drop(f);
-    let path = search_path(dest, go);
-    if go {
-        fs::copy("target/release/tho", dest.join("tho")).unwrap();
-    }
-    let replay = |name: &str| {
-        let mut cmd = if go {
-            let mut cmd = Command::new(dest.join("tho"));
-            cmd.current_dir(dest)
-                .env_clear()
-                .args(["replay", "--trust-local", name]);
-            cmd
-        } else {
-            let mut cmd = command(dest, "cli");
-            cmd.env("THO_TEST_ARGS", format!("tho replay --trust-local {name}"));
-            cmd
-        };
-        cmd.env("PATH", &path).env("HOME", dest).output().unwrap()
-    };
-    for (name, expected) in [("original", "PASSED"), ("edited", "REJECTED")] {
-        let output = replay(name);
-        assert!(output.status.success(), "{output:?}");
-        let text = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            text.contains("REPLAY AGREES") && text.contains(expected),
-            "{text}"
-        );
-        println!("{name} {text}");
-    }
-    let calls = || fs::read_to_string(dest.join("calls")).unwrap();
-    assert_eq!(calls().lines().collect::<Vec<_>>(), ALL[..3].repeat(2));
-    fs::write(dest.join("original/candidate"), "damaged").unwrap();
-    let damaged = replay("original");
-    assert_eq!(damaged.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&damaged.stderr).contains("candidate checksum mismatch"));
-    assert_eq!(calls().lines().collect::<Vec<_>>(), ALL[..3].repeat(2));
-    println!("Corrupt candidate refused, zero additional calls");
+    replay_pair(dest, go, "original", "edited");
 }
 
 #[test]

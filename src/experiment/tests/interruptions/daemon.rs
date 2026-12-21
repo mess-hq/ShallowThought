@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod generated;
 mod named;
 
 const SUBMIT: &str = "tho run source/proposal.json --out result --detach";
@@ -23,6 +24,12 @@ if [ "$1" != version ]; then
     step=baseline
     impl=
     read -r impl < implementation || :
+    if [ "$impl" = "package main" ]; then
+        impl=optimized
+        while read -r line; do
+            case "$line" in *sort.Ints*) impl=sorted ;; esac
+        done < implementation
+    fi
     if [ "$impl" = optimized ] || [ "$impl" = sorted ]; then step=candidate; fi
     if [ "$1" = time ]; then step=$step-time; fi
 fi
@@ -42,10 +49,91 @@ esac
     f
 }
 
+// In the real check the wrapper records each tool call before delegating to
+// the installed Go. It lives outside the files removed during the pause.
+fn search_path(root: &Path, go: bool) -> String {
+    if !go {
+        return root.display().to_string();
+    }
+    let wrapper = root.join("go");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+set -eu
+step=version
+if [ "$1" = run ]; then
+    step=candidate
+    while read -r line; do
+        if [ "$line" = next: ]; then step=baseline; fi
+    done < implementation.go
+    if [ "$5" = time ]; then step=$step-time; fi
+fi
+echo "$step" >> "${0%/*}/calls"
+PATH=${PATH#*:}
+export PATH
+exec go "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    format!("{}:{}", root.display(), std::env::var("PATH").unwrap())
+}
+
+fn copy_files(source: &Path, dest: &Path) {
+    fs::create_dir(dest).unwrap();
+    for file in fs::read_dir(source).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), dest.join(file.file_name())).unwrap();
+    }
+}
+
+fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
+    let path = search_path(dest, go);
+    if go {
+        fs::copy("target/release/tho", dest.join("tho")).unwrap();
+    }
+    let replay = |name: &str| {
+        let mut cmd = if go {
+            let mut cmd = Command::new(dest.join("tho"));
+            cmd.env_clear()
+                .current_dir(dest)
+                .args(["replay", "--trust-local", name]);
+            cmd
+        } else {
+            let mut cmd = command(dest, "cli");
+            cmd.env("THO_TEST_ARGS", format!("tho replay --trust-local {name}"));
+            cmd
+        };
+        cmd.env("HOME", dest).env("PATH", &path).output().unwrap()
+    };
+    for (name, verdict) in [(passing, "PASSED"), (rejected, "REJECTED")] {
+        let result = replay(name);
+        assert!(result.status.success(), "{result:?}");
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            text.contains("REPLAY AGREES") && text.contains(verdict),
+            "{text}"
+        );
+        println!("{name} {text}");
+    }
+    let calls = fs::read_to_string(dest.join("calls")).unwrap();
+    assert_eq!(calls.lines().collect::<Vec<_>>(), ALL[..3].repeat(2));
+    fs::write(dest.join(passing).join("candidate"), "changed").unwrap();
+    let refused = replay(passing);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("candidate checksum mismatch"));
+    assert_eq!(fs::read_to_string(dest.join("calls")).unwrap(), calls);
+    assert!(!dest.join("workers").exists() && !dest.join(".tho").exists());
+    println!(
+        "Replay added 3 + 3 correctness calls. Tampering added 0. Original project, writer and service state removed."
+    );
+}
+
 impl Fixture {
     fn client(&self, args: &str) -> Command {
         let mut cmd = self.cmd("cli");
         cmd.env("HOME", self.root.path())
+            .env("THO_TEST_WORKER_DIR", self.root.path())
             .env("PATH", self.root.path())
             .env("THO_TEST_ARGS", args);
         cmd
@@ -707,6 +795,17 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
             .env("THO_TEST_OLD_PROTOCOL", "1"),
         "busy",
     );
+    // Inspection never replaces the owner. A client that may not decode its
+    // replies must get the compatibility error, not a malformed response.
+    for inspect in [
+        "tho list --json".to_owned(),
+        format!("tho status {id} --json"),
+    ] {
+        finish(
+            f.client(&inspect).env("THO_TEST_OLD_PROTOCOL", "1"),
+            "cannot verify the existing owner",
+        );
+    }
     assert!(owner.0.try_wait().unwrap().is_none());
     f.calls(&ALL[..3]);
     owner.release();

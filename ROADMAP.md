@@ -31,6 +31,16 @@ Verify that only the two timings run. Submit the same name again to a new
 destination and show the changed plan and rejection. Check both portable
 replays and refuse a damaged input before launching a tool.
 
+**Worker-generated candidates (ST.1f).** [Submit a question and pinned
+baseline](docs/investigations.md#ask-for-a-candidate) without an answer.
+Disconnect while the scripted child writes. [Kill the owner](docs/investigations.md#reproduce-worker-recovery)
+after candidate acceptance and remove the workspace. Recover the same
+assignment, attempt, digest and deadline. Verify one worker launch, five
+evaluator calls and one publication. Reject the sorted worker's claim in
+three calls without timing. Replay both copies independently. Exercise
+stale completions, explicit retry and unknown cleanup. This is deterministic
+harness evidence. Live Codex qualification remains pending.
+
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?
 

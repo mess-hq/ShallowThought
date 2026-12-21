@@ -30,6 +30,7 @@ const LAUNCHER: &str = r#"set -eu
 step=version
 if [ "$1" != version ]; then
     read -r step < implementation
+    if [ "$step" = 'package main' ]; then step=candidate; fi
     if [ "$1" = time ]; then step=$step-time; fi
 fi
 printf '%s\n' "$step" >> "$PATH/calls"
@@ -1707,4 +1708,97 @@ fn cross_version() {
     f.stop();
     f.calls(5);
     println!("idle handoff {first} -> {second}, busy replacement refused for {id}");
+}
+
+#[test]
+fn worker_foreground_waits_share_the_managed_slot_and_interrupt_cancels() {
+    for explicit in [true, false] {
+        let f = Fixture::new();
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        fs::write(
+            f.dir.join("tho.toml"),
+            "version=1\nname='test'\nsource='fresh'\n\
+             [campaigns]\npropose='task.toml'\n[evaluators]\ndedup='checks.toml'",
+        )
+        .unwrap();
+        fs::write(
+            f.dir.join("task.toml"),
+            format!(
+                "version=1\nevaluator='dedup'\n[assignment]\n\
+                     question='Preserve order?'\nrevision='{revision}'\noutput='candidate.go'"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            f.dir.join("checks.toml"),
+            "version=1\ncontract='contract.json'",
+        )
+        .unwrap();
+        fs::write(
+            f.dir.join("operator.toml"),
+            "version=1\nworker='scripted-ordered'",
+        )
+        .unwrap();
+        let git = f.dir.join("git");
+        fs::write(
+            &git,
+            format!(
+                r#"#!/bin/sh
+case "$5" in
+    -t) printf 'commit\n' ;;
+    -z) printf '100644 blob {revision}\toriginal\000' ;;
+    blob) printf 'baseline\n' ;;
+esac
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(git, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut run = f.cmd(&[
+            "run",
+            "propose",
+            "--out",
+            "result",
+            "--environment",
+            "operator.toml",
+        ]);
+        if explicit {
+            run.arg("--foreground");
+        }
+        let mut client = run.spawn().unwrap();
+        f.active();
+        assert!(client.try_wait().unwrap().is_none());
+        let snapshot = &f.list()[0];
+        let id = snapshot["run_id"].as_str().unwrap();
+        assert_eq!(snapshot["worker"]["runtime"], "scripted-ordered");
+        assert_eq!(snapshot["worker"]["attempts"][0]["disposition"], "accepted");
+        f.fail(
+            &[
+                "run",
+                "propose",
+                "--detach",
+                "--out",
+                "second",
+                "--environment",
+                "operator.toml",
+            ],
+            "busy",
+        );
+        if explicit {
+            kill_process(Pid::from_child(&client), Signal::INT).unwrap();
+            wait(&mut client);
+            let out = client.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("cancelled"));
+            assert_eq!(f.status(id)["cleanup"], "confirmed");
+            f.calls(3);
+        } else {
+            f.release();
+            let text = success(client.wait_with_output().unwrap());
+            assert!(text.contains("scripted-ordered") && text.contains("Passed"));
+            assert_eq!(f.status(id)["result"], "passed");
+            f.calls(5);
+        }
+        f.stop();
+    }
 }
