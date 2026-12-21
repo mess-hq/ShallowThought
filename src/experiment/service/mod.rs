@@ -34,13 +34,14 @@ pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 2 added worker snapshots.
+// of a Request, Reply or Snapshot changes. Version 3 separates Codex generation
+// from consent to execute the reviewed bytes.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
-    2
+    3
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
@@ -49,7 +50,9 @@ pub(crate) enum Control {
     Pause,
     Resume {
         trust_local: bool,
+        candidate_sha256: Option<String>,
     },
+    Generate(Box<super::worker::codex::Launch>),
     Retry {
         trust_local: bool,
         attempt_id: String,
@@ -77,6 +80,7 @@ pub(crate) enum Request {
     },
     Attach(String),
     Status(String),
+    Candidate(String),
     Control {
         id: String,
         action: Control,
@@ -86,7 +90,10 @@ pub(crate) enum Request {
 
 impl Request {
     pub(crate) fn control(id: String, action: Control) -> Self {
-        let path = if matches!(action, Control::Resume { .. } | Control::Retry { .. }) {
+        let path = if matches!(
+            action,
+            Control::Resume { .. } | Control::Retry { .. } | Control::Generate(_)
+        ) {
             process::search_path().into_vec()
         } else {
             Vec::new()
@@ -147,6 +154,7 @@ enum Reply {
         next: Option<String>,
     },
     Status(Box<Snapshot>),
+    Candidate(String),
     Error(String),
 }
 
@@ -195,6 +203,13 @@ fn home(create: bool) -> Result<Option<PathBuf>, Error> {
 
 fn private_home() -> Result<PathBuf, Error> {
     home(true)?.ok_or_else(|| invalid("cannot create private experiment history"))
+}
+
+pub(crate) fn candidate(id: String) -> Result<String, Error> {
+    match client::inspect(&Request::Candidate(id))? {
+        Reply::Candidate(source) => Ok(source),
+        _ => Err(invalid("unexpected candidate reply")),
+    }
 }
 
 pub(crate) fn request(request: Request, json: bool) -> Result<String, Error> {

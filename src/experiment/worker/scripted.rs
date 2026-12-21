@@ -33,6 +33,7 @@ pub(crate) fn scripted_worker(out: &mut impl Write) -> Result<(), Error> {
     let code: &[u8] = match task.runtime {
         Runtime::ScriptedOrdered => include_bytes!("../../../examples/dedup/ordered.go"),
         Runtime::ScriptedSorted => include_bytes!("../../../examples/dedup/sorted.go"),
+        Runtime::Codex => return Err(Error::Invalid("expected a scripted assignment".into())),
     };
     let event = Event {
         assignment_id: dispatch.assignment_id,

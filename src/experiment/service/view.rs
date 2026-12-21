@@ -50,6 +50,8 @@ enum Outstanding {
 #[derive(Serialize, Deserialize)]
 struct WorkerView {
     runtime: worker::Runtime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codex: Option<worker::codex::Settings>,
     assignment_id: String,
     attempts: Vec<WorkerAttempt>,
     candidate_sha256: Option<String>,
@@ -65,7 +67,8 @@ struct WorkerAttempt {
     status: Option<Status>,
     disposition: Option<worker::Disposition>,
     diagnostic: String,
-    usage: Option<u64>,
+    usage: Option<worker::codex::Usage>,
+    observed_model: Option<String>,
 }
 
 impl WorkerView {
@@ -74,6 +77,7 @@ impl WorkerView {
         let assignment = j.assignment()?;
         Some(Self {
             runtime: assignment.runtime,
+            codex: assignment.codex.clone(),
             assignment_id: j.plan_id()?,
             attempts: j
                 .worker_attempts
@@ -96,6 +100,7 @@ impl WorkerView {
                             })
                             .unwrap_or_default(),
                         usage: attempt.usage,
+                        observed_model: attempt.observed_model.clone(),
                     }
                 })
                 .collect(),
@@ -120,6 +125,8 @@ pub(super) struct Snapshot {
     outstanding: Option<Outstanding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worker: Option<WorkerView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approved_candidate_sha256: Option<String>,
     step: Option<String>,
     attempt_id: Option<String>,
     required: Option<Step>,
@@ -203,6 +210,7 @@ impl Snapshot {
         let retry = j
             .retry_id()
             .map(|attempt| format!("tho retry --trust-local {} {attempt}", j.run_id));
+        let instruction;
         let (state, next) = if pending && !active {
             (
                 "blocked",
@@ -269,6 +277,22 @@ impl Snapshot {
             && !paused
         {
             ("retryable", retry.as_str())
+        } else if j.codex() {
+            instruction = if j.input_sha256.contains_key("candidate") {
+                format!(
+                    "review tho candidate {} and verify SHA-256. Only after approval use tho resume --trust-local --candidate-sha256 SHA {}",
+                    j.run_id, j.run_id
+                )
+            } else {
+                format!(
+                    "generation never started. Only with approval use tho resume --allow-codex --environment FILE {}",
+                    j.run_id
+                )
+            };
+            (
+                if paused { "paused" } else { "interrupted" },
+                instruction.as_str(),
+            )
         } else {
             (
                 if paused { "paused" } else { "interrupted" },
@@ -301,6 +325,7 @@ impl Snapshot {
                 })
                 .collect(),
             worker: WorkerView::read(store),
+            approved_candidate_sha256: j.approved_candidate_sha256.clone(),
             outstanding: match j.pending_worker() {
                 Some(a) => Some(Outstanding::Worker {
                     id: a.id.clone(),
@@ -392,11 +417,18 @@ impl Snapshot {
             lines.push(format!("Plan ID      {id}"));
         }
         if let Some(worker) = &self.worker {
+            let kind = match &worker.codex {
+                Some(settings) => format!(
+                    "CLI {} declared, requested {}, read-only",
+                    settings.cli_version, settings.model
+                ),
+                None => "scripted fixture".into(),
+            };
             lines.push(format!(
-                "Worker       {} (scripted fixture, {} of {} attempts)",
+                "Worker       {} ({kind}, {} of {} attempts)",
                 worker.runtime.name(),
                 worker.attempts.len(),
-                worker::MAX_ATTEMPTS
+                worker.runtime.attempts()
             ));
             for a in &worker.attempts {
                 let disposition = a
@@ -407,9 +439,20 @@ impl Snapshot {
                     .elapsed_ms
                     .map_or("pending".into(), |ms| format!("{ms} ms"));
                 lines.push(format!(
-                    "Attempt      {} {disposition} (owner {}, elapsed {elapsed}, usage unknown)",
-                    a.id, a.owner
+                    "Attempt      {} {disposition} (owner {}, elapsed {elapsed}, usage {})",
+                    a.id,
+                    a.owner,
+                    worker::codex::Usage::describe(a.usage)
                 ));
+                if worker.codex.is_some() {
+                    lines.push(format!(
+                        "Codex        observed model {}, termination {}, cost unknown",
+                        a.observed_model.as_deref().unwrap_or("unknown"),
+                        a.status
+                            .as_ref()
+                            .map_or_else(|| "unknown".into(), ToString::to_string)
+                    ));
+                }
                 if !a.diagnostic.is_empty() {
                     lines.push(format!("Diagnostic   {:?}", a.diagnostic));
                 }
@@ -427,6 +470,14 @@ impl Snapshot {
             ));
             if let Some(claim) = &worker.claim {
                 lines.push(format!("Worker claim {claim:?}"));
+            }
+            if worker.codex.is_some() {
+                lines.push(format!(
+                    "Local trust  {}",
+                    self.approved_candidate_sha256
+                        .as_deref()
+                        .unwrap_or("not granted")
+                ));
             }
         }
         if let (Some(step), Some(id)) = (&self.step, &self.attempt_id)
@@ -500,6 +551,16 @@ pub(super) fn discover(
         Request::Status(id) | Request::Attach(id) => {
             let index = index.ok_or_else(|| invalid("unknown managed run ID. Use tho list"))?;
             Ok(Reply::Status(Box::new(snapshot(&index.lookup(id)?)?)))
+        }
+        Request::Candidate(id) => {
+            let index = index.ok_or_else(|| invalid("unknown managed run ID. Use tho list"))?;
+            let store = index.lookup(id)?.open(true)?;
+            if !worker::accepted(&store.journal.worker_attempts) {
+                return Err(invalid("no accepted worker candidate"));
+            }
+            let source = std::str::from_utf8(&store.experiment()?.inputs.candidate)
+                .map_err(|_| invalid("invalid candidate encoding"))?;
+            Ok(Reply::Candidate(source.to_owned()))
         }
         _ => Err(invalid("expected an inspection request")),
     }

@@ -18,6 +18,7 @@ use super::{Error, worker};
 pub(super) const FILE_LIMIT: usize = 1024 * 1024;
 const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit supplied by tho. Correctness covers only the specified cases. Timings do not establish a speedup.";
 const WORKER_LIMITATIONS: &str = "Scripted fixture only. No model capability is measured. Provider usage is unknown. Trusted local code with separate workspaces, no sandbox, network isolation or memory limit. Correctness covers only the specified cases. One timing pair does not establish a speedup.";
+const CODEX_LIMITATIONS: &str = "One Codex CLI generation attempt. The operator reports the CLI version. Read-only requests and separate workspaces do not guarantee blind evaluation. Internal transport retries and cost are unknown. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup.";
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -218,6 +219,8 @@ pub(super) struct WorkerEvidence {
     pub run_id: String,
     pub deadline_unix_ms: u64,
     pub attempts: Vec<worker::Attempt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_candidate_sha256: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -290,9 +293,20 @@ impl Bundle {
     }
 
     pub fn include_worker(&mut self, evidence: WorkerEvidence) {
-        self.record.version = 3;
+        let codex = self
+            .record
+            .plan
+            .as_ref()
+            .and_then(|p| p.effective.assignment.as_ref())
+            .is_some_and(|a| a.codex.is_some());
+        self.record.version = if codex { 4 } else { 3 };
         self.record.worker = Some(evidence);
-        self.record.limitations = WORKER_LIMITATIONS.into();
+        self.record.limitations = if codex {
+            CODEX_LIMITATIONS
+        } else {
+            WORKER_LIMITATIONS
+        }
+        .into();
     }
 
     pub fn append(&mut self, step: Step, elapsed_ms: u64, capture: &Capture) {
@@ -384,9 +398,38 @@ impl Saved {
             (2, Some(plan), None) => {
                 plan.effective.assignment.is_none() && record.limitations == LIMITATIONS
             }
-            (3, Some(plan), Some(evidence)) => {
-                plan.effective.assignment.is_some()
-                    && record.limitations == WORKER_LIMITATIONS
+            (version @ (3 | 4), Some(plan), Some(evidence)) => {
+                let authorized = match &evidence.approved_candidate_sha256 {
+                    Some(hash) => {
+                        version == 4 && record.input_sha256.get("candidate") == Some(hash)
+                    }
+                    // An expired or cancelled review can publish without
+                    // ever admitting even the version check.
+                    None => {
+                        version == 3
+                            || matches!(
+                                record.attempts.as_slice(),
+                                [Attempt {
+                                    step: Step::Version,
+                                    status: Status::Timeout | Status::Cancelled,
+                                    elapsed_ms: 0,
+                                    ..
+                                }]
+                            )
+                    }
+                };
+                authorized
+                    && plan
+                        .effective
+                        .assignment
+                        .as_ref()
+                        .is_some_and(|a| a.codex.is_some() == (version == 4))
+                    && record.limitations
+                        == if version == 4 {
+                            CODEX_LIMITATIONS
+                        } else {
+                            WORKER_LIMITATIONS
+                        }
                     && worker::accepted(&evidence.attempts)
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
             }

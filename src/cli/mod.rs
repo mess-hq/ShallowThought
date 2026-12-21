@@ -93,7 +93,7 @@ struct Selection {
     /// Select this project file instead of the nearest ancestor tho.toml.
     #[arg(long, value_name = "FILE")]
     project: Option<PathBuf>,
-    /// Apply operator limits and optional scripted worker selection.
+    /// Apply operator limits and optional worker selection.
     #[arg(long, value_name = "FILE")]
     environment: Option<PathBuf>,
 }
@@ -123,6 +123,9 @@ enum Command {
         submission: PathBuf,
         #[command(flatten)]
         selection: Selection,
+        /// Authorize one Codex generation with this operator environment.
+        #[arg(long, requires = "environment")]
+        allow_codex: bool,
         /// New directory for the completed evidence bundle.
         #[arg(long)]
         out: PathBuf,
@@ -177,11 +180,34 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Continue a trusted local run or finish its publication.
+    /// Write the exact frozen worker source to stdout without running it.
+    Candidate {
+        #[arg(value_parser=parse_run_id)]
+        run_id: String,
+    },
+    /// Continue a managed assignment, trusted local run or publication.
     Resume {
         /// Allow the frozen code to execute with your local permissions.
-        #[arg(long, required = true)]
+        #[arg(
+            long,
+            required_unless_present = "allow_codex",
+            conflicts_with = "allow_codex"
+        )]
         trust_local: bool,
+        /// Bind local execution to the SHA-256 of the source you reviewed.
+        #[arg(long, requires = "trust_local", conflicts_with = "allow_codex", value_name = "SHA", value_parser=parse_digest)]
+        candidate_sha256: Option<String>,
+        /// Authorize generation only if the original attempt never started.
+        #[arg(long, requires = "environment")]
+        allow_codex: bool,
+        /// Supply the original operator selection for unstarted generation.
+        #[arg(
+            long,
+            requires = "allow_codex",
+            conflicts_with = "trust_local",
+            value_name = "FILE"
+        )]
+        environment: Option<PathBuf>,
         #[arg(value_name = "OUT_OR_RUN_ID")]
         out: PathBuf,
     },
@@ -204,6 +230,12 @@ enum Command {
 
 fn parse_run_id(text: &str) -> Result<String, &'static str> {
     service::run_id(text.as_ref()).ok_or("expected a managed run ID from tho list")
+}
+
+fn parse_digest(text: &str) -> Result<String, &'static str> {
+    (text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| text.to_ascii_lowercase())
+        .ok_or("expected a 64-digit hexadecimal SHA-256")
 }
 
 /// Parses `args` (including the program name), runs the command and returns
@@ -263,6 +295,7 @@ where
             match error {
                 Error::Experiment(
                     crate::experiment::Error::CampaignOptionsOnFile
+                    | crate::experiment::Error::ManagedIdRequired
                     | crate::experiment::Error::AmbiguousSubmission { .. },
                 ) => EXIT_USAGE,
                 _ => EXIT_ERROR,
@@ -293,12 +326,18 @@ fn execute(
         Command::Run {
             submission,
             selection,
+            allow_codex,
             out: destination,
             detach,
             foreground,
             json,
         } => {
-            let source = Source::select(submission, selection.project, selection.environment)?;
+            let source = Source::select(
+                submission,
+                selection.project,
+                selection.environment,
+                allow_codex,
+            )?;
             if detach || (interactive && !foreground) {
                 return Ok(service::run(
                     source,
@@ -340,9 +379,29 @@ fn execute(
             Some(id) => service::request(Request::Status(id), json)?,
             None => crate::experiment::status(&out, &version.render(), json)?,
         },
-        Command::Resume { out, trust_local } => match service::run_id(&out) {
+        Command::Candidate { run_id } => {
+            out.write_all(service::candidate(run_id)?.as_bytes())?;
+            return Ok(());
+        }
+        Command::Resume {
+            out,
+            trust_local,
+            candidate_sha256,
+            environment,
+            allow_codex,
+        } => match service::run_id(&out) {
             Some(id) => {
-                service::request(Request::control(id, Control::Resume { trust_local }), false)?
+                let action = match (allow_codex, environment) {
+                    (true, Some(file)) => Control::Generate(definition::codex_launch(&file)?),
+                    _ => Control::Resume {
+                        trust_local,
+                        candidate_sha256,
+                    },
+                };
+                service::request(Request::control(id, action), false)?
+            }
+            None if environment.is_some() || candidate_sha256.is_some() => {
+                return Err(crate::experiment::Error::ManagedIdRequired.into());
             }
             None => crate::experiment::resume(&out, &version.render(), cancel)?,
         },

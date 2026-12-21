@@ -39,7 +39,27 @@ assignment, attempt, digest and deadline. Verify one worker launch, five
 evaluator calls and one publication. Reject the sorted worker's claim in
 three calls without timing. Replay both copies independently. Exercise
 stale completions, explicit retry and unknown cleanup. This is deterministic
-harness evidence. Live Codex qualification remains pending.
+harness evidence.
+
+**One Codex worker (ST.1g).** [Preview and authorize one CLI turn](docs/investigations.md#use-one-codex-worker)
+for the pinned question. Acceptance pauses before local execution. Review
+the frozen source and bind trusted continuation to its SHA-256. Manual
+review is temporary. Unattended evaluation will need an explicitly approved
+execution policy.
+
+- **Deterministic evidence.** The [executable double](docs/investigations.md#verify-the-adapter-offline)
+  passed through the production adapter, owner interruption and recovery.
+  One generation per control yielded five checks for ordered and three for
+  sorted. Both published once and replayed after cleanup. Failure cases
+  admitted no candidate. Unknown ownership kept the slot.
+- **Live qualification passed.** [One managed run](docs/investigations.md#live-qualification)
+  recovered the accepted proposal after owner loss. The evaluator checked
+  the approved bytes in five Go calls. All six cases passed and the service
+  published once. After cleanup, the copy replayed in three calls without
+  Codex. The whole check took 241.198 of 300 seconds, including review.
+  Two earlier runs remain unresolved after a review timeout and a changed
+  Go wrapper. Each of the three runs had separate authorization and one
+  generation.
 
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?

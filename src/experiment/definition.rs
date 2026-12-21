@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use super::bundle::{Checks, FILE_LIMIT, Material, Submission, digest, parent, read};
 use super::plan::{Effective, Plan, Sources, valid_name};
 use super::process::{BUDGET, LIMIT, search_path};
-use super::worker::{Assignment, EVENT_LIMIT, MAX_ATTEMPTS, Runtime};
+use super::worker::{Assignment, EVENT_LIMIT, Runtime, codex};
 use super::{Error, Experiment, Step};
 
 const DEFINITION_LIMIT: usize = 64 * 1024;
@@ -62,6 +62,49 @@ struct Environment {
     version: u32,
     max_elapsed_seconds: Option<u64>,
     worker: Option<Runtime>,
+    codex: Option<codex::Operator>,
+}
+
+impl Environment {
+    fn read(file: &Path) -> Result<(Self, String), Error> {
+        let (env, hash) = definition::<Self>(file)?;
+        version(file, env.version)?;
+        if env
+            .max_elapsed_seconds
+            .is_some_and(|s| !(1..=BUDGET.as_secs()).contains(&s))
+        {
+            return Err(invalid(
+                file,
+                "max_elapsed_seconds",
+                format!("use 1–{} seconds", BUDGET.as_secs()),
+            ));
+        }
+        match (&env.worker, &env.codex) {
+            (Some(Runtime::Codex), Some(config)) if config.valid() => {}
+            (Some(Runtime::Codex), _) | (_, Some(_)) => {
+                return Err(invalid(
+                    file,
+                    "codex",
+                    "select worker = \"codex\" with [codex] executable, cli_version, model and sandbox = \"read-only\"",
+                ));
+            }
+            _ => {}
+        }
+        Ok((env, hash))
+    }
+}
+
+// Only an explicit run or generation control captures the caller's CLI
+// location and login directory. Neither belongs in a plan or journal.
+pub(crate) fn codex_launch(file: &Path) -> Result<Box<codex::Launch>, Error> {
+    let (env, _) = Environment::read(file)?;
+    let config = env
+        .codex
+        .ok_or_else(|| invalid(file, "worker", "--allow-codex requires a Codex environment"))?;
+    Ok(Box::new(codex::Launch::new(
+        config,
+        env.max_elapsed_seconds,
+    )?))
 }
 
 fn invalid(path: &Path, field: &str, reason: impl std::fmt::Display) -> Error {
@@ -155,6 +198,7 @@ pub(crate) enum Source {
         project: PathBuf,
         campaign: String,
         environment: Option<PathBuf>,
+        codex: Option<Box<codex::Launch>>,
     },
 }
 
@@ -163,6 +207,7 @@ impl Source {
         argument: PathBuf,
         project: Option<PathBuf>,
         environment: Option<PathBuf>,
+        allow_codex: bool,
     ) -> Result<Self, Error> {
         let name = argument.to_str().filter(|s| valid_name(s));
         let options = project.is_some() || environment.is_some();
@@ -200,8 +245,22 @@ impl Source {
         Ok(Self::Named {
             project,
             campaign: campaign.to_owned(),
+            codex: if allow_codex {
+                Some(codex_launch(environment.as_deref().ok_or_else(|| {
+                    Error::Invalid("--allow-codex requires --environment".into())
+                })?)?)
+            } else {
+                None
+            },
             environment: environment.map(absolute).transpose()?,
         })
+    }
+
+    pub(super) fn codex(&self) -> Option<&codex::Launch> {
+        match self {
+            Self::Named { codex, .. } => codex.as_deref(),
+            Self::File(_) => None,
+        }
     }
 
     pub(super) fn is_absolute(&self) -> bool {
@@ -222,9 +281,11 @@ impl Source {
                 project,
                 campaign,
                 environment,
+                codex,
             } => {
                 let (experiment, plan) =
                     ProjectFiles::open(project, environment.as_deref())?.resolve(campaign, path)?;
+                codex::authorize(Some(&plan), codex.as_deref())?;
                 Ok((experiment, Some(plan)))
             }
         }
@@ -262,6 +323,7 @@ struct ProjectFiles<'a> {
     environment_sha256: Option<String>,
     max_elapsed_seconds: Option<u64>,
     worker: Option<Runtime>,
+    codex: Option<codex::Settings>,
 }
 
 impl<'a> ProjectFiles<'a> {
@@ -295,23 +357,18 @@ impl<'a> ProjectFiles<'a> {
                 format!("select an existing source directory ({})", source.display()),
             ));
         }
-        let (environment_sha256, max_elapsed_seconds, worker) = if let Some(file) = environment {
-            let (env, hash) = definition::<Environment>(file)?;
-            version(file, env.version)?;
-            if env
-                .max_elapsed_seconds
-                .is_some_and(|s| !(1..=BUDGET.as_secs()).contains(&s))
-            {
-                return Err(invalid(
-                    file,
-                    "max_elapsed_seconds",
-                    format!("use 1–{} seconds", BUDGET.as_secs()),
-                ));
-            }
-            (Some(hash), env.max_elapsed_seconds, env.worker)
-        } else {
-            (None, None, None)
-        };
+        let (environment_sha256, max_elapsed_seconds, worker, codex) =
+            if let Some(file) = environment {
+                let (env, hash) = Environment::read(file)?;
+                (
+                    Some(hash),
+                    env.max_elapsed_seconds,
+                    env.worker,
+                    env.codex.map(|c| c.settings()),
+                )
+            } else {
+                (None, None, None, None)
+            };
         Ok(Self {
             path,
             project,
@@ -320,6 +377,7 @@ impl<'a> ProjectFiles<'a> {
             environment_sha256,
             max_elapsed_seconds,
             worker,
+            codex,
         })
     }
 
@@ -397,7 +455,7 @@ impl<'a> ProjectFiles<'a> {
                     invalid(
                         &file,
                         "assignment",
-                        "enable a scripted worker explicitly with --environment FILE",
+                        "enable a scripted worker or Codex explicitly with --environment FILE",
                     )
                 })?;
                 let assignment = Assignment {
@@ -405,7 +463,8 @@ impl<'a> ProjectFiles<'a> {
                     revision: task.revision,
                     output: task.output,
                     runtime,
-                    max_attempts: MAX_ATTEMPTS,
+                    codex: self.codex.clone(),
+                    max_attempts: runtime.attempts(),
                     max_source_bytes: LIMIT,
                     max_candidate_bytes: FILE_LIMIT,
                     max_event_bytes: EVENT_LIMIT,
@@ -445,6 +504,15 @@ impl<'a> ProjectFiles<'a> {
         let revision = assignment.as_ref().map(|a| a.revision.as_str());
         let (checks, evaluator_sha256) =
             self.checks(&campaign.evaluator, evaluator, revision, search)?;
+        if assignment.as_ref().is_some_and(|a| a.codex.is_some())
+            && std::str::from_utf8(&checks.baseline).is_err()
+        {
+            return Err(invalid(
+                &file,
+                "assignment",
+                "Codex requires a UTF-8 baseline",
+            ));
+        }
         let sources = Sources {
             project_sha256: self.project_sha256.clone(),
             campaign_sha256,
@@ -565,6 +633,8 @@ pub(crate) fn preview(
             execution: serde_json::Value,
             runtime: serde_json::Value,
             #[serde(skip_serializing_if = "Option::is_none")]
+            authorization: Option<serde_json::Value>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             candidate: Option<&'static str>,
         }
         return Ok(serde_json::to_string_pretty(&Preview {
@@ -579,6 +649,12 @@ pub(crate) fn preview(
             timing: "only after both correctness checks pass",
             execution: serde_json::json!({ "trust": "local", "sandbox": false, "memory_limit": false, "network_isolation": false }),
             runtime: serde_json::json!({ "run_id": null, "deadline_unix_ms": null, "tool_version": null, "result": null }),
+            authorization: effective.assignment.as_ref().and_then(|a| a.codex.as_ref()).map(|_| serde_json::json!({
+                "generation": "requires --allow-codex and an approved ChatGPT login",
+                "evaluation": "requires review and resume --trust-local --candidate-sha256 SHA",
+                "login_checked": false, "observed_model": null,
+                "provider_retries": "internal transport retries possible"
+            })),
             candidate: effective.assignment.as_ref().map(|_| "pending"),
         })?);
     }
@@ -594,11 +670,10 @@ pub(crate) fn preview(
         lines.extend([
             format!("Question     {:?}", task.question),
             format!("Source       {} at {}", contract.baseline, task.revision),
-            format!(
-                "Worker       {} (scripted fixture, at most {} attempts)",
-                task.runtime.name(),
-                task.max_attempts
-            ),
+            match &task.codex {
+                Some(c) => format!("Worker       codex {} (operator declared), model {}, read-only, one attempt\nGeneration   requires --allow-codex and approved ChatGPT login (unchecked), internal transport retries possible\nEvaluation   review frozen source, then resume --trust-local --candidate-sha256 SHA", c.cli_version, c.model),
+                None => format!("Worker       {} (scripted fixture, at most {} attempts)", task.runtime.name(), task.max_attempts),
+            },
             format!(
                 "Worker limits  {} source bytes, {} terminal event bytes",
                 task.max_source_bytes, task.max_event_bytes

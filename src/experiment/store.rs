@@ -23,6 +23,7 @@ use super::{Capture, Error, Experiment, Step, worker};
 const LEGACY_SCHEMA: i64 = 1;
 const NAMED_SCHEMA: i64 = 2;
 const WORKER_SCHEMA: i64 = 3;
+const CODEX_SCHEMA: i64 = 4;
 const DATABASE: &str = "run.sqlite3";
 
 pub(super) fn now_ms() -> Result<u64, Error> {
@@ -80,6 +81,8 @@ pub(super) struct Journal {
     pub input_sha256: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worker_attempts: Vec<worker::Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_candidate_sha256: Option<String>,
     pub completed: Vec<Completed>,
     pub pending: Option<Intent>,
     pub publication: Option<Publication>,
@@ -92,13 +95,19 @@ impl Journal {
     }
 
     fn schema(&self) -> i64 {
-        if self.assignment().is_some() {
+        if self.codex() {
+            CODEX_SCHEMA
+        } else if self.assignment().is_some() {
             WORKER_SCHEMA
         } else if self.plan.is_some() {
             NAMED_SCHEMA
         } else {
             LEGACY_SCHEMA
         }
+    }
+
+    pub fn codex(&self) -> bool {
+        self.assignment().is_some_and(|a| a.codex.is_some())
     }
 
     pub fn pending_worker(&self) -> Option<&worker::Attempt> {
@@ -113,7 +122,7 @@ impl Journal {
 
     pub fn retry_id(&self) -> Option<&str> {
         let last = self.worker_attempts.last()?;
-        (self.worker_attempts.len() < worker::MAX_ATTEMPTS
+        (self.worker_attempts.len() < self.assignment()?.max_attempts
             && last.disposition() == Some(&worker::Disposition::Retryable))
         .then_some(&last.id)
     }
@@ -303,6 +312,7 @@ impl Store {
             plan,
             input_sha256: material.digests(),
             worker_attempts: vec![],
+            approved_candidate_sha256: None,
             completed: vec![],
             pending: None,
             publication: None,
@@ -361,7 +371,10 @@ impl Store {
         // journal with post-acceptance bytes during concurrent inspection.
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | WORKER_SCHEMA) {
+        if !matches!(
+            schema,
+            LEGACY_SCHEMA | NAMED_SCHEMA | WORKER_SCHEMA | CODEX_SCHEMA
+        ) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -452,6 +465,20 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
     if journal.assignment().is_none() && !journal.worker_attempts.is_empty() {
         return Err(Error::Invalid("unexpected worker attempts".into()));
     }
+    if let Some(approved) = &journal.approved_candidate_sha256 {
+        if !journal.codex() || journal.input_sha256.get("candidate") != Some(approved) {
+            return Err(Error::Invalid(
+                "candidate approval disagrees with frozen input".into(),
+            ));
+        }
+    } else if journal.codex()
+        && matches!(material, Material::Ready(_))
+        && (journal.managed == Some(Managed::Open)
+            || journal.pending.is_some()
+            || !journal.completed.is_empty())
+    {
+        return Err(Error::Invalid("missing candidate approval".into()));
+    }
     if journal.completed.len() > 5
         || journal
             .completed
@@ -534,7 +561,8 @@ impl Store {
             || j.outstanding()
             || j.closed.is_some()
             || j.worker_failed()
-            || j.worker_attempts.len() >= worker::MAX_ATTEMPTS
+            || j.assignment()
+                .is_none_or(|a| j.worker_attempts.len() >= a.max_attempts)
             || j.retry_id() != retry
             || started_ms >= j.deadline_ms
         {
@@ -546,6 +574,7 @@ impl Store {
             owner: owner.into(),
             started_ms,
             usage: None,
+            observed_model: None,
             completion: None,
         });
         self.save()?;
@@ -561,10 +590,12 @@ impl Store {
         id: &str,
         elapsed: Duration,
         capture: &Capture,
+        observation: &worker::codex::Observation,
         result: Result<worker::Answer, worker::Disposition>,
     ) -> Result<(), Error> {
         self.verify_owner()?;
         let mut next = self.journal.clone();
+        let requires_review = next.codex();
         let attempt = next
             .worker_attempts
             .last_mut()
@@ -613,6 +644,13 @@ impl Store {
             next.closed = Some(Status::Timeout);
             disposition = worker::Disposition::Failed("worker deadline expired".into());
         }
+        // Commit the pause with the bytes. A crash here must never turn
+        // generation authority into permission to execute local code.
+        if requires_review && disposition == worker::Disposition::Accepted {
+            next.managed = Some(Managed::Paused);
+        }
+        attempt.usage = observation.usage;
+        attempt.observed_model = observation.observed_model.clone();
         attempt.completion = Some(worker::Completion {
             elapsed_ms,
             status: capture.status.clone(),
@@ -631,6 +669,17 @@ impl Store {
 
     pub fn begin(&mut self, step: Step) -> Result<String, Error> {
         self.experiment()?;
+        if self.journal.codex()
+            && self
+                .journal
+                .approved_candidate_sha256
+                .as_ref()
+                .is_none_or(|approved| self.journal.input_sha256.get("candidate") != Some(approved))
+        {
+            return Err(Error::Invalid(
+                "candidate execution has not been authorized".into(),
+            ));
+        }
         let id = random_id(&self.db)?;
         if matches!(
             self.journal.managed,

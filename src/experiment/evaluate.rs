@@ -66,7 +66,7 @@ impl fmt::Display for Sample {
 
 // Derived structs also accept positional sequences. Require a map at the
 // evaluator boundary, then let the derive see every key, including duplicates.
-struct Object<T>(T);
+pub(super) struct Object<T>(pub T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

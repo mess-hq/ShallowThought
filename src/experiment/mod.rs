@@ -37,6 +37,8 @@ fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 /// A command can fail without establishing whether a candidate is correct.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("resume with --allow-codex or --candidate-sha256 requires a managed run ID")]
+    ManagedIdRequired,
     #[error("--project and --environment require a campaign name. Omit them for a JSON path")]
     CampaignOptionsOnFile,
     #[error(
@@ -136,13 +138,15 @@ fn report(
             .and_then(|p| p.effective.assignment.as_ref())
     {
         plan.push_str(&format!(
-            "Run {} (deadline {} Unix ms)\nQuestion {:?}\nSource {}\nScripted worker {}\n",
-            evidence.run_id,
-            evidence.deadline_unix_ms,
-            assignment.question,
-            assignment.revision,
-            assignment.runtime.name()
+            "Run {} (deadline {} Unix ms)\nQuestion {:?}\nSource {}\n",
+            evidence.run_id, evidence.deadline_unix_ms, assignment.question, assignment.revision
         ));
+        if let Some(settings) = &assignment.codex {
+            plan.push_str(&format!("Codex CLI {} (operator declared), read-only, requested model {}\nLocal execution approval {}\n",
+                settings.cli_version, settings.model, evidence.approved_candidate_sha256.as_deref().unwrap_or("not granted")));
+        } else {
+            plan.push_str(&format!("Scripted worker {}\n", assignment.runtime.name()));
+        }
         for attempt in &evidence.attempts {
             if let Some(done) = &attempt.completion {
                 plan.push_str(&format!(
@@ -152,6 +156,14 @@ fn report(
                     done.elapsed_ms,
                     done.disposition.explanation()
                 ));
+                if assignment.codex.is_some() {
+                    plan.push_str(&format!(
+                        "Observed model {}, termination {}\nToken usage {}\n",
+                        attempt.observed_model.as_deref().unwrap_or("unknown"),
+                        done.status,
+                        worker::codex::Usage::describe(attempt.usage)
+                    ));
+                }
             }
         }
         plan.push_str(&format!(

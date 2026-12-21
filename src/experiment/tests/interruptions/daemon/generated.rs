@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod codex;
 mod failures;
 
 const SUBMIT: &str = "tho run propose --project draft/tho.toml --environment ordered.toml --out result --detach --json";
@@ -306,6 +307,7 @@ fn redeliver(f: &Fixture, index: usize) {
             &attempt.id,
             Duration::from_millis(done.elapsed_ms),
             &capture,
+            &worker::codex::Observation::default(),
             Ok(answer),
         )
         .unwrap_err();

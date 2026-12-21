@@ -154,6 +154,7 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
             run_id: journal.run_id.clone(),
             deadline_unix_ms: journal.deadline_ms,
             attempts: journal.worker_attempts.clone(),
+            approved_candidate_sha256: journal.approved_candidate_sha256.clone(),
         });
     }
     for c in &journal.completed {
