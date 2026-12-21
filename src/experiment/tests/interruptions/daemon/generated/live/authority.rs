@@ -30,6 +30,7 @@ fn lost_dispatch_needs_fresh_generation_consent_for_the_same_selection() {
         finish(&mut f.client(&other_cli.generate(id)), "matching");
         let file = f.root.path().join(format!("{}.toml", cli.name()));
         let selection = fs::read_to_string(&file).unwrap();
+
         for other in [
             selection.replace(cli.model(), "claude-opus-4-6"),
             selection.replace("fixture-cli", "different"),
@@ -41,6 +42,7 @@ fn lost_dispatch_needs_fresh_generation_consent_for_the_same_selection() {
             fs::write(&file, other).unwrap();
             finish(&mut f.client(&cli.generate(id)), "matching");
         }
+
         assert!(read_log(&f, "workers").is_empty());
         fs::write(file, selection).unwrap();
         // The client granting generation can have a different private login
@@ -114,16 +116,20 @@ fn losing_a_live_child_blocks_even_after_a_late_reply() {
             "slot held",
         );
         let end = f.wait_state(id, "blocked");
+
         for key in ["outstanding", "worker", "deadline_unix_ms", "cleanup"] {
             assert_eq!(end[key], offline[key]);
         }
+
         assert_eq!(read_log(&f, "preflights").len(), usize::from(cli == Claude));
+
         if checking {
             assert!(read_log(&f, "workers").is_empty());
             assert!(!f.root.path().join("prompt").exists());
         } else {
             assert_eq!(read_log(&f, "workers"), [cli.verb()]);
         }
+
         assert!(read_log(&f, "publications").is_empty());
         f.calls(&[]);
         next.stop(&f);
@@ -136,28 +142,35 @@ fn cancel_and_deadline_close_generation_and_review_to_late_results() {
         for cancel in [true, false] {
             for point in ["writing", "worker-handoff", "worker-accepted"] {
                 let f = setup(cli, false);
+
                 if !cancel {
                     failures::short_budget(&f);
                 }
+
                 if point == "writing" {
                     mode(&f, "hold");
                 }
+
                 let mut owner = f.serve(point);
                 let receipt = f.json(&cli.submit());
                 let id = receipt["run_id"].as_str().unwrap();
+
                 if point == "writing" {
                     wait_for(&f, "writer.ready");
                 } else {
                     owner.checkpoint(point);
                 }
+
                 if cancel {
                     finish(&mut f.client(&format!("tho cancel {id}")), "");
                 } else {
                     failures::await_deadline(&receipt);
                 }
+
                 if point != "writing" {
                     owner.release();
                 }
+
                 let end = f.wait_state(id, if cancel { "cancelled" } else { "expired" });
                 let accepted = point == "worker-accepted";
                 assert_eq!(end["deadline_unix_ms"], receipt["deadline_unix_ms"]);
@@ -192,6 +205,7 @@ fn cancel_and_deadline_close_generation_and_review_to_late_results() {
                 assert!(error.to_string().contains("stale or duplicate"));
                 drop(saved);
                 assert_eq!(fs::read(f.database()).unwrap(), before);
+
                 if accepted {
                     assert!(f.record()["worker"]["approved_candidate_sha256"].is_null());
                     let err = refuse_before_execution(&f.out);
@@ -205,6 +219,7 @@ fn cancel_and_deadline_close_generation_and_review_to_late_results() {
                     let err = refuse_before_execution(&f.out);
                     assert!(err.contains("invalid evidence"), "{err}");
                 }
+
                 println!(
                     "{point} -> {}. One generation, cleanup confirmed, zero evaluator calls, late delivery refused.",
                     end["state"]
@@ -222,6 +237,7 @@ fn identical_bytes_need_a_separate_grant_in_each_run_on_cold_and_warm_owners() {
         let mut launches = Vec::new();
         let mut ids = Vec::<String>::new();
         let sha = bundle::digest(ORDERED.as_bytes());
+
         for cli in order {
             cli.respond(&f, ORDERED, true);
             let cmd = cli
@@ -245,12 +261,14 @@ fn identical_bytes_need_a_separate_grant_in_each_run_on_cold_and_warm_owners() {
             assert!(paused["approved_candidate_sha256"].is_null());
             assert!(paused["completed"].as_array().unwrap().is_empty());
             assert_eq!(f.json(&cmd), receipt);
+
             if cli == Codex {
                 assert_eq!(
                     f.json(&cmd.replace("--allow-provider codex", "--allow-codex")),
                     receipt
                 );
             }
+
             if let Some(earlier) = ids.first() {
                 finish(&mut f.client(&trust(earlier, &sha)), "");
                 assert_eq!(
@@ -258,6 +276,7 @@ fn identical_bytes_need_a_separate_grant_in_each_run_on_cold_and_warm_owners() {
                     Value::Null
                 );
             }
+
             launches.push(cli.verb());
             assert_eq!(read_log(&f, "workers"), launches);
             f.calls(&calls);
@@ -269,6 +288,7 @@ fn identical_bytes_need_a_separate_grant_in_each_run_on_cold_and_warm_owners() {
             f.calls(&calls);
             ids.push(id.to_owned());
         }
+
         assert_ne!(ids[0], ids[1]);
         assert_eq!(read_log(&f, "publications"), ["published", "published"]);
         finish(&mut f.client("tho daemon stop"), "");

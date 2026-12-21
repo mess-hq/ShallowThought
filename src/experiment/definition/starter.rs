@@ -25,6 +25,7 @@ fn install(path: &Path, bytes: &[u8]) -> Result<usize, Error> {
 
 pub(crate) fn init(root: &Path) -> Result<String, Error> {
     let source = root.join("source");
+
     match fs::create_dir(&source) {
         Ok(()) => {}
         Err(e)
@@ -37,6 +38,7 @@ pub(crate) fn init(root: &Path) -> Result<String, Error> {
             ));
         }
     }
+
     let mut added = 0;
     let inputs: [(&str, &[u8]); 6] = [
         (
@@ -64,9 +66,11 @@ pub(crate) fn init(root: &Path) -> Result<String, Error> {
             include_bytes!("../../../examples/dedup/sorted.go"),
         ),
     ];
+
     for (name, contents) in inputs {
         added += install(&source.join(name), contents)?;
     }
+
     for (name, contents) in [
         (
             "operator.toml",
@@ -94,6 +98,7 @@ pub(crate) fn init(root: &Path) -> Result<String, Error> {
             contents.replace("../dedup", "source").as_bytes(),
         )?;
     }
+
     Ok(format!(
         "Created {added} starter files. Existing files were preserved. Review them, then use tho validate and tho plan ordered."
     ))

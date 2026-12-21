@@ -71,12 +71,14 @@ fn the_store_admits_live_execution_only_for_the_approved_digest() {
         // A writable owner that bypassed the control checks still records nothing.
         let before = fs::read(f.database()).unwrap();
         let mut store = Store::open(&f.out, false).unwrap();
+
         for approval in [None, Some(other.clone())] {
             store.journal.managed = Some(Managed::Open);
             store.journal.approved_candidate_sha256 = approval;
             let error = store.begin(Step::Version).unwrap_err().to_string();
             assert!(error.contains("has not been authorized"), "{error}");
         }
+
         drop(store);
         assert_eq!(fs::read(f.database()).unwrap(), before);
 
@@ -131,6 +133,7 @@ fn replay_rejects_inconsistent_approval_and_provider_evidence() {
         } else {
             ("provider", "policy")
         };
+
         for (path, value) in [
             ("/version", json!(3)),
             ("/version", json!(if cli == Codex { 5 } else { 4 })),
@@ -160,11 +163,13 @@ fn replay_rejects_inconsistent_approval_and_provider_evidence() {
             ("/plan/effective/assignment/max_attempts", json!(2)),
         ] {
             let mut changed = record.clone();
+
             if path.ends_with("/observed_model") {
                 changed["worker"]["attempts"][0]["observed_model"] = value;
             } else {
                 *changed.pointer_mut(path).unwrap() = value;
             }
+
             f.replace_record(&changed);
             let error = refuse_before_execution(&f.out);
             assert!(
@@ -172,6 +177,7 @@ fn replay_rejects_inconsistent_approval_and_provider_evidence() {
                 "{path} should fail before report verification: {error}"
             );
         }
+
         f.calls(&ALL);
         assert_eq!(read_log(&f, "workers"), [cli.verb()]);
     }
@@ -190,15 +196,18 @@ fn unknown_or_conflicting_worker_evidence_is_refused_without_rewriting_the_journ
         let original = fs::read(&db).unwrap();
         let assert_refused = |reason: &str| {
             let before = fs::read(&db).unwrap();
+
             for read_only in [true, false] {
                 let err = Store::open(&f.out, read_only).err().unwrap().to_string();
                 assert!(err.contains(reason), "{cli:?}: {reason} - {err}");
                 assert_eq!(fs::read(&db).unwrap(), before);
             }
+
             finish(&mut f.client(&format!("tho candidate {id}")), reason);
             assert_eq!(fs::read(&db).unwrap(), before);
             fs::write(&db, &original).unwrap();
         };
+
         for schema in [if cli == Codex { 5 } else { 4 }, 99] {
             Connection::open(&db)
                 .unwrap()
@@ -206,6 +215,7 @@ fn unknown_or_conflicting_worker_evidence_is_refused_without_rewriting_the_journ
                 .unwrap();
             assert_refused("unsupported recovery schema");
         }
+
         rewrite_journal(&f, |j| {
             j["plan"]["effective"]["assignment"]["runtime"] = json!("future-worker");
         });
@@ -219,6 +229,7 @@ fn unknown_or_conflicting_worker_evidence_is_refused_without_rewriting_the_journ
             j["worker_attempts"][0]["transcript"] = json!("private-marker");
         });
         assert_refused("unknown field");
+
         if cli == Claude {
             for (name, value) in [("input_tokens", 1151), ("cache_write_input_tokens", 1)] {
                 rewrite_journal(&f, |j| {
@@ -227,6 +238,7 @@ fn unknown_or_conflicting_worker_evidence_is_refused_without_rewriting_the_journ
                 assert_refused("worker");
             }
         }
+
         assert_eq!(
             f.json(&format!("tho status {id} --json"))["state"],
             "paused"

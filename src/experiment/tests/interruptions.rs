@@ -33,6 +33,7 @@ pub(in crate::experiment) fn checkpoint(point: &str) {
             .unwrap();
         writeln!(log, "published").unwrap();
     }
+
     if std::env::var("THO_TEST_POINT").is_ok_and(|points| points.split(',').any(|p| p == point)) {
         eprintln!("ready {point}");
         std::io::stdin().read_exact(&mut [0]).unwrap();
@@ -98,6 +99,7 @@ fn worker() {
     let Ok(mode) = std::env::var("THO_TEST_MODE") else {
         return;
     };
+
     match mode.as_str() {
         "live" => {
             let held = File::create_new(".result.tho/held").unwrap();
@@ -132,6 +134,7 @@ fn worker() {
         "cli" => return cli_worker(),
         _ => {}
     }
+
     let start = (mode == "run").then_some(Path::new("source/proposal.json"));
     let result = recovery::drive(
         start,
@@ -141,6 +144,7 @@ fn worker() {
         || Ok("fixture".into()),
         |inputs, step, _, _| {
             assert_eq!(inputs.candidate, b"optimized");
+
             if mode == "orphan" {
                 command(Path::new("."), "live")
                     .env("THO_TEST_POINT", "live")
@@ -148,7 +152,9 @@ fn worker() {
                     .unwrap();
                 panic!("owner should have died");
             }
+
             log(step);
+
             if step == Step::Candidate && Path::new("fail").exists() {
                 return Capture {
                     status: Status::Exit(7),
@@ -156,6 +162,7 @@ fn worker() {
                     stderr: b"diagnostic".to_vec(),
                 };
             }
+
             if Path::new("reject").exists() {
                 rejecting(inputs, step)
             } else {
@@ -214,20 +221,25 @@ fn kill_at_each_safe_boundary_and_resume_from_frozen_bytes() {
         ("rename", 5, false),
     ] {
         let f = Fixture::new();
+
         if reject {
             File::create(f.root.path().join("reject")).unwrap();
         }
+
         f.crash(point);
         f.calls(&ALL[..count]);
         let before = f.snapshot();
         assert_eq!(before["completed"].as_array().unwrap().len(), count);
         assert_eq!(f.out.exists(), point == "rename");
+
         if point == "rename" {
             assert_eq!(before["publication"], "unacknowledged");
         }
+
         if reject {
             assert_eq!(before["result"], "rejected");
         }
+
         finish(&mut f.cmd("resume"), "");
         let expected = if reject { &ALL[..3] } else { &ALL[..] };
         f.calls(expected);
@@ -294,9 +306,11 @@ fn concurrent_inspections(hot: bool) {
     f.crash("candidate");
     let committed = f.snapshot();
     assert_eq!(committed["owner_active"], false);
+
     if hot {
         kill(pause(&mut f.cmd("transaction"), "transaction"));
     }
+
     let rollback = f.database().with_file_name("run.sqlite3-journal");
     let db = fs::read(f.database()).unwrap();
     let journal = hot.then(|| fs::read(&rollback).unwrap());
@@ -311,6 +325,7 @@ fn concurrent_inspections(hot: bool) {
     // Both processes have probed the lock, but neither has opened SQLite.
     let first = inspect();
     let second = inspect();
+
     for mut reader in [second, first] {
         finish(
             f.cmd("cli")
@@ -325,6 +340,7 @@ fn concurrent_inspections(hot: bool) {
             assert_eq!(&fs::read(&rollback).unwrap(), bytes);
         }
     }
+
     f.calls(&ALL[..3]);
     finish(&mut f.cmd("resume"), "");
     f.calls(&ALL);
@@ -420,17 +436,21 @@ fn racing_resumes_and_duplicate_completions() {
 fn recorded_cancellation_and_expiry_close_only_admission() {
     for point in ["cancel", "expire", "candidate-time", "reject"] {
         let f = Fixture::new();
+
         if point == "reject" {
             File::create(f.root.path().join("reject")).unwrap();
         }
+
         let done = point == "candidate-time";
         f.crash(if done { point } else { "candidate" });
+
         if point == "cancel" {
             kill(pause(&mut f.cmd("cancel"), "closed"));
             assert_eq!(f.snapshot()["closed"], "cancelled");
         } else {
             f.expire();
         }
+
         let established = done || point == "reject";
         finish(
             &mut f.cmd("resume"),
@@ -497,10 +517,12 @@ fn damaged_state_or_failed_commit_never_admits_another_step() {
             .execute_batch(fault)
             .unwrap();
         finish(&mut f.cmd("resume"), expected);
+
         if count == 4 {
             finish(&mut f.cmd("resume"), "completion unknown");
             assert_eq!(f.snapshot()["completed"].as_array().unwrap().len(), 3);
         }
+
         assert!(!f.out.exists());
         f.calls(&ALL[..count]);
     }
@@ -510,6 +532,7 @@ fn damaged_state_or_failed_commit_never_admits_another_step() {
 fn changed_context_and_inconsistent_order_block_before_dispatch() {
     let f = Fixture::new();
     f.crash("candidate");
+
     for (build, identity) in [("other", "fixture"), ("test", "other")] {
         let error = recovery::drive(
             None,
@@ -522,6 +545,7 @@ fn changed_context_and_inconsistent_order_block_before_dispatch() {
         .unwrap_err();
         assert!(error.to_string().contains("incompatible"), "{error}");
     }
+
     let mut store = Store::open(&f.out, false).unwrap();
     store.journal.completed.swap(1, 2);
     store.save().unwrap();
@@ -535,14 +559,17 @@ fn conflicts_and_failed_acknowledgement_preserve_exact_evidence() {
     for point in ["prepared", "rename"] {
         let f = Fixture::new();
         f.crash(point);
+
         if point == "prepared" {
             fs::create_dir(&f.out).unwrap();
         }
+
         fs::write(f.out.join("other"), "competitor").unwrap();
         finish(&mut f.cmd("resume"), "conflicting destination");
         assert_eq!(f.file("other"), "competitor");
         assert_eq!(f.snapshot()["publication"], "conflict");
         fs::remove_file(f.out.join("other")).unwrap();
+
         if point == "prepared" {
             fs::remove_dir(&f.out).unwrap();
         } else {
@@ -551,6 +578,7 @@ fn conflicts_and_failed_acknowledgement_preserve_exact_evidence() {
             finish(&mut f.cmd("resume"), "conflicting destination");
             fs::write(f.out.join("candidate.stdout"), original).unwrap();
         }
+
         finish(&mut f.cmd("resume"), "");
         fs::rename(&f.out, f.root.path().join("away")).unwrap();
         finish(&mut f.cmd("resume"), "published destination missing");
@@ -576,10 +604,12 @@ fn cli_worker() {
     };
     let args = std::env::var("THO_TEST_ARGS").unwrap();
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+
     if terminal && std::env::var_os("THO_TEST_TERMINAL").is_some() {
         rustix::process::setsid().unwrap();
         rustix::process::ioctl_tiocsctty(std::io::stdin()).unwrap();
     }
+
     let code = run_with_terminal(
         args.split_whitespace(),
         &version,
@@ -600,13 +630,16 @@ fn recover_go() {
         let dir = root.path().canonicalize().unwrap();
         let src = dir.join("fixture");
         fs::create_dir(&src).unwrap();
+
         for entry in fs::read_dir("examples/dedup").unwrap() {
             let entry = entry.unwrap();
             fs::copy(entry.path(), src.join(entry.file_name())).unwrap();
         }
+
         // A regular owner cannot execute a 0645 file, even though others can.
         let shadow = dir.join("shadow");
         fs::create_dir(&shadow).unwrap();
+
         for name in ["go", "mv"] {
             let file = shadow.join(name);
             fs::write(&file, "#!/bin/sh\nexit 99\n").unwrap();
@@ -617,6 +650,7 @@ fn recover_go() {
             };
             fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
         }
+
         // Both wrappers drop the shadow and wrapper directories before dispatch.
         let mv = dir.join("mv");
         fs::write(
@@ -676,6 +710,7 @@ exec go "$@"
             snapshot
         };
         let run = format!("tho run fixture/{name}.json --out result");
+
         for invalid in [format!("relative:{path}"), format!("{path}:")] {
             finish(
                 cli(&run).env("PATH", invalid),
@@ -684,6 +719,7 @@ exec go "$@"
             assert!(!dir.join("calls").exists());
             assert!(!dir.join("moves").exists());
         }
+
         kill(pause(&mut cli(&run), "candidate"));
         fs::remove_dir_all(src).unwrap();
         let before = inspect();
@@ -696,6 +732,7 @@ exec go "$@"
                 .count()
         };
         assert_eq!(moves(), 4);
+
         if name == "ordered" {
             let db = dir.join(".result.tho/run.sqlite3");
             let committed = fs::read(&db).unwrap();
@@ -726,6 +763,7 @@ exec go "$@"
             // Publication of a terminal result must not need a usable PATH.
             finish(cli("tho resume --trust-local result").env("PATH", ""), "");
         }
+
         finish(&mut cli("tho resume --trust-local result"), "");
         finish(&mut cli("tho resume --trust-local result"), "");
         let after = inspect();
@@ -751,10 +789,12 @@ exec go "$@"
         fs::copy(&replay, portable.path().join("tho")).unwrap();
         let bundle = portable.path().join(name);
         fs::create_dir(&bundle).unwrap();
+
         for file in fs::read_dir(dir.join("result")).unwrap() {
             let file = file.unwrap();
             fs::copy(file.path(), bundle.join(file.file_name())).unwrap();
         }
+
         root.close().unwrap();
         let output = Command::new(portable.path().join("tho"))
             .current_dir(portable.path())

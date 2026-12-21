@@ -46,14 +46,18 @@ pub(super) fn baseline(
         let capture = local
             .command(&mut command)
             .map_err(|e| invalid(source, "git", e))?;
+
         if capture.status != Status::Exit(0) {
             return Err(bad());
         }
+
         Ok(capture.stdout)
     };
+
     if git(&["cat-file", "-t", revision])? != b"commit\n" {
         return Err(bad());
     }
+
     let entry = git(&["ls-tree", "-z", revision, "--", name])?;
     let entry = std::str::from_utf8(&entry).map_err(|_| bad())?;
     let (meta, found) = entry
@@ -64,8 +68,10 @@ pub(super) fn baseline(
         .strip_prefix("100644 blob ")
         .or_else(|| meta.strip_prefix("100755 blob "))
         .ok_or_else(bad)?;
+
     if found != name || oid.len() != revision.len() || !oid.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(bad());
     }
+
     git(&["cat-file", "blob", oid])
 }

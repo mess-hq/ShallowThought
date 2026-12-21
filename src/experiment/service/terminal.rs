@@ -18,6 +18,7 @@ pub(in crate::experiment) fn foreground(
     if cancel.load(Ordering::Relaxed) {
         return Err(invalid("cancelled before submission"));
     }
+
     let request = Request::resolved(submission, out, inputs)?;
     let Reply::Accepted { run_id, .. } = client::managed(&request)? else {
         return Err(invalid("acceptance unconfirmed. Check tho list"));
@@ -29,15 +30,19 @@ pub(in crate::experiment) fn foreground(
             client::managed(&Request::control(run_id.clone(), super::Control::Cancel))?;
             cancelled = true;
         }
+
         let Reply::Status(view) = client::inspect(&status)? else {
             return Err(invalid(format!("inspect tho status {run_id}")));
         };
+
         if !view.watching() {
             if view.unresolved() || !view.complete() {
                 return Err(Error::Unresolved(view.render()));
             }
+
             return Ok(view.render());
         }
+
         thread::sleep(Duration::from_millis(100));
     }
 }
@@ -59,6 +64,7 @@ pub(crate) fn run(
     let Reply::Accepted { ref run_id, .. } = reply else {
         return Err(invalid("acceptance unconfirmed. Check tho list"));
     };
+
     if detach {
         let id = run_id.clone();
         writeln!(out, "{}", view::render(reply, json, false)?).map_err(|e| {
@@ -68,6 +74,7 @@ pub(crate) fn run(
         })?;
         return Ok(());
     }
+
     if display(out, &format!("Accepted {run_id}"))?
         && let Some(snapshot) = watch(run_id, out, cancel)?
         && snapshot.unresolved()
@@ -76,6 +83,7 @@ pub(crate) fn run(
             "{run_id}. Inspect with tho status {run_id}"
         )));
     }
+
     Ok(())
 }
 
@@ -95,10 +103,12 @@ fn display(out: &mut impl Write, text: &str) -> Result<bool, Error> {
 fn input(cancel: &AtomicBool) -> io::Result<Option<String>> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let input = io::stdin();
+
     for _ in 0..10 {
         if cancel.load(Ordering::Relaxed) {
             return Ok(Some("q".into()));
         }
+
         if input.is_terminal() {
             let mut fds = [PollFd::new(&input, PollFlags::IN)];
             match poll(&mut fds, Some(&Timespec::default())) {
@@ -106,16 +116,20 @@ fn input(cancel: &AtomicBool) -> io::Result<Option<String>> {
                 Ok(_) => {
                     let mut buf = [0; 128];
                     let n = rustix::io::read(&input, &mut buf[..])?;
+
                     if n == 0 {
                         return Ok(Some("q".into()));
                     }
+
                     return Ok(Some(String::from_utf8_lossy(&buf[..n]).trim().to_owned()));
                 }
                 Err(e) => return Err(e.into()),
             }
         }
+
         thread::sleep(Duration::from_millis(50));
     }
+
     Ok(None)
 }
 
@@ -128,6 +142,7 @@ pub(crate) fn browse(out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Er
     let mut previous = String::new();
     loop {
         let text = view::menu(client::inspect(&request)?)?;
+
         if text != previous {
             if !display(
                 out,
@@ -135,15 +150,19 @@ pub(crate) fn browse(out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Er
             )? {
                 return Ok(());
             }
+
             previous = text;
         }
+
         if let Some(line) = input(cancel)? {
             if line == "q" {
                 return Ok(());
             }
+
             if let Some(id) = run_id(line.as_ref()) {
                 return attach(id, out, cancel);
             }
+
             previous.clear();
         }
     }
@@ -162,10 +181,12 @@ fn watch(
 ) -> Result<Option<Box<view::Snapshot>>, Error> {
     let request = Request::Attach(id.to_owned());
     let mut first = true;
+
     loop {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+
         let result = if first {
             client::managed(&request)
         } else {
@@ -176,28 +197,35 @@ fn watch(
         let Reply::Status(snapshot) = reply else {
             return Err(invalid("unexpected attachment reply"));
         };
+
         if !first && snapshot.recorded() && !snapshot.complete() {
             return Err(invalid(format!(
                 "{id}: disconnected, view is stale. Check tho status {id} or tho attach {id}"
             )));
         }
+
         first = false;
         let mut text = snapshot.render();
+
         if snapshot.watching() {
             text.push_str(&format!(
                 "\nDetach with q then Enter or Ctrl-C. To cancel, use tho cancel {id}."
             ));
         }
+
         if !display(out, &text)? {
             return Ok(None);
         }
+
         if !snapshot.watching() {
             return Ok(Some(snapshot));
         }
+
         if input(cancel)?.as_deref() == Some("q") {
             break;
         }
     }
+
     display(
         out,
         &format!("Detached from {id}. Reattach with tho attach {id}"),

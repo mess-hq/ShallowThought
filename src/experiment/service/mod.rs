@@ -41,6 +41,7 @@ fn protocol() -> u32 {
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
+
     4
 }
 
@@ -176,20 +177,24 @@ fn home(create: bool) -> Result<Option<PathBuf>, Error> {
                 .join(".tho")
         }
     };
+
     if !dir.is_absolute() {
         return Err(invalid("use an absolute service directory"));
     }
+
     if create
         && let Err(e) = DirBuilder::new().mode(0o700).create(&dir)
         && e.kind() != io::ErrorKind::AlreadyExists
     {
         return Err(e.into());
     }
+
     let meta = match dir.symlink_metadata() {
         Ok(meta) => meta,
         Err(e) if !create && e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+
     if !meta.is_dir()
         || meta.mode() & 0o077 != 0
         || meta.uid() != rustix::process::geteuid().as_raw()
@@ -198,6 +203,7 @@ fn home(create: bool) -> Result<Option<PathBuf>, Error> {
             "service directory must be a private directory owned by this user (mode 0700)",
         ));
     }
+
     Ok(Some(dir.canonicalize()?))
 }
 

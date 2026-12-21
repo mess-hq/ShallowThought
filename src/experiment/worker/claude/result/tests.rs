@@ -38,6 +38,7 @@ fn only_one_complete_structured_terminal_is_an_answer() {
             "{bytes}"
         );
     }
+
     for fields in [
         r#""is_error":false"#,
         r#""structured_output":{"claim":"one","source":"two"}"#,
@@ -56,6 +57,7 @@ fn only_one_complete_structured_terminal_is_an_answer() {
     ] {
         assert!(terminal(fields).is_err(), "{fields}");
     }
+
     terminal(r#""result":"{\"claim\":\"one\",\"source\":\"two\"}""#).unwrap();
 }
 

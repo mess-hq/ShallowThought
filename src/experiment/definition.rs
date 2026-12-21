@@ -73,9 +73,11 @@ fn provider_table<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Oper
     let Some(key) = fields.keys().next() else {
         return Ok(None);
     };
+
     if fields.len() != 1 {
         return Err(D::Error::custom("expected at most one provider table"));
     }
+
     let label = if valid_name(key) {
         key.as_str()
     } else {
@@ -92,6 +94,7 @@ impl Environment {
     fn read(file: &Path) -> Result<(Self, String), Error> {
         let (env, hash) = definition::<Self>(file)?;
         version(file, env.version)?;
+
         if env
             .max_elapsed_seconds
             .is_some_and(|s| !(1..=BUDGET.as_secs()).contains(&s))
@@ -102,6 +105,7 @@ impl Environment {
                 format!("use 1–{} seconds", BUDGET.as_secs()),
             ));
         }
+
         Ok((env, hash))
     }
 
@@ -121,9 +125,11 @@ impl Environment {
                 let runtime = config
                     .runtime()
                     .map_err(|reason| invalid(file, "worker", reason))?;
+
                 if runtime.name() != name {
                     return Err(mismatch());
                 }
+
                 Ok(Some(runtime))
             }
             _ => Err(mismatch()),
@@ -147,6 +153,7 @@ pub(crate) fn launch(file: &Path, grant: Provider) -> Result<Box<Launch>, Error>
             ),
         )
     };
+
     if selected
         .as_ref()
         .and_then(Runtime::live)
@@ -154,6 +161,7 @@ pub(crate) fn launch(file: &Path, grant: Provider) -> Result<Box<Launch>, Error>
     {
         return Err(mismatch());
     }
+
     let config = env.provider.ok_or_else(mismatch)?;
     Ok(Box::new(Launch::new(
         grant,
@@ -212,6 +220,7 @@ fn version(path: &Path, number: u32) -> Result<(), Error> {
     if number != 1 {
         return Err(invalid(path, "version", "use version = 1"));
     }
+
     Ok(())
 }
 
@@ -219,6 +228,7 @@ fn reference(owner: &Path, field: &str, path: &Path) -> Result<PathBuf, Error> {
     if path.as_os_str().is_empty() || path.is_absolute() {
         return Err(invalid(owner, field, "use a nonempty relative path"));
     }
+
     Ok(parent(owner).join(path))
 }
 
@@ -231,6 +241,7 @@ fn discover() -> Result<Option<PathBuf>, Error> {
             Err(e) => return Err(invalid(&file, "cannot inspect project", e)),
         }
     }
+
     Ok(None)
 }
 
@@ -270,6 +281,7 @@ impl Source {
             if options {
                 return Err(Error::CampaignOptionsOnFile);
             }
+
             Ok(Self::File(absolute(&argument)?))
         };
         let Some(campaign) = name else {
@@ -282,9 +294,11 @@ impl Source {
                 let Some(path) = discover()? else {
                     return file();
                 };
+
                 if !registers(&path, campaign)? {
                     return file();
                 }
+
                 // Operator limits apply only to campaigns, so the file
                 // reading would be a usage error rather than an alternative.
                 if environment.is_none() {
@@ -293,6 +307,7 @@ impl Source {
                         project: path,
                     });
                 }
+
                 path
             }
             project => project_path(project)?,
@@ -386,9 +401,11 @@ impl<'a> ProjectFiles<'a> {
         let (project, project_sha256) = definition::<Project>(path)?;
         version(path, project.version)?;
         let names = "use 1–64 lowercase letters, digits, '_' or '-', starting with a letter";
+
         if !valid_name(&project.name) {
             return Err(invalid(path, "name", names));
         }
+
         for (field, entries) in [
             ("campaigns", &project.campaigns),
             ("evaluators", &project.evaluators),
@@ -396,15 +413,20 @@ impl<'a> ProjectFiles<'a> {
             if entries.is_empty() {
                 return Err(invalid(path, field, "register at least one definition"));
             }
+
             for (name, file) in entries {
                 let key = format!("{field}.{name}");
+
                 if !valid_name(name) {
                     return Err(invalid(path, &key, names));
                 }
+
                 reference(path, &key, file)?;
             }
         }
+
         let source = reference(path, "source", &project.source)?;
+
         if !source.is_dir() {
             return Err(invalid(
                 path,
@@ -412,6 +434,7 @@ impl<'a> ProjectFiles<'a> {
                 format!("select an existing source directory ({})", source.display()),
             ));
         }
+
         let (environment_sha256, max_elapsed_seconds, worker) = if let Some(file) = environment {
             let (env, hash) = Environment::read(file)?;
             (Some(hash), env.max_elapsed_seconds, env.runtime(file)?)
@@ -457,6 +480,7 @@ impl<'a> ProjectFiles<'a> {
             {
                 return pinned::baseline(&self.source, revision, name, search);
             }
+
             let path = if role == "contract.json" {
                 contract.clone()
             } else {
@@ -496,6 +520,7 @@ impl<'a> ProjectFiles<'a> {
                 if claim.trim().is_empty() {
                     return Err(invalid(&file, "claim", "supply a nonempty claim"));
                 }
+
                 (Some(Submission { candidate, claim }), None)
             }
             (None, None, Some(task)) => {
@@ -516,6 +541,7 @@ impl<'a> ProjectFiles<'a> {
                     max_candidate_bytes: FILE_LIMIT,
                     max_event_bytes: EVENT_LIMIT,
                 };
+
                 if !assignment.valid() {
                     return Err(invalid(
                         &file,
@@ -523,6 +549,7 @@ impl<'a> ProjectFiles<'a> {
                         "supply a question of 1–4096 bytes, full lowercase Git commit ID and output = \"candidate.go\"",
                     ));
                 }
+
                 (None, Some(assignment))
             }
             _ => {
@@ -551,6 +578,7 @@ impl<'a> ProjectFiles<'a> {
         let revision = assignment.as_ref().map(|a| a.revision.as_str());
         let (checks, evaluator_sha256) =
             self.checks(&campaign.evaluator, evaluator, revision, search)?;
+
         if assignment
             .as_ref()
             .is_some_and(|a| a.runtime.live().is_some())
@@ -562,6 +590,7 @@ impl<'a> ProjectFiles<'a> {
                 "a CLI worker requires a UTF-8 baseline",
             ));
         }
+
         let sources = Sources {
             project_sha256: self.project_sha256.clone(),
             campaign_sha256,
@@ -570,6 +599,7 @@ impl<'a> ProjectFiles<'a> {
             environment_max_elapsed_seconds: self.max_elapsed_seconds,
             campaign_budget_seconds: campaign.budget_seconds,
         };
+
         if !(1..=sources.ceiling()).contains(&sources.budget()) {
             return Err(invalid(
                 &file,
@@ -577,6 +607,7 @@ impl<'a> ProjectFiles<'a> {
                 format!("request 1–{} seconds or omit the field", sources.ceiling()),
             ));
         }
+
         let effective = Effective {
             version: 1,
             project: self.project.name.clone(),
@@ -618,15 +649,18 @@ pub(crate) fn validate(
     let path = project_path(project)?;
     let files = ProjectFiles::open(&path, environment.as_deref())?;
     let mut selected = BTreeSet::new();
+
     for name in files.project.campaigns.keys() {
         let (_, plan) = files.resolve(name, &search_path())?;
         selected.insert(plan.effective.evaluator);
     }
+
     for (name, file) in &files.project.evaluators {
         if !selected.contains(name) {
             files.checks(name, file, None, &search_path())?;
         }
     }
+
     Ok(format!(
         "Valid project {} — campaigns: {}",
         files.project.name,
@@ -667,6 +701,7 @@ pub(crate) fn preview(
     } else {
         "effective ceiling"
     };
+
     if json {
         // Serialize the typed plan directly. Converting it to a JSON value
         // first would reorder the fields used to independently check its ID.
@@ -710,6 +745,7 @@ pub(crate) fn preview(
             candidate: effective.assignment.as_ref().map(|_| "pending"),
         })?);
     }
+
     let steps = effective.steps.map(Step::name).join(" -> ");
     let mut lines = vec![
         format!(
@@ -718,6 +754,7 @@ pub(crate) fn preview(
         ),
         format!("Plan ID      {}", plan.plan_id),
     ];
+
     if let Some(task) = &effective.assignment {
         lines.extend([
             format!("Question     {:?}", task.question),
@@ -740,6 +777,7 @@ pub(crate) fn preview(
         lines.push(format!("Claim        {:?}", proposal.claim));
         lines.push(format!("Candidate    {:?}", proposal.candidate));
     }
+
     lines.extend([
         format!("Evaluator    {} (contract v1)", effective.evaluator),
         format!("Steps        {steps}"),
@@ -757,8 +795,10 @@ pub(crate) fn preview(
         "Execution    trusted local code, no sandbox or memory limit".into(),
         "Inputs (SHA-256)".into(),
     ]);
+
     for (role, hash) in hashes {
         lines.push(format!("  {role:16} {hash}"));
     }
+
     Ok(lines.join("\n"))
 }

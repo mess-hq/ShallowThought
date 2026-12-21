@@ -41,6 +41,7 @@ pub(super) fn before_write(mut event: Event) -> Result<Event, Error> {
         .collect::<Vec<_>>();
     files.sort();
     assert_eq!(files, ["assignment.json", "baseline.go"]);
+
     match mode().as_str() {
         "quota" => event.result = Response::Quota {},
         "unauthenticated" => event.result = Response::Unauthenticated {},
@@ -48,6 +49,7 @@ pub(super) fn before_write(mut event: Event) -> Result<Event, Error> {
         "retryable" | "invalid-retry" => event.result = Response::Retryable {},
         _ => {}
     }
+
     Ok(event)
 }
 
@@ -75,9 +77,11 @@ pub(super) fn after_write(
     out: &mut impl Write,
 ) -> Result<Event, Error> {
     let mode = mode();
+
     if !mode.is_empty() {
         eprintln!("scripted fixture {mode}");
     }
+
     match mode.as_str() {
         "hold" => hold("writer"),
         "descendant" => {
@@ -146,5 +150,6 @@ pub(super) fn after_write(
         }
         _ => {}
     }
+
     Ok(event)
 }

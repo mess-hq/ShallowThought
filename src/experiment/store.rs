@@ -183,6 +183,7 @@ impl Drop for DirectoryLock {
 // probe alone could just mean another process is taking a snapshot.
 fn lock(dir: &Path, read_only: bool) -> Result<Option<DirectoryLock>, Error> {
     let file = File::open(dir)?;
+
     if !read_only {
         match file.try_lock() {
             Ok(()) => return Ok(Some(DirectoryLock(file))),
@@ -190,14 +191,17 @@ fn lock(dir: &Path, read_only: bool) -> Result<Option<DirectoryLock>, Error> {
             Err(TryLockError::Error(e)) => return Err(e.into()),
         }
     }
+
     let shared = match file.try_lock_shared() {
         Ok(()) => Some(DirectoryLock(file)),
         Err(TryLockError::WouldBlock) => None,
         Err(TryLockError::Error(e)) => return Err(e.into()),
     };
+
     if read_only {
         return Ok(shared);
     }
+
     if shared.is_some() {
         Err(Error::Inspecting)
     } else {
@@ -238,13 +242,17 @@ pub(super) fn open_database(
     let snapshot = if read_only && locked && dir.join(&rollback).try_exists()? {
         // SQLite NOFOLLOW also checks the parents (e.g. macOS /var).
         let tmp = super::private_dir(&std::env::temp_dir().canonicalize()?)?;
+
         for name in [name, &rollback] {
             let file = dir.join(name);
+
             if !file.symlink_metadata()?.is_file() {
                 return Err(Error::Invalid(format!("invalid recovery file {name}")));
             }
+
             fs::copy(file, tmp.path().join(name))?;
         }
+
         Some(tmp)
     } else {
         None
@@ -272,18 +280,23 @@ impl Store {
         let started_ms = now_ms()?;
         let (out, dir) = paths(out)?;
         bundle::check_destination(&out)?;
+
         if dir.try_exists()? {
             return Err(Error::Invalid(
                 "run already exists. Use tho status on the intended destination".into(),
             ));
         }
+
         let (material, plan) = resolve()?;
+
         if managed.is_none() && matches!(material, Material::Awaiting(_)) {
             return Err(Error::Invalid(
                 "worker assignment requires a managed owner".into(),
             ));
         }
+
         let deadline_ms = started_ms + plan::budget(plan.as_ref()).as_millis() as u64;
+
         if let Some((_, expected)) = managed
             && material.identity(plan.as_ref())? != expected
         {
@@ -291,6 +304,7 @@ impl Store {
                 "submission changed before acceptance. Inspect the inputs".into(),
             ));
         }
+
         // No partial run is discoverable and a competing start cannot replace
         // an earlier one. Close SQLite before moving the initialized directory.
         let tmp = super::private_dir(bundle::parent(&out))?;
@@ -323,9 +337,11 @@ impl Store {
         tx.pragma_update(None, "user_version", journal.schema())?;
         tx.execute_batch("CREATE TABLE inputs(name TEXT PRIMARY KEY, data BLOB NOT NULL) STRICT;
             CREATE TABLE run(id INTEGER PRIMARY KEY CHECK(id=1), journal BLOB NOT NULL, sha256 TEXT NOT NULL) STRICT;")?;
+
         for (name, data) in material.files() {
             tx.execute("INSERT INTO inputs VALUES (?,?)", (name, data))?;
         }
+
         tx.execute("INSERT INTO run VALUES (1,?,?)", (&bytes, digest(&bytes)))?;
         tx.commit()?;
         drop(db);
@@ -343,12 +359,14 @@ impl Store {
 
     pub fn open(out: &Path, read_only: bool) -> Result<Self, Error> {
         let (out, dir) = paths(out)?;
+
         if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err(Error::Invalid(format!(
                 "missing or invalid recovery directory {}",
                 dir.display()
             )));
         }
+
         let guard = lock(&dir, read_only)?;
         Self::load(out, dir, guard, read_only)
     }
@@ -360,36 +378,45 @@ impl Store {
         read_only: bool,
     ) -> Result<Self, Error> {
         let active = guard.is_none();
+
         #[cfg(test)]
         if read_only {
             super::tests::checkpoint("snapshot");
         }
+
         let (mut db, snapshot) = open_database(&dir, DATABASE, read_only, !active)?;
         // Acceptance adds two input rows. Never combine a pre-acceptance
         // journal with post-acceptance bytes during concurrent inspection.
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+
         if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=5) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
         }
+
         let (bytes, checksum): (Vec<u8>, String) =
             tx.query_row("SELECT journal, sha256 FROM run WHERE id=1", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
+
         if digest(&bytes) != checksum {
             return Err(Error::Invalid("run journal checksum mismatch".into()));
         }
+
         let journal: Journal = serde_json::from_slice(&bytes)?;
+
         if schema != journal.schema() {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema} for this frozen definition"
             )));
         }
+
         if journal.destination != out.as_os_str().as_bytes() {
             return Err(Error::Invalid("recovery destination mismatch".into()));
         }
+
         let material = load_material(&tx, &journal)?;
         tx.commit()?;
         let meta = dir.join(DATABASE).symlink_metadata()?;
@@ -417,9 +444,11 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
                 |r| r.get(0),
             )
             .map_err(|e| Error::Invalid(format!("cannot load frozen {role}: {e}")))?;
+
         if journal.input_sha256.get(role) != Some(&digest(&data)) {
             return Err(Error::Invalid(format!("frozen {role} checksum mismatch")));
         }
+
         Ok(data)
     };
     let material = if journal.assignment().is_some() && !worker::accepted(&journal.worker_attempts)
@@ -435,20 +464,24 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
                 "invalid state before candidate acceptance".into(),
             ));
         }
+
         Material::Awaiting(Checks::load(load)?)
     } else {
         Material::Ready(Experiment::from_files(load)?)
     };
     let count: i64 = db.query_row("SELECT count(*) FROM inputs", [], |r| r.get(0))?;
+
     if count != material.files().len() as i64 || count != journal.input_sha256.len() as i64 {
         return Err(Error::Invalid("unexpected input in frozen run".into()));
     }
+
     if let Some(plan) = &journal.plan {
         plan.verify(&journal.input_sha256)?;
         if journal.assignment().is_some() {
             if journal.managed.is_none() {
                 return Err(Error::Invalid("unmanaged worker assignment".into()));
             }
+
             worker::verify(
                 &journal.worker_attempts,
                 plan,
@@ -457,9 +490,11 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
             )?;
         }
     }
+
     if journal.assignment().is_none() && !journal.worker_attempts.is_empty() {
         return Err(Error::Invalid("unexpected worker attempts".into()));
     }
+
     if let Some(approved) = &journal.approved_candidate_sha256 {
         if !journal.requires_review() || journal.input_sha256.get("candidate") != Some(approved) {
             return Err(Error::Invalid(
@@ -474,6 +509,7 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
     {
         return Err(Error::Invalid("missing candidate approval".into()));
     }
+
     if journal.completed.len() > 5
         || journal
             .completed
@@ -482,6 +518,7 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
     {
         return Err(Error::Invalid("invalid recovery capture limits".into()));
     }
+
     Ok(material)
 }
 
@@ -504,6 +541,7 @@ impl Store {
             .metadata()?;
         let dir = self.dir.symlink_metadata()?;
         let db = self.dir.join(DATABASE).symlink_metadata()?;
+
         if !dir.is_dir()
             || (held.dev(), held.ino()) != (dir.dev(), dir.ino())
             || !db.is_file()
@@ -512,6 +550,7 @@ impl Store {
         {
             return Err(Error::Invalid("recovery state moved or replaced".into()));
         }
+
         Ok(())
     }
 
@@ -521,9 +560,11 @@ impl Store {
 
     pub fn remaining(&self) -> Result<Duration, Error> {
         let left = Duration::from_millis(self.journal.deadline_ms.saturating_sub(now_ms()?));
+
         if left > self.journal.budget() {
             return Err(Error::Invalid("system clock precedes run start".into()));
         }
+
         Ok(left)
     }
 
@@ -537,6 +578,7 @@ impl Store {
     fn update(db: &Connection, journal: &Journal, previous: &str) -> Result<String, Error> {
         let bytes = serde_json::to_vec(journal)?;
         let checksum = digest(&bytes);
+
         if db.execute(
             "UPDATE run SET journal=?, sha256=? WHERE id=1 AND sha256=?",
             params![bytes, checksum, previous],
@@ -544,6 +586,7 @@ impl Store {
         {
             return Err(Error::Invalid("stale run state".into()));
         }
+
         Ok(checksum)
     }
 
@@ -551,6 +594,7 @@ impl Store {
         self.verify_owner()?;
         let j = &self.journal;
         let started_ms = now_ms()?;
+
         if !matches!(self.material, Material::Awaiting(_))
             || j.managed != Some(Managed::Open)
             || j.outstanding()
@@ -563,6 +607,7 @@ impl Store {
         {
             return Err(Error::Invalid("worker attempt not authorized".into()));
         }
+
         let id = random_id(&self.db)?;
         self.journal.worker_attempts.push(worker::Attempt {
             id: id.clone(),
@@ -619,6 +664,7 @@ impl Store {
                         tx.execute("INSERT INTO inputs VALUES (?,?)", (name, &bytes))?;
                         next.input_sha256.insert(name.into(), digest(&bytes));
                     }
+
                     #[cfg(test)]
                     super::tests::checkpoint("worker-transaction");
                     worker::Disposition::Accepted
@@ -626,6 +672,7 @@ impl Store {
                 Err(reason) => reason,
             }
         };
+
         // Staging the file can consume the last of the budget. The same
         // transaction can still close admission without installing bytes.
         if disposition == worker::Disposition::Accepted && now_ms()? >= next.deadline_ms {
@@ -638,11 +685,13 @@ impl Store {
             next.closed = Some(Status::Timeout);
             disposition = worker::Disposition::Failed("worker deadline expired".into());
         }
+
         // Commit the pause with the bytes. A crash here must never turn
         // generation authority into permission to execute local code.
         if requires_review && disposition == worker::Disposition::Accepted {
             next.managed = Some(Managed::Paused);
         }
+
         attempt.observation = observation.clone();
         attempt.completion = Some(worker::Completion {
             elapsed_ms,
@@ -662,6 +711,7 @@ impl Store {
 
     pub fn begin(&mut self, step: Step) -> Result<String, Error> {
         self.experiment()?;
+
         if self.journal.requires_review()
             && self
                 .journal
@@ -673,7 +723,9 @@ impl Store {
                 "candidate execution has not been authorized".into(),
             ));
         }
+
         let id = random_id(&self.db)?;
+
         if matches!(
             self.journal.managed,
             Some(Managed::Paused | Managed::Cancelled)
@@ -683,6 +735,7 @@ impl Store {
         {
             return Err(Error::Invalid("run cannot admit an attempt".into()));
         }
+
         self.journal.pending = Some(Intent {
             id: id.clone(),
             step,

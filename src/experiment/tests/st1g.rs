@@ -8,6 +8,7 @@ fn copy_bundle() -> TempDir {
     let root = tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/experiment/tests/st1g");
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/dedup");
+
     for name in [
         "record.json",
         "record.sha256",
@@ -20,11 +21,13 @@ fn copy_bundle() -> TempDir {
     ] {
         fs::copy(fixture.join(name), root.path().join(name)).unwrap();
     }
+
     fs::copy(
         fixture.join("baseline.stdout"),
         root.path().join("candidate.stdout"),
     )
     .unwrap();
+
     for (file, role) in [
         ("contract.json", "contract.json"),
         ("evaluate.sh", "evaluate.sh"),
@@ -34,9 +37,11 @@ fn copy_bundle() -> TempDir {
     ] {
         fs::copy(example.join(file), root.path().join(role)).unwrap();
     }
+
     for step in Step::ORDER {
         fs::write(root.path().join(format!("{}.stderr", step.name())), []).unwrap();
     }
+
     root
 }
 
@@ -156,6 +161,7 @@ fn v4_reseals_and_replays_offline() {
     let record: Value =
         serde_json::from_slice(&fs::read(files.path().join("record.json")).unwrap()).unwrap();
     bundle.include_worker(serde_json::from_value(record["worker"].clone()).unwrap());
+
     for ((step, capture), row) in saved
         .observations
         .iter()
@@ -163,6 +169,7 @@ fn v4_reseals_and_replays_offline() {
     {
         bundle.append(*step, row["elapsed_ms"].as_u64().unwrap(), capture);
     }
+
     bundle.record.verdict = Verdict::Passed;
     let sealed = bundle
         .seal(String::from_utf8(saved.report).unwrap())

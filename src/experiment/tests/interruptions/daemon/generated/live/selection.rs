@@ -39,6 +39,7 @@ fn offline_selection_never_launches_and_binds_the_operator_settings() {
             .contains("--candidate-sha256")
     );
     let text = String::from_utf8(f.client(PLAN).output().unwrap().stdout).unwrap();
+
     for field in [
         "codex",
         "test-model",
@@ -51,6 +52,7 @@ fn offline_selection_never_launches_and_binds_the_operator_settings() {
     ] {
         assert!(text.contains(field), "{text}");
     }
+
     finish(
         &mut f.client(&SUBMIT.replace(" --allow-codex", "")),
         "--allow-codex",
@@ -64,6 +66,7 @@ fn offline_selection_never_launches_and_binds_the_operator_settings() {
     assert_eq!(preview(), p);
     fs::write(&file, format!("{selected}\n# normal whitespace\n")).unwrap();
     assert_eq!(preview()["plan_id"], p["plan_id"]);
+
     for (from, to) in [
         ("test-model", "different-model"),
         ("fixture-cli", "missing-cli"),
@@ -72,6 +75,7 @@ fn offline_selection_never_launches_and_binds_the_operator_settings() {
         fs::write(&file, selected.replace(from, to)).unwrap();
         assert_ne!(preview()["plan_id"], p["plan_id"]);
     }
+
     for invalid in [
         selected.replace("read-only", "workspace-write"),
         selected.replace("test-model", "--a-flag"),
@@ -85,9 +89,11 @@ fn offline_selection_never_launches_and_binds_the_operator_settings() {
         fs::write(&file, invalid).unwrap();
         finish(&mut f.client(PLAN), "codex.toml");
     }
+
     fs::write(&file, &selected).unwrap();
     let campaign = root.join("draft/propose.toml");
     let original = fs::read_to_string(&campaign).unwrap();
+
     for field in [
         "worker='codex'",
         "executable='codex'",
@@ -98,6 +104,7 @@ fn offline_selection_never_launches_and_binds_the_operator_settings() {
         fs::write(&campaign, format!("{field}\n{original}")).unwrap();
         finish(&mut f.client(SUBMIT), "unknown field");
     }
+
     assert!(!root.join(".tho").exists() && !f.database().exists());
     f.calls(&[]);
 }
@@ -112,6 +119,7 @@ fn missing_selected_executable_never_falls_back_to_path() {
         let receipt = f.json(&cli.submit());
         let id = receipt["run_id"].as_str().unwrap();
         let view = f.wait_state(id, "worker_failed");
+
         if cli == Claude {
             assert!(
                 view["latest"]
@@ -122,6 +130,7 @@ fn missing_selected_executable_never_falls_back_to_path() {
         } else {
             assert_eq!(view["latest"], "worker could not start");
         }
+
         assert!(view["worker"]["candidate_sha256"].is_null());
         assert_eq!(view["worker"]["attempts"].as_array().unwrap().len(), 1);
         no_leaks(&view["worker"].to_string(), root);
@@ -179,6 +188,7 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
     );
     assert_eq!(initial["effective"]["budget_seconds"], 240);
     let text = String::from_utf8(f.client(&plan).output().unwrap().stdout).unwrap();
+
     for item in [
         "claude",
         MODEL,
@@ -193,6 +203,7 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
     ] {
         assert!(text.contains(item), "{text}");
     }
+
     for other in [
         selected.replace(MODEL, "claude-opus-4-6"),
         selected.replace("fixture-cli", "another-cli"),
@@ -202,6 +213,7 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
         fs::write(&file, other).unwrap();
         assert_ne!(preview()["plan_id"], initial["plan_id"]);
     }
+
     for other in [
         selected.replace(MODEL, "sonnet"),
         selected.replace(MODEL, "claude-sonnet-latest"),
@@ -218,7 +230,9 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
         fs::write(&file, other).unwrap();
         finish(&mut f.client(&plan), "claude.toml");
     }
+
     fs::write(&file, &selected).unwrap();
+
     for cmd in [
         Claude.submit().replace(" --allow-provider claude", ""),
         Claude
@@ -233,6 +247,7 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
     ] {
         finish(&mut f.client(&cmd), "requires");
     }
+
     assert!(!root.join(".tho").exists() && !f.database().exists());
     assert!(read_log(&f, "workers").is_empty());
     f.calls(&[]);

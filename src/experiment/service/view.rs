@@ -377,6 +377,7 @@ impl Snapshot {
 
     pub(super) fn offline(mut self) -> Self {
         self.service_health = "offline".into();
+
         if !self.complete()
             && self.cleanup == "confirmed"
             && !matches!(
@@ -389,6 +390,7 @@ impl Snapshot {
                 self.run_id
             );
         }
+
         self
     }
 
@@ -416,9 +418,11 @@ impl Snapshot {
                 self.elapsed_ms, self.remaining_ms, self.deadline_unix_ms
             ),
         ];
+
         if let Some(id) = &self.plan_id {
             lines.push(format!("Plan ID      {id}"));
         }
+
         if let Some(worker) = &self.worker {
             let kind = match worker.runtime.live() {
                 Some(settings) => format!(
@@ -435,6 +439,7 @@ impl Snapshot {
                 worker.attempts.len(),
                 worker.runtime.attempts()
             ));
+
             for a in &worker.attempts {
                 let disposition = a
                     .disposition
@@ -449,6 +454,7 @@ impl Snapshot {
                     a.owner,
                     worker::Usage::describe(a.usage)
                 ));
+
                 if let Some(live) = worker.runtime.live() {
                     lines.push(format!(
                         "{:12} observed model {}, termination {}, CLI estimate (USD) {}, billed charges unknown",
@@ -458,10 +464,12 @@ impl Snapshot {
                             .map_or_else(|| "unknown".into(), ToString::to_string), a.estimated_cost_usd.as_ref().map_or_else(|| "unknown".into(), ToString::to_string)
                     ));
                 }
+
                 if !a.diagnostic.is_empty() {
                     lines.push(format!("Diagnostic   {:?}", a.diagnostic));
                 }
             }
+
             lines.push(format!(
                 "Candidate    {}",
                 worker
@@ -473,9 +481,11 @@ impl Snapshot {
                         "pending"
                     })
             ));
+
             if let Some(claim) = &worker.claim {
                 lines.push(format!("Worker claim {claim:?}"));
             }
+
             if worker.runtime.live().is_some() {
                 lines.push(format!(
                     "Local trust  {}",
@@ -485,6 +495,7 @@ impl Snapshot {
                 ));
             }
         }
+
         if let (Some(step), Some(id)) = (&self.step, &self.attempt_id)
             && step != "worker"
         {
@@ -495,6 +506,7 @@ impl Snapshot {
             };
             lines.push(format!("{label:12} {step} (attempt {id})"));
         }
+
         for item in &self.completed {
             lines.push(format!(
                 "Completed    {} {} ({} ms, {})",
@@ -504,9 +516,11 @@ impl Snapshot {
                 item.id
             ));
         }
+
         if let Some(step) = self.required {
             lines.push(format!("Required     {}", step.name()));
         }
+
         lines.push(format!(
             "Control      pause={} cancel={} cleanup={}",
             self.pause_requested, self.cancel_requested, self.cleanup
@@ -560,9 +574,11 @@ pub(super) fn discover(
         Request::Candidate(id) => {
             let index = index.ok_or_else(|| invalid("unknown managed run ID. Use tho list"))?;
             let store = index.lookup(id)?.open(true)?;
+
             if !worker::accepted(&store.journal.worker_attempts) {
                 return Err(invalid("no accepted worker candidate"));
             }
+
             let source = std::str::from_utf8(&store.experiment()?.inputs.candidate)
                 .map_err(|_| invalid("invalid candidate encoding"))?;
             Ok(Reply::Candidate(source.to_owned()))
@@ -588,9 +604,11 @@ pub(super) fn render(reply: Reply, json: bool, older: bool) -> Result<String, Er
             let mut receipt = serde_json::json!({
                 "accepted":true,"run_id":run_id,"deadline_unix_ms":deadline_unix_ms
             });
+
             if let Some(id) = plan_id {
                 receipt["plan_id"] = id.into();
             }
+
             Ok(receipt.to_string())
         }
         Reply::Accepted { run_id, .. } => Ok(run_id),
@@ -616,11 +634,13 @@ pub(super) fn render(reply: Reply, json: bool, older: bool) -> Result<String, Er
                 })
                 .collect::<Vec<_>>()
                 .join("\n\n");
+
             if let Some(id) = next {
                 text.push_str(&format!(
                     "\n\nFor older runs, use tho list --limit {count} --before {id}"
                 ));
             }
+
             Ok(text)
         }
         _ => Err(invalid("unexpected experiment reply")),
@@ -632,10 +652,13 @@ pub(super) fn menu(reply: Reply) -> Result<String, Error> {
     let Reply::List { entries, next } = reply else {
         return Err(invalid("unexpected experiment list"));
     };
+
     if entries.is_empty() {
         return render(Reply::List { entries, next }, false, false);
     }
+
     let mut lines = vec!["Recent experiments".to_owned()];
+
     for entry in entries {
         lines.push(match entry {
             Listing::Run(view) => format!(
@@ -654,8 +677,10 @@ pub(super) fn menu(reply: Reply) -> Result<String, Error> {
             } => format!("{run_id}  unavailable: {diagnostic:?}"),
         });
     }
+
     if let Some(id) = next {
         lines.push(format!("Older experiments: tho list --before {id}"));
     }
+
     Ok(lines.join("\n"))
 }

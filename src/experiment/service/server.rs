@@ -50,13 +50,16 @@ struct Endpoint {
 impl Endpoint {
     fn bind(dir: &Path) -> Result<Option<Self>, Error> {
         let lock = File::open(dir)?;
+
         match lock.try_lock() {
             Ok(()) => {}
             // Another candidate won or an offline reader still holds a snapshot.
             Err(TryLockError::WouldBlock) => return Ok(None),
             Err(TryLockError::Error(e)) => return Err(e.into()),
         }
+
         let path = dir.join(SOCKET);
+
         if path.symlink_metadata().is_ok() {
             // Ownership plus a refused connection is still insufficient if
             // the socket was replaced since our previous bind.
@@ -68,6 +71,7 @@ impl Endpoint {
                 _ => return Err(invalid(UNKNOWN)),
             }
         }
+
         let listener = UnixListener::bind(&path)?;
         let mut pending = PendingSocket {
             path: &path,
@@ -129,17 +133,21 @@ struct Service {
 impl Service {
     fn handle(&mut self, message: Message) -> Result<Reply, Error> {
         let Message { instance, request } = message;
+
         if matches!(request, Request::Hello) {
             return Ok(Reply::Ready(self.ready.clone()));
         }
+
         if instance != self.ready.instance {
             return Ok(Reply::Changed);
         }
+
         if matches!(request, Request::Retire) && Instant::now() < self.observer_until {
             return Err(invalid(
                 "busy with a live observer. Close the view and retry",
             ));
         }
+
         let watching = matches!(request, Request::List { watch: true, .. });
         let attaching = matches!(request, Request::Attach(_));
         let reply = if matches!(request, Request::Start) {
@@ -148,11 +156,13 @@ impl Service {
             self.owner.handle(request)
         };
         self.idle_since = Instant::now();
+
         if (watching && reply.is_ok())
             || (attaching && matches!(&reply, Ok(Reply::Status(view)) if view.watching()))
         {
             self.observer_until = self.idle_since + OBSERVER_GRACE;
         }
+
         reply
     }
 }
@@ -170,13 +180,17 @@ impl Peer {
     fn read(&mut self, service: &mut Service) -> io::Result<bool> {
         let mut buf = [0; 4096];
         let n = self.stream.read(&mut buf)?;
+
         if n == 0 || self.input.len() + n > MAX_REQUEST {
             return Err(io::ErrorKind::InvalidData.into());
         }
+
         self.input.extend_from_slice(&buf[..n]);
+
         if !self.input.contains(&b'\n') {
             return Ok(false);
         }
+
         let reply = serde_json::from_slice(&self.input)
             .map_err(Error::from)
             .and_then(|message: Message| {
@@ -185,16 +199,20 @@ impl Peer {
                 service.handle(message)
             })
             .unwrap_or_else(|e| Reply::Error(e.to_string()));
+
         #[cfg(test)]
         if matches!(reply, Reply::Accepted { .. }) && std::mem::take(&mut service.drop_reply) {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
+
         self.output = serde_json::to_vec(&reply)?;
+
         if self.output.len() >= MAX_RESPONSE {
             self.output = serde_json::to_vec(&Reply::Error(
                 "response too large. Inspect individual run IDs".into(),
             ))?;
         }
+
         self.output.push(b'\n');
         self.expires = Instant::now() + TIMEOUT;
         Ok(matches!(reply, Reply::Stopped))
@@ -238,13 +256,17 @@ pub(crate) fn serve(build: &str, stop: &AtomicBool) -> Result<(), Error> {
         if service.owner.tick()? {
             service.idle_since = Instant::now();
         }
+
         if stop.load(Ordering::Relaxed) && !service.owner.executing() {
             return Ok(());
         }
+
         let mut fds = Vec::with_capacity(peers.len() + 1);
+
         if peers.len() < CONNECTIONS {
             fds.push(PollFd::new(&endpoint.listener, PollFlags::IN));
         }
+
         for p in &peers {
             let interest = if p.output.is_empty() {
                 PollFlags::IN
@@ -253,6 +275,7 @@ pub(crate) fn serve(build: &str, stop: &AtomicBool) -> Result<(), Error> {
             };
             fds.push(PollFd::new(&p.stream, interest));
         }
+
         let timeout = Timespec {
             tv_sec: 0,
             tv_nsec: if service.owner.executing() {
@@ -261,12 +284,15 @@ pub(crate) fn serve(build: &str, stop: &AtomicBool) -> Result<(), Error> {
                 200_000_000
             },
         };
+
         match poll(&mut fds, Some(&timeout)) {
             Err(rustix::io::Errno::INTR) => continue,
             Err(e) => return Err(io::Error::from(e).into()),
             Ok(_) => {}
         }
+
         drop(fds);
+
         if peers.len() < CONNECTIONS
             && let Ok((stream, _)) = endpoint.listener.accept()
             && stream.set_nonblocking(true).is_ok()
@@ -280,7 +306,9 @@ pub(crate) fn serve(build: &str, stop: &AtomicBool) -> Result<(), Error> {
                 active: false,
             });
         }
+
         let mut i = 0;
+
         while i < peers.len() {
             let p = &mut peers[i];
             let result = if p.output.is_empty() {
@@ -305,6 +333,7 @@ pub(crate) fn serve(build: &str, stop: &AtomicBool) -> Result<(), Error> {
                 if p.active {
                     service.idle_since = Instant::now();
                 }
+
                 peers.swap_remove(i);
             } else {
                 i += 1;

@@ -80,12 +80,14 @@ fn read_until(stream: &mut (impl Read + std::os::fd::AsFd), marker: &str) -> Str
     let mut bytes = Vec::new();
     until(|| {
         let mut buf = [0; 4096];
+
         match stream.read(&mut buf) {
             Ok(0) => panic!("unexpected EOF: {}", String::from_utf8_lossy(&bytes)),
             Ok(n) => bytes.extend_from_slice(&buf[..n]),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) => panic!("{e}: {}", String::from_utf8_lossy(&bytes)),
         }
+
         String::from_utf8_lossy(&bytes).contains(marker)
     });
     String::from_utf8(bytes).unwrap()
@@ -102,6 +104,7 @@ impl Fixture {
         let temp = tempfile::tempdir_in("/tmp").unwrap();
         let dir = temp.path().canonicalize().unwrap();
         fs::create_dir(dir.join("fresh")).unwrap();
+
         for (name, bytes) in [
             ("proposal.json", r#"{"claim":"ordered","candidate":"impl"}"#),
             (
@@ -117,9 +120,11 @@ impl Fixture {
         ] {
             fs::write(dir.join(name), bytes).unwrap();
         }
+
         for tool in ["go", "mv"] {
             fs::set_permissions(dir.join(tool), fs::Permissions::from_mode(0o700)).unwrap();
         }
+
         let (gate, slave) = pty();
         std::os::unix::fs::symlink(slave, dir.join("gate")).unwrap();
         fcntl_setfl(&gate, fcntl_getfl(&gate).unwrap() | OFlags::NONBLOCK).unwrap();
@@ -129,9 +134,11 @@ impl Fixture {
             gate,
         }
     }
+
     fn cmd(&self, args: &[&str]) -> Command {
         self.cmd_with(Path::new(BIN), args)
     }
+
     fn cmd_with(&self, bin: &Path, args: &[&str]) -> Command {
         let mut cmd = Command::new(bin);
         cmd.env_clear()
@@ -143,9 +150,11 @@ impl Fixture {
             .stderr(Stdio::piped());
         cmd
     }
+
     fn ok(&self, args: &[&str]) -> String {
         success(self.cmd(args).output().unwrap())
     }
+
     fn fail(&self, args: &[&str], expected: &str) {
         let output = self.cmd(args).output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -154,21 +163,26 @@ impl Fixture {
             "{output:?}"
         );
     }
+
     fn wire(&self, request: Value) -> Value {
         let marker: Value =
             serde_json::from_slice(&fs::read(self.dir.join(".tho/daemon.identity")).unwrap())
                 .unwrap();
         serde_json::json!({"instance":marker["instance"],"request":request})
     }
+
     fn start(&self) {
         assert!(self.ok(&["daemon", "start"]).contains("ready"));
     }
+
     fn stop(&self) {
         assert!(self.ok(&["daemon", "stop"]).contains("stopped"));
     }
+
     fn status(&self, id: &str) -> Value {
         serde_json::from_str(&self.ok(&["status", id, "--json"])).unwrap()
     }
+
     fn list(&self) -> Vec<Value> {
         let output = self
             .cmd(&["list", "--json"])
@@ -178,44 +192,53 @@ impl Fixture {
             .unwrap();
         serde_json::from_str(&success(output)).unwrap()
     }
+
     fn calls(&self, count: usize) {
         let text = fs::read_to_string(self.dir.join("calls")).unwrap_or_default();
         assert_eq!(text.lines().collect::<Vec<_>>(), STEPS[..count]);
     }
+
     fn wait_for_candidate(&self) {
         // A reused PTY may still echo the previous release line.
         let mut byte = [0];
         until(|| matches!((&self.gate).read(&mut byte), Ok(1)) && byte[0] == b'x');
     }
+
     fn active(&self) {
         self.wait_for_candidate();
         self.calls(3);
     }
+
     fn release(&self) {
         (&self.gate).write_all(b"go\n").unwrap();
     }
+
     fn settled(&self) {
         until(|| match (&self.gate).read(&mut [0; 64]) {
             Ok(n) => n == 0,
             Err(e) => e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()),
         });
     }
+
     fn state(&self, id: &str, state: &str) -> Value {
         until(|| self.status(id)["state"] == state);
         self.status(id)
     }
+
     fn attach(&self, id: &str) -> Child {
         let mut child = self.cmd(&["attach", id]).spawn().unwrap();
         let view = read_frame(child.stdout.as_mut().unwrap());
         assert!(view.contains(id) && view.contains("candidate"), "{view}");
         child
     }
+
     fn begin(&self) -> String {
         self.start();
         let id = self.ok(&RUN);
         self.active();
         id
     }
+
     fn same(&self, name: &str, before: &Value, after: &Value, count: usize) {
         assert_eq!(before["run_id"], after["run_id"]);
         assert_eq!(before["deadline_unix_ms"], after["deadline_unix_ms"]);
@@ -242,11 +265,13 @@ impl Drop for Fixture {
             if !self.dir.join(".tho/daemon.sock").exists() {
                 break;
             }
+
             if let Ok(o) = self.cmd(&["daemon", "stop"]).output()
                 && (o.status.success() || !String::from_utf8_lossy(&o.stderr).contains("busy"))
             {
                 break;
             }
+
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -259,6 +284,7 @@ fn terminal_session() {
     if std::env::var_os("THO_TEST_TTY").is_none() {
         return;
     }
+
     rustix::process::setsid().unwrap();
     rustix::process::ioctl_tiocsctty(io::stdin()).unwrap();
     let args = std::env::var("THO_TEST_TTY").unwrap();
@@ -315,6 +341,7 @@ fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (Fil
 #[test]
 fn closing_a_named_terminal_keeps_the_accepted_plan_and_attempt() {
     let f = Fixture::new();
+
     for (file, text) in [
         (
             "tho.toml",
@@ -335,6 +362,7 @@ shared="shared.toml""#,
     ] {
         fs::write(f.dir.join(file), text).unwrap();
     }
+
     let preview: Value = serde_json::from_str(&f.ok(&[
         "plan",
         "ordered",
@@ -498,12 +526,14 @@ fn durable_pause_and_racing_trusted_resumes() {
     assert!(diagnostic.contains("--trust-local"));
     assert_eq!(f.status(&id)["state"], "paused");
     let resume = ["resume", "--trust-local", &id];
+
     for tool in ["go", "mv"] {
         fs::write(f.dir.join(tool), "changed").unwrap();
         f.fail(&resume, "incompatible");
         assert_eq!(f.status(&id)["state"], "paused");
         fs::write(f.dir.join(tool), "unused").unwrap();
     }
+
     fs::remove_file(f.dir.join("impl")).unwrap();
     f.calls(3);
     let a = f.cmd(&resume).spawn().unwrap();
@@ -553,12 +583,14 @@ fn cancellation_reaps_the_group_and_survives_restart() {
     assert_eq!(cancelled["result"], "unresolved");
     f.stop();
     f.start();
+
     for _ in 0..2 {
         f.ok(&["cancel", &id]);
         f.fail(&["resume", "--trust-local", &id], "cancelled");
         assert_eq!(f.status(&id)["state"], "cancelled");
         assert_eq!(f.ok(&RUN), id);
     }
+
     f.same("cancelled", &before, &f.status(&id), 3);
     f.stop();
 }
@@ -685,6 +717,7 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
         println!("{}", success(output));
         return;
     }
+
     #[cfg(target_os = "linux")]
     rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
     let f = Fixture::new();
@@ -738,6 +771,7 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
         let (_, exit) = waitpid(Some(pid), WaitOptions::empty()).unwrap().unwrap();
         assert_eq!(exit.exit_status(), Some(0));
     }
+
     for _ in 0..2 {
         f.ok(&["cancel", &id]);
         f.fail(&["resume", "--trust-local", &id], "completion unknown");
@@ -751,6 +785,7 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
         reap_replacement();
         f.ok(&["attach", &id]);
     }
+
     let end = f.status(&id);
     assert_eq!(end["state"], "blocked");
     assert_eq!(end["cancel_requested"], true);
@@ -790,9 +825,11 @@ fn old_id_cannot_control_a_replacement_at_the_same_path() {
     f.settled();
     f.state(&old, "finished");
     f.stop();
+
     for path in ["result", ".result.tho"] {
         fs::rename(f.dir.join(path), f.dir.join("fresh").join(path)).unwrap();
     }
+
     f.start();
     f.fail(&["status", &old], "missing");
     f.fail(&EXTRA, "busy");
@@ -808,6 +845,7 @@ fn old_id_cannot_control_a_replacement_at_the_same_path() {
     fs::rename(f.dir.join(".tho"), f.dir.join("second")).unwrap();
     fs::rename(f.dir.join("first"), f.dir.join(".tho")).unwrap();
     f.start();
+
     for args in [
         vec!["cancel", &old],
         vec!["pause", &old],
@@ -815,6 +853,7 @@ fn old_id_cannot_control_a_replacement_at_the_same_path() {
     ] {
         f.fail(&args, "identity");
     }
+
     assert_eq!(f.status("result")["run_id"], new);
     f.stop();
     fs::rename(f.dir.join(".tho"), f.dir.join("first")).unwrap();
@@ -832,6 +871,7 @@ fn list_pages_are_exclusive_and_stable_across_new_submissions() {
     let f = Fixture::new();
     f.start();
     assert!(f.list().is_empty());
+
     for limit in [0, 101] {
         let mut raw = UnixStream::connect(f.dir.join(".tho/daemon.sock")).unwrap();
         writeln!(
@@ -846,6 +886,7 @@ fn list_pages_are_exclusive_and_stable_across_new_submissions() {
             "{reply}"
         );
     }
+
     f.fail(
         &["list", "--before", "run-0123456789abcdef0123456789abcdef"],
         "unknown",
@@ -890,9 +931,11 @@ fn large_history_keeps_unavailable_runs_discoverable_and_controls_responsive() {
     // A full listing would exceed the 8 MiB response cap even counting
     // only the destination and its repetition in the missing-run diagnostic.
     let mut parent = f.dir.clone();
+
     for _ in 0..4 {
         parent.push("x".repeat(180));
     }
+
     fs::create_dir_all(&parent).unwrap();
     const COUNT: usize = 6000;
     let key = |n: usize| format!("run-{n:032x}");
@@ -909,11 +952,13 @@ fn large_history_keeps_unavailable_runs_discoverable_and_controls_responsive() {
     tx.commit().unwrap();
     let recent = f.list();
     assert_eq!(recent.len(), 25);
+
     for (offset, entry) in recent.iter().enumerate() {
         assert_eq!(entry["run_id"], key(COUNT - offset));
         assert!(entry["diagnostic"].is_string());
         assert!(serde_json::to_vec(entry).unwrap().len() * COUNT > 8 * 1024 * 1024);
     }
+
     // Leave a large response unread while another client controls the worker.
     let mut stalled = UnixStream::connect(f.dir.join(".tho/daemon.sock")).unwrap();
     stalled
@@ -1019,10 +1064,12 @@ fn offline_inspection_does_not_create_state_and_start_preserves_unrelated_files(
 
 fn go_fixture() -> (Fixture, String) {
     let f = Fixture::new();
+
     for file in fs::read_dir("examples/dedup").unwrap() {
         let file = file.unwrap();
         fs::copy(file.path(), f.dir.join(file.file_name())).unwrap();
     }
+
     fs::remove_file(f.dir.join("mv")).unwrap();
     fs::write(
         f.dir.join("go"),
@@ -1068,6 +1115,7 @@ fn managed_go() {
             "--detach",
         ]);
         let limit = Instant::now() + Duration::from_secs(300);
+
         while !matches!((&f.gate).read(&mut [0]), Ok(1)) {
             let snapshot = f.status(&id);
             assert!(
@@ -1076,6 +1124,7 @@ fn managed_go() {
             );
             thread::sleep(Duration::from_millis(100));
         }
+
         let before = f.list().pop().unwrap();
         assert_eq!(before["outstanding"]["step"], "candidate");
         f.calls(3);
@@ -1135,6 +1184,7 @@ fn terminal_quit_and_racing_controls_never_reopen_cancellation() {
     success(pause.wait_with_output().unwrap());
     success(cancel.wait_with_output().unwrap());
     let response = resume.wait_with_output().unwrap();
+
     if !response.status.success() {
         let reason = String::from_utf8_lossy(&response.stderr);
         assert!(
@@ -1142,6 +1192,7 @@ fn terminal_quit_and_racing_controls_never_reopen_cancellation() {
             "{reason}"
         );
     }
+
     f.settled();
     let end = f.state(&id, "cancelled");
     assert!(end["cancel_requested"].as_bool().unwrap());
@@ -1202,6 +1253,7 @@ fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
 fn interactive_run_reports_its_verdict_but_attach_only_inspects() {
     for (verdict, exit, calls) in [("Passed", 0, 5), ("Rejected", 0, 3), ("Unresolved", 1, 1)] {
         let f = Fixture::new();
+
         if verdict == "Rejected" {
             File::create(f.dir.join("reject")).unwrap();
         } else if verdict == "Unresolved" {
@@ -1213,6 +1265,7 @@ exit 7
             )
             .unwrap();
         }
+
         // Keep stderr separate from the PTY so diagnostics cannot pass as a view.
         let (mut master, slave) = terminal_pair();
         let mut run = f
@@ -1221,22 +1274,26 @@ exit 7
             .stdout(slave)
             .spawn()
             .unwrap();
+
         if calls > 1 {
             f.active();
             f.release();
         }
+
         let view = read_until(&mut master, "inspect the published bundle");
         assert!(view.contains(verdict), "{view}");
         wait(&mut run);
         let output = run.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(exit), "{output:?}");
         let id = f.list()[0]["run_id"].as_str().unwrap().to_owned();
+
         if exit == 1 {
             let diagnostic = String::from_utf8(output.stderr).unwrap();
             assert!(diagnostic.contains("UNRESOLVED") && diagnostic.contains(&id));
         } else {
             assert!(output.stderr.is_empty());
         }
+
         assert_eq!(f.status(&id)["publication"], "published");
         assert_eq!(f.ok(&RUN), id);
         assert!(f.ok(&["attach", &id]).contains(verdict));
@@ -1249,6 +1306,7 @@ exit 7
 fn scripts_and_foreground_never_create_an_owner() {
     for explicit in [false, true] {
         let f = Fixture::new();
+
         for args in [
             &[
                 "run",
@@ -1267,6 +1325,7 @@ fn scripts_and_foreground_never_create_an_owner() {
             assert_eq!(o.status.code(), Some(2), "{o:?}");
             assert!(o.stdout.is_empty() && !o.stderr.is_empty());
         }
+
         f.ok(&["--help"]);
         f.ok(&["version"]);
         f.fail(&["status", "result"], "missing");
@@ -1279,9 +1338,11 @@ fn scripts_and_foreground_never_create_an_owner() {
         f.active();
         assert!(!f.dir.join(".tho").exists());
         f.release();
+
         if let Some(master) = terminal.as_mut() {
             read_until(master, "PASSED");
         }
+
         wait(&mut child);
         assert!(child.wait().unwrap().success());
         assert_eq!(f.status("result")["result"], "passed");
@@ -1305,11 +1366,13 @@ fn redirecting_either_stream_keeps_the_run_in_the_foreground() {
         let f = Fixture::new();
         let (_master, tty) = terminal_pair();
         let mut command = f.cmd(&RUN[..4]);
+
         if terminal_input {
             command.stdin(tty);
         } else {
             command.stdin(Stdio::null()).stdout(tty);
         }
+
         let mut run = command.spawn().unwrap();
         f.active();
         assert!(!f.dir.join(".tho").exists());
@@ -1327,9 +1390,11 @@ fn warm_and_cold_runs_use_the_submitting_shell_and_frozen_tools() {
     for warm in [false, true] {
         let f = Fixture::new();
         let other = Fixture::new();
+
         if warm {
             f.start();
         }
+
         let submit = |args: &[&str]| {
             let mut command = f.cmd(args);
             command.current_dir(&other.dir).env("PATH", &other.dir);
@@ -1409,10 +1474,12 @@ fn offline_pages_preserve_unavailable_entries_and_evidence() {
 fn copy_bundle(source: &Path, portable: &Path, name: &str, count: usize) {
     let copy = portable.join(name);
     fs::create_dir(&copy).unwrap();
+
     for file in fs::read_dir(source).unwrap() {
         let file = file.unwrap();
         fs::copy(file.path(), copy.join(file.file_name())).unwrap();
     }
+
     let record: Value =
         serde_json::from_slice(&fs::read(copy.join("record.json")).unwrap()).unwrap();
     assert_eq!(record["version"], 1);
@@ -1482,17 +1549,21 @@ fn transparent_go() {
     f.release();
     let bundle = f.dir.join("ordered");
     let limit = Instant::now() + Duration::from_secs(300);
+
     while !bundle.join("record.sha256").is_file() {
         assert!(Instant::now() < limit);
         thread::sleep(Duration::from_millis(50));
     }
+
     let published = Instant::now();
     let identity = bundle.metadata().unwrap().ino();
     let bytes = fs::read(bundle.join("record.json")).unwrap();
+
     while socket.exists() {
         assert!(published.elapsed() < Duration::from_secs(660));
         thread::sleep(Duration::from_millis(100));
     }
+
     println!("publication to automatic exit {:?}", published.elapsed());
     assert!(published.elapsed() >= Duration::from_secs(599));
     let after = f.list().remove(0);
@@ -1572,6 +1643,7 @@ fn unknown_socket_and_unresponsive_owner_are_preserved_with_bounded_waits() {
         .collect();
     let elapsed = start.elapsed();
     kill_process(pid, Signal::CONT).unwrap();
+
     for reply in replies {
         assert_eq!(reply.status.code(), Some(1), "{reply:?}");
         assert!(
@@ -1580,6 +1652,7 @@ fn unknown_socket_and_unresponsive_owner_are_preserved_with_bounded_waits() {
             "{reply:?}"
         );
     }
+
     println!("unresponsive owner, three concurrent clients, 10s limit {elapsed:?}");
     assert!(elapsed < Duration::from_secs(13));
     assert_eq!(f.ok(&["daemon", "status"]), original);
@@ -1605,6 +1678,7 @@ fn st1g_busy_owner_survives_protocol_change_in_both_directions() {
         f.active();
         let marker = f.dir.join(".tho/daemon.identity");
         let identity = fs::read(&marker).unwrap();
+
         for (args, reason) in [
             (&["status", &id, "--json"][..], "cannot verify"),
             (&RUN[..], "busy"),
@@ -1619,6 +1693,7 @@ fn st1g_busy_owner_survives_protocol_change_in_both_directions() {
             assert_eq!(fs::read(&marker).unwrap(), identity);
             f.calls(3);
         }
+
         f.release();
         until(|| {
             let status = success(run(owner, &["status", &id, "--json"]));
@@ -1646,6 +1721,7 @@ fn cross_version() {
     });
     let command = Fixture::cmd_with;
     let current = Path::new(BIN);
+
     for (producer, reader) in [
         (b.as_path(), current),
         (c.as_path(), current),
@@ -1689,6 +1765,7 @@ fn cross_version() {
             version(reader)
         );
     }
+
     let f = Fixture::new();
     let old = |args: &[&str]| success(command(&f, &c, args).output().unwrap());
     old(&["daemon", "start"]);
@@ -1728,12 +1805,14 @@ fn cross_version() {
             .unwrap();
         assert!(read_until(&mut master, "to quit").contains(&id));
         writeln!(master, "{id}").unwrap();
+
         if active {
             assert!(read_frame(&mut master).contains("candidate"));
             master.write_all(b"q\n").unwrap();
         } else {
             assert!(read_until(&mut master, "Passed").contains(&id));
         }
+
         wait(&mut menu);
         success(menu.wait_with_output().unwrap());
         assert_eq!(second, f.ok(&["daemon", "status"]));
@@ -1800,9 +1879,11 @@ esac
             "--environment",
             "operator.toml",
         ]);
+
         if explicit {
             run.arg("--foreground");
         }
+
         let mut client = run.spawn().unwrap();
         f.active();
         assert!(client.try_wait().unwrap().is_none());
@@ -1822,6 +1903,7 @@ esac
             ],
             "busy",
         );
+
         if explicit {
             kill_process(Pid::from_child(&client), Signal::INT).unwrap();
             wait(&mut client);
@@ -1837,6 +1919,7 @@ esac
             assert_eq!(f.status(id)["result"], "passed");
             f.calls(5);
         }
+
         f.stop();
     }
 }

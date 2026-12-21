@@ -45,6 +45,7 @@ impl Entry {
                 "managed identity or destination mismatch. Preserve both stores",
             ));
         }
+
         Ok(())
     }
 }
@@ -58,6 +59,7 @@ impl Registry {
             Ok(_) => return Err(invalid("invalid experiment history")),
             Err(e) => return Err(e.into()),
         }
+
         let (db, snapshot) = store::open_database(home, DATABASE, true, true)?;
         Ok(Some(Self {
             db,
@@ -81,6 +83,7 @@ impl Registry {
             db,
             _snapshot: None,
         };
+
         for entry in registry.entries()?.into_iter().filter(|e| e.provisional) {
             // Only a provisional mapping could lack a frozen run by design.
             // Leave inaccessible or mismatched state visible and fail closed.
@@ -95,6 +98,7 @@ impl Registry {
                 registry.abort(&entry.id)?;
             }
         }
+
         Ok(registry)
     }
 
@@ -117,6 +121,7 @@ impl Registry {
         if !(1..=super::MAX_LIST_LIMIT).contains(&limit) {
             return Err(invalid("list limit out of range"));
         }
+
         let through = match before {
             None => i64::MAX,
             Some(id) => self
@@ -187,6 +192,7 @@ impl Registry {
         {
             return Err(invalid("lost managed run mapping"));
         }
+
         Ok(())
     }
 

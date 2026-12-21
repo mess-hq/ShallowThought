@@ -44,18 +44,21 @@ pub(super) fn account_name() -> std::io::Result<std::ffi::OsString> {
         )
     };
     let unavailable = || io::Error::other("cannot verify the macOS user for Claude Code");
+
     if rc != 0 || result != record.as_mut_ptr() {
         return Err(unavailable());
     }
 
     // SAFETY: a successful lookup returning our record initialized it.
     let record = unsafe { record.assume_init() };
+
     if record.pw_uid != uid || record.pw_name.is_null() {
         return Err(unavailable());
     }
 
     // SAFETY: getpwuid_r supplies a terminated name in the still-live buffer.
     let name = unsafe { CStr::from_ptr(record.pw_name) };
+
     if name.is_empty() {
         return Err(unavailable());
     }
@@ -96,6 +99,7 @@ pub(super) fn subscription(bytes: &[u8]) -> bool {
 fn expiry_ms(value: &str) -> Option<u64> {
     let dt = value.parse::<toml::value::Datetime>().ok()?;
     let (d, t) = (dt.date?, dt.time?);
+
     if dt.offset != Some(toml::value::Offset::Z) || d.year < 1970 || t.second? > 59 {
         return None;
     }
@@ -139,6 +143,7 @@ mod tests {
     #[test]
     fn subscription_needs_one_unambiguous_positive_status() {
         let base: Value = serde_json::from_str(AUTH).unwrap();
+
         for plan in ["pro", "max", "ultra", "team", "enterprise"] {
             let mut status = base.clone();
             status["subscriptionType"] = json!(plan);
@@ -148,6 +153,7 @@ mod tests {
             status["orgName"] = json!("private-marker");
             assert!(subscription(status.to_string().as_bytes()));
         }
+
         for key in ["loggedIn", "authMethod", "apiProvider", "subscriptionType"] {
             let mut missing = base.clone();
             missing.as_object_mut().unwrap().remove(key);
@@ -157,6 +163,7 @@ mod tests {
             let repeated = format!(r#"{{"{key}":{},{}"#, base[key], &AUTH[1..]);
             assert!(!subscription(repeated.as_bytes()));
         }
+
         for (key, value) in [
             ("loggedIn", json!("true")),
             ("authMethod", json!("third_party")),
@@ -176,6 +183,7 @@ mod tests {
             wrong[key] = value;
             assert!(!subscription(wrong.to_string().as_bytes()), "{key}");
         }
+
         assert!(subscription(AUTH.as_bytes()));
         assert!(!subscription(format!("[{AUTH}]").as_bytes()));
         assert!(!subscription(br#"[true,"claude.ai","firstParty","max"]"#));

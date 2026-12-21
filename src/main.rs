@@ -18,12 +18,14 @@ fn main() -> ExitCode {
     // The evaluator has its own process group. Let its owner stop and reap
     // that group before returning on a terminal hangup or interruption.
     let cancel = Arc::new(AtomicBool::new(false));
+
     for signal in [SIGINT, SIGTERM, SIGHUP] {
         if let Err(err) = signal_hook::flag::register(signal, Arc::clone(&cancel)) {
             eprintln!("tho: cannot listen for cancellation: {err}");
             return ExitCode::FAILURE;
         }
     }
+
     let code = cli::run_with_terminal(
         std::env::args_os(),
         &version,

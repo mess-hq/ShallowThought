@@ -29,12 +29,15 @@ pub(super) const UNKNOWN: &str =
 impl Identity {
     pub fn new(path: &Path, instance: String) -> Result<Self, Error> {
         let meta = path.symlink_metadata()?;
+
         if !meta.file_type().is_socket() {
             return Err(invalid("refusing to replace a non-socket endpoint"));
         }
+
         if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
             return Err(invalid(UNKNOWN));
         }
+
         Ok(Self {
             instance,
             device: meta.dev(),
@@ -51,13 +54,17 @@ impl Identity {
 
     pub fn read(dir: &Path) -> Result<Self, Error> {
         let marker = dir.join(MARKER);
+
         if !marker.symlink_metadata()?.is_file() {
             return Err(invalid(UNKNOWN));
         }
+
         let id: Self = serde_json::from_reader(File::open(marker)?.take(1024))?;
+
         if id.instance.is_empty() || !id.matches(&dir.join(SOCKET)) {
             return Err(invalid(UNKNOWN));
         }
+
         Ok(id)
     }
 
@@ -69,9 +76,11 @@ impl Identity {
             .and_then(|n| n.to_str())
             .ok_or_else(|| invalid(UNKNOWN))?;
         let id = Self::new(&dir.join(SOCKET), nonce.into())?;
+
         if (id.device, id.inode) != (bound.dev(), bound.ino()) {
             return Err(invalid(UNKNOWN));
         }
+
         serde_json::to_writer(&mut file, &id)?;
         file.persist(dir.join(MARKER)).map_err(|e| e.error)?;
         Ok(id)
@@ -102,6 +111,7 @@ pub(super) fn connect(path: &Path, until: Instant) -> io::Result<UnixStream> {
     rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
     let stream = UnixStream::from(fd);
     stream.set_nonblocking(true)?;
+
     match net::connect(&stream, &SocketAddrUnix::new(path)?) {
         Ok(()) => {}
         Err(rustix::io::Errno::INPROGRESS) => {
@@ -110,6 +120,7 @@ pub(super) fn connect(path: &Path, until: Instant) -> io::Result<UnixStream> {
         }
         Err(e) => return Err(e.into()),
     }
+
     Ok(stream)
 }
 
@@ -135,11 +146,14 @@ pub(super) fn call(
     })
     .map_err(|_| invalid("request not sent. Use UTF-8 for managed paths"))?;
     frame.push(b'\n');
+
     if frame.len() > MAX_REQUEST {
         return Err(invalid("request not sent. Shorten the paths or tool search list").into());
     }
+
     let mut stream = connect(&dir.join(SOCKET), until)?;
     let mut rest = &frame[..];
+
     while !rest.is_empty() {
         wait(&stream, PollFlags::OUT, until)?;
         match stream.write(rest) {
@@ -149,6 +163,7 @@ pub(super) fn call(
             Err(e) => return Err(e.into()),
         }
     }
+
     // The final newline is the admission boundary. A later failure cannot
     // tell the client whether a durable action took effect.
     let reply = read_reply(&mut stream, until).map_err(Failure::Lost)?;
@@ -161,6 +176,7 @@ pub(super) fn call(
 fn read_reply(stream: &mut UnixStream, until: Instant) -> io::Result<Reply> {
     let mut frame = Vec::new();
     let mut buf = [0; 8192];
+
     while frame.len() < MAX_RESPONSE {
         wait(stream, PollFlags::IN, until)?;
         match stream.read(&mut buf) {
@@ -175,8 +191,10 @@ fn read_reply(stream: &mut UnixStream, until: Instant) -> io::Result<Reply> {
             Err(e) => return Err(e),
         }
     }
+
     if frame.len() > MAX_RESPONSE || !frame.ends_with(b"\n") {
         return Err(io::ErrorKind::InvalidData.into());
     }
+
     serde_json::from_slice(&frame).map_err(|_| io::ErrorKind::InvalidData.into())
 }

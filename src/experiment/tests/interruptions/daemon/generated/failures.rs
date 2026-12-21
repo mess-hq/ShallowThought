@@ -8,6 +8,7 @@ fn invalid_pins_and_non_regular_or_oversized_blobs_stop_before_admission() {
     let root = f.root.path();
     let git = root.join("git");
     let script = fs::read_to_string(&git).unwrap();
+
     for (from, to) in [
         ("printf 'commit", "printf 'tag"),
         ("printf 'commit", "exit 1; printf 'commit"),
@@ -22,6 +23,7 @@ fn invalid_pins_and_non_regular_or_oversized_blobs_stop_before_admission() {
         finish(&mut f.client(SUBMIT), "full local commit");
         assert!(!root.join(".tho").exists() && !f.database().exists());
     }
+
     assert!(read_log(&f, "workers").is_empty());
     f.calls(&[]);
 }
@@ -61,6 +63,7 @@ fn a_worker_claim_cannot_bypass_a_failing_baseline() {
 fn invalid_workers_never_reach_evaluation_and_clean_failure_releases_the_slot() {
     let f = project();
     let mut owner = f.serve("");
+
     for (n, (fault, diagnostic)) in [
         ("silent", "terminal event"),
         ("nonzero", "exit 7"),
@@ -100,12 +103,14 @@ fn invalid_workers_never_reach_evaluation_and_clean_failure_releases_the_slot() 
         assert_eq!(end["publication"], "unpublished");
         assert_eq!(end["cleanup"], "confirmed");
         let action = end["next_action"].as_str().unwrap();
+
         match fault {
             "quota" => assert!(action.contains("budget")),
             "unauthenticated" => assert!(action.contains("operator configuration")),
             "refused" => assert!(action.contains("review the assignment")),
             _ => assert!(!action.contains("tho retry")),
         }
+
         assert!(
             end["latest"].as_str().unwrap().contains(diagnostic),
             "{fault}: {end}"
@@ -145,6 +150,7 @@ fn invalid_workers_never_reach_evaluation_and_clean_failure_releases_the_slot() 
         f.calls(&[]);
         println!("{fault} -> {}, no candidate, no evaluation", end["latest"]);
     }
+
     assert!(read_log(&f, "publications").is_empty());
     mode(&f, "");
     finished(&f, &f.json(SUBMIT));
@@ -264,17 +270,21 @@ fn interrupted_acceptance_or_unknown_writer_holds_the_slot() {
         "worker-transaction",
     ] {
         let f = project();
+
         if point == "writing" {
             mode(&f, "hold");
         }
+
         let mut owner = f.serve(point);
         let receipt = f.json(SUBMIT);
         let id = receipt["run_id"].as_str().unwrap();
+
         if point == "writing" {
             wait_for(&f, "writer.ready");
         } else {
             owner.checkpoint(point);
         }
+
         owner.crash();
         let status = format!("tho status {id} --json");
         let offline = f.json(&status);
@@ -283,10 +293,12 @@ fn interrupted_acceptance_or_unknown_writer_holds_the_slot() {
         assert_eq!(offline["cleanup"], "unconfirmed");
         assert!(offline["worker"]["candidate_sha256"].is_null());
         assert_eq!(offline["worker"]["attempts"].as_array().unwrap().len(), 1);
+
         if point == "writing" {
             let file = File::open(f.root.path().join("writer")).unwrap();
             assert!(file.try_lock().is_err());
         }
+
         let mut next = f.serve("");
         assert_eq!(f.json(SUBMIT), receipt);
         finish(&mut f.client(&format!("tho attach {id}")), "");
@@ -295,10 +307,12 @@ fn interrupted_acceptance_or_unknown_writer_holds_the_slot() {
             "cleanup unconfirmed",
         );
         finish(&mut f.client(&format!("tho cancel {id}")), "");
+
         if point == "writing" {
             fs::write(f.root.path().join("release"), "").unwrap();
             wait_released(&f, "writer");
         }
+
         finish(
             &mut f.client(&SUBMIT.replace("--out result", "--out other")),
             "slot held",
@@ -333,25 +347,31 @@ fn interrupted_acceptance_or_unknown_writer_holds_the_slot() {
 fn pausing_the_writer_or_handoff_only_resumes_missing_steps() {
     for point in ["writing", "worker-handoff", "worker-accepted"] {
         let f = project();
+
         if point == "writing" {
             mode(&f, "hold");
         }
+
         let mut owner = f.serve(point);
         let receipt = f.json(SUBMIT);
         let id = receipt["run_id"].as_str().unwrap();
+
         if point == "writing" {
             wait_for(&f, "writer.ready");
         } else {
             owner.checkpoint(point);
         }
+
         finish(&mut f.client(&format!("tho pause {id}")), "");
         let pending = f.json(&format!("tho status {id} --json"));
         assert_eq!(pending["state"], "pause_pending");
+
         if point == "writing" {
             fs::write(f.root.path().join("release"), "").unwrap();
         } else {
             owner.release();
         }
+
         let paused = f.wait_state(id, "paused");
         assert_eq!(paused["deadline_unix_ms"], receipt["deadline_unix_ms"]);
         assert_eq!(paused["cleanup"], "confirmed");
@@ -392,29 +412,37 @@ fn cancellation_and_expiry_close_admission_and_account_for_descendants() {
             if cancel && point == "worker-transaction" {
                 continue;
             }
+
             let f = project();
+
             if !cancel {
                 short_budget(&f);
             }
+
             if point == "writing" {
                 mode(&f, "descendant");
             }
+
             let mut owner = f.serve(point);
             let receipt = f.json(SUBMIT);
             let id = receipt["run_id"].as_str().unwrap();
+
             if point == "writing" {
                 wait_for(&f, "descendant.ready");
             } else {
                 owner.checkpoint(point);
             }
+
             if cancel {
                 finish(&mut f.client(&format!("tho cancel {id}")), "");
             } else {
                 await_deadline(&receipt);
             }
+
             if point != "writing" {
                 owner.release();
             }
+
             let end = f.wait_state(id, if cancel { "cancelled" } else { "expired" });
             assert_eq!(end["deadline_unix_ms"], receipt["deadline_unix_ms"]);
             assert_eq!(end["cleanup"], "confirmed", "{point} {end}");
@@ -427,9 +455,11 @@ fn cancellation_and_expiry_close_admission_and_account_for_descendants() {
                 end["publication"] == "published",
                 point == "worker-accepted"
             );
+
             if point == "writing" {
                 wait_released(&f, "descendant");
             }
+
             finish(
                 &mut f.client(&format!("tho resume --trust-local {id}")),
                 "UNRESOLVED",
@@ -452,6 +482,7 @@ fn replay_checks_worker_provenance_even_with_a_fresh_record_checksum() {
     finished(&f, &f.json(SUBMIT));
     owner.stop(&f);
     let record = f.record();
+
     for (path, value, expected) in [
         ("/version", json!(2), "unsupported"),
         ("/worker", Value::Null, "unsupported"),
@@ -506,6 +537,7 @@ fn replay_checks_worker_provenance_even_with_a_fresh_record_checksum() {
         let error = refuse_before_execution(&f.out);
         assert!(error.contains(expected), "{path}: {error}");
     }
+
     // Changing a role and its digest cannot break the binding to the actual
     // terminal event, even though the assignment ID excludes both new roles.
     for (role, bytes) in [
@@ -524,6 +556,7 @@ fn replay_checks_worker_provenance_even_with_a_fresh_record_checksum() {
         assert!(refuse_before_execution(&f.out).contains("worker evidence"));
         fs::write(&path, before).unwrap();
     }
+
     f.calls(&ALL);
 }
 
@@ -580,6 +613,7 @@ fn stale_success_cannot_fill_an_outstanding_second_attempt() {
     let current = saved.journal.pending_worker().unwrap().clone();
     assert_ne!(old.id, current.id);
     assert_ne!(old.owner, current.owner);
+
     for (instance, attempt) in [
         (&old.owner, &old.id),
         (&old.owner, &current.id),
@@ -599,6 +633,7 @@ fn stale_success_cannot_fill_an_outstanding_second_attempt() {
         assert!(error.to_string().contains("stale or duplicate"));
         assert_eq!(saved.journal.pending_worker().unwrap().id, current.id);
     }
+
     drop(saved);
     assert_eq!(fs::read(f.database()).unwrap(), before);
     let blocked = f.json(&format!("tho status {id} --json"));
@@ -691,9 +726,11 @@ fn unrecorded_completion_keeps_the_workspace_and_releases_the_slot() {
         .filter(|path| path.join("assignment.json").is_file())
         .collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
+
     for name in ["candidate.go", "worker.stdout", "worker.stderr"] {
         assert!(kept[0].join(name).is_file(), "{name} missing");
     }
+
     f.calls(&[]);
     // The settled failure no longer holds the managed slot.
     let next = f.json(&SUBMIT.replace("--out result", "--out next"));

@@ -127,6 +127,7 @@ impl<'a> Local<'a> {
         if let Some(status) = self.stop() {
             return Err(status);
         }
+
         self.prepare(inputs, step)
     }
 
@@ -168,6 +169,7 @@ impl<'a> Local<'a> {
         if let Some(status) = self.stop() {
             return Err(status);
         }
+
         Ok(Running {
             child: spawn(command)?,
             scratch,
@@ -190,10 +192,12 @@ impl<'a> Local<'a> {
                 // and retain the workspace and non-private observations.
                 self.home.disable_cleanup(true);
                 let scratch = running.scratch.keep();
+
                 if !running.private_streams {
                     let _ = fs::write(scratch.join("partial.stdout"), stdout);
                     let _ = fs::write(scratch.join("partial.stderr"), stderr);
                 }
+
                 return Err(e);
             }
         };
@@ -223,6 +227,7 @@ impl<'a> Local<'a> {
         let scratch = tempfile::tempdir_in(&self.home)?;
         let dir = scratch.path();
         fs::write(dir.join("evaluate.sh"), &inputs.checks.launcher)?;
+
         if step != Step::Version {
             let implementation = match step {
                 Step::Candidate | Step::CandidateTime => &inputs.candidate,
@@ -258,10 +263,13 @@ impl<'a> Local<'a> {
         // NOWAIT keeps the leader's PID reserved until we signal its group.
         // A descendant holding a pipe open must not keep the runner waiting.
         let killed = kill_process_group(pid, Signal::KILL);
+
         if killed.is_err() && !matches!(reason, Ok(None)) {
             let _ = child.kill();
         }
+
         let exit = child.wait()?;
+
         // macOS can return EPERM for a group consisting only of the
         // unreaped leader. Confirm the group is gone before accepting it.
         if let Err(error) = killed
@@ -272,28 +280,34 @@ impl<'a> Local<'a> {
                 "cannot stop child process group: {error}"
             )));
         }
+
         // A successful group signal alone need not mean every member has
         // exited yet, even on a normal exit, timeout or output overflow.
         // Never transfer this probe to a new owner.
         let until = Instant::now() + Duration::from_millis(500);
+
         while test_kill_process_group(pid) != Err(Errno::SRCH) {
             // Members left only as zombies have stopped. Their reaper may be
             // an init that reaps slowly, or never, so do not wait for it.
             if matches!(group_live(pid), Ok(false)) {
                 break;
             }
+
             if Instant::now() >= until {
                 return Err(io::Error::other(
                     "cannot confirm child process group cleanup",
                 ));
             }
+
             thread::sleep(Duration::from_millis(5));
         }
+
         match reason {
             Ok(Some(reason)) => return Ok(reason),
             Err(error) => return Ok(Status::Io(error.to_string())),
             Ok(None) => {}
         }
+
         Ok(match exit.code() {
             Some(code) => Status::Exit(code),
             None => Status::Signal(exit.signal().unwrap_or_default()),
@@ -315,15 +329,19 @@ impl<'a> Local<'a> {
             let done = waitid(WaitId::Pid(pid), options)?.is_some();
             let overflow = drain(&mut out, stdout, done && require_eof)?
                 | drain(&mut err, stderr, done && require_eof)?;
+
             if overflow {
                 return Ok(Some(Status::OutputLimit));
             }
+
             if let Some(stop) = self.stop() {
                 return Ok(Some(stop));
             }
+
             if done {
                 return Ok(None);
             }
+
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -335,11 +353,14 @@ impl<'a> Local<'a> {
 #[cfg(target_os = "linux")]
 fn group_live(group: Pid) -> io::Result<bool> {
     let group = group.as_raw_nonzero().to_string();
+
     for entry in fs::read_dir("/proc")? {
         let entry = entry?;
+
         if !entry.file_name().as_bytes().iter().all(u8::is_ascii_digit) {
             continue;
         }
+
         let stat = match fs::read(entry.path().join("stat")) {
             Ok(stat) => stat,
             // The process exited between listing and reading.
@@ -365,6 +386,7 @@ fn group_live(group: Pid) -> io::Result<bool> {
             return Ok(true);
         }
     }
+
     Ok(false)
 }
 
@@ -382,11 +404,13 @@ fn nonblocking<T: AsFd>(pipe: Option<T>) -> io::Result<T> {
 
 fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>, require_eof: bool) -> io::Result<bool> {
     let remaining = LIMIT + 1 - bytes.len();
+
     match pipe.take(remaining as u64).read_to_end(bytes) {
         Err(error) if error.kind() != io::ErrorKind::WouldBlock => return Err(error),
         Err(_) if require_eof => return Err(io::Error::other("incomplete output at process exit")),
         _ => {}
     }
+
     let overflow = bytes.len() > LIMIT;
     bytes.truncate(LIMIT);
     Ok(overflow)
@@ -400,33 +424,40 @@ pub(super) fn search_dirs(path: &OsStr) -> io::Result<Vec<PathBuf>> {
     // Each step changes directory. Empty and relative entries would resolve
     // there, and some /bin/sh implementations parse '%' as a PATH directive.
     let dirs: Vec<_> = std::env::split_paths(path).collect();
+
     if path.as_bytes().contains(&b'%') || dirs.iter().any(|dir| !dir.is_absolute()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "PATH must contain only absolute directories without empty entries or '%'",
         ));
     }
+
     Ok(dirs)
 }
 
 fn tools(path: &OsStr) -> io::Result<Vec<PathBuf>> {
     let dirs = search_dirs(path)?;
     let mut files = Vec::new();
+
     for name in ["go", "mv"] {
         let start = files.len();
+
         for dir in &dirs {
             let file = dir.join(name);
+
             match accessat(CWD, &file, Access::EXEC_OK, AtFlags::EACCESS) {
                 Err(Errno::NOENT | Errno::NOTDIR | Errno::ACCESS) => continue,
                 Err(e) => return Err(e.into()),
                 Ok(()) => {}
             }
+
             // A shell may continue the search if exec fails (for example,
             // a script with a missing interpreter). Cover fallbacks in order.
             if file.metadata()?.is_file() {
                 files.push(file);
             }
         }
+
         if files.len() == start {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -434,6 +465,7 @@ fn tools(path: &OsStr) -> io::Result<Vec<PathBuf>> {
             ));
         }
     }
+
     Ok(files)
 }
 
@@ -442,13 +474,17 @@ pub(super) fn file_digest(target: PathBuf) -> io::Result<[u8; 32]> {
     let mut reader = fs::File::open(target)?;
     let mut buf = [0; 65536];
     let mut binary = Sha256::new();
+
     loop {
         let n = reader.read(&mut buf)?;
+
         if n == 0 {
             break;
         }
+
         binary.update(&buf[..n]);
     }
+
     Ok(binary.finalize().into())
 }
 
@@ -462,8 +498,10 @@ pub(super) fn context(path: &OsStr) -> io::Result<String> {
     hash.update(path.as_bytes());
     hash.update([0]);
     let files = [std::env::current_exe()?, PathBuf::from("/bin/sh")];
+
     for (index, file) in files.into_iter().chain(tools).enumerate() {
         let target = file.canonicalize()?;
+
         // A copy of tho is fine. Both a tool's invocation path and its
         // symlink target can affect toolchain selection.
         if index != 0 {
@@ -472,8 +510,10 @@ pub(super) fn context(path: &OsStr) -> io::Result<String> {
             hash.update(target.as_os_str().as_bytes());
             hash.update([0]);
         }
+
         hash.update(file_digest(target)?);
     }
+
     Ok(super::bundle::digest(&hash.finalize()))
 }
 
@@ -491,6 +531,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dirs = ["shadow", "first", "second"].map(|name| root.path().join(name));
         let path = std::env::join_paths(&dirs).unwrap();
+
         for dir in &dirs {
             fs::create_dir(dir).unwrap();
             for name in ["go", "mv"] {
@@ -506,6 +547,7 @@ mod tests {
                 fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
             }
         }
+
         assert_eq!(
             tools(&path).unwrap(),
             [
@@ -568,6 +610,7 @@ mod tests {
                 "fail" => std::process::exit(7),
                 _ => panic!("unexpected mode"),
             }
+
             return;
         }
 
@@ -593,9 +636,11 @@ mod tests {
                 "{mode}: {}",
                 String::from_utf8_lossy(&stderr)
             );
+
             if mode == "flood" {
                 assert_eq!(stdout.len(), LIMIT);
             }
+
             if mode == "parent" {
                 assert!(String::from_utf8_lossy(&stderr).contains("descendant ready"));
                 // The grandchild held the lock. The group must release it

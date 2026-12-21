@@ -10,11 +10,13 @@ const SUBMIT_NAMED: &str =
 fn project(f: &Fixture, go: bool) -> PathBuf {
     let draft = f.root.path().join("draft");
     fs::create_dir(&draft).unwrap();
+
     if !go {
         fs::rename(f.root.path().join("source"), draft.join("source")).unwrap();
         fs::write(draft.join("source/ordered.go"), "optimized").unwrap();
         fs::write(draft.join("source/sorted.go"), "sorted").unwrap();
     }
+
     definition::init(&draft).unwrap();
     draft
 }
@@ -33,6 +35,7 @@ fn edit(dir: &Path) {
         assert_ne!(before, after);
         fs::write(path, after).unwrap();
     }
+
     let contract = fs::read_to_string(dir.join("source/contract.json")).unwrap();
     fs::write(dir.join("source/edited.json"), format!("{contract}\n")).unwrap();
 }
@@ -97,9 +100,11 @@ fn copy_bundle(out: &Path, destination: &Path, plan: &Value, verdict: &str) {
         record["deadline_seconds"],
         plan["effective"]["budget_seconds"]
     );
+
     for key in ["plan_id", "effective", "sources"] {
         assert_eq!(record["plan"][key], plan[key]);
     }
+
     copy_files(out, destination);
 }
 
@@ -176,10 +181,12 @@ fn exercise(go: bool) {
     fs::rename(archived, &draft).unwrap();
     let revised = preview(&draft);
     assert_ne!(revised["plan_id"], original["plan_id"]);
+
     for role in ["project", "campaign", "evaluator", "environment"] {
         let key = format!("{role}_sha256");
         assert_ne!(original["sources"][&key], revised["sources"][&key]);
     }
+
     let fresh = submit(&SUBMIT_NAMED.replace("../result", "../edited"));
     assert_eq!(fresh["plan_id"], revised["plan_id"]);
     assert_ne!(fresh["run_id"], receipt["run_id"]);
@@ -223,6 +230,7 @@ fn a_changed_plan_between_client_and_owner_cannot_be_acknowledged() {
     let f = fixture();
     let draft = project(&f, false);
     let mut owner = f.serve("reserved");
+
     for (name, update) in [
         ("operator.toml", "version=1\nmax_elapsed_seconds=280"),
         ("source/ordered.go", "sorted"),
@@ -247,6 +255,7 @@ fn a_changed_plan_between_client_and_owner_cannot_be_acknowledged() {
         assert!(!f.database().exists() && !f.out.exists());
         f.calls(&[]);
     }
+
     owner.stop(&f);
 }
 
@@ -301,10 +310,12 @@ fn foreground_detached_and_legacy_share_verdicts_and_steps() {
         assert_eq!(foreground["result"], verdict);
         assert_eq!(view["result"], verdict);
         let expected = f.record();
+
         for destination in ["local", "legacy"] {
             let bytes = fs::read(f.root.path().join(destination).join("record.json")).unwrap();
             let record: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(record["verdict"], verdict);
+
             for (a, b) in record["attempts"]
                 .as_array()
                 .unwrap()
@@ -321,6 +332,7 @@ fn foreground_detached_and_legacy_share_verdicts_and_steps() {
                     assert_eq!(a[field], b[field]);
                 }
             }
+
             if destination == "legacy" {
                 assert_eq!(record["version"], 1);
                 assert_eq!(record["deadline_seconds"], 300);
@@ -333,6 +345,7 @@ fn foreground_detached_and_legacy_share_verdicts_and_steps() {
                 assert_eq!(record["plan"], expected["plan"]);
             }
         }
+
         f.calls(&calls.repeat(3));
         finish(&mut f.client("tho daemon stop"), "");
     }
@@ -425,9 +438,11 @@ fn a_new_run_reads_current_bytes_even_under_the_same_candidate_filename() {
     assert_ne!(plan["plan_id"], record["plan"]["plan_id"]);
     assert_eq!(plan["sources"], record["plan"]["sources"]);
     assert_eq!(plan["effective"], record["plan"]["effective"]);
+
     for (role, hash) in plan["input_sha256"].as_object().unwrap() {
         assert_eq!(hash != &record["input_sha256"][role], role == "candidate");
     }
+
     assert_eq!(record["verdict"], "rejected");
     f.calls(&ALL[..3]);
 }

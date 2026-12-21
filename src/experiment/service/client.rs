@@ -25,6 +25,7 @@ fn isolate_descriptors(cmd: &mut Command) -> io::Result<()> {
         "/dev/fd"
     };
     let mut descriptors = Vec::new();
+
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name();
         if let Some(fd) = name.to_str().and_then(|n| n.parse::<RawFd>().ok())
@@ -33,6 +34,7 @@ fn isolate_descriptors(cmd: &mut Command) -> io::Result<()> {
             descriptors.push(fd);
         }
     }
+
     // SAFETY: The child only traverses preallocated data, calls fcntl and
     // reads errno. CLOEXEC keeps the spawn error channel usable until exec.
     unsafe { cmd.pre_exec(move || mark_close_on_exec(&descriptors)) };
@@ -47,6 +49,7 @@ fn mark_close_on_exec(descriptors: &[RawFd]) -> io::Result<()> {
             if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != -1 {
                 break;
             }
+
             let error = io::Error::last_os_error();
             match error.raw_os_error() {
                 Some(libc::EBADF) => break,
@@ -55,6 +58,7 @@ fn mark_close_on_exec(descriptors: &[RawFd]) -> io::Result<()> {
             }
         }
     }
+
     Ok(())
 }
 
@@ -87,9 +91,11 @@ fn check_child(child: &mut Option<Child>) -> Result<(), Error> {
         && let Some(exit) = candidate.try_wait()?
     {
         let mut diagnostic = String::new();
+
         if let Some(stderr) = candidate.stderr.take() {
             stderr.take(4096).read_to_string(&mut diagnostic)?;
         }
+
         *child = None;
         if !exit.success() {
             return Err(invalid(format!(
@@ -98,14 +104,17 @@ fn check_child(child: &mut Option<Child>) -> Result<(), Error> {
             )));
         }
     }
+
     Ok(())
 }
 
 fn pause(until: Instant) -> Result<(), Error> {
     let left = until.saturating_duration_since(Instant::now());
+
     if left.is_zero() {
         return Err(timeout());
     }
+
     thread::sleep(left.min(Duration::from_millis(25)));
     Ok(())
 }
@@ -124,11 +133,13 @@ enum State {
 
 fn probe(dir: &Path, until: Instant) -> Result<State, Error> {
     let lock = File::open(dir)?;
+
     match lock.try_lock_shared() {
         Ok(()) => return Ok(State::Offline(lock)),
         Err(TryLockError::WouldBlock) => {}
         Err(TryLockError::Error(e)) => return Err(e.into()),
     }
+
     let Ok(identity) = Identity::read(dir) else {
         // The lock precedes bind and identity installation. Never send a
         // request to a socket that cannot be tied to this private home.
@@ -168,12 +179,14 @@ fn recorded_receipt(dir: &Path, out: &Path, inputs: &str) -> Result<Reply, Error
     let entry = index
         .find(out.to_str().ok_or_else(missing)?)?
         .ok_or_else(missing)?;
+
     if !entry.provisional
         && let Ok(store) = entry.open(true)
         && store.identity()? == inputs
     {
         return Ok(super::owner::accepted(&store));
     }
+
     Err(invalid(format!(
         "inspect tho status {} before retrying",
         entry.id
@@ -214,23 +227,28 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
         if Instant::now() >= until {
             return Err(timeout());
         }
+
         check_child(&mut candidate)?;
         let ready = match probe(&dir, until)? {
             State::Offline(guard) => {
                 if !ensure {
                     return offline(Some(&dir), request);
                 }
+
                 if attaching {
                     let reply = offline(Some(&dir), request)?;
                     if matches!(&reply, Reply::Status(view) if view.complete()) {
                         return Ok(reply);
                     }
                 }
+
                 if let Ok(meta) = dir.join(SOCKET).symlink_metadata() {
                     use std::os::unix::fs::FileTypeExt;
+
                     if !meta.file_type().is_socket() {
                         return Err(invalid("refusing to replace a non-socket endpoint"));
                     }
+
                     Identity::read(&dir).map_err(|_| invalid(UNKNOWN))?;
                     // A crash after sending a frame is not permission to
                     // recreate a reservation that may never have frozen.
@@ -238,10 +256,13 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                         return recorded_receipt(&dir, out, inputs);
                     }
                 }
+
                 drop(guard);
+
                 if candidate.is_none() {
                     candidate = Some(launch(&dir)?);
                 }
+
                 pause(until)?;
                 continue;
             }
@@ -253,11 +274,13 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                 {
                     return Err(invalid(UNKNOWN));
                 }
+
                 pause(until)?;
                 continue;
             }
             State::Live(ready) => ready,
         };
+
         // The child which won is independent. Reap any losing contender.
         if let Some(child) = &candidate
             && child.id() != ready.pid
@@ -265,17 +288,22 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
             pause(until)?;
             continue;
         }
+
         candidate = None;
+
         if matches!(request, Request::Hello) {
             return Ok(Reply::Ready(ready));
         }
+
         let incompatible = ready.protocol != protocol()
             || executable
                 .as_ref()
                 .is_some_and(|id| *id != ready.executable);
+
         if incompatible && !ensure {
             return Err(invalid(UNKNOWN));
         }
+
         let action = if incompatible {
             &Request::Retire
         } else {
@@ -311,6 +339,7 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                     Request::Submit { .. } => lost = true,
                     _ => {}
                 }
+
                 pause(until)?;
             }
         }
