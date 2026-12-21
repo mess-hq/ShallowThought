@@ -29,6 +29,10 @@ def contract():
     add("unicode", b"[", "café 雪 🦦".encode())
     add("mixed", b"", 'a\t雪"\\\nπ'.encode())
     add("invalid", b"\xfe", b"\xffa\xc0", b"\xe2\x82", b"\xed\xa0\x80", b"\x80")
+    # A valid U+FFFD also decodes to utf8.RuneError in Go, but it is three
+    # bytes wide. Counting it as malformed would triple the character.
+    add("replacement", b"", "\ufffd".encode())
+    add("replacement-mixed", b"", "a\ufffdb".encode(), b"\xff\xef\xbf\xbd\xef\xbf")
     add("repeated", b"[", b"id", b"", b'"', b"\\", b"last")
     add("key", b"{", b"createdAt")
     add("date", b"", b"2026-01-01T00:00:00.123456789Z")

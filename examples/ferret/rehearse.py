@@ -1,4 +1,4 @@
-"""One offline workflow at a time. Only the two pinned controls may execute."""
+"""One offline workflow at a time. Only the three pinned controls may execute."""
 import argparse
 import json
 import os
@@ -13,6 +13,13 @@ from fixture import HERE, PIN, CLAIM, THO, checked, control, project, public, re
 import ordinary
 
 CALLS = ["version", "check", "check", "time", "time"]
+COUNTEREXAMPLES = {
+    "wrong": ("case      tab", "input     [0, 0, 0, 1, 9]", "expected  [34, 92, 116, 34]",
+              "actual    [34, 92, 117, 48, 48, 48, 57, 34]"),
+    "replacement": ("case      replacement", "input     [0, 0, 0, 3, 239, 191, 189]",
+                    "expected  [34, 239, 191, 189, 34]",
+                    "actual    [34, 239, 191, 189, 239, 191, 189, 239, 191, 189, 34]"),
+}
 GO_LOG = """#!/bin/sh
 set -eu
 printf '%s\\n' "${5:-$1}" >> "${0%/*}/calls"
@@ -204,6 +211,11 @@ class Trial:
         require(submission == dict(candidate="candidate.go", claim=CLAIM), "changed submission")
         require(record["version"] == (4 if self.info["arm"] == "managed" else 2),
                 "unexpected evidence version")
+        if self.info["arm"] == "managed":
+            # The ordinary handoff bounds a claim by this same record.
+            attempt = record["worker"]["attempts"][0]
+            require(attempt["completion"]["stdout"] == ordinary.completion(
+                CLAIM, self.approved, record["plan"]["plan_id"], attempt["id"]), "different completion record")
         passed = self.info["control"] == "baseline"
         verdict = "passed" if passed else "rejected"
         require(record["verdict"] == verdict and verdict.upper().encode() in replay,
@@ -214,8 +226,7 @@ class Trial:
         require(len(steps) == len(record["attempts"]), "call count disagrees with journal")
         if not passed:
             report = (bundle / "report.txt").read_text()
-            for line in ("case      tab", "input     [0, 0, 0, 1, 9]",
-                         "expected  [34, 92, 116, 34]", "actual    [34, 92, 117, 48, 48, 48, 57, 34]"):
+            for line in COUNTEREXAMPLES[self.info["control"]]:
                 require(line in report, "missing counterexample")
             require(not list(bundle.glob("*-time.*")), "timed a rejection")
         evaluation = sum(a["elapsed_ms"] for a in record["attempts"])
@@ -236,7 +247,7 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
     args.out.mkdir(mode=0o700)
-    for name in ("baseline", "wrong"):
+    for name in ("baseline", *COUNTEREXAMPLES):
         trial = Trial(args.arm, name, args.out.resolve() / name)
         try:
             if args.arm == "ordinary":

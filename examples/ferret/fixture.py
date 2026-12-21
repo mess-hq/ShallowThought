@@ -1,4 +1,4 @@
-"""Frozen public inputs, trusted contract and the two offline answers."""
+"""Frozen public inputs, trusted contract and the three offline answers."""
 import hashlib
 import json
 from pathlib import Path
@@ -52,6 +52,18 @@ def control(name):
         # Valid JSON, different spelling. Ordinary ASCII remains unchanged.
         source = source.replace(rb"WriteString(`\t`)", rb"WriteString(`\u0009`)")
         return checked(source, PIN["wrong"])
+    if name == "replacement":
+        # Mistake a valid U+FFFD for a malformed byte, as a hand-written
+        # fast path does when it ignores the width beside utf8.RuneError.
+        source = source.replace(b'import "strings"', b'import (\n\t"strings"\n\t"unicode/utf8"\n)')
+        source = source.replace(b"\tfor _, r := range s {\n", b"""\tfor len(s) > 0 {
+\t\tr, size := utf8.DecodeRuneInString(s)
+\t\tif r == utf8.RuneError {
+\t\t\tsize = 1
+\t\t}
+\t\ts = s[size:]
+""")
+        return checked(source, PIN["replacement"])
     require(name == "baseline", "unknown control")
     return checked(source, PIN["checks"]["baseline"])
 

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import tempfile
+import time
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -16,17 +17,22 @@ class FixtureTests(unittest.TestCase):
     def test_inputs_match_the_frozen_protocol(self):
         baseline = control("baseline")
         wrong = control("wrong")
-        self.assertNotEqual(baseline, wrong)
+        self.assertEqual(len({baseline, wrong, control("replacement")}), 3)
         self.assertTrue(public("prompt.txt").endswith(baseline))
         self.assertNotIn(b"dedup", public("prompt.txt"))
         self.assertNotIn(wrong, public("prompt.txt"))
         self.assertLess(len(reply(wrong)), 65536)
         self.assertEqual(sha(corpus.encode()), PIN["checks"]["contract.json"])
         cases = corpus.contract()["cases"]
-        self.assertEqual(len(cases), 113)
+        self.assertEqual(len(cases), 115)
         rows = [dict(name=c["name"], actual=c["expected"], after=c["input"]) for c in cases]
         self.assertLess(len(json.dumps(rows, separators=(",", ":"))) + 1, 65536)
         self.assertEqual(corpus.quoted(b"\xe2\x82"), '"��"'.encode())
+        # A valid U+FFFD is one character. Its bytes are malformed only when cut.
+        self.assertEqual(corpus.quoted(b"\xef\xbf\xbd"), '"\ufffd"'.encode())
+        self.assertEqual(corpus.quoted(b"\xff\xef\xbf\xbd\xef\xbf"), '"\ufffd\ufffd\ufffd\ufffd"'.encode())
+        valid = [c["name"] for c in cases if b"\xef\xbf\xbd" in bytes(c["input"])]
+        self.assertEqual(valid, ["replacement", "replacement-mixed"])
         self.assertEqual(corpus.quoted(b"\t\x00"), rb'"\t\u0000"')
         self.assertEqual(corpus.quoted("<>&\u2028".encode()), '"<>&\u2028"'.encode())
 
@@ -51,6 +57,28 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(supplied["claim"], answer["claim"])
             self.assertNotIn("worker", supplied)
             self.assertEqual((root / "source/candidate.go").read_bytes(), baseline)
+
+    def test_handoff_refuses_what_the_managed_path_refuses(self):
+        source = control("baseline").decode()
+        # The rest of the canonical completion around an empty claim.
+        room = 4096 - len(ordinary.completion("", sha(b"")).encode())
+        hidden = "\0\x1b\r\x7f\x85\u00ad\u061c\u180e\u200b\u200f\u2028\u202e\u2060\u2069\ufeff"
+        accepted = [("x" * room, source), ("\u03bb" * (room // 2), source), ('"' * (room // 2), source),
+                    ("ok", "\n" + source), ("ok", source + "// \u00dcn\u00efcode prose\n")]
+        refused = [("x" * (room + 1), source), ('"' * (room // 2 + 1), source), (" ", source),
+                   ("ok", ""), ("ok", "package main"), ("ok", "package main\n \n"),
+                   ("ok", "// first\n" + source), ("ok", "package other\n" + source),
+                   ("ok", source + "//" + "x" * 65536),
+                   *(("ok", source + f"// {c}\n") for c in hidden)]
+        for claim, text in accepted:
+            data = text.encode()
+            self.assertEqual(ordinary.admit(dict(claim=claim, source=text), sha(data)), data)
+        for claim, text in refused:
+            with self.subTest(claim=claim[:9], tail=text[-9:]), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ValueError):
+                    ordinary.freeze(Path(tmp), dict(claim=claim, source=text), sha(text.encode()),
+                                    time.time_ns() // 1_000_000 + 200_000)
+                self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_comparison_requires_complete_stable_pairs_and_no_regression(self):
         def sample(ns):

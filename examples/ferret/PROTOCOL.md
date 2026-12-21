@@ -1,9 +1,13 @@
-# ST.2b · One matched pair, version 1
+# ST.2b · One matched pair, version 2
 
 **Frozen proposal.** Live budget and final approval are pending. Obtain
 both before either prompt. Record the reviewed Git revision and binary
 digests. Any change needs a new protocol before generation. Never move a
 threshold after seeing a proposal.
+
+Version 2 replaces version 1 before any generation. It adds two cases with
+a valid U+FFFD and a control that corrupts it, and the ordinary handoff now
+enforces the shared admission limits. Workloads and thresholds are the same.
 
 ## Allocate the pair
 
@@ -23,7 +27,9 @@ threshold after seeing a proposal.
 - One turn, one JSON claim and one complete Go file apiece. Apply the
   same admission limits to both (64 KiB per captured stream, 4 KiB
   canonical completion including claim, 1 MiB file, reviewable UTF-8).
-  The stream cap binds first. Record observed model, usage, caching,
+  The stream cap binds first. [The ordinary handoff](ordinary.py) refuses
+  an answer outside these limits. It never sees the captured streams, so
+  check their size separately. Record observed model, usage, caching,
   transport retries and charges where known. A request proves no served
   model or effort. Stop on conflicting settings, tool use or leakage.
 - Allow **300 seconds per arm**, from direct launch or managed acceptance
@@ -40,7 +46,7 @@ threshold after seeing a proposal.
 Run [identical controls and calibration](README.md#walkthrough) before
 either turn. Keep the host idle and the same power policy. Use fresh
 evaluation directories, equal warm-up and the same private v1 contract
-(113 cases, 4,096 mixes for the descriptive pair). For each arm require
+(115 cases, 4,096 mixes for the descriptive pair). For each arm require
 a pass, copied replay after cleanup and exact agreement back in the
 disposable package. Name a failed arm and its costs. Without two verified
 answers there is no performance comparison or adoption.

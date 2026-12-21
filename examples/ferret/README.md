@@ -1,7 +1,7 @@
 # Rehearse Ferret string quoting
 
 Can Ferret append quoted strings faster without changing a byte or
-increasing allocations? Run the same two known answers through an
+increasing allocations? Run the same three known answers through an
 ordinary Codex workflow and a managed one. This is an **offline** check
 of the workflows. See the [control results and noise](RESULTS.md) and
 the [frozen ST.2b protocol](PROTOCOL.md) for a separately authorized comparison.
@@ -32,6 +32,7 @@ python3 -B "$f/test_rehearsal.py" -v
 python3 -B "$f/rehearse.py" ordinary "$out/ordinary"
 cat "$out/ordinary/baseline/bundle/report.txt"
 cat "$out/ordinary/wrong/bundle/report.txt"
+cat "$out/ordinary/replacement/bundle/report.txt"
 ```
 
 [Direct generation](ordinary.py) starts one executable per control in a
@@ -48,6 +49,7 @@ source. The supplied record is v2.
 python3 -B "$f/rehearse.py" managed "$out/managed"
 cat "$out/managed/baseline/bundle/report.txt"
 cat "$out/managed/wrong/bundle/report.txt"
+cat "$out/managed/replacement/bundle/report.txt"
 ```
 
 [The rehearsal](rehearse.py) checks the preview, detaches from the real
@@ -57,13 +59,13 @@ recovers offline. A missing or incorrect digest must release zero
 Go calls. It reads `tho candidate`, verifies the bytes, then resumes with
 `--trust-local --candidate-sha256` on the original run. It compares the
 run, plan, attempt, candidate and deadline across recovery and verifies a
-single launch and publication. The managed record is v4. Both controls
+single launch and publication. The managed record is v4. All controls
 start from one assignment with no submitted answer.
 
 ### Inspect the evidence
 
 ```sh
-for control in baseline wrong; do
+for control in baseline wrong replacement; do
     a="$out/ordinary/$control"
     b="$out/managed/$control"
     for file in prompt.txt argv.txt response.schema.json; do
@@ -90,14 +92,20 @@ inspect `bundle/record.json` and the adjacent streams.
 
 | Control in either workflow | Required verdict | Evaluator calls | Timing calls included |
 | --- | --- | ---: | ---: |
-| Byte-identical [baseline](baseline.go) | Pass 113 cases | 5 | 2 |
+| Byte-identical [baseline](baseline.go) | Pass 115 cases | 5 | 2 |
 | Spell a tab as `\u0009` | Reject on `tab` | 3 | 0 |
+| Count a valid U+FFFD as malformed | Reject on `replacement` | 3 | 0 |
 
 The second file passes printable ASCII and still outputs valid JSON.
 For input `[0, 0, 0, 1, 9]` the builder must contain `[34, 92, 116, 34]`
 (`"\t"`). The wrong file appends `[34, 92, 117, 48, 48, 48, 57, 34]`.
 A different escape spelling fails even when a JSON parser would decode
 the same value.
+
+The third file decodes by hand and ignores the width that Go returns with
+`utf8.RuneError`. It handles malformed input correctly but turns one valid
+U+FFFD into three. For `[0, 0, 0, 3, 239, 191, 189]` the builder must
+contain `[34, 239, 191, 189, 34]`.
 
 ### Verify against the original package
 
@@ -166,16 +174,16 @@ production frequency trace or evidence of an end-to-end bottleneck.
   The isolated Git commit `4d055c2dce0e5926d98e617f0cc862e2345e1fda`
   contains only that file. See `pin` in [rehearse.py](rehearse.py) for
   the fixed metadata. [frozen.json](frozen.json) pins the upstream file,
-  fixture, negative control, assignment, prompt, arguments, schema,
+  fixture, negative controls, assignment, prompt, arguments, schema,
   effort launcher, contract, evaluator, launcher and benchmark by SHA-256.
 - [corpus.py](corpus.py) serializes v1 integer lists losslessly. Each
   frame is a big-endian unsigned 16-bit length followed by raw bytes.
   Frame zero seeds a fresh builder verbatim. Each remaining frame calls
   the real function once. Compare **all** builder bytes and the unchanged
   input vector. Python JSON quoting with literal Unicode gives the expected
-  bytes after replacing each malformed byte with one U+FFFD. The 17 fixed
+  bytes after replacing each malformed byte with one U+FFFD. The 19 fixed
   cases include all 32 control bytes, delimiters, prefixes, empty strings,
-  mixed text, invalid UTF-8 and repeated calls. Another 96 use deterministic
+  mixed text, invalid UTF-8, a valid U+FFFD and repeated calls. Another 96 use deterministic
   byte slices from SHA-256 of `ferret-v1/0` through `ferret-v1/95`.
 - A mix runs 43 builders. The five groups have 6, 3, 4, 2 and 1 builders
   each with weights 4, 2, 2, 2 and 1. All timed recipes must pass first.
@@ -189,7 +197,10 @@ For an independently generated ordinary answer, review the original
 final JSON object, decoded source and SHA-256 before running any `tho`
 command. Save the object as `answer.json`. Use the timestamp recorded
 at CLI launch and a new directory. This command only submits an existing
-answer. It does not run Codex.
+answer. It does not run Codex. Before creating a project it applies the
+managed limits. It refuses a claim that would overflow the 4 KiB completion,
+source with control or invisible characters, a file that does not begin with
+`package main` and an answer too large for the 64 KiB stream.
 
 ```sh
 python3 -B "$f/ordinary.py" answer.json "$out/submitted" \

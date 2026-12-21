@@ -2,10 +2,18 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 
 from fixture import THO, checked, project, public, require
+
+STREAM_LIMIT = 65536
+COMPLETION_LIMIT = 4096
+# Characters that can hide code from a reviewer. Keep in step with
+# `reviewable` in src/experiment/worker.rs.
+HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f"
+                    "\u2028-\u202e\u2060-\u2069\ufeff]")
 
 
 def generate(double, workspace, path):
@@ -17,7 +25,7 @@ def generate(double, workspace, path):
     started = time.time_ns() // 1_000_000
     result = subprocess.run([double, *argv], input=public("prompt.txt"), cwd=workspace,
                             env=env, capture_output=True, timeout=300, check=True)
-    require(max(len(result.stdout), len(result.stderr)) <= 65536, "oversized response")
+    require(max(len(result.stdout), len(result.stderr)) <= STREAM_LIMIT, "oversized response")
     # Deliberately read only the fixed double's four events. The operator
     # reviews a real CLI transcript separately before using the same handoff.
     events = [json.loads(line) for line in result.stdout.splitlines()]
@@ -29,12 +37,39 @@ def generate(double, workspace, path):
     return json.loads(item["text"]), started + 300_000
 
 
+def compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def completion(claim, digest, assignment="0" * 64, attempt="0" * 32):
+    # The record tho keeps for a managed answer. Its ID widths are fixed, so
+    # placeholders give an ordinary answer the same room for a claim.
+    return compact(dict(assignment_id=assignment, attempt_id=attempt, result=dict(
+        kind="completed", claim=claim, candidate_sha256=digest)))
+
+
+def admit(answer, approved):
+    """Apply the managed path's admission limits to one ordinary answer."""
+    require(set(answer) == {"source", "claim"}, "expected exactly source and claim")
+    claim, source = answer["claim"], answer["source"]
+    data = checked(source.encode(), approved)
+    require(claim.strip(), "empty claim")
+    # The captured stream contained this answer, so it was at least as long.
+    # Its limit is below the 1 MiB file limit, which therefore holds too.
+    require(len(compact(answer).encode()) <= STREAM_LIMIT, "answer exceeds the stream limit")
+    require(len(completion(claim, approved).encode()) <= COMPLETION_LIMIT,
+            "claim exceeds the completion limit")
+    require(not HIDDEN.search(source), "source has characters that can hide code from review")
+    package, _, body = source.lstrip().partition("\n")
+    require(package.rstrip() == "package main" and body.strip(),
+            "source needs package main on its first line, then a body")
+    return data
+
+
 def freeze(root, answer, approved, deadline_ms):
     # Use the reviewed bytes once. Never interpolate the claim as raw TOML.
-    require(set(answer) == {"source", "claim"}, "expected exactly source and claim")
-    data = checked(answer["source"].encode(), approved)
+    data = admit(answer, approved)
     claim = json.dumps(answer["claim"], ensure_ascii=False)
-    require(answer["claim"].strip(), "empty claim")
     project(root, "supplied")
     source = root / "source"
     source.mkdir(mode=0o700)
