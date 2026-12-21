@@ -37,8 +37,10 @@ the [roadmap](ROADMAP.md) to identify the evidence your change should enable.
 
 ## Rust and CLI conventions
 
-Follow the [Rust style guide](STYLE.md) for module boundaries, file layout,
-function design and tests. Explain review threshold exceptions in the PR.
+Follow the [Rust style guide](docs/rust-style.md) for module boundaries,
+reading order and spacing. Before submission, read the changed code from a
+caller's perspective, inspect the audit findings and explain justified
+exceptions in the PR.
 
 - Keep behaviour in the `shallowthought` library. The `cli` module parses
   arguments and dispatches commands. The thin `tho` binary in `src/main.rs`
@@ -71,10 +73,12 @@ Run all checks locally before submission.
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
+./scripts/style-audit.sh
 cargo test --locked --all-targets
 cargo build --locked --release
 cargo deny check
 ```
 
 CI checks formatting, Clippy, tests, release builds and CLI smoke tests on
-Linux and macOS. The dependency policy check runs on Linux.
+Linux and macOS. Linux also checks dependency policy and runs the style
+audit. Style findings invite review. A failed audit command blocks CI.
