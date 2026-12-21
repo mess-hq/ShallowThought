@@ -181,6 +181,14 @@ fn cancel_and_deadline_close_generation_and_review_to_late_results() {
                     assert!(f.record()["worker"]["approved_candidate_sha256"].is_null());
                     let err = refuse_before_execution(&f.out);
                     assert!(err.contains("UNRESOLVED"), "{err}");
+                    // A pre-launch closure cannot contain tool output, even
+                    // if the stream and record checksums agree.
+                    let mut forged = f.record();
+                    fs::write(f.out.join("version.stdout"), "tool ran").unwrap();
+                    forged["attempts"][0]["stdout_sha256"] = json!(bundle::digest(b"tool ran"));
+                    f.replace_record(&forged);
+                    let err = refuse_before_execution(&f.out);
+                    assert!(err.contains("invalid evidence"), "{err}");
                 }
                 println!(
                     "{point} -> {}. One generation, cleanup confirmed, zero evaluator calls, late delivery refused.",

@@ -421,8 +421,10 @@ impl Saved {
                                     step: Step::Version,
                                     status: Status::Timeout | Status::Cancelled,
                                     elapsed_ms: 0,
+                                    stdout_sha256,
+                                    stderr_sha256,
                                     ..
-                                }]
+                                }] if stdout_sha256 == &digest(&[]) && stderr_sha256 == stdout_sha256
                             )
                     }
                 };

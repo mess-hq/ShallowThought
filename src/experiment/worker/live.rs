@@ -82,11 +82,10 @@ impl Usage {
     }
 
     pub(super) fn valid_legacy(self) -> bool {
-        self.input_tokens.is_some()
-            && self.output_tokens.is_some()
-            && self.uncached_input_tokens.is_none()
-            && !self.empty()
-            && self.valid()
+        let (Some(input), Some(output)) = (self.input_tokens, self.output_tokens) else {
+            return false;
+        };
+        (input != 0 || output != 0) && self.uncached_input_tokens.is_none() && self.valid()
     }
 
     fn valid(self) -> bool {

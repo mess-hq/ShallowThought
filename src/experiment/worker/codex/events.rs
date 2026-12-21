@@ -256,6 +256,10 @@ mod tests {
             stream.replace("\"thread_id\":\"one\"", "\"thread_id\":\"\""),
             stream.replace("\"input_tokens\":0", "\"input_tokens\":-1"),
             stream.replace(
+                "\"cache_write_input_tokens\":0",
+                "\"cache_write_input_tokens\":1",
+            ),
+            stream.replace(
                 "\"input_tokens\":0",
                 "\"input_tokens\":0,\"input_tokens\":1",
             ),
