@@ -86,7 +86,7 @@ fn paused_journal_and_historical_assignment_ids() {
 }
 
 #[test]
-fn previous_claude_policy_preserves_plan_id_and_report_line() {
+fn previous_claude_policy_verifies_but_cannot_spend_a_new_grant() {
     // 919ae91 used the same inputs with a Claude double. Replay compares
     // the regenerated report byte for byte, including the controls text.
     let files = copy_bundle();
@@ -105,7 +105,33 @@ fn previous_claude_policy_preserves_plan_id_and_report_line() {
     plan.sources.environment_sha256 =
         Some("52fe3f38a6d892e5f8db8b5a2106005fdf58700f1145ad9b7fafcc8c445b2d07".into());
     plan.plan_id = "fd66c54e44e645078a5aec586edfdf58d90c946bd62acc6924a4db5cdc08df9f".into();
-    plan.verify(&saved.experiment.inputs.digests()).unwrap();
+    let inputs = saved.experiment.inputs.digests();
+    plan.verify(&inputs).unwrap();
+
+    // Hold the executable, model, version and ceiling fixed. Only the
+    // adapter's policy changes. A new grant must match the checked plan.
+    let operator: worker::Operator = serde_json::from_value(json!({
+        "claude": {
+            "executable": "st-fixture",
+            "cli_version": "2.1.353",
+            "model": "claude-sonnet-4-6"
+        }
+    }))
+    .unwrap();
+    let grant: worker::Launch = serde_json::from_value(json!({
+        "grant": "claude",
+        "operator": operator,
+        "ceiling": plan.effective.max_elapsed_seconds,
+        "login": { "home": files.path() }
+    }))
+    .unwrap();
+    let mut current = plan.effective.clone();
+    current.assignment.as_mut().unwrap().runtime = operator.runtime().unwrap();
+    let checked = plan::Plan::new(current, plan.sources.clone(), &inputs).unwrap();
+    assert_ne!(checked.plan_id, plan.plan_id);
+    worker::authorize(Some(&checked), Some(&grant)).unwrap();
+    assert!(worker::authorize(Some(plan), Some(&grant)).is_err());
+
     let text = report(
         &saved.experiment,
         &saved.record,

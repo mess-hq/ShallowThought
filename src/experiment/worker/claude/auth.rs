@@ -5,6 +5,20 @@ use serde::{Deserialize, de::IgnoredAny};
 
 use crate::experiment::{evaluate::Object, store::now_ms};
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginStatus {
+    logged_in: bool,
+    auth_method: String,
+    api_provider: String,
+    subscription_type: String,
+    api_key_source: Option<IgnoredAny>,
+    forced_login_method: Option<String>,
+    stored_claude_ai_login: Option<bool>,
+    login_expires_at: Option<String>,
+    error: Option<IgnoredAny>,
+}
+
 // Claude Code on macOS uses USER for Keychain lookup. Use the account of
 // the effective uid even when the owner was launched with a scrubbed or
 // misleading environment. getpwuid's shared buffer is unsafe across threads.
@@ -33,31 +47,20 @@ pub(super) fn account_name() -> std::io::Result<std::ffi::OsString> {
     if rc != 0 || result != record.as_mut_ptr() {
         return Err(unavailable());
     }
+
     // SAFETY: a successful lookup returning our record initialized it.
     let record = unsafe { record.assume_init() };
     if record.pw_uid != uid || record.pw_name.is_null() {
         return Err(unavailable());
     }
+
     // SAFETY: getpwuid_r supplies a terminated name in the still-live buffer.
     let name = unsafe { CStr::from_ptr(record.pw_name) };
     if name.is_empty() {
         return Err(unavailable());
     }
-    Ok(OsString::from_vec(name.to_bytes().to_vec()))
-}
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LoginStatus {
-    logged_in: bool,
-    auth_method: String,
-    api_provider: String,
-    subscription_type: String,
-    api_key_source: Option<IgnoredAny>,
-    forced_login_method: Option<String>,
-    stored_claude_ai_login: Option<bool>,
-    login_expires_at: Option<String>,
-    error: Option<IgnoredAny>,
+    Ok(OsString::from_vec(name.to_bytes().to_vec()))
 }
 
 pub(super) fn subscription(bytes: &[u8]) -> bool {
@@ -69,6 +72,7 @@ pub(super) fn subscription(bytes: &[u8]) -> bool {
     let Ok(Object(s)) = serde_json::from_str::<Object<LoginStatus>>(text) else {
         return false;
     };
+
     s.logged_in
         && s.auth_method == "claude.ai"
         && s.api_provider == "firstParty"
@@ -95,6 +99,7 @@ fn expiry_ms(value: &str) -> Option<u64> {
     if dt.offset != Some(toml::value::Offset::Z) || d.year < 1970 || t.second? > 59 {
         return None;
     }
+
     let leap = |year: u16| {
         year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
     };
@@ -120,6 +125,7 @@ fn expiry_ms(value: &str) -> Option<u64> {
         + u64::from(d.day - 1);
     let seconds =
         days * 86400 + u64::from(t.hour) * 3600 + u64::from(t.minute) * 60 + u64::from(t.second?);
+
     Some(seconds * 1000 + u64::from(t.nanosecond.unwrap_or_default()) / 1_000_000)
 }
 

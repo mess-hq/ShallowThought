@@ -58,7 +58,6 @@ case "$1" in
                     while [ -d "$root" ] && [ ! -f "$root/release" ]; do :; done
                     : > "$root/released"
                     ;;
-                check-flood) printf '%65537s' x; exit 0 ;;
                 check-stderr) echo 'diagnostic-marker' >&2 ;;
                 check-file) echo 'private-marker' > .unexpected ;;
                 check-pipe) (while [ -d "$root" ]; do :; done) & ;;
@@ -70,6 +69,9 @@ case "$1" in
             else
                 printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max","storedClaudeAiLogin":true,"email":"private-marker","orgId":"transcript-marker","configDirectory":"diagnostic-marker"}'
             fi
+            # Leave a complete, valid login in the retained prefix. The
+            # overflow itself must prevent the owner from trusting it.
+            if [ "$mode" = check-flood ]; then printf '%65537s' ''; fi
             if [ "$mode" = check-exit ]; then exit 1; fi
             exit 0
         fi

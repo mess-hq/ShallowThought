@@ -1,29 +1,28 @@
 //! Keep the CLI double outside the production code. Both the fixture and
 //! real Git/Go runs use the normal daemon, process group, handoff and replay.
 
-use super::*;
-use crate::experiment::store::Managed;
-
 mod auth;
 mod authority;
 mod evidence;
 mod protocol;
 mod selection;
 
+use super::*;
+use crate::experiment::store::Managed;
+use Cli::{Claude, Codex};
+
 const SUBMIT: &str = "tho run propose --project draft/tho.toml --environment codex.toml --allow-codex --out result --detach --json";
 const PLAN: &str = "tho plan propose --project draft/tho.toml --environment codex.toml";
 const ORDERED: &str = include_str!("../../../../../../examples/dedup/ordered.go");
 const SORTED: &str = include_str!("../../../../../../examples/dedup/sorted.go");
+const PROVIDERS: [Cli; 2] = [Codex, Claude];
+const MODEL: &str = "claude-sonnet-4-6";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cli {
     Codex,
     Claude,
 }
-use Cli::{Claude, Codex};
-
-const PROVIDERS: [Cli; 2] = [Codex, Claude];
-const MODEL: &str = "claude-sonnet-4-6";
 
 impl Cli {
     fn name(self) -> &'static str {

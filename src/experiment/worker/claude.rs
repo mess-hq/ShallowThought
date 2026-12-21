@@ -35,15 +35,6 @@ pub(in crate::experiment) struct Operator {
     model: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::experiment) struct Settings {
-    executable_sha256: String,
-    pub cli_version: String,
-    pub model: String,
-    policy: String,
-}
-
 impl Operator {
     pub fn valid(&self) -> bool {
         executable(&self.executable) && self.settings().valid()
@@ -59,16 +50,13 @@ impl Operator {
     }
 }
 
-// Short aliases can change resolution between preview and launch. Keep
-// the operator's explicit version, including any date suffix, verbatim.
-fn model_id(model: &str) -> bool {
-    let mut parts = model.split('-');
-    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    model.len() <= 96
-        && parts.next() == Some("claude")
-        && matches!(parts.next(), Some("sonnet" | "opus" | "haiku" | "fable"))
-        && parts.next().is_some_and(numeric)
-        && parts.all(numeric)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Settings {
+    executable_sha256: String,
+    pub cli_version: String,
+    pub model: String,
+    policy: String,
 }
 
 impl Settings {
@@ -86,6 +74,18 @@ impl Settings {
     }
 }
 
+// Short aliases can change resolution between preview and launch. Keep
+// the operator's explicit version, including any date suffix, verbatim.
+fn model_id(model: &str) -> bool {
+    let mut parts = model.split('-');
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    model.len() <= 96
+        && parts.next() == Some("claude")
+        && matches!(parts.next(), Some("sonnet" | "opus" | "haiku" | "fable"))
+        && parts.next().is_some_and(numeric)
+        && parts.all(numeric)
+}
+
 pub(super) fn login() -> Result<Login, Error> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -99,6 +99,7 @@ pub(super) fn login() -> Result<Login, Error> {
             "Claude login needs an absolute HOME and, if set, absolute CLAUDE_CONFIG_DIR".into(),
         ));
     }
+
     Ok(login)
 }
 
@@ -112,12 +113,14 @@ pub(super) fn prepare(
     // daemon's environment is authoritative for the Keychain account.
     let mut status = environment(config, login, dir, path);
     let mut generate = environment(config, login, dir, path);
+
     #[cfg(target_os = "macos")]
     {
         let user = auth::account_name()?;
         status.env("USER", &user);
         generate.env("USER", user);
     }
+
     status.args([
         "--restricted",
         "--safe-mode",
@@ -128,6 +131,7 @@ pub(super) fn prepare(
         "status",
         "--json",
     ]);
+
     generate.args([
         "-p", "--restricted", "--safe-mode", "--tools", "", "--strict-mcp-config",
         "--disallowedTools", "mcp__*",
@@ -163,9 +167,11 @@ fn environment(config: &Operator, login: &Login, dir: &Path, path: &OsStr) -> Co
         .env("CLAUDE_CODE_MAX_RETRIES", "0")
         // This limit counts the first attempt, unlike transport retries.
         .env("MAX_STRUCTURED_OUTPUT_RETRIES", "1");
+
     if let Some(config_dir) = &login.config {
         cmd.env("CLAUDE_CONFIG_DIR", config_dir);
     }
+
     for feature in [
         "AGENT_VIEW",
         "BACKGROUND_TASKS",
@@ -182,5 +188,6 @@ fn environment(config: &Operator, login: &Login, dir: &Path, path: &OsStr) -> Co
     ] {
         cmd.env(format!("CLAUDE_CODE_DISABLE_{feature}"), "1");
     }
+
     cmd
 }
