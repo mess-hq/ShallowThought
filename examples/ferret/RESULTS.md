@@ -1,5 +1,35 @@
 # ST.2a · Offline results
 
+[Protocol version 2](PROTOCOL.md) added two correctness cases and a third
+control after the first run. [Its controls](#version-2-controls) come first.
+The measurements in later sections are from version 1 with 113 cases.
+
+## Version 2 controls
+
+Checked on 2026-12-21 with [e18a93e4cc59](https://github.com/mess-hq/ShallowThought/commit/e18a93e4cc59b87ae378210df08858773dad69db)
+on a shared Linux x86-64 virtual machine, Rust 1.100.1, Go 1.27.4, Python 3.13.18.
+Zero live calls. Captures, submissions, checks and correctness streams were
+byte-identical across workflows. Both original files also matched the pinned
+package and passed its runtime tests.
+
+| File | Verdict in both workflows | Calls (timing) | Copied replay |
+| --- | --- | ---: | ---: |
+| Original | 115 passed | 5 (2) | 3, agrees |
+| Changed escape | Rejected on tab | 3 (0) | 3, agrees |
+| Corrupted U+FFFD | Rejected on replacement | 3 (0) | 3, agrees |
+
+`[0,0,0,3,239,191,189]` produced `[34,239,191,189,239,191,189,239,191,189,34]`
+instead of `[34,239,191,189,34]`. Version 1 had no valid U+FFFD in any case, so
+a file with this mistake passed all 113 and the package check. The largest
+correctness stream is now 49,344 of 65,536 bytes. All managed controls share
+assignment `0bbcbbb6bb4787beb02c144d9567ac9ac1013d323b8cdacff111c80bf84959d1`.
+
+**Calibration is outstanding.** The workload did not change, but this shared
+machine exceeded the noise limits under version 1 and was not calibrated
+again. Repeat the controls and calibration on the trial host first.
+
+## Version 1 run
+
 Measured on 2026-12-21 with [0685f7791dab](https://github.com/mess-hq/ShallowThought/commit/0685f7791dab064b95b67d7f824815067e27b2ea)
 from `880cee6f6bbb8ba1b238fd36a70aa47fc2fd176d`, including [ST.1h](https://github.com/mess-hq/ShallowThought/pull/10).
 Apple M2 Max, macOS 26.7.3 arm64, Rust 1.100.1, Go 1.27.4, Python 3.15.2.
@@ -89,7 +119,7 @@ equality removed the difference. The first matched development run also
 passed (mix median −0.43%, median absolute gap 1.19%). The table above
 uses the committed implementation's full series.
 
-**Ready for a matched trial**, subject to a separate protocol and live
-budget decision. No control established a speedup, live model capability,
+**Ready for a matched trial** once version 2 is calibrated on the trial
+host, subject to a separate protocol and live budget decision. No control established a speedup, live model capability,
 human time saving or reason to change Ferret. One file fit these examples.
 The live response size and time needed for a real review remain unknown.
