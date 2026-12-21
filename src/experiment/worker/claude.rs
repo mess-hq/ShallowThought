@@ -11,9 +11,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{Info, Invocation, Login, Preflight, executable, selector_digest};
-use super::{Error, digest, live::SCHEMA};
+use super::{Error, Observation, Proposal, digest, live::ProtocolError, live::SCHEMA};
 
-pub(super) use result::decode;
 pub(super) const INFO: Info = Info {
     name: "claude",
     label: "Claude Code",
@@ -152,6 +151,17 @@ pub(super) fn prepare(
             refusal: "Claude Code subscription authentication unconfirmed. Generation was not started",
         }),
     })
+}
+
+// Claude Code can report helper models beside the requested one.
+pub(super) fn decode(
+    config: &Operator,
+    stdout: &[u8],
+    stderr: &[u8],
+    success: bool,
+    obs: &mut Observation,
+) -> Result<Proposal, ProtocolError> {
+    result::decode(&config.model, stdout, stderr, success, obs)
 }
 
 fn environment(config: &Operator, login: &Login, dir: &Path, path: &OsStr) -> Command {

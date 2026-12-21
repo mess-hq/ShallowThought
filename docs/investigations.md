@@ -749,10 +749,12 @@ data you explicitly agree to send.
   tool use. A repeated JSON answer must match both fields. Count
   [uncached input, cache reads and cache writes](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
   once. For example, 50 + 1,000 + 100 gives 1,150 total input tokens.
-  Missing components leave the total unknown. The per-model and top-level
+  Missing components leave the total unknown. The requested model's
+  per-model and the top-level
   [usage reports](https://code.claude.com/docs/en/agent-sdk/cost-tracking)
-  must agree on shared counts. `total_cost_usd` is a CLI estimate.
-  Billed charges remain unknown.
+  must agree on shared counts. Other models may report beside it.
+  `total_cost_usd` is a CLI estimate that covers them. Billed charges
+  remain unknown. Usage and cost are kept when the answer is rejected.
 
 A requested model is distinct from an observed one. Missing observations
 stay unknown. A reported switch or conflicting observations invalidate
