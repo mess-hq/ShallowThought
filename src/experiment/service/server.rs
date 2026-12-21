@@ -226,7 +226,7 @@ pub(crate) fn serve(build: &str, stop: &AtomicBool) -> Result<(), Error> {
         instance: endpoint.identity.instance.clone(),
     };
     let mut service = Service {
-        owner: Owner::open(&dir, build)?,
+        owner: Owner::open(&dir, build, &ready.instance)?,
         ready,
         idle_since: Instant::now(),
         observer_until: Instant::now(),

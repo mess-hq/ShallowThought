@@ -11,10 +11,11 @@ use std::time::Instant;
 use serde::Serialize;
 use serde_json::json;
 
-use super::bundle::{self, Bundle};
+use super::bundle::{self, Bundle, Material};
 use super::process::{self, Status};
 use super::store::{Managed, Publication, Store, now_ms};
-use super::{Assessment, Capture, Error, Failure, Local, Source, Step, assess, report, verdict};
+use super::{Assessment, Capture, Error, Failure, Local, Step, assess, report, verdict};
+use super::{plan::Plan, worker};
 
 /// Continue only trusted frozen code, or finish a pending publication.
 pub fn resume(out: &Path, build: &str, cancel: &AtomicBool) -> Result<String, Error> {
@@ -22,31 +23,26 @@ pub fn resume(out: &Path, build: &str, cancel: &AtomicBool) -> Result<String, Er
 }
 
 pub(super) fn local(
-    submission: Option<&Source>,
+    submission: Option<(Material, Option<Plan>)>,
     out: &Path,
     build: &str,
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
     let path = process::search_path();
+    let checked = submission.is_some();
     let store = foreground(submission, out, build, cancel, || process::context(&path))?;
-    run_local(
-        &Mutex::new(store),
-        build,
-        cancel,
-        submission.is_some(),
-        &path,
-    )
+    run_local(&Mutex::new(store), build, cancel, checked, &path)
 }
 
 fn foreground(
-    submission: Option<&Source>,
+    submission: Option<(Material, Option<Plan>)>,
     out: &Path,
     build: &str,
     cancel: &AtomicBool,
     context: impl FnOnce() -> io::Result<String>,
 ) -> Result<Store, Error> {
-    if let Some(path) = submission {
-        let store = Store::freeze(path, out, build, context, cancel, None)?.open()?;
+    if let Some(resolved) = submission {
+        let store = Store::freeze(|| Ok(resolved), out, build, context, cancel, None)?.open()?;
         #[cfg(test)]
         super::tests::checkpoint("freeze");
         Ok(store)
@@ -83,7 +79,7 @@ pub(super) fn run_local(
                 Ok(local) => local,
                 Err(e) => return Ok(Capture::stopped(Status::Io(e.to_string()))),
             };
-            let running = match local.start(&store.experiment.inputs, step) {
+            let running = match local.start(&store.experiment()?.inputs, step) {
                 Ok(child) => child,
                 Err(status) => return Ok(Capture::stopped(status)),
             };
@@ -100,12 +96,16 @@ pub(super) struct Outcome {
 }
 
 pub(super) enum Progress {
+    Awaiting,
     Need(Step),
     Done(Box<Outcome>),
 }
 
 pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
     let journal = &store.journal;
+    let Material::Ready(experiment) = &store.material else {
+        return Ok(Progress::Awaiting);
+    };
     let mut ids = BTreeSet::new();
     for intent in journal
         .completed
@@ -121,7 +121,7 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
     }
     let mut tape = journal.completed.iter().peekable();
     let mut missing = None;
-    let result = assess(&store.experiment.contract, true, |step| {
+    let result = assess(&experiment.inputs.checks.spec, true, |step| {
         if let Some(c) = tape.next_if(|c| c.intent.step == step) {
             return Some(c.capture.clone());
         }
@@ -148,11 +148,14 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
         }
         return Ok(Progress::Need(step));
     }
-    let mut bundle = Bundle::new(
-        &store.experiment.inputs,
-        &journal.build,
-        journal.plan.as_ref(),
-    );
+    let mut bundle = Bundle::new(&experiment.inputs, &journal.build, journal.plan.as_ref());
+    if journal.assignment().is_some() {
+        bundle.include_worker(bundle::WorkerEvidence {
+            run_id: journal.run_id.clone(),
+            deadline_unix_ms: journal.deadline_ms,
+            attempts: journal.worker_attempts.clone(),
+        });
+    }
     for c in &journal.completed {
         bundle.append(c.intent.step, c.elapsed_ms, &c.capture);
     }
@@ -162,7 +165,7 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
         bundle.append(step, 0, &Capture::stopped(status.clone()));
     }
     bundle.record.verdict = verdict(&result);
-    let sha256 = bundle.seal(report(&store.experiment, &bundle.record, &result))?;
+    let sha256 = bundle.seal(report(experiment, &bundle.record, &result))?;
     if journal
         .publication
         .as_ref()
@@ -224,10 +227,14 @@ pub(super) const MISSING: &str = "published destination missing. Restore the ori
 pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
     let store = Store::open(out, true)?;
     let journal = &store.journal;
+    if journal.assignment().is_some() {
+        return super::service::worker_status(&store, json);
+    }
     let progress = progress(&store)?;
     let publication = destination(&store, &progress)?;
     let expired = now_ms()? >= journal.deadline_ms;
     let (next, result) = match &progress {
+        Progress::Awaiting => return Err(Error::Invalid("missing assignment".into())),
         Progress::Need(step) => (Some(*step), None),
         Progress::Done(outcome) => (None, Some(verdict(&outcome.result))),
     };
@@ -317,15 +324,24 @@ pub(super) fn drive(
     context: impl Fn() -> io::Result<String>,
     mut invoke: impl FnMut(&super::Inputs, Step, &Path, Instant) -> Capture,
 ) -> Result<String, Error> {
-    let source = submission.map(|path| Source::File(path.to_owned()));
-    let store = foreground(source.as_ref(), out, build, cancel, &context)?;
+    let resolved = submission
+        .map(|path| super::Source::File(path.to_owned()).resolve(&process::search_path()))
+        .transpose()?;
+    let store = foreground(resolved, out, build, cancel, &context)?;
     execute(
         &Mutex::new(store),
         build,
         cancel,
         submission.is_some(),
         context,
-        |store, step, deadline| Ok(invoke(&store.experiment.inputs, step, &store.dir, deadline)),
+        |store, step, deadline| {
+            Ok(invoke(
+                &store.experiment()?.inputs,
+                step,
+                &store.dir,
+                deadline,
+            ))
+        },
     )
 }
 
@@ -338,6 +354,7 @@ pub(super) fn lock(store: &Mutex<Store>) -> Result<MutexGuard<'_, Store>, Error>
 pub(super) enum Next {
     Done(String),
     Paused,
+    Generate,
     Need(Step),
 }
 
@@ -349,6 +366,14 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
     }
     loop {
         let progress = progress(store)?;
+        if store.journal.pending_worker().is_some() {
+            return Err(Error::Invalid(worker::UNCERTAIN.into()));
+        }
+        if store.journal.worker_failed() {
+            return Err(Error::Unresolved(
+                "worker stopped without a candidate. Inspect status by ID".into(),
+            ));
+        }
         if let Some(intent) = &store.journal.pending {
             return Err(Error::Invalid(format!(
                 "blocked at {} (attempt {}): {UNCERTAIN}",
@@ -362,11 +387,12 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
             Destination::Missing => return Err(Error::Invalid(MISSING.into())),
             _ => {}
         }
-        let step = match progress {
+        let next = match progress {
             Progress::Done(outcome) => {
                 return publish(store, *outcome, publication).map(Next::Done);
             }
-            Progress::Need(step) => step,
+            Progress::Awaiting => Next::Generate,
+            Progress::Need(step) => Next::Need(step),
         };
         let cancelled = cancel || store.journal.managed == Some(Managed::Cancelled);
         if cancelled || store.remaining()?.is_zero() {
@@ -383,7 +409,7 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
         if store.journal.managed == Some(Managed::Paused) {
             return Ok(Next::Paused);
         }
-        return Ok(Next::Need(step));
+        return Ok(next);
     }
 }
 
@@ -409,6 +435,11 @@ fn execute(
     loop {
         let mut store = lock(owner)?;
         let step = match advance(&mut store, cancel.load(Ordering::Relaxed))? {
+            Next::Generate => {
+                return Err(Error::Invalid(
+                    "worker dispatch requires a managed owner".into(),
+                ));
+            }
             Next::Done(result) => return Ok(result),
             Next::Paused => {
                 drop(store);

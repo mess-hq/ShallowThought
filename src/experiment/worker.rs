@@ -1,0 +1,477 @@
+//! The scripted fixture is a trusted child. Only the owner can turn its
+//! terminal event and a settled workspace into an evaluator submission.
+
+mod scripted;
+pub(crate) use scripted::scripted_worker;
+
+use serde::{Deserialize, Serialize};
+
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
+
+use super::bundle::{self, FILE_LIMIT, Material, Submission, digest};
+use super::process::{Capture, LIMIT, Local, Status};
+use super::store::Store;
+use super::{Error, recovery};
+
+pub(super) const MAX_ATTEMPTS: usize = 2;
+pub(super) const EVENT_LIMIT: usize = 4096;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Runtime {
+    ScriptedOrdered,
+    ScriptedSorted,
+}
+
+impl Runtime {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ScriptedOrdered => "scripted-ordered",
+            Self::ScriptedSorted => "scripted-sorted",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Assignment {
+    pub question: String,
+    pub revision: String,
+    pub output: String,
+    pub runtime: Runtime,
+    pub max_attempts: usize,
+    pub max_source_bytes: usize,
+    pub max_candidate_bytes: usize,
+    pub max_event_bytes: usize,
+}
+
+impl Assignment {
+    pub fn valid(&self) -> bool {
+        !self.question.trim().is_empty()
+            && self.question.len() <= 4096
+            && matches!(self.revision.len(), 40 | 64)
+            && self
+                .revision
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            && self.output == "candidate.go"
+            && self.max_attempts == MAX_ATTEMPTS
+            && self.max_source_bytes == LIMIT
+            && self.max_candidate_bytes == FILE_LIMIT
+            && self.max_event_bytes == EVENT_LIMIT
+    }
+}
+
+pub(super) const UNCERTAIN: &str = "worker launch possible, cleanup unconfirmed. Preserve the workspace and account for the process group. Do not retry";
+
+// There is one charge per admitted attempt, even when no response arrives.
+// Only a settled, explicitly retryable first response permits a second charge.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Attempt {
+    pub id: String,
+    pub owner: String,
+    pub started_ms: u64,
+    // A scripted response has no provider usage report. Never infer zero
+    // or estimate it from duration or the size of a response.
+    pub usage: Option<u64>,
+    pub completion: Option<Completion>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Completion {
+    pub elapsed_ms: u64,
+    pub status: Status,
+    pub stdout: Stream,
+    pub stderr: Stream,
+    pub disposition: Disposition,
+}
+
+// Keep valid terminal events directly readable, and retain non-UTF-8
+// diagnostics losslessly instead of replacing bytes during recovery.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub(super) enum Stream {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl From<Vec<u8>> for Stream {
+    fn from(bytes: Vec<u8>) -> Self {
+        match String::from_utf8(bytes) {
+            Ok(text) => Self::Text(text),
+            Err(error) => Self::Bytes(error.into_bytes()),
+        }
+    }
+}
+
+impl Stream {
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.as_bytes(),
+            Self::Bytes(bytes) => bytes,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Disposition {
+    Accepted,
+    Retryable,
+    Quota,
+    Unauthenticated,
+    Refused,
+    Failed(String),
+}
+
+impl Disposition {
+    pub fn explanation(&self) -> &str {
+        match self {
+            Self::Accepted => "candidate accepted for independent evaluation",
+            Self::Retryable => "confirmed retryable worker failure",
+            Self::Quota => "scripted quota exhausted",
+            Self::Unauthenticated => "scripted authentication missing",
+            Self::Refused => "scripted worker refused",
+            Self::Failed(reason) => reason,
+        }
+    }
+
+    pub fn after_failure(&self) -> &'static str {
+        match self {
+            Self::Quota => "check the budget before a new submission",
+            Self::Unauthenticated => "check operator configuration before a new submission",
+            Self::Refused => "review the assignment before a new submission",
+            Self::Retryable => {
+                "attempt limit reached. Review both attempts before a new submission"
+            }
+            _ => "inspect the worker failure before a new submission",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dispatch {
+    assignment_id: String,
+    attempt_id: String,
+    assignment: Assignment,
+    baseline_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Event {
+    assignment_id: String,
+    attempt_id: String,
+    result: Response,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Response {
+    Completed {
+        claim: String,
+        candidate_sha256: String,
+    },
+    // With internally tagged unit variants serde would silently accept
+    // extra fields, including on the only event that can enable a retry.
+    Retryable {},
+    Quota {},
+    Unauthenticated {},
+    Refused {},
+}
+
+fn failure(message: &str) -> Disposition {
+    Disposition::Failed(message.into())
+}
+
+fn event(
+    status: &Status,
+    stdout: &[u8],
+    assignment_id: &str,
+    attempt_id: &str,
+) -> Result<Response, Disposition> {
+    if *status != Status::Exit(0) {
+        return Err(failure(&format!("worker {status}")));
+    }
+    let invalid = || failure("missing or invalid worker terminal event");
+    if stdout.len() > EVENT_LIMIT || !stdout.starts_with(b"{") {
+        return Err(invalid());
+    }
+    let event: Event = serde_json::from_slice(stdout).map_err(|_| invalid())?;
+    if event.assignment_id != assignment_id || event.attempt_id != attempt_id {
+        return Err(failure(
+            "worker terminal event belongs to another assignment or attempt",
+        ));
+    }
+    Ok(event.result)
+}
+
+fn regular(dir: &Path, name: &str, limit: usize) -> Result<Vec<u8>, Disposition> {
+    let path = dir.join(name);
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.nlink() == 1)
+    {
+        return Err(failure("missing or linked worker file"));
+    }
+    bundle::read(&path, limit).map_err(|_| failure("unreadable or oversized worker file"))
+}
+
+pub(super) struct Answer {
+    pub submission: Vec<u8>,
+    pub candidate: Vec<u8>,
+}
+
+fn submission(claim: String, output: &str) -> Result<Vec<u8>, Disposition> {
+    if claim.trim().is_empty() {
+        return Err(failure("empty worker claim"));
+    }
+    serde_json::to_vec(&Submission {
+        candidate: output.into(),
+        claim,
+    })
+    .map_err(|_| failure("invalid worker claim"))
+}
+
+impl Dispatch {
+    fn validate(&self, dir: &Path, capture: &Capture) -> Result<Answer, Disposition> {
+        let response = event(
+            &capture.status,
+            &capture.stdout,
+            &self.assignment_id,
+            &self.attempt_id,
+        )?;
+        let invalid = || failure("worker changed forbidden files");
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err(invalid());
+        }
+        let mut allowed = vec!["assignment.json", "baseline.go"];
+        if matches!(response, Response::Completed { .. }) {
+            allowed.push(&self.assignment.output);
+        }
+        for entry in fs::read_dir(dir).map_err(|_| invalid())? {
+            let name = entry.map_err(|_| invalid())?.file_name();
+            if !allowed.iter().any(|file| name == *file) {
+                return Err(invalid());
+            }
+        }
+        if regular(dir, "assignment.json", LIMIT)?
+            != serde_json::to_vec(self).map_err(|_| invalid())?
+            || digest(&regular(
+                dir,
+                "baseline.go",
+                self.assignment.max_source_bytes,
+            )?) != self.baseline_sha256
+        {
+            return Err(invalid());
+        }
+        match response {
+            Response::Completed {
+                claim,
+                candidate_sha256,
+            } => {
+                let candidate = regular(
+                    dir,
+                    &self.assignment.output,
+                    self.assignment.max_candidate_bytes,
+                )?;
+                // Check the fixture's file format. Compilation and behavior
+                // are exclusively the independent evaluator's responsibility.
+                let valid_source = std::str::from_utf8(&candidate).is_ok_and(|s| {
+                    !s.contains('\0')
+                        && s.trim_start()
+                            .split_once('\n')
+                            .is_some_and(|(package, body)| {
+                                package.trim_end() == "package main" && !body.trim().is_empty()
+                            })
+                });
+                if digest(&candidate) != candidate_sha256 || !valid_source {
+                    return Err(failure("invalid candidate bytes or digest"));
+                }
+                Ok(Answer {
+                    submission: submission(claim, &self.assignment.output)?,
+                    candidate,
+                })
+            }
+            Response::Retryable {} => Err(Disposition::Retryable),
+            Response::Quota {} => Err(Disposition::Quota),
+            Response::Unauthenticated {} => Err(Disposition::Unauthenticated),
+            Response::Refused {} => Err(Disposition::Refused),
+        }
+    }
+}
+
+impl Attempt {
+    pub fn disposition(&self) -> Option<&Disposition> {
+        self.completion.as_ref().map(|done| &done.disposition)
+    }
+}
+
+pub(super) fn accepted(attempts: &[Attempt]) -> bool {
+    attempts.last().and_then(Attempt::disposition) == Some(&Disposition::Accepted)
+}
+
+// Check the same worker evidence in the journal and in portable bundles.
+// The success claim only supplies submission metadata, never an observation.
+pub(super) fn verify(
+    attempts: &[Attempt],
+    plan: &super::plan::Plan,
+    deadline_ms: u64,
+    hashes: &std::collections::BTreeMap<String, String>,
+) -> Result<(), Error> {
+    let invalid = || Error::Invalid("inconsistent worker evidence".into());
+    let task = plan.effective.assignment.as_ref().ok_or_else(invalid)?;
+    if attempts.len() > MAX_ATTEMPTS || !hashes.contains_key("baseline") {
+        return Err(invalid());
+    }
+    let mut earliest = deadline_ms.saturating_sub(plan.effective.budget_seconds * 1000);
+    for (index, attempt) in attempts.iter().enumerate() {
+        if attempt.id.len() != 32
+            || !attempt.id.bytes().all(|b| b.is_ascii_hexdigit())
+            || attempt.owner.trim().is_empty()
+            || attempt.usage.is_some()
+            || attempt.started_ms < earliest
+            || attempt.started_ms >= deadline_ms
+            || (index > 0
+                && (attempts[0].id == attempt.id
+                    || attempts[0].disposition() != Some(&Disposition::Retryable)))
+        {
+            return Err(invalid());
+        }
+        earliest = attempt.started_ms;
+        let Some(done) = &attempt.completion else {
+            continue;
+        };
+        if done.stdout.bytes().len() > LIMIT || done.stderr.bytes().len() > LIMIT {
+            return Err(invalid());
+        }
+        let response = event(
+            &done.status,
+            done.stdout.bytes(),
+            &plan.plan_id,
+            &attempt.id,
+        );
+        match (&done.disposition, response) {
+            (
+                Disposition::Accepted,
+                Ok(Response::Completed {
+                    claim,
+                    candidate_sha256,
+                }),
+            ) if done.elapsed_ms <= deadline_ms - attempt.started_ms
+                && hashes.get("candidate") == Some(&candidate_sha256)
+                && hashes.get("submission.json")
+                    == Some(&digest(
+                        &submission(claim.clone(), &task.output).map_err(|_| invalid())?,
+                    )) => {}
+            (Disposition::Retryable, Ok(Response::Retryable {}))
+            | (Disposition::Quota, Ok(Response::Quota {}))
+            | (Disposition::Unauthenticated, Ok(Response::Unauthenticated {}))
+            | (Disposition::Refused, Ok(Response::Refused {}))
+            | (Disposition::Failed(_), _) => {}
+            _ => return Err(invalid()),
+        }
+    }
+    if accepted(attempts) != hashes.contains_key("candidate") {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn start(
+    local: &Local<'_>,
+    store: &Store,
+    dispatch: &Dispatch,
+) -> Result<super::process::Running, Status> {
+    let Material::Awaiting(checks) = &store.material else {
+        return Err(Status::Io("candidate already accepted".into()));
+    };
+    let scratch = super::private_dir(&store.dir)?;
+    let dir = scratch.path();
+    fs::write(dir.join("baseline.go"), &checks.baseline)?;
+    let assignment = serde_json::to_vec(dispatch).map_err(std::io::Error::other)?;
+    fs::write(dir.join("assignment.json"), assignment)?;
+    local.launch(&mut scripted::command(dir)?, scratch)
+}
+
+pub(super) fn generate(
+    store: &Mutex<Store>,
+    owner: &str,
+    retry: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<(), Error> {
+    let mut guard = recovery::lock(store)?;
+    // A control can arrive between admission by the service and thread start.
+    match recovery::advance(&mut guard, false)? {
+        recovery::Next::Paused => return Ok(()),
+        recovery::Next::Generate => {}
+        _ => {
+            return Err(Error::Invalid(
+                "worker assignment is no longer pending".into(),
+            ));
+        }
+    }
+    let deadline = Instant::now() + guard.remaining()?;
+    let mut local = Local::in_dir(cancel, deadline, &guard.dir, std::ffi::OsStr::new(""))?;
+    let started = Instant::now();
+    let attempt_id = guard.begin_worker(owner, retry)?;
+    let invalid = || Error::Invalid("missing frozen worker input".into());
+    let dispatch = Dispatch {
+        assignment_id: guard.journal.plan_id().ok_or_else(invalid)?,
+        attempt_id,
+        assignment: guard.journal.assignment().cloned().ok_or_else(invalid)?,
+        baseline_sha256: guard
+            .journal
+            .input_sha256
+            .get("baseline")
+            .cloned()
+            .ok_or_else(invalid)?,
+    };
+    #[cfg(test)]
+    super::tests::checkpoint("worker-intent");
+    let child = start(&local, &guard, &dispatch);
+    drop(guard);
+    let (capture, answer, _workspace) = match child {
+        Err(status) => (
+            Capture::stopped(status),
+            Err(failure("worker could not start")),
+            None,
+        ),
+        Ok(running) => {
+            // An error here leaves the durable intent outstanding. No other
+            // owner has a live Child with which to confirm group cleanup.
+            let (capture, scratch) = local.collect(running)?;
+            #[cfg(test)]
+            let capture = scripted::without_test_banner(capture);
+            let result = dispatch.validate(scratch.path(), &capture);
+            (capture, result, Some(scratch))
+        }
+    };
+    #[cfg(test)]
+    super::tests::checkpoint("worker-handoff");
+    let mut guard = recovery::lock(store)?;
+    guard.complete_worker(
+        owner,
+        &dispatch.attempt_id,
+        started.elapsed(),
+        capture,
+        answer,
+    )?;
+    if !accepted(&guard.journal.worker_attempts) {
+        return Err(Error::Unresolved(
+            "worker did not supply an accepted candidate".into(),
+        ));
+    }
+    drop(guard);
+    #[cfg(test)]
+    super::tests::checkpoint("worker-accepted");
+    Ok(())
+}

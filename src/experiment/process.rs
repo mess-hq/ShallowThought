@@ -131,6 +131,27 @@ impl<'a> Local<'a> {
     }
 
     pub fn finish(&mut self, running: Running) -> io::Result<Capture> {
+        self.collect(running).map(|(capture, _)| capture)
+    }
+
+    pub fn command(&mut self, command: &mut Command) -> Result<Capture, Status> {
+        let scratch = tempfile::tempdir_in(&self.home)?;
+        let running = self.launch(command, scratch)?;
+        Ok(self.finish(running)?)
+    }
+
+    pub fn launch(&self, command: &mut Command, scratch: TempDir) -> Result<Running, Status> {
+        if let Some(status) = self.stop() {
+            return Err(status);
+        }
+        Ok(Running {
+            child: spawn(command)?,
+            scratch,
+        })
+    }
+
+    // The writer must be settled before its owner inspects any deliverable.
+    pub fn collect(&mut self, running: Running) -> io::Result<(Capture, TempDir)> {
         let (mut stdout, mut stderr) = (vec![], vec![]);
         let status = match self.supervise(running.child, &mut stdout, &mut stderr) {
             Ok(status) => status,
@@ -144,11 +165,14 @@ impl<'a> Local<'a> {
                 return Err(e);
             }
         };
-        Ok(Capture {
-            status,
-            stdout,
-            stderr,
-        })
+        Ok((
+            Capture {
+                status,
+                stdout,
+                stderr,
+            },
+            running.scratch,
+        ))
     }
 
     fn stop(&self) -> Option<Status> {
@@ -166,15 +190,15 @@ impl<'a> Local<'a> {
         // in HOME is shared across invocations of this one experiment.
         let scratch = tempfile::tempdir_in(&self.home)?;
         let dir = scratch.path();
-        fs::write(dir.join("evaluate.sh"), &inputs.launcher)?;
+        fs::write(dir.join("evaluate.sh"), &inputs.checks.launcher)?;
         if step != Step::Version {
             let implementation = match step {
                 Step::Candidate | Step::CandidateTime => &inputs.candidate,
-                _ => &inputs.baseline,
+                _ => &inputs.checks.baseline,
             };
             fs::write(dir.join("implementation"), implementation)?;
-            fs::write(dir.join("evaluator"), &inputs.evaluator)?;
-            fs::write(dir.join("contract.json"), &inputs.contract)?;
+            fs::write(dir.join("evaluator"), &inputs.checks.evaluator)?;
+            fs::write(dir.join("contract.json"), &inputs.checks.contract)?;
         }
 
         let [program, script, action] = step.command();
@@ -186,13 +210,7 @@ impl<'a> Local<'a> {
             .env("PATH", &self.path)
             .env("HOME", self.home.path())
             .env("TMPDIR", dir);
-        if let Some(status) = self.stop() {
-            return Err(status);
-        }
-        Ok(Running {
-            child: spawn(&mut command)?,
-            scratch,
-        })
+        self.launch(&mut command, scratch)
     }
 
     fn supervise(
@@ -218,7 +236,7 @@ impl<'a> Local<'a> {
             && test_kill_process_group(pid) != Err(Errno::SRCH)
         {
             return Err(io::Error::other(format!(
-                "cannot stop evaluator group: {error}"
+                "cannot stop child process group: {error}"
             )));
         }
         // A successful group signal alone need not mean every member has
@@ -227,7 +245,9 @@ impl<'a> Local<'a> {
         let until = Instant::now() + Duration::from_millis(500);
         while test_kill_process_group(pid) != Err(Errno::SRCH) {
             if Instant::now() >= until {
-                return Err(io::Error::other("cannot confirm evaluator group cleanup"));
+                return Err(io::Error::other(
+                    "cannot confirm child process group cleanup",
+                ));
             }
             thread::sleep(Duration::from_millis(5));
         }
@@ -290,7 +310,7 @@ pub(super) fn search_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
 }
 
-fn tools(path: &OsStr) -> io::Result<Vec<PathBuf>> {
+pub(super) fn search_dirs(path: &OsStr) -> io::Result<Vec<PathBuf>> {
     // Each step changes directory. Empty and relative entries would resolve
     // there, and some /bin/sh implementations parse '%' as a PATH directive.
     let dirs: Vec<_> = std::env::split_paths(path).collect();
@@ -300,6 +320,11 @@ fn tools(path: &OsStr) -> io::Result<Vec<PathBuf>> {
             "PATH must contain only absolute directories without empty entries or '%'",
         ));
     }
+    Ok(dirs)
+}
+
+fn tools(path: &OsStr) -> io::Result<Vec<PathBuf>> {
+    let dirs = search_dirs(path)?;
     let mut files = Vec::new();
     for name in ["go", "mv"] {
         let start = files.len();

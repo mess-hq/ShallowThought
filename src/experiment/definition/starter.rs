@@ -1,5 +1,5 @@
 //! Install the same editable fixture shipped in the repository. No tool or
-//! project code is needed to initialize or inspect a project.
+//! project code is needed to initialize or inspect this supplied example.
 
 use std::fs::{self, File};
 use std::io::{self, Write};

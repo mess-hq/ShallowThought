@@ -13,7 +13,7 @@ use super::super::{
     process::Status,
     recovery::{self, Destination, Progress},
     store::{Intent, Managed, Store, now_ms},
-    verdict,
+    verdict, worker,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -36,6 +36,76 @@ struct Observation {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Outstanding {
+    Evaluator(Intent),
+    Worker {
+        id: String,
+        step: String,
+        started_ms: u64,
+        owner: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct WorkerView {
+    runtime: worker::Runtime,
+    assignment_id: String,
+    attempts: Vec<WorkerAttempt>,
+    candidate_sha256: Option<String>,
+    claim: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WorkerAttempt {
+    id: String,
+    owner: String,
+    started_ms: u64,
+    elapsed_ms: Option<u64>,
+    status: Option<Status>,
+    disposition: Option<worker::Disposition>,
+    diagnostic: String,
+    usage: Option<u64>,
+}
+
+impl WorkerView {
+    fn read(store: &Store) -> Option<Self> {
+        let j = &store.journal;
+        let assignment = j.assignment()?;
+        Some(Self {
+            runtime: assignment.runtime,
+            assignment_id: j.plan_id()?,
+            attempts: j
+                .worker_attempts
+                .iter()
+                .map(|attempt| {
+                    let done = attempt.completion.as_ref();
+                    WorkerAttempt {
+                        id: attempt.id.clone(),
+                        owner: attempt.owner.clone(),
+                        started_ms: attempt.started_ms,
+                        elapsed_ms: done.map(|c| c.elapsed_ms),
+                        status: done.map(|c| c.status.clone()),
+                        disposition: attempt.disposition().cloned(),
+                        diagnostic: done
+                            .map(|c| {
+                                String::from_utf8_lossy(c.stderr.bytes())
+                                    .chars()
+                                    .take(512)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        usage: attempt.usage,
+                    }
+                })
+                .collect(),
+            candidate_sha256: j.input_sha256.get("candidate").cloned(),
+            claim: store.experiment().ok().map(|e| e.claim.clone()),
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) struct Snapshot {
     service_health: String,
     run_id: String,
@@ -47,8 +117,10 @@ pub(super) struct Snapshot {
     elapsed_ms: u64,
     remaining_ms: u64,
     completed: Vec<Observation>,
-    outstanding: Option<Intent>,
-    step: Option<Step>,
+    outstanding: Option<Outstanding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker: Option<WorkerView>,
+    step: Option<String>,
     attempt_id: Option<String>,
     required: Option<Step>,
     latest: String,
@@ -61,14 +133,30 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn by_path(store: &Store) -> Result<Self, Error> {
+        // The directory lock tells us whether an owner holds this run.
+        // A path inspection never contacts the service to check its health.
+        let mut view = Self::read(store, store.active, None)?;
+        view.service_health = "unknown".into();
+        Ok(view)
+    }
+
     pub fn read(store: &Store, executing: bool, error: Option<&String>) -> Result<Self, Error> {
         let j = &store.journal;
         let progress = recovery::progress(store)?;
         let publication = recovery::destination(store, &progress)?;
         // Freeze the budget display with the evidence. Polling a finished
         // run tomorrow must not add a day to its execution time.
+        let worker_failure = j.worker_failed();
+        let writer = j.worker_attempts.last();
+        let finished = writer.and_then(|a| {
+            a.completion
+                .as_ref()
+                .map(|c| a.started_ms.saturating_add(c.elapsed_ms))
+        });
         let time = match j.publication.as_ref().and_then(|p| p.prepared_ms) {
             Some(ms) => ms,
+            None if worker_failure => finished.unwrap_or(now_ms()?).min(j.deadline_ms),
             None => now_ms()?,
         };
         let remaining_ms = j.deadline_ms.saturating_sub(time);
@@ -77,10 +165,21 @@ impl Snapshot {
         let active = executing && store.active;
         let paused = j.managed == Some(Managed::Paused);
         let cancelled = j.managed == Some(Managed::Cancelled);
-        let pending = j.pending.is_some();
+        let pending = j.outstanding();
         let last = j.completed.last();
         let attempt = j.pending.as_ref().or_else(|| last.map(|c| &c.intent));
         let (required, result, detail) = match &progress {
+            Progress::Awaiting => {
+                let detail = Some(
+                    writer
+                        .map_or("assignment frozen, candidate pending", |a| {
+                            a.disposition()
+                                .map_or("worker attempt outstanding", |d| d.explanation())
+                        })
+                        .to_owned(),
+                );
+                (None, worker_failure.then_some(Verdict::Unresolved), detail)
+            }
             Progress::Need(step) => (Some(*step), None, None),
             Progress::Done(outcome) => {
                 let detail = match &outcome.result {
@@ -91,6 +190,7 @@ impl Snapshot {
             }
         };
         let latest = error.cloned().or(detail).unwrap_or_else(|| match last {
+            None if j.assignment().is_some() => "candidate frozen for evaluation".into(),
             None => "inputs frozen".into(),
             Some(c) => format!(
                 "{} {} ({} bytes stdout, {} bytes stderr)",
@@ -100,15 +200,25 @@ impl Snapshot {
                 c.capture.stderr.len()
             ),
         });
+        let retry = j
+            .retry_id()
+            .map(|attempt| format!("tho retry --trust-local {} {attempt}", j.run_id));
         let (state, next) = if pending && !active {
-            ("blocked", recovery::UNCERTAIN)
+            (
+                "blocked",
+                if j.pending_worker().is_some() {
+                    worker::UNCERTAIN
+                } else {
+                    recovery::UNCERTAIN
+                },
+            )
         } else if store.active && !executing {
             ("blocked", "wait for the other execution owner")
         } else if publication == Destination::Conflict {
             ("blocked", recovery::CONFLICT)
         } else if publication == Destination::Missing {
             ("blocked", recovery::MISSING)
-        } else if active && publication == Destination::Published {
+        } else if active && (publication == Destination::Published || worker_failure) {
             // The worker may still be removing its tool cache. A final state
             // should be a reliable indication that ordinary stop can succeed.
             ("settling", "wait for the execution owner to finish cleanup")
@@ -127,6 +237,20 @@ impl Snapshot {
             )
         } else if active && cancelled {
             ("cancelling", "wait for confirmed cleanup")
+        } else if worker_failure {
+            match j.closed {
+                Some(Status::Timeout) => {
+                    ("expired", "worker deadline expired. No candidate admitted")
+                }
+                Some(Status::Cancelled) => ("cancelled", "admission permanently closed"),
+                _ => (
+                    "worker_failed",
+                    writer.and_then(worker::Attempt::disposition).map_or(
+                        "inspect the worker failure",
+                        worker::Disposition::after_failure,
+                    ),
+                ),
+            }
         } else if result.is_some() {
             if active {
                 ("publishing", "wait for publication")
@@ -141,6 +265,10 @@ impl Snapshot {
             ("expired", "no more launches. Inspect publication")
         } else if cancelled {
             ("cancelled", "admission closed. Inspect publication")
+        } else if let Some(retry) = &retry
+            && !paused
+        {
+            ("retryable", retry.as_str())
         } else {
             (
                 if paused { "paused" } else { "interrupted" },
@@ -172,9 +300,22 @@ impl Snapshot {
                     elapsed_ms: c.elapsed_ms,
                 })
                 .collect(),
-            outstanding: j.pending.clone(),
-            step: attempt.map(|i| i.step),
-            attempt_id: attempt.map(|i| i.id.clone()),
+            worker: WorkerView::read(store),
+            outstanding: match j.pending_worker() {
+                Some(a) => Some(Outstanding::Worker {
+                    id: a.id.clone(),
+                    step: "worker".into(),
+                    started_ms: a.started_ms,
+                    owner: a.owner.clone(),
+                }),
+                None => j.pending.clone().map(Outstanding::Evaluator),
+            },
+            step: attempt
+                .map(|i| i.step.name().into())
+                .or_else(|| writer.map(|_| "worker".into())),
+            attempt_id: attempt
+                .map(|i| i.id.clone())
+                .or_else(|| writer.map(|a| a.id.clone())),
             required,
             latest: latest.chars().take(512).collect(),
             pause_requested: paused,
@@ -195,14 +336,20 @@ impl Snapshot {
     }
 
     pub fn complete(&self) -> bool {
-        self.publication == Destination::Published
+        (self.publication == Destination::Published
+            || (self.worker.is_some()
+                && self.unresolved()
+                && matches!(
+                    self.state.as_str(),
+                    "worker_failed" | "expired" | "cancelled"
+                )))
             && self.cleanup == "confirmed"
             && self.state != "blocked"
     }
 
-    fn offline(mut self) -> Self {
+    pub(super) fn offline(mut self) -> Self {
         self.service_health = "offline".into();
-        if self.publication != Destination::Published
+        if !self.complete()
             && self.cleanup == "confirmed"
             && !matches!(
                 self.publication,
@@ -244,13 +391,53 @@ impl Snapshot {
         if let Some(id) = &self.plan_id {
             lines.push(format!("Plan ID      {id}"));
         }
-        if let (Some(step), Some(id)) = (self.step, &self.attempt_id) {
+        if let Some(worker) = &self.worker {
+            lines.push(format!(
+                "Worker       {} (scripted fixture, {} of {} attempts)",
+                worker.runtime.name(),
+                worker.attempts.len(),
+                worker::MAX_ATTEMPTS
+            ));
+            for a in &worker.attempts {
+                let disposition = a
+                    .disposition
+                    .as_ref()
+                    .map_or("outstanding", |d| d.explanation());
+                let elapsed = a
+                    .elapsed_ms
+                    .map_or("pending".into(), |ms| format!("{ms} ms"));
+                lines.push(format!(
+                    "Attempt      {} {disposition} (owner {}, elapsed {elapsed}, usage unknown)",
+                    a.id, a.owner
+                ));
+                if !a.diagnostic.is_empty() {
+                    lines.push(format!("Diagnostic   {:?}", a.diagnostic));
+                }
+            }
+            lines.push(format!(
+                "Candidate    {}",
+                worker
+                    .candidate_sha256
+                    .as_deref()
+                    .unwrap_or(if self.unresolved() {
+                        "none accepted"
+                    } else {
+                        "pending"
+                    })
+            ));
+            if let Some(claim) = &worker.claim {
+                lines.push(format!("Worker claim {claim:?}"));
+            }
+        }
+        if let (Some(step), Some(id)) = (&self.step, &self.attempt_id)
+            && step != "worker"
+        {
             let label = if self.outstanding.is_some() {
                 "Outstanding"
             } else {
                 "Last"
             };
-            lines.push(format!("{label:12} {} (attempt {id})", step.name()));
+            lines.push(format!("{label:12} {step} (attempt {id})"));
         }
         for item in &self.completed {
             lines.push(format!(

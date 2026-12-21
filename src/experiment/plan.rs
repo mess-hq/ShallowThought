@@ -1,5 +1,5 @@
 //! Portable, resolved settings. Admission, recovery and replay all bind the
-//! same settings to the exact six inputs, without consulting authoring paths.
+//! same settings to the inputs known at submission, without authoring paths.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::bundle::{Submission, digest};
 use super::process::{BUDGET, LIMIT};
+use super::worker::Assignment;
 use super::{Error, Step};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,7 +26,10 @@ pub(super) struct Effective {
     pub project: String,
     pub campaign: String,
     pub evaluator: String,
-    pub submission: Submission,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission: Option<Submission>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignment: Option<Assignment>,
     pub steps: [Step; 5],
     pub max_elapsed_seconds: u64,
     pub budget_seconds: u64,
@@ -67,6 +71,17 @@ impl Sources {
 
 impl Effective {
     fn identity(&self, inputs: &BTreeMap<String, String>) -> Result<String, Error> {
+        if self.assignment.is_some() {
+            // The assignment survives acceptance of a particular answer.
+            let mut frozen = inputs.clone();
+            frozen.remove("submission.json");
+            frozen.remove("candidate");
+            return Ok(digest(&serde_json::to_vec(&(
+                "tho.assignment.v1",
+                self,
+                frozen,
+            ))?));
+        }
         // Fixed field order and a sorted role map form the v1 encoding.
         Ok(digest(&serde_json::to_vec(&("tho.plan.v1", self, inputs))?))
     }
@@ -94,6 +109,13 @@ impl Plan {
                     .bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         };
+        let proposal = match (&e.submission, &e.assignment) {
+            (Some(submission), None) => {
+                inputs.get("submission.json") == Some(&digest(&serde_json::to_vec(submission)?))
+            }
+            (None, Some(assignment)) => s.environment_sha256.is_some() && assignment.valid(),
+            _ => false,
+        };
         if e.version != 1
             || !valid_name(&e.project)
             || !valid_name(&e.campaign)
@@ -109,7 +131,7 @@ impl Plan {
             || !valid_digest(&s.campaign_sha256)
             || !valid_digest(&s.evaluator_sha256)
             || !s.environment_sha256.as_ref().is_none_or(valid_digest)
-            || inputs.get("submission.json") != Some(&digest(&serde_json::to_vec(&e.submission)?))
+            || !proposal
             || self.plan_id != e.identity(inputs)?
         {
             return Err(Error::Invalid(

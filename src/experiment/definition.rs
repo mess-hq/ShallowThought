@@ -1,18 +1,21 @@
 //! Authoring files are read only for inspection and new submissions.
 //! A service request carries the client's selection, never the client's cwd.
 
+mod pinned;
 mod starter;
 pub(crate) use starter::init;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf, absolute};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use super::bundle::{Checks, FILE_LIMIT, Submission, digest, parent, read};
+use super::bundle::{Checks, FILE_LIMIT, Material, Submission, digest, parent, read};
 use super::plan::{Effective, Plan, Sources, valid_name};
-use super::process::{BUDGET, LIMIT};
+use super::process::{BUDGET, LIMIT, search_path};
+use super::worker::{Assignment, EVENT_LIMIT, MAX_ATTEMPTS, Runtime};
 use super::{Error, Experiment, Step};
 
 const DEFINITION_LIMIT: usize = 64 * 1024;
@@ -31,10 +34,19 @@ struct Project {
 #[serde(deny_unknown_fields)]
 struct Campaign {
     version: u32,
-    claim: String,
-    candidate: String,
+    claim: Option<String>,
+    candidate: Option<String>,
+    assignment: Option<Task>,
     evaluator: String,
     budget_seconds: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Task {
+    question: String,
+    revision: String,
+    output: String,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +61,7 @@ struct Evaluator {
 struct Environment {
     version: u32,
     max_elapsed_seconds: Option<u64>,
+    worker: Option<Runtime>,
 }
 
 fn invalid(path: &Path, field: &str, reason: impl std::fmt::Display) -> Error {
@@ -202,16 +215,16 @@ impl Source {
         }
     }
 
-    pub(super) fn resolve(&self) -> Result<(Experiment, Option<Plan>), Error> {
+    pub(super) fn resolve(&self, path: &OsStr) -> Result<(Material, Option<Plan>), Error> {
         match self {
-            Self::File(path) => Ok((Experiment::load(path, false)?, None)),
+            Self::File(path) => Ok((Material::Ready(Experiment::load(path, false)?), None)),
             Self::Named {
                 project,
                 campaign,
                 environment,
             } => {
                 let (experiment, plan) =
-                    ProjectFiles::open(project, environment.as_deref())?.resolve(campaign)?;
+                    ProjectFiles::open(project, environment.as_deref())?.resolve(campaign, path)?;
                 Ok((experiment, Some(plan)))
             }
         }
@@ -248,6 +261,7 @@ struct ProjectFiles<'a> {
     source: PathBuf,
     environment_sha256: Option<String>,
     max_elapsed_seconds: Option<u64>,
+    worker: Option<Runtime>,
 }
 
 impl<'a> ProjectFiles<'a> {
@@ -281,7 +295,7 @@ impl<'a> ProjectFiles<'a> {
                 format!("select an existing source directory ({})", source.display()),
             ));
         }
-        let (environment_sha256, max_elapsed_seconds) = if let Some(file) = environment {
+        let (environment_sha256, max_elapsed_seconds, worker) = if let Some(file) = environment {
             let (env, hash) = definition::<Environment>(file)?;
             version(file, env.version)?;
             if env
@@ -294,9 +308,9 @@ impl<'a> ProjectFiles<'a> {
                     format!("use 1–{} seconds", BUDGET.as_secs()),
                 ));
             }
-            (Some(hash), env.max_elapsed_seconds)
+            (Some(hash), env.max_elapsed_seconds, env.worker)
         } else {
-            (None, None)
+            (None, None, None)
         };
         Ok(Self {
             path,
@@ -305,6 +319,7 @@ impl<'a> ProjectFiles<'a> {
             source,
             environment_sha256,
             max_elapsed_seconds,
+            worker,
         })
     }
 
@@ -320,11 +335,22 @@ impl<'a> ProjectFiles<'a> {
         Ok((file, definition, hash))
     }
 
-    fn checks(&self, name: &str, file: &Path) -> Result<(Checks, String), Error> {
+    fn checks(
+        &self,
+        name: &str,
+        file: &Path,
+        revision: Option<&str>,
+        search: &OsStr,
+    ) -> Result<(Checks, String), Error> {
         let (file, evaluator, hash) = self.registered::<Evaluator>("evaluators", name, file)?;
         version(&file, evaluator.version)?;
         let contract = reference(&file, "contract", &evaluator.contract)?;
         let checks = Checks::load(|role, name| {
+            if role == "baseline"
+                && let Some(revision) = revision
+            {
+                return pinned::baseline(&self.source, revision, name, search);
+            }
             let path = if role == "contract.json" {
                 contract.clone()
             } else {
@@ -342,7 +368,7 @@ impl<'a> ProjectFiles<'a> {
         Ok((checks, hash))
     }
 
-    fn resolve(&self, name: &str) -> Result<(Experiment, Plan), Error> {
+    fn resolve(&self, name: &str, search: &OsStr) -> Result<(Material, Plan), Error> {
         let campaign = self.project.campaigns.get(name).ok_or_else(|| {
             invalid(
                 self.path,
@@ -355,9 +381,52 @@ impl<'a> ProjectFiles<'a> {
         let (file, campaign, campaign_sha256) =
             self.registered::<Campaign>("campaigns", name, campaign)?;
         version(&file, campaign.version)?;
-        if campaign.claim.trim().is_empty() {
-            return Err(invalid(&file, "claim", "supply a nonempty claim"));
-        }
+        let (submission, assignment) = match (
+            campaign.candidate,
+            campaign.claim,
+            campaign.assignment,
+        ) {
+            (Some(candidate), Some(claim), None) => {
+                if claim.trim().is_empty() {
+                    return Err(invalid(&file, "claim", "supply a nonempty claim"));
+                }
+                (Some(Submission { candidate, claim }), None)
+            }
+            (None, None, Some(task)) => {
+                let runtime = self.worker.ok_or_else(|| {
+                    invalid(
+                        &file,
+                        "assignment",
+                        "enable a scripted worker explicitly with --environment FILE",
+                    )
+                })?;
+                let assignment = Assignment {
+                    question: task.question,
+                    revision: task.revision,
+                    output: task.output,
+                    runtime,
+                    max_attempts: MAX_ATTEMPTS,
+                    max_source_bytes: LIMIT,
+                    max_candidate_bytes: FILE_LIMIT,
+                    max_event_bytes: EVENT_LIMIT,
+                };
+                if !assignment.valid() {
+                    return Err(invalid(
+                        &file,
+                        "assignment",
+                        "supply a question of 1–4096 bytes, full lowercase Git commit ID and output = \"candidate.go\"",
+                    ));
+                }
+                (None, Some(assignment))
+            }
+            _ => {
+                return Err(invalid(
+                    &file,
+                    "campaign",
+                    "choose either candidate and claim together or an assignment",
+                ));
+            }
+        };
         let evaluator = self
             .project
             .evaluators
@@ -373,7 +442,9 @@ impl<'a> ProjectFiles<'a> {
                     ),
                 )
             })?;
-        let (checks, evaluator_sha256) = self.checks(&campaign.evaluator, evaluator)?;
+        let revision = assignment.as_ref().map(|a| a.revision.as_str());
+        let (checks, evaluator_sha256) =
+            self.checks(&campaign.evaluator, evaluator, revision, search)?;
         let sources = Sources {
             project_sha256: self.project_sha256.clone(),
             campaign_sha256,
@@ -394,27 +465,32 @@ impl<'a> ProjectFiles<'a> {
             project: self.project.name.clone(),
             campaign: name.to_owned(),
             evaluator: campaign.evaluator,
-            submission: Submission {
-                candidate: campaign.candidate,
-                claim: campaign.claim,
-            },
+            submission,
+            assignment,
             steps: Step::ORDER,
             max_elapsed_seconds: sources.ceiling(),
             budget_seconds: sources.budget(),
             output_bytes_per_stream: LIMIT,
         };
-        let submission = serde_json::to_vec(&effective.submission)?;
-        let experiment = checks
-            .with_submission(submission, |name| read(&self.source.join(name), FILE_LIMIT))
-            .map_err(|e| {
-                invalid(
-                    &file,
-                    "candidate",
-                    format!("select a single file under source. {e}"),
-                )
-            })?;
-        let plan = Plan::new(effective, sources, &experiment.inputs.digests())?;
-        Ok((experiment, plan))
+        let material = if let Some(submission) = &effective.submission {
+            Material::Ready(
+                checks
+                    .with_submission(serde_json::to_vec(submission)?, |name| {
+                        read(&self.source.join(name), FILE_LIMIT)
+                    })
+                    .map_err(|e| {
+                        invalid(
+                            &file,
+                            "candidate",
+                            format!("select a single file under source. {e}"),
+                        )
+                    })?,
+            )
+        } else {
+            Material::Awaiting(checks)
+        };
+        let plan = Plan::new(effective, sources, &material.digests())?;
+        Ok((material, plan))
     }
 }
 
@@ -426,12 +502,12 @@ pub(crate) fn validate(
     let files = ProjectFiles::open(&path, environment.as_deref())?;
     let mut selected = BTreeSet::new();
     for name in files.project.campaigns.keys() {
-        let (_, plan) = files.resolve(name)?;
+        let (_, plan) = files.resolve(name, &search_path())?;
         selected.insert(plan.effective.evaluator);
     }
     for (name, file) in &files.project.evaluators {
         if !selected.contains(name) {
-            files.checks(name, file)?;
+            files.checks(name, file, None, &search_path())?;
         }
     }
     Ok(format!(
@@ -455,15 +531,15 @@ pub(crate) fn preview(
 ) -> Result<String, Error> {
     let path = project_path(project)?;
     let files = ProjectFiles::open(&path, environment.as_deref())?;
-    let (experiment, plan) = files.resolve(name)?;
+    let (material, plan) = files.resolve(name, &search_path())?;
     let effective = &plan.effective;
-    let cases: Vec<_> = experiment
-        .contract
+    let contract = material.contract();
+    let cases: Vec<_> = contract
         .cases
         .iter()
         .map(|case| case.name.as_str())
         .collect();
-    let hashes = experiment.inputs.digests();
+    let hashes = material.digests();
     let ceiling = if plan.sources.environment_max_elapsed_seconds.is_some() {
         "environment.max_elapsed_seconds"
     } else {
@@ -488,12 +564,14 @@ pub(crate) fn preview(
             timing: &'static str,
             execution: serde_json::Value,
             runtime: serde_json::Value,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            candidate: Option<&'static str>,
         }
         return Ok(serde_json::to_string_pretty(&Preview {
             plan: &plan,
             input_sha256: hashes,
             cases,
-            workload: &experiment.contract.workload,
+            workload: &contract.workload,
             limit_sources: serde_json::json!({
                 "max_elapsed_seconds": ceiling, "budget_seconds": budget,
                 "output_bytes_per_stream": "built-in per step"
@@ -501,6 +579,7 @@ pub(crate) fn preview(
             timing: "only after both correctness checks pass",
             execution: serde_json::json!({ "trust": "local", "sandbox": false, "memory_limit": false, "network_isolation": false }),
             runtime: serde_json::json!({ "run_id": null, "deadline_unix_ms": null, "tool_version": null, "result": null }),
+            candidate: effective.assignment.as_ref().map(|_| "pending"),
         })?);
     }
     let steps = effective.steps.map(Step::name).join(" -> ");
@@ -510,14 +589,36 @@ pub(crate) fn preview(
             effective.project, effective.campaign
         ),
         format!("Plan ID      {}", plan.plan_id),
-        format!("Claim        {:?}", experiment.claim),
-        format!("Candidate    {:?}", effective.submission.candidate),
+    ];
+    if let Some(task) = &effective.assignment {
+        lines.extend([
+            format!("Question     {:?}", task.question),
+            format!("Source       {} at {}", contract.baseline, task.revision),
+            format!(
+                "Worker       {} (scripted fixture, at most {} attempts)",
+                task.runtime.name(),
+                task.max_attempts
+            ),
+            format!(
+                "Worker limits  {} source bytes, {} terminal event bytes",
+                task.max_source_bytes, task.max_event_bytes
+            ),
+            format!(
+                "Candidate    pending, only {} (up to {} bytes)",
+                task.output, task.max_candidate_bytes
+            ),
+        ]);
+    } else if let Some(proposal) = &effective.submission {
+        lines.push(format!("Claim        {:?}", proposal.claim));
+        lines.push(format!("Candidate    {:?}", proposal.candidate));
+    }
+    lines.extend([
         format!("Evaluator    {} (contract v1)", effective.evaluator),
         format!("Steps        {steps}"),
         format!("Cases        {cases:?}"),
         format!(
             "Workload     {} (only after both correctness checks pass)",
-            experiment.contract.workload
+            contract.workload
         ),
         format!(
             "Budget       {} s ({budget}), ceiling {} s ({ceiling})",
@@ -527,7 +628,7 @@ pub(crate) fn preview(
         "Runtime      run ID, deadline, tool version and result unknown until execution".into(),
         "Execution    trusted local code, no sandbox or memory limit".into(),
         "Inputs (SHA-256)".into(),
-    ];
+    ]);
     for (role, hash) in hashes {
         lines.push(format!("  {role:16} {hash}"));
     }

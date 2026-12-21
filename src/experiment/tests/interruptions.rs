@@ -23,6 +23,16 @@ const ALL: [&str; 5] = [
 ];
 
 pub(in crate::experiment) fn checkpoint(point: &str) {
+    if point == "rename"
+        && let Some(dir) = std::env::var_os("THO_TEST_WORKER_DIR")
+    {
+        let mut log = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(Path::new(&dir).join("publications"))
+            .unwrap();
+        writeln!(log, "published").unwrap();
+    }
     if std::env::var("THO_TEST_POINT").is_ok_and(|points| points.split(',').any(|p| p == point)) {
         eprintln!("ready {point}");
         std::io::stdin().read_exact(&mut [0]).unwrap();
@@ -557,6 +567,7 @@ fn status_json(output: std::process::Output) -> Value {
 
 fn cli_worker() {
     use crate::cli::{Version, run_with_terminal};
+    use std::io::IsTerminal;
     let version = Version {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: env!("THO_BUILD_COMMIT").into(),
@@ -564,13 +575,18 @@ fn cli_worker() {
         rustc: env!("THO_BUILD_RUSTC").into(),
     };
     let args = std::env::var("THO_TEST_ARGS").unwrap();
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if terminal && std::env::var_os("THO_TEST_TERMINAL").is_some() {
+        rustix::process::setsid().unwrap();
+        rustix::process::ioctl_tiocsctty(std::io::stdin()).unwrap();
+    }
     let code = run_with_terminal(
         args.split_whitespace(),
         &version,
         &mut std::io::stdout(),
         &mut std::io::stderr(),
         &AtomicBool::new(false),
-        args == "tho",
+        args == "tho" || terminal,
     );
     std::process::exit(code);
 }

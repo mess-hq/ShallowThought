@@ -93,7 +93,7 @@ struct Selection {
     /// Select this project file instead of the nearest ancestor tho.toml.
     #[arg(long, value_name = "FILE")]
     project: Option<PathBuf>,
-    /// Apply operator limits from this file to a named campaign.
+    /// Apply operator limits and optional scripted worker selection.
     #[arg(long, value_name = "FILE")]
     environment: Option<PathBuf>,
 }
@@ -102,6 +102,8 @@ struct Selection {
 enum Command {
     /// Print version and build information.
     Version,
+    #[command(hide = true)]
+    ScriptedWorker,
     /// Create an editable dedup project here, preserving existing files.
     Init,
     /// Check all local definitions and referenced inputs offline.
@@ -127,7 +129,7 @@ enum Command {
         /// Submit once and print the accepted run ID without watching.
         #[arg(long)]
         detach: bool,
-        /// Run in this process even in a terminal. Interrupting cancels.
+        /// Wait for the result even in a terminal. Interrupting cancels.
         #[arg(long, conflicts_with_all = ["detach","json"])]
         foreground: bool,
         /// Print the detached acceptance receipt as JSON.
@@ -182,6 +184,14 @@ enum Command {
         trust_local: bool,
         #[arg(value_name = "OUT_OR_RUN_ID")]
         out: PathBuf,
+    },
+    /// Authorize one retry of a specific, cleanly failed worker attempt.
+    Retry {
+        #[arg(long, required = true)]
+        trust_local: bool,
+        #[arg(value_parser=parse_run_id)]
+        run_id: String,
+        attempt_id: String,
     },
     /// Verify saved evidence and repeat the trusted correctness checks.
     Replay {
@@ -270,6 +280,7 @@ fn execute(
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
+        Command::ScriptedWorker => return Ok(crate::experiment::worker::scripted_worker(out)?),
         Command::Init => definition::init(".".as_ref())?,
         Command::Validate(selection) => {
             definition::validate(selection.project, selection.environment)?
@@ -298,7 +309,7 @@ fn execute(
                     cancel,
                 )?);
             }
-            crate::experiment::run_source(&source, &destination, &version.render(), cancel)?
+            crate::experiment::run_source(source, &destination, &version.render(), cancel)?
         }
         Command::Daemon { action } => match action {
             Daemon::Start => service::admin(Request::Start)?,
@@ -335,6 +346,20 @@ fn execute(
             }
             None => crate::experiment::resume(&out, &version.render(), cancel)?,
         },
+        Command::Retry {
+            run_id,
+            attempt_id,
+            trust_local,
+        } => service::request(
+            Request::control(
+                run_id,
+                Control::Retry {
+                    trust_local,
+                    attempt_id,
+                },
+            ),
+            false,
+        )?,
         Command::Replay { bundle, .. } => crate::experiment::replay(&bundle, cancel)?,
     };
     writeln!(out, "{message}")?;

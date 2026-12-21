@@ -1,5 +1,5 @@
-//! One request at a time changes admission. Only the evaluator runs on a
-//! worker. Its journal mutex covers dispatch and commit, never client I/O.
+//! One request at a time changes admission. A single execution thread
+//! supervises generation and evaluation. Its mutex never covers client I/O.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -12,9 +12,12 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 
 use super::super::{
-    Error, process,
+    Error,
+    bundle::Material,
+    process,
     recovery::{self, Next},
     store::{self, Managed, Store, now_ms},
+    worker,
 };
 use super::registry::{Entry, Registry};
 use super::view::{self, Snapshot};
@@ -28,14 +31,24 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(store: Store, build: String, path: OsString) -> Result<Self, Error> {
+    fn start(
+        store: Store,
+        build: String,
+        path: OsString,
+        instance: String,
+        retry: Option<String>,
+    ) -> Result<Self, Error> {
         let id = store.journal.run_id.clone();
+        let generate = matches!(store.material, Material::Awaiting(_));
         let store = Arc::new(Mutex::new(store));
         let cancel = Arc::new(AtomicBool::new(false));
-        let handle = thread::Builder::new().name("evaluation".into()).spawn({
+        let handle = thread::Builder::new().name("investigation".into()).spawn({
             let store = Arc::clone(&store);
             let cancel = Arc::clone(&cancel);
             move || {
+                if generate {
+                    worker::generate(&store, &instance, retry.as_deref(), &cancel)?;
+                }
                 let result = recovery::run_local(&store, &build, &cancel, true, &path);
                 #[cfg(test)]
                 super::super::tests::checkpoint("cleanup");
@@ -53,6 +66,7 @@ impl Worker {
 
 pub(super) struct Owner {
     build: String,
+    instance: String,
     index: Registry,
     worker: Option<Worker>,
     // These are wake-ups and transient diagnostics, never evidence. Derive
@@ -72,9 +86,10 @@ impl Drop for Owner {
 }
 
 impl Owner {
-    pub fn open(home: &Path, build: &str) -> Result<Self, Error> {
+    pub fn open(home: &Path, build: &str, instance: &str) -> Result<Self, Error> {
         let mut owner = Self {
             build: build.to_owned(),
+            instance: instance.into(),
             index: Registry::open(home)?,
             worker: None,
             expires: BTreeMap::new(),
@@ -89,11 +104,11 @@ impl Owner {
     // No authority to dispatch. A pause can become a cancellation while
     // the worker is cleaning up its cache after the last admission check.
     fn settle(&mut self, store: &mut Store) -> Result<(), Error> {
-        if store.journal.pending.is_some() || published(store) {
+        if store.journal.outstanding() || settled(store) {
             return Ok(());
         }
         match recovery::advance(store, false) {
-            Ok(Next::Paused | Next::Need(_)) => {
+            Ok(Next::Paused | Next::Need(_) | Next::Generate) => {
                 self.expires
                     .insert(store.journal.run_id.clone(), store.journal.deadline_ms);
             }
@@ -170,7 +185,7 @@ impl Owner {
             let run = entry
                 .open(true)
                 .map_err(|e| invalid(format!("busy: cannot account for {}: {e}", entry.id)))?;
-            if run.active || !published(&run) {
+            if run.active || !settled(&run) {
                 return Err(invalid(format!(
                     "busy: slot held by {}. Inspect with tho status {}",
                     entry.id, entry.id
@@ -180,8 +195,14 @@ impl Owner {
         Ok(())
     }
 
-    fn launch(&mut self, store: Store, path: OsString) -> Result<(), Error> {
-        let worker = Worker::start(store, self.build.clone(), path)?;
+    fn launch(&mut self, store: Store, path: OsString, retry: Option<String>) -> Result<(), Error> {
+        let worker = Worker::start(
+            store,
+            self.build.clone(),
+            path,
+            self.instance.clone(),
+            retry,
+        )?;
         self.expires.remove(&worker.id);
         self.errors.remove(&worker.id);
         self.worker = Some(worker);
@@ -233,7 +254,7 @@ impl Owner {
         #[cfg(test)]
         super::super::tests::checkpoint("reserved");
         let frozen = match Store::freeze(
-            submission,
+            || submission.resolve(&search),
             &out,
             &self.build,
             || process::context(&search),
@@ -263,7 +284,7 @@ impl Owner {
         let reply = accepted(&store);
         #[cfg(test)]
         super::super::tests::checkpoint("dispatch");
-        self.launch(store, search).map_err(|e| {
+        self.launch(store, search, None).map_err(|e| {
             invalid(format!(
                 "{} accepted, dispatch failed ({e}). Inspect with tho status {}",
                 entry.id, entry.id
@@ -275,11 +296,14 @@ impl Owner {
     }
 
     fn control(&mut self, id: &str, control: Control, path: OsString) -> Result<(), Error> {
-        let resume = match control {
+        let resume = match &control {
             Control::Resume { trust_local: false } => {
                 return Err(invalid("resume requires --trust-local"));
             }
-            Control::Resume { trust_local: true } => true,
+            Control::Retry {
+                trust_local: false, ..
+            } => return Err(invalid("retry requires --trust-local")),
+            Control::Resume { .. } | Control::Retry { .. } => true,
             _ => false,
         };
         let entry = self.index.lookup(id)?;
@@ -287,6 +311,9 @@ impl Owner {
             let mut store = recovery::lock(&worker.store)?;
             store.verify_owner()?;
             entry.verify(&store)?;
+            if matches!(control, Control::Retry { .. }) {
+                return Err(invalid("worker retry requires a settled failed attempt"));
+            }
             if resume {
                 return match store.journal.managed {
                     Some(Managed::Open) => Ok(()),
@@ -296,7 +323,7 @@ impl Owner {
                     _ => Err(invalid("cancellation is permanent")),
                 };
             }
-            persist(&mut store, control)?;
+            persist(&mut store, &control)?;
             if control == Control::Cancel {
                 worker.cancel.store(true, Ordering::Relaxed);
             }
@@ -304,15 +331,26 @@ impl Owner {
         }
         let mut store = self.index.open_owned(&entry)?;
         if !resume {
-            persist(&mut store, control)?;
+            persist(&mut store, &control)?;
         }
-        if store.journal.pending.is_some() {
+        if store.journal.outstanding() {
             return if control == Control::Cancel {
                 Ok(())
+            } else if store.journal.pending_worker().is_some() {
+                Err(invalid(worker::UNCERTAIN))
             } else {
                 Err(invalid(recovery::UNCERTAIN))
             };
         }
+        let retry = match control {
+            Control::Retry { attempt_id, .. } => {
+                if store.journal.retry_id() != Some(&attempt_id) || store.journal.closed.is_some() {
+                    return Err(invalid("stale or unauthorized worker retry"));
+                }
+                Some(attempt_id)
+            }
+            _ => None,
+        };
         match recovery::advance(&mut store, false) {
             result @ (Ok(Next::Done(_)) | Err(Error::Unresolved(_))) => {
                 self.errors.remove(id);
@@ -321,18 +359,32 @@ impl Owner {
                 return if resume { result.map(|_| ()) } else { Ok(()) };
             }
             Err(error) => return Err(error),
-            Ok(Next::Paused | Next::Need(_)) => {
+            Ok(Next::Paused | Next::Need(_) | Next::Generate) => {
                 // A restored journal may have missed startup reconciliation.
                 self.expires
                     .insert(id.to_owned(), store.journal.deadline_ms);
             }
         }
         if resume {
+            if store.journal.managed == Some(Managed::Paused) && store.journal.retry_id().is_some()
+            {
+                if retry.is_some() {
+                    return Err(invalid("paused. Use trusted resume before retry"));
+                }
+                // Clear the pause without authorizing a second attempt.
+                store.journal.managed = Some(Managed::Open);
+                return store.save();
+            }
+            if store.journal.retry_id() != retry.as_deref() {
+                return Err(invalid(
+                    "explicit worker retry required. Inspect tho status by ID",
+                ));
+            }
             self.available(Some(id))?;
             recovery::check_context(&store, &self.build, || process::context(&path))?;
             store.journal.managed = Some(Managed::Open);
             store.save()?;
-            self.launch(store, path)?;
+            self.launch(store, path, retry)?;
         }
         Ok(())
     }
@@ -387,18 +439,20 @@ pub(super) fn accepted(store: &Store) -> Reply {
     }
 }
 
-fn published(store: &Store) -> bool {
-    store
-        .journal
-        .publication
-        .as_ref()
-        .is_some_and(|p| p.acknowledged)
-        && store.journal.pending.is_none()
+fn settled(store: &Store) -> bool {
+    store.journal.worker_failed()
+        || (store
+            .journal
+            .publication
+            .as_ref()
+            .is_some_and(|p| p.acknowledged)
+            && !store.journal.outstanding())
 }
 
-fn persist(store: &mut Store, control: Control) -> Result<(), Error> {
+fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
     let journal = &mut store.journal;
-    if journal.publication.is_some()
+    if journal.worker_failed()
+        || journal.publication.is_some()
         || journal.closed.is_some()
         || journal.managed == Some(Managed::Cancelled)
     {
@@ -407,7 +461,7 @@ fn persist(store: &mut Store, control: Control) -> Result<(), Error> {
     let state = match control {
         Control::Pause => Managed::Paused,
         Control::Cancel => Managed::Cancelled,
-        Control::Resume { .. } => return Err(invalid("unexpected resume")),
+        Control::Resume { .. } | Control::Retry { .. } => return Err(invalid("unexpected resume")),
     };
     if journal.managed != Some(state) {
         let prev = journal.managed.replace(state);
