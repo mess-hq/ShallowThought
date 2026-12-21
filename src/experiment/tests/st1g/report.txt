@@ -1,0 +1,27 @@
+PASSED — 6 correctness cases
+baseline  17747209 ns
+candidate 1136083 ns
+One fixed workload, descriptive timings only.
+Tool: go version go1.27.4 darwin/arm64
+Build: tho 0.1.0 (f220b6a22fb2, 2026-12-21, rustc 1.100.1)
+Plan ID: ce1ec6afe049d52241bae23339214c2e38d330e028268956bf5d0f9f82035252
+Campaign: dedup / propose (evaluator dedup, budget 240 s)
+Run run-fb156d66c580887bb547a3945e33797b (deadline 1797868802569 Unix ms)
+Question "Can a set preserve first-occurrence order?"
+Source 09feee4acbdc6de65247d11e1d50f78c728f6527
+Codex CLI 0.179.0 (operator declared), read-only, requested model test-model
+Local execution approval 5786b908e2a9b474608a8155fd9282ac819a0d5f6e6111675e891c02c420e602
+Attempt 23e67de8c929974b451b10f6c3ca8ccc (owner ".tmp1GrWaSaRwHXYF7lEzy5xTifZ", 245 ms) candidate accepted for independent evaluation
+Observed model unknown, termination exit 0
+Token usage 400 input (100 cached, 0 written to cache), 200 output (30 reasoning) tokens
+Candidate SHA-256 5786b908e2a9b474608a8155fd9282ac819a0d5f6e6111675e891c02c420e602
+Worker claim "Preserves first occurrences."
+
+Cases and workload: contract.json
+Proposal: submission.json and candidate
+Reference: baseline
+Checks: evaluator and evaluate.sh
+Commands, status and SHA-256 digests: record.json
+Raw output for each attempted step: <step>.stdout and <step>.stderr
+
+One Codex CLI generation attempt. The operator reports the CLI version. Read-only requests and separate workspaces do not guarantee blind evaluation. Internal transport retries and cost are unknown. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup.

@@ -1,0 +1,158 @@
+{
+  "version": 4,
+  "tho": "tho 0.1.0 (f220b6a22fb2, 2026-12-21, rustc 1.100.1)",
+  "deadline_seconds": 240,
+  "plan": {
+    "plan_id": "ce1ec6afe049d52241bae23339214c2e38d330e028268956bf5d0f9f82035252",
+    "effective": {
+      "version": 1,
+      "project": "dedup",
+      "campaign": "propose",
+      "evaluator": "dedup",
+      "assignment": {
+        "question": "Can a set preserve first-occurrence order?",
+        "revision": "09feee4acbdc6de65247d11e1d50f78c728f6527",
+        "output": "candidate.go",
+        "runtime": "codex",
+        "codex": {
+          "executable_sha256": "9f6bcb173b04295473dc7a5eb65541cbe01d65aae8682e35ac7ceb96f3ab0f4e",
+          "cli_version": "0.179.0",
+          "model": "test-model",
+          "sandbox": "read-only"
+        },
+        "max_attempts": 1,
+        "max_source_bytes": 65536,
+        "max_candidate_bytes": 1048576,
+        "max_event_bytes": 4096
+      },
+      "steps": [
+        "version",
+        "baseline",
+        "candidate",
+        "baseline-time",
+        "candidate-time"
+      ],
+      "max_elapsed_seconds": 300,
+      "budget_seconds": 240,
+      "output_bytes_per_stream": 65536
+    },
+    "sources": {
+      "project_sha256": "59532925d665ffc7cdad478066b678d802abb163235e01fdd94f869e093e7942",
+      "campaign_sha256": "1d615b897cc5a9357e09e7d4091ca9e0b7264427e4de9f6b05600a6144989b45",
+      "evaluator_sha256": "30bdb3fdc4f9a71ba6b0173cf7a262819d3b019af1d94472df62272382397dfe",
+      "environment_sha256": "cd902c0b064fe63fb5d929a15f4958dff4bc2ea402f6fa61357417428a919e9f",
+      "environment_max_elapsed_seconds": null,
+      "campaign_budget_seconds": 240
+    }
+  },
+  "worker": {
+    "run_id": "run-fb156d66c580887bb547a3945e33797b",
+    "deadline_unix_ms": 1797868802569,
+    "attempts": [
+      {
+        "id": "23e67de8c929974b451b10f6c3ca8ccc",
+        "owner": ".tmp1GrWaSaRwHXYF7lEzy5xTifZ",
+        "started_ms": 1797868562623,
+        "usage": {
+          "input_tokens": 400,
+          "cached_input_tokens": 100,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 200,
+          "reasoning_output_tokens": 30
+        },
+        "completion": {
+          "elapsed_ms": 245,
+          "status": {
+            "exit": 0
+          },
+          "stdout": "{\"assignment_id\":\"ce1ec6afe049d52241bae23339214c2e38d330e028268956bf5d0f9f82035252\",\"attempt_id\":\"23e67de8c929974b451b10f6c3ca8ccc\",\"result\":{\"kind\":\"completed\",\"claim\":\"Preserves first occurrences.\",\"candidate_sha256\":\"5786b908e2a9b474608a8155fd9282ac819a0d5f6e6111675e891c02c420e602\"}}",
+          "stderr": "",
+          "disposition": "accepted"
+        }
+      }
+    ],
+    "approved_candidate_sha256": "5786b908e2a9b474608a8155fd9282ac819a0d5f6e6111675e891c02c420e602"
+  },
+  "input_sha256": {
+    "baseline": "7f826596bae05737c4637cd444336eca1120d05fcd2eb347fb8401f9eb1799a7",
+    "candidate": "5786b908e2a9b474608a8155fd9282ac819a0d5f6e6111675e891c02c420e602",
+    "contract.json": "b3c679039a344c22970c44afb1cd4da63ede8d763025405e05f8877cab134b5f",
+    "evaluate.sh": "c08300829fd3eed88f10d4cac3c96e75d36c1a3d87918db8c6fdda6d8d74520a",
+    "evaluator": "74d8142a6b47c8479e0c54630bda0c557ff5b818d4b916a5f7acca5ed29b318d",
+    "submission.json": "79a446163a5cb9b2db6be0a01c4bfbe608db0fed1d1e6154e6e80d3fcf53dec7"
+  },
+  "attempts": [
+    {
+      "step": "version",
+      "command": [
+        "/bin/sh",
+        "./evaluate.sh",
+        "version"
+      ],
+      "elapsed_ms": 18,
+      "status": {
+        "exit": 0
+      },
+      "stdout_sha256": "c6f1c8d54aedc3afa72560d934397ad6c33b28f1b4d3546ec53176439b2397d5",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "step": "baseline",
+      "command": [
+        "/bin/sh",
+        "./evaluate.sh",
+        "check"
+      ],
+      "elapsed_ms": 2347,
+      "status": {
+        "exit": 0
+      },
+      "stdout_sha256": "c2921522df3a382fa5a92da6f7fb04598190ba365a458218b8471cd72221867d",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "step": "candidate",
+      "command": [
+        "/bin/sh",
+        "./evaluate.sh",
+        "check"
+      ],
+      "elapsed_ms": 363,
+      "status": {
+        "exit": 0
+      },
+      "stdout_sha256": "c2921522df3a382fa5a92da6f7fb04598190ba365a458218b8471cd72221867d",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "step": "baseline-time",
+      "command": [
+        "/bin/sh",
+        "./evaluate.sh",
+        "time"
+      ],
+      "elapsed_ms": 383,
+      "status": {
+        "exit": 0
+      },
+      "stdout_sha256": "745def77f2461c48174c890d8925d9deb8c15fc7d11ceef771ebdf161c002e33",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "step": "candidate-time",
+      "command": [
+        "/bin/sh",
+        "./evaluate.sh",
+        "time"
+      ],
+      "elapsed_ms": 363,
+      "status": {
+        "exit": 0
+      },
+      "stdout_sha256": "3021b8e4d8b998c1be836375ecac04af01b3e58d99a25eaef982f3781c32f929",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "verdict": "passed",
+  "limitations": "One Codex CLI generation attempt. The operator reports the CLI version. Read-only requests and separate workspaces do not guarantee blind evaluation. Internal transport retries and cost are unknown. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup."
+}
