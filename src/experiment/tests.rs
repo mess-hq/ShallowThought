@@ -101,6 +101,7 @@ fn passing(_: &Inputs, step: Step) -> Capture {
         Step::BaselineTime => success(r#"{"nanoseconds":50}"#),
         // A slower candidate still passes correctness.
         Step::CandidateTime => success(r#"{"nanoseconds":70}"#),
+        Step::FollowUpBaseline | Step::FollowUpCandidate => panic!("unexpected follow-up"),
     }
 }
 

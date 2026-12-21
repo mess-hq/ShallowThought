@@ -1,0 +1,9 @@
+version = 1
+name = "quoting"
+source = "."
+
+[campaigns]
+quoting = "quoting.toml"
+
+[evaluators]
+strings = "strings.toml"

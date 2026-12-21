@@ -1,0 +1,148 @@
+//! A supplied implementation and a closed set of correctness probes. All
+//! policy inputs travel in the plan. Only the chosen case reaches a child.
+
+mod evidence;
+mod render;
+mod selection;
+
+pub(super) use evidence::{Finding, Selection, assess_probes, repeat};
+pub(super) use render::report;
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use super::evaluate::{Case, Contract, Sample};
+use super::{Error, Step, plan::valid_name};
+use selection::Predictions;
+
+// Keep the decision, two complete observations and the portable report
+// bounded independently of the legacy evaluator's larger stream limit.
+const SAMPLE_LIMIT: usize = 1024;
+const COUNT_LIMIT: usize = 16;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Rule {
+    MinimaxV1,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Spec {
+    pub question: String,
+    pub first: String,
+    pub rule: Rule,
+    pub predictions: Predictions,
+}
+
+impl Spec {
+    pub fn validate(&self, contract: &Contract) -> Result<(), Error> {
+        let valid_count = 2..=COUNT_LIMIT;
+
+        if self.question.trim().is_empty()
+            || self.question.len() > 4096
+            || !valid_count.contains(&self.predictions.len())
+            || !valid_count.contains(&contract.cases.len())
+        {
+            return Err(Error::Invalid(format!(
+                "supply a question of 1–4096 bytes, 2–{COUNT_LIMIT} hypotheses and 2–{COUNT_LIMIT} probes"
+            )));
+        }
+
+        let mut probes = BTreeSet::new();
+        let mut inputs = BTreeSet::new();
+        let valid = contract.cases.iter().all(|case| {
+            valid_name(&case.name)
+                && probes.insert(&case.name)
+                && bytes(&case.input).is_some_and(|b| inputs.insert(b))
+                && bytes(&case.expected).is_some()
+        });
+
+        if !valid {
+            return Err(Error::Invalid(format!(
+                "use unique probe IDs and inputs, with input and expected byte arrays up to {SAMPLE_LIMIT} bytes"
+            )));
+        }
+
+        if !probes.contains(&self.first) {
+            return Err(Error::Invalid("first must name a contract probe".into()));
+        }
+
+        if self.predictions.iter().any(|(id, row)| {
+            !valid_name(id)
+                || !probes.iter().copied().eq(row.keys())
+                || row.values().any(|b| b.len() > SAMPLE_LIMIT)
+        }) {
+            return Err(Error::Invalid(format!(
+                "use valid hypothesis IDs and one prediction of up to {SAMPLE_LIMIT} bytes per probe"
+            )));
+        }
+
+        Ok(())
+    }
+
+    pub fn probe<'a>(
+        &'a self,
+        selection: Option<&'a Selection>,
+        step: Step,
+    ) -> Result<Option<&'a str>, Error> {
+        match step {
+            Step::Version => Ok(None),
+            Step::Baseline | Step::Candidate => Ok(Some(&self.first)),
+            Step::FollowUpBaseline | Step::FollowUpCandidate => selection
+                .map(|s| Some(s.probe.as_str()))
+                .ok_or_else(|| Error::Invalid("missing committed follow-up".into())),
+            _ => Err(Error::Invalid(
+                "timing is unavailable for an investigation".into(),
+            )),
+        }
+    }
+}
+
+pub(super) fn steps(spec: Option<&Spec>) -> [Step; 5] {
+    if spec.is_some() {
+        Step::INVESTIGATION
+    } else {
+        Step::ORDER
+    }
+}
+
+pub(super) fn valid_attempt_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn bytes(sample: &Sample) -> Option<Vec<u8>> {
+    let Sample::List(values) = sample else {
+        return None;
+    };
+
+    if values.len() > SAMPLE_LIMIT {
+        return None;
+    }
+
+    values.iter().map(|&n| u8::try_from(n).ok()).collect()
+}
+
+fn case<'a>(contract: &'a Contract, probe: &str) -> Result<&'a Case, Error> {
+    contract
+        .cases
+        .iter()
+        .find(|c| c.name == probe)
+        .ok_or_else(|| Error::Invalid("unknown frozen probe".into()))
+}
+
+pub(super) fn project(contract: &Contract, probe: &str) -> Result<Contract, Error> {
+    Ok(Contract {
+        version: contract.version,
+        baseline: contract.baseline.clone(),
+        evaluator: contract.evaluator.clone(),
+        cases: vec![case(contract, probe)?.clone()],
+        // A v1 workload can itself refer to other cases. It has no place
+        // in a single correctness probe.
+        workload: serde_json::json!({}),
+    })
+}

@@ -14,7 +14,7 @@ use serde_json::json;
 use super::bundle::{self, Bundle, Material};
 use super::process::{self, Status};
 use super::store::{Managed, Publication, Store, now_ms};
-use super::{Assessment, Capture, Error, Failure, Local, Step, assess, report, verdict};
+use super::{Capture, Error, Local, Review, Step, investigation::Finding, report};
 use super::{plan::Plan, worker};
 
 /// Continue only trusted frozen code, or finish a pending publication.
@@ -81,7 +81,15 @@ pub(super) fn run_local(
                 Ok(local) => local,
                 Err(e) => return Ok(Capture::stopped(Status::Io(e.to_string()))),
             };
-            let running = match local.start(&store.experiment()?.inputs, step) {
+
+            let inputs = &store.experiment()?.inputs;
+            let single = store
+                .journal
+                .probe(step)?
+                .map(|probe| inputs.for_probe(probe))
+                .transpose()?;
+
+            let running = match local.start(single.as_ref().unwrap_or(inputs), step) {
                 Ok(child) => child,
                 Err(status) => return Ok(Capture::stopped(status)),
             };
@@ -92,14 +100,14 @@ pub(super) fn run_local(
 }
 
 pub(super) struct Outcome {
-    pub result: Result<Assessment, Failure>,
+    pub review: Review,
     bundle: Bundle,
     sha256: String,
 }
 
 pub(super) enum Progress {
     Awaiting,
-    Need(Step),
+    Need(Step, Option<Box<Finding>>),
     Done(Box<Outcome>),
 }
 
@@ -116,47 +124,47 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
         .map(|c| &c.intent)
         .chain(&journal.pending)
     {
-        if intent.command != intent.step.command() || !ids.insert(&intent.id) {
+        if intent.command != intent.step.command()
+            || !ids.insert(&intent.id)
+            || (journal.investigation().is_some()
+                && !super::investigation::valid_attempt_id(&intent.id))
+        {
             return Err(Error::Invalid(
                 "invalid command or duplicate attempt".into(),
             ));
         }
     }
 
-    let mut tape = journal.completed.iter().peekable();
-    let mut missing = None;
-    let result = assess(&experiment.inputs.checks.spec, true, |step| {
-        if let Some(c) = tape.next_if(|c| c.intent.step == step) {
-            return Some(c.capture.clone());
-        }
+    let review = Review::journal(journal, &experiment.inputs.checks.spec)?;
+    let selection = review.finding.as_ref().and_then(|f| f.selection.as_ref());
 
-        missing = Some(step);
-        journal.closed.clone().map(Capture::stopped)
-    });
-
-    if tape.next().is_some()
+    if selection != journal.selection.as_ref()
         || journal
             .pending
             .as_ref()
-            .is_some_and(|p| missing != Some(p.step))
-        || (journal.closed.is_some()
-            && (missing.is_none()
-                || journal.pending.is_some()
-                || !matches!(journal.closed, Some(Status::Timeout | Status::Cancelled))))
+            .is_some_and(|p| review.missing != Some(p.step) || journal.closed.is_some())
     {
         return Err(Error::Invalid("inconsistent recovery prefix".into()));
     }
 
-    if let (Some(step), None) = (missing, &journal.closed) {
+    if let (Some(step), None) = (review.missing, &journal.closed) {
         if journal.publication.is_some() {
             return Err(Error::Invalid(
                 "publication with incomplete evidence".into(),
             ));
         }
 
-        return Ok(Progress::Need(step));
+        return Ok(Progress::Need(step, review.finding));
     }
 
+    finish_evidence(experiment, journal, review)
+}
+
+fn finish_evidence(
+    experiment: &super::Experiment,
+    journal: &super::store::Journal,
+    review: Review,
+) -> Result<Progress, Error> {
     let mut bundle = Bundle::new(&experiment.inputs, &journal.build, journal.plan.as_ref());
 
     if journal.assignment().is_some() {
@@ -168,18 +176,40 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
         });
     }
 
+    if let Some(finding) = review.finding.as_deref() {
+        bundle.include_investigation(bundle::InvestigationEvidence {
+            run_id: journal.run_id.clone(),
+            deadline_unix_ms: journal.deadline_ms,
+            approved_plan_id: journal
+                .approved_plan_id
+                .clone()
+                .ok_or(Error::PlanApproval)?,
+            closed: journal.closed.clone(),
+            finding: finding.clone(),
+        });
+    }
+
     for c in &journal.completed {
-        bundle.append(c.intent.step, c.elapsed_ms, &c.capture);
+        let id = review.finding.as_ref().map(|_| c.intent.id.as_str());
+        bundle.append(
+            c.intent.step,
+            c.elapsed_ms,
+            &c.capture,
+            id,
+            journal.probe(c.intent.step)?,
+        );
     }
 
     // v1 represents a pre-spawn stop as a failed step with empty streams.
     // Keep it distinct from an admitted attempt in the recovery log.
-    if let (Some(step), Some(status)) = (missing, &journal.closed) {
-        bundle.append(step, 0, &Capture::stopped(status.clone()));
+    if review.finding.is_none()
+        && let (Some(step), Some(status)) = (review.missing, &journal.closed)
+    {
+        bundle.append(step, 0, &Capture::stopped(status.clone()), None, None);
     }
 
-    bundle.record.verdict = verdict(&result);
-    let sha256 = bundle.seal(report(experiment, &bundle.record, &result))?;
+    bundle.record.verdict = review.verdict();
+    let sha256 = bundle.seal(report(experiment, &bundle.record, &review.result))?;
 
     if journal
         .publication
@@ -190,7 +220,7 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
     }
 
     Ok(Progress::Done(Box::new(Outcome {
-        result,
+        review,
         bundle,
         sha256,
     })))
@@ -244,8 +274,8 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
     let store = Store::open(out, true)?;
     let journal = &store.journal;
 
-    if journal.assignment().is_some() {
-        return super::service::worker_status(&store, json);
+    if journal.assignment().is_some() || journal.investigation().is_some() {
+        return super::service::managed_status(&store, json);
     }
 
     let progress = progress(&store)?;
@@ -253,8 +283,8 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
     let expired = now_ms()? >= journal.deadline_ms;
     let (next, result) = match &progress {
         Progress::Awaiting => return Err(Error::Invalid("missing assignment".into())),
-        Progress::Need(step) => (Some(*step), None),
-        Progress::Done(outcome) => (None, Some(verdict(&outcome.result))),
+        Progress::Need(step, _) => (Some(*step), None),
+        Progress::Done(outcome) => (None, Some(outcome.review.verdict())),
     };
     let action = if store.active {
         "wait for the active owner"
@@ -426,7 +456,7 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
                 return publish(store, *outcome, publication).map(Next::Done);
             }
             Progress::Awaiting => Next::Generate,
-            Progress::Need(step) => Next::Need(step),
+            Progress::Need(step, _) => Next::Need(step),
         };
         let cancelled = cancel || store.journal.managed == Some(Managed::Cancelled);
 
@@ -503,9 +533,21 @@ fn execute(
         let id = store.begin(step)?;
         #[cfg(test)]
         super::tests::checkpoint("intent");
+
+        #[cfg(test)]
+        if step == Step::FollowUpBaseline {
+            super::tests::checkpoint("follow-up-intent");
+        }
+
         let start = Instant::now();
         let capture = invoke(store, step, deadline)?;
         lock(owner)?.complete(&id, start.elapsed(), capture)?;
+
+        #[cfg(test)]
+        if step == Step::Candidate && lock(owner)?.journal.selection.is_some() {
+            super::tests::checkpoint("selected");
+        }
+
         #[cfg(test)]
         super::tests::checkpoint(step.name());
     }
@@ -540,10 +582,11 @@ fn publish(store: &mut Store, outcome: Outcome, publication: Destination) -> Res
         store.save()?;
     }
 
-    let mut description = outcome
-        .result
-        .map_err(|e| Error::Unresolved(e.to_string()))?
-        .describe();
+    let mut description = outcome.review.describe();
+
+    if outcome.review.result.is_err() {
+        return Err(Error::Unresolved(description));
+    }
 
     if let Some(id) = store.journal.plan_id() {
         description.push_str(&format!("\nPlan ID      {id}"));

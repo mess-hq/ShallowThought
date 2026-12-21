@@ -5,9 +5,11 @@
 mod bundle;
 pub(crate) mod definition;
 mod evaluate;
+mod investigation;
 mod plan;
 mod process;
 mod recovery;
+mod review;
 pub(crate) mod service;
 mod store;
 pub(crate) mod worker;
@@ -25,6 +27,7 @@ use bundle::{Experiment, Inputs, Record, Saved};
 use definition::Source;
 use evaluate::{Assessment, Failure, Step, Verdict, assess};
 use process::{Capture, Local};
+use review::Review;
 
 // Scratch, staging and the published bundle can contain source and diagnostics.
 fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
@@ -39,8 +42,14 @@ fn private_dir(parent: &Path) -> std::io::Result<tempfile::TempDir> {
 pub enum Error {
     #[error("resume with a provider grant or --candidate-sha256 requires a managed run ID")]
     ManagedIdRequired,
-    #[error("--project and --environment require a campaign name. Omit them for a JSON path")]
+    #[error(
+        "--project and --environment require a campaign name. Omit them and --approve-plan for a JSON path"
+    )]
     CampaignOptionsOnFile,
+    #[error("review 'tho plan' and supply --approve-plan with the matching investigation plan ID")]
+    PlanApproval,
+    #[error("--approve-plan requires a campaign with an investigation")]
+    UnexpectedPlanApproval,
     #[error(
         "ambiguous submission {campaign}. Use ./{campaign} for the file or --project {} for the campaign",
         project.display()
@@ -83,8 +92,12 @@ pub(crate) fn run_source(
 ) -> Result<String, Error> {
     let (material, plan) = submission.resolve(&process::search_path())?;
 
-    if matches!(material, bundle::Material::Awaiting(_)) {
-        // Even a waiting script must share the managed writer slot.
+    if matches!(material, bundle::Material::Awaiting(_))
+        || plan
+            .as_ref()
+            .is_some_and(|p| p.effective.investigation.is_some())
+    {
+        // Even a waiting script must share the managed execution slot.
         return service::foreground(submission, out, material.identity(plan.as_ref())?, cancel);
     }
 
@@ -108,17 +121,15 @@ fn run_with(
     )
 }
 
-fn verdict(result: &Result<Assessment, Failure>) -> Verdict {
-    result
-        .as_ref()
-        .map_or(Verdict::Unresolved, Assessment::verdict)
-}
-
 fn report(
     experiment: &Experiment,
     record: &Record,
     result: &Result<Assessment, Failure>,
 ) -> String {
+    if let Some(evidence) = &record.investigation {
+        return investigation::report(record, evidence, result);
+    }
+
     let description = match result {
         Ok(assessment) => format!("{}\nTool: {}", assessment.describe(), assessment.tool),
         Err(error) => format!("UNRESOLVED — {error}"),
@@ -259,6 +270,22 @@ fn claim_preview(claim: &str) -> String {
     text
 }
 
+/// Recompute the saved result and check the rendered report. No execution,
+/// private state or work tree is needed, even for an unresolved run.
+pub fn verify(bundle: &Path, json: bool) -> Result<String, Error> {
+    let saved = Saved::open(bundle)?;
+    Review::saved(&saved)?;
+
+    if json {
+        return Ok(serde_json::to_string(&saved.record)?);
+    }
+
+    Ok(format!(
+        "VERIFIED — saved evidence only\n{}",
+        String::from_utf8_lossy(&saved.report).trim_end()
+    ))
+}
+
 /// Verify and recompute before executing any code. Call only for a bundle
 /// whose code the user has explicitly agreed to run on this host.
 pub fn replay(bundle: &Path, cancel: &AtomicBool) -> Result<String, Error> {
@@ -281,38 +308,27 @@ fn replay_saved(
     saved: Saved,
     mut invoke: impl FnMut(&Inputs, Step) -> Capture,
 ) -> Result<String, Error> {
-    let Saved {
-        experiment,
-        record,
-        observations,
-        report: saved_report,
-    } = saved;
-    let mut tape = observations.into_iter().peekable();
-    let result = assess(&experiment.inputs.checks.spec, true, |step| {
-        tape.next_if(|(expected, _)| *expected == step)
-            .map(|(_, capture)| capture)
-    });
+    let review = Review::saved(&saved)?;
+    let recorded = review
+        .result
+        .map_err(|e| Error::Unresolved(format!("saved run: {e}")))?;
+    let experiment = saved.experiment;
 
-    if tape.peek().is_some() || matches!(result, Err(Failure::Missing(_))) {
-        return Err(Error::Invalid(
-            "inconsistent sequence of observations".into(),
+    if let Some(finding) = review.finding {
+        let tool = investigation::repeat(&experiment.inputs, &finding, invoke)?;
+        return Ok(format!(
+            "REPLAY AGREES — verified decision and repeated correctness checks\n{}\nRecorded tool: {}\nReplay tool: {}",
+            finding.describe(),
+            recorded.tool,
+            tool
         ));
     }
 
-    if record.verdict != verdict(&result) {
-        return Err(Error::Invalid(
-            "recorded verdict disagrees with observations".into(),
-        ));
-    }
-
-    if report(&experiment, &record, &result).as_bytes() != saved_report {
-        return Err(Error::Invalid("report.txt disagrees with evidence".into()));
-    }
-
-    let recorded = result.map_err(|e| Error::Unresolved(format!("saved run: {e}")))?;
-    let fresh = assess(&experiment.inputs.checks.spec, false, |step| {
-        Some(invoke(&experiment.inputs, step))
-    })
+    let fresh = assess(
+        &experiment.inputs.checks.spec,
+        evaluate::Evaluation::Correctness,
+        |step| Some(invoke(&experiment.inputs, step)),
+    )
     .map_err(|e| Error::Unresolved(format!("replay: {e}")))?;
 
     if let Some(detail) = recorded.difference(&fresh) {

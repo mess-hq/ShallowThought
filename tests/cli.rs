@@ -1,5 +1,8 @@
 //! End-to-end tests of the `tho` binary.
 
+#[path = "cli/investigation.rs"]
+mod investigation;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};

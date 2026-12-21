@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{
     Error, Step, Verdict,
+    investigation::Finding,
     process::Status,
     recovery::{self, Destination, Progress},
     store::{Intent, Managed, Store, now_ms},
-    verdict, worker,
+    worker,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -128,6 +129,8 @@ pub(super) struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worker: Option<WorkerView>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    finding: Option<Box<Finding>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     approved_candidate_sha256: Option<String>,
     step: Option<String>,
     attempt_id: Option<String>,
@@ -177,7 +180,8 @@ impl Snapshot {
         let pending = j.outstanding();
         let last = j.completed.last();
         let attempt = j.pending.as_ref().or_else(|| last.map(|c| &c.intent));
-        let (required, result, detail) = match &progress {
+
+        let (required, result, detail, finding) = match progress {
             Progress::Awaiting => {
                 let detail = Some(
                     writer
@@ -187,15 +191,22 @@ impl Snapshot {
                         })
                         .to_owned(),
                 );
-                (None, worker_failure.then_some(Verdict::Unresolved), detail)
+                (
+                    None,
+                    worker_failure.then_some(Verdict::Unresolved),
+                    detail,
+                    None,
+                )
             }
-            Progress::Need(step) => (Some(*step), None, None),
+            Progress::Need(step, finding) => (Some(step), None, None, finding),
             Progress::Done(outcome) => {
-                let detail = match &outcome.result {
-                    Ok(assessment) => assessment.describe(),
-                    Err(e) => e.to_string(),
-                };
-                (None, Some(verdict(&outcome.result)), Some(detail))
+                let review = outcome.review;
+                (
+                    None,
+                    Some(review.verdict()),
+                    Some(review.describe()),
+                    review.finding,
+                )
             }
         };
         let latest = error.cloned().or(detail).unwrap_or_else(|| match last {
@@ -328,6 +339,7 @@ impl Snapshot {
                 })
                 .collect(),
             worker: WorkerView::read(store),
+            finding,
             approved_candidate_sha256: j.approved_candidate_sha256.clone(),
             outstanding: match j.pending_worker() {
                 Some(a) => Some(Outstanding::Worker {
@@ -496,6 +508,10 @@ impl Snapshot {
             }
         }
 
+        if let Some(finding) = &self.finding {
+            lines.push(finding.describe());
+        }
+
         if let (Some(step), Some(id)) = (&self.step, &self.attempt_id)
             && step != "worker"
         {
@@ -557,7 +573,12 @@ pub(super) fn discover(
             let entries = page
                 .into_iter()
                 .map(|entry| match snapshot(&entry) {
-                    Ok(view) => Listing::Run(Box::new(view)),
+                    Ok(mut view) => {
+                        // Full observations belong to the single-run view.
+                        // Keep a page of 100 listings within the wire bound.
+                        view.finding = None;
+                        Listing::Run(Box::new(view))
+                    }
                     Err(e) => Listing::Unavailable {
                         run_id: entry.id,
                         destination: entry.out,

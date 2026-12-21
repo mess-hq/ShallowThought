@@ -16,7 +16,7 @@ use super::bundle::{Checks, FILE_LIMIT, Material, Submission, digest, parent, re
 use super::plan::{Effective, Plan, Sources, valid_name};
 use super::process::{BUDGET, LIMIT, search_path};
 use super::worker::{self, Assignment, EVENT_LIMIT, Launch, Operator, Provider, Runtime};
-use super::{Error, Experiment, Step};
+use super::{Error, Experiment, Step, investigation};
 
 const DEFINITION_LIMIT: usize = 64 * 1024;
 
@@ -37,6 +37,7 @@ struct Campaign {
     claim: Option<String>,
     candidate: Option<String>,
     assignment: Option<Task>,
+    investigation: Option<investigation::Spec>,
     evaluator: String,
     budget_seconds: Option<u64>,
 }
@@ -266,6 +267,7 @@ pub(crate) enum Source {
         campaign: String,
         environment: Option<PathBuf>,
         launch: Option<Box<Launch>>,
+        approve_plan: Option<String>,
     },
 }
 
@@ -275,9 +277,11 @@ impl Source {
         project: Option<PathBuf>,
         environment: Option<PathBuf>,
         grant: Option<Provider>,
+        approve_plan: Option<String>,
     ) -> Result<Self, Error> {
         let name = argument.to_str().filter(|s| valid_name(s));
-        let options = project.is_some() || environment.is_some();
+        let options = project.is_some() || environment.is_some() || approve_plan.is_some();
+
         let file = || {
             if options {
                 return Err(Error::CampaignOptionsOnFile);
@@ -316,6 +320,7 @@ impl Source {
         Ok(Self::Named {
             project,
             campaign: campaign.to_owned(),
+            approve_plan,
             launch: grant
                 .map(|provider| {
                     let file = environment.as_deref().ok_or_else(|| {
@@ -354,13 +359,25 @@ impl Source {
                 campaign,
                 environment,
                 launch,
+                approve_plan,
             } => {
                 let (experiment, plan) =
                     ProjectFiles::open(project, environment.as_deref())?.resolve(campaign, path)?;
+                check_approval(&plan, approve_plan.as_deref())?;
+
                 worker::authorize(Some(&plan), launch.as_deref())?;
                 Ok((experiment, Some(plan)))
             }
         }
+    }
+}
+
+fn check_approval(plan: &Plan, approved: Option<&str>) -> Result<(), Error> {
+    match (&plan.effective.investigation, approved) {
+        (None, None) => Ok(()),
+        (None, Some(_)) => Err(Error::UnexpectedPlanApproval),
+        (Some(_), Some(id)) if id == plan.plan_id => Ok(()),
+        (Some(_), _) => Err(Error::PlanApproval),
     }
 }
 
@@ -512,6 +529,15 @@ impl<'a> ProjectFiles<'a> {
         let (file, campaign, campaign_sha256) =
             self.registered::<Campaign>("campaigns", name, campaign)?;
         version(&file, campaign.version)?;
+
+        if campaign.investigation.is_some() && campaign.assignment.is_some() {
+            return Err(invalid(
+                &file,
+                "investigation",
+                "requires a supplied candidate and claim",
+            ));
+        }
+
         let (submission, assignment) = match (
             campaign.candidate,
             campaign.claim,
@@ -581,6 +607,11 @@ impl<'a> ProjectFiles<'a> {
         let (checks, evaluator_sha256) =
             self.checks(&campaign.evaluator, evaluator, revision, search)?;
 
+        if let Some(spec) = &campaign.investigation {
+            spec.validate(&checks.spec)
+                .map_err(|e| invalid(&file, "investigation", e))?;
+        }
+
         if assignment
             .as_ref()
             .is_some_and(|a| a.runtime.live().is_some())
@@ -617,7 +648,8 @@ impl<'a> ProjectFiles<'a> {
             evaluator: campaign.evaluator,
             submission,
             assignment,
-            steps: Step::ORDER,
+            steps: investigation::steps(campaign.investigation.as_ref()),
+            investigation: campaign.investigation,
             max_elapsed_seconds: sources.ceiling(),
             budget_seconds: sources.budget(),
             output_bytes_per_stream: LIMIT,
@@ -693,6 +725,8 @@ pub(crate) fn preview(
         .map(|case| case.name.as_str())
         .collect();
     let hashes = material.digests();
+    let inquiry = effective.investigation.as_ref();
+
     let ceiling = if plan.sources.environment_max_elapsed_seconds.is_some() {
         "environment.max_elapsed_seconds"
     } else {
@@ -713,6 +747,8 @@ pub(crate) fn preview(
             plan: &'a Plan,
             input_sha256: BTreeMap<String, String>,
             cases: Vec<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            probes: Option<&'a [super::evaluate::Case]>,
             workload: &'a serde_json::Value,
             limit_sources: serde_json::Value,
             timing: &'static str,
@@ -727,12 +763,13 @@ pub(crate) fn preview(
             plan: &plan,
             input_sha256: hashes,
             cases,
+            probes: inquiry.map(|_| contract.cases.as_slice()),
             workload: &contract.workload,
             limit_sources: serde_json::json!({
                 "max_elapsed_seconds": ceiling, "budget_seconds": budget,
                 "output_bytes_per_stream": "built-in per step"
             }),
-            timing: "only after both correctness checks pass",
+            timing: if inquiry.is_some() { "never" } else { "only after both correctness checks pass" },
             execution: serde_json::json!({ "trust": "local", "sandbox": false, "memory_limit": false, "network_isolation": false }),
             runtime: serde_json::json!({ "run_id": null, "deadline_unix_ms": null, "tool_version": null, "result": null }),
             authorization: effective.assignment.as_ref().and_then(|a| a.runtime.live()).map(|live| serde_json::json!({
@@ -743,12 +780,21 @@ pub(crate) fn preview(
                 "evaluation": "requires review and resume --trust-local --candidate-sha256 SHA",
                 "login_checked": false, "observed_model": null,
                 "provider_retries": "internal transport retries possible"
-            })),
+            })).or_else(|| inquiry.map(|_| serde_json::json!({
+                "evaluation": format!("--approve-plan {}", plan.plan_id),
+                "max_experiments": 2,
+                "follow_up": "optional, only if verified evidence leaves distinguishable hypotheses"
+            }))),
             candidate: effective.assignment.as_ref().map(|_| "pending"),
         })?);
     }
 
-    let steps = effective.steps.map(Step::name).join(" -> ");
+    let steps = if inquiry.is_some() {
+        "version -> baseline -> candidate -> optional follow-up baseline and candidate".into()
+    } else {
+        effective.steps.map(Step::name).join(" -> ")
+    };
+
     let mut lines = vec![
         format!(
             "Preview      {} / {}",
@@ -785,14 +831,22 @@ pub(crate) fn preview(
         lines.push(format!("Candidate    {:?}", proposal.candidate));
     }
 
+    if let Some(spec) = inquiry {
+        lines.extend(spec.preview(contract, &plan.plan_id));
+    }
+
     lines.extend([
         format!("Evaluator    {} (contract v1)", effective.evaluator),
         format!("Steps        {steps}"),
         format!("Cases        {cases:?}"),
-        format!(
-            "Workload     {} (only after both correctness checks pass)",
-            contract.workload
-        ),
+        if inquiry.is_some() {
+            "Timing       disabled".into()
+        } else {
+            format!(
+                "Workload     {} (only after both correctness checks pass)",
+                contract.workload
+            )
+        },
         format!(
             "Budget       {} s ({budget}), ceiling {} s ({ceiling})",
             effective.budget_seconds, effective.max_elapsed_seconds

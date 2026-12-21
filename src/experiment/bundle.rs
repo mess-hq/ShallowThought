@@ -1,7 +1,7 @@
 //! A flat bundle with fixed file roles. Recorded strings are never treated as
 //! executable commands or as paths to follow during replay.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -13,10 +13,12 @@ use sha2::{Digest, Sha256};
 use super::evaluate::{Contract, Step, Verdict};
 use super::plan::{self, Plan};
 use super::process::{Capture, LIMIT, Status};
-use super::{Error, worker};
+use super::{Error, investigation, worker};
 
 pub(super) const FILE_LIMIT: usize = 1024 * 1024;
 const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit supplied by tho. Correctness covers only the specified cases. Timings do not establish a speedup.";
+const PROBE_LIMITATIONS: &str =
+    "Trusted local code without a sandbox, network isolation or memory limit.";
 const WORKER_LIMITATIONS: &str = "Scripted fixture only. No model capability is measured. Provider usage is unknown. Trusted local code with separate workspaces, no sandbox, network isolation or memory limit. Correctness covers only the specified cases. One timing pair does not establish a speedup.";
 const CODEX_LIMITATIONS: &str = "One Codex CLI generation attempt. The operator reports the CLI version. Read-only requests and separate workspaces do not guarantee blind evaluation. Internal transport retries and cost are unknown. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup.";
 
@@ -180,6 +182,23 @@ impl Experiment {
 }
 
 impl Inputs {
+    // Only execution needs a scratch copy. The published contract and the
+    // frozen identity always cover the complete, approved set of inputs.
+    pub fn for_probe(&self, probe: &str) -> Result<Self, Error> {
+        let spec = investigation::project(&self.checks.spec, probe)?;
+        Ok(Self {
+            checks: Checks {
+                contract: serde_json::to_vec(&spec)?,
+                spec,
+                launcher: self.checks.launcher.clone(),
+                evaluator: self.checks.evaluator.clone(),
+                baseline: self.checks.baseline.clone(),
+            },
+            submission: self.submission.clone(),
+            candidate: self.candidate.clone(),
+        })
+    }
+
     fn files(&self) -> Vec<(&'static str, &[u8])> {
         let mut files = self.checks.files();
         files.push(("submission.json", &self.submission));
@@ -242,6 +261,16 @@ pub(super) struct WorkerEvidence {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct InvestigationEvidence {
+    pub run_id: String,
+    pub deadline_unix_ms: u64,
+    pub approved_plan_id: String,
+    pub closed: Option<Status>,
+    pub finding: investigation::Finding,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Record {
     version: u32,
     pub tho: String,
@@ -250,6 +279,8 @@ pub(super) struct Record {
     pub plan: Option<Plan>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker: Option<WorkerEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub investigation: Option<InvestigationEvidence>,
     input_sha256: BTreeMap<String, String>,
     attempts: Vec<Attempt>,
     pub verdict: Verdict,
@@ -259,12 +290,76 @@ pub(super) struct Record {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Attempt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    probe: Option<String>,
     step: Step,
     command: [String; 3],
     elapsed_ms: u64,
     status: Status,
     stdout_sha256: String,
     stderr_sha256: String,
+}
+
+impl Attempt {
+    fn verify_probe<'a>(
+        &'a self,
+        record: &Record,
+        ids: &mut BTreeSet<&'a str>,
+    ) -> Result<(), Error> {
+        let Some(evidence) = &record.investigation else {
+            return if self.id.is_none() && self.probe.is_none() {
+                Ok(())
+            } else {
+                Err(Error::Invalid("unexpected investigation attempt".into()))
+            };
+        };
+        let spec = record
+            .plan
+            .as_ref()
+            .and_then(|p| p.effective.investigation.as_ref())
+            .ok_or_else(|| Error::Invalid("missing investigation plan".into()))?;
+        let probe = spec.probe(evidence.finding.selection.as_ref(), self.step)?;
+        let unique = self
+            .id
+            .as_deref()
+            .is_some_and(|id| investigation::valid_attempt_id(id) && ids.insert(id));
+
+        if !unique || self.probe.as_deref() != probe {
+            return Err(Error::Invalid("inconsistent investigation attempt".into()));
+        }
+
+        Ok(())
+    }
+
+    fn capture(&self, root: &Path) -> Result<Capture, Error> {
+        let step = self.step;
+
+        if self.command != step.command() {
+            return Err(Error::Invalid(format!(
+                "unexpected command for {}",
+                step.name()
+            )));
+        }
+
+        let raw = |suffix: &str, expected: &str| {
+            let name = format!("{}.{suffix}", step.name());
+            let bytes = read(&root.join(&name), LIMIT)?;
+
+            if digest(&bytes) != expected {
+                return Err(Error::Invalid(format!("{name} checksum mismatch")));
+            }
+
+            Ok(bytes)
+        };
+
+        Ok(Capture {
+            status: self.status.clone(),
+            stdout: raw("stdout", &self.stdout_sha256)?,
+            stderr: raw("stderr", &self.stderr_sha256)?,
+        })
+    }
 }
 
 pub(super) fn check_destination(out: &Path) -> Result<(), Error> {
@@ -302,6 +397,7 @@ impl Bundle {
             deadline_seconds: plan::budget(plan).as_secs(),
             plan: plan.cloned(),
             worker: None,
+            investigation: None,
             input_sha256: inputs.digests(),
             attempts: Vec::new(),
             verdict: Verdict::Unresolved,
@@ -321,13 +417,28 @@ impl Bundle {
         self.record.limitations = worker_limitations(self.record.version).into();
     }
 
-    pub fn append(&mut self, step: Step, elapsed_ms: u64, capture: &Capture) {
+    pub fn include_investigation(&mut self, evidence: InvestigationEvidence) {
+        self.record.version = 6;
+        self.record.investigation = Some(evidence);
+        self.record.limitations = PROBE_LIMITATIONS.into();
+    }
+
+    pub fn append(
+        &mut self,
+        step: Step,
+        elapsed_ms: u64,
+        capture: &Capture,
+        id: Option<&str>,
+        probe: Option<&str>,
+    ) {
         let mut save = |suffix: &str, bytes: &[u8]| {
             self.files
                 .insert(format!("{}.{suffix}", step.name()), bytes.to_vec());
             digest(bytes)
         };
         self.record.attempts.push(Attempt {
+            id: id.map(str::to_owned),
+            probe: probe.map(str::to_owned),
             step,
             command: step.command().map(str::to_owned),
             elapsed_ms,
@@ -340,7 +451,9 @@ impl Bundle {
     pub fn seal(&mut self, report: String) -> Result<String, Error> {
         let mut bytes = serde_json::to_vec_pretty(&self.record)?;
 
-        if self.record.worker.is_some() && bytes.len() >= FILE_LIMIT {
+        if (self.record.worker.is_some() || self.record.investigation.is_some())
+            && bytes.len() >= FILE_LIMIT
+        {
             // Binary worker diagnostics expand into arrays when indented.
             bytes = serde_json::to_vec(&self.record)?;
         }
@@ -418,6 +531,52 @@ impl Saved {
         }
 
         let record: Record = serde_json::from_slice(&bytes)?;
+        Self::validate_format(&record)?;
+        let experiment = Experiment::load(&root.join("submission.json"), true)?;
+        let digests = experiment.inputs.digests();
+
+        for (name, hash) in &digests {
+            if record.input_sha256.get(name) != Some(hash) {
+                return Err(Error::Invalid(format!("{name} checksum mismatch")));
+            }
+        }
+
+        if digests.len() != record.input_sha256.len() {
+            return Err(Error::Invalid("unexpected input in evidence record".into()));
+        }
+
+        if let Some(plan) = &record.plan {
+            plan.verify(&digests)?;
+
+            if let Some(spec) = &plan.effective.investigation {
+                spec.validate(&experiment.inputs.checks.spec)?;
+            }
+
+            if let Some(evidence) = &record.worker {
+                worker::verify(
+                    &evidence.attempts,
+                    plan,
+                    evidence.deadline_unix_ms,
+                    &digests,
+                )?;
+            }
+        }
+
+        if record.deadline_seconds != plan::budget(record.plan.as_ref()).as_secs() {
+            return Err(Error::Invalid("invalid evidence record deadline".into()));
+        }
+
+        let observations = Self::captures(root, &record)?;
+        let report = read(&root.join("report.txt"), FILE_LIMIT)?;
+        Ok(Self {
+            experiment,
+            record,
+            observations,
+            report,
+        })
+    }
+
+    fn validate_format(record: &Record) -> Result<(), Error> {
         let valid = match (record.version, &record.plan, &record.worker) {
             (1, None, None) => record.limitations == LIMITATIONS,
             (2, Some(plan), None) => {
@@ -455,82 +614,43 @@ impl Saved {
                     && worker::accepted(&evidence.attempts)
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
             }
+            (6, Some(plan), None) => record.investigation.as_ref().is_some_and(|evidence| {
+                plan.effective.investigation.is_some()
+                    && plan.plan_id == evidence.approved_plan_id
+                    && super::service::run_id(Path::new(&evidence.run_id)).is_some()
+                    && evidence.deadline_unix_ms > 0
+                    && record.limitations == PROBE_LIMITATIONS
+            }),
             _ => false,
         };
 
-        if !valid || record.attempts.len() > 5 {
+        let spec = record
+            .plan
+            .as_ref()
+            .and_then(|p| p.effective.investigation.as_ref());
+
+        if !valid
+            || record.attempts.len() > 5
+            || spec.is_some() != (record.version == 6)
+            || record.investigation.is_some() != spec.is_some()
+        {
             return Err(Error::Invalid(
                 "unsupported or invalid evidence record".into(),
             ));
         }
 
-        let experiment = Experiment::load(&root.join("submission.json"), true)?;
-        let digests = experiment.inputs.digests();
+        Ok(())
+    }
 
-        for (name, hash) in &digests {
-            if record.input_sha256.get(name) != Some(hash) {
-                return Err(Error::Invalid(format!("{name} checksum mismatch")));
-            }
-        }
-
-        if digests.len() != record.input_sha256.len() {
-            return Err(Error::Invalid("unexpected input in evidence record".into()));
-        }
-
-        if let Some(plan) = &record.plan {
-            plan.verify(&digests)?;
-            if let Some(evidence) = &record.worker {
-                worker::verify(
-                    &evidence.attempts,
-                    plan,
-                    evidence.deadline_unix_ms,
-                    &digests,
-                )?;
-            }
-        }
-
-        if record.deadline_seconds != plan::budget(record.plan.as_ref()).as_secs() {
-            return Err(Error::Invalid("invalid evidence record deadline".into()));
-        }
-
+    fn captures(root: &Path, record: &Record) -> Result<Vec<(Step, Capture)>, Error> {
         let mut observations = Vec::new();
+        let mut ids = BTreeSet::new();
 
         for attempt in &record.attempts {
-            let step = attempt.step;
-
-            if attempt.command != step.command() {
-                return Err(Error::Invalid(format!(
-                    "unexpected command for {}",
-                    step.name()
-                )));
-            }
-
-            let raw = |suffix: &str, expected: &str| {
-                let name = format!("{}.{suffix}", step.name());
-                let bytes = read(&root.join(&name), LIMIT)?;
-
-                if digest(&bytes) != expected {
-                    return Err(Error::Invalid(format!("{name} checksum mismatch")));
-                }
-
-                Ok(bytes)
-            };
-            observations.push((
-                step,
-                Capture {
-                    status: attempt.status.clone(),
-                    stdout: raw("stdout", &attempt.stdout_sha256)?,
-                    stderr: raw("stderr", &attempt.stderr_sha256)?,
-                },
-            ));
+            attempt.verify_probe(record, &mut ids)?;
+            observations.push((attempt.step, attempt.capture(root)?));
         }
 
-        let report = read(&root.join("report.txt"), FILE_LIMIT)?;
-        Ok(Self {
-            experiment,
-            record,
-            observations,
-            report,
-        })
+        Ok(observations)
     }
 }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::bundle::{Submission, digest};
 use super::process::{BUDGET, LIMIT};
 use super::worker::Assignment;
-use super::{Error, Step};
+use super::{Error, Step, investigation};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +30,8 @@ pub(super) struct Effective {
     pub submission: Option<Submission>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignment: Option<Assignment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub investigation: Option<investigation::Spec>,
     pub steps: [Step; 5],
     pub max_elapsed_seconds: u64,
     pub budget_seconds: u64,
@@ -122,7 +124,8 @@ impl Plan {
             || !valid_name(&e.project)
             || !valid_name(&e.campaign)
             || !valid_name(&e.evaluator)
-            || e.steps != Step::ORDER
+            || (e.investigation.is_some() && e.assignment.is_some())
+            || e.steps != investigation::steps(e.investigation.as_ref())
             || e.output_bytes_per_stream != LIMIT
             || !(1..=BUDGET.as_secs()).contains(&e.max_elapsed_seconds)
             || !(1..=e.max_elapsed_seconds).contains(&e.budget_seconds)

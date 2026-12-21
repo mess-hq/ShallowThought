@@ -167,7 +167,13 @@ fn v4_reseals_and_replays_offline() {
         .iter()
         .zip(record["attempts"].as_array().unwrap())
     {
-        bundle.append(*step, row["elapsed_ms"].as_u64().unwrap(), capture);
+        bundle.append(
+            *step,
+            row["elapsed_ms"].as_u64().unwrap(),
+            capture,
+            None,
+            None,
+        );
     }
 
     bundle.record.verdict = Verdict::Passed;

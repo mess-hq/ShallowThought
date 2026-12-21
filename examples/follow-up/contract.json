@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "baseline": "baseline.go",
+  "evaluator": "evaluator.go",
+  "cases": [
+    {
+      "name": "combined",
+      "input": [0, 0, 0, 4, 9, 239, 191, 189],
+      "expected": [34, 92, 116, 239, 191, 189, 34]
+    },
+    {
+      "name": "line-feed",
+      "input": [0, 0, 0, 1, 10],
+      "expected": [34, 92, 110, 34]
+    },
+    {
+      "name": "euro",
+      "input": [0, 0, 0, 3, 226, 130, 172],
+      "expected": [34, 226, 130, 172, 34]
+    }
+  ],
+  "workload": {}
+}

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::bundle::{self, Checks, FILE_LIMIT, Material, digest};
 use super::plan::{self, Plan};
 use super::process::{LIMIT, Status};
-use super::{Capture, Error, Experiment, Step, worker};
+use super::{Capture, Error, Experiment, Review, Step, investigation, worker};
 
 const LEGACY_SCHEMA: i64 = 1;
 const NAMED_SCHEMA: i64 = 2;
@@ -82,6 +82,10 @@ pub(super) struct Journal {
     pub worker_attempts: Vec<worker::Attempt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_candidate_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_plan_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<investigation::Selection>,
     pub completed: Vec<Completed>,
     pub pending: Option<Intent>,
     pub publication: Option<Publication>,
@@ -89,6 +93,17 @@ pub(super) struct Journal {
 }
 
 impl Journal {
+    pub fn investigation(&self) -> Option<&investigation::Spec> {
+        self.plan.as_ref()?.effective.investigation.as_ref()
+    }
+
+    pub fn probe(&self, step: Step) -> Result<Option<&str>, Error> {
+        match self.investigation() {
+            Some(spec) => spec.probe(self.selection.as_ref(), step),
+            None => Ok(None),
+        }
+    }
+
     pub fn assignment(&self) -> Option<&worker::Assignment> {
         self.plan.as_ref()?.effective.assignment.as_ref()
     }
@@ -96,6 +111,8 @@ impl Journal {
     fn schema(&self) -> i64 {
         if let Some(task) = self.assignment() {
             i64::from(task.runtime.evidence_version())
+        } else if self.investigation().is_some() {
+            6
         } else if self.plan.is_some() {
             NAMED_SCHEMA
         } else {
@@ -305,6 +322,17 @@ impl Store {
             ));
         }
 
+        let approved_plan_id = if plan
+            .as_ref()
+            .is_some_and(|p| p.effective.investigation.is_some())
+        {
+            let (_, approved) = managed
+                .ok_or_else(|| Error::Invalid("investigation requires a managed owner".into()))?;
+            Some(approved.to_owned())
+        } else {
+            None
+        };
+
         // No partial run is discoverable and a competing start cannot replace
         // an earlier one. Close SQLite before moving the initialized directory.
         let tmp = super::private_dir(bundle::parent(&out))?;
@@ -325,6 +353,8 @@ impl Store {
             input_sha256: material.digests(),
             worker_attempts: vec![],
             approved_candidate_sha256: None,
+            approved_plan_id,
+            selection: None,
             completed: vec![],
             pending: None,
             publication: None,
@@ -390,7 +420,7 @@ impl Store {
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
 
-        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=5) {
+        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=6) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -475,8 +505,14 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
         return Err(Error::Invalid("unexpected input in frozen run".into()));
     }
 
+    verify_journal(journal, &material)?;
+    Ok(material)
+}
+
+fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
     if let Some(plan) = &journal.plan {
         plan.verify(&journal.input_sha256)?;
+
         if journal.assignment().is_some() {
             if journal.managed.is_none() {
                 return Err(Error::Invalid("unmanaged worker assignment".into()));
@@ -489,6 +525,18 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
                 &journal.input_sha256,
             )?;
         }
+    }
+
+    if let Some(spec) = journal.investigation() {
+        spec.validate(material.contract())?;
+
+        if journal.managed.is_none() || journal.approved_plan_id != journal.plan_id() {
+            return Err(Error::Invalid(
+                "missing or mismatched investigation approval".into(),
+            ));
+        }
+    } else if journal.approved_plan_id.is_some() || journal.selection.is_some() {
+        return Err(Error::Invalid("unexpected investigation state".into()));
     }
 
     if journal.assignment().is_none() && !journal.worker_attempts.is_empty() {
@@ -519,7 +567,7 @@ fn load_material(db: &Connection, journal: &Journal) -> Result<Material, Error> 
         return Err(Error::Invalid("invalid recovery capture limits".into()));
     }
 
-    Ok(material)
+    Ok(())
 }
 
 impl Store {
@@ -712,6 +760,18 @@ impl Store {
     pub fn begin(&mut self, step: Step) -> Result<String, Error> {
         self.experiment()?;
 
+        if self.journal.investigation().is_some() {
+            self.verify_owner()?;
+            self.journal.probe(step)?;
+
+            if self.journal.managed != Some(Managed::Open)
+                || self.journal.approved_plan_id != self.journal.plan_id()
+                || Step::INVESTIGATION.get(self.journal.completed.len()) != Some(&step)
+            {
+                return Err(Error::Invalid("investigation step not authorized".into()));
+            }
+        }
+
         if self.journal.requires_review()
             && self
                 .journal
@@ -752,11 +812,20 @@ impl Store {
             .pending
             .take_if(|i| i.id == id)
             .ok_or_else(|| Error::Invalid("stale or duplicate completion".into()))?;
+        let choose = intent.step == Step::Candidate && self.journal.investigation().is_some();
         self.journal.completed.push(Completed {
             intent,
             elapsed_ms: elapsed.as_millis() as u64,
             capture,
         });
+
+        if choose {
+            // Commit the decision together with its parent. After a crash
+            // there is no gap in which a second choice could be substituted.
+            let review = Review::journal(&self.journal, self.material.contract())?;
+            self.journal.selection = review.finding.and_then(|f| f.selection);
+        }
+
         self.save()
     }
 }

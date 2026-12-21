@@ -56,6 +56,10 @@ pub(crate) fn run(
     cancel: &AtomicBool,
 ) -> Result<(), Error> {
     let request = Request::submission(submission, destination).map_err(|e| {
+        if matches!(e, Error::PlanApproval | Error::UnexpectedPlanApproval) {
+            return e;
+        }
+
         invalid(format!(
             "submission not sent ({e}). Check the input and output paths"
         ))

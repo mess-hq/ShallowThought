@@ -155,6 +155,9 @@ enum Command {
         selection: Selection,
         #[command(flatten)]
         generation: Generation,
+        /// Approve all local probes of a bounded investigation by its reviewed plan ID.
+        #[arg(long, conflicts_with = "generation", value_name = "ID", value_parser=parse_digest)]
+        approve_plan: Option<String>,
         /// New directory for the completed evidence bundle.
         #[arg(long)]
         out: PathBuf,
@@ -247,6 +250,13 @@ enum Command {
         run_id: String,
         attempt_id: String,
     },
+    /// Recompute the finding from saved evidence without executing any code.
+    Verify {
+        bundle: PathBuf,
+        /// Print the checked record as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Verify saved evidence and repeat the trusted correctness checks.
     Replay {
         /// Allow the retained code to execute with your local permissions.
@@ -323,6 +333,8 @@ where
             match error {
                 Error::Experiment(
                     crate::experiment::Error::CampaignOptionsOnFile
+                    | crate::experiment::Error::PlanApproval
+                    | crate::experiment::Error::UnexpectedPlanApproval
                     | crate::experiment::Error::ManagedIdRequired
                     | crate::experiment::Error::AmbiguousSubmission { .. },
                 ) => EXIT_USAGE,
@@ -359,6 +371,7 @@ fn execute(
             submission,
             selection,
             generation,
+            approve_plan,
             out: destination,
             detach,
             foreground,
@@ -369,6 +382,7 @@ fn execute(
                 selection.project,
                 selection.environment,
                 generation.grant(),
+                approve_plan,
             )?;
 
             if detach || (interactive && !foreground) {
@@ -455,6 +469,7 @@ fn execute(
             ),
             false,
         )?,
+        Command::Verify { bundle, json } => crate::experiment::verify(&bundle, json)?,
         Command::Replay { bundle, .. } => crate::experiment::replay(&bundle, cancel)?,
     };
     writeln!(out, "{message}")?;
