@@ -305,7 +305,7 @@ fn redeliver(f: &Fixture, index: usize) {
             &attempt.owner,
             &attempt.id,
             Duration::from_millis(done.elapsed_ms),
-            capture,
+            &capture,
             Ok(answer),
         )
         .unwrap_err();

@@ -421,8 +421,10 @@ pub(super) fn generate(
     }
     let deadline = Instant::now() + guard.remaining()?;
     let mut local = Local::in_dir(cancel, deadline, &guard.dir, std::ffi::OsStr::new(""))?;
-    let started = Instant::now();
     let attempt_id = guard.begin_worker(owner, retry)?;
+    // Start timing only once the intent records its wall-clock start, so the
+    // charged time never begins before the attempt it belongs to.
+    let started = Instant::now();
     let invalid = || Error::Invalid("missing frozen worker input".into());
     let dispatch = Dispatch {
         assignment_id: guard.journal.plan_id().ok_or_else(invalid)?,
@@ -462,7 +464,7 @@ pub(super) fn generate(
         owner,
         &dispatch.attempt_id,
         started.elapsed(),
-        capture,
+        &capture,
         answer,
     )?;
     if !accepted(&guard.journal.worker_attempts) {

@@ -527,6 +527,31 @@ fn replay_checks_worker_provenance_even_with_a_fresh_record_checksum() {
     f.calls(&ALL);
 }
 
+// A valid completed event and handoff for one attempt of this assignment.
+fn late_success(receipt: &Value, attempt: &str) -> (Capture, worker::Answer) {
+    let candidate = include_bytes!("../../../../../../examples/dedup/sorted.go").to_vec();
+    let claim = "late success";
+    let event = json!({
+        "assignment_id": receipt["plan_id"],
+        "attempt_id": attempt,
+        "result": {
+            "kind": "completed",
+            "claim": claim,
+            "candidate_sha256": bundle::digest(&candidate)
+        }
+    });
+    let submission = serde_json::to_vec(&bundle::Submission {
+        candidate: "candidate.go".into(),
+        claim: claim.into(),
+    })
+    .unwrap();
+    let answer = worker::Answer {
+        submission,
+        candidate,
+    };
+    (success(&event.to_string()), answer)
+}
+
 #[test]
 fn stale_success_cannot_fill_an_outstanding_second_attempt() {
     let f = project();
@@ -560,32 +585,13 @@ fn stale_success_cannot_fill_an_outstanding_second_attempt() {
         (&old.owner, &current.id),
         (&current.owner, &old.id),
     ] {
-        let candidate = include_bytes!("../../../../../../examples/dedup/sorted.go").to_vec();
-        let claim = "late success";
-        let event = json!({
-            "assignment_id": receipt["plan_id"],
-            "attempt_id": attempt,
-            "result": {
-                "kind": "completed",
-                "claim": claim,
-                "candidate_sha256": bundle::digest(&candidate)
-            }
-        });
-        let submission = serde_json::to_vec(&bundle::Submission {
-            candidate: "candidate.go".into(),
-            claim: claim.into(),
-        })
-        .unwrap();
-        let answer = worker::Answer {
-            submission,
-            candidate,
-        };
+        let (capture, answer) = late_success(&receipt, attempt);
         let error = saved
             .complete_worker(
                 instance,
                 attempt,
                 Duration::from_millis(1),
-                success(&event.to_string()),
+                &capture,
                 Ok(answer),
             )
             .unwrap_err();
@@ -598,6 +604,51 @@ fn stale_success_cannot_fill_an_outstanding_second_attempt() {
     assert_eq!(blocked["state"], "blocked");
     assert!(blocked["worker"]["candidate_sha256"].is_null());
     assert_eq!(read_log(&f, "workers").len(), 2);
+    f.calls(&[]);
+}
+
+#[test]
+fn completion_beyond_the_recorded_budget_settles_as_expired() {
+    let f = project();
+    let mut owner = f.serve("worker-handoff");
+    let receipt = f.json(SUBMIT);
+    let id = receipt["run_id"].as_str().unwrap();
+    owner.checkpoint("worker-handoff");
+    owner.crash();
+
+    // The wall clock still allows acceptance, but the monotonic time charged
+    // from the recorded start exceeds the budget by one millisecond. That
+    // must close admission, not fail verification and strand the attempt.
+    let mut saved = Store::open(&f.out, false).unwrap();
+    let attempt = saved.journal.pending_worker().unwrap().clone();
+    let over = saved.journal.deadline_ms - attempt.started_ms + 1;
+    let (capture, answer) = late_success(&receipt, &attempt.id);
+    saved
+        .complete_worker(
+            &attempt.owner,
+            &attempt.id,
+            Duration::from_millis(over),
+            &capture,
+            Ok(answer),
+        )
+        .unwrap();
+    assert_eq!(saved.journal.closed, Some(Status::Timeout));
+    assert!(!saved.journal.input_sha256.contains_key("candidate"));
+    drop(saved);
+    let reopened = Store::open(&f.out, true).unwrap();
+    let done = reopened.journal.worker_attempts[0]
+        .completion
+        .as_ref()
+        .unwrap();
+    assert_eq!(done.elapsed_ms, over);
+    assert_eq!(
+        done.disposition,
+        worker::Disposition::Failed("worker deadline expired".into())
+    );
+    drop(reopened);
+    let end = f.json(&format!("tho status {id} --json"));
+    assert_eq!(end["state"], "expired", "{end}");
+    assert!(end["worker"]["candidate_sha256"].is_null());
     f.calls(&[]);
 }
 

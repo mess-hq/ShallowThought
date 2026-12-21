@@ -560,7 +560,7 @@ impl Store {
         owner: &str,
         id: &str,
         elapsed: Duration,
-        capture: Capture,
+        capture: &Capture,
         result: Result<worker::Answer, worker::Disposition>,
     ) -> Result<(), Error> {
         self.verify_owner()?;
@@ -570,31 +570,37 @@ impl Store {
             .last_mut()
             .filter(|a| a.owner == owner && a.id == id && a.completion.is_none())
             .ok_or_else(|| Error::Invalid("stale or duplicate worker completion".into()))?;
+        let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        // The wall clock and the monotonic attempt timer can disagree by
+        // rounding or a clock step. `worker::verify` charges the recorded
+        // elapsed time from the recorded start, so judge expiry the same way.
+        let overran = attempt.started_ms.saturating_add(elapsed_ms) > next.deadline_ms;
         let tx = self.db.transaction()?;
-        let mut disposition =
-            if next.managed == Some(Managed::Cancelled) || capture.status == Status::Cancelled {
-                next.closed = Some(Status::Cancelled);
-                worker::Disposition::Failed("worker cancelled".into())
-            } else if now_ms()? >= next.deadline_ms || capture.status == Status::Timeout {
-                next.closed = Some(Status::Timeout);
-                worker::Disposition::Failed("worker deadline expired".into())
-            } else {
-                match result {
-                    Ok(answer) => {
-                        for (name, bytes) in [
-                            ("submission.json", answer.submission),
-                            ("candidate", answer.candidate),
-                        ] {
-                            tx.execute("INSERT INTO inputs VALUES (?,?)", (name, &bytes))?;
-                            next.input_sha256.insert(name.into(), digest(&bytes));
-                        }
-                        #[cfg(test)]
-                        super::tests::checkpoint("worker-transaction");
-                        worker::Disposition::Accepted
+        let mut disposition = if next.managed == Some(Managed::Cancelled)
+            || capture.status == Status::Cancelled
+        {
+            next.closed = Some(Status::Cancelled);
+            worker::Disposition::Failed("worker cancelled".into())
+        } else if overran || now_ms()? >= next.deadline_ms || capture.status == Status::Timeout {
+            next.closed = Some(Status::Timeout);
+            worker::Disposition::Failed("worker deadline expired".into())
+        } else {
+            match result {
+                Ok(answer) => {
+                    for (name, bytes) in [
+                        ("submission.json", answer.submission),
+                        ("candidate", answer.candidate),
+                    ] {
+                        tx.execute("INSERT INTO inputs VALUES (?,?)", (name, &bytes))?;
+                        next.input_sha256.insert(name.into(), digest(&bytes));
                     }
-                    Err(reason) => reason,
+                    #[cfg(test)]
+                    super::tests::checkpoint("worker-transaction");
+                    worker::Disposition::Accepted
                 }
-            };
+                Err(reason) => reason,
+            }
+        };
         // Staging the file can consume the last of the budget. The same
         // transaction can still close admission without installing bytes.
         if disposition == worker::Disposition::Accepted && now_ms()? >= next.deadline_ms {
@@ -608,10 +614,10 @@ impl Store {
             disposition = worker::Disposition::Failed("worker deadline expired".into());
         }
         attempt.completion = Some(worker::Completion {
-            elapsed_ms: elapsed.as_millis() as u64,
-            status: capture.status,
-            stdout: capture.stdout.into(),
-            stderr: capture.stderr.into(),
+            elapsed_ms,
+            status: capture.status.clone(),
+            stdout: capture.stdout.clone().into(),
+            stderr: capture.stderr.clone().into(),
             disposition,
         });
         let material = load_material(&tx, &next)?;
