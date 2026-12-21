@@ -1,6 +1,7 @@
 """Hermetic checks for the example's inputs, handoff and scoring boundaries."""
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import tomllib
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import corpus
-from fixture import PIN, control, public, sha, reply
+from fixture import HERE, PIN, checked, control, project, public, reply, sha
 import measure
 import ordinary
 
@@ -35,6 +36,37 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(valid, ["replacement", "replacement-mixed"])
         self.assertEqual(corpus.quoted(b"\t\x00"), rb'"\t\u0000"')
         self.assertEqual(corpus.quoted("<>&\u2028".encode()), '"<>&\u2028"'.encode())
+
+    def test_every_pinned_file_matches(self):
+        for name in ("LICENSE", "propose.toml", "benchmark_test.go", "medium.sh"):
+            checked((HERE / name).read_bytes(), PIN[name])
+        for name in PIN["public"]:
+            public(name)
+        with tempfile.TemporaryDirectory() as tmp:
+            # Checks the four private inputs, including the shared dedup launcher.
+            project(Path(tmp), "supplied")
+
+    def test_double_refuses_a_workspace_that_is_not_isolated(self):
+        def run(setup=lambda work: None, **changes):
+            with tempfile.TemporaryDirectory() as tmp:
+                root, work = Path(tmp).resolve(), Path(tmp).resolve() / "work"
+                work.mkdir()
+                (root / "double").write_bytes((HERE / "double.sh").read_bytes())
+                (root / "reply").write_text("answer")
+                (work / "response.schema.json").write_text("{}")
+                setup(work)
+                return subprocess.run(["/bin/sh", root / "double", "exec"], cwd=work, input=b"prompt",
+                                      env=dict(HOME=work, TMPDIR=work) | changes, capture_output=True)
+
+        accepted = run()
+        self.assertEqual((accepted.returncode, accepted.stdout), (0, b"answer"))
+        for name, result in dict(
+                home=run(HOME="/"), tmpdir=run(TMPDIR="/"), elsewhere=run(HOME="/", TMPDIR="/"),
+                tho=run(THO_HOME="x"), key=run(OPENAI_API_KEY="x"), codex_key=run(CODEX_API_KEY="x"),
+                file=run(lambda work: (work / "contract.json").touch())).items():
+            with self.subTest(name):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
 
     @patch("ordinary.time.time_ns", return_value=50_500_000_000)
     def test_handoff_binds_review_and_spends_only_remaining_seconds(self, _):

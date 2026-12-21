@@ -3,6 +3,9 @@ use super::*;
 const TASK: &str = include_str!("../../../../../../../examples/ferret/propose.toml");
 const BASELINE: &str = include_str!("../../../../../../../examples/ferret/baseline.go");
 const PROMPT: &str = include_str!("../../../../../../../examples/ferret/public/prompt.txt");
+const ARGV: &str = include_str!("../../../../../../../examples/ferret/public/argv.txt");
+const SCHEMA: &str =
+    include_str!("../../../../../../../examples/ferret/public/response.schema.json");
 
 fn preview(f: &Fixture, cli: Cli) -> Value {
     let plan = PLAN.replace("codex.toml", &format!("{}.toml", cli.name()));
@@ -65,6 +68,18 @@ fn public_requirements_are_bound_to_the_plan_and_private_stdin() {
         let id = receipt["run_id"].as_str().unwrap();
         f.wait_state(id, "paused");
         assert_eq!(fs::read(root.join("prompt")).unwrap(), PROMPT.as_bytes());
+        assert_eq!(read_log(&f, "schema"), [SCHEMA]);
+
+        if matches!(cli, Codex) {
+            // The frozen list is for the trial's model and includes the
+            // setting its launcher adds after the verb. The rest is ours.
+            let adapter = ARGV
+                .replacen("-c\nmodel_reasoning_effort=\"medium\"\n", "", 1)
+                .replacen("gpt-6.2-sol", cli.model(), 1);
+            assert_ne!(adapter, ARGV);
+            assert_eq!(fs::read_to_string(root.join("argv")).unwrap(), adapter);
+        }
+
         assert!(!PROMPT.contains("dedup"));
         f.calls(&[]);
         fs::remove_file(campaign).unwrap();
