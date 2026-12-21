@@ -441,7 +441,7 @@ pub(super) fn generate(
     super::tests::checkpoint("worker-intent");
     let child = start(&local, &guard, &dispatch);
     drop(guard);
-    let (capture, answer, _workspace) = match child {
+    let (capture, answer, workspace) = match child {
         Err(status) => (
             Capture::stopped(status),
             Err(failure("worker could not start")),
@@ -459,21 +459,50 @@ pub(super) fn generate(
     };
     #[cfg(test)]
     super::tests::checkpoint("worker-handoff");
-    let mut guard = recovery::lock(store)?;
-    guard.complete_worker(
-        owner,
-        &dispatch.attempt_id,
-        started.elapsed(),
-        &capture,
-        answer,
-    )?;
-    if !accepted(&guard.journal.worker_attempts) {
+    let record = |answer: Result<Answer, Disposition>| -> Result<bool, Error> {
+        let mut guard = recovery::lock(store)?;
+        guard.complete_worker(
+            owner,
+            &dispatch.attempt_id,
+            started.elapsed(),
+            &capture,
+            answer,
+        )?;
+        Ok(accepted(&guard.journal.worker_attempts))
+    };
+    let admitted = match record(answer) {
+        Ok(admitted) => admitted,
+        Err(error) => {
+            // The process group is confirmed gone and only the record is
+            // missing. Keep the handoff for inspection, then settle the
+            // attempt as failed so the run releases its slot. If that cannot
+            // be recorded either, the attempt stays outstanding and status
+            // asks the operator to preserve this workspace.
+            if let Some(scratch) = workspace {
+                preserve(scratch, &capture);
+            }
+            #[cfg(test)]
+            super::tests::checkpoint("worker-record");
+            let reason = format!(
+                "worker result could not be recorded ({error}). Workspace kept in the run directory"
+            );
+            record(Err(Disposition::Failed(reason))).map_err(|_| error)?
+        }
+    };
+    if !admitted {
         return Err(Error::Unresolved(
             "worker did not supply an accepted candidate".into(),
         ));
     }
-    drop(guard);
     #[cfg(test)]
     super::tests::checkpoint("worker-accepted");
     Ok(())
+}
+
+// Best effort: the journal error is what the owner reports. The streams sit
+// beside the handoff as `Local::collect` keeps partial ones beside its scratch.
+fn preserve(scratch: tempfile::TempDir, capture: &Capture) {
+    let dir = scratch.keep();
+    let _ = fs::write(dir.join("worker.stdout"), &capture.stdout);
+    let _ = fs::write(dir.join("worker.stderr"), &capture.stderr);
 }

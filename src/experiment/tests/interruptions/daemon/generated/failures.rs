@@ -653,6 +653,55 @@ fn completion_beyond_the_recorded_budget_settles_as_expired() {
 }
 
 #[test]
+fn unrecorded_completion_keeps_the_workspace_and_releases_the_slot() {
+    let f = project();
+    let mut owner = f.serve("worker-handoff,worker-record");
+    let receipt = f.json(SUBMIT);
+    let id = receipt["run_id"].as_str().unwrap();
+    owner.checkpoint("worker-handoff");
+    // A reader holding its snapshot makes the owner's commit fail with
+    // SQLITE_BUSY after the busy timeout. The writer has already settled and
+    // handed over a valid candidate, so only the record is missing.
+    let reader = Connection::open(f.database()).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let rows: i64 = reader
+        .query_row("SELECT count(*) FROM inputs", [], |row| row.get(0))
+        .unwrap();
+    assert!(rows > 0);
+    owner.release();
+    owner.checkpoint("worker-record");
+    drop(reader);
+    owner.release();
+
+    let end = f.wait_state(id, "worker_failed");
+    assert!(
+        end["latest"]
+            .as_str()
+            .unwrap()
+            .contains("worker result could not be recorded"),
+        "{end}"
+    );
+    assert_eq!(end["cleanup"], "confirmed");
+    assert!(end["worker"]["candidate_sha256"].is_null());
+    let kept: Vec<_> = fs::read_dir(f.root.path().join(".result.tho"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("assignment.json").is_file())
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    for name in ["candidate.go", "worker.stdout", "worker.stderr"] {
+        assert!(kept[0].join(name).is_file(), "{name} missing");
+    }
+    f.calls(&[]);
+    // The settled failure no longer holds the managed slot.
+    let next = f.json(&SUBMIT.replace("--out result", "--out next"));
+    owner.checkpoint("worker-handoff");
+    owner.release();
+    finished(&f, &next);
+    owner.stop(&f);
+}
+
+#[test]
 fn damaged_accepted_candidate_blocks_recovery_before_launch() {
     let f = project();
     let mut owner = f.serve("worker-accepted");
