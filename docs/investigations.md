@@ -608,6 +608,41 @@ and ran no checks. Cancellation, expiry and late delivery added no work.
 
 ### Live qualification
 
+**The third managed run passed.** On 2026-12-21, release `5f1823f3d338`
+on macOS arm64 used the pinned baseline and a 300-second campaign.
+The worker claimed a membership set and a left-to-right scan would
+preserve first occurrences. It received the public requirements and
+baseline. Neither fixture answer was supplied.
+
+| Observation | Recorded value |
+| --- | --- |
+| Run | `run-a0f7aa7956848aeee0d48eac25c15897` |
+| Assignment | `f28fcff64d14c1bf94dd7b959a63c54b317e1b035cd4619d118e649fabffc05b` |
+| Attempt | `6e87edfab9381b2d361b575787c61991` |
+| Generation | One read-only Codex CLI 0.179.0 turn, ChatGPT login, requested `gpt-6.2-sol`, exit 0 after 5,702 ms |
+| Reported usage | 8,799 input and 160 output tokens. Served model, internal retries and cost unknown. |
+| Accepted and approved SHA-256 | `0bdadb71203fb4bd7fc0e7fe91696546421392efb185f4a287d27abbd104f05d` |
+| Published v4 record SHA-256 | `bd2244b18236047cd5218f8a128abe7023a692bce3525d117f58e955f4892229` |
+
+The client detached. At the durable pause, the owner was killed with
+zero Go calls. After writer and project cleanup, offline inspection
+recovered the same run, assignment, attempt, source and deadline.
+The 319 bytes matched the first proposal exactly. The claim differed
+and the operator explicitly approved the digest again for this run.
+The Go logging wrapper stayed unchanged through publication.
+
+Go 1.27.4 ran five times. Both implementations passed all six cases
+and left every input unchanged. For `[3,1,3,2]`, the candidate returned
+`[3,1,2]`. A single timing pair cannot establish a speedup.
+The service published once. All 19 copied files matched before removal
+of the original lab and private state. With Codex absent from PATH,
+one replay repeated the version and both correctness checks in three
+calls and agreed. No further generation occurred. Review, evaluation,
+cleanup and replay finished 241.198 seconds after submission, with
+58.802 seconds left before the original 13:45:28.561 UTC deadline.
+
+#### Earlier investigations
+
 **The original live run ended unresolved.** On 2026-12-21, release
 `5f1823f3d338` on macOS arm64 delegated the pinned question to Codex
 CLI 0.179.0. The operator requested `gpt-6.2-sol` with a ChatGPT login

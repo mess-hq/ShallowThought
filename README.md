@@ -80,8 +80,10 @@ Only `--allow-codex` authorizes generation. A valid answer **pauses before
 any local execution**. Inspect the exact source with `tho candidate RUN_ID`
 and verify its SHA-256 before granting local trust. The fixture's 240 seconds
 include review. Keep the Go toolchain and any logging wrapper unchanged
-through resume. See the [offline controls](docs/investigations.md#verify-the-adapter-offline)
-and [live qualification evidence](docs/investigations.md#live-qualification).
+through resume. In a [300-second live run](docs/investigations.md#live-qualification),
+one Codex proposal survived owner loss, passed all six cases and replayed
+after cleanup without another model call. The [offline controls](docs/investigations.md#verify-the-adapter-offline)
+also demonstrate rejection of an incorrect proposal.
 
 ## Start in one terminal and return in another
 

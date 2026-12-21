@@ -52,12 +52,14 @@ execution policy.
   One generation per control yielded five checks for ordered and three for
   sorted. Both published once and replayed after cleanup. Failure cases
   admitted no candidate. Unknown ownership kept the slot.
-- **Live qualification unresolved.** Both [real proposals](docs/investigations.md#live-qualification)
-  survived owner loss. The first run expired during review. Its candidate
-  passed a separate local check. The second received timely approval, but
-  a changed Go wrapper prevented resume. Keep ST.1 open until one managed
-  run completes independent evaluation and its copy replays without
-  further inference. A verified rejection counts.
+- **Live qualification passed.** [One managed run](docs/investigations.md#live-qualification)
+  recovered the accepted proposal after owner loss. The evaluator checked
+  the approved bytes in five Go calls. All six cases passed and the service
+  published once. After cleanup, the copy replayed in three calls without
+  Codex. The whole check took 241.198 of 300 seconds, including review.
+  Two earlier runs remain unresolved after a review timeout and a changed
+  Go wrapper. Each of the three runs had separate authorization and one
+  generation.
 
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?
