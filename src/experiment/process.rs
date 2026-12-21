@@ -70,11 +70,11 @@ impl Capture {
 pub(super) struct Running {
     child: Child,
     scratch: TempDir,
+    private_streams: bool,
 }
 
 fn spawn(command: &mut Command) -> io::Result<Child> {
     command
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
@@ -141,27 +141,59 @@ impl<'a> Local<'a> {
     }
 
     pub fn launch(&self, command: &mut Command, scratch: TempDir) -> Result<Running, Status> {
+        self.launch_with_input(command.stdin(Stdio::null()), scratch, false)
+    }
+
+    pub fn home(&self) -> &std::path::Path {
+        self.home.path()
+    }
+
+    // The private prompt and its response stay out of partial diagnostics.
+    // Accept this stream only when the writer has actually closed its pipes.
+    pub fn launch_private(
+        &self,
+        command: &mut Command,
+        scratch: TempDir,
+        input: fs::File,
+    ) -> Result<Running, Status> {
+        self.launch_with_input(command.stdin(input), scratch, true)
+    }
+
+    fn launch_with_input(
+        &self,
+        command: &mut Command,
+        scratch: TempDir,
+        private_streams: bool,
+    ) -> Result<Running, Status> {
         if let Some(status) = self.stop() {
             return Err(status);
         }
         Ok(Running {
             child: spawn(command)?,
             scratch,
+            private_streams,
         })
     }
 
     // The writer must be settled before its owner inspects any deliverable.
     pub fn collect(&mut self, running: Running) -> io::Result<(Capture, TempDir)> {
         let (mut stdout, mut stderr) = (vec![], vec![]);
-        let status = match self.supervise(running.child, &mut stdout, &mut stderr) {
+        let status = match self.supervise(
+            running.child,
+            &mut stdout,
+            &mut stderr,
+            running.private_streams,
+        ) {
             Ok(status) => status,
             Err(e) => {
                 // Cleanup was not confirmed. Leave the intent outstanding
-                // and retain both the work tree and the partial observations.
+                // and retain the workspace and non-private observations.
                 self.home.disable_cleanup(true);
                 let scratch = running.scratch.keep();
-                let _ = fs::write(scratch.join("partial.stdout"), stdout);
-                let _ = fs::write(scratch.join("partial.stderr"), stderr);
+                if !running.private_streams {
+                    let _ = fs::write(scratch.join("partial.stdout"), stdout);
+                    let _ = fs::write(scratch.join("partial.stderr"), stderr);
+                }
                 return Err(e);
             }
         };
@@ -218,9 +250,10 @@ impl<'a> Local<'a> {
         mut child: Child,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
+        require_eof: bool,
     ) -> io::Result<Status> {
         let pid = Pid::from_child(&child);
-        let reason = self.monitor(&mut child, pid, stdout, stderr);
+        let reason = self.monitor(&mut child, pid, stdout, stderr, require_eof);
 
         // NOWAIT keeps the leader's PID reserved until we signal its group.
         // A descendant holding a pipe open must not keep the runner waiting.
@@ -273,13 +306,15 @@ impl<'a> Local<'a> {
         pid: Pid,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
+        require_eof: bool,
     ) -> io::Result<Option<Status>> {
         let mut out = nonblocking(child.stdout.take())?;
         let mut err = nonblocking(child.stderr.take())?;
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         loop {
             let done = waitid(WaitId::Pid(pid), options)?.is_some();
-            let overflow = drain(&mut out, stdout)? | drain(&mut err, stderr)?;
+            let overflow = drain(&mut out, stdout, done && require_eof)?
+                | drain(&mut err, stderr, done && require_eof)?;
             if overflow {
                 return Ok(Some(Status::OutputLimit));
             }
@@ -345,10 +380,11 @@ fn nonblocking<T: AsFd>(pipe: Option<T>) -> io::Result<T> {
     Ok(pipe)
 }
 
-fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>) -> io::Result<bool> {
+fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>, require_eof: bool) -> io::Result<bool> {
     let remaining = LIMIT + 1 - bytes.len();
     match pipe.take(remaining as u64).read_to_end(bytes) {
         Err(error) if error.kind() != io::ErrorKind::WouldBlock => return Err(error),
+        Err(_) if require_eof => return Err(io::Error::other("incomplete output at process exit")),
         _ => {}
     }
     let overflow = bytes.len() > LIMIT;
@@ -548,6 +584,7 @@ mod tests {
                     spawn(helper(mode).current_dir(local.home.path())).unwrap(),
                     &mut stdout,
                     &mut stderr,
+                    false,
                 )
                 .unwrap();
             assert_eq!(

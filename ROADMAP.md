@@ -39,7 +39,23 @@ assignment, attempt, digest and deadline. Verify one worker launch, five
 evaluator calls and one publication. Reject the sorted worker's claim in
 three calls without timing. Replay both copies independently. Exercise
 stale completions, explicit retry and unknown cleanup. This is deterministic
-harness evidence. Live Codex qualification remains pending.
+harness evidence.
+
+**One Codex worker (ST.1g).** [Preview and authorize one CLI turn](docs/investigations.md#use-one-codex-worker)
+for the pinned question. Acceptance pauses before local execution. Review
+the frozen source and bind trusted continuation to its SHA-256. Manual
+review is temporary. Unattended evaluation will need an explicitly approved
+execution policy.
+
+- **Deterministic evidence.** The [executable double](docs/investigations.md#verify-the-adapter-offline)
+  passed through the production adapter, owner interruption and recovery.
+  One generation per control yielded five checks for ordered and three for
+  sorted. Both published once and replayed after cleanup. Failure cases
+  admitted no candidate. Unknown ownership kept the slot.
+- **Live qualification pending.** Keep ST.1 open until one authorized real
+  proposal survives the same interruption, evaluation and copied replay
+  without more inference. A supported rejection counts. An unverified
+  outcome does not.
 
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?

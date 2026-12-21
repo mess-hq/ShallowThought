@@ -37,6 +37,7 @@ impl Worker {
         path: OsString,
         instance: String,
         retry: Option<String>,
+        codex: Option<worker::codex::Launch>,
     ) -> Result<Self, Error> {
         let id = store.journal.run_id.clone();
         let generate = matches!(store.material, Material::Awaiting(_));
@@ -47,7 +48,14 @@ impl Worker {
             let cancel = Arc::clone(&cancel);
             move || {
                 if generate {
-                    worker::generate(&store, &instance, retry.as_deref(), &cancel)?;
+                    worker::generate(
+                        &store,
+                        &instance,
+                        retry.as_deref(),
+                        &cancel,
+                        codex.as_ref(),
+                        &path,
+                    )?;
                 }
                 let result = recovery::run_local(&store, &build, &cancel, true, &path);
                 #[cfg(test)]
@@ -195,13 +203,20 @@ impl Owner {
         Ok(())
     }
 
-    fn launch(&mut self, store: Store, path: OsString, retry: Option<String>) -> Result<(), Error> {
+    fn launch(
+        &mut self,
+        store: Store,
+        path: OsString,
+        retry: Option<String>,
+        codex: Option<worker::codex::Launch>,
+    ) -> Result<(), Error> {
         let worker = Worker::start(
             store,
             self.build.clone(),
             path,
             self.instance.clone(),
             retry,
+            codex,
         )?;
         self.expires.remove(&worker.id);
         self.errors.remove(&worker.id);
@@ -284,12 +299,13 @@ impl Owner {
         let reply = accepted(&store);
         #[cfg(test)]
         super::super::tests::checkpoint("dispatch");
-        self.launch(store, search, None).map_err(|e| {
-            invalid(format!(
-                "{} accepted, dispatch failed ({e}). Inspect with tho status {}",
-                entry.id, entry.id
-            ))
-        })?;
+        self.launch(store, search, None, submission.codex().cloned())
+            .map_err(|e| {
+                invalid(format!(
+                    "{} accepted, dispatch failed ({e}). Inspect with tho status {}",
+                    entry.id, entry.id
+                ))
+            })?;
         #[cfg(test)]
         super::super::tests::checkpoint("accepted");
         Ok(reply)
@@ -297,13 +313,15 @@ impl Owner {
 
     fn control(&mut self, id: &str, control: Control, path: OsString) -> Result<(), Error> {
         let resume = match &control {
-            Control::Resume { trust_local: false } => {
+            Control::Resume {
+                trust_local: false, ..
+            } => {
                 return Err(invalid("resume requires --trust-local"));
             }
             Control::Retry {
                 trust_local: false, ..
             } => return Err(invalid("retry requires --trust-local")),
-            Control::Resume { .. } | Control::Retry { .. } => true,
+            Control::Resume { .. } | Control::Retry { .. } | Control::Generate(_) => true,
             _ => false,
         };
         let entry = self.index.lookup(id)?;
@@ -315,6 +333,7 @@ impl Owner {
                 return Err(invalid("worker retry requires a settled failed attempt"));
             }
             if resume {
+                validate_control(&store, &control)?;
                 return match store.journal.managed {
                     Some(Managed::Open) => Ok(()),
                     Some(Managed::Paused) => {
@@ -342,12 +361,12 @@ impl Owner {
                 Err(invalid(recovery::UNCERTAIN))
             };
         }
-        let retry = match control {
+        let retry = match &control {
             Control::Retry { attempt_id, .. } => {
-                if store.journal.retry_id() != Some(&attempt_id) || store.journal.closed.is_some() {
+                if store.journal.retry_id() != Some(attempt_id) || store.journal.closed.is_some() {
                     return Err(invalid("stale or unauthorized worker retry"));
                 }
-                Some(attempt_id)
+                Some(attempt_id.clone())
             }
             _ => None,
         };
@@ -366,6 +385,7 @@ impl Owner {
             }
         }
         if resume {
+            validate_control(&store, &control)?;
             if store.journal.managed == Some(Managed::Paused) && store.journal.retry_id().is_some()
             {
                 if retry.is_some() {
@@ -382,9 +402,19 @@ impl Owner {
             }
             self.available(Some(id))?;
             recovery::check_context(&store, &self.build, || process::context(&path))?;
+            let codex = match control {
+                Control::Generate(launch) => Some(*launch),
+                Control::Resume {
+                    candidate_sha256, ..
+                } => {
+                    store.journal.approved_candidate_sha256 = candidate_sha256;
+                    None
+                }
+                _ => None,
+            };
             store.journal.managed = Some(Managed::Open);
             store.save()?;
-            self.launch(store, path, retry)?;
+            self.launch(store, path, retry, codex)?;
         }
         Ok(())
     }
@@ -411,7 +441,7 @@ impl Owner {
                 inputs,
                 path,
             } => self.submit(&submission, &out, &inputs, OsString::from_vec(path)),
-            Request::List { .. } | Request::Status(_) => {
+            Request::List { .. } | Request::Status(_) | Request::Candidate(_) => {
                 view::discover(Some(&self.index), &request, |entry| self.inspect(entry))
             }
             Request::Attach(id) => {
@@ -428,6 +458,38 @@ impl Owner {
                 )))
             }
         }
+    }
+}
+
+// Generation and local execution are disjoint grants. A trusted resume
+// cannot spend a provider attempt, even after a crash before dispatch.
+fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
+    let j = &store.journal;
+    match control {
+        Control::Generate(launch) => {
+            if !j.worker_attempts.is_empty() || !matches!(store.material, Material::Awaiting(_)) {
+                return Err(invalid("Codex generation requires an unstarted assignment"));
+            }
+            worker::codex::authorize(j.plan.as_ref(), Some(launch))
+        }
+        Control::Resume {
+            candidate_sha256, ..
+        } if j.codex() => {
+            let digest = j.input_sha256.get("candidate").ok_or_else(|| invalid(
+                "no Codex candidate. Only unstarted generation can resume with --allow-codex --environment FILE",
+            ))?;
+            if candidate_sha256.as_ref() != Some(digest) {
+                return Err(invalid(
+                    "review the frozen source with tho candidate and supply its matching --candidate-sha256",
+                ));
+            }
+            Ok(())
+        }
+        Control::Resume {
+            candidate_sha256: Some(_),
+            ..
+        } => Err(invalid("--candidate-sha256 requires a Codex assignment")),
+        _ => Ok(()),
     }
 }
 
@@ -461,7 +523,9 @@ fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
     let state = match control {
         Control::Pause => Managed::Paused,
         Control::Cancel => Managed::Cancelled,
-        Control::Resume { .. } | Control::Retry { .. } => return Err(invalid("unexpected resume")),
+        Control::Resume { .. } | Control::Retry { .. } | Control::Generate(_) => {
+            return Err(invalid("unexpected resume"));
+        }
     };
     if journal.managed != Some(state) {
         let prev = journal.managed.replace(state);

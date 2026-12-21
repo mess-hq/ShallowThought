@@ -367,13 +367,13 @@ fn pausing_the_writer_or_handoff_only_resumes_missing_steps() {
     }
 }
 
-fn short_budget(f: &Fixture) {
+pub(super) fn short_budget(f: &Fixture) {
     let path = f.root.path().join("draft/propose.toml");
     let original = fs::read_to_string(&path).unwrap();
     fs::write(&path, original.replace("240", "2")).unwrap();
 }
 
-fn await_deadline(receipt: &Value) {
+pub(super) fn await_deadline(receipt: &Value) {
     let deadline = receipt["deadline_unix_ms"].as_u64().unwrap();
     std::thread::sleep(Duration::from_millis(
         deadline.saturating_sub(store::now_ms().unwrap()) + 20,
@@ -528,7 +528,7 @@ fn replay_checks_worker_provenance_even_with_a_fresh_record_checksum() {
 }
 
 // A valid completed event and handoff for one attempt of this assignment.
-fn late_success(receipt: &Value, attempt: &str) -> (Capture, worker::Answer) {
+pub(super) fn late_success(receipt: &Value, attempt: &str) -> (Capture, worker::Answer) {
     let candidate = include_bytes!("../../../../../../examples/dedup/sorted.go").to_vec();
     let claim = "late success";
     let event = json!({
@@ -592,6 +592,7 @@ fn stale_success_cannot_fill_an_outstanding_second_attempt() {
                 attempt,
                 Duration::from_millis(1),
                 &capture,
+                &worker::codex::Observation::default(),
                 Ok(answer),
             )
             .unwrap_err();
@@ -629,6 +630,7 @@ fn completion_beyond_the_recorded_budget_settles_as_expired() {
             &attempt.id,
             Duration::from_millis(over),
             &capture,
+            &worker::codex::Observation::default(),
             Ok(answer),
         )
         .unwrap();

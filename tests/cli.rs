@@ -502,8 +502,48 @@ fn inspection_is_read_only_and_resumption_requires_consent() {
 
 #[test]
 fn managed_commands_require_an_id_and_explicit_resume_consent() {
+    let id = "run-0123456789abcdef0123456789abcdef";
+    let digest = "f".repeat(64);
     for args in [
-        &["resume", "run-0123456789abcdef0123456789abcdef"][..],
+        &["resume", id][..],
+        &["candidate", "./path"],
+        &["candidate"],
+        &["run", "propose", "--allow-codex", "--out", "out"],
+        &["resume", "--allow-codex", id],
+        &[
+            "resume",
+            "--allow-codex",
+            "--environment",
+            "op.toml",
+            "--trust-local",
+            id,
+        ],
+        &["resume", "--environment", "op.toml", "--trust-local", id],
+        &[
+            "resume",
+            "--environment",
+            "op.toml",
+            "--allow-codex",
+            "--candidate-sha256",
+            &digest,
+            id,
+        ],
+        &["resume", "--candidate-sha256", &digest, id],
+        &["resume", "--trust-local", "--candidate-sha256", "xyz", id],
+        &[
+            "resume",
+            "--trust-local",
+            "--candidate-sha256",
+            &digest,
+            "./path",
+        ],
+        &[
+            "resume",
+            "--allow-codex",
+            "--environment",
+            "op.toml",
+            "./path",
+        ],
         &["run", "proposal.json", "--out", "result", "--json"],
         &[
             "run",
@@ -552,7 +592,7 @@ fn managed_commands_require_an_id_and_explicit_resume_consent() {
         assert!(output.stdout.is_empty());
         assert!(!output.stderr.is_empty());
     }
-    for command in ["list", "daemon", "attach", "pause", "cancel"] {
+    for command in ["list", "daemon", "attach", "pause", "cancel", "candidate"] {
         let help = bin(&[command, "--help"]);
         assert!(help.status.success() && help.stderr.is_empty());
         assert!(
@@ -604,6 +644,12 @@ output = "candidate.go"
         denied(&selected, "operator.toml");
     }
     fs::write(&env, "version = 1\nworker = 'scripted-ordered'").unwrap();
+    denied(
+        &[&selected[..], &["--allow-codex"]].concat(),
+        "Codex environment",
+    );
+    assert!(inspect(root, &["run", "--help"]).contains("--allow-codex"));
+    assert!(inspect(root, &["resume", "--help"]).contains("--candidate-sha256"));
     for (field, reason) in [
         ("candidate = 'ordered.go'", "choose either"),
         ("claim = 'known'", "choose either"),

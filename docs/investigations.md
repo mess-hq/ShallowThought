@@ -1,7 +1,7 @@
 # Named local investigations
 
-Supply an implementation and claim, or [ask a scripted worker for
-one](#ask-for-a-candidate). You can preview a campaign offline, submit it,
+Supply an implementation and claim, or ask a [scripted worker](#ask-for-a-candidate)
+or [Codex CLI](#use-one-codex-worker) for one. You can preview a campaign offline, submit it,
 edit your working files, and still recover the original investigation.
 Use a new output directory to try the edits.
 
@@ -150,6 +150,7 @@ the run ID so scripts can capture it.
 | Move the project with identical settings and inputs | Same. Private directories are excluded. |
 | Change the claim, selected names, budget or ceiling | Different. |
 | Change the question, revision or selected scripted response | Different. |
+| Change the selected Codex executable, declared version or model | Different. |
 | Change the bytes of a submitted input, including the contract | Different, even under the same filename. |
 | Accept a generated file and claim | Same. The answer has its own digest. |
 
@@ -324,13 +325,13 @@ shell to restore your usual service selection.
 | Boundary | Evidence and authority |
 | --- | --- |
 | Assignment accepted | The receipt identifies the run, original deadline and `plan_id`. That ID is the assignment ID. The journal already contains the effective settings and exact baseline, contract, launcher and evaluator. A matching resubmission to this destination returns the same receipt even after a file arrives. |
-| Worker admitted | The owner records its service instance, a new attempt ID and start time before spawning the child. Each entry consumes one of two attempts. `status --json` shows `worker.attempts`, `outstanding` and `cleanup`. |
+| Worker admitted | The owner records its service instance, a new attempt ID and start time before spawning the child. A scripted worker has at most two attempts. Codex has one. `status --json` shows `worker.attempts`, `outstanding` and `cleanup`. |
 | Candidate accepted | After the writer group settles, the owner checks the current attempt, zero exit, one matching completion, claim, digest and file set. One SQLite transaction saves and verifies the candidate, submission and provenance. The claim supplies no measurement or verdict. |
-| Evaluation | The same five-step assessor reads the frozen candidate in fresh build directories. A v3 record includes worker output, status and elapsed time alongside the plan and independent evaluator observations. Replay checks their linkage before repeating correctness. |
+| Evaluation | The same five-step assessor reads the frozen candidate in fresh build directories. A v3 scripted record includes worker output, status and elapsed time alongside the plan and independent evaluator observations. Codex v4 adds a separate execution grant. Replay checks their linkage before repeating correctness. |
 
 The pinned revision must name a local commit with a regular baseline blob
 at the checkout root. Git reads that blob directly. The index, working
-files and untracked files are left alone. The writer sees a private working
+files and untracked files are left alone. The scripted writer sees a private working
 directory with only `assignment.json` and `baseline.go` (up to 64 KiB each).
 The only new file allowed is `candidate.go` (up to 1 MiB). The fixture
 requires UTF-8 source beginning with a `package main` line and a nonempty
@@ -342,13 +343,13 @@ limit or disk quota. Only use trusted local inputs and tools.
 
 The same deadline covers writing, waiting, downtime and evaluation. A
 pause allows the admitted writer to settle, then holds the slot. Use
-`tho resume --trust-local RUN_ID` for the remaining steps. Cancellation
+`tho resume --trust-local RUN_ID` for the remaining scripted steps. Cancellation
 and expiry close admission. A settled worker failure without a candidate
 leaves an unresolved private journal and no comparison bundle. Inspect
 the cause and action in status. Quota, authentication and refusal responses
 require operator review. Unknown provider usage is `null`.
 
-Only a clean retryable first failure allows
+Only a clean retryable first failure from the scripted worker allows
 `tho retry --trust-local RUN_ID ATTEMPT_ID`. Clear any pause with trusted
 resume first. Ordinary resume never spends the retry. Both attempts stay
 in the evidence. A duplicate or superseded completion cannot replace an
@@ -400,6 +401,203 @@ fail before any tool runs. Separate tests interrupt acceptance, reject
 invalid responses, account for descendants and exercise pause, cancellation,
 expiry, explicit retry and late results.
 
+## Use one Codex worker
+
+Use the same [disposable Git fixture](../scripts/init-worker.sh) in a fresh
+shell. Keep it outside your checkout. The plan needs Git but no installed
+provider, credentials or running service.
+
+```sh
+tho="$PWD/target/release/tho"
+lab=$(TMPDIR=/tmp ./scripts/init-worker.sh) || exit 1
+export THO_HOME="$lab/state"
+results="$lab/results"
+cd "$lab/research" || exit 1
+cat > ../codex.toml <<'TOML'
+version = 1
+worker = "codex"
+
+[codex]
+executable = "codex"
+cli_version = "0.179.0"
+model = "gpt-6.2-sol"
+sandbox = "read-only"
+TOML
+"$tho" validate --environment ../codex.toml
+"$tho" plan propose --environment ../codex.toml --json
+```
+
+Check the question, pinned revision, `candidate.go`, dedup evaluator,
+one attempt, 240 seconds and both missing permissions under `authorization`.
+The operator selects an executable name on a trusted absolute PATH or an
+absolute file path. Arguments and shell commands are unsupported. The plan
+binds the SHA-256 of that selector string. It does not attest to the binary.
+Only read-only Codex sessions are supported.
+
+### Check the runtime and budget
+
+Check the installed CLI against the [noninteractive guide](https://developers.openai.com/codex/noninteractive/)
+and confirm access to the [requested model](https://developers.openai.com/codex/models/).
+The operator records the version because the JSONL stream omits it.
+Use the same login directory and PATH at submission. Check the
+[login method](https://developers.openai.com/codex/auth/) privately.
+**Stop unless it is the approved ChatGPT account.** Forcing that method
+can sign out a mismatched account.
+
+```sh
+codex --version
+codex exec --help
+codex login status
+```
+
+Obtain explicit authorization for this host, account, model and invocation
+before submitting. The adapter launches the following command directly.
+This is a reference for review. Running it separately would spend another turn.
+
+```text
+codex exec --sandbox read-only --ephemeral --skip-git-repo-check
+  --ignore-user-config --ignore-rules --no-subagents
+  --disable multi_agent_v2 --disable shell_tool --disable unified_exec
+  --disable shell_snapshot --disable view_image --disable image_generation
+  --disable browser_use_external --disable hooks --disable plugins
+  --disable apps --disable memories --disable unbounded_connection_retries
+  -c 'approval_policy="never"' -c 'web_search="disabled"'
+  -c 'forced_login_method="chatgpt"' -c project_doc_max_bytes=0
+  --model gpt-6.2-sol --json --output-schema response.schema.json -
+```
+
+Codex owns inference and login. It receives PATH, the submitting user's
+`CODEX_HOME` (default `$HOME/.codex`) and temporary HOME and TMPDIR.
+The adapter forwards no API key variables. It supplies only the schema in
+the working directory and sends the question, public Go requirements and
+pinned baseline on stdin. The prompt excludes both answers, evaluator,
+contract, private settings and journal. These restrictions reduce exposure.
+They cannot guarantee blind evaluation or isolate a hostile local process.
+
+Budget one host, one CLI session, one generation, one file and no additional
+paid usage. There is no application retry, model fallback or live CI.
+The [built-in provider](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/model-provider-info/src/lib.rs#L820-L851)
+can still retry transport requests internally. If a guarantee of zero
+transport retries or a hard spending cap is required, do not submit.
+
+### Generate, interrupt and review
+
+After generation authorization, submit once and detach. Reattach to the
+same ID. Do not submit to a new destination if the receipt is lost.
+
+```sh
+id=$("$tho" run propose --environment ../codex.toml --allow-codex --out "$results/live" --detach) || exit 1
+"$tho" attach "$id"
+"$tho" status "$id" --json
+```
+
+The durable checkpoint is `state: "paused"` with confirmed cleanup, a
+candidate digest, one completed worker attempt, no approval and zero
+evaluator steps. Saving the claim, source, digest and pause is atomic.
+Interrupt only the disposable owner at this checkpoint. The following
+uses a controlled stop. The [offline test](#verify-the-adapter-offline)
+also kills the owner with SIGKILL and deletes the writer workspace.
+
+```sh
+"$tho" daemon stop
+cd "$lab" || exit 1
+"$tho" status "$id" --json
+"$tho" candidate "$id" > review.go || exit 1
+shasum -a 256 review.go
+```
+
+Check that the run, plan, attempt, digest and deadline match. Review
+`review.go` as untrusted text and check its hash against
+`worker.candidate_sha256`. Inspect the frozen inputs and trusted evaluator.
+Acceptance alone does not grant local execution. Without approval, leave
+the source available for inspection. The clock keeps running through
+downtime, review and evaluation. Cancellation or expiry closes admission.
+
+**Only after separate approval of those exact bytes**, set
+`reviewed_sha256` to the reviewed hash. Go executes with your local
+privileges, without a sandbox, network isolation or memory limit. The
+owner checks the digest before continuing. The evaluator has no prompts.
+
+```sh
+"$tho" resume --trust-local --candidate-sha256 "${reviewed_sha256:?review the source first}" "$id"
+"$tho" attach "$id"
+"$tho" status "$id" --json
+cat "$results/live/report.txt"
+```
+
+Inspect the recorded worker attempt, approval digest and `completed` steps
+before replay. Count five invocations for a pass or three for a correctness
+rejection. Preserve any earlier stop and its reason. After publication and
+confirmed cleanup, copy the bundle and executable outside the lab. With
+permission to repeat the correctness checks, replay the copy independently.
+
+```sh
+"$tho" daemon stop
+copy=$(mktemp -d) || exit 1
+cp "$tho" "$copy/tho" && cp -R "$results/live" "$copy/live" || exit 1
+cd "$copy" || exit 1
+# Only remove this disposable lab once its evidence has been retained.
+case "$lab" in /tmp/tho-worker.????????) rm -rf "$lab" ;; *) exit 1 ;; esac
+unset THO_HOME
+./tho replay --trust-local live
+```
+
+### What the adapter records
+
+A complete newline-delimited stream must identify one thread, one turn,
+one final message with a nonempty claim and source, and a successful end.
+The writer must also exit zero and its group must settle. Unexpected events,
+contradictory endings, reported model switches and either stream exceeding
+64 KiB invalidate the response. Only the adapter writes `candidate.go`.
+It hashes the bytes and feeds the normalized 4 KiB terminal event through
+the existing handoff. JSON escaping and event overhead reduce the usable
+source size below the stream limit.
+
+A v4 record preserves the declared CLI version, requested model, available
+model observation and token counts, attempt ID, owner, elapsed time, exit
+status, candidate digest and execution approval. Missing or all-zero CLI
+usage counters mean unknown. A request does not establish the served model.
+Cost remains unknown. Raw provider streams are discarded. Review the claim,
+source and independent outputs for private content before sharing.
+
+Follow `next_action` on failure. An unstarted assignment can receive a
+fresh generation grant with `tho resume --allow-codex --environment FILE RUN_ID`
+and the matching operator settings. Once an intent exists, no Codex retry
+is available. Uncertain cleanup retains the slot. A settled failure leaves
+the private journal unresolved with no candidate. Quota, login and refusal
+need separate operator review. A wrong answer with verified observations
+and agreeing replay is a valid result. An unverifiable one remains open.
+
+### Verify the adapter offline
+
+The executable double gets the production argv, environment, schema and
+stdin. It emits fixture JSONL under the real supervisor. The second test
+uses real Git and Go with a separate invocation log. Neither calls Codex.
+
+```sh
+cargo test --locked --lib codex -- --nocapture
+cargo build --locked --release
+cargo test --locked --release --lib codex_double_go -- --ignored --nocapture
+```
+
+Redacted observations on macOS arm64 with Go 1.27.4 follow. The double
+claimed both candidates preserved first occurrences.
+
+| Control | Generations | Evaluator calls before replay | Timings | Publications | Copied replay |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Ordered | 1 | 5 | 2 | 1 | Agreed on six cases in three calls |
+| Sorted | 1 | 3 | 0 | 1 | Agreed on rejection in three calls |
+
+Ordered survived owner death and writer removal. Sorted returned
+`[1,2,3]` for `[3,1,3,2]` where `[3,1,2]` was required. Both replays ran
+after removal of the original project and service state. Damage to the
+copy caused zero launches. Malformed output, process failure, dangling
+pipes, quota, missing authentication and refusal admitted no candidate
+and ran no checks. Cancellation, expiry and late delivery added no work.
+
+**Live qualification is pending.** The double provides no evidence about
+a model's ability to solve the assignment.
+
 ## Keep using JSON
 
 Existing `tho run path/to/proposal.json --out DIRECTORY` commands require no
@@ -415,7 +613,7 @@ Choose `./name` for the literal path or `--project FILE` for the campaign.
 Project and operator options apply only to named runs, so `--environment`
 also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
 cannot rule out a campaign. Use `./name` for the file. Use an
-ST.1e-capable build for supplied named records and journals and ST.1f
-or later for worker assignments. The existing
+ST.1e-capable build for supplied named records and journals, ST.1f or later
+for scripted workers and ST.1g or later for Codex. The existing
 [terminal and script rules](../README.md#terminals-and-scripts) apply to
 both submission formats.

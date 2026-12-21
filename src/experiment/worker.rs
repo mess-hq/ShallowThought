@@ -1,6 +1,7 @@
-//! The scripted fixture is a trusted child. Only the owner can turn its
-//! terminal event and a settled workspace into an evaluator submission.
+//! Only the owner can turn a successful terminal event and a settled
+//! workspace into an evaluator submission.
 
+pub(crate) mod codex;
 mod scripted;
 pub(crate) use scripted::scripted_worker;
 
@@ -26,6 +27,7 @@ pub(super) const EVENT_LIMIT: usize = 4096;
 pub(super) enum Runtime {
     ScriptedOrdered,
     ScriptedSorted,
+    Codex,
 }
 
 impl Runtime {
@@ -33,6 +35,14 @@ impl Runtime {
         match self {
             Self::ScriptedOrdered => "scripted-ordered",
             Self::ScriptedSorted => "scripted-sorted",
+            Self::Codex => "codex",
+        }
+    }
+
+    pub fn attempts(self) -> usize {
+        match self {
+            Self::Codex => 1,
+            Self::ScriptedOrdered | Self::ScriptedSorted => MAX_ATTEMPTS,
         }
     }
 }
@@ -44,6 +54,8 @@ pub(super) struct Assignment {
     pub revision: String,
     pub output: String,
     pub runtime: Runtime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex: Option<codex::Settings>,
     pub max_attempts: usize,
     pub max_source_bytes: usize,
     pub max_candidate_bytes: usize,
@@ -60,7 +72,12 @@ impl Assignment {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             && self.output == "candidate.go"
-            && self.max_attempts == MAX_ATTEMPTS
+            && self.max_attempts == self.runtime.attempts()
+            && match (&self.codex, self.runtime) {
+                (Some(settings), Runtime::Codex) => settings.valid(),
+                (None, Runtime::ScriptedOrdered | Runtime::ScriptedSorted) => true,
+                _ => false,
+            }
             && self.max_source_bytes == LIMIT
             && self.max_candidate_bytes == FILE_LIMIT
             && self.max_event_bytes == EVENT_LIMIT
@@ -77,9 +94,9 @@ pub(super) struct Attempt {
     pub id: String,
     pub owner: String,
     pub started_ms: u64,
-    // A scripted response has no provider usage report. Never infer zero
-    // or estimate it from duration or the size of a response.
-    pub usage: Option<u64>,
+    pub usage: Option<codex::Usage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_model: Option<String>,
     pub completion: Option<Completion>,
 }
 
@@ -136,9 +153,9 @@ impl Disposition {
         match self {
             Self::Accepted => "candidate accepted for independent evaluation",
             Self::Retryable => "confirmed retryable worker failure",
-            Self::Quota => "scripted quota exhausted",
-            Self::Unauthenticated => "scripted authentication missing",
-            Self::Refused => "scripted worker refused",
+            Self::Quota => "worker quota exhausted",
+            Self::Unauthenticated => "worker authentication missing",
+            Self::Refused => "worker refused",
             Self::Failed(reason) => reason,
         }
     }
@@ -329,7 +346,7 @@ pub(super) fn verify(
 ) -> Result<(), Error> {
     let invalid = || Error::Invalid("inconsistent worker evidence".into());
     let task = plan.effective.assignment.as_ref().ok_or_else(invalid)?;
-    if attempts.len() > MAX_ATTEMPTS || !hashes.contains_key("baseline") {
+    if attempts.len() > task.max_attempts || !hashes.contains_key("baseline") {
         return Err(invalid());
     }
     let mut earliest = deadline_ms.saturating_sub(plan.effective.budget_seconds * 1000);
@@ -337,7 +354,9 @@ pub(super) fn verify(
         if attempt.id.len() != 32
             || !attempt.id.bytes().all(|b| b.is_ascii_hexdigit())
             || attempt.owner.trim().is_empty()
-            || attempt.usage.is_some()
+            || ((task.codex.is_none() || attempt.completion.is_none())
+                && (attempt.usage.is_some() || attempt.observed_model.is_some()))
+            || attempt.usage.is_some_and(|u| !u.valid())
             || attempt.started_ms < earliest
             || attempt.started_ms >= deadline_ms
             || (index > 0
@@ -352,6 +371,26 @@ pub(super) fn verify(
         };
         if done.stdout.bytes().len() > LIMIT || done.stderr.bytes().len() > LIMIT {
             return Err(invalid());
+        }
+        if let Some(settings) = &task.codex {
+            if !done.stderr.bytes().is_empty()
+                || done.stdout.bytes().len() > EVENT_LIMIT
+                || done.disposition == Disposition::Retryable
+                || (done.disposition == Disposition::Accepted
+                    && attempt
+                        .observed_model
+                        .as_ref()
+                        .is_some_and(|m| *m != settings.model))
+            {
+                return Err(invalid());
+            }
+            if matches!(
+                done.disposition,
+                Disposition::Quota | Disposition::Unauthenticated | Disposition::Refused
+            ) && done.stdout.bytes().is_empty()
+            {
+                continue;
+            }
         }
         let response = event(
             &done.status,
@@ -390,6 +429,8 @@ fn start(
     local: &Local<'_>,
     store: &Store,
     dispatch: &Dispatch,
+    launch: Option<&codex::Launch>,
+    path: &std::ffi::OsStr,
 ) -> Result<super::process::Running, Status> {
     let Material::Awaiting(checks) = &store.material else {
         return Err(Status::Io("candidate already accepted".into()));
@@ -399,7 +440,18 @@ fn start(
     fs::write(dir.join("baseline.go"), &checks.baseline)?;
     let assignment = serde_json::to_vec(dispatch).map_err(std::io::Error::other)?;
     fs::write(dir.join("assignment.json"), assignment)?;
-    local.launch(&mut scripted::command(dir)?, scratch)
+    if let Some(launch) = launch {
+        let (mut cmd, input) = codex::command(
+            launch,
+            &dispatch.assignment,
+            &checks.baseline,
+            local.home(),
+            path,
+        )?;
+        local.launch_private(&mut cmd, scratch, input)
+    } else {
+        local.launch(&mut scripted::command(dir)?, scratch)
+    }
 }
 
 pub(super) fn generate(
@@ -407,6 +459,8 @@ pub(super) fn generate(
     owner: &str,
     retry: Option<&str>,
     cancel: &AtomicBool,
+    launch: Option<&codex::Launch>,
+    path: &std::ffi::OsStr,
 ) -> Result<(), Error> {
     let mut guard = recovery::lock(store)?;
     // A control can arrive between admission by the service and thread start.
@@ -420,6 +474,7 @@ pub(super) fn generate(
         }
     }
     let deadline = Instant::now() + guard.remaining()?;
+    codex::authorize(guard.journal.plan.as_ref(), launch)?;
     let mut local = Local::in_dir(cancel, deadline, &guard.dir, std::ffi::OsStr::new(""))?;
     let attempt_id = guard.begin_worker(owner, retry)?;
     // Start timing only once the intent records its wall-clock start, so the
@@ -439,8 +494,9 @@ pub(super) fn generate(
     };
     #[cfg(test)]
     super::tests::checkpoint("worker-intent");
-    let child = start(&local, &guard, &dispatch);
+    let child = start(&local, &guard, &dispatch, launch, path);
     drop(guard);
+    let mut observation = codex::Observation::default();
     let (capture, answer, workspace) = match child {
         Err(status) => (
             Capture::stopped(status),
@@ -450,10 +506,17 @@ pub(super) fn generate(
         Ok(running) => {
             // An error here leaves the durable intent outstanding. No other
             // owner has a live Child with which to confirm group cleanup.
-            let (capture, scratch) = local.collect(running)?;
+            let (mut capture, scratch) = local.collect(running)?;
             #[cfg(test)]
-            let capture = scripted::without_test_banner(capture);
-            let result = dispatch.validate(scratch.path(), &capture);
+            if launch.is_none() {
+                capture = scripted::without_test_banner(capture);
+            }
+            let result = if launch.is_some() {
+                codex::normalize(&dispatch, scratch.path(), &mut capture, &mut observation)
+            } else {
+                Ok(())
+            }
+            .and_then(|()| dispatch.validate(scratch.path(), &capture));
             (capture, result, Some(scratch))
         }
     };
@@ -466,6 +529,7 @@ pub(super) fn generate(
             &dispatch.attempt_id,
             started.elapsed(),
             &capture,
+            &observation,
             answer,
         )?;
         Ok(accepted(&guard.journal.worker_attempts))
