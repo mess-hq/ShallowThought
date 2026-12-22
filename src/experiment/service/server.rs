@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use super::{
-    Error, MAX_REQUEST, MAX_RESPONSE, Message, Ready, Reply, Request, SOCKET, TIMEOUT, invalid,
+    Error, MAX_FRAME, MAX_RESPONSE, Message, Ready, Reply, Request, SOCKET, TIMEOUT, invalid,
     owner::Owner,
     private_home, protocol,
     transport::{self, Identity, UNKNOWN},
@@ -181,7 +181,7 @@ impl Peer {
         let mut buf = [0; 4096];
         let n = self.stream.read(&mut buf)?;
 
-        if n == 0 || self.input.len() + n > MAX_REQUEST {
+        if n == 0 || self.input.len() + n > MAX_FRAME {
             return Err(io::ErrorKind::InvalidData.into());
         }
 
@@ -191,9 +191,17 @@ impl Peer {
             return Ok(false);
         }
 
-        let reply = serde_json::from_slice(&self.input)
+        // Do not keep a second copy of eligible source bytes while an
+        // admitted job runs or a disconnected client waits for a receipt.
+        let size = self.input.len();
+        let message = serde_json::from_slice(&std::mem::take(&mut self.input));
+        let reply = message
             .map_err(Error::from)
             .and_then(|message: Message| {
+                if size > message.request.limit() {
+                    return Err(invalid("request exceeds its limit"));
+                }
+
                 self.active = !matches!(message.request, Request::Hello)
                     && message.instance == service.ready.instance;
                 service.handle(message)
@@ -201,7 +209,9 @@ impl Peer {
             .unwrap_or_else(|e| Reply::Error(e.to_string()));
 
         #[cfg(test)]
-        if matches!(reply, Reply::Accepted { .. }) && std::mem::take(&mut service.drop_reply) {
+        if matches!(reply, Reply::Accepted { .. } | Reply::Planning(_))
+            && std::mem::take(&mut service.drop_reply)
+        {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
 

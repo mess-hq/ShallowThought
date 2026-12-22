@@ -152,6 +152,17 @@ impl Lab {
 }
 
 #[test]
+fn missing_planning_settings_leave_an_editable_draft() {
+    let lab = Lab::new();
+    let text = lab.type_in(&["Why?", "g", "b", "e", "Reworded?", "q"]);
+    assert!(text.contains("Planning unavailable"), "{text}");
+    assert!(text.contains("environment.toml"));
+    assert!(!text.contains("to allow this Codex planning request"));
+    assert_eq!(lab.only().brief.question(), "Reworded?");
+    assert!(!lab.path("home/daemon.sock").exists());
+}
+
+#[test]
 fn a_question_is_refined_kept_and_reopened_without_touching_a_run() {
     let lab = Lab::new();
     let text = lab.type_in(&[

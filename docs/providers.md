@@ -16,6 +16,37 @@ for each turn. The owner rebuilds the public history and retains the
 previous predictions. A provider cannot choose a probe or initiate more
 work. The generation rules below still apply to assignments that ask for code.
 
+## Planning from a draft
+
+[Planning](questions.md#ask-for-a-proposal) uses the same read-only Codex
+command, fresh workspace, JSONL decoder, bounded streams and process
+supervisor as research. The CLI receives the caller's private login
+directory, an isolated working directory, a restricted environment and
+an explicit model. It runs ephemeral, ignores user config, rules and
+project instructions, and disables shell, hooks, subagents, plugins, apps
+and web search. These are CLI controls on a trusted host. They depend on
+the selected executable and operator-declared version.
+
+A `codex-planning-v1` grant binds exactly one preview, including the
+draft revision, brief, snapshot, settings, transient launch context,
+maximum call count and total deadline. It never authorizes generation or
+evaluation. The [owner](../src/experiment/planning/dispatch.rs) records
+acceptance and each dispatch intent in the private draft database. It
+shares the service's execution slot and holds it across client disconnects.
+An unsettled intent after owner loss blocks further work.
+
+The v1 [selection](../src/experiment/planning/select.schema.json) and
+[proposal](../src/experiment/planning/propose.schema.json) schemas have
+[separate requests and validation](../src/experiment/planning/contract.rs).
+Each stream is capped at 64 KiB and the decoded final message at 32 KiB for
+acceptance. The journal saves a bounded decoded reply or a classified
+failure, the requested model, any observed model and usage, and hashes of
+the stdin and schema. It keeps native diagnostics out of the record.
+[Offline verification](../src/experiment/planning/record.rs) reconstructs
+the exact v1 requests and rechecks the retained reply against the original
+excerpts. Keep those bytes stable when adding a new contract version.
+Planning has no campaign, probe, evaluator, bundle or approval transition.
+
 ## Where decisions live
 
 | Decision | Owner |
@@ -90,8 +121,9 @@ grant to launch that earlier assignment.
 
 [ST.1g fixtures](../src/experiment/tests/st1g.rs) pin preview identities,
 a paused journal and exact publication bytes from `f220b6a`. The daemon
-[protocol](../src/experiment/service/mod.rs) is now 7 because inspection
-replies can include multiple research attempts and decisions. A busy incompatible owner keeps
+[protocol](../src/experiment/service/mod.rs) is now 8 for planning and
+cancellation messages. Planning submissions have a 256 KiB frame limit.
+Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of
 supported offline evidence is possible. Resumption still requires the
 original build, PATH, shell and evaluator tools.

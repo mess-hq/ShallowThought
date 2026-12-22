@@ -103,6 +103,23 @@ impl Brief {
         Ok((brief, sha256))
     }
 
+    /// A frozen v1 brief must round-trip byte for byte, including defaults.
+    pub(in crate::experiment) fn frozen(bytes: &str) -> Result<Self, Error> {
+        let damaged = || invalid("invalid frozen question");
+        let file: Definition = toml::from_str(bytes).map_err(|_| damaged())?;
+        let brief = Self::new(
+            &file.question,
+            file.context.as_deref(),
+            file.review_required,
+        )?;
+
+        if brief.definition()? != bytes {
+            return Err(damaged());
+        }
+
+        Ok(brief)
+    }
+
     /// Exactly what a reusable definition contains.
     pub fn definition(&self) -> Result<String, Error> {
         toml::to_string(&Definition {

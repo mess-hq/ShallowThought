@@ -5,6 +5,7 @@ mod environment;
 mod pinned;
 mod starter;
 pub(crate) use environment::{Selected, launch};
+pub(super) use environment::{planning_launch, planning_settings};
 pub(crate) use starter::init;
 
 use std::collections::{BTreeMap, BTreeSet};

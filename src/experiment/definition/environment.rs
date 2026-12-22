@@ -138,6 +138,33 @@ impl Environment {
     }
 }
 
+/// Resolve only the session's private default. A client captures its own
+/// login and search path, even when a different terminal started the owner.
+pub(in crate::experiment) fn planning_launch(home: &Path) -> Result<Box<Launch>, Error> {
+    let dir =
+        service::home_at(home, service::HomeAccess::Settings)?.ok_or(Error::EnvironmentRequired)?;
+    launch(&Selected::Home(dir.join(FILE)), Provider::Codex)
+}
+
+/// Re-read that same file in the owner without substituting its login or PATH.
+pub(in crate::experiment) fn planning_settings(
+    home: &Path,
+) -> Result<(Runtime, u64, String), Error> {
+    let file = home.join(FILE);
+    let (env, hash) = Environment::read(&file)?;
+    let runtime = env.runtime(&file)?.ok_or(Error::EnvironmentRequired)?;
+
+    if !matches!(runtime, Runtime::Codex { .. }) {
+        return Err(Error::EnvironmentRequired);
+    }
+
+    Ok((
+        runtime,
+        env.max_elapsed_seconds.unwrap_or(BUDGET.as_secs()),
+        hash,
+    ))
+}
+
 // Flattening Option<Operator> directly would treat a malformed provider
 // table as absent, which could silently admit a scripted worker instead.
 fn provider_table<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Operator>, D::Error> {

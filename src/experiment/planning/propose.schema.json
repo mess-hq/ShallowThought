@@ -1,0 +1,132 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "answer"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "answer": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "question",
+            "why"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "clarification"
+              ]
+            },
+            "question": { "type": "string" },
+            "why": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "decision",
+            "constraints",
+            "user_statements",
+            "observations",
+            "hypotheses",
+            "unknowns",
+            "first_test",
+            "rationale",
+            "comparisons",
+            "stop",
+            "reuse",
+            "evaluator_work",
+            "resources",
+            "assumptions",
+            "permissions",
+            "suggested_thresholds"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "proposal"
+              ]
+            },
+            "decision": { "type": "string" },
+            "constraints": { "type": "string" },
+            "user_statements": { "type": "string" },
+            "observations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "claim",
+                  "source_id",
+                  "first",
+                  "last",
+                  "quote"
+                ],
+                "properties": {
+                  "claim": { "type": "string" },
+                  "source_id": { "type": "string" },
+                  "first": { "type": "integer" },
+                  "last": { "type": "integer" },
+                  "quote": { "type": "string" }
+                }
+              }
+            },
+            "hypotheses": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "unknowns": { "type": "string" },
+            "first_test": { "type": "string" },
+            "rationale": { "type": "string" },
+            "comparisons": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "vary",
+                  "hold_fixed",
+                  "measure",
+                  "correctness",
+                  "predictions"
+                ],
+                "properties": {
+                  "vary": { "type": "string" },
+                  "hold_fixed": { "type": "string" },
+                  "measure": { "type": "string" },
+                  "correctness": { "type": "string" },
+                  "predictions": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              }
+            },
+            "stop": { "type": "string" },
+            "reuse": { "type": "string" },
+            "evaluator_work": { "type": "string" },
+            "resources": { "type": "string" },
+            "assumptions": { "type": "string" },
+            "permissions": { "type": "string" },
+            "suggested_thresholds": { "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}

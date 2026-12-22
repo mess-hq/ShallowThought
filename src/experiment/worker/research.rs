@@ -1,4 +1,4 @@
-//! One read-only Codex turn between probes or after the final result. The provider
+//! One read-only Codex turn for planning, research or synthesis. The provider
 //! receives a fresh working directory containing only the response schema.
 
 use std::ffi::OsStr;
@@ -24,9 +24,9 @@ use crate::experiment::{
     store::now_ms,
 };
 
-// Everything a turn needs before its request exists. A failure to prepare
-// it cannot have reached the provider and must not spend the turn.
-struct Workspace<'a> {
+// A fresh turn needs only a launch context and a schema. Its caller
+// decides when to record intent and accounts for preparation failures.
+pub(in crate::experiment) struct Workspace<'a> {
     local: Local<'a>,
     scratch: TempDir,
     input: File,
@@ -34,7 +34,7 @@ struct Workspace<'a> {
 }
 
 impl<'a> Workspace<'a> {
-    fn prepare(
+    pub fn prepare(
         launch: &Launch,
         path: &OsStr,
         cancel: &'a AtomicBool,
@@ -53,7 +53,10 @@ impl<'a> Workspace<'a> {
         })
     }
 
-    fn start(mut self, request: &impl serde::Serialize) -> Result<(Local<'a>, Running), Status> {
+    pub fn start(
+        mut self,
+        request: &impl serde::Serialize,
+    ) -> Result<(Local<'a>, Running), Status> {
         let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
         self.input.write_all(&bytes)?;
         self.input.rewind()?;
@@ -192,14 +195,17 @@ impl ReadOnlyWorker<'_> {
     }
 }
 
-struct Reply {
-    status: Status,
-    observation: Observation,
-    message: Result<String, FailureKind>,
+pub(in crate::experiment) struct Reply {
+    pub status: Status,
+    pub observation: Observation,
+    pub message: Result<String, FailureKind>,
 }
 
 impl Reply {
-    fn collect(child: Result<(Local<'_>, Running), Status>, model: &str) -> Result<Self, Error> {
+    pub fn collect(
+        child: Result<(Local<'_>, Running), Status>,
+        model: &str,
+    ) -> Result<Self, Error> {
         let mut observation = Observation::default();
 
         let (status, message) = match child {

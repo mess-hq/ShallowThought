@@ -1,6 +1,5 @@
-//! A conversation that ends with a question worth investigating, saved so it
-//! can be found again. Nothing here plans, runs or approves research. The
-//! [`Brief`] of a loaded [`Draft`] is the input for whatever does.
+//! A private question can be edited without an owner. Only an explicit
+//! planning grant hands a frozen copy to the service.
 //!
 //! A draft can still change and keeps only its latest revision. Planning
 //! therefore starts from its own copy of the brief and never from the ID
@@ -8,10 +7,11 @@
 //! from a file that someone else may have written.
 
 mod brief;
-mod drafts;
+pub(super) mod drafts;
 mod entry;
 mod greeting;
 mod library;
+mod proposals;
 mod refine;
 mod runs;
 mod share;
@@ -30,8 +30,9 @@ use super::service::{
     input::{Event, Input, Source},
 };
 use super::{Error, definition};
-use brief::Brief;
-use drafts::{Draft, Drafts, Local, Origin};
+pub(super) use brief::Brief;
+use drafts::Local;
+pub(super) use drafts::{Draft, Drafts, Origin};
 use entry::{Entry, HELP, HINTS};
 use library::Library;
 use runs::{Managed, Runs};
@@ -75,7 +76,7 @@ struct Setting {
     code_draw: fn() -> u64,
 }
 
-/// The working directory as local context. It is named and never searched.
+/// The working directory as local context. Only planning can inventory it.
 struct Place {
     directory: Option<PathBuf>,
     project: Option<(String, PathBuf)>,
@@ -151,6 +152,8 @@ struct Session<'a, S, W, R> {
     notice: Option<String>,
     /// The draft to name when the session ends.
     current: Option<String>,
+    /// Never claim a brief stayed local after a grant or if history is unreadable.
+    disclosure_possible: bool,
     /// The lists are on screen and could be read, so keep their owner.
     watching: bool,
 }
@@ -182,6 +185,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             project_previews: 0,
             notice: None,
             current: None,
+            disclosure_possible: false,
             watching: false,
         }
     }
@@ -196,8 +200,13 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
         }
 
         if let Some(id) = &self.current {
-            let farewell =
-                format!("Draft kept private · {id}\nTo continue, run tho and enter that ID.\n");
+            let note = if self.disclosure_possible {
+                "Draft ID"
+            } else {
+                "Draft kept private"
+            };
+
+            let farewell = format!("{note} · {id}\nTo continue, run tho and enter that ID.\n");
             service::emit(self.out, &farewell)?;
         }
 

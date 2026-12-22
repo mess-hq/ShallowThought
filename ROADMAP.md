@@ -161,12 +161,27 @@ overwrites, and find no service, provider or evaluator activity. The result is
 a saved question. It is not a plan and approves nothing. Whether capturing
 questions this way saves anyone time is unmeasured.
 
-The next steps build on that saved question.
+**Propose an investigation (ST.2h).** From a [saved question](docs/questions.md#ask-for-a-proposal),
+let a Codex worker choose from frozen local filenames and ranges, then
+propose the cheapest useful comparison or ask for one missing fact.
+One explicit planning grant covers at most two calls in a shared five
+minutes or less. A private owner preserves the original brief, selected
+excerpts, replies and accounting across disconnects and later edits. A
+proposal stays unapproved.
+
+The [offline Sweep #92 walkthrough](examples/planning/README.md) exercises
+the release binary with a scripted worker. Archived paired median CPU
+differences are +102.30 ms on tree and −31.55 ms on wide. The 10 and 25 µs
+caps are synthetic. Hold tuning. First attribute CPU to polling, tree
+construction and filesystem calls while preserving identity and automount
+checks and reporting unexplained cost. The walkthrough collects no new
+measurements. Live proposal quality and billed cost remain unknown.
+
+The next steps build on a verified proposal.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2h | An agent reads a frozen copy of the question and context, looks around and proposes a plan. The draft can still change, so the plan keeps that copy and its SHA-256. |
-| ST.2i | Preview, question and correct the plan. Approve one exact revision. A review requested in the draft takes effect here. |
+| ST.2i | Reopen a verified proposal by ID and record SHA-256 with its frozen draft ID, revision, brief SHA-256, review preference, inventory digest and selected sources. Support questioning, correction and `--review`. Preserve the original and require human approval of one exact new revision. A planning grant or a newer draft conveys no approval. |
 | ST.2j–k | Agents prepare the evaluation. Supervised experiments collect the evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 

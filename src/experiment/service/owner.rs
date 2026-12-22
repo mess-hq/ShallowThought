@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -15,7 +15,7 @@ use super::super::{
     Error, Review,
     bundle::Material,
     investigation::synthesis::Skip,
-    process,
+    planning, process,
     recovery::{self, Next},
     store::{self, Managed, Store, now_ms},
     worker,
@@ -79,6 +79,9 @@ pub(super) struct Owner {
     build: String,
     instance: String,
     index: Registry,
+    home: PathBuf,
+    planning: Option<planning::Active>,
+    planning_uncertain: bool,
     worker: Option<Worker>,
     // These are wake-ups and transient diagnostics, never evidence. Derive
     // them again from the per-run store on every service start.
@@ -90,6 +93,10 @@ impl Drop for Owner {
     fn drop(&mut self) {
         // Even an unexpected listener error must not abandon a live child.
         // Keep the service lock until the bounded execution has settled.
+        if let Some(active) = self.planning.take() {
+            let _ = active.join();
+        }
+
         if let Some(worker) = self.worker.take() {
             let _ = worker.handle.join();
         }
@@ -102,6 +109,11 @@ impl Owner {
             build: build.to_owned(),
             instance: instance.into(),
             index: Registry::open(home)?,
+            home: home.into(),
+            planning: None,
+            // Leave inspection available. If a held row cannot be checked,
+            // the owner cannot safely assign the slot to another process.
+            planning_uncertain: planning::reconcile(home).unwrap_or(true),
             worker: None,
             expires: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -159,6 +171,16 @@ impl Owner {
     pub fn tick(&mut self) -> Result<bool, Error> {
         let mut active = self.executing();
 
+        if self
+            .planning
+            .as_ref()
+            .is_some_and(planning::Active::finished)
+            && let Some(job) = self.planning.take()
+            && job.join().is_err()
+        {
+            self.planning_uncertain = planning::reconcile(&self.home).unwrap_or(true);
+        }
+
         if self.worker.as_ref().is_some_and(|w| w.handle.is_finished())
             && let Some(worker) = self.worker.take()
         {
@@ -201,10 +223,22 @@ impl Owner {
     }
 
     pub fn executing(&self) -> bool {
-        self.worker.is_some()
+        self.worker.is_some() || self.planning.is_some()
     }
 
     fn available(&self, except: Option<&str>) -> Result<(), Error> {
+        if self.planning_uncertain {
+            return Err(invalid(
+                "unconfirmed planning history holds the execution slot. Preserve the private home and account for outstanding work before retrying",
+            ));
+        }
+
+        if self.planning.is_some() {
+            return Err(invalid(
+                "planning holds the execution slot. Reopen the draft and check its status",
+            ));
+        }
+
         if let Some(w) = &self.worker {
             return Err(invalid(format!("busy executing {}", w.id)));
         }
@@ -247,6 +281,17 @@ impl Owner {
         self.errors.remove(&worker.id);
         self.worker = Some(worker);
         Ok(())
+    }
+
+    fn plan(&mut self, job: planning::Submission) -> Result<Reply, Error> {
+        self.available(None)?;
+        let id = job.id().to_owned();
+        let active = planning::Active::start(&self.home, job, &self.instance, &self.build)
+            .inspect_err(|_| {
+                self.planning_uncertain = planning::reconcile(&self.home).unwrap_or(true);
+            })?;
+        self.planning = Some(active);
+        Ok(Reply::Planning(id))
     }
 
     fn submit(
@@ -494,6 +539,19 @@ impl Owner {
     pub fn handle(&mut self, request: Request) -> Result<Reply, Error> {
         match request {
             Request::Hello | Request::Start => Err(invalid("unexpected negotiation")),
+            Request::Planning(job) => self.plan(*job),
+            Request::CancelPlanning(id) => {
+                let active = self
+                    .planning
+                    .as_ref()
+                    .filter(|a| a.id == id)
+                    .ok_or_else(|| invalid("planning no longer active. Reopen the draft"))?;
+                active.cancel()?;
+                Ok(Reply::Planning(id))
+            }
+            Request::Stop | Request::Retire if self.planning.is_some() => Err(invalid(
+                "busy planning. Reopen the draft to cancel or wait for completion",
+            )),
             Request::Stop | Request::Retire => match &self.worker {
                 Some(worker) => Err(invalid(format!(
                     "busy executing {}. Wait for completion or use the original build to pause or cancel",

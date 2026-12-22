@@ -4,7 +4,10 @@ The second greatest computer of all time.
 
 Run `tho`, type a question and close the terminal. Your exact words are there
 when you [come back](#start-with-a-question). Recording a question needs no
-project, evaluator or provider.
+project, evaluator or provider. With a separate planning grant, Codex can
+select relevant project excerpts and [propose a first test](docs/questions.md#ask-for-a-proposal).
+Try the [offline Sweep #92 walkthrough](examples/planning/README.md) with
+a scripted worker, then recover the original proposal after editing the draft.
 
 Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
@@ -63,6 +66,7 @@ Question  Investigate https://github.com/ziflex/sweep/issues/92
 
 No research has started.
 [Enter] Finish   [E] Edit   [C] Add context   [R] Request review
+[G] Generate proposal
 ```
 
 Type **c** to add context in your own words, or **r** to ask for a review of
@@ -73,6 +77,20 @@ enter the draft ID to continue. You can also start with the question.
 ```sh
 tho "How can I improve memory consumption in Ferret scripts?"
 ```
+
+**G** previews an optional planning request using the [private Codex
+settings](#set-your-operator-defaults-once). Choose **D** to inspect the
+original directory or **B** for the brief alone. Use **I** to read every
+eligible excerpt. Names and ordinary source may contain secrets. Press
+Enter to cancel. Typing the fresh code allows only this request, with up
+to two potentially billed calls sharing at most five minutes.
+
+After `Planning started`, you can leave. Reopen the draft to see the first
+test, why it matters and what is still unknown, or a question about a
+missing fact. **V** shows the full proposal, selected sources and recorded
+usage even without the checkout or provider. **V 1** opens the first
+request. An edit makes earlier proposals historical. Nothing runs from a
+proposal.
 
 **Enter** finishes and offers a reusable copy. Keeping the question private
 is the default. Choose **P** for a project copy or **M** for a personal
@@ -99,17 +117,19 @@ leaves the file alone and shows it as the draft's source. The
 [question guide](docs/questions.md) covers the format, limits, edits from
 two terminals and recovery.
 
-**A question is not permission to run anything.** These are three separate
-things.
+**Who authorizes each step?**
 
 | | What it is | What it allows |
 | --- | --- | --- |
 | Question | Your words, context and whether you want to review the plan | Nothing. Leaving out the review request approves nothing either. |
+| Planning grant | The code for one preview of a saved draft | Disclose that brief, eligible filenames and any selected excerpts to Codex within the displayed limits. |
+| Proposal | A private, unapproved suggestion with its own `proposal-` ID and sources | Inspection only. It cannot be passed as an approval to `tho run`. |
 | Approved plan | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
 | Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
 
-`tho` cannot yet turn a question into a plan. For now, write the campaign
-yourself as shown next. The [roadmap](ROADMAP.md) lists what follows.
+For an executable investigation, write a campaign as shown next.
+`tho plan NAME` still previews that campaign deterministically. The
+[roadmap](ROADMAP.md) describes the next steps for reviewing proposals.
 
 ## Define and inspect a local investigation
 
@@ -478,8 +498,8 @@ and reconnection share a ten-second client wait bound.
   establish that the owner is gone.
 - Use one account on one trusted host. The private `~/.tho/` directory
   contains `runs.sqlite3`, `daemon.sock`, an endpoint identity marker and
-  your optional `environment.toml`. Your questions are there too, in
-  `drafts.sqlite3` and `investigations/`. For isolated use, set `THO_HOME` to
+  your optional `environment.toml`. Your drafts and planning records live in
+  `drafts.sqlite3`, and personal copies live in `investigations/`. For isolated use, set `THO_HOME` to
   the same absolute, private directory in each shell. It replaces the run
   history, operator defaults and drafts. Its parent must exist. Use mode 0700
   and a short UTF-8 path that fits a Unix socket name. You can still inspect
@@ -502,7 +522,7 @@ For normal cleanup, check every mapped run and copy any bundles you want
 to keep. Once all work is accounted for, stop the daemon. Copy
 `environment.toml` elsewhere if you want to keep your defaults, then retire
 the private directory and its mapped private siblings together. **This also
-removes your drafts and personal questions.** To keep them, first copy
+removes your drafts, saved proposals, sources and personal questions.** To keep them, first copy
 `drafts.sqlite3` and `investigations/` elsewhere with every `tho` closed.
 Removing individual mapped journals leaves the service unable to account for
 those runs. Portable replay needs none of this private state.

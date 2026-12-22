@@ -1,9 +1,11 @@
-# Questions, drafts and reusable copies
+# Questions, drafts and investigation proposals
 
 Running `tho` in a terminal records what you want to know. Start with the
 [one-minute walkthrough](../README.md#start-with-a-question). This guide has
-the details. Nothing here contacts a provider, uses the network, starts the
-service or runs your code.
+the details. Capturing, editing, copying, reopening or inspecting a question
+works locally without a provider or a running service. Only the separate
+[planning grant](#ask-for-a-proposal) can start provider work from a draft.
+A link stays text. Nothing in this workflow runs the project.
 
 ## At the first prompt
 
@@ -32,6 +34,10 @@ ID. If the runs cannot be listed, the session says so and you can still write.
 | **C** | Add a line of context. |
 | **W** | Replace the context. `/clear` removes it. Shown once there is some. |
 | **R** | Request a review of the plan and evaluator before anything runs, or withdraw the request. |
+| **G** | Preview an optional request for a proposal. |
+| **V** or **V N** | Read the latest request or request number N and its sources. |
+| **L** | Reload the saved draft and planning status. |
+| **X** | Ask the owner to cancel the active request shown on this draft. |
 | **Enter** | Finish and choose whether to make a reusable copy. |
 
 A review request is a preference for later planning. Withdrawing it, or
@@ -66,6 +72,98 @@ Finish and again after you confirm, before writing the copy. If the revision
 has changed, press **L** to load it, then finish and confirm a fresh preview.
 This also applies if only the review request changed. Enter keeps the draft
 private. If the draft cannot be checked, no copy is made.
+
+## Ask for a proposal
+
+Try the [offline walkthrough](../examples/planning/README.md) without a
+login first. For a real request, **G** uses only the private
+[`environment.toml` Codex selection](../README.md#set-your-operator-defaults-once)
+with the read-only sandbox. You are responsible for the executable, CLI
+version, approved login and model. With no usable selection you can still
+edit and save the draft. There is no automatic login check, alternate model
+or fallback provider.
+
+1. Press **G** and check the original directory. Choose **D** to build a
+   local inventory there, **B** to use only the brief or Enter to cancel.
+   Reopening elsewhere never substitutes the new directory. A moved,
+   inaccessible or replaced checkout can leave only the brief available.
+2. Read the recipient, model, time, maximum calls and brief. **I** shows
+   every eligible relative name, range, SHA-256 and excerpt before you
+   share anything. Control characters are escaped for display. The preview
+   reports omissions, shortened excerpts and limits. Check the text for
+   secrets and untrusted instructions. You can always cancel and choose **B**.
+3. Type the fresh code to allow `codex-planning-v1` for this request.
+   Inspecting the files generates a new code. Enter alone, a delayed `y`,
+   a wrong code, a rejected line or an interruption at this prompt cancels
+   the request. The code is separate from every export confirmation.
+   The owner checks the displayed draft, frozen material, operator settings,
+   budget and request number again. If another terminal edited the draft,
+   press **L** and preview again. No call was spent on that stale request.
+4. After `Planning started`, close the terminal if you like. The private
+   service owns the work. Reopen by draft ID, or use **L** to refresh. **X**
+   requests cancellation of the displayed job. Check its final status.
+   Closing the terminal after granting permission does not cancel a job.
+
+**Disclosure and cost.** Both calls may be billed. One deadline runs from
+acceptance for at most 300 seconds, or the operator's lower
+`max_elapsed_seconds`. This limits elapsed time, with cleanup still required.
+It sets no dollar or token cap. When there are eligible files, the first
+call sees the brief and a list of IDs, names and line ranges. It can choose
+up to eight unique IDs. A fresh second call sees the same brief and exactly
+those frozen excerpts. It receives no other bodies and cannot request a new
+path. With no inventory, only the proposal call runs. Both calls receive
+their own instructions and versioned response schema. The private owner
+receives the frozen inventory and text on the local socket. It discards
+unselected bodies after selection. The journal keeps the manifest with
+names, lengths and digests. Neither editing files nor replacing them with
+links after preview changes what is sent.
+
+**Scope.** The reader opens directories by handle and refuses symlinks. It
+visits at most 1,200 entries down to six subdirectories, reads up to 2 MiB,
+and admits at most 48 UTF-8 text files of at most 64 KiB each. Relative
+names are limited to 240 bytes. It keeps whole initial lines, up to 160
+lines and 6 KiB per file, 96 KiB in total. It looks for common source,
+test, documentation, table and configuration formats. It skips hidden
+entries, known credential and generated locations, private state, links
+including hard links, special files and binary data. See the
+[filters](../src/experiment/planning/inventory.rs) for the exact rules.
+A missing item in the preview says nothing about its presence elsewhere.
+
+These filters cannot find all secrets, including secrets in a brief,
+ordinary source, filenames or measurements. Only inspect a trusted local
+tree you may disclose. The worker starts in a fresh temporary directory
+with the schema and a private input stream. The [Codex controls](providers.md#planning-from-a-draft)
+disable tools, project instructions, web search and hooks. Text from
+imports, the project and replies is treated as data. CLI controls rely on
+the selected executable and the local account. They cannot guarantee
+host or network isolation or prevent a model from misreading the input.
+Provider login and data handling policies still apply.
+
+## Inspect a saved proposal
+
+The summary names the decision, first test, rationale, remaining uncertainty
+and permissions, or asks a focused question and explains why. **V** shows
+the original brief, competing hypotheses, comparisons, predicted outcomes,
+correctness checks, stopping rules, resource estimates and sources. A
+checked citation links an exact quote to lines in the supplied excerpt.
+You still need to assess the claim. Suggested thresholds have no authority.
+For a clarification, edit the draft and explicitly request a new proposal.
+
+**V 1** opens the first request even after a later failure. A proposal
+belongs to the exact draft revision the owner accepted. Any subsequent
+edit, including only changing **R**, makes that proposal historical. You can
+keep editing while planning runs. The latest draft and the original reply
+remain available side by side. No selection or proposal is retried on
+reopen. A `proposal-` ID has no execution or approval authority.
+
+The saved brief is the canonical version 1 TOML below, with trimmed
+question and context, absent empty context and explicit review preference.
+Its SHA-256 is separate from the imported file hash, directory, draft ID,
+revision and inventory digest. Reopening checks the record digest, frozen
+inputs, schema and request hashes, call order, deadline, reply validation
+and citations locally. This detects damage, without authenticating who
+created the record. Model and token observations can be missing. A billed
+cost remains unknown even when the CLI reports usage.
 
 ## Save a reusable copy
 
@@ -149,16 +247,31 @@ edit it afterwards, because the first words may not have been yours. None of
 this is written to a reusable copy.
 The last opening line is stored too, so that the next session can differ.
 
-Only the latest version of a draft is kept. There is no command to delete one
-yet. To remove all of them, close every `tho` session and delete
-`drafts.sqlite3`. Runs and reusable copies are unaffected.
+Only the latest editable text is kept. The same private database stores
+separate planning records, including the frozen briefs, selected source
+bytes, exact requests, bounded replies or failure classifications and
+accounting. Keep that database private. A write upgrades older draft
+storage to version 2 in a transaction. New drafts record the directory's
+device and inode when available. Older drafts have only a path, so check
+the checkout and preview carefully. Prefer **B** if unsure.
+
+There is no individual delete command. Deleting `drafts.sqlite3` loses all
+drafts, proposals and any outstanding planning intent. Before retiring a
+private home, account for every attempt, stop the owner, close all clients
+and preserve the evidence. Follow the [cleanup guidance](../README.md#troubleshooting-managed-experiments).
 
 ## If something goes wrong
 
 | Message | What to do |
 | --- | --- |
+| `Planning unavailable` | Check the private Codex settings, absolute PATH entries and original directory. Try **B** when project access is unavailable. |
+| `receipt unconfirmed` | Reopen the draft and check the saved request before considering any further action. |
+| `interrupted before dispatch` | Inspect the settled calls with **V**. A successor records the interruption and never launches the next call. A new request needs a fresh grant. |
+| `Do not retry` | An intent lacks confirmed settlement. Preserve the private home and account for any process, disclosure and cost independently. The slot stays blocked. Never signal a remembered PID. |
+| `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
+| `damaged planning record` or an unsupported version | Preserve the database and try an intact request by number with the original build. |
 | `Not saved` | The reason follows. Nothing changed on disk. Fix it and enter the text again. |
-| `Recent drafts unavailable` | Check the private home. It must be your own directory with mode 0700, not a symlink. If the database is damaged, move `drafts.sqlite3` aside and keep it. |
+| `Recent drafts unavailable` | Check the private home. It must be your own directory with mode 0700, not a symlink. If the database is damaged, preserve it and account for active work before moving anything. |
 | `a newer tho wrote these drafts` | Use that version. An older one leaves the file alone. |
 | `Recent experiments unavailable` | Questions still work. Follow [run troubleshooting](../README.md#troubleshooting-managed-experiments). |
 | `no draft … in this private home` | Compare `THO_HOME` with the terminal where you saved it. |

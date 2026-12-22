@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Source, process, store};
+use super::{Error, Source, planning, process, store};
 use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
@@ -28,6 +28,9 @@ pub(super) use terminal::{check, emit, foreground, input, observe, recent};
 
 const SOCKET: &str = "daemon.sock";
 const MAX_REQUEST: usize = 64 * 1024;
+// Planning carries the escaped preview in memory over the private socket.
+// Keep the existing bound for every other request.
+const MAX_FRAME: usize = 256 * 1024;
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
 // Few enough to leave room for drafts and the prompt on a small terminal.
@@ -48,15 +51,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 7 carries ordered
-// research attempts, choices and their evidence.
+// of a Request, Reply or Snapshot changes. Version 8 adds planning grants
+// and cancellation without changing any run or bundle formats.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
 
-    7
+    8
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
@@ -86,6 +89,8 @@ pub(crate) enum Request {
     Start,
     Stop,
     Retire,
+    Planning(Box<planning::Submission>),
+    CancelPlanning(String),
     Submit {
         submission: Source,
         out: PathBuf,
@@ -108,6 +113,32 @@ pub(crate) enum Request {
 }
 
 impl Request {
+    fn limit(&self) -> usize {
+        if matches!(self, Self::Planning(_)) {
+            MAX_FRAME
+        } else {
+            MAX_REQUEST
+        }
+    }
+
+    /// A receipt can be lost after the owner has committed the action.
+    /// Only a run submission can retry once against its recorded identity.
+    /// For idempotent reads there is no submission to reconcile.
+    fn lost_receipt(&self, repeated: bool) -> Result<bool, Error> {
+        match self {
+            Self::Planning(_) | Self::CancelPlanning(_) => Err(invalid(
+                "planning receipt unconfirmed. Reopen the draft and check its history before any new request",
+            )),
+            Self::Control { id, .. } => Err(invalid(format!(
+                "action unconfirmed. Check tho status {id} before taking another action"
+            ))),
+            Self::Stop => Err(invalid("stop unconfirmed. Check tho daemon status")),
+            Self::Submit { .. } if repeated => Err(invalid("reply lost again")),
+            Self::Submit { .. } => Ok(true),
+            _ => Ok(false),
+        }
+    }
+
     pub(crate) fn control(id: String, action: Control) -> Self {
         let path = if matches!(
             action,
@@ -165,6 +196,7 @@ enum Reply {
     Ready(Ready),
     Stopped,
     Changed,
+    Planning(String),
     Accepted {
         run_id: String,
         deadline_unix_ms: u64,
@@ -246,6 +278,27 @@ pub(super) fn home_at(dir: &Path, access: HomeAccess) -> Result<Option<PathBuf>,
 
 fn private_home() -> Result<PathBuf, Error> {
     home(HomeAccess::Manage)?.ok_or_else(|| invalid("cannot create private experiment history"))
+}
+
+pub(super) fn plan(
+    job: planning::Submission,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), Error> {
+    let id = job.id().to_owned();
+
+    match client::planning(&Request::Planning(Box::new(job)), cancel)? {
+        Reply::Planning(saved) if saved == id => Ok(()),
+        _ => Err(invalid(
+            "planning receipt unconfirmed. Reopen the draft before taking action",
+        )),
+    }
+}
+
+pub(super) fn cancel_planning(id: &str) -> Result<(), Error> {
+    match client::managed(&Request::CancelPlanning(id.into()))? {
+        Reply::Planning(saved) if saved == id => Ok(()),
+        _ => Err(invalid("cancellation unconfirmed. Reopen the draft")),
+    }
 }
 
 pub(crate) fn candidate(id: String) -> Result<String, Error> {

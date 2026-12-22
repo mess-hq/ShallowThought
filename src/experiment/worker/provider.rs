@@ -165,15 +165,6 @@ impl Operator {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Launch {
-    grant: Provider,
-    operator: Operator,
-    ceiling: u64,
-    login: Login,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Login {
     pub home: PathBuf,
     pub config: Option<PathBuf>,
@@ -219,6 +210,15 @@ impl Preflight {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Launch {
+    grant: Provider,
+    operator: Operator,
+    ceiling: u64,
+    login: Login,
+}
+
 impl Launch {
     pub(in crate::experiment) fn new(
         grant: Provider,
@@ -237,6 +237,19 @@ impl Launch {
             ceiling: ceiling.unwrap_or(BUDGET.as_secs()),
             login,
         })
+    }
+
+    pub(in crate::experiment) fn login_home(&self) -> &Path {
+        &self.login.home
+    }
+
+    pub(in crate::experiment) fn matches(&self, runtime: &Runtime, ceiling: u64) -> bool {
+        runtime
+            .live()
+            .is_some_and(|live| live.provider == self.grant)
+            && self.login.valid()
+            && self.ceiling == ceiling
+            && self.operator.runtime().as_ref() == Ok(runtime)
     }
 
     pub(super) fn research(&self, dir: &Path, path: &OsStr, schema: &str) -> io::Result<Command> {
@@ -321,14 +334,7 @@ pub(in crate::experiment) fn authorize(
     });
     match (selected, launch) {
         (None, None) => Ok(()),
-        (Some((runtime, provider, ceiling)), Some(request))
-            if request.grant == provider
-                && request.login.valid()
-                && request.ceiling == ceiling
-                && request.operator.runtime().as_ref() == Ok(runtime) =>
-        {
-            Ok(())
-        }
+        (Some((runtime, _, ceiling)), Some(request)) if request.matches(runtime, ceiling) => Ok(()),
         (Some(_), None) if plan.is_some_and(|p| p.effective.research().is_some()) => {
             Err(Error::ResearchApproval)
         }

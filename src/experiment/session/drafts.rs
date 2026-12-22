@@ -1,7 +1,8 @@
 //! Private history of what a person asked. It shares the private home with
-//! the run registry and nothing else. No owner or lock on a run is involved.
+//! the run registry. Only the optional proposal journal involves the owner.
 
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
@@ -11,7 +12,7 @@ use super::super::store;
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 2;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -23,13 +24,17 @@ pub(in crate::experiment) struct Draft {
     /// Where the question was first asked. Shown when it is reopened from
     /// somewhere else and never copied into a reusable file.
     pub directory: Option<String>,
+    /// The directory itself, without inspecting any project contents. V1
+    /// drafts know only a path, never infer this from a later checkout.
+    pub directory_id: Option<String>,
     pub origin: Origin,
-    revision: i64,
+    pub revision: i64,
 }
 
 /// Who wrote the first revision. Later changes are made at the prompt and
 /// leave it as it was.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::experiment) enum Origin {
     /// Typed at the prompt or given as the argument.
     Typed,
@@ -65,7 +70,7 @@ impl Origin {
 }
 
 /// Session details kept beside a draft and out of its brief.
-pub(super) struct Local<'a> {
+pub(in crate::experiment) struct Local<'a> {
     pub directory: Option<&'a Path>,
     pub greeting: &'a str,
 }
@@ -97,7 +102,8 @@ impl Drafts {
             return Ok(Vec::new());
         };
         let mut query = db.prepare(&format!(
-            "SELECT {COLUMNS} FROM drafts ORDER BY updated_ms DESC, rowid DESC LIMIT ?"
+            "SELECT {COLUMNS},{} FROM drafts ORDER BY updated_ms DESC, rowid DESC LIMIT ?",
+            directory_column(&db)?
         ))?;
         let rows = query.query_map([limit], |row| Ok(draft(row)))?;
         rows.map(|row| row?).collect()
@@ -125,10 +131,15 @@ impl Drafts {
         let id = format!("draft-{}", store::random_id(&tx)?);
         let now = now()?;
         let (kind, path, sha256) = origin.columns();
+        let root = local
+            .directory
+            .and_then(|p| p.symlink_metadata().ok())
+            .filter(|m| m.is_dir())
+            .map(|m| directory_id(&m));
         tx.execute(
             "INSERT INTO drafts(id,revision,question,context,review_required,directory,
-                origin,origin_path,origin_sha256,created_ms,updated_ms)
-             VALUES (?1,1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
+                origin,origin_path,origin_sha256,created_ms,updated_ms,directory_id)
+             VALUES (?1,1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
             (
                 &id,
                 brief.question(),
@@ -139,6 +150,7 @@ impl Drafts {
                 path,
                 sha256,
                 now,
+                root,
             ),
         )?;
         remember(&tx, local.greeting)?;
@@ -183,7 +195,7 @@ impl Drafts {
     }
 
     // Reading creates neither the home nor the database.
-    fn history(&self) -> Result<Option<Connection>, Error> {
+    pub(in crate::experiment) fn history(&self) -> Result<Option<Connection>, Error> {
         let Some(home) = service::home_at(&self.home, HomeAccess::Inspect)? else {
             return Ok(None);
         };
@@ -207,7 +219,7 @@ impl Drafts {
 }
 
 /// Recognizes a complete draft ID.
-pub(super) fn draft_id(text: &str) -> Option<&str> {
+pub(in crate::experiment) fn draft_id(text: &str) -> Option<&str> {
     let id = text.strip_prefix("draft-")?;
     (id.len() == 32
         && id
@@ -235,7 +247,7 @@ fn connect(home: &Path, extra: OpenFlags) -> Result<Connection, Error> {
 }
 
 // Zero is a file whose first commit never happened.
-fn format(db: &Connection) -> Result<i64, Error> {
+pub(in crate::experiment) fn format(db: &Connection) -> Result<i64, Error> {
     let format = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
     if !(0..=FORMAT).contains(&format) {
@@ -247,9 +259,22 @@ fn format(db: &Connection) -> Result<i64, Error> {
     Ok(format)
 }
 
-fn prepare(db: &Connection) -> Result<(), Error> {
+pub(in crate::experiment) fn directory_id(meta: &std::fs::Metadata) -> String {
+    format!("{:016x}{:016x}", meta.dev(), meta.ino())
+}
+
+fn directory_column(db: &Connection) -> Result<&'static str, Error> {
+    Ok(if format(db)? == 1 {
+        "NULL"
+    } else {
+        "directory_id"
+    })
+}
+
+// Upgrade under the caller's immediate transaction, never on inspection.
+pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
     if format(db)? == 0 {
-        db.execute_batch(&format!(
+        db.execute_batch(
             "CREATE TABLE drafts(
                 id TEXT PRIMARY KEY, revision INTEGER NOT NULL,
                 question TEXT NOT NULL, context TEXT, review_required INTEGER NOT NULL,
@@ -260,8 +285,21 @@ fn prepare(db: &Connection) -> Result<(), Error> {
                 created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL
             ) STRICT;
             CREATE TABLE session(one INTEGER PRIMARY KEY CHECK(one=1), greeting TEXT NOT NULL) STRICT;
-            PRAGMA user_version={FORMAT};"
-        ))?;
+            PRAGMA user_version=1;",
+        )?;
+    }
+
+    if format(db)? == 1 {
+        db.execute_batch(
+            "ALTER TABLE drafts ADD COLUMN directory_id TEXT;
+            CREATE TABLE proposals(
+                id TEXT PRIMARY KEY, draft TEXT NOT NULL, number INTEGER NOT NULL,
+                held INTEGER NOT NULL CHECK(held IN (0,1)), sha256 TEXT NOT NULL,
+                body BLOB NOT NULL, UNIQUE(draft,number)
+            ) STRICT;
+            CREATE UNIQUE INDEX planning_slot ON proposals(held) WHERE held=1;
+            PRAGMA user_version=2;",
+        )?;
     }
 
     Ok(())
@@ -272,9 +310,12 @@ fn remember(db: &Connection, greeting: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn read(db: &Connection, id: &str) -> Result<Option<Draft>, Error> {
+pub(in crate::experiment) fn read(db: &Connection, id: &str) -> Result<Option<Draft>, Error> {
     db.query_row(
-        &format!("SELECT {COLUMNS} FROM drafts WHERE id=?"),
+        &format!(
+            "SELECT {COLUMNS},{} FROM drafts WHERE id=?",
+            directory_column(db)?
+        ),
         [id],
         |row| Ok(draft(row)),
     )
@@ -294,168 +335,10 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
         revision: row.get(1)?,
         brief: Brief::new(&row.get::<_, String>(2)?, context.as_deref(), row.get(4)?)?,
         directory: row.get(5)?,
+        directory_id: row.get(9)?,
         origin: Origin::read(row)?,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
-    use super::*;
-
-    const LOCAL: Local<'static> = Local {
-        directory: None,
-        greeting: "hello",
-    };
-
-    fn brief(question: &str) -> Brief {
-        Brief::new(question, None, false).unwrap()
-    }
-
-    #[test]
-    fn reading_creates_nothing_and_the_first_save_creates_a_private_home() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        let drafts = Drafts::new(home.clone());
-        assert!(drafts.recent(5).unwrap().is_empty());
-        assert!(drafts.greeting().unwrap().is_none());
-        let absent = format!("draft-{}", "0".repeat(32));
-        assert!(
-            drafts
-                .load(&absent)
-                .unwrap_err()
-                .to_string()
-                .contains(&absent)
-        );
-        assert!(!home.exists());
-
-        let draft = drafts
-            .create(&brief("Why?"), &Origin::Typed, &LOCAL)
-            .unwrap();
-        assert_eq!(draft_id(&draft.id), Some(&*draft.id));
-        assert_eq!(drafts.load(&draft.id).unwrap(), draft);
-        assert_eq!(drafts.greeting().unwrap().as_deref(), Some("hello"));
-        assert_eq!(home.metadata().unwrap().permissions().mode() & 0o777, 0o700);
-        // An existing home without drafts stays as it was.
-        let empty = root.path().join("empty");
-        fs::create_dir(&empty).unwrap();
-        fs::set_permissions(&empty, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(Drafts::new(empty.clone()).recent(5).unwrap().is_empty());
-        assert!(empty.read_dir().unwrap().next().is_none());
-    }
-
-    #[test]
-    fn a_stale_edit_never_replaces_a_newer_one() {
-        let root = tempfile::tempdir().unwrap();
-        let drafts = Drafts::new(root.path().join("home"));
-        let first = drafts
-            .create(&brief("one"), &Origin::Typed, &LOCAL)
-            .unwrap();
-        let other = drafts
-            .create(&brief("other"), &Origin::Typed, &LOCAL)
-            .unwrap();
-        let newer = drafts.save(&first, &brief("two"), &LOCAL).unwrap().unwrap();
-        assert!(
-            drafts
-                .save(&first, &brief("stale"), &LOCAL)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(drafts.load(&first.id).unwrap(), newer);
-        assert_eq!(newer.brief, brief("two"));
-        assert_eq!(drafts.load(&other.id).unwrap(), other);
-        assert!(
-            drafts
-                .save(&newer, &brief("three"), &LOCAL)
-                .unwrap()
-                .is_some()
-        );
-        let recent = drafts.recent(1).unwrap();
-        assert_eq!(recent.len(), 1);
-    }
-
-    #[test]
-    fn where_a_draft_began_stays_with_it_and_must_be_known() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        let drafts = Drafts::new(home.clone());
-        let file = Origin::File {
-            path: Some("research/why.toml".into()),
-            sha256: "0".repeat(64),
-        };
-        let typed = drafts
-            .create(&brief("one"), &Origin::Typed, &LOCAL)
-            .unwrap();
-        let opened = drafts.create(&brief("two"), &file, &LOCAL).unwrap();
-        assert_eq!((&typed.origin, &opened.origin), (&Origin::Typed, &file));
-        assert_eq!(drafts.load(&opened.id).unwrap(), opened);
-        let edited = drafts
-            .save(&opened, &brief("three"), &LOCAL)
-            .unwrap()
-            .unwrap();
-        assert_eq!(edited.origin, file);
-        assert_eq!(drafts.recent(1).unwrap()[0].origin, file);
-
-        // A file without a digest, or a kind from elsewhere, is not a gap.
-        let db = Connection::open(home.join(DATABASE)).unwrap();
-        let set = |sql: &str| db.execute(sql, [&typed.id]);
-        assert!(set("UPDATE drafts SET origin='file' WHERE id=?").is_err());
-        assert!(set("UPDATE drafts SET origin='pasted' WHERE id=?").is_err());
-        db.pragma_update(None, "ignore_check_constraints", true)
-            .unwrap();
-        set("UPDATE drafts SET origin='pasted' WHERE id=?").unwrap();
-        let error = drafts.load(&typed.id).unwrap_err().to_string();
-        assert!(error.contains("origin"), "{error}");
-        assert!(drafts.recent(5).is_err());
-        assert_eq!(drafts.load(&opened.id).unwrap().origin, file);
-    }
-
-    #[test]
-    fn unusable_storage_is_reported_without_the_question() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        let drafts = Drafts::new(home.clone());
-        let saved = drafts
-            .create(&brief("secret"), &Origin::Typed, &LOCAL)
-            .unwrap();
-
-        let refused = |expected: &str| {
-            for error in [
-                drafts
-                    .create(&brief("secret"), &Origin::Typed, &LOCAL)
-                    .unwrap_err(),
-                drafts.save(&saved, &brief("secret"), &LOCAL).unwrap_err(),
-            ] {
-                let error = error.to_string();
-                assert!(
-                    error.contains(expected) && !error.contains("secret"),
-                    "{error}"
-                );
-            }
-        };
-
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
-        refused("0700");
-        assert!(drafts.load(&saved.id).is_err());
-        // Recorded history stays readable when the home is locked down.
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o500)).unwrap();
-        assert_eq!(drafts.load(&saved.id).unwrap(), saved);
-        refused("0700");
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
-
-        let file = home.join(DATABASE);
-        let db = Connection::open(&file).unwrap();
-        db.pragma_update(None, "user_version", 9).unwrap();
-        drop(db);
-        refused("newer tho");
-        fs::write(&file, "damaged").unwrap();
-        assert!(drafts.recent(5).is_err());
-        refused("database");
-        fs::remove_file(&file).unwrap();
-        std::os::unix::fs::symlink("elsewhere", &file).unwrap();
-        refused("regular file");
-        assert!(!home.join("elsewhere").exists());
-    }
-}
+mod tests;
