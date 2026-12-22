@@ -4,6 +4,7 @@
 use super::*;
 
 mod generated;
+mod investigation;
 mod named;
 
 const SUBMIT: &str = "tho run source/proposal.json --out result --detach";

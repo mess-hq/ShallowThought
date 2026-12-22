@@ -132,7 +132,7 @@ or runs the evaluator. Worker assignments use local Git to read the pinned
 baseline. Supplied candidates need no tools for preview. In JSON, unknown runtime facts such as
 tool version, run ID, absolute deadline and result are `null`.
 
-The steps are `version`, `baseline`, `candidate`, `baseline-time` and
+The default steps are `version`, `baseline`, `candidate`, `baseline-time` and
 `candidate-time`. Baseline correctness must pass before the candidate is
 checked. Timing requires both implementations to pass. Output is limited
 to 64 KiB per stream per step. The example requests 240 seconds, below
@@ -151,12 +151,13 @@ the run ID so scripts can capture it.
 | Move the project with identical settings and inputs | Same. Private directories are excluded. |
 | Change the claim, selected names, budget or ceiling | Different. |
 | Change the question, revision or selected scripted response | Different. |
+| Change the first probe, permitted inputs, expected bytes, hypotheses or predictions | Different. |
 | Add or edit the public requirements for a CLI worker | Different. |
 | Change provider, executable selector, declared version, model or controls | Different. |
 | Change the bytes of a submitted input, including the contract | Different, even under the same filename. |
 | Accept a generated file and claim | Same. The answer has its own digest. |
 
-Named runs with supplied candidates use a v2 evidence record. `plan.effective` describes the selected
+Named runs with supplied candidates default to a v2 evidence record. `plan.effective` describes the selected
 project, campaign, evaluator, candidate, claim, ordered steps and limits.
 `plan.sources` records the original requested settings and SHA-256 digests
 of the selected TOML files. The input map covers `submission.json`,
@@ -197,6 +198,104 @@ used at acceptance. The portable record omits raw TOML, configuration
 paths, the host tool search path and unrelated environment settings.
 Review the claim, source, evaluator output and diagnostics for private data
 before sharing. Checksums detect damage and cannot establish authorship.
+
+## Choose one follow-up
+
+A supplied candidate can opt into a bounded correctness investigation.
+Keep the campaign's claim, candidate, evaluator and budget. Add a question,
+the name of the first case and a table of predictions. For example, two
+explanations might agree on the first output and disagree on a second.
+
+```toml
+[investigation]
+question = "Does the change extend to the adjacent input?"
+first = "start"
+rule = "minimax-v1"
+
+[investigation.predictions]
+local = { start = [11], adjacent = [20] }
+both = { start = [11], adjacent = [21] }
+```
+
+The contract's cases are the entire set of permitted probes. Keep the
+reference `expected` bytes there, independent of predictions. Supply
+2–16 unique case names with distinct inputs and 2–16 named hypotheses.
+Use the [same name rules](#four-definitions) for both. Each hypothesis must
+predict the entire output of every case exactly once. Inputs, expectations,
+predictions and both observed fields (`actual` and `after`) must be arrays of
+0–255 integers, at most 1,024 bytes each. The question must be nonblank and
+at most 4,096 UTF-8 bytes. The 64 KiB campaign limit still applies.
+The v1 contract requires a workload. Use `{}` since timing is disabled.
+An assignment, generation grant or custom routing rule cannot be combined
+with this mode.
+
+Review the [working example](../examples/follow-up/README.md), including
+the code, all possible inputs, predictions and limits in `tho plan NAME`.
+The plan ID covers all of them. After review, submit once with
+`tho run NAME --approve-plan ID --out BUNDLE --detach --json`. The client
+and owner each check the approved ID against the files they resolve.
+The owner freezes the complete plan and inputs under one deadline of at
+most 300 seconds. Foreground waits also use the managed slot. This
+approval only applies to the supplied code and probes in this run.
+Live worker approval remains separate.
+
+1. The owner checks the tool version once. Each experiment gives a fresh
+   baseline and then the same frozen candidate a one-case contract with
+   an empty workload. The baseline must match the expectation and leave
+   the input intact before the candidate can start.
+2. A complete candidate row with unchanged input can distinguish hypotheses
+   even when the output is wrong. Drop each hypothesis that predicted other
+   bytes and record the first contradictory probe. Mutation rejects the
+   candidate and stops the investigation without using that row to narrow
+   the set. Invalid evidence leaves the question unresolved.
+3. With two or more survivors, group them by predicted bytes on each unused
+   probe. Discard probes with one group. Choose the smallest maximum group
+   size, breaking ties by ascending probe ID. Stop if no explanation fits,
+   one remains or no probe can split the survivors.
+4. The owner commits the first capture and choice together before admitting
+   the next attempt. Check only the chosen input, then stop, even if several
+   explanations still fit. A passing second check preserves a first rejection.
+
+`tho status RUN_ID --json` exposes `finding` during and after the run.
+The v6 record stores it under `investigation`. Each probe is identified by
+its run and case name. Each process attempt has a separate ID. Inspect
+`observations`, `contradicted_by`, `largest_groups`, `selection`, `survivors`,
+`unchecked` and `stop_reason`. A verdict says nothing about the permitted
+probes in `unchecked`, which have no verified observation. The report names
+them too. The selection includes its parent ID and the SHA-256 of
+the first observation encoded as compact UTF-8 JSON in record field order
+without a trailing newline. Its prediction keys identify the first survivors.
+If the second experiment fails, the overall verdict is unresolved and
+`finding.correctness` retains any established rejection. A pre-launch stop
+appears in `investigation.closed` without inventing an attempt.
+
+In v6, `investigation.started_unix_ms` records when the original budget
+started. Adding the approved budget in milliseconds must give
+`investigation.deadline_unix_ms`. Each attempt's `started_unix_ms` records
+admission. Times must be in order, at or after the start and strictly
+before the deadline. Cleanup may finish later. Recovery and verification
+check these relationships independently of the current clock. They cannot
+authenticate the host clock. Earlier draft v6 records without these times
+or `unchecked` require their original build. Versions 1–5 are unchanged.
+
+Use the [usual controls](#submit-recover-and-replay) by run ID. Inspection
+never dispatches. After owner loss, use `tho resume --trust-local RUN_ID`
+with the same build and tools. Recovery rechecks the parent and decision
+before continuing from the frozen inputs. The original deadline includes
+downtime. An unconfirmed launch blocks further attempts and the slot.
+
+JSON readers disagree about which value of a repeated key counts. Each
+prediction, finding and `input_sha256` map must therefore name a key once.
+Verification, replay and recovery refuse a repeat, even with an equal value
+or a different escape spelling. The `input_sha256` rule covers v1–v6 records.
+`tho` has never written a repeated key, so its own records are unaffected.
+
+Copy just the bundle and run `tho verify BUNDLE --json`. This checks the
+files, replays the decision from raw captures and compares the finding,
+verdict and report without executing the launcher, evaluator or candidate.
+For a complete result whose code you trust, `tho replay --trust-local BUNDLE`
+also repeats correctness. It stops at the first difference, including a
+changed input after the call. It cannot select a replacement experiment.
 
 ## Submit, recover and replay
 
@@ -930,7 +1029,7 @@ Project and operator options apply only to named runs, so `--environment`
 also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
 cannot rule out a campaign. Use `./name` for the file. Use an
 ST.1e-capable build for supplied named records and journals, ST.1f or later
-for scripted workers, ST.1g or later for Codex and ST.1h or later for
-Claude Code. The existing
+for scripted workers, ST.1g or later for Codex, ST.1h or later for
+Claude Code and ST.2c or later for bounded investigations. The existing
 [terminal and script rules](../README.md#terminals-and-scripts) apply to
 both submission formats.

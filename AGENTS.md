@@ -77,6 +77,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 ./scripts/style-spacing.sh check --base origin/main
 cargo test --locked --all-targets
 python3 -B examples/ferret/test_rehearsal.py
+python3 -B examples/follow-up/test_demo.py
 cargo build --locked --release
 cargo deny check
 ```

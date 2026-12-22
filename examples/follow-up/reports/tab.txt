@@ -1,0 +1,45 @@
+REJECTED
+Run          run-2843633eae59107df470748c496f8c5c (deadline 1797900525019 Unix ms)
+Approved plan de248c7efdd5529eeb78b03e5559536f69f0b27ab5298077e3b35d4be81e487c
+Build        tho 0.1.0 (8332fd74f678, 2026-12-21, rustc 1.100.1)
+Tool         "go version go1.27.4 darwin/arm64"
+
+Question     "Does the observed quoting error extend to a related character?"
+Probe        combined (output differs from the reference)
+Input        [00, 00, 00, 04, 09, EF, BF, BD]
+Expected     [22, 5C, 74, EF, BF, BD, 22]  "\t�"
+Actual       [22, 5C, 75, 30, 30, 30, 39, EF, BF, BD, 22]  "\u0009�"
+After        [00, 00, 00, 04, 09, EF, BF, BD]
+Evidence     baseline.stdout and candidate.stdout
+
+Still fit    all-short-escapes-long, tab-only after combined
+Rule         minimax-v1 minimizes the worst-case number of survivors. Ties go to the lowest probe ID.
+Probe score  euro leaves at most 2 of 2 (no split)
+Probe score  line-feed leaves at most 1 of 2
+Selected     line-feed [00, 00, 00, 01, 0A] after combined
+Prediction   all-short-escapes-long  [22, 5C, 75, 30, 30, 30, 61, 22]  "\u000a"
+Prediction   tab-only  [22, 5C, 6E, 22]  "\n"
+
+Probe        line-feed (matches the reference)
+Input        [00, 00, 00, 01, 0A]
+Expected     [22, 5C, 6E, 22]  "\n"
+Actual       [22, 5C, 6E, 22]  "\n"
+After        [00, 00, 00, 01, 0A]
+Evidence     follow-up-baseline.stdout and follow-up-candidate.stdout
+
+Ruled out    all-short-escapes-long by line-feed
+Ruled out    each-non-ascii-byte by combined
+Ruled out    reference by combined
+Ruled out    replacement-only by combined
+Survivors    tab-only
+Unchecked    euro
+Finding      line-feed matched. The mismatch on combined still rejects the candidate.
+Correctness  REJECTED on observed cases. Only one supplied explanation remains.
+Scope        Only observed inputs and supplied predictions were checked. Other behavior and root cause remain unknown.
+
+Frozen probes and expectations in contract.json
+Predictions, decision, parent link and attempts in record.json
+Supplied claim in submission.json, implementation in candidate
+Reference in baseline, checks in evaluator and evaluate.sh
+Tool and diagnostics in version.stdout and <step>.stderr
+Trusted local code without a sandbox, network isolation or memory limit.

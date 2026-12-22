@@ -10,7 +10,7 @@ use thiserror::Error;
 
 use super::process::{Capture, Status};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Contract {
     pub version: u32,
@@ -41,18 +41,18 @@ impl Contract {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Case {
     pub name: String,
-    input: Sample,
-    expected: Sample,
+    pub input: Sample,
+    pub expected: Sample,
 }
 
 // A missing field is a protocol error. An explicit null is a valid sample.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
-enum Sample {
+pub(super) enum Sample {
     List(Vec<i64>),
     Null,
 }
@@ -92,10 +92,10 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Observation {
-    name: String,
-    actual: Sample,
-    after: Sample,
+pub(super) struct Observation {
+    pub name: String,
+    pub actual: Sample,
+    pub after: Sample,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +112,8 @@ pub(super) enum Step {
     Candidate,
     BaselineTime,
     CandidateTime,
+    FollowUpBaseline,
+    FollowUpCandidate,
 }
 
 impl Step {
@@ -123,6 +125,14 @@ impl Step {
         Self::CandidateTime,
     ];
 
+    pub const INVESTIGATION: [Self; 5] = [
+        Self::Version,
+        Self::Baseline,
+        Self::Candidate,
+        Self::FollowUpBaseline,
+        Self::FollowUpCandidate,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Version => "version",
@@ -130,16 +140,36 @@ impl Step {
             Self::Candidate => "candidate",
             Self::BaselineTime => "baseline-time",
             Self::CandidateTime => "candidate-time",
+            Self::FollowUpBaseline => "follow-up-baseline",
+            Self::FollowUpCandidate => "follow-up-candidate",
         }
     }
 
     pub fn command(self) -> [&'static str; 3] {
         let action = match self {
             Self::Version => "version",
-            Self::Baseline | Self::Candidate => "check",
+            Self::Baseline | Self::Candidate | Self::FollowUpBaseline | Self::FollowUpCandidate => {
+                "check"
+            }
             Self::BaselineTime | Self::CandidateTime => "time",
         };
         ["/bin/sh", "./evaluate.sh", action]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Evaluation {
+    Timed,
+    Correctness,
+    FollowUp,
+}
+
+impl Evaluation {
+    pub fn checks(self) -> (Step, Step) {
+        match self {
+            Self::Timed | Self::Correctness => (Step::Baseline, Step::Candidate),
+            Self::FollowUp => (Step::FollowUpBaseline, Step::FollowUpCandidate),
+        }
     }
 }
 
@@ -170,7 +200,7 @@ pub(super) enum Verdict {
 #[derive(Debug)]
 pub(super) struct Assessment {
     pub tool: String,
-    observations: Vec<Observation>,
+    pub observations: Vec<Observation>,
     pub counterexample: Option<String>,
     pub timings: Option<(u64, u64)>,
 }
@@ -256,7 +286,7 @@ fn first_failure(cases: &[Case], rows: &[Observation]) -> Option<String> {
 
 pub(super) fn assess(
     contract: &Contract,
-    time_passing: bool,
+    mode: Evaluation,
     mut observe: impl FnMut(Step) -> Option<Capture>,
 ) -> Result<Assessment, Failure> {
     let mut output = |step: Step| {
@@ -287,15 +317,17 @@ pub(super) fn assess(
         .filter(|s| !s.is_empty() && !s.contains('\n'))
         .ok_or_else(|| Failure::Malformed("version", "expected one tool version line".into()))?;
     let cases = &contract.cases;
-    let baseline = check(Step::Baseline, cases, &output(Step::Baseline)?)?;
+    let (reference, candidate) = mode.checks();
+    let baseline = check(reference, cases, &output(reference)?)?;
 
     if let Some(detail) = first_failure(cases, &baseline) {
         return Err(Failure::Baseline(detail));
     }
 
-    let observations = check(Step::Candidate, cases, &output(Step::Candidate)?)?;
+    let observations = check(candidate, cases, &output(candidate)?)?;
     let counterexample = first_failure(cases, &observations);
-    let timings = if time_passing && counterexample.is_none() {
+
+    let timings = if mode == Evaluation::Timed && counterexample.is_none() {
         let mut time = |step: Step| {
             serde_json::from_slice::<Object<Timing>>(&output(step)?)
                 .map(|Object(t)| t.nanoseconds)

@@ -195,6 +195,22 @@ impl Fixture {
         self.root.path().join(".result.tho/run.sqlite3")
     }
 
+    // Commit edited text with a valid checksum, as a buggy owner or a later
+    // code path that skipped the control checks could have saved it.
+    fn rewrite_journal(&self, edit: impl FnOnce(&str) -> String) {
+        let db = Connection::open(self.database()).unwrap();
+        let bytes: Vec<u8> = db
+            .query_row("SELECT journal FROM run WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        let journal = edit(std::str::from_utf8(&bytes).unwrap()).into_bytes();
+        let checksum = bundle::digest(&journal);
+        db.execute(
+            "UPDATE run SET journal=?, sha256=? WHERE id=1",
+            (journal, checksum),
+        )
+        .unwrap();
+    }
+
     fn snapshot(&self) -> Value {
         let before = fs::read(self.database()).unwrap();
         let text = status(&self.out, "inspection", true).unwrap();
@@ -204,7 +220,26 @@ impl Fixture {
 
     fn expire(&self) {
         let mut store = Store::open(&self.out, false).unwrap();
-        store.journal.deadline_ms = 1;
+        let journal = &mut store.journal;
+
+        // Simulate downtime by moving the entire v6 timeline into the past.
+        if let Some(start) = journal.started_ms {
+            let shift = journal.deadline_ms - start;
+            journal.started_ms = Some(start - shift);
+            journal.deadline_ms -= shift;
+
+            for intent in journal
+                .completed
+                .iter_mut()
+                .map(|c| &mut c.intent)
+                .chain(&mut journal.pending)
+            {
+                intent.started_ms -= shift;
+            }
+        } else {
+            journal.deadline_ms = 1;
+        }
+
         store.save().unwrap();
     }
 }

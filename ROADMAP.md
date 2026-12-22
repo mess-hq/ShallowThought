@@ -83,11 +83,28 @@ produced identical bytes.
 **Decision** — Is the result trustworthy enough for a comparison on a real
 engineering question?
 
-## ST.2 · Measure value
+## ST.2 · Conduct a bounded investigation
 
-Compare the fixed plan with ordinary Codex on one unresolved, portable
-Ferret question under matched conditions. Measure result quality,
-reproducibility and active human minutes.
+Take one question from a first observation to a finding the evidence
+supports, within an approved budget. Delegate one decision at a time and
+make each checkable from the saved bundle.
+
+**Choose one follow-up (ST.2c).** A person supplies the question, trusted
+code, hypotheses, exact predictions, allowed inputs and budget. Delegate
+one decision to the owner. After an independent check it runs the unused
+input that best separates the surviving explanations, or explains why it
+stopped. In the [offline controls](examples/follow-up/README.md), one
+rejection leads to line feed and another to the euro sign. The choice
+survives owner loss and can be checked from the bundle alone. These known
+examples leave model reasoning, performance and human savings unmeasured.
+
+**Next responsibility.** People still propose the explanations and the
+tests that would tell them apart. Delegate that next, under the same
+approved limits, independent checks and replay.
+
+**Later evaluation.** Compare the fixed plan with ordinary Codex on one
+unresolved, portable Ferret question under matched conditions. Measure
+result quality, reproducibility and active human minutes.
 
 **Offline rehearsal (ST.2a).** The [Ferret walkthrough](examples/ferret/README.md)
 uses a direct Codex double and a managed double with the same public
@@ -95,6 +112,13 @@ assignment. Both passed the unchanged builder and rejected a different
 escape spelling, a corrupted U+FFFD and a changed input before timing.
 The [matched trial](examples/ferret/PROTOCOL.md) requires separate approval.
 Human savings and solution quality are unknown.
+
+**Matched trial on hold (ST.2b).** During the [only v3 calibration](examples/ferret/ST.2b-offline.md)
+the host switched from battery to AC. All six groups met the numerical
+limits, but equal sampling conditions remain unverified. Both live turns
+are unused. The [v4 proposal](examples/ferret/PROTOCOL.md) adds power
+checks and requires separate approval before a new calibration and a
+separately approved live budget. The v3 samples stay out of future series.
 
 **Decision** — Does the measured value justify expanding the approach, or
 should we simplify it?

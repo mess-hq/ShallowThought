@@ -34,15 +34,15 @@ pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 4 carries a named provider
-// grant and its transient login context, plus shared worker observations.
+// of a Request, Reply or Snapshot changes. Version 5 carries local plan
+// approval and the verified finding for a bounded investigation.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
 
-    4
+    5
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
@@ -118,7 +118,7 @@ impl Request {
     }
 }
 
-pub(super) fn worker_status(store: &store::Store, json: bool) -> Result<String, Error> {
+pub(super) fn managed_status(store: &store::Store, json: bool) -> Result<String, Error> {
     let view = Snapshot::by_path(store)?;
     view::render(Reply::Status(Box::new(view)), json, false)
 }

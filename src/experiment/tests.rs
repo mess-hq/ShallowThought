@@ -76,13 +76,16 @@ impl Fixture {
     }
 
     fn replace_record(&self, record: &Value) {
-        let bytes = serde_json::to_vec_pretty(record).unwrap();
+        self.reseal(&serde_json::to_string_pretty(record).unwrap());
+    }
+
+    fn reseal(&self, record: &str) {
         fs::write(
             self.out.join("record.sha256"),
-            bundle::record_checksum(&bytes),
+            bundle::record_checksum(record.as_bytes()),
         )
         .unwrap();
-        fs::write(self.out.join("record.json"), bytes).unwrap();
+        fs::write(self.out.join("record.json"), record).unwrap();
     }
 }
 
@@ -101,6 +104,7 @@ fn passing(_: &Inputs, step: Step) -> Capture {
         Step::BaselineTime => success(r#"{"nanoseconds":50}"#),
         // A slower candidate still passes correctness.
         Step::CandidateTime => success(r#"{"nanoseconds":70}"#),
+        Step::FollowUpBaseline | Step::FollowUpCandidate => panic!("unexpected follow-up"),
     }
 }
 
@@ -110,6 +114,13 @@ fn rejecting(inputs: &Inputs, step: Step) -> Capture {
         Step::CandidateTime | Step::BaselineTime => panic!("timed a rejection"),
         _ => passing(inputs, step),
     }
+}
+
+// Edit the text. Parsing it into a map would already drop one of the values.
+fn repeat_key(json: &str, map: &str, entry: &str) -> String {
+    let (before, after) = json.split_once(map).unwrap();
+    assert!(!after.contains(map), "ambiguous {map}");
+    format!("{before}{map}{entry},{after}")
 }
 
 fn refuse_before_execution(bundle: &Path) -> String {
@@ -249,6 +260,30 @@ fn infrastructure_failures_preserve_raw_diagnostics_without_retry() {
 }
 
 #[test]
+fn verification_shows_an_older_raw_diagnostic_without_terminal_controls() {
+    let f = Fixture::new();
+    f.run(|inputs, step| match step {
+        Step::Candidate => Capture {
+            status: Status::Exit(3),
+            stdout: vec![],
+            stderr: "\u{1b}[2J\tline\r\n\"C:\\é\" \u{202e}".into(),
+        },
+        _ => passing(inputs, step),
+    })
+    .unwrap_err();
+    // The saved v1 bytes are fixed. Only the display may change.
+    assert!(
+        f.file("report.txt")
+            .contains("\u{1b}[2J\tline\r\n\"C:\\é\" \u{202e}")
+    );
+    let shown = verify(&f.out, false).unwrap();
+    assert!(
+        shown.contains("\\u{1b}[2J\tline\\r\n\"C:\\é\" \\u{202e}"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn malformed_output_is_never_a_counterexample() {
     let row = r#"{"name":"order","actual":[3,1,2],"after":[3,1,3,2]}"#;
     let positional = CORRECT.replace(row, r#"["order",[3,1,2],[3,1,3,2]]"#);
@@ -340,6 +375,29 @@ fn replay_rechecks_named_fields_even_when_checksums_and_values_match() {
         Saved::open(&f.out).unwrap();
         refuse_before_execution(&f.out);
     }
+}
+
+#[test]
+fn an_input_digest_cannot_be_repeated_in_any_version() {
+    let f = Fixture::new();
+    f.run(passing).unwrap();
+    let record = f.file("record.json");
+    assert_eq!(f.record()["version"], 1);
+    f.reseal(&repeat_key(
+        &record,
+        r#""input_sha256": {"#,
+        r#""baseline": "changed""#,
+    ));
+
+    for error in [
+        verify(&f.out, true).unwrap_err().to_string(),
+        refuse_before_execution(&f.out),
+    ] {
+        assert!(error.contains("repeated key"), "{error}");
+    }
+
+    f.reseal(&record);
+    verify(&f.out, true).unwrap();
 }
 
 fn run_large_claim(claim: String, fail: bool) {

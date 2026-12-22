@@ -1,0 +1,36 @@
+version = 1
+claim = "Preserves the exact quoted bytes."
+candidate = "candidate.go"
+evaluator = "strings"
+budget_seconds = 300
+
+[investigation]
+question = "Does the observed quoting error extend to a related character?"
+first = "combined"
+rule = "minimax-v1"
+
+# Each row predicts the complete quoted output for all three framed inputs.
+[investigation.predictions.reference]
+combined = [34, 92, 116, 239, 191, 189, 34]
+line-feed = [34, 92, 110, 34]
+euro = [34, 226, 130, 172, 34]
+
+[investigation.predictions.tab-only]
+combined = [34, 92, 117, 48, 48, 48, 57, 239, 191, 189, 34]
+line-feed = [34, 92, 110, 34]
+euro = [34, 226, 130, 172, 34]
+
+[investigation.predictions.all-short-escapes-long]
+combined = [34, 92, 117, 48, 48, 48, 57, 239, 191, 189, 34]
+line-feed = [34, 92, 117, 48, 48, 48, 97, 34]
+euro = [34, 226, 130, 172, 34]
+
+[investigation.predictions.replacement-only]
+combined = [34, 92, 116, 239, 191, 189, 239, 191, 189, 239, 191, 189, 34]
+line-feed = [34, 92, 110, 34]
+euro = [34, 226, 130, 172, 34]
+
+[investigation.predictions.each-non-ascii-byte]
+combined = [34, 92, 116, 239, 191, 189, 239, 191, 189, 239, 191, 189, 34]
+line-feed = [34, 92, 110, 34]
+euro = [34, 239, 191, 189, 239, 191, 189, 239, 191, 189, 34]

@@ -137,7 +137,7 @@ fn previous_claude_policy_verifies_but_cannot_spend_a_new_grant() {
     worker::authorize(Some(&checked), Some(&grant)).unwrap();
     assert!(worker::authorize(Some(plan), Some(&grant)).is_err());
 
-    let text = report(
+    let text = fixed_report(
         &saved.experiment,
         &saved.record,
         &Err(Failure::Missing("version")),
@@ -167,7 +167,13 @@ fn v4_reseals_and_replays_offline() {
         .iter()
         .zip(record["attempts"].as_array().unwrap())
     {
-        bundle.append(*step, row["elapsed_ms"].as_u64().unwrap(), capture);
+        bundle.append(
+            *step,
+            row["elapsed_ms"].as_u64().unwrap(),
+            capture,
+            None,
+            None,
+        );
     }
 
     bundle.record.verdict = Verdict::Passed;
