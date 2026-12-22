@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -64,8 +65,10 @@ def investigate(root, control, destination):
     fixture.require(preview["timing"] == "never" and not log.exists(), "unexpected preview")
     fixture.require(preview["input_sha256"]["candidate"] == fixture.sha(implementation(control)),
                     "unexpected candidate")
+    (destination / "plan.json").write_text(json.dumps(preview, indent=2) + "\n")
     receipt = json.loads(tho("run", "quoting", "--approve-plan", preview["plan_id"],
                              "--out", "../bundle", "--detach", "--json"))
+    (destination / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     # The submitting process has exited. Wait for atomic publication without
     # even a read-only client while the owner chooses and runs the probe.
     deadline = time.monotonic() + 315
@@ -75,6 +78,8 @@ def investigate(root, control, destination):
     while True:
         status = json.loads(tho("status", receipt["run_id"], "--json"))
         if status["state"] == "finished":
+            fixture.require(status["cleanup"] == "confirmed" and status["publication"] == "published",
+                            "cannot confirm cleanup and publication")
             break
         fixture.require(status["state"] in ("running", "settling", "publishing")
                         and time.monotonic() < deadline, f"unexpected state {status['state']}")
@@ -103,9 +108,21 @@ def investigate(root, control, destination):
     check_calls(log, control, probes)
     shutil.copytree(root / "bundle", destination / "bundle")
     shutil.copyfile(log, destination / "run.jsonl")
-    (destination / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    (destination / "plan.json").write_text(json.dumps(preview, indent=2) + "\n")
     return finding, probes
+
+
+def run_control(control, destination):
+    # The owner can outlive this driver, even if its receipt never arrived.
+    root = Path(tempfile.mkdtemp(prefix="st2c-", dir="/tmp")).resolve()
+    try:
+        result = investigate(root, control, destination)
+    except BaseException:
+        print(f"Preserved {root} for inspection. Set THO_HOME to {root / '.tho'} "
+              "and check tho list before retrying.", file=sys.stderr, flush=True)
+        raise
+    # Only a settled run with an acknowledged stop and a complete copy can retire.
+    shutil.rmtree(root)
+    return result
 
 
 def check_copy(root, control, destination, finding, probes):
@@ -135,8 +152,7 @@ def main():
     for control in CONTROLS:
         destination = output / control
         destination.mkdir(mode=0o700)
-        with tempfile.TemporaryDirectory() as original:
-            finding, probes = investigate(Path(original).resolve(), control, destination)
+        finding, probes = run_control(control, destination)
         with tempfile.TemporaryDirectory() as portable:
             check_copy(Path(portable).resolve(), control, destination, finding, probes)
         findings[control] = finding

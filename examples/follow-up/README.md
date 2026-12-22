@@ -67,6 +67,13 @@ and runs `tho verify` with zero Go calls. Only `tho replay --trust-local`
 executes saved code. Check `replay.txt` and `replay.jsonl` for agreement
 and another 21 calls across the five copies.
 
+If the driver stops early, keep the directory it reports. Set `THO_HOME`
+to its `.tho` directory and inspect `tho list` even if no receipt arrived.
+The owner may still be running. The control directory holds the plan and
+any returned receipt. Follow the [recovery and cleanup instructions](../../README.md#troubleshooting-managed-experiments)
+before retrying. Run `python3 -B examples/follow-up/test_demo.py` to check
+these failure paths without Go or a daemon.
+
 ## Lose the owner after selection
 
 ```sh
