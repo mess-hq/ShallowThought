@@ -19,7 +19,6 @@ def candidate(control):
 
 def project(root, control):
     prepare.project(root, candidate(control), HERE / "quoting.toml")
-    shutil.copyfile(HERE / "operator.toml", root / "operator.toml")
     if control in prepare.CONTROLS:
         return
 
@@ -39,8 +38,16 @@ def project(root, control):
     path.write_text(json.dumps(contract, indent=2) + "\n")
 
 
+def operator(home):
+    # The project never selects its own worker. Keep the operator's default in
+    # the lab's private home, which tho requires to be closed to other users.
+    home.mkdir(mode=0o700)
+    shutil.copyfile(HERE / "operator.toml", home / "environment.toml")
+
+
 def setup(root, control):
     project(root / "project", control)
+    operator(root / ".tho")
     path = prepare.tools(root / "tools")
     double = root / "tools/research-double"
     shutil.copyfile(HERE / "double.py", double)

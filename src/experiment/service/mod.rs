@@ -176,7 +176,9 @@ pub(crate) fn run_id(argument: &Path) -> Option<String> {
     (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| text.to_owned())
 }
 
-fn home(create: bool) -> Result<Option<PathBuf>, Error> {
+// Everything private to one operator: run history, the service and optional
+// default settings. Lookup alone must never create it.
+pub(super) fn home(create: bool) -> Result<Option<PathBuf>, Error> {
     let dir = match std::env::var_os("THO_HOME") {
         Some(dir) => PathBuf::from(dir),
         None => {
@@ -185,29 +187,31 @@ fn home(create: bool) -> Result<Option<PathBuf>, Error> {
         }
     };
 
+    let unusable = |reason: &dyn std::fmt::Display| invalid(format!("{dir:?}: {reason}"));
+
     if !dir.is_absolute() {
-        return Err(invalid("use an absolute service directory"));
+        return Err(unusable(&"use an absolute path for the private home"));
     }
 
     if create
         && let Err(e) = DirBuilder::new().mode(0o700).create(&dir)
         && e.kind() != io::ErrorKind::AlreadyExists
     {
-        return Err(e.into());
+        return Err(unusable(&e));
     }
 
     let meta = match dir.symlink_metadata() {
         Ok(meta) => meta,
         Err(e) if !create && e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(unusable(&e)),
     };
 
     if !meta.is_dir()
         || meta.mode() & 0o077 != 0
         || meta.uid() != rustix::process::geteuid().as_raw()
     {
-        return Err(invalid(
-            "service directory must be a private directory owned by this user (mode 0700)",
+        return Err(unusable(
+            &"the private home must be a directory owned by this user (mode 0700)",
         ));
     }
 

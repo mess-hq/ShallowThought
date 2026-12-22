@@ -110,6 +110,55 @@ fn offline_selection_never_launches_and_binds_the_operator_settings() {
 }
 
 #[test]
+fn a_default_selects_a_worker_but_only_a_matching_grant_starts_generation() {
+    for cli in PROVIDERS {
+        let f = setup(cli, false);
+        let settings = fs::read_to_string(f.root.path().join(format!("{}.toml", cli.name())));
+        let settings = settings.unwrap();
+        let file = f.configure(&settings);
+        let submit = cli
+            .submit()
+            .replace(&format!("--environment {}.toml ", cli.name()), "");
+        let generate = |id: &str| format!("tho resume {} {id}", cli.grant());
+        let other = if cli == Claude { Codex } else { Claude };
+        let mut owner = f.serve("dispatch");
+        finish(
+            &mut f.client(&submit.replace(&cli.grant(), "")),
+            "requires explicit",
+        );
+        finish(
+            &mut f.client(&submit.replace(&cli.grant(), &other.grant())),
+            "requires a matching",
+        );
+        let client = f.client(&submit).stdout(Stdio::piped()).spawn().unwrap();
+        owner.checkpoint("dispatch");
+        owner.crash();
+        let receipt = status_json(client.wait_with_output().unwrap());
+        let id = receipt["run_id"].as_str().unwrap();
+        owner = f.serve("");
+        fs::write(&file, settings.replace(cli.model(), "claude-opus-4-6")).unwrap();
+        finish(&mut f.client(&generate(id)), "matching");
+        fs::remove_file(&file).unwrap();
+        finish(&mut f.client(&generate(id)), "no environment selects");
+        assert!(read_log(&f, "workers").is_empty());
+        f.configure(&settings);
+        finish(&mut f.client(&generate(id)), "");
+        // Generation stops for review. It never grants local execution.
+        let view = f.wait_state(id, "paused");
+        assert_eq!(view["deadline_unix_ms"], receipt["deadline_unix_ms"]);
+        no_leaks(&view["worker"].to_string(), f.root.path());
+        assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+        f.calls(&[]);
+        fs::write(&file, "not toml").unwrap();
+        let sha = view["worker"]["candidate_sha256"].as_str().unwrap();
+        finish(&mut f.client(&trust(id, sha)), "");
+        assert_eq!(f.wait_state(id, "finished")["result"], "passed");
+        assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+        owner.stop(&f);
+    }
+}
+
+#[test]
 fn missing_selected_executable_never_falls_back_to_path() {
     for cli in PROVIDERS {
         let f = setup(cli, false);

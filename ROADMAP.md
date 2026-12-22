@@ -108,6 +108,11 @@ observation and select line feed, then rule out opposite explanations.
 A third selects the euro sign. A committed choice survives owner loss,
 and a copied bundle verifies and replays without the worker.
 
+**Configure once (ST.2e.1).** Keep limits and a preferred worker in one
+[private default](docs/investigations.md#operator-settings) across projects.
+Previews name the source. A flag overrides it for one command and `THO_HOME`
+isolates a lab. Provider grants and plan approvals stay explicit.
+
 **Open question.** Can a live model independently propose a useful
 distinction? That needs separate approval. These development controls
 remain outside any future comparison.

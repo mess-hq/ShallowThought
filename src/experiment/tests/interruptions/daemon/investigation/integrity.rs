@@ -301,7 +301,7 @@ fn the_owner_rechecks_the_approved_plan_before_acceptance() {
     let preview: Value = serde_json::from_str(
         &definition::preview(
             Some(f.root.path().join("source/tho.toml")),
-            None,
+            &Selected::BuiltIn,
             "choose",
             true,
         )

@@ -53,7 +53,7 @@ impl Policy {
     pub(super) fn resolve(public: Public, runtime: Option<&Runtime>) -> Result<Self, Error> {
         let Some(runtime @ Runtime::Codex { .. }) = runtime.filter(|r| r.valid()) else {
             return Err(Error::Invalid(
-                "research requires a Codex operator selection with --environment FILE".into(),
+                "research requires a Codex environment. Configure environment.toml in ~/.tho (or THO_HOME) or use --environment FILE".into(),
             ));
         };
 
@@ -98,7 +98,7 @@ impl Policy {
     pub fn authorization(&self, plan_id: &str) -> serde_json::Value {
         serde_json::json!({
             "evaluation": format!("--approve-plan {plan_id}"),
-            "research": "--allow-provider codex --environment FILE",
+            "research": "--allow-provider codex",
             "sends": self.disclosure,
             "controls": "read-only, ephemeral, no tools",
             "max_experiments": self.max_probes,
@@ -120,7 +120,7 @@ impl Policy {
             format!(
                 "Response     v1 abstention or 2–{COUNT_LIMIT} explanations with citations and exact predictions up to {SAMPLE_LIMIT} bytes each"
             ),
-            "Approval     --allow-provider codex --environment FILE (login unchecked)".into(),
+            "Approval     --allow-provider codex with this environment (login unchecked)".into(),
         ];
 
         if let Some(live) = self.runtime.live() {

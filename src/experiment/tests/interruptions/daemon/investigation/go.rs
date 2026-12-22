@@ -44,7 +44,7 @@ fn recovered(control: &str, probe: &str, survivor: &str, research: bool) {
         (
             "examples/research-follow-up/lab.py",
             "research-committed",
-            "--environment lab/project/operator.toml --allow-provider codex",
+            "--allow-provider codex",
         )
     } else {
         ("examples/follow-up/prepare.py", "selected", "")
@@ -60,9 +60,18 @@ fn recovered(control: &str, probe: &str, survivor: &str, research: bool) {
     assert!(prepared.success());
     let draft = lab.join("project");
     let wrapper = lab.join("tools");
-    let operator = research.then(|| draft.join("operator.toml"));
+
+    let operator = if research {
+        // Submit with the lab's default and no flag, as the example does.
+        let home = f.root.path().join(".tho");
+        fs::rename(lab.join(".tho"), &home).unwrap();
+        Selected::Home(home.join("environment.toml"))
+    } else {
+        Selected::BuiltIn
+    };
+
     let preview =
-        definition::preview(Some(draft.join("tho.toml")), operator, "quoting", true).unwrap();
+        definition::preview(Some(draft.join("tho.toml")), &operator, "quoting", true).unwrap();
     let plan: Value = serde_json::from_str(&preview).unwrap();
     let mut expected = expected(&plan, probe);
 
@@ -102,6 +111,7 @@ fn recovered(control: &str, probe: &str, survivor: &str, research: bool) {
     if research {
         check_turn(&before, &wrapper);
         fs::remove_file(wrapper.join("research-double")).unwrap();
+        fs::remove_file(f.root.path().join(".tho/environment.toml")).unwrap();
     }
 
     let offline = f.json(&format!("tho status {id} --json"));

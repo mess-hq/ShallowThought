@@ -7,7 +7,7 @@ use super::*;
 const SUBMIT_NAMED: &str =
     "tho run ordered --environment operator.toml --out ../result --detach --json";
 
-fn project(f: &Fixture, go: bool) -> PathBuf {
+pub(super) fn project(f: &Fixture, go: bool) -> PathBuf {
     let draft = f.root.path().join("draft");
     fs::create_dir(&draft).unwrap();
 
@@ -43,7 +43,7 @@ fn edit(dir: &Path) {
 fn preview(dir: &Path) -> Value {
     let text = definition::preview(
         Some(dir.join("tho.toml")),
-        Some(dir.join("operator.toml")),
+        &Selected::Explicit(dir.join("operator.toml")),
         "ordered",
         true,
     )
@@ -57,7 +57,7 @@ fn preview_preserves_the_plan_encoding_and_hashes_the_selected_bytes() {
     let draft = project(&f, false);
     let text = definition::preview(
         Some(draft.join("tho.toml")),
-        Some(draft.join("operator.toml")),
+        &Selected::Explicit(draft.join("operator.toml")),
         "ordered",
         true,
     )

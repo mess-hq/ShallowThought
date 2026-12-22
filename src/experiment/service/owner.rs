@@ -533,7 +533,7 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
             "paired approval requires an unstarted research turn",
         )),
         Control::Resume { .. } if unstarted => Err(invalid(
-            "unstarted research requires --trust-local --allow-provider codex --environment FILE",
+            "unstarted research requires --trust-local --allow-provider codex and the matching environment",
         )),
         Control::Generate(launch) => {
             if !j.worker_attempts.is_empty() || !matches!(store.material, Material::Awaiting(_)) {
@@ -548,7 +548,7 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
             candidate_sha256, ..
         } if let Some(live) = j.assignment().and_then(|a| a.runtime.live()) => {
             let digest = j.input_sha256.get("candidate").ok_or_else(|| invalid(format!(
-                "no accepted candidate. Only unstarted generation can resume with {} and --environment FILE", live.provider.info().grant
+                "no accepted candidate. Only unstarted generation can resume with {} and the matching environment", live.provider.info().grant
             )))?;
 
             if candidate_sha256.as_ref() != Some(digest) {

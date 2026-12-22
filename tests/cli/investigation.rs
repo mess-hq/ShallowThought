@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 const TOML: &str = include_str!("../../examples/follow-up/quoting.toml");
 const CONTRACT: &str = include_str!("../../examples/follow-up/contract.json");
 
-fn project() -> tempfile::TempDir {
+pub(super) fn project() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
 
     for (file, text) in [

@@ -304,7 +304,7 @@ impl Snapshot {
             ("retryable", retry.as_str())
         } else if j.research.is_none() && j.investigation().is_some_and(|s| s.research.is_some()) {
             instruction = format!(
-                "research never started. Only with approval use tho resume --trust-local --allow-provider codex --environment FILE {}",
+                "research never started. Only with approval and the original environment use tho resume --trust-local --allow-provider codex {}",
                 j.run_id
             );
             (
@@ -319,7 +319,7 @@ impl Snapshot {
                 )
             } else {
                 format!(
-                    "generation never started. Only with approval use tho resume --allow-provider {} --environment FILE {}",
+                    "generation never started. Only with approval and the original environment use tho resume --allow-provider {} {}",
                     live.provider.info().name,
                     j.run_id
                 )
