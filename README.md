@@ -6,6 +6,11 @@ Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
 tests whether a faster implementation preserves first-occurrence order.
 
+In the [offline Sweep rehearsal](examples/sweep-92/README.md), start with
+archived Linux measurements. Then follow a synthetic latency miss through
+the next comparison without a new assignment. Check the decision from a
+copy and see what each fixed order would cost.
+
 The [Ferret rehearsal](examples/ferret/README.md) takes a real string
 formatting question through two workflows. Run a direct Codex double or
 recover a managed proposal after owner loss. Both use the same independent

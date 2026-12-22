@@ -89,6 +89,14 @@ Take one question from a first observation to a finding the evidence
 supports, within an approved budget. Delegate one decision at a time and
 make each checkable from the saved bundle.
 
+**Sweep first (ST.2f).** [Rehearse Sweep #92 offline](examples/sweep-92/README.md).
+The archived CPU gap motivates a question. Neither shorter poll has been
+measured. In a synthetic case the first cap saves enough CPU but costs too
+much wall time. The owner checks the remaining cap without a second
+assignment. Compare both fixed orders, check a copied record and
+[review the trigger for a valid measurement](examples/sweep-92/README.md#starting-from-a-valid-measurement)
+before considering a separately approved comparison.
+
 **Choose one follow-up (ST.2c).** A person supplies the question, trusted
 code, hypotheses, exact predictions, allowed inputs and budget. Delegate
 one decision to the owner. After an independent check it runs the unused
@@ -128,9 +136,11 @@ supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md
 needs separate approval. These development controls remain outside any
 future comparison.
 
-**Later evaluation.** Compare the fixed plan with ordinary Codex on one
-unresolved, portable Ferret question under matched conditions. Measure
-result quality, reproducibility and active human minutes.
+**Final validation.** Reserve Ferret and Forge for final validation.
+On an unresolved, portable Ferret question compare the fixed plan with
+ordinary Codex under matched conditions. Measure result quality,
+reproducibility and active human minutes. Forge also needs the separate
+execution and containment checks below.
 
 **Offline rehearsal (ST.2a).** The [Ferret walkthrough](examples/ferret/README.md)
 uses a direct Codex double and a managed double with the same public

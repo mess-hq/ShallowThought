@@ -1,0 +1,44 @@
+{
+  "kind": "design example for one proposal, no execution grant",
+  "question": "On a warm Linux tree summary, can a shorter listing poll save at least 20 ms of process CPU per scan while adding at most 5% wall time against the 50 µs baseline built from the same revision?",
+  "engineering_decision": "Decide whether to independently confirm a shorter window, keep 50 µs for now or hold for better evidence.",
+  "current_state": {
+    "new_comparisons": 0,
+    "observations_of_caps": []
+  },
+  "prior_evidence": {
+    "type": "archived comparison with a different program. Predates this proposal.",
+    "definition": "Medians of 10 paired summary trial rounds per workload. Gap is Sweep CPU minus gdu CPU, paired by round. Both reported matching allocated totals.",
+    "limits": "The workloads differ. Poll time and the individual causes of the gap are unknown."
+  },
+  "allowed_tests": {
+    "fixture": "tree 8 5 5, warm ext4, 4 workers, Linux arm64, JSON depth 0",
+    "stock_poll_ceiling_us": 50,
+    "interventions_us": {
+      "cap-10": 10,
+      "cap-25": 25
+    },
+    "fixed": "Only the ceiling changes. Retain backoff after misses, checks, scheduling, workers, tree retention and reporting."
+  },
+  "pair_rule": {
+    "saved_us": "(stock user + stock system) minus (variant user + variant system)",
+    "ratio": "variant wall / stock wall",
+    "P": "saved_us >= 20000 and ratio <= 21/20",
+    "L": "saved_us >= 20000 and ratio > 21/20",
+    "B": "saved_us < 20000"
+  },
+  "block_rule": "12 matched pairs, 6 in each order. Require 10 in one category and the same category from each order’s median saving and median of individual ratios. Invalid or inconclusive data test no prediction.",
+  "remaining_if_approved": {
+    "proposal_turns": 1,
+    "comparison_blocks": 2,
+    "scanner_launches_including_warmups": 52,
+    "seconds_after_setup": 300,
+    "parallel_slots": 1,
+    "automatic_retries": 0
+  },
+  "task": "Return two or three distinct, physically plausible explanations for the net CPU and latency effects. Include one falsifiable prediction per available test for each explanation. You may abstain with a reason. Do not run tests, choose an order, assume a result or propose code changes.",
+  "reply_shape": {
+    "propose": "Return a rows array of 2 or 3 objects. Each has a unique id, a claim explaining the mechanism, and a predictions map from both intervention IDs to P, L or B. Prediction maps must differ.",
+    "abstain": "Return an abstain string explaining why these tests cannot separate credible explanations."
+  }
+}

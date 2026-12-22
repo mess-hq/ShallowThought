@@ -1,0 +1,87 @@
+{
+  "origin": "synthetic",
+  "column_order": [
+    "cap-10",
+    "cap-25"
+  ],
+  "sets": {
+    "A": {
+      "largest_groups": [
+        1,
+        2
+      ],
+      "choose": "cap-10"
+    },
+    "B": {
+      "largest_groups": [
+        2,
+        1
+      ],
+      "choose": "cap-25"
+    },
+    "tie": {
+      "largest_groups": [
+        1,
+        1
+      ],
+      "choose": "cap-10"
+    },
+    "surprise": {
+      "largest_groups": [
+        1,
+        2
+      ],
+      "choose": "cap-10",
+      "if_first_is_P": "Confirm cap-10 with zero survivors. Leave cap-25 unknown."
+    },
+    "abstain": {
+      "action": "HOLD",
+      "blocks": 0
+    },
+    "duplicate": {
+      "action": "HOLD",
+      "blocks": 0,
+      "why": "No distinct forecast vectors. Also check choose directly returns no split with raw identical rows."
+    },
+    "missing": {
+      "action": "Reject incomplete proposal",
+      "blocks": 0
+    },
+    "unknown": {
+      "action": "Reject unrecognized category",
+      "blocks": 0
+    }
+  },
+  "after_A_L_challenge": {
+    "P": {
+      "survivors": [
+        "short"
+      ],
+      "action": "CONFIRM cap-25"
+    },
+    "B": {
+      "survivors": [
+        "rival"
+      ],
+      "action": "KEEP 50"
+    },
+    "L": {
+      "survivors": [],
+      "action": "KEEP 50"
+    },
+    "inconclusive": {
+      "survivors": [
+        "short",
+        "rival"
+      ],
+      "action": "HOLD"
+    },
+    "invalid": {
+      "survivors": [
+        "short",
+        "rival"
+      ],
+      "action": "INVALID comparison"
+    }
+  }
+}

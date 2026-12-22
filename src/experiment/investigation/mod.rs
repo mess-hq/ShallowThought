@@ -8,6 +8,10 @@ mod render;
 pub(super) mod research;
 mod selection;
 
+#[cfg(test)]
+#[path = "../../../examples/sweep-92/mod.rs"]
+mod sweep_92;
+
 pub(super) use checks::{assess_probes, repeat};
 pub(super) use evidence::{Choice, Finding, Selection, Turn};
 pub(super) use inspection::inspect;

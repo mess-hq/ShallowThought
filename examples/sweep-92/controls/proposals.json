@@ -1,0 +1,195 @@
+{
+  "origin": "scripted offline controls",
+  "column_order": [
+    "cap-10",
+    "cap-25"
+  ],
+  "sets": [
+    {
+      "set": "A",
+      "rows": [
+        {
+          "id": "both",
+          "claim": "The useful handoffs arrive early. Both caps avoid enough spinning while preserving latency.",
+          "predictions": {
+            "cap-10": "P",
+            "cap-25": "P"
+          }
+        },
+        {
+          "id": "short",
+          "claim": "At 10 µs, extra blocking costs too much wall time. A 25 µs cap retains enough fast handoffs.",
+          "predictions": {
+            "cap-10": "L",
+            "cap-25": "P"
+          }
+        },
+        {
+          "id": "little",
+          "claim": "Backoff already limits wasted polling or added wakeup work erases savings. Neither cap saves enough CPU.",
+          "predictions": {
+            "cap-10": "B",
+            "cap-25": "B"
+          }
+        }
+      ]
+    },
+    {
+      "set": "B",
+      "rows": [
+        {
+          "id": "both",
+          "claim": "The useful handoffs arrive early. Both caps avoid enough spinning while preserving latency.",
+          "predictions": {
+            "cap-10": "P",
+            "cap-25": "P"
+          }
+        },
+        {
+          "id": "long",
+          "claim": "With more misses, backoff at 10 µs avoids repeated spin windows. At 25 µs, waits and wakeups compound enough to miss the latency limit.",
+          "predictions": {
+            "cap-10": "P",
+            "cap-25": "L"
+          }
+        },
+        {
+          "id": "little",
+          "claim": "Backoff already limits wasted polling or added wakeup work erases savings. Neither cap saves enough CPU.",
+          "predictions": {
+            "cap-10": "B",
+            "cap-25": "B"
+          }
+        }
+      ]
+    },
+    {
+      "set": "tie",
+      "rows": [
+        {
+          "id": "long",
+          "claim": "With more misses, backoff at 10 µs avoids repeated spin windows. At 25 µs, waits and wakeups compound enough to miss the latency limit.",
+          "predictions": {
+            "cap-10": "P",
+            "cap-25": "L"
+          }
+        },
+        {
+          "id": "short",
+          "claim": "At 10 µs, extra blocking costs too much wall time. A 25 µs cap retains enough fast handoffs.",
+          "predictions": {
+            "cap-10": "L",
+            "cap-25": "P"
+          }
+        }
+      ]
+    },
+    {
+      "set": "surprise",
+      "rows": [
+        {
+          "id": "short",
+          "claim": "At 10 µs, extra blocking costs too much wall time. A 25 µs cap retains enough fast handoffs.",
+          "predictions": {
+            "cap-10": "L",
+            "cap-25": "P"
+          }
+        },
+        {
+          "id": "modest",
+          "claim": "At 10 µs extra wakeup CPU cancels the benefit. At 25 µs most wakeups are avoided.",
+          "predictions": {
+            "cap-10": "B",
+            "cap-25": "P"
+          }
+        }
+      ]
+    },
+    {
+      "set": "abstain",
+      "abstain": "The archive cannot inform a credible distinction for this proposal."
+    },
+    {
+      "set": "duplicate",
+      "rows": [
+        {
+          "id": "little",
+          "claim": "Backoff already limits wasted polling or added wakeup work erases savings. Neither cap saves enough CPU.",
+          "predictions": {
+            "cap-10": "B",
+            "cap-25": "B"
+          }
+        },
+        {
+          "id": "same",
+          "claim": "Tree construction dominates, leaving too little avoidable CPU.",
+          "predictions": {
+            "cap-10": "B",
+            "cap-25": "B"
+          }
+        }
+      ]
+    },
+    {
+      "set": "missing",
+      "rows": [
+        {
+          "id": "little",
+          "claim": "Backoff already limits wasted polling or added wakeup work erases savings. Neither cap saves enough CPU.",
+          "predictions": {
+            "cap-10": "B",
+            "cap-25": "B"
+          }
+        },
+        {
+          "id": "partial",
+          "claim": "Only one cap has a prediction.",
+          "predictions": {
+            "cap-10": "P"
+          }
+        }
+      ]
+    },
+    {
+      "set": "unknown",
+      "rows": [
+        {
+          "id": "little",
+          "claim": "Backoff already limits wasted polling or added wakeup work erases savings. Neither cap saves enough CPU.",
+          "predictions": {
+            "cap-10": "B",
+            "cap-25": "B"
+          }
+        },
+        {
+          "id": "foreign",
+          "claim": "Uses a category outside the contract.",
+          "predictions": {
+            "cap-10": "X",
+            "cap-25": "B"
+          }
+        }
+      ]
+    }
+  ],
+  "optional_challenge": {
+    "condition": "After A observes L for cap-10 and before any cap-25 observation.",
+    "context": {
+      "frozen_survivor": "short",
+      "witness": {
+        "cap-10": "L"
+      },
+      "unused": [
+        "cap-25"
+      ]
+    },
+    "new_row": {
+      "id": "rival",
+      "claim": "At 25 µs the coordinator can still spin too long to reach the CPU target.",
+      "predictions": {
+        "cap-25": "B"
+      }
+    },
+    "limits": "Offline variant only. No prediction or credit for the earlier cap-10 observation. Same second measurement as the direct decision rule."
+  }
+}

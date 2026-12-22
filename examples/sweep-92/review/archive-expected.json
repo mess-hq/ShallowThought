@@ -1,0 +1,42 @@
+{
+  "origin": "archived",
+  "delta": "Sweep minus gdu in the same round",
+  "units": "integer microseconds, source rounded to 100 us",
+  "rows_seen": 220,
+  "fixtures": {
+    "tree": {
+      "pairs": 10,
+      "positive_cpu_gaps": 10,
+      "negative_cpu_gaps": 0,
+      "min_gap_cpu_us": 84600,
+      "max_gap_cpu_us": 123400,
+      "unique_bytes": 920346624,
+      "median_sweep_cpu_us": 469000,
+      "median_gdu_cpu_us": 368550,
+      "median_sweep_wall_us": 130200,
+      "median_gdu_wall_us": 107300,
+      "median_gap_cpu_us": 102300,
+      "median_gap_user_us": 64150,
+      "median_gap_system_us": 36400,
+      "median_gap_wall_us": 21900
+    },
+    "wide": {
+      "pairs": 10,
+      "positive_cpu_gaps": 0,
+      "negative_cpu_gaps": 10,
+      "min_gap_cpu_us": -43400,
+      "max_gap_cpu_us": -13300,
+      "unique_bytes": 823738368,
+      "median_sweep_cpu_us": 229900,
+      "median_gdu_cpu_us": 260050,
+      "median_sweep_wall_us": 229650,
+      "median_gdu_wall_us": 220100,
+      "median_gap_cpu_us": -31550,
+      "median_gap_user_us": -56150,
+      "median_gap_system_us": 25700,
+      "median_gap_wall_us": 8850
+    }
+  },
+  "new_polling_comparisons": 0,
+  "decision": "HOLD"
+}
