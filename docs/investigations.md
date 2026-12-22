@@ -383,6 +383,11 @@ available usage and observed model. Missing quantities stay unknown. For
 malformed replies it keeps a safe reason, size and digest when available.
 Private provider streams are discarded.
 
+If the owner cannot prepare the worker's directory, the turn stays unspent
+and the run is interrupted until its deadline. Once the request intent is
+committed, a worker that cannot start spends the turn. The record says
+`launch`, separately from a worker `process` that failed.
+
 After a pause or owner loss, inspect the run with the same build. If a
 turn remains unstarted, explicitly renew both grants with
 `tho resume --trust-local --allow-provider codex --environment FILE RUN_ID`.

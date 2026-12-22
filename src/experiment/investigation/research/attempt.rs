@@ -155,6 +155,13 @@ impl Attempt {
             Disposition::Failed(FailureKind::Process) if done.status == Status::Exit(0) => {
                 Err(inconsistent())
             }
+            Disposition::Failed(FailureKind::Launch)
+                if !matches!(done.status, Status::Io(_))
+                    || done.observation.observed_model.is_some()
+                    || done.observation.usage.is_some() =>
+            {
+                Err(inconsistent())
+            }
             Disposition::Failed(_) => Ok(None),
             _ if done.status != Status::Exit(0) || different => Err(inconsistent()),
             Disposition::Invalid {
@@ -267,6 +274,8 @@ impl Disposition {
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, Error, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::experiment) enum FailureKind {
+    #[error("worker could not start")]
+    Launch,
     #[error("worker process failed")]
     Process,
     #[error("invalid provider event stream")]

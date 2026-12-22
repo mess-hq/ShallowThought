@@ -1,7 +1,9 @@
 //! Keep the observed bytes constant while varying only worker output.
 
 use super::*;
-use crate::experiment::investigation::research::{Proposal, Request};
+use crate::experiment::investigation::research::{
+    Attempt, Completion, Disposition, FailureKind, Proposal, Request,
+};
 
 fn with_reply(reply: &Value) -> Fixture {
     let f = setup("narrow");
@@ -321,4 +323,51 @@ fn the_smallest_worst_case_can_leave_multiple_explanations() {
         "original right",
         "narrow right",
     ]);
+}
+
+#[test]
+fn a_worker_that_could_not_start_is_not_reported_as_a_failed_process() {
+    let f = setup("narrow");
+    fs::remove_file(f.root.path().join("research-double")).unwrap();
+    let view = complete(&f);
+    f.calls(FIRST);
+    assert_eq!(view["result"], "unresolved");
+    assert_eq!(view["finding"]["stop_reason"], "worker_failed");
+    assert_eq!(view["finding"]["correctness"], "rejected");
+    let done = &view["research"]["completion"];
+    assert_eq!(done["disposition"]["failed"], "launch");
+    assert_eq!(done["status"]["io"], "worker I/O failed");
+    assert!(f.file("report.txt").contains("worker could not start"));
+    assert!(refuse_before_execution(&f.out).contains("saved run"));
+
+    // Neither an exited worker nor observed usage fits a failed launch.
+    let original = f.record();
+    let turn: Attempt =
+        serde_json::from_value(original["investigation"]["research"].clone()).unwrap();
+    let done = turn.completion.as_ref().unwrap();
+    let mut observed = done.observation.clone();
+    observed.observed_model = Some("test-model".into());
+
+    for (status, observation) in [
+        (Status::Exit(1), done.observation.clone()),
+        (done.status.clone(), observed),
+    ] {
+        let forged = Completion::new(
+            &turn,
+            done.elapsed_ms,
+            done.finished_unix_ms,
+            status,
+            observation,
+            Disposition::Failed(FailureKind::Launch),
+        )
+        .unwrap();
+        let mut record = original.clone();
+        record["investigation"]["research"]["completion"] = json!(forged);
+        f.replace_record(&record);
+        let error = verify(&f.out, true).unwrap_err().to_string();
+        assert!(
+            error.contains("inconsistent research attempt or response"),
+            "{error}"
+        );
+    }
 }

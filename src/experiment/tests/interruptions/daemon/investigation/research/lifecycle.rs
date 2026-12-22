@@ -298,3 +298,64 @@ fn the_original_deadline_stops_and_reaps_a_blocked_worker() {
     f.calls(RESEARCHED);
     owner.stop(&f);
 }
+
+#[test]
+fn a_missing_workspace_leaves_the_turn_unspent_until_both_grants_are_renewed() {
+    let f = setup("narrow");
+    let scratch = f.root.path().join("scratch");
+    let mut owner = f.configured("", &[("TMPDIR", scratch.to_str().unwrap())]);
+    let receipt = start(&f);
+    let id = receipt["run_id"].as_str().unwrap();
+    let view = f.wait_state(id, "interrupted");
+    assert!(view["research"].is_null() && view["outstanding"].is_null());
+    assert_eq!(view["required"], "research");
+    assert_eq!(view["finding"]["correctness"], "rejected");
+    assert!(
+        view["latest"]
+            .as_str()
+            .unwrap()
+            .contains("research workspace unavailable")
+    );
+    f.calls(FIRST);
+    fs::create_dir(&scratch).unwrap();
+    finish(
+        &mut f.client(&format!("tho resume --trust-local {id}")),
+        "unstarted research",
+    );
+    f.calls(FIRST);
+    finish(&mut f.client(&grants(id)), "");
+    let after = f.wait_state(id, "finished");
+    assert_eq!(after["deadline_unix_ms"], receipt["deadline_unix_ms"]);
+    f.calls(ALL);
+    owner.stop(&f);
+}
+
+#[test]
+fn the_deadline_closes_a_run_whose_workspace_never_became_available() {
+    let f = setup("narrow");
+    let root = f.root.path();
+    let campaign = RESEARCH.replace("version = 1", "version = 1\nbudget_seconds = 3");
+    fs::write(root.join("source/choose.toml"), campaign).unwrap();
+    let scratch = root.join("scratch");
+    let mut owner = f.configured("", &[("TMPDIR", scratch.to_str().unwrap())]);
+    start(&f);
+    let until = Instant::now() + Duration::from_secs(10);
+
+    // Watch the published file. Status would report expiry by itself.
+    while !f.out.exists() {
+        assert!(Instant::now() < until, "{}", f.snapshot());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let record = f.record();
+    assert_eq!(record["verdict"], "unresolved");
+    assert_eq!(record["investigation"]["closed"], "timeout");
+    assert_eq!(
+        record["investigation"]["finding"]["correctness"],
+        "rejected"
+    );
+    assert!(record["investigation"]["research"].is_null());
+    verify(&f.out, true).unwrap();
+    f.calls(FIRST);
+    owner.stop(&f);
+}

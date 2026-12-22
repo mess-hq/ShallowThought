@@ -171,7 +171,18 @@ impl Owner {
                     let mut store = recovery::lock(&worker.store)?;
                     self.settle(&mut store)
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    // Only an uncertain attempt may hold the slot past its
+                    // deadline. Close any other unfinished run on time.
+                    if let Ok(store) = worker.store.lock()
+                        && !store.journal.outstanding()
+                        && !settled(&store)
+                    {
+                        self.expires.insert(id.clone(), store.journal.deadline_ms);
+                    }
+
+                    Err(error)
+                }
             };
             if let Err(error) = settled {
                 self.errors.insert(id, error.to_string());

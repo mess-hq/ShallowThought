@@ -2,10 +2,14 @@
 //! receives a fresh working directory containing only the response schema.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{self, Seek, Write};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
+
+use tempfile::TempDir;
 
 use super::{
     Capture, Error, Launch, Local, Observation, Status, Store, codex, live::ProtocolError, recovery,
@@ -15,6 +19,45 @@ use crate::experiment::{
     private_dir,
     process::Running,
 };
+
+// Everything a turn needs before its request exists. A failure to prepare
+// it cannot have reached the provider and must not spend the turn.
+struct Workspace<'a> {
+    local: Local<'a>,
+    scratch: TempDir,
+    input: File,
+    command: Command,
+}
+
+impl<'a> Workspace<'a> {
+    fn prepare(
+        launch: &Launch,
+        path: &OsStr,
+        cancel: &'a AtomicBool,
+        deadline: Instant,
+    ) -> io::Result<Self> {
+        let local = Local::new(cancel, deadline)?;
+        let scratch = private_dir(local.home())?;
+        let input = tempfile::tempfile_in(local.home())?;
+        let command = launch.research(scratch.path(), path)?;
+        Ok(Self {
+            local,
+            scratch,
+            input,
+            command,
+        })
+    }
+
+    fn start(mut self, request: &Request) -> Result<(Local<'a>, Running), Status> {
+        let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
+        self.input.write_all(&bytes)?;
+        self.input.rewind()?;
+        let running = self
+            .local
+            .launch_private(&mut self.command, self.scratch, self.input)?;
+        Ok((self.local, running))
+    }
+}
 
 pub(in crate::experiment) fn research(
     store: &Mutex<Store>,
@@ -34,6 +77,8 @@ pub(in crate::experiment) fn research(
         .ok_or_else(|| Error::Invalid("missing research runtime".into()))?
         .model
         .to_owned();
+    let workspace = Workspace::prepare(launch, path, cancel, deadline)
+        .map_err(|e| Error::Invalid(format!("research workspace unavailable: {e}")))?;
     let attempt = guard.begin_research(owner, launch)?;
     let started = Instant::now();
     #[cfg(test)]
@@ -44,20 +89,23 @@ pub(in crate::experiment) fn research(
     let child = if guard.remaining()?.is_zero() {
         Err(Status::Timeout)
     } else {
-        start(launch, &attempt.request, path, cancel, deadline)
+        workspace.start(&attempt.request)
     };
 
     drop(guard);
 
-    let capture = match child {
-        Ok((mut local, running)) => local.finish(running)?,
-        Err(status) => Capture::stopped(status),
+    let mut observation = Observation::default();
+
+    let (status, disposition) = match child {
+        Ok((mut local, running)) => {
+            let capture = local.finish(running)?;
+            let disposition = decode(&capture, &attempt.request, &model, &mut observation);
+            (capture.status, disposition)
+        }
+        Err(status) => (status, Disposition::Failed(FailureKind::Launch)),
     };
 
-    let mut observation = Observation::default();
-    let disposition = decode(&capture, &attempt.request, &model, &mut observation);
-
-    let status = match capture.status {
+    let status = match status {
         Status::Io(_) => Status::Io("worker I/O failed".into()),
         status => status,
     };
@@ -74,24 +122,6 @@ pub(in crate::experiment) fn research(
     #[cfg(test)]
     crate::experiment::tests::checkpoint("research-committed");
     Ok(())
-}
-
-fn start<'a>(
-    launch: &Launch,
-    request: &Request,
-    path: &OsStr,
-    cancel: &'a AtomicBool,
-    deadline: Instant,
-) -> Result<(Local<'a>, Running), Status> {
-    let local = Local::new(cancel, deadline)?;
-    let scratch = private_dir(local.home())?;
-    let mut command = launch.research(scratch.path(), path)?;
-    let mut input = tempfile::tempfile_in(local.home())?;
-    let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
-    input.write_all(&bytes)?;
-    input.rewind()?;
-    let running = local.launch_private(&mut command, scratch, input)?;
-    Ok((local, running))
 }
 
 fn decode(
