@@ -329,11 +329,12 @@ fn definition_errors_name_only_the_lines_they_concern() {
             "fix the v1 TOML definition at line 4 (name): duplicate key",
             "other",
         ),
-        // A mismatched value can be private, whatever it contains.
+        // A mismatched value can be private, whatever it contains. Temporary
+        // paths appear in the message, and on macOS they include "private".
         (
-            project.replace("version = 1", "version = \"private, expected private\""),
+            project.replace("version = 1", "version = \"a-secret, expected a-secret\""),
             "fix the v1 TOML definition at line 1 (version): expected u32",
-            "private",
+            "a-secret",
         ),
     ] {
         assert_ne!(text, project);
