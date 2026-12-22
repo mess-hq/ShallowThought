@@ -58,7 +58,8 @@ impl Worker {
                     )?;
                 }
 
-                let result = recovery::run_local(&store, &build, &cancel, true, &path);
+                let research = launch.as_ref().map(|l| (instance.as_str(), l));
+                let result = recovery::run_local(&store, &build, &cancel, true, &path, research);
                 #[cfg(test)]
                 super::super::tests::checkpoint("cleanup");
                 result
@@ -120,7 +121,7 @@ impl Owner {
         }
 
         match recovery::advance(store, false) {
-            Ok(Next::Paused | Next::Need(_) | Next::Generate) => {
+            Ok(Next::Paused | Next::Need(_) | Next::Generate | Next::Research) => {
                 self.expires
                     .insert(store.journal.run_id.clone(), store.journal.deadline_ms);
             }
@@ -170,7 +171,18 @@ impl Owner {
                     let mut store = recovery::lock(&worker.store)?;
                     self.settle(&mut store)
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    // Only an uncertain attempt may hold the slot past its
+                    // deadline. Close any other unfinished run on time.
+                    if let Ok(store) = worker.store.lock()
+                        && !store.journal.outstanding()
+                        && !settled(&store)
+                    {
+                        self.expires.insert(id.clone(), store.journal.deadline_ms);
+                    }
+
+                    Err(error)
+                }
             };
             if let Err(error) = settled {
                 self.errors.insert(id, error.to_string());
@@ -332,7 +344,10 @@ impl Owner {
 
     fn control(&mut self, id: &str, control: Control, path: OsString) -> Result<(), Error> {
         let resume = match &control {
-            Control::Resume {
+            Control::Research {
+                trust_local: false, ..
+            }
+            | Control::Resume {
                 trust_local: false, ..
             } => {
                 return Err(invalid("resume requires --trust-local"));
@@ -340,7 +355,10 @@ impl Owner {
             Control::Retry {
                 trust_local: false, ..
             } => return Err(invalid("retry requires --trust-local")),
-            Control::Resume { .. } | Control::Retry { .. } | Control::Generate(_) => true,
+            Control::Resume { .. }
+            | Control::Retry { .. }
+            | Control::Generate(_)
+            | Control::Research { .. } => true,
             _ => false,
         };
         let entry = self.index.lookup(id)?;
@@ -383,7 +401,9 @@ impl Owner {
         if store.journal.outstanding() {
             return if control == Control::Cancel {
                 Ok(())
-            } else if store.journal.pending_worker().is_some() {
+            } else if store.journal.pending_worker().is_some()
+                || store.journal.pending_research().is_some()
+            {
                 Err(invalid(worker::UNCERTAIN))
             } else {
                 Err(invalid(recovery::UNCERTAIN))
@@ -409,7 +429,7 @@ impl Owner {
                 return if resume { result.map(|_| ()) } else { Ok(()) };
             }
             Err(error) => return Err(error),
-            Ok(Next::Paused | Next::Need(_) | Next::Generate) => {
+            Ok(Next::Paused | Next::Need(_) | Next::Generate | Next::Research) => {
                 // A restored journal may have missed startup reconciliation.
                 self.expires
                     .insert(id.to_owned(), store.journal.deadline_ms);
@@ -439,7 +459,7 @@ impl Owner {
             self.available(Some(id))?;
             recovery::check_context(&store, &self.build, || process::context(&path))?;
             let launch = match control {
-                Control::Generate(launch) => Some(*launch),
+                Control::Generate(launch) | Control::Research { launch, .. } => Some(*launch),
                 Control::Resume {
                     candidate_sha256, ..
                 } => {
@@ -500,11 +520,21 @@ impl Owner {
     }
 }
 
-// Generation and local execution are disjoint grants. A trusted resume
-// cannot spend a provider attempt, even after a crash before dispatch.
+// A trusted resume alone cannot spend an unstarted provider turn.
+// Generation never includes local execution authority.
 fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
     let j = &store.journal;
+    let unstarted = j.investigation().is_some_and(|s| s.research.is_some()) && j.research.is_none();
     match control {
+        Control::Research { launch, .. } if unstarted => {
+            worker::authorize(j.plan.as_ref(), Some(launch))
+        }
+        Control::Research { .. } => Err(invalid(
+            "paired approval requires an unstarted research turn",
+        )),
+        Control::Resume { .. } if unstarted => Err(invalid(
+            "unstarted research requires --trust-local --allow-provider codex --environment FILE",
+        )),
         Control::Generate(launch) => {
             if !j.worker_attempts.is_empty() || !matches!(store.material, Material::Awaiting(_)) {
                 return Err(invalid(
@@ -569,7 +599,10 @@ fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
     let state = match control {
         Control::Pause => Managed::Paused,
         Control::Cancel => Managed::Cancelled,
-        Control::Resume { .. } | Control::Retry { .. } | Control::Generate(_) => {
+        Control::Resume { .. }
+        | Control::Retry { .. }
+        | Control::Generate(_)
+        | Control::Research { .. } => {
             return Err(invalid("unexpected resume"));
         }
     };

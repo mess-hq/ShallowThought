@@ -104,10 +104,10 @@ struct Selection {
 #[derive(Debug, clap::Args)]
 #[group(id = "generation", multiple = false)]
 struct Generation {
-    /// Authorize one generation by the selected provider.
+    /// Authorize one generation, or one Codex turn in a reviewed research campaign.
     #[arg(long, value_enum, requires = "environment")]
     allow_provider: Option<Provider>,
-    /// Compatibility alias for --allow-provider codex.
+    /// Legacy Codex generation alias. Research requires --allow-provider codex.
     #[arg(long, requires = "environment")]
     allow_codex: bool,
 }
@@ -156,7 +156,7 @@ enum Command {
         #[command(flatten)]
         generation: Generation,
         /// Approve all local probes of a bounded investigation by its reviewed plan ID.
-        #[arg(long, conflicts_with = "generation", value_name = "ID", value_parser=parse_digest)]
+        #[arg(long, conflicts_with = "allow_codex", value_name = "ID", value_parser=parse_digest)]
         approve_plan: Option<String>,
         /// New directory for the completed evidence bundle.
         #[arg(long)]
@@ -223,7 +223,7 @@ enum Command {
         #[arg(
             long,
             required_unless_present = "generation",
-            conflicts_with = "generation"
+            conflicts_with = "allow_codex"
         )]
         trust_local: bool,
         /// Bind local execution to the SHA-256 of the source you reviewed.
@@ -231,13 +231,8 @@ enum Command {
         candidate_sha256: Option<String>,
         #[command(flatten)]
         generation: Generation,
-        /// Supply the original operator selection for unstarted generation.
-        #[arg(
-            long,
-            requires = "generation",
-            conflicts_with = "trust_local",
-            value_name = "FILE"
-        )]
+        /// Supply the original operator selection for an unstarted worker turn.
+        #[arg(long, requires = "generation", value_name = "FILE")]
         environment: Option<PathBuf>,
         #[arg(value_name = "OUT_OR_RUN_ID")]
         out: PathBuf,
@@ -334,6 +329,7 @@ where
                 Error::Experiment(
                     crate::experiment::Error::CampaignOptionsOnFile
                     | crate::experiment::Error::PlanApproval
+                    | crate::experiment::Error::ResearchApproval
                     | crate::experiment::Error::UnexpectedPlanApproval
                     | crate::experiment::Error::ManagedIdRequired
                     | crate::experiment::Error::AmbiguousSubmission { .. },
@@ -377,6 +373,14 @@ fn execute(
             foreground,
             json,
         } => {
+            if approve_plan.is_some()
+                && generation
+                    .allow_provider
+                    .is_some_and(|p| p != Provider::Codex)
+            {
+                return Err(crate::experiment::Error::ResearchApproval.into());
+            }
+
             let source = Source::select(
                 submission,
                 selection.project,
@@ -440,6 +444,13 @@ fn execute(
         } => match service::run_id(&out) {
             Some(id) => {
                 let action = match (generation.grant(), environment) {
+                    (Some(Provider::Codex), Some(file)) if trust_local => Control::Research {
+                        trust_local,
+                        launch: definition::launch(&file, Provider::Codex)?,
+                    },
+                    (Some(_), _) if trust_local => {
+                        return Err(crate::experiment::Error::ResearchApproval.into());
+                    }
                     (Some(grant), Some(file)) => {
                         Control::Generate(definition::launch(&file, grant)?)
                     }

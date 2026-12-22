@@ -11,12 +11,14 @@ formatting question through two workflows. Run a direct Codex double or
 recover a managed proposal after owner loss. Both use the same independent
 Go checks. Neither makes a provider call.
 
-In the separate [follow-up demonstration](examples/follow-up/README.md),
-give `tho` a question, a trusted implementation and five competing
-predictions. After checking the first input, it can choose and run one
-more test while the terminal is closed. Two different failures lead to
-different probes. Check the decision from a copied bundle with
-`tho verify BUNDLE` without executing the saved code.
+In the [research walkthrough](examples/research-follow-up/README.md),
+give `tho` a question, public rules, trusted code, permitted inputs and a
+budget. Close the terminal after submission. A verified mismatch can
+trigger one fresh worker to propose explanations. The owner chooses and
+runs a test, then shows which predictions failed. The offline example
+uses an executable double. You can also
+[supply fixed predictions](examples/follow-up/README.md) yourself.
+Check either decision with `tho verify BUNDLE` without executing saved code.
 
 ## Define and inspect a local investigation
 
@@ -173,7 +175,7 @@ same evaluator, process supervision and frozen inputs. JSON submissions
 keep their five-minute budget and portable v1 record. Named campaigns
 can request shorter budgets. Their records include the plan in v2 for
 ordinary supplied candidates, v3 for scripted workers, v4 for Codex, v5 for
-Claude Code and v6 for bounded investigations. A waiting foreground client
+Claude Code, v6 for fixed predictions and v7 for research proposals. A waiting foreground client
 exits 1 with an unresolved result at a live worker's review pause.
 
 ### Inspect and control an experiment
@@ -449,11 +451,13 @@ Each attempted step has raw `.stdout` and
 is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.
 
-Use `tho verify BUNDLE` to check a v1–v6 record, raw captures, recomputed
+Use `tho verify BUNDLE` to check a v1–v7 record, raw captures, recomputed
 verdict and report without launching tools. Add `--json` to print the checked
 record. The text output escapes control characters from saved diagnostics.
-For v6 this also reconstructs the choice and finding. A valid record of an
-unresolved run passes verification and remains unresolved.
+For v6 and v7 this reconstructs the choice and finding. For v7 it also
+rebuilds the public request and checks the worker's admitted reply.
+Verification and replay never call a provider. An unresolved run can pass
+verification, but replay refuses to execute it.
 
 Copy just the binary and bundles to a fresh directory on the same host.
 `--trust-local` explicitly permits execution of the retained code.

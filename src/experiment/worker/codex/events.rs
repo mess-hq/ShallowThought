@@ -154,7 +154,7 @@ fn decode(bytes: &[u8], obs: &mut Observation) -> Result<Vec<Event>, ProtocolErr
     Ok(events)
 }
 
-pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, ProtocolError> {
+pub(super) fn message(bytes: &[u8], obs: &mut Observation) -> Result<String, ProtocolError> {
     enum State {
         Initial,
         Thread,
@@ -223,7 +223,11 @@ pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, Pro
         return Err(malformed());
     }
 
-    let message = answer.ok_or(ProtocolError::Invalid("missing Codex proposal"))?;
+    answer.ok_or(ProtocolError::Invalid("missing Codex proposal"))
+}
+
+pub(super) fn parse(bytes: &[u8], obs: &mut Observation) -> Result<Proposal, ProtocolError> {
+    let message = message(bytes, obs)?;
     let Object(proposal): Object<Proposal> = serde_json::from_str(&message)
         .map_err(|_| ProtocolError::Invalid("invalid Codex claim or source"))?;
 

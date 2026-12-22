@@ -152,6 +152,12 @@ pub(in crate::experiment) struct Observation {
 }
 
 impl Observation {
+    pub fn valid_codex(&self) -> bool {
+        self.observed_model.as_deref().is_none_or(identifier)
+            && self.estimated_cost_usd.is_none()
+            && self.usage.is_none_or(Usage::valid_legacy)
+    }
+
     pub fn valid(&self, task: &Assignment, completed: bool) -> bool {
         if !completed || task.runtime.live().is_none() {
             return self.usage.is_none()
@@ -159,15 +165,16 @@ impl Observation {
                 && self.estimated_cost_usd.is_none();
         }
 
+        if task.runtime.evidence_version() == 4 {
+            return self.valid_codex();
+        }
+
         self.observed_model.as_deref().is_none_or(identifier)
-            && if task.runtime.evidence_version() == 4 {
-                self.estimated_cost_usd.is_none() && self.usage.is_none_or(Usage::valid_legacy)
-            } else {
-                self.estimated_cost_usd
-                    .as_ref()
-                    .is_none_or(|n| n.as_f64().is_some_and(|d| d >= 0.0))
-                    && self.usage.is_none_or(Usage::valid)
-            }
+            && self
+                .estimated_cost_usd
+                .as_ref()
+                .is_none_or(|n| n.as_f64().is_some_and(|d| d >= 0.0))
+            && self.usage.is_none_or(Usage::valid)
     }
 
     pub fn cost(&self) -> String {

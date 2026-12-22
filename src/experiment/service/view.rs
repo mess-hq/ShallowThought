@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{
     Error, Step, Verdict,
-    investigation::Finding,
+    investigation::{Finding, research},
     process::Status,
     recovery::{self, Destination, Progress},
     store::{Intent, Managed, Store, now_ms},
@@ -131,10 +131,12 @@ pub(super) struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     finding: Option<Box<Finding>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    research: Option<Box<research::Attempt>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     approved_candidate_sha256: Option<String>,
     step: Option<String>,
     attempt_id: Option<String>,
-    required: Option<Step>,
+    required: Option<String>,
     latest: String,
     pause_requested: bool,
     cancel_requested: bool,
@@ -198,7 +200,13 @@ impl Snapshot {
                     None,
                 )
             }
-            Progress::Need(step, finding) => (Some(step), None, None, finding),
+            Progress::Research(finding) => (
+                Some("research".to_owned()),
+                None,
+                Some("verified mismatch, research pending".into()),
+                Some(finding),
+            ),
+            Progress::Need(step, finding) => (Some(step.name().to_owned()), None, None, finding),
             Progress::Done(outcome) => {
                 let review = outcome.review;
                 (
@@ -227,7 +235,7 @@ impl Snapshot {
         let (state, next) = if pending && !active {
             (
                 "blocked",
-                if j.pending_worker().is_some() {
+                if j.pending_worker().is_some() || j.pending_research().is_some() {
                     worker::UNCERTAIN
                 } else {
                     recovery::UNCERTAIN
@@ -248,6 +256,10 @@ impl Snapshot {
                 if cancelled && result == Some(Verdict::Unresolved) {
                     "cancelled"
                 } else if j.closed == Some(Status::Timeout)
+                    || j.research
+                        .as_ref()
+                        .and_then(|a| a.completion.as_ref())
+                        .is_some_and(|c| matches!(c.disposition, research::Disposition::Expired))
                     || last.is_some_and(|c| c.capture.status == Status::Timeout)
                 {
                     "expired"
@@ -290,6 +302,15 @@ impl Snapshot {
             && !paused
         {
             ("retryable", retry.as_str())
+        } else if j.research.is_none() && j.investigation().is_some_and(|s| s.research.is_some()) {
+            instruction = format!(
+                "research never started. Only with approval use tho resume --trust-local --allow-provider codex --environment FILE {}",
+                j.run_id
+            );
+            (
+                if paused { "paused" } else { "interrupted" },
+                instruction.as_str(),
+            )
         } else if let Some(live) = j.assignment().and_then(|task| task.runtime.live()) {
             instruction = if j.input_sha256.contains_key("candidate") {
                 format!(
@@ -319,6 +340,11 @@ impl Snapshot {
             (true, true) => "owned",
             (false, _) => "confirmed",
         };
+
+        let recent_turn = j
+            .research
+            .as_deref()
+            .filter(|_| j.pending.is_none() && j.completed.len() == 3);
         Ok(Self {
             service_health: "ready".into(),
             run_id: j.run_id.clone(),
@@ -339,6 +365,7 @@ impl Snapshot {
                 })
                 .collect(),
             worker: WorkerView::read(store),
+            research: j.research.clone(),
             finding,
             approved_candidate_sha256: j.approved_candidate_sha256.clone(),
             outstanding: match j.pending_worker() {
@@ -348,13 +375,23 @@ impl Snapshot {
                     started_ms: a.started_ms,
                     owner: a.owner.clone(),
                 }),
-                None => j.pending.clone().map(Outstanding::Evaluator),
+                None => j
+                    .pending_research()
+                    .map(|a| Outstanding::Worker {
+                        id: a.id.clone(),
+                        step: "research".into(),
+                        started_ms: a.started_unix_ms,
+                        owner: a.owner.clone(),
+                    })
+                    .or_else(|| j.pending.clone().map(Outstanding::Evaluator)),
             },
-            step: attempt
-                .map(|i| i.step.name().into())
+            step: recent_turn
+                .map(|_| "research".into())
+                .or_else(|| attempt.map(|i| i.step.name().into()))
                 .or_else(|| writer.map(|_| "worker".into())),
-            attempt_id: attempt
-                .map(|i| i.id.clone())
+            attempt_id: recent_turn
+                .map(|a| a.id.clone())
+                .or_else(|| attempt.map(|i| i.id.clone()))
                 .or_else(|| writer.map(|a| a.id.clone())),
             required,
             latest: latest.chars().take(512).collect(),
@@ -508,6 +545,10 @@ impl Snapshot {
             }
         }
 
+        if let Some(turn) = &self.research {
+            lines.push(turn.describe());
+        }
+
         if let Some(finding) = &self.finding {
             lines.push(finding.describe());
         }
@@ -533,8 +574,8 @@ impl Snapshot {
             ));
         }
 
-        if let Some(step) = self.required {
-            lines.push(format!("Required     {}", step.name()));
+        if let Some(step) = &self.required {
+            lines.push(format!("Required     {step}"));
         }
 
         lines.push(format!(
@@ -577,6 +618,7 @@ pub(super) fn discover(
                         // Full observations belong to the single-run view.
                         // Keep a page of 100 listings within the wire bound.
                         view.finding = None;
+                        view.research = None;
                         Listing::Run(Box::new(view))
                     }
                     Err(e) => Listing::Unavailable {

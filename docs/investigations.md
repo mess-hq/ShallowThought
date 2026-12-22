@@ -152,6 +152,8 @@ the run ID so scripts can capture it.
 | Change the claim, selected names, budget or ceiling | Different. |
 | Change the question, revision or selected scripted response | Different. |
 | Change the first probe, permitted inputs, expected bytes, hypotheses or predictions | Different. |
+| Change the research framing, disclosure, instructions, schema or limits | Different. |
+| Receive a research reply | Same. The response has its own ID. |
 | Add or edit the public requirements for a CLI worker | Different. |
 | Change provider, executable selector, declared version, model or controls | Different. |
 | Change the bytes of a submitted input, including the contract | Different, even under the same filename. |
@@ -203,8 +205,10 @@ before sharing. Checksums detect damage and cannot establish authorship.
 
 A supplied candidate can opt into a bounded correctness investigation.
 Keep the campaign's claim, candidate, evaluator and budget. Add a question,
-the name of the first case and a table of predictions. For example, two
-explanations might agree on the first output and disagree on a second.
+the name of the first case and the selection rule. You can
+[ask a worker for explanations](#ask-for-explanations) or supply a fixed
+prediction table. In this fixed example, two explanations agree on the
+first output and disagree on a second.
 
 ```toml
 [investigation]
@@ -287,7 +291,7 @@ downtime. An unconfirmed launch blocks further attempts and the slot.
 JSON readers disagree about which value of a repeated key counts. Each
 prediction, finding and `input_sha256` map must therefore name a key once.
 Verification, replay and recovery refuse a repeat, even with an equal value
-or a different escape spelling. The `input_sha256` rule covers v1–v6 records.
+or a different escape spelling. The `input_sha256` rule covers v1–v7 records.
 `tho` has never written a repeated key, so its own records are unaffected.
 
 Copy just the bundle and run `tho verify BUNDLE --json`. This checks the
@@ -296,6 +300,107 @@ verdict and report without executing the launcher, evaluator or candidate.
 For a complete result whose code you trust, `tho replay --trust-local BUNDLE`
 also repeats correctness. It stops at the first difference, including a
 changed input after the call. It cannot select a replacement experiment.
+
+## Ask for explanations
+
+To delegate the predictions, replace `[investigation.predictions]` with
+`[investigation.research]`. Keep the same contract, probe limits, first
+case and `minimax-v1`. Write only the public behavior and input format.
+For the byte example above the new section could read
+
+```toml
+[investigation.research]
+requirements = "Return ten times the input byte. Preserve the input."
+framing = "One unsigned byte in and one unsigned byte out."
+```
+
+The [offline walkthrough](../examples/research-follow-up/README.md) uses
+real Go and a separate executable double. This mode accepts only a supplied
+candidate and a Codex [operator selection](#use-one-codex-worker). Choose
+a trusted executable and review which program the submitting PATH resolves.
+The plan binds the executable selector by digest, the declared CLI version,
+requested model, controls, disclosure, schema and instruction digests.
+Preview checks neither the installed executable nor the account.
+
+```sh
+tho plan NAME --environment FILE
+tho plan NAME --environment FILE --json
+# Only after reviewing the plan, trusted code and disclosure and approving the provider
+tho run NAME --environment FILE --approve-plan ID --allow-provider codex \
+  --out BUNDLE --detach --json
+```
+
+Both the client and the owner check the two approvals. This pairing
+applies only to research. The candidate generation alias `--allow-codex`
+does not apply. One managed slot and the original budget of at most 300
+seconds cover all checks, the turn and any downtime. There is no timing,
+application retry or fallback. The provider may retry internally. Elapsed
+time cannot cap charges. Local code runs with your permissions, without
+a sandbox, network isolation or memory limit.
+
+1. Check the tool and the first baseline and candidate. A match passes
+   on that input alone. Mutation rejects. Bad or missing evidence leaves
+   the question unresolved. All three stop before the worker.
+2. On a verified output mismatch with unchanged input, commit that capture
+   and the request intent before launching one fresh, ephemeral CLI.
+   Its working directory starts with the [response schema](../src/experiment/investigation/research/response.schema.json).
+   Stdin is the [public JSON request](../src/experiment/investigation/research/request.rs).
+   It includes the question, requirements and framing (each 1–4,096
+   UTF-8 bytes), first probe ID, input, expected, actual and post-call
+   bytes, unused IDs and inputs, remaining time and probe count, and reply
+   instructions. Only share public material in those fields. The owner
+   withholds implementation, claim, unused answers, evaluator, diagnostics,
+   private settings and run identity. These controls limit what the owner
+   sends. They cannot guarantee isolation of a local program.
+3. Accept a reasoned abstention or 2–16 uniquely named explanations.
+   Each cites the first probe and the zero-based first differing output
+   byte (the shorter length for a strict prefix). Require one complete
+   output prediction per **unused** probe. Reject repeated keys, extra
+   fields, bad citations, duplicate rows and missing or invalid bytes.
+   The caps are 128 KiB for stdin, 32 KiB for the final answer, 64 KiB
+   per process stream and 1,024 UTF-8 bytes per explanation or reason.
+   Oversize output fails. Preview refuses a contract when two explanations
+   with predictions as long as the reference outputs would exceed the
+   final answer cap. Prose never authorizes an action.
+4. Score every admitted row together. The first mismatch inspired these
+   explanations and cannot test them. Commit the reply and derived choice
+   together before admitting the second baseline. Only a verified new
+   observation can rule out predictions. A survivor is consistent on this
+   evidence. Neither plausibility nor the underlying cause is established.
+
+A reasoned abstention completes a **replayable rejection** after the first
+pair. An invalid proposal or failed turn stops unresolved without another
+probe. A failed second check also leaves the run unresolved. In each case
+`finding.correctness` keeps the original rejection. If every prediction
+fails, the finding reports insufficient explanations.
+
+Use `tho status RUN_ID --json` to inspect `research.request`, the completion
+and `finding`. The v7 record places these under `investigation`. Request
+and response IDs bind the run, plan, deadline, parent attempt and observation,
+worker attempt, handoff time and reply. The plan never absorbs a later
+answer. The record retains the admitted final message, elapsed time, status,
+available usage and observed model. Missing quantities stay unknown. For
+malformed replies it keeps a safe reason, size and digest when available.
+The text itself can contain private diagnostics and is discarded, so
+verification cannot check that reason again. Such a run stays unresolved.
+Private provider streams are discarded.
+
+If the owner cannot prepare the worker's directory, the turn stays unspent
+and the run is interrupted until its deadline. Once the request intent is
+committed, a worker that cannot start spends the turn. The record says
+`launch`, separately from a worker `process` that failed.
+
+After a pause or owner loss, inspect the run with the same build. If a
+turn remains unstarted, explicitly renew both grants with
+`tho resume --trust-local --allow-provider codex --environment FILE RUN_ID`.
+After a committed choice, `tho resume --trust-local RUN_ID` uses saved
+inputs without a provider. An uncertain intent blocks redispatch and
+holds the slot. Cancellation and expiry stop further admissions.
+`tho verify BUNDLE --json` independently rebuilds the request at its
+recorded handoff time, checks the proposal and recomputes the selection
+and finding. `tho replay --trust-local BUNDLE` verifies first, refuses
+unresolved evidence and repeats only the recorded checks. It stops on
+disagreement without calling a worker or changing the test.
 
 ## Submit, recover and replay
 
@@ -1030,6 +1135,7 @@ also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
 cannot rule out a campaign. Use `./name` for the file. Use an
 ST.1e-capable build for supplied named records and journals, ST.1f or later
 for scripted workers, ST.1g or later for Codex, ST.1h or later for
-Claude Code and ST.2c or later for bounded investigations. The existing
+Claude Code, ST.2c or later for fixed predictions and ST.2d or later for
+research proposals. The existing
 [terminal and script rules](../README.md#terminals-and-scripts) apply to
 both submission formats.

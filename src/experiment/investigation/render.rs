@@ -32,7 +32,11 @@ impl Spec {
             ));
         }
 
-        for (id, row) in &self.predictions {
+        if let Some(research) = &self.research {
+            lines.extend(research.preview());
+        }
+
+        for (id, row) in self.predictions.iter().flatten() {
             lines.push(format!("Hypothesis   {id} {row:?}"));
         }
 
@@ -44,6 +48,10 @@ impl Spec {
 impl Stop {
     fn reason(self) -> &'static str {
         match self {
+            Self::FirstMatch => "The first probe matched. No worker was needed.",
+            Self::Abstained => "The worker abstained. The cause remains open.",
+            Self::InvalidProposal => "The worker proposal was invalid. No follow-up ran.",
+            Self::WorkerFailed => "The research worker failed. No follow-up ran.",
             Self::InsufficientExplanations => "No supplied explanation fits these observations.",
             Self::OneSurvivor => "Only one supplied explanation remains.",
             Self::Indistinguishable => "No unused probe separates the survivors.",
@@ -87,12 +95,18 @@ impl Observation {
 
 impl Finding {
     pub fn summary(&self) -> String {
-        format!(
-            "{} on observed cases. {}",
-            verdict(self.correctness),
-            self.stop_reason
-                .map_or("Investigation incomplete.", Stop::reason)
-        )
+        let reason = match (self.proposal.as_ref(), self.stop_reason) {
+            (Some(_), Some(Stop::OneSurvivor)) => {
+                "One worker explanation still fits the new evidence."
+            }
+            (Some(_), Some(Stop::InsufficientExplanations)) => {
+                "The worker's explanations are insufficient. Every prediction for the follow-up failed."
+            }
+            (_, Some(stop)) => stop.reason(),
+            (_, None) => "Investigation incomplete.",
+        };
+
+        format!("{} on observed cases. {reason}", verdict(self.correctness))
     }
 
     pub fn describe(&self) -> String {
@@ -104,6 +118,19 @@ impl Finding {
                 "First        {} (no verified observation)",
                 self.first
             )),
+        }
+
+        if let Some(proposal) = &self.proposal {
+            if !proposal.abstention.is_empty() {
+                lines.push(format!("Abstention   {:?}", proposal.abstention));
+            }
+
+            for item in &proposal.explanations {
+                lines.push(format!(
+                    "Worker claim {} {:?} ({} first difference at byte {})",
+                    item.id, item.explanation, item.parent, item.first_difference
+                ));
+            }
         }
 
         if !self.largest_groups.is_empty() {
@@ -125,7 +152,16 @@ impl Finding {
             _ => self.survivors.join(", "),
         };
 
-        if self.observations.iter().any(|row| row.input == row.after) {
+        if self.survivors.is_empty() && self.contradicted_by.is_empty() {
+            lines.push("Explanations No predictions were tested.".into());
+        } else if self.proposal.is_some()
+            && self
+                .observations
+                .get(1)
+                .is_none_or(|row| row.input != row.after)
+        {
+            lines.push(format!("Untested     {survivors}"));
+        } else if self.observations.iter().any(|row| row.input == row.after) {
             lines.push(format!("Survivors    {survivors}"));
         } else {
             lines.push(format!("Unassessed   {survivors}"));
@@ -156,11 +192,21 @@ impl Finding {
             || self.survivors.clone(),
             |s| s.predictions.keys().cloned().collect(),
         );
-        lines.push(format!(
-            "\nStill fit    {} after {}",
-            survivors.join(", "),
-            self.first
-        ));
+
+        if self.proposal.is_some() {
+            lines.push(format!(
+                "\nProposed     {} after {}",
+                survivors.join(", "),
+                self.first
+            ));
+        } else {
+            lines.push(format!(
+                "\nStill fit    {} after {}",
+                survivors.join(", "),
+                self.first
+            ));
+        }
+
         lines.push(format!("Rule         {}", self.rule.describe()));
 
         for (probe, largest) in &self.largest_groups {
@@ -197,8 +243,25 @@ pub(in crate::experiment) fn report(
         Err(error) => format!("Failure      {:?}", error.to_string()),
     };
 
+    let mut turn = String::new();
+
+    if let Some(policy) = record.plan.as_ref().and_then(|p| p.effective.research())
+        && let Some(live) = policy.runtime.live()
+    {
+        turn.push_str(&format!(
+            "\nResearch     Codex CLI {} (declared), model {} requested, read-only",
+            live.cli_version, live.model
+        ));
+
+        if let Some(attempt) = &evidence.research {
+            turn.push_str(&format!("\n{}", attempt.describe()));
+        } else {
+            turn.push_str("\nResearch     No worker attempt.");
+        }
+    }
+
     format!(
-        "{}\nRun          {} (deadline {} Unix ms)\nApproved plan {}\nBuild        {}\n{}\n\n{}\n\n\
+        "{}\nRun          {} (deadline {} Unix ms)\nApproved plan {}\nBuild        {}\n{}{turn}\n\n{}\n\n\
          Frozen probes and expectations in contract.json\n\
          Predictions, decision, parent link and attempts in record.json\n\
          Supplied claim in submission.json, implementation in candidate\n\

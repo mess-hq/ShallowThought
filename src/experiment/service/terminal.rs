@@ -56,7 +56,10 @@ pub(crate) fn run(
     cancel: &AtomicBool,
 ) -> Result<(), Error> {
     let request = Request::submission(submission, destination).map_err(|e| {
-        if matches!(e, Error::PlanApproval | Error::UnexpectedPlanApproval) {
+        if matches!(
+            e,
+            Error::PlanApproval | Error::UnexpectedPlanApproval | Error::ResearchApproval
+        ) {
             return e;
         }
 

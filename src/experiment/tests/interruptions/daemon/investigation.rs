@@ -6,6 +6,7 @@ use super::*;
 mod go;
 mod integrity;
 mod lifecycle;
+mod research;
 
 const CAMPAIGN: &str = r#"
 version = 1

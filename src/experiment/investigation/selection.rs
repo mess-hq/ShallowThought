@@ -16,6 +16,20 @@ pub(super) struct Decision {
 // An observation is a probe ID and the verified output bytes. Keep the
 // first contradiction even if a later observation would contradict it too.
 pub(super) fn decide(predictions: &Predictions, observed: &[(&str, &[u8])]) -> Decision {
+    let (survivors, contradicted_by) = classify(predictions, observed);
+
+    let largest_groups = match observed {
+        [(first, _)] if survivors.len() > 1 => scores(predictions, &survivors, Some(first)),
+        _ => BTreeMap::new(),
+    };
+
+    decision(survivors, contradicted_by, largest_groups)
+}
+
+pub(super) fn classify(
+    predictions: &Predictions,
+    observed: &[(&str, &[u8])],
+) -> (Vec<String>, BTreeMap<String, String>) {
     let mut survivors = Vec::new();
     let mut contradicted_by = BTreeMap::new();
 
@@ -30,11 +44,22 @@ pub(super) fn decide(predictions: &Predictions, observed: &[(&str, &[u8])]) -> D
         }
     }
 
-    let largest_groups = match observed {
-        [(first, _)] if survivors.len() > 1 => scores(predictions, &survivors, first),
-        _ => BTreeMap::new(),
-    };
+    (survivors, contradicted_by)
+}
 
+// The proposal follows the first observation. All rows compete on equal
+// terms and only contain predictions for inputs still to be checked.
+pub(super) fn choose(predictions: &Predictions) -> Decision {
+    let survivors: Vec<_> = predictions.keys().cloned().collect();
+    let largest_groups = scores(predictions, &survivors, None);
+    decision(survivors, BTreeMap::new(), largest_groups)
+}
+
+fn decision(
+    survivors: Vec<String>,
+    contradicted_by: BTreeMap<String, String>,
+    largest_groups: BTreeMap<String, usize>,
+) -> Decision {
     let selected = largest_groups
         .iter()
         .filter(|&(_, size)| *size < survivors.len())
@@ -49,11 +74,18 @@ pub(super) fn decide(predictions: &Predictions, observed: &[(&str, &[u8])]) -> D
     }
 }
 
-fn scores(predictions: &Predictions, survivors: &[String], first: &str) -> BTreeMap<String, usize> {
+fn scores(
+    predictions: &Predictions,
+    survivors: &[String],
+    first: Option<&str>,
+) -> BTreeMap<String, usize> {
     let mut groups = BTreeMap::<&str, BTreeMap<&[u8], usize>>::new();
 
     for id in survivors {
-        for (probe, bytes) in predictions[id].iter().filter(|(probe, _)| *probe != first) {
+        for (probe, bytes) in predictions[id]
+            .iter()
+            .filter(|(probe, _)| Some(probe.as_str()) != first)
+        {
             *groups.entry(probe).or_default().entry(bytes).or_default() += 1;
         }
     }
