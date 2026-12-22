@@ -185,7 +185,7 @@ pub(super) fn verify_schedule(
     start: u64,
     deadline: u64,
     budget: Duration,
-    admissions: impl Iterator<Item = Option<u64>>,
+    admissions: impl Iterator<Item = (Step, Option<u64>)>,
     research: Option<&research::Attempt>,
 ) -> Result<(), Error> {
     if deadline.checked_sub(start).map(Duration::from_millis) != Some(budget) {
@@ -194,7 +194,7 @@ pub(super) fn verify_schedule(
 
     let mut earliest = start;
 
-    for (index, admission) in admissions.enumerate() {
+    for (step, admission) in admissions {
         let Some(time) = admission.filter(|t| (earliest..deadline).contains(t)) else {
             return Err(Error::Invalid(
                 "invalid investigation admission time".into(),
@@ -202,7 +202,7 @@ pub(super) fn verify_schedule(
         };
         earliest = time;
 
-        if index == 2
+        if step == Step::Candidate
             && let Some(attempt) = research
         {
             if !(time..deadline).contains(&attempt.started_unix_ms) {

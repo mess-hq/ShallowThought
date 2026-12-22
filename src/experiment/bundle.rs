@@ -294,7 +294,11 @@ pub(super) struct Record {
 
 impl Record {
     pub fn parent_attempt(&self) -> Option<&str> {
-        self.attempts.get(2)?.id.as_deref()
+        self.attempts
+            .iter()
+            .find(|a| a.step == Step::Candidate)?
+            .id
+            .as_deref()
     }
 }
 
@@ -607,7 +611,7 @@ impl Saved {
                 evidence.started_unix_ms,
                 evidence.deadline_unix_ms,
                 budget,
-                record.attempts.iter().map(|a| a.started_unix_ms),
+                record.attempts.iter().map(|a| (a.step, a.started_unix_ms)),
                 evidence.research.as_deref(),
             )?;
         }

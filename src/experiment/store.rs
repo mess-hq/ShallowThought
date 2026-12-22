@@ -109,19 +109,19 @@ impl Journal {
             .ok_or_else(|| Error::Invalid("missing investigation start".into()))
     }
 
-    fn verify_schedule(&self, next: Option<u64>) -> Result<(), Error> {
+    fn verify_schedule(&self, next: Option<(Step, u64)>) -> Result<(), Error> {
         let admissions = self
             .completed
             .iter()
             .map(|c| &c.intent)
             .chain(&self.pending)
-            .map(|i| i.started_ms)
+            .map(|i| (i.step, i.started_ms))
             .chain(next);
         investigation::verify_schedule(
             self.investigation_start()?,
             self.deadline_ms,
             self.budget(),
-            admissions.map(Some),
+            admissions.map(|(step, time)| (step, Some(time))),
             self.research.as_deref(),
         )
     }
@@ -852,7 +852,7 @@ impl Store {
                 return Err(Error::DeadlineExpired);
             }
 
-            self.journal.verify_schedule(Some(started_ms))?;
+            self.journal.verify_schedule(Some((step, started_ms)))?;
         }
 
         self.journal.pending = Some(Intent {

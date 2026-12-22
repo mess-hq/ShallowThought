@@ -3,14 +3,15 @@
 
 use std::time::Duration;
 
-use super::{Error, Journal, Managed, Review, Status, Store, now_ms, random_id, worker};
+use super::{Error, Journal, Managed, Review, Status, Step, Store, now_ms, random_id, worker};
 use crate::experiment::investigation::research::{Attempt, Completion, Context, Disposition};
 
 impl Journal {
     pub fn research_context(&self) -> Result<Context<'_>, Error> {
         let parent = self
             .completed
-            .get(2)
+            .iter()
+            .find(|c| c.intent.step == Step::Candidate)
             .ok_or_else(|| Error::Invalid("missing research parent attempt".into()))?;
         Ok(Context {
             run_id: &self.run_id,
