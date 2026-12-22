@@ -164,3 +164,51 @@ fn match_or_changed_input_never_spends_a_conditional_worker_grant() {
         f.calls(&["version", "original start", &format!("{candidate} start")]);
     }
 }
+
+// The cheapest stop in the policy. A challenge that fails to dislodge the
+// incumbent must not spend the reopening turn.
+#[test]
+fn a_surviving_incumbent_stops_without_a_reopening() {
+    let f = lab();
+    reply(
+        &f,
+        "propose",
+        &proposal(
+            &["start"],
+            &[("first", &[20, 30, 41]), ("other", &[21, 30, 41])],
+        ),
+    );
+    reply(
+        &f,
+        "challenge",
+        &proposal(&["start", "left"], &[("rival", &[31, 41])]),
+    );
+    let view = settled(&f);
+    let finding = &view["finding"];
+    assert_eq!(view["result"], "rejected");
+    assert_eq!(finding["stop_reason"], "incumbent_survived");
+    assert_eq!(finding["survivors"], json!(["first"]));
+    assert_eq!(
+        finding["contradicted_by"],
+        json!({"other":"left","rival":"right"})
+    );
+    assert_eq!(finding["unchecked"], json!(["tail"]));
+    assert_eq!(finding["decisions"][1]["incumbent"], "first");
+    assert_eq!(finding["decisions"][1]["selection"]["probe"], "right");
+    assert!(finding.get("pending_research").is_none());
+    assert_eq!(view["turns"].as_array().unwrap().len(), 2);
+    assert!(!f.root.path().join("reopen.stdin").exists());
+    assert!(
+        f.file("report.txt")
+            .contains("The incumbent survived the challenge")
+    );
+    f.calls(&CALLS[..9]);
+
+    let mut steps = vec![];
+    replay_with(&f.out, |_, step| {
+        steps.push(step);
+        success(&f.file(&format!("{}.stdout", step.name())))
+    })
+    .unwrap();
+    assert_eq!(steps, Step::CHALLENGE[..7]);
+}
