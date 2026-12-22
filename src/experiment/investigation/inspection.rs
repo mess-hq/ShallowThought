@@ -12,8 +12,14 @@ use super::super::evaluate::Failure;
 use super::super::verification::{excerpt, preview};
 use super::Error;
 use super::evidence::{Finding, Observation, Selection};
-use super::research::difference;
+use super::research::{Attempt, Completion, Stage, difference};
 use super::selection::Predictions;
+
+// The default view fits a standard terminal, whatever its actual size.
+const WIDTH: usize = 80;
+const HEIGHT: usize = 24;
+// One line for the question, leaving a column for an ellipsis.
+const QUESTION: usize = WIDTH - 1;
 
 struct History<'a> {
     finding: &'a Finding,
@@ -120,6 +126,26 @@ impl Check<'_> {
     }
 }
 
+// Verification refuses a saved attempt without a completion. Settle that
+// once so no view has to describe unfinished work.
+struct Settled<'a> {
+    stage: Stage,
+    done: &'a Completion,
+}
+
+impl<'a> Settled<'a> {
+    fn new(attempt: &'a Attempt) -> Result<Self, Error> {
+        let done = attempt
+            .completion
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("missing research completion".into()))?;
+        Ok(Self {
+            stage: attempt.request.stage(),
+            done,
+        })
+    }
+}
+
 pub(in crate::experiment) fn inspect(
     record: &Record,
     finding: &Finding,
@@ -134,11 +160,21 @@ pub(in crate::experiment) fn inspect(
         return Err(Error::Invalid("missing investigation".into()));
     };
     let history = History::new(finding, spec.predictions.as_ref());
-    let attempts = evidence.research_attempts();
-    let mut lines = summary::lines(&history, record.verdict, failure, attempts);
+    let attempts = evidence
+        .research_attempts()
+        .iter()
+        .map(Settled::new)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut lines = summary::lines(&history, record.verdict, failure, &attempts);
 
     if details {
-        details::append(&mut lines, &history, attempts, failure, &record.limitations);
+        details::append(
+            &mut lines,
+            &history,
+            &attempts,
+            failure,
+            &record.limitations,
+        );
     } else {
         lines.push("Use --details for the checks or --verbose for the audit record.".into());
     }
@@ -159,3 +195,6 @@ fn count(n: usize, noun: &str) -> String {
     let suffix = if n == 1 { "" } else { "s" };
     format!("{n} {noun}{suffix}")
 }
+
+#[cfg(test)]
+mod tests;

@@ -224,8 +224,12 @@ explanation while the original rejection stood.
   the original `report.txt` byte for byte. It cannot authenticate the
   source. It runs no saved code and needs no daemon or project.
 
-Use `tho verify BUNDLE --details` to read the complete claims and follow
-the checks in order. For each selected input, compare the scores and frozen
+The summary fits 24 lines of 80 columns. It shortens long names. A long
+probe name starts with its position in the order of checks, such as `#2`,
+because names can share their first letters.
+
+Use `tho verify BUNDLE --details` to read the complete claims and names and
+follow the checks in order. For each selected input, compare the scores and frozen
 predictions with the candidate's output. Byte offsets start at zero.
 At the end of a shorter output, `missing` means there was no byte there.
 `00` is an observed zero. An unchecked input has no verified observation,

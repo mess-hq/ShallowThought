@@ -2,26 +2,31 @@
 
 use super::super::evidence::Stop;
 use super::super::render::verdict;
-use super::super::research::{Attempt, Disposition};
+use super::super::research::Disposition;
 use super::{
-    Check, Failure, Finding, History, Hypothesis, count, excerpt, first_difference, preview,
-    resources,
+    Check, Failure, Finding, HEIGHT, History, Hypothesis, QUESTION, Settled, WIDTH, count, excerpt,
+    first_difference, preview, resources,
 };
 use crate::experiment::evaluate::Verdict;
 use crate::experiment::process::Status;
+
+// The timeline starts with an indented label. A sentence gets the rest.
+const LABEL: usize = 10;
+const SENTENCE: usize = WIDTH - LABEL - 3;
 
 pub(super) fn lines(
     history: &History<'_>,
     result: Verdict,
     failure: Option<&Failure>,
-    attempts: &[Attempt],
+    attempts: &[Settled<'_>],
 ) -> Vec<String> {
     let finding = history.finding;
-    let mut lines = vec![excerpt(&finding.question, 78), String::new()];
+    let mut lines = vec![excerpt(&finding.question, QUESTION), String::new()];
 
     if let Some(error) = failure {
-        let reason = blocking_reason(error);
-        lines.push(format!("Result      {:<12} \"{reason}\"", verdict(result)));
+        lines.push(fit(WIDTH, &blocking_reason(error), |reason| {
+            format!("Result      {:<12} \"{reason}\"", verdict(result))
+        }));
     }
 
     lines.push(candidate(finding));
@@ -36,14 +41,16 @@ pub(super) fn lines(
 
     lines.push(String::new());
     conclusion(&mut lines, history);
-    lines.push("\nWhat changed the answer".into());
+    lines.push(String::new());
+    lines.push("What changed the answer".into());
 
-    for check in &history.checks {
-        let mut label = excerpt(check.probe, 10);
+    for (index, check) in history.checks.iter().enumerate() {
+        let mut name = label(index + 1, check.probe);
+        let width = name.chars().count().max(LABEL - 1);
 
         for text in change(check, finding) {
-            lines.push(format!("  {label:<9} {text}"));
-            label.clear();
+            lines.push(format!("  {name:<width$} {text}"));
+            name.clear();
         }
     }
 
@@ -51,13 +58,38 @@ pub(super) fn lines(
     coverage(&mut lines, history);
     lines.push(String::new());
     resources::summary(&mut lines, attempts);
+
+    // The caller adds one line. Give up blank lines before any content.
+    while lines.len() >= HEIGHT
+        && let Some(blank) = lines.iter().rposition(String::is_empty)
+    {
+        lines.remove(blank);
+    }
+
     lines
+}
+
+// Shorten the one name in a sentence to the room its other words leave,
+// with a column for the ellipsis. No character is wider than its bytes.
+fn fit(room: usize, name: &str, sentence: impl Fn(&str) -> String) -> String {
+    let words = sentence("").chars().count();
+    sentence(&excerpt(name, room.saturating_sub(words + 1)))
+}
+
+// Long names can share their first letters. The position in the order of
+// checks tells them apart and leads to the full name in the details.
+fn label(position: usize, probe: &str) -> String {
+    if probe.len() <= LABEL {
+        return probe.to_owned();
+    }
+
+    fit(LABEL, probe, |name| format!("#{position} {name}"))
 }
 
 // Tool diagnostics and reference samples can be large. Keep them in the
 // detailed view so they cannot crowd the verdict off screen.
 fn blocking_reason(error: &Failure) -> String {
-    let reason = match error {
+    match error {
         Failure::Tool {
             step,
             status: Status::Io(_),
@@ -68,9 +100,7 @@ fn blocking_reason(error: &Failure) -> String {
         Failure::Baseline(_) => "the reference failed its check".into(),
         Failure::Research(cause) => cause.clone(),
         Failure::Missing(_) => error.to_string(),
-    };
-
-    excerpt(&reason, 51)
+    }
 }
 
 fn candidate(finding: &Finding) -> String {
@@ -97,7 +127,7 @@ fn candidate(finding: &Finding) -> String {
     )
 }
 
-fn research(finding: &Finding, attempts: &[Attempt]) -> String {
+fn research(finding: &Finding, attempts: &[Settled<'_>]) -> String {
     if let Some(stop) = finding.incomplete {
         return format!(
             "Research    INCOMPLETE   {}: {}.",
@@ -106,8 +136,7 @@ fn research(finding: &Finding, attempts: &[Attempt]) -> String {
         );
     }
 
-    if let Some(attempt) = attempts.last()
-        && let Some(done) = &attempt.completion
+    if let Some(Settled { stage, done }) = attempts.last()
         && matches!(
             done.disposition,
             Disposition::Cancelled | Disposition::Expired
@@ -115,7 +144,7 @@ fn research(finding: &Finding, attempts: &[Attempt]) -> String {
     {
         return format!(
             "Research    INCOMPLETE   {}: {}.",
-            attempt.request.stage().name(),
+            stage.name(),
             done.disposition.describe()
         );
     }
@@ -138,9 +167,7 @@ fn research(finding: &Finding, attempts: &[Attempt]) -> String {
         Some(Stop::InputMutated) => "STOPPED      Input changed. This check tested no predictions.",
         Some(Stop::RequestLimit) => "INCOMPLETE   The next request exceeded the byte limit.",
         Some(Stop::InvalidProposal | Stop::WorkerFailed) => {
-            let stage = attempts
-                .last()
-                .map_or("worker", |a| a.request.stage().name());
+            let stage = attempts.last().map_or("worker", |a| a.stage.name());
 
             let cause = if finding.stop_reason == Some(Stop::InvalidProposal) {
                 "invalid proposal"
@@ -177,16 +204,20 @@ fn conclusion(lines: &mut Vec<String>, history: &History<'_>) {
 fn survivor(lines: &mut Vec<String>, id: &str, hypothesis: &Hypothesis<'_>) {
     let tests = count(hypothesis.tests, "prediction");
 
-    if id.len() > 36 {
-        lines.push(format!("Still fits  {id}\n  {tests} tested."));
+    let sentence = format!("Only \"{id}\" still fits ({tests} tested).");
+
+    if sentence.len() <= WIDTH {
+        lines.push(sentence);
     } else {
-        lines.push(format!("Only \"{id}\" still fits ({tests} tested)."));
+        lines.push(format!("Still fits  {id}"));
+        lines.push(format!("  {tests} tested."));
     }
 
     let Some(claim) = hypothesis.claim else {
         return;
     };
-    let (preview, shortened) = preview(claim, 74);
+    // Two spaces, two quotes and an ellipsis surround the claim.
+    let (preview, shortened) = preview(claim, WIDTH - 5);
 
     let label = if shortened {
         "Worker claim (excerpt, see --details for the full claim)"
@@ -194,7 +225,8 @@ fn survivor(lines: &mut Vec<String>, id: &str, hypothesis: &Hypothesis<'_>) {
         "Worker claim"
     };
 
-    lines.push(format!("{label}\n  \"{preview}\""));
+    lines.push(label.into());
+    lines.push(format!("  \"{preview}\""));
 }
 
 fn tied_ids(ids: &[&str]) -> String {
@@ -262,19 +294,32 @@ fn outcome(check: &Check<'_>, finding: &Finding, matched: bool) -> String {
         .collect();
 
     match (matched, ruled_out.as_slice(), remaining.as_slice()) {
-        (true, [id], _) if id.len() <= 14 => {
-            format!("The candidate matched the reference and ruled out {id}.")
+        (true, [id], _) => {
+            let full = format!("The candidate matched the reference and ruled out {id}.");
+
+            if full.len() <= SENTENCE {
+                return full;
+            }
+
+            fit(SENTENCE, id, |id| {
+                format!("Matched the reference, ruling out {id}.")
+            })
         }
-        (true, [id], _) => format!("Matched the reference, ruling out {}.", excerpt(id, 29)),
-        (true, _, [id]) => format!("Matched the reference. Only {} still fit.", excerpt(id, 23)),
-        (false, [id], [survivor]) if id.len() + survivor.len() <= 36 => {
-            format!("Ruled out {id}. Only {survivor} still fit.")
+        (true, _, [id]) => fit(SENTENCE, id, |id| {
+            format!("Matched the reference. Only {id} still fit.")
+        }),
+        (false, [id], [survivor]) => {
+            let full = format!("Ruled out {id}. Only {survivor} still fit.");
+
+            if full.len() <= SENTENCE {
+                return full;
+            }
+
+            fit(SENTENCE, id, |id| format!("Ruled out {id}. One still fit."))
         }
-        (false, [id], [_]) => format!("Ruled out {}. One still fit.", excerpt(id, 36)),
-        (false, _, [id]) => format!(
-            "Only {} survived the test of {total} explanations.",
-            excerpt(id, 23)
-        ),
+        (false, _, [id]) => fit(SENTENCE, id, |id| {
+            format!("Only {id} survived the test of {total} explanations.")
+        }),
         _ => {
             let prefix = if matched {
                 "Matched the reference. "

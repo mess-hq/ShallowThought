@@ -35,6 +35,11 @@ fn contents(bundle: &Path) -> BTreeMap<OsString, Vec<u8>> {
         .collect()
 }
 
+pub(super) fn one_screen(text: &str) {
+    assert!(text.lines().count() <= 24, "{text}");
+    assert!(text.lines().all(|s| s.chars().count() <= 80), "{text}");
+}
+
 pub(super) fn check_views(bundle: &Path) {
     let before = contents(bundle);
 
@@ -56,6 +61,7 @@ pub(super) fn check_views(bundle: &Path) {
     assert!(audit.starts_with("VERIFIED — saved evidence only\n"));
 
     if saved.record.investigation.is_some() {
+        one_screen(&summary);
         let (body, _) = summary.rsplit_once("Use --details").unwrap();
         assert!(details.starts_with(body));
         assert!(details.contains("Checks in order"));

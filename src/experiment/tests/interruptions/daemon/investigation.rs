@@ -116,7 +116,9 @@ fn approved_run(f: &Fixture) -> String {
 }
 
 fn summary(f: &Fixture) -> String {
-    verify_as(&f.out, VerifyView::Summary).unwrap()
+    let text = verify_as(&f.out, VerifyView::Summary).unwrap();
+    verification::one_screen(&text);
+    text
 }
 
 fn details(f: &Fixture) -> String {

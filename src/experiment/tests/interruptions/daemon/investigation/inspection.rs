@@ -133,7 +133,6 @@ fn many_ties_and_a_hostile_question_cannot_displace_the_result() {
     assert!(!text.contains("Only \""));
     assert!(text.contains("No unused input separates the survivors."));
     assert!(text.contains("Root cause unconfirmed"));
-    assert!(text.lines().all(|s| s.chars().count() <= 80));
     let checks = details(&f);
     assert_eq!(
         checks.matches("still fits (1 prediction tested)").count(),

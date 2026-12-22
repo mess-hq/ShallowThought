@@ -2,19 +2,21 @@
 
 use std::collections::BTreeMap;
 
-use super::super::research::Attempt;
-use super::{Check, Failure, History, count, excerpt, first_difference, preview, resources};
+use super::{
+    Check, Failure, History, QUESTION, Settled, count, excerpt, first_difference, preview,
+    resources,
+};
 
 pub(super) fn append(
     lines: &mut Vec<String>,
     history: &History<'_>,
-    attempts: &[Attempt],
+    attempts: &[Settled<'_>],
     failure: Option<&Failure>,
     limitations: &str,
 ) {
     let finding = history.finding;
 
-    if preview(&finding.question, 78).1 {
+    if preview(&finding.question, QUESTION).1 {
         lines.push(format!("\nFull question {:?}", finding.question));
     }
 
