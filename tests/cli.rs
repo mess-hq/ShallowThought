@@ -1,5 +1,7 @@
 //! End-to-end tests of the `tho` binary.
 
+#[path = "cli/environment.rs"]
+mod environment;
 #[path = "cli/investigation.rs"]
 mod investigation;
 
@@ -8,8 +10,12 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn bin(args: &[&str]) -> Output {
+    // Never read the private home of whoever runs the tests.
+    let home = tempfile::tempdir().unwrap();
     Command::new(env!("CARGO_BIN_EXE_tho"))
         .args(args)
+        .env("HOME", home.path())
+        .env_remove("THO_HOME")
         .output()
         .expect("binary runs")
 }
@@ -322,6 +328,13 @@ fn definition_errors_name_only_the_lines_they_concern() {
             project.replace(field, &format!("{field}name = \"other\"\n")),
             "fix the v1 TOML definition at line 4 (name): duplicate key",
             "other",
+        ),
+        // A mismatched value can be private, whatever it contains. Temporary
+        // paths appear in the message, and on macOS they include "private".
+        (
+            project.replace("version = 1", "version = \"a-secret, expected a-secret\""),
+            "fix the v1 TOML definition at line 1 (version): expected u32",
+            "a-secret",
         ),
     ] {
         assert_ne!(text, project);

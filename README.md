@@ -63,6 +63,54 @@ new submission. See the [file format and recovery walkthrough](docs/investigatio
 for operator limits, projects beside a checkout, and the repeatable pause,
 edit and replay test. Existing JSON paths still work as shown below.
 
+## Set your operator defaults once
+
+Keep your limits and preferred worker in `~/.tho/environment.toml`. Every
+project then uses them without `--environment`. Nothing creates this file
+for you. The directory must be yours alone.
+
+```sh
+mkdir -p -m 700 ~/.tho
+$EDITOR ~/.tho/environment.toml
+```
+
+```toml
+version = 1
+max_elapsed_seconds = 300
+worker = "codex"
+
+[codex]
+executable = "codex"
+cli_version = "0.179.0"
+model = "gpt-6.2-sol"
+sandbox = "read-only"
+```
+
+`tho` uses exactly one source and never merges them.
+
+| Order | Source | Shown by `tho plan` |
+| --- | --- | --- |
+| 1 | `--environment FILE`, relative to the current directory | `explicit` and the file |
+| 2 | `environment.toml` in `$THO_HOME` if set, otherwise in `~/.tho` | `home` and the file |
+| 3 | A 300-second ceiling and no worker | `built-in` |
+
+```sh
+tho plan NAME
+tho plan NAME --environment ./other.toml
+```
+
+Only a missing home directory or default file selects the built-in limits. If the
+default file is unusable, fix it or pass `--environment FILE`. Managed
+runs still need the original private home for their history. Use a
+directory you own with mode 0700. A symlink at the home itself is refused,
+even with a trailing `/` or `/.`.
+
+`tho` never searches a project for operator defaults.
+**A configured worker grants no permission.** Each run still
+needs its provider grant and, for an investigation, the reviewed plan ID.
+`THO_HOME` moves your run history as well as these defaults, so a lab
+that sets it starts without either. See [the selection rules](docs/investigations.md#operator-settings).
+
 ## Ask for a candidate
 
 You can also submit just a question, a pinned Git baseline, an evaluator
@@ -214,7 +262,7 @@ and `next_action` before making another decision.
 | `tho candidate RUN_ID` | Write the exact accepted worker file to stdout. Redirect to a file for review. |
 | `tho resume --trust-local RUN_ID` | Continue missing steps for a supplied or scripted candidate with the original build, tools and deadline. |
 | `tho resume --trust-local --candidate-sha256 SHA RUN_ID` | Allow local evaluation of this run's reviewed CLI proposal only if its digest matches. |
-| `tho resume --allow-provider NAME --environment FILE RUN_ID` | Authorize the original `claude` or `codex` selection only if no worker attempt was ever admitted. |
+| `tho resume --allow-provider NAME RUN_ID` | Authorize the original `claude` or `codex` selection only if no worker attempt was ever admitted. Your default must still match it, or add the original `--environment FILE`. |
 | `tho retry --trust-local RUN_ID ATTEMPT_ID` | Authorize one more scripted attempt after a confirmed retryable failure. Use the ID shown by status. |
 | `tho cancel RUN_ID` | Permanently close admission and ask the owner to stop the active group. Check `cleanup` for confirmation. |
 
@@ -340,10 +388,13 @@ and reconnection share a ten-second client wait bound.
   idle. Preserve unknown endpoints. A timeout or a recorded PID cannot
   establish that the owner is gone.
 - Use one account on one trusted host. The private `~/.tho/` directory
-  contains `runs.sqlite3`, `daemon.sock` and an endpoint identity marker.
-  For isolated use, set `THO_HOME` to the same absolute, private directory
-  in each shell. Its parent must exist. Use mode 0700 and a short path
-  that fits a Unix socket name. Managed paths must be UTF-8.
+  contains `runs.sqlite3`, `daemon.sock`, an endpoint identity marker and
+  your optional `environment.toml`. For isolated use, set `THO_HOME` to the
+  same absolute, private directory in each shell. It replaces both the run
+  history and the operator defaults. Its parent must exist. Use mode 0700
+  and a short UTF-8 path that fits a Unix socket name. You can still inspect
+  history with `list` and `status` at mode 0500. Restore mode 0700 on the
+  original directory before resuming work.
 - The index locates runs. Each recovery journal holds progress and evidence.
   Listing reads only the requested page. Startup and admission check the
   whole history. If a mapping is unavailable or mismatched, preserve the
@@ -358,8 +409,9 @@ preserving the evidence should you retire that environment and authorize
 a new experiment in a fresh one.
 
 For normal cleanup, check every mapped run and copy any bundles you want
-to keep. Once all work is accounted for, stop the daemon and retire the
-service directory and its mapped private siblings together. Removing
+to keep. Once all work is accounted for, stop the daemon. Copy
+`environment.toml` elsewhere if you want to keep your defaults, then retire
+the private directory and its mapped private siblings together. Removing
 individual mapped journals leaves the service unable to account for those
 runs. Portable replay needs none of this private state.
 

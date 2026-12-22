@@ -157,15 +157,15 @@ def investigate(root, control, destination):
     def tho(*args):
         return command(fixture.THO, project, env, *args)
 
-    operator = ["--environment", "operator.toml"]
-    preview = json.loads(tho("plan", "cache", *operator, "--json"))
+    preview = json.loads(tho("plan", "cache", "--json"))
     policy = preview["effective"]["investigation"]["research"]
     require(preview["timing"] == "never" and not log.exists()
+            and preview["environment_source"] == "home"
             and policy["max_attempts"] == 3 and policy["max_probes"] == 4
             and policy["public"]["policy"] == "challenge-v1"
             and policy["runtime"]["codex"]["model"] == "offline-double", "wrong preview")
-    (destination / "plan.txt").write_text(tho("plan", "cache", *operator))
-    status = publish(root, tho, preview, destination, *operator, "--allow-provider", "codex",
+    (destination / "plan.txt").write_text(tho("plan", "cache"))
+    status = publish(root, tho, preview, destination, "--allow-provider", "codex",
                      campaign="cache")
     (destination / "status.json").write_text(json.dumps(status, indent=2) + "\n")
     probes = check_outcome(control, status, preview)

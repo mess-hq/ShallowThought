@@ -111,8 +111,11 @@ def investigate(root, control, destination):
     def tho(*args):
         return command(fixture.THO, project, env, *args)
 
-    operator = ["--environment", "operator.toml"]
-    preview = json.loads(tho("plan", "quoting", *operator, "--json"))
+    preview = json.loads(tho("plan", "quoting", "--json"))
+    explicit = tho("plan", "quoting", "--environment", str(lab.HERE / "operator.toml"), "--json")
+    require(preview["environment_source"] == "home"
+            and json.loads(explicit) == {**preview, "environment_source": "explicit"},
+            "the default and the same explicit file must give one plan")
     authored = tomllib.loads((project / "quoting.toml").read_text())["investigation"]
     approved = preview["effective"]["investigation"]
     require("predictions" not in authored and "predictions" not in approved
@@ -121,7 +124,7 @@ def investigate(root, control, destination):
             and preview["timing"] == "never" and not log.exists(), "unexpected preview")
     require(preview["input_sha256"]["candidate"] == fixture.sha(implementation(lab.candidate(control))),
             "unexpected candidate")
-    status = publish(root, tho, preview, destination, *operator, "--allow-provider", "codex")
+    status = publish(root, tho, preview, destination, "--allow-provider", "codex")
     check_outcome(control, status)
     expected = go_calls(preview, status["finding"])
     if status.get("research"):

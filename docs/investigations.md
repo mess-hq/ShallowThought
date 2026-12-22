@@ -28,7 +28,7 @@ For a self-contained starter, run `tho init` in an empty directory
 instead. It installs the same two campaigns with a local `source/` tree and
 an optional `operator.toml`. It creates only missing files. Inspect any
 existing files before using them. The operator file has no effect unless
-you explicitly select it.
+you explicitly select it. `init` never writes to your private home.
 
 ## Four definitions
 
@@ -50,9 +50,10 @@ dedup/
 ```
 
 **[Environment](../examples/operator.toml).** Only the operator selects
-this file with `--environment FILE`. The project cannot set it. The
-default ceiling is 300 seconds if the file or the setting is omitted.
-Use whole seconds from 1 to 300.
+this file, as a [private default](#operator-settings) or with
+`--environment FILE`. The project cannot set it. The default ceiling is
+300 seconds if the file or the setting is omitted. Use whole seconds from
+1 to 300.
 
 ```toml
 version = 1
@@ -123,6 +124,61 @@ shell's directory. TOML paths are relative to their owners as described
 above. There is no shell expansion. To inspect from the source directory
 in this example, use `tho plan ordered --project ../research/tho.toml`.
 
+## Operator settings
+
+Choose limits and an optional worker once in your private home, or per
+command. The first source that applies is the only one used.
+
+1. **`--environment FILE`.** Relative to the submitting shell's directory.
+   This skips the default settings file. A missing or invalid explicit file
+   is an error. A file with only limits selects no worker.
+2. **`environment.toml` in the private home.** This is `$THO_HOME` when
+   set, otherwise `$HOME/.tho`. `THO_HOME` replaces the normal home
+   completely.
+3. **Built-in limits.** If that home or its file does not exist, the
+   ceiling is 300 seconds and there is no worker.
+
+Lookup creates nothing. It never searches the working directory, its
+parents or the checkout, and it ignores `env.toml`. The private home must
+be an absolute path to a directory you own with mode 0700. The default
+must be a regular file. Both entries reject symlinks, including dangling
+links. A trailing `/` or `/.` on the home makes no difference. Parent
+directories may be symlinks.
+
+If the default file is unusable, correct it or pass `--environment FILE`.
+With an explicit file, `plan` and `validate` work even if neither `HOME`
+nor `THO_HOME` is set. So does `run --foreground` for a supplied candidate.
+
+Managed submissions and resumes need the private home for run history even
+with an explicit file. This includes foreground assignments and investigations.
+If the home is unusable, restore the original directory and its permissions
+before retrying. At mode 0500 you can still inspect history with `list` and
+`status`.
+
+`validate` and `plan` show the source and the selected path. `plan --json`
+includes only `environment_source` (`explicit`, `home` or `built-in`). The
+path stays out of JSON, worker requests and bundles.
+
+| Command | Reads the default |
+| --- | --- |
+| `validate`, `plan`, named `run`, `preflight` | Yes, unless you pass `--environment` |
+| `resume` with a provider grant | Yes, to match the settings of an unstarted turn |
+| `resume --trust-local` without a grant | No. It uses frozen evidence |
+| JSON `run`, `list`, `status`, `attach`, `candidate`, `verify`, `replay` | No |
+
+The submitting client resolves the selection and sends its absolute path,
+or its absence. The owner reads that same file again and refuses a plan
+that no longer matches. It never looks for a default of its own, so one
+that appears after submission has no effect.
+
+A default never turns an ambiguous name into a campaign, and it grants
+nothing. Each run still needs `--allow-provider` for its worker and
+`--approve-plan` for an investigation.
+
+**Labs.** Setting `THO_HOME` hides your defaults along with your run
+history. Put an `environment.toml` in the lab's own home or select one
+explicitly. Use the same `THO_HOME` for every later command on that run.
+
 ## What the plan ID covers
 
 `tho validate` checks all registrations, including unused evaluators.
@@ -148,6 +204,7 @@ the run ID so scripts can capture it.
 | Change before a fresh submission | Plan ID |
 | --- | --- |
 | Edit TOML comments, spacing or key order | Same. The source digest changes. |
+| Select identical effective settings by default or with `--environment` | Same. |
 | Move the project with identical settings and inputs | Same. Private directories are excluded. |
 | Change the claim, selected names, budget or ceiling | Different. |
 | Change the question, revision or selected scripted response | Different. |
@@ -322,13 +379,16 @@ The plan binds the executable selector by digest, the declared CLI version,
 requested model, controls, disclosure, schema and instruction digests.
 Preview checks neither the installed executable nor the account.
 
+With the worker configured in your [private default](#operator-settings)
+
 ```sh
-tho plan NAME --environment FILE
-tho plan NAME --environment FILE --json
+tho plan NAME
+tho plan NAME --json
 # Only after reviewing the plan, trusted code and disclosure and approving the provider
-tho run NAME --environment FILE --approve-plan ID --allow-provider codex \
-  --out BUNDLE --detach --json
+tho run NAME --approve-plan ID --allow-provider codex --out BUNDLE --detach --json
 ```
+
+To select another file, add the same `--environment FILE` to all three.
 
 Both the client and the owner check the two approvals. This pairing
 applies only to research. The candidate generation alias `--allow-codex`
@@ -392,9 +452,10 @@ committed, a worker that cannot start spends the turn. The record says
 
 After a pause or owner loss, inspect the run with the same build. If a
 turn remains unstarted, explicitly renew both grants with
-`tho resume --trust-local --allow-provider codex --environment FILE RUN_ID`.
-After a committed choice, `tho resume --trust-local RUN_ID` uses saved
-inputs without a provider. An uncertain intent blocks redispatch and
+`tho resume --trust-local --allow-provider codex RUN_ID`. The current default
+must still match the approved settings. Otherwise add the original
+`--environment FILE`. After a committed choice, `tho resume --trust-local RUN_ID`
+uses saved inputs without a provider or any operator settings. An uncertain intent blocks redispatch and
 holds the slot. Cancellation and expiry stop further admissions.
 `tho verify BUNDLE --json` independently rebuilds the request at its
 recorded handoff time, checks the proposal and recomputes the selection
@@ -487,9 +548,9 @@ count. Replay repeats only the verified pairs and never calls a worker.
 After owner loss or pause, a committed choice permits
 `tho resume --trust-local RUN_ID` to finish that local pair. If another
 worker becomes necessary, the run pauses. For an unstarted turn, renew
-both grants with
-`tho resume --trust-local --allow-provider codex --environment FILE RUN_ID`.
-The deadline never resets. An uncertain intent blocks redispatch even
+both grants with `tho resume --trust-local --allow-provider codex RUN_ID`
+and the [matching settings](#operator-settings), by default or with the
+original `--environment FILE`. The deadline never resets. An uncertain intent blocks redispatch even
 after expiry. Verification reconstructs each turn from earlier evidence
 without a worker. Trusted replay uses the recorded pairs in order and
 stops on the first disagreement.
@@ -1223,7 +1284,8 @@ An existing extensionless JSON file still works. If its name matches a
 campaign in the nearest `tho.toml`, `tho run` refuses to guess and exits 2.
 Choose `./name` for the literal path or `--project FILE` for the campaign.
 Project and operator options apply only to named runs, so `--environment`
-also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
+also selects the campaign. A default in your private home does not. Provider
+grants are refused for a file. If the nearest `tho.toml` cannot be read, `tho`
 cannot rule out a campaign. Use `./name` for the file. Use an
 ST.1e-capable build for supplied named records and journals, ST.1f or later
 for scripted workers, ST.1g or later for Codex, ST.1h or later for

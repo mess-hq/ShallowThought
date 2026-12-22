@@ -90,6 +90,41 @@ class FixtureTests(unittest.TestCase):
             self.assertNotIn("worker", supplied)
             self.assertEqual((root / "source/candidate.go").read_bytes(), baseline)
 
+    @patch("ordinary.time.time_ns", return_value=50_500_000_000)
+    def test_standalone_handoff_uses_only_the_lab_home_and_tool_path(self, _):
+        baseline = control("baseline")
+        answer = dict(source=baseline.decode(), claim="unchanged")
+        status = json.dumps(dict(run_id="example", deadline_unix_ms=299000))
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            home = parent / "personal"
+            default = home / ".tho"
+            default.mkdir(parents=True, mode=0o700)
+            (default / "environment.toml").write_text("version = 1\nmax_elapsed_seconds = 240\n")
+            (parent / "environment.toml").write_text("not toml")
+            tools = str(parent / "bin")
+            for name, overrides in [
+                ("unset", {}),
+                ("restricted", dict(HOME=str(home))),
+                ("malformed", dict(HOME=str(home), THO_HOME=str(parent))),
+            ]:
+                root = parent / name
+                (root / "result").mkdir(parents=True)
+                (root / "result/candidate").write_bytes(baseline)
+                with (
+                    self.subTest(name),
+                    patch.dict("os.environ", dict(PATH=tools, **overrides), clear=True),
+                    patch("ordinary.subprocess.run") as run,
+                    patch("ordinary.subprocess.check_output", return_value=status) as inspect,
+                ):
+                    receipt = ordinary.submit(root, answer, sha(baseline), 300000)
+                    self.assertEqual(receipt["evaluation_budget_seconds"], 248)
+                    self.assertEqual(receipt["evaluation_deadline_ms"], 299000)
+                    for call in (run, inspect):
+                        call.assert_called_once()
+                        self.assertEqual(call.call_args.kwargs["cwd"], root)
+                        self.assertEqual(call.call_args.kwargs["env"], dict(HOME=root, PATH=tools))
+
     def test_handoff_refuses_what_the_managed_path_refuses(self):
         source = control("baseline").decode()
         # The rest of the canonical completion around an empty claim.

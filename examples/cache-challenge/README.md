@@ -13,7 +13,9 @@ From the repository root, use the pinned Rust toolchain, Python 3.11+
 and Go 1.21+ on Linux or macOS. Review the [local execution limits](../follow-up/README.md).
 The evaluator runs with your permissions. A restricted PATH selects the
 [executable double](double.py) through the read-only Codex adapter.
-No account, network service or model is needed.
+No account, network service or model is needed. Each lab keeps its operator
+settings in its own [private home](../../docs/investigations.md#operator-settings),
+so no command needs `--environment` and your defaults are never read.
 
 ```sh
 cargo build --locked --release

@@ -2,6 +2,7 @@
 //! events and a separate log at the process boundary. No external tools.
 
 mod challenge;
+mod environment;
 mod integrity;
 mod lifecycle;
 mod replies;
@@ -107,7 +108,7 @@ fn args(f: &Fixture) -> String {
     let root = f.root.path();
     let preview = definition::preview(
         Some(root.join("source/tho.toml")),
-        Some(root.join("operator.toml")),
+        &Selected::Explicit(root.join("operator.toml")),
         "choose",
         true,
     )

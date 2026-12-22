@@ -330,7 +330,7 @@ impl Snapshot {
             ("retryable", retry.as_str())
         } else if j.needs_research_grant(finding.as_deref()) {
             instruction = format!(
-                "unstarted research turn. Only with approval use tho resume --trust-local --allow-provider codex --environment FILE {}",
+                "unstarted research turn. Only with approval and the original environment use tho resume --trust-local --allow-provider codex {}",
                 j.run_id
             );
             (
@@ -345,7 +345,7 @@ impl Snapshot {
                 )
             } else {
                 format!(
-                    "generation never started. Only with approval use tho resume --allow-provider {} --environment FILE {}",
+                    "generation never started. Only with approval and the original environment use tho resume --allow-provider {} {}",
                     live.provider.info().name,
                     j.run_id
                 )

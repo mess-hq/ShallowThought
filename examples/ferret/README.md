@@ -225,6 +225,11 @@ managed limits. It refuses a claim that would overflow the 4 KiB completion,
 source with control or invisible characters, a file that does not begin with
 `package main` and an answer too large for the 64 KiB stream.
 
+The handoff runs `tho run` and `tho status` with the new directory as
+`HOME` and only your tool `PATH` carried over. This keeps personal
+`environment.toml` files and `THO_HOME` out of the trial. Evaluation
+uses the remaining time from the original launch.
+
 ```sh
 python3 -B "$f/ordinary.py" answer.json "$out/submitted" \
     --started-unix-ms "${STARTED_MS:?recorded launch time}" \
