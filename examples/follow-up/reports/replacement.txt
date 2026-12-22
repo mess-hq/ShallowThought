@@ -1,7 +1,7 @@
 REJECTED
-Run          run-9733a07e87775b0dd934db21d27c6162 (deadline 1797896919803 Unix ms)
+Run          run-18d77ed18a263a1cc4aada0102aecab6 (deadline 1797900535831 Unix ms)
 Approved plan 342c4bce8bc447033803fe03f8842218fdb9986b151823b07ed430f46a34bc62
-Build        tho 0.1.0 (0dd9b35d30ec, 2026-12-21, rustc 1.100.1)
+Build        tho 0.1.0 (8332fd74f678, 2026-12-21, rustc 1.100.1)
 Tool         "go version go1.27.4 darwin/arm64"
 
 Question     "Does the observed quoting error extend to a related character?"
@@ -32,6 +32,7 @@ Ruled out    each-non-ascii-byte by euro
 Ruled out    reference by combined
 Ruled out    tab-only by combined
 Survivors    replacement-only
+Unchecked    line-feed
 Finding      euro matched. The mismatch on combined still rejects the candidate.
 Correctness  REJECTED on observed cases. Only one supplied explanation remains.
 Scope        Only observed inputs and supplied predictions were checked. Other behavior and root cause remain unknown.

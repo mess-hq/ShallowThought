@@ -17,7 +17,7 @@ samples or approvals carry over.
   They disagree on the euro sign. The candidate keeps one literal euro sign,
   ruling out a replacement for each non-ASCII byte. The first rejection stands.
 
-Both reports came from [`0dd9b35d30ec`](https://github.com/mess-hq/ShallowThought/commit/0dd9b35d30ec4a8d9f1289401e1bedacb162296e)
+Both reports came from [`8332fd74f678`](https://github.com/mess-hq/ShallowThought/commit/8332fd74f678b7517ed9504d8f82d1cef1261aa5)
 on macOS arm64 with Go 1.27.4. The raw first input is `09 EF BF BD`.
 The evaluator prefixes it with `00 00` for the empty builder and `00 04`
 for the call length. Compare the result bytes including both quote marks.
