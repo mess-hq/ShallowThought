@@ -95,3 +95,29 @@ pub(super) struct Probe {
     pub probe: String,
     input: Vec<u8>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::valid_name;
+    use super::super::{COUNT_LIMIT, MAX_PROSE, SAMPLE_LIMIT};
+    use super::INSTRUCTIONS;
+
+    // The plan binds the instructions by digest, so they stay a literal.
+    // A changed limit must change the text that a worker reads.
+    #[test]
+    fn instructions_state_the_limits_that_admission_enforces() {
+        let longest = (1..=256)
+            .filter(|&n| valid_name(&"a".repeat(n)))
+            .max()
+            .unwrap();
+
+        for limit in [
+            format!("give 2–{COUNT_LIMIT} competing explanations"),
+            format!("at most {MAX_PROSE} UTF-8 bytes per reason or explanation"),
+            format!("at most {longest} characters total"),
+            format!("up to {SAMPLE_LIMIT} bytes"),
+        ] {
+            assert!(INSTRUCTIONS.contains(&limit), "{limit}");
+        }
+    }
+}

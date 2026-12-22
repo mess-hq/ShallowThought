@@ -381,6 +381,8 @@ worker attempt, handoff time and reply. The plan never absorbs a later
 answer. The record retains the admitted final message, elapsed time, status,
 available usage and observed model. Missing quantities stay unknown. For
 malformed replies it keeps a safe reason, size and digest when available.
+The text itself can contain private diagnostics and is discarded, so
+verification cannot check that reason again. Such a run stays unresolved.
 Private provider streams are discarded.
 
 If the owner cannot prepare the worker's directory, the turn stays unspent

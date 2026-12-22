@@ -19,7 +19,7 @@ pub(in crate::experiment) enum Invalid {
     Oversized,
     #[error("malformed research reply")]
     Malformed,
-    #[error("expected a reasoned abstention or 2–16 competing explanations")]
+    #[error("expected a reasoned abstention or 2–{COUNT_LIMIT} competing explanations")]
     Alternatives,
     #[error("invalid or repeated explanation ID or invalid explanation text")]
     Explanation,
