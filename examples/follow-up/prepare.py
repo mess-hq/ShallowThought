@@ -24,9 +24,10 @@ def implementation(control):
     return fixture.control(control)
 
 
-def project(root, control):
+def project(root, control, campaign=HERE / "quoting.toml"):
     root.mkdir(mode=0o700)
-    for name in ("tho.toml", "strings.toml", "quoting.toml", "contract.json"):
+    shutil.copyfile(campaign, root / "quoting.toml")
+    for name in ("tho.toml", "strings.toml", "contract.json"):
         shutil.copyfile(HERE / name, root / name)
     for name, path in (
         ("baseline", FERRET / "baseline.go"),

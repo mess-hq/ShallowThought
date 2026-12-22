@@ -2,6 +2,8 @@
 //! fits in one checksummed row. This also protects the *end* of the prefix:
 //! losing the last intent must never look like permission to launch again.
 
+mod research;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
@@ -89,6 +91,8 @@ pub(super) struct Journal {
     pub approved_plan_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection: Option<investigation::Selection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub research: Option<Box<investigation::research::Attempt>>,
     pub completed: Vec<Completed>,
     pub pending: Option<Intent>,
     pub publication: Option<Publication>,
@@ -118,6 +122,7 @@ impl Journal {
             self.deadline_ms,
             self.budget(),
             admissions.map(Some),
+            self.research.as_deref(),
         )
     }
 
@@ -135,8 +140,8 @@ impl Journal {
     fn schema(&self) -> i64 {
         if let Some(task) = self.assignment() {
             i64::from(task.runtime.evidence_version())
-        } else if self.investigation().is_some() {
-            6
+        } else if let Some(spec) = self.investigation() {
+            i64::from(spec.version())
         } else if self.plan.is_some() {
             NAMED_SCHEMA
         } else {
@@ -155,8 +160,14 @@ impl Journal {
             .filter(|a| a.completion.is_none())
     }
 
+    pub fn pending_research(&self) -> Option<&investigation::research::Attempt> {
+        self.research.as_deref().filter(|a| a.completion.is_none())
+    }
+
     pub fn outstanding(&self) -> bool {
-        self.pending.is_some() || self.pending_worker().is_some()
+        self.pending.is_some()
+            || self.pending_worker().is_some()
+            || self.pending_research().is_some()
     }
 
     pub fn retry_id(&self) -> Option<&str> {
@@ -380,6 +391,7 @@ impl Store {
             approved_candidate_sha256: None,
             approved_plan_id,
             selection: None,
+            research: None,
             completed: vec![],
             pending: None,
             publication: None,
@@ -445,7 +457,7 @@ impl Store {
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
 
-        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=6) {
+        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=7) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -568,6 +580,10 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         return Err(Error::Invalid("unexpected investigation state".into()));
     }
 
+    if journal.research.is_some() && journal.investigation().is_none_or(|s| s.research.is_none()) {
+        return Err(Error::Invalid("unexpected research attempt".into()));
+    }
+
     if journal.assignment().is_none() && !journal.worker_attempts.is_empty() {
         return Err(Error::Invalid("unexpected worker attempts".into()));
     }
@@ -594,6 +610,10 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
             .any(|c| c.capture.stdout.len() > LIMIT || c.capture.stderr.len() > LIMIT)
     {
         return Err(Error::Invalid("invalid recovery capture limits".into()));
+    }
+
+    if journal.research.is_some() {
+        Review::journal(journal, material.contract())?;
     }
 
     Ok(())
@@ -851,7 +871,11 @@ impl Store {
             .pending
             .take_if(|i| i.id == id)
             .ok_or_else(|| Error::Invalid("stale or duplicate completion".into()))?;
-        let choose = intent.step == Step::Candidate && self.journal.investigation().is_some();
+        let choose = intent.step == Step::Candidate
+            && self
+                .journal
+                .investigation()
+                .is_some_and(|spec| spec.research.is_none());
         self.journal.completed.push(Completed {
             intent,
             elapsed_ms: elapsed.as_millis() as u64,

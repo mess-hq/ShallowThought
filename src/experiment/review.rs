@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 
 use super::bundle::{Experiment, Record, Saved};
 use super::evaluate::{Assessment, Contract, Evaluation, Failure, Step, Verdict, assess};
-use super::investigation::{self, Finding};
+use super::investigation::{
+    self, Finding,
+    research::{Attempt, Context},
+};
 use super::plan::Plan;
 use super::process::{Capture, Status};
 use super::store::Journal;
@@ -27,6 +30,10 @@ pub(super) struct Review {
 impl Review {
     pub fn journal(journal: &Journal, contract: &Contract) -> Result<Self, Error> {
         let mut ids = BTreeSet::new();
+
+        if let Some(turn) = &journal.research {
+            ids.insert(&turn.id);
+        }
 
         for intent in journal
             .completed
@@ -60,8 +67,9 @@ impl Review {
         Ok(review)
     }
 
-    // The first candidate and its choice are staged together. Only this
-    // writer may derive the choice before it exists in the journal.
+    // Only the writer can derive a choice before it exists in the journal.
+    // It commits with the first capture for fixed predictions, or with the
+    // research reply for predictions proposed after that capture.
     pub fn choose(
         journal: &Journal,
         contract: &Contract,
@@ -79,6 +87,11 @@ impl Review {
                 .iter()
                 .map(|c| (c.intent.step, &c.capture)),
             journal.closed.as_ref(),
+            journal
+                .research
+                .as_deref()
+                .map(|a| journal.research_context().map(|ctx| (ctx, a)))
+                .transpose()?,
             "inconsistent recovery prefix",
         )
     }
@@ -86,6 +99,23 @@ impl Review {
     pub fn saved(saved: &Saved) -> Result<Self, Error> {
         let record = &saved.record;
         let evidence = record.investigation.as_ref();
+
+        let turn = if let Some(evidence) = evidence
+            && let Some(attempt) = evidence.research.as_deref()
+        {
+            let context = Context {
+                run_id: &evidence.run_id,
+                plan_id: &evidence.approved_plan_id,
+                deadline_ms: evidence.deadline_unix_ms,
+                parent_attempt_id: record
+                    .parent_attempt()
+                    .ok_or_else(|| Error::Invalid("missing research parent attempt".into()))?,
+            };
+            Some((context, attempt))
+        } else {
+            None
+        };
+
         let review = Self::read(
             record.plan.as_ref(),
             &saved.experiment.inputs.checks.spec,
@@ -94,10 +124,11 @@ impl Review {
                 .iter()
                 .map(|(step, capture)| (*step, capture)),
             evidence.and_then(|e| e.closed.as_ref()),
+            turn,
             "inconsistent sequence of observations",
         )?;
 
-        if review.required().is_some() {
+        if review.required().is_some() || review.needs_research() {
             return Err(Error::Invalid(
                 "inconsistent sequence of observations".into(),
             ));
@@ -127,6 +158,7 @@ impl Review {
         contract: &Contract,
         observations: impl Iterator<Item = (Step, &'a Capture)>,
         closed: Option<&Status>,
+        turn: Option<(Context<'_>, &Attempt)>,
         invalid_sequence: &str,
     ) -> Result<Self, Error> {
         let mut tape = observations.peekable();
@@ -141,8 +173,20 @@ impl Review {
                 })
         };
 
+        let mut closed_before_research = false;
+
         let outcome = if let Some(spec) = plan.and_then(|p| p.effective.investigation.as_ref()) {
-            let (tool, finding) = investigation::assess_probes(spec, contract, observe)?;
+            let (mut tool, mut finding) =
+                investigation::assess_probes(spec, contract, turn, observe)?;
+
+            if let Some(status) = closed
+                && turn.is_none()
+                && matches!(tool, Err(Failure::ResearchPending))
+            {
+                closed_before_research = true;
+                tool = Err(finding.close_research(status));
+            }
+
             Outcome::Investigation {
                 tool,
                 finding: Box::new(finding),
@@ -153,7 +197,8 @@ impl Review {
 
         if tape.next().is_some()
             || closed.is_some_and(|s| {
-                missing.is_none() || !matches!(s, Status::Timeout | Status::Cancelled)
+                (missing.is_none() && !closed_before_research)
+                    || !matches!(s, Status::Timeout | Status::Cancelled)
             })
         {
             return Err(Error::Invalid(invalid_sequence.into()));
@@ -168,6 +213,10 @@ impl Review {
             Some(Failure::Missing(_)) => self.missing,
             _ => None,
         }
+    }
+
+    pub fn needs_research(&self) -> bool {
+        matches!(self.failure(), Some(Failure::ResearchPending))
     }
 
     pub fn finding(&self) -> Option<&Finding> {

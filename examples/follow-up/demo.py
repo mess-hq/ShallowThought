@@ -49,25 +49,10 @@ def check_calls(log, control, probes):
     fixture.require(calls(log) == expected, f"{control} unexpected Go calls: {calls(log)}")
 
 
-def investigate(root, control, destination):
-    work = root / "project"
-    project(work, control)
-    env = {"PATH": tools(root / "tools"), "HOME": str(root)}
-    log = root / "tools/calls.jsonl"
-
-    def tho(*args):
-        return command(fixture.THO, work, env, *args)
-
-    preview = json.loads(tho("plan", "quoting", "--json"))
-    authored = tomllib.loads((HERE / "quoting.toml").read_text())
-    fixture.require(preview["effective"]["investigation"] == authored["investigation"],
-                    "preview differs from the reviewed predictions")
-    fixture.require(preview["timing"] == "never" and not log.exists(), "unexpected preview")
-    fixture.require(preview["input_sha256"]["candidate"] == fixture.sha(implementation(control)),
-                    "unexpected candidate")
+def publish(root, tho, preview, destination, *extra):
     (destination / "plan.json").write_text(json.dumps(preview, indent=2) + "\n")
     receipt = json.loads(tho("run", "quoting", "--approve-plan", preview["plan_id"],
-                             "--out", "../bundle", "--detach", "--json"))
+                             *extra, "--out", "../bundle", "--detach", "--json"))
     (destination / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     # The submitting process has exited. Wait for atomic publication without
     # even a read-only client while the owner chooses and runs the probe.
@@ -87,6 +72,26 @@ def investigate(root, control, destination):
     tho("daemon", "stop")
     for key in ("plan_id", "run_id", "deadline_unix_ms"):
         fixture.require(status[key] == receipt[key], f"changed {key}")
+    return status
+
+
+def investigate(root, control, destination):
+    work = root / "project"
+    project(work, control)
+    env = {"PATH": tools(root / "tools"), "HOME": str(root)}
+    log = root / "tools/calls.jsonl"
+
+    def tho(*args):
+        return command(fixture.THO, work, env, *args)
+
+    preview = json.loads(tho("plan", "quoting", "--json"))
+    authored = tomllib.loads((HERE / "quoting.toml").read_text())
+    fixture.require(preview["effective"]["investigation"] == authored["investigation"],
+                    "preview differs from the reviewed predictions")
+    fixture.require(preview["timing"] == "never" and not log.exists(), "unexpected preview")
+    fixture.require(preview["input_sha256"]["candidate"] == fixture.sha(implementation(control)),
+                    "unexpected candidate")
+    status = publish(root, tho, preview, destination)
     finding = status["finding"]
     probe, survivors, verdict = EXPECTED[control]
     chosen = (finding["selection"] or {}).get("probe")

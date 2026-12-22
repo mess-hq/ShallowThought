@@ -5,12 +5,14 @@ mod claude;
 mod codex;
 mod live;
 mod provider;
+mod research;
+mod scripted;
 
 use live::Proposal;
 pub(super) use live::{Observation, Usage};
 pub(crate) use provider::{Launch, Provider};
 pub(super) use provider::{Operator, Runtime, authorize};
-mod scripted;
+pub(super) use research::research;
 pub(crate) use scripted::scripted_worker;
 
 use serde::{Deserialize, Serialize};
@@ -239,7 +241,7 @@ fn regular(dir: &Path, name: &str, limit: usize) -> Result<Vec<u8>, Disposition>
 // editors reorder or hide bidirectional and zero-width formatting. Go
 // accepts all of them in comments and strings. A Go source file needs only
 // tab and newline.
-fn reviewable(source: &str) -> bool {
+pub(super) fn reviewable(source: &str) -> bool {
     !source.chars().any(|c| {
         (c.is_control() && !matches!(c, '\t' | '\n'))
             || matches!(

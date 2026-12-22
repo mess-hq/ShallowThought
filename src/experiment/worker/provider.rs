@@ -239,9 +239,24 @@ impl Launch {
         })
     }
 
+    pub(super) fn research(&self, dir: &Path, path: &OsStr) -> io::Result<Command> {
+        let Operator::Codex(config) = &self.operator else {
+            return Err(io::Error::other("expected Codex research worker"));
+        };
+        codex::command(
+            config,
+            &self.login,
+            dir,
+            path,
+            crate::experiment::investigation::research::SCHEMA,
+        )
+    }
+
     pub(super) fn prepare(&self, dir: &Path, path: &OsStr) -> io::Result<Invocation> {
         let generate = match &self.operator {
-            Operator::Codex(config) => codex::command(config, &self.login, dir, path)?,
+            Operator::Codex(config) => {
+                codex::command(config, &self.login, dir, path, super::live::SCHEMA)?
+            }
             Operator::Claude(config) => return claude::prepare(config, &self.login, dir, path),
             #[cfg(test)]
             Operator::Echo(_) => echo::command(dir, path),
@@ -298,7 +313,12 @@ pub(in crate::experiment) fn authorize(
     launch: Option<&Launch>,
 ) -> Result<(), Error> {
     let selected = plan.and_then(|p| {
-        let runtime = &p.effective.assignment.as_ref()?.runtime;
+        let runtime = p
+            .effective
+            .assignment
+            .as_ref()
+            .map(|a| &a.runtime)
+            .or_else(|| p.effective.research().map(|r| &r.runtime))?;
         Some((
             runtime,
             runtime.live()?.provider,
@@ -314,6 +334,9 @@ pub(in crate::experiment) fn authorize(
                 && request.operator.runtime().as_ref() == Ok(runtime) =>
         {
             Ok(())
+        }
+        (Some(_), None) if plan.is_some_and(|p| p.effective.research().is_some()) => {
+            Err(Error::ResearchApproval)
         }
         (Some((_, provider, _)), None) => Err(Error::Invalid(format!(
             "{} generation requires explicit {} and an {}",

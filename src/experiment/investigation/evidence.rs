@@ -5,13 +5,17 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::bundle::{Inputs, digest};
-use super::super::evaluate::{Assessment, Contract, Evaluation, Failure, Step, Verdict, assess};
-use super::super::process::{Capture, Status};
+use super::super::bundle::digest;
+use super::super::evaluate::{Contract, Evaluation, Failure, Step, Verdict};
+use super::super::process::Status;
 use super::super::unique;
-use super::{Error, Rule, Spec, bytes, case, project, selection::decide};
+use super::research::{Attempt, Context, Disposition, Proposal};
+use super::selection::{self, Decision, Predictions};
+use super::{Error, Rule, Spec, bytes, case};
 
 const SCOPE: &str = "Only observed inputs and supplied predictions were checked. Other behavior and root cause remain unknown.";
+
+pub(super) type Turn<'a> = Option<(Context<'a>, &'a Attempt)>;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +34,8 @@ pub(in crate::experiment) struct Observation {
 pub(in crate::experiment) struct Selection {
     pub parent: String,
     pub parent_observation_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_id: Option<String>,
     pub probe: String,
     pub input: Vec<u8>,
     #[serde(deserialize_with = "unique::map")]
@@ -39,6 +45,10 @@ pub(in crate::experiment) struct Selection {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::experiment) enum Stop {
+    FirstMatch,
+    Abstained,
+    InvalidProposal,
+    WorkerFailed,
     InsufficientExplanations,
     OneSurvivor,
     Indistinguishable,
@@ -57,6 +67,8 @@ pub(in crate::experiment) struct Finding {
     pub rule: Rule,
     pub scope: String,
     pub observations: Vec<Observation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<Proposal>,
     pub survivors: Vec<String>,
     #[serde(deserialize_with = "unique::map")]
     pub contradicted_by: BTreeMap<String, String>,
@@ -73,14 +85,23 @@ pub(in crate::experiment) struct Finding {
 // Keep the correctness of the observed cases separate from whether the
 // follow-up question was resolved. A failed second tool cannot undo a rejection.
 impl Finding {
-    fn new(spec: &Spec, contract: &Contract) -> Self {
+    pub(super) fn new(spec: &Spec, contract: &Contract) -> Self {
         Self {
             question: spec.question.clone(),
             first: spec.first.clone(),
             rule: spec.rule,
-            scope: SCOPE.into(),
+            scope: if spec.research.is_some() {
+                "Only a new observation can test worker predictions. Other inputs and root cause remain open.".into()
+            } else {
+                SCOPE.into()
+            },
             observations: vec![],
-            survivors: spec.predictions.keys().cloned().collect(),
+            proposal: None,
+            survivors: spec
+                .predictions
+                .iter()
+                .flat_map(|rows| rows.keys().cloned())
+                .collect(),
             contradicted_by: BTreeMap::new(),
             largest_groups: BTreeMap::new(),
             unchecked: contract.cases.iter().map(|c| c.name.clone()).collect(),
@@ -90,7 +111,7 @@ impl Finding {
         }
     }
 
-    fn failed(&mut self, error: &Failure) {
+    pub(super) fn failed(&mut self, error: &Failure) {
         self.stop_reason = match error {
             Failure::Missing(_) => None,
             Failure::Tool {
@@ -109,14 +130,57 @@ impl Finding {
         }
     }
 
-    fn observe(&mut self, spec: &Spec, contract: &Contract, row: Observation) -> Result<(), Error> {
+    pub(super) fn record(
+        &mut self,
+        spec: &Spec,
+        contract: &Contract,
+        mode: Evaluation,
+        row: Observation,
+        turn: Turn<'_>,
+    ) -> Result<Option<Failure>, Error> {
+        self.observe(row);
+
+        if mode == Evaluation::Correctness
+            && turn.is_some()
+            && (spec.research.is_none()
+                || self.stop_reason.is_some()
+                || self.correctness != Verdict::Rejected)
+        {
+            return Err(Error::Invalid(
+                "research without a verified mismatch".into(),
+            ));
+        }
+
+        if self.stop_reason.is_some() {
+            return Ok(None);
+        }
+
+        if mode == Evaluation::Correctness {
+            return self.choose(spec, contract, turn);
+        }
+
+        self.compare(spec)?;
+        Ok(None)
+    }
+
+    pub fn close_research(&mut self, status: &Status) -> Failure {
+        let failure = Failure::Tool {
+            step: "research",
+            status: status.clone(),
+            diagnostic: String::new(),
+        };
+        self.failed(&failure);
+        failure
+    }
+
+    fn observe(&mut self, row: Observation) {
         self.unchecked.retain(|probe| *probe != row.probe);
 
         if row.input != row.after {
             self.correctness = Verdict::Rejected;
             self.observations.push(row);
             self.stop_reason = Some(Stop::InputMutated);
-            return Ok(());
+            return;
         }
 
         if row.actual != row.expected {
@@ -126,30 +190,21 @@ impl Finding {
         }
 
         self.observations.push(row);
-        let observations: Vec<_> = self
-            .observations
-            .iter()
-            .map(|o| (o.probe.as_str(), o.actual.as_slice()))
-            .collect();
+    }
 
-        let decision = match self.rule {
-            Rule::MinimaxV1 => decide(&spec.predictions, &observations),
-        };
-
+    fn apply(
+        &mut self,
+        contract: &Contract,
+        predictions: &Predictions,
+        decision: Decision,
+        response_id: Option<String>,
+    ) -> Result<(), Error> {
         self.survivors = decision.survivors;
         self.contradicted_by = decision.contradicted_by;
-
-        if self.observations.len() == 1 {
-            self.largest_groups = decision.largest_groups;
-        }
+        self.largest_groups = decision.largest_groups;
 
         let Some(probe) = decision.selected else {
-            self.stop_reason = Some(match self.survivors.len() {
-                0 => Stop::InsufficientExplanations,
-                1 => Stop::OneSurvivor,
-                _ if self.observations.len() == 2 => Stop::ExperimentLimit,
-                _ => Stop::Indistinguishable,
-            });
+            self.finish();
             return Ok(());
         };
 
@@ -162,135 +217,99 @@ impl Finding {
         let predictions = self
             .survivors
             .iter()
-            .map(|id| (id.clone(), spec.predictions[id][&probe].clone()))
+            .map(|id| (id.clone(), predictions[id][&probe].clone()))
             .collect();
         self.selection = Some(Selection {
             parent: parent.probe.clone(),
             parent_observation_sha256: digest(&serde_json::to_vec(parent)?),
+            response_id,
             probe,
             input,
             predictions,
         });
         Ok(())
     }
-}
 
-fn verified_row(
-    contract: &Contract,
-    assessment: &Assessment,
-    mode: Evaluation,
-) -> Result<Observation, Failure> {
-    let (baseline, candidate) = mode.checks();
+    fn finish(&mut self) {
+        self.stop_reason = Some(match self.survivors.len() {
+            0 => Stop::InsufficientExplanations,
+            1 => Stop::OneSurvivor,
+            _ if self.observations.len() == 2 => Stop::ExperimentLimit,
+            _ => Stop::Indistinguishable,
+        });
+    }
 
-    let invalid = || {
-        Failure::Malformed(
-            candidate.name(),
-            "expected one bounded byte observation".into(),
-        )
-    };
-
-    let ([case], [row]) = (
-        contract.cases.as_slice(),
-        assessment.observations.as_slice(),
-    ) else {
-        return Err(invalid());
-    };
-
-    Ok(Observation {
-        probe: row.name.clone(),
-        input: bytes(&case.input).ok_or_else(invalid)?,
-        expected: bytes(&case.expected).ok_or_else(invalid)?,
-        actual: bytes(&row.actual).ok_or_else(invalid)?,
-        after: bytes(&row.after).ok_or_else(invalid)?,
-        baseline,
-        candidate,
-    })
-}
-
-fn check(
-    contract: &Contract,
-    version: &Option<Capture>,
-    mode: Evaluation,
-    mut observe: impl FnMut(Step) -> Option<Capture>,
-) -> Result<(Assessment, Observation), Failure> {
-    // The two experiments share a tool version, never a baseline result.
-    let assessment = assess(contract, mode, |step| match step {
-        Step::Version => version.clone(),
-        _ => observe(step),
-    })?;
-    let row = verified_row(contract, &assessment, mode)?;
-    Ok((assessment, row))
-}
-
-pub(in crate::experiment) fn assess_probes(
-    spec: &Spec,
-    contract: &Contract,
-    mut observe: impl FnMut(Step) -> Option<Capture>,
-) -> Result<(Result<String, Failure>, Finding), Error> {
-    let version = observe(Step::Version);
-    let mut finding = Finding::new(spec, contract);
-    let mut probe = spec.first.as_str();
-
-    for mode in [Evaluation::Correctness, Evaluation::FollowUp] {
-        let single = project(contract, probe)?;
-
-        let (assessment, row) = match check(&single, &version, mode, &mut observe) {
-            Ok(checked) => checked,
-            Err(error) => {
-                finding.failed(&error);
-                return Ok((Err(error), finding));
-            }
+    fn choose(
+        &mut self,
+        spec: &Spec,
+        contract: &Contract,
+        turn: Turn<'_>,
+    ) -> Result<Option<Failure>, Error> {
+        let [first] = self.observations.as_slice() else {
+            return Err(Error::Invalid("missing first observation".into()));
         };
 
-        finding.observe(spec, contract, row)?;
-
-        if finding.stop_reason.is_some() {
-            // Only the tool is shared. This probe's verdict may disagree
-            // with the combined evidence retained by the finding.
-            return Ok((Ok(assessment.tool), finding));
+        if let Some(rows) = &spec.predictions {
+            let decision = selection::decide(rows, &[(&first.probe, &first.actual)]);
+            self.apply(contract, rows, decision, None)?;
+            return Ok(None);
         }
 
-        probe = finding
-            .selection
-            .as_ref()
-            .ok_or_else(|| Error::Invalid("missing follow-up decision".into()))?
-            .probe
-            .as_str();
-    }
-
-    Err(Error::Invalid("investigation exceeded two probes".into()))
-}
-
-// Replay follows the verified record. If the first observation changes, stop
-// there, even when a different follow-up would now be more informative.
-pub(in crate::experiment) fn repeat(
-    inputs: &Inputs,
-    finding: &Finding,
-    mut invoke: impl FnMut(&Inputs, Step) -> Capture,
-) -> Result<String, Error> {
-    let version = Some(invoke(inputs, Step::Version));
-    let mut tool = String::new();
-
-    for (expected, mode) in finding
-        .observations
-        .iter()
-        .zip([Evaluation::Correctness, Evaluation::FollowUp])
-    {
-        let single = inputs.for_probe(&expected.probe)?;
-        let (assessment, row) = check(&single.checks.spec, &version, mode, |step| {
-            Some(invoke(&single, step))
-        })
-        .map_err(|e| Error::Unresolved(format!("replay: {e}")))?;
-
-        if &row != expected {
-            return Err(Error::Disagreement(format!(
-                "probe {}\nrecorded {:?} (after {:?})\nfresh {:?} (after {:?})",
-                row.probe, expected.actual, expected.after, row.actual, row.after
-            )));
+        if self.correctness == Verdict::Passed {
+            self.stop_reason = Some(Stop::FirstMatch);
+            return Ok(None);
         }
 
-        tool = assessment.tool;
+        let Some((context, attempt)) = turn else {
+            return Ok(Some(Failure::ResearchPending));
+        };
+        let proposal = attempt.verify(context, spec, contract, first)?;
+
+        let Some(done) = &attempt.completion else {
+            return Ok(Some(Failure::ResearchPending));
+        };
+        let Some(reply) = proposal else {
+            self.stop_reason = Some(match done.disposition {
+                Disposition::Cancelled => Stop::Cancelled,
+                Disposition::Expired => Stop::DeadlineExpired,
+                Disposition::Invalid { .. } => Stop::InvalidProposal,
+                _ => Stop::WorkerFailed,
+            });
+            return Ok(Some(Failure::Research(done.disposition.describe())));
+        };
+
+        if reply.explanations.is_empty() {
+            self.stop_reason = Some(Stop::Abstained);
+        } else {
+            let rows = reply.predictions();
+            let decision = selection::choose(&rows);
+            self.apply(contract, &rows, decision, Some(done.response_id.clone()))?;
+        }
+
+        self.proposal = Some(reply);
+        Ok(None)
     }
 
-    Ok(tool)
+    fn compare(&mut self, spec: &Spec) -> Result<(), Error> {
+        let observed: Vec<_> = self
+            .observations
+            .iter()
+            .map(|row| (row.probe.as_str(), row.actual.as_slice()))
+            .collect();
+
+        let (survivors, contradicted) = if let Some(rows) = &spec.predictions {
+            selection::classify(rows, &observed)
+        } else {
+            let reply = self
+                .proposal
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("missing prior proposal".into()))?;
+            selection::classify(&reply.predictions(), &observed[1..])
+        };
+
+        self.survivors = survivors;
+        self.contradicted_by = contradicted;
+        self.finish();
+        Ok(())
+    }
 }

@@ -98,9 +98,19 @@ rejection leads to line feed and another to the euro sign. The choice
 survives owner loss and can be checked from the bundle alone. These known
 examples leave model reasoning, performance and human savings unmeasured.
 
-**Next responsibility.** People still propose the explanations and the
-tests that would tell them apart. Delegate that next, under the same
-approved limits, independent checks and replay.
+**Propose explanations from a mismatch (ST.2d).** Approve the question,
+public rules, trusted code, allowed inputs and budget. One fresh Codex
+worker can propose competing explanations and exact predictions. The
+owner checks the proposal and reuses the selector. Only a later observation
+can contradict a prediction. The [offline demonstration](examples/research-follow-up/README.md)
+uses a separate executable double. Two controls share the same first
+observation and select line feed, then rule out opposite explanations.
+A third selects the euro sign. A committed choice survives owner loss,
+and a copied bundle verifies and replays without the worker.
+
+**Open question.** Can a live model independently propose a useful
+distinction? That needs separate approval. These development controls
+remain outside any future comparison.
 
 **Later evaluation.** Compare the fixed plan with ordinary Codex on one
 unresolved, portable Ferret question under matched conditions. Measure

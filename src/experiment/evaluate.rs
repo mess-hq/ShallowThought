@@ -187,6 +187,10 @@ pub(super) enum Failure {
     Baseline(String),
     #[error("missing or unexpected observation for {0}")]
     Missing(&'static str),
+    #[error("research reply pending")]
+    ResearchPending,
+    #[error("research stopped ({0})")]
+    Research(String),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

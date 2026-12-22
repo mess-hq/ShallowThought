@@ -49,6 +49,10 @@ pub enum Error {
     CampaignOptionsOnFile,
     #[error("review 'tho plan' and supply --approve-plan with the matching investigation plan ID")]
     PlanApproval,
+    #[error(
+        "only research campaigns combine local approval with --allow-provider codex --environment FILE"
+    )]
+    ResearchApproval,
     #[error("--approve-plan requires a campaign with an investigation")]
     UnexpectedPlanApproval,
     #[error("investigation deadline expired before admission")]

@@ -30,7 +30,7 @@ pub(super) fn local(
     let path = process::search_path();
     let checked = submission.is_some();
     let store = foreground(submission, out, build, cancel, || process::context(&path))?;
-    run_local(&Mutex::new(store), build, cancel, checked, &path)
+    run_local(&Mutex::new(store), build, cancel, checked, &path, None)
 }
 
 fn foreground(
@@ -65,6 +65,7 @@ pub(super) fn run_local(
     cancel: &AtomicBool,
     checked: bool,
     path: &std::ffi::OsStr,
+    research: Option<(&str, &worker::Launch)>,
 ) -> Result<String, Error> {
     let mut runner = None;
     execute(
@@ -73,6 +74,10 @@ pub(super) fn run_local(
         cancel,
         checked,
         || process::context(path),
+        |guard, deadline| {
+            let (instance, grant) = research.ok_or(Error::ResearchApproval)?;
+            worker::research(store, guard, instance, grant, path, cancel, deadline)
+        },
         |store, step, deadline| {
             let local =
                 runner.get_or_insert_with(|| Local::in_dir(cancel, deadline, &store.dir, path));
@@ -106,6 +111,7 @@ pub(super) struct Outcome {
 
 pub(super) enum Progress {
     Awaiting,
+    Research(Box<Finding>),
     Need(Step, Option<Box<Finding>>),
     Done(Box<Outcome>),
 }
@@ -116,6 +122,17 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
         return Ok(Progress::Awaiting);
     };
     let review = Review::journal(journal, &experiment.inputs.checks.spec)?;
+
+    if review.needs_research() {
+        if journal.publication.is_some() {
+            return Err(Error::Invalid("publication with pending research".into()));
+        }
+
+        let finding = review
+            .into_finding()
+            .ok_or_else(|| Error::Invalid("missing research observation".into()))?;
+        return Ok(Progress::Research(finding));
+    }
 
     if let Some(step) = review.required() {
         if journal.publication.is_some() {
@@ -156,6 +173,7 @@ fn finish_evidence(
                 .clone()
                 .ok_or(Error::PlanApproval)?,
             closed: journal.closed.clone(),
+            research: journal.research.clone(),
             finding: finding.clone(),
         });
     }
@@ -255,7 +273,9 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
     let publication = destination(&store, &progress)?;
     let expired = now_ms()? >= journal.deadline_ms;
     let (next, result) = match &progress {
-        Progress::Awaiting => return Err(Error::Invalid("missing assignment".into())),
+        Progress::Awaiting | Progress::Research(_) => {
+            return Err(Error::Invalid("missing assignment".into()));
+        }
         Progress::Need(step, _) => (Some(*step), None),
         Progress::Done(outcome) => (None, Some(outcome.review.verdict())),
     };
@@ -364,6 +384,7 @@ pub(super) fn drive(
         cancel,
         submission.is_some(),
         context,
+        |_, _| Err(Error::ResearchApproval),
         |store, step, deadline| {
             Ok(invoke(
                 &store.experiment()?.inputs,
@@ -385,6 +406,7 @@ pub(super) enum Next {
     Done(String),
     Paused,
     Generate,
+    Research,
     Need(Step),
 }
 
@@ -398,7 +420,7 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
     loop {
         let progress = progress(store)?;
 
-        if store.journal.pending_worker().is_some() {
+        if store.journal.pending_worker().is_some() || store.journal.pending_research().is_some() {
             return Err(Error::Invalid(worker::UNCERTAIN.into()));
         }
 
@@ -429,6 +451,7 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
                 return publish(store, *outcome, publication).map(Next::Done);
             }
             Progress::Awaiting => Next::Generate,
+            Progress::Research(_) => Next::Research,
             Progress::Need(step, _) => Next::Need(step),
         };
         let cancelled = cancel || store.journal.managed == Some(Managed::Cancelled);
@@ -471,6 +494,7 @@ fn execute(
     cancel: &AtomicBool,
     mut checked: bool,
     context: impl Fn() -> io::Result<String>,
+    mut research: impl FnMut(MutexGuard<'_, Store>, Instant) -> Result<(), Error>,
     mut invoke: impl FnMut(MutexGuard<'_, Store>, Step, Instant) -> Result<Capture, Error>,
 ) -> Result<String, Error> {
     loop {
@@ -488,7 +512,8 @@ fn execute(
                 super::tests::checkpoint("paused");
                 return Ok("paused".into());
             }
-            Next::Need(step) => step,
+            Next::Need(step) => Some(step),
+            Next::Research => None,
         };
 
         if !checked {
@@ -502,6 +527,13 @@ fn execute(
         if Instant::now() >= deadline {
             continue;
         }
+
+        let Some(step) = step else {
+            match research(store, deadline) {
+                Ok(()) | Err(Error::DeadlineExpired) => continue,
+                Err(e) => return Err(e),
+            }
+        };
 
         let id = match store.begin(step) {
             // A tick between the budget check and the intent belongs to

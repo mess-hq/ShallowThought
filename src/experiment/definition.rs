@@ -37,7 +37,7 @@ struct Campaign {
     claim: Option<String>,
     candidate: Option<String>,
     assignment: Option<Task>,
-    investigation: Option<investigation::Spec>,
+    investigation: Option<investigation::Definition>,
     evaluator: String,
     budget_seconds: Option<u64>,
 }
@@ -365,6 +365,11 @@ impl Source {
                     ProjectFiles::open(project, environment.as_deref())?.resolve(campaign, path)?;
                 check_approval(&plan, approve_plan.as_deref())?;
 
+                if approve_plan.is_some() && launch.is_some() && plan.effective.research().is_none()
+                {
+                    return Err(Error::ResearchApproval);
+                }
+
                 worker::authorize(Some(&plan), launch.as_deref())?;
                 Ok((experiment, Some(plan)))
             }
@@ -607,10 +612,11 @@ impl<'a> ProjectFiles<'a> {
         let (checks, evaluator_sha256) =
             self.checks(&campaign.evaluator, evaluator, revision, search)?;
 
-        if let Some(spec) = &campaign.investigation {
-            spec.validate(&checks.spec)
-                .map_err(|e| invalid(&file, "investigation", e))?;
-        }
+        let investigation = campaign
+            .investigation
+            .map(|spec| spec.resolve(self.worker.as_ref(), &checks.spec))
+            .transpose()
+            .map_err(|e| invalid(&file, "investigation", e))?;
 
         if assignment
             .as_ref()
@@ -648,8 +654,8 @@ impl<'a> ProjectFiles<'a> {
             evaluator: campaign.evaluator,
             submission,
             assignment,
-            steps: investigation::steps(campaign.investigation.as_ref()),
-            investigation: campaign.investigation,
+            steps: investigation::steps(investigation.as_ref()),
+            investigation,
             max_elapsed_seconds: sources.ceiling(),
             budget_seconds: sources.budget(),
             output_bytes_per_stream: LIMIT,
@@ -780,7 +786,9 @@ pub(crate) fn preview(
                 "evaluation": "requires review and resume --trust-local --candidate-sha256 SHA",
                 "login_checked": false, "observed_model": null,
                 "provider_retries": "internal transport retries possible"
-            })).or_else(|| inquiry.map(|_| serde_json::json!({
+            })).or_else(|| inquiry.and_then(|s| s.research.as_ref())
+                .map(|r| r.authorization(&plan.plan_id)))
+            .or_else(|| inquiry.map(|_| serde_json::json!({
                 "evaluation": format!("--approve-plan {}", plan.plan_id),
                 "max_experiments": 2,
                 "follow_up": "optional, only if verified evidence leaves distinguishable hypotheses"
@@ -789,7 +797,9 @@ pub(crate) fn preview(
         })?);
     }
 
-    let steps = if inquiry.is_some() {
+    let steps = if inquiry.is_some_and(|s| s.research.is_some()) {
+        "version -> baseline -> candidate -> on mismatch, one research turn -> optional follow-up baseline and candidate".into()
+    } else if inquiry.is_some() {
         "version -> baseline -> candidate -> optional follow-up baseline and candidate".into()
     } else {
         effective.steps.map(Step::name).join(" -> ")

@@ -72,6 +72,10 @@ impl Sources {
 }
 
 impl Effective {
+    pub fn research(&self) -> Option<&investigation::research::Policy> {
+        self.investigation.as_ref()?.research.as_ref()
+    }
+
     fn identity(&self, inputs: &BTreeMap<String, String>) -> Result<String, Error> {
         if self.assignment.is_some() {
             // The assignment survives acceptance of a particular answer.
@@ -125,6 +129,7 @@ impl Plan {
             || !valid_name(&e.campaign)
             || !valid_name(&e.evaluator)
             || (e.investigation.is_some() && e.assignment.is_some())
+            || (e.research().is_some() && s.environment_sha256.is_none())
             || e.steps != investigation::steps(e.investigation.as_ref())
             || e.output_bytes_per_stream != LIMIT
             || !(1..=BUDGET.as_secs()).contains(&e.max_elapsed_seconds)

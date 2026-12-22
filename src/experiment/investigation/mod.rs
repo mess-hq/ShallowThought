@@ -1,11 +1,14 @@
 //! A supplied implementation and a closed set of correctness probes. All
 //! policy inputs travel in the plan. Only the chosen case reaches a child.
 
+mod checks;
 mod evidence;
 mod render;
+pub(super) mod research;
 mod selection;
 
-pub(super) use evidence::{Finding, Selection, assess_probes, repeat};
+pub(super) use checks::{assess_probes, repeat};
+pub(super) use evidence::{Finding, Selection};
 pub(super) use render::report;
 
 use std::collections::BTreeSet;
@@ -14,7 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::evaluate::{Case, Contract, Sample};
-use super::{Error, Step, plan::valid_name, unique};
+use super::{Error, Step, plan::valid_name, unique, worker::Runtime};
 use selection::Predictions;
 
 // Keep the decision, two complete observations and the portable report
@@ -28,27 +31,71 @@ pub(super) enum Rule {
     MinimaxV1,
 }
 
+// Campaign authors supply public rules. Runtime selection and the response
+// contract are resolved independently, and cannot be set in the project.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Definition {
+    question: String,
+    first: String,
+    rule: Rule,
+    predictions: Option<Predictions>,
+    research: Option<research::Public>,
+}
+
+impl Definition {
+    pub fn resolve(self, runtime: Option<&Runtime>, contract: &Contract) -> Result<Spec, Error> {
+        let research = self
+            .research
+            .map(|public| research::Policy::resolve(public, runtime))
+            .transpose()?;
+        let spec = Spec {
+            question: self.question,
+            first: self.first,
+            rule: self.rule,
+            predictions: self.predictions,
+            research,
+        };
+        spec.validate(contract)?;
+        Ok(spec)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Spec {
     pub question: String,
     pub first: String,
     pub rule: Rule,
-    #[serde(deserialize_with = "unique::nested")]
-    pub predictions: Predictions,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "predictions"
+    )]
+    pub predictions: Option<Predictions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub research: Option<research::Policy>,
 }
 
 impl Spec {
+    pub fn version(&self) -> u32 {
+        if self.research.is_some() { 7 } else { 6 }
+    }
+
     pub fn validate(&self, contract: &Contract) -> Result<(), Error> {
         let valid_count = 2..=COUNT_LIMIT;
 
         if self.question.trim().is_empty()
             || self.question.len() > 4096
-            || !valid_count.contains(&self.predictions.len())
+            || self.predictions.is_some() == self.research.is_some()
+            || self
+                .predictions
+                .as_ref()
+                .is_some_and(|rows| !valid_count.contains(&rows.len()))
             || !valid_count.contains(&contract.cases.len())
         {
             return Err(Error::Invalid(format!(
-                "supply a question of 1–4096 bytes, 2–{COUNT_LIMIT} hypotheses and 2–{COUNT_LIMIT} probes"
+                "supply a question of 1–4096 bytes, 2–{COUNT_LIMIT} probes and either 2–{COUNT_LIMIT} hypotheses or research rules"
             )));
         }
 
@@ -71,7 +118,11 @@ impl Spec {
             return Err(Error::Invalid("first must name a contract probe".into()));
         }
 
-        if self.predictions.iter().any(|(id, row)| {
+        if let Some(policy) = &self.research {
+            return policy.validate(&self.question);
+        }
+
+        if self.predictions.iter().flatten().any(|(id, row)| {
             !valid_name(id)
                 || !probes.iter().copied().eq(row.keys())
                 || row.values().any(|b| b.len() > SAMPLE_LIMIT)
@@ -102,6 +153,10 @@ impl Spec {
     }
 }
 
+fn predictions<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Predictions>, D::Error> {
+    unique::nested(de).map(Some)
+}
+
 pub(super) fn steps(spec: Option<&Spec>) -> [Step; 5] {
     if spec.is_some() {
         Step::INVESTIGATION
@@ -124,6 +179,7 @@ pub(super) fn verify_schedule(
     deadline: u64,
     budget: Duration,
     admissions: impl Iterator<Item = Option<u64>>,
+    research: Option<&research::Attempt>,
 ) -> Result<(), Error> {
     if deadline.checked_sub(start).map(Duration::from_millis) != Some(budget) {
         return Err(Error::Invalid("inconsistent investigation deadline".into()));
@@ -131,13 +187,28 @@ pub(super) fn verify_schedule(
 
     let mut earliest = start;
 
-    for admission in admissions {
+    for (index, admission) in admissions.enumerate() {
         let Some(time) = admission.filter(|t| (earliest..deadline).contains(t)) else {
             return Err(Error::Invalid(
                 "invalid investigation admission time".into(),
             ));
         };
         earliest = time;
+
+        if index == 2
+            && let Some(attempt) = research
+        {
+            if !(time..deadline).contains(&attempt.started_unix_ms) {
+                return Err(Error::Invalid("invalid research admission time".into()));
+            }
+
+            // A follow-up must wait for a committed reply. A missing
+            // completion keeps every later admission outside the window.
+            earliest = attempt
+                .completion
+                .as_ref()
+                .map_or(deadline, |done| done.finished_unix_ms);
+        }
     }
 
     Ok(())

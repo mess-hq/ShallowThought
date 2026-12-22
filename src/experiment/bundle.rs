@@ -19,6 +19,7 @@ pub(super) const FILE_LIMIT: usize = 1024 * 1024;
 const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit supplied by tho. Correctness covers only the specified cases. Timings do not establish a speedup.";
 const PROBE_LIMITATIONS: &str =
     "Trusted local code without a sandbox, network isolation or memory limit.";
+const RESEARCH_LIMITATIONS: &str = "At most one Codex research turn. The operator declares the CLI version and requests a model. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit.";
 const WORKER_LIMITATIONS: &str = "Scripted fixture only. No model capability is measured. Provider usage is unknown. Trusted local code with separate workspaces, no sandbox, network isolation or memory limit. Correctness covers only the specified cases. One timing pair does not establish a speedup.";
 const CODEX_LIMITATIONS: &str = "One Codex CLI generation attempt. The operator reports the CLI version. Read-only requests and separate workspaces do not guarantee blind evaluation. Internal transport retries and cost are unknown. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup.";
 
@@ -267,6 +268,8 @@ pub(super) struct InvestigationEvidence {
     pub deadline_unix_ms: u64,
     pub approved_plan_id: String,
     pub closed: Option<Status>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub research: Option<Box<investigation::research::Attempt>>,
     pub finding: investigation::Finding,
 }
 
@@ -287,6 +290,12 @@ pub(super) struct Record {
     attempts: Vec<Attempt>,
     pub verdict: Verdict,
     pub limitations: String,
+}
+
+impl Record {
+    pub fn parent_attempt(&self) -> Option<&str> {
+        self.attempts.get(2)?.id.as_deref()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -422,9 +431,19 @@ impl Bundle {
     }
 
     pub fn include_investigation(&mut self, evidence: InvestigationEvidence) {
-        self.record.version = 6;
+        let research = self
+            .record
+            .plan
+            .as_ref()
+            .is_some_and(|p| p.effective.research().is_some());
+        self.record.version = if research { 7 } else { 6 };
         self.record.investigation = Some(evidence);
-        self.record.limitations = PROBE_LIMITATIONS.into();
+        self.record.limitations = if research {
+            RESEARCH_LIMITATIONS
+        } else {
+            PROBE_LIMITATIONS
+        }
+        .into();
     }
 
     pub fn append(
@@ -537,6 +556,16 @@ impl Saved {
 
         let record: Record = serde_json::from_slice(&bytes)?;
         Self::validate_format(&record)?;
+
+        // serde also accepts structs as positional arrays. A v7 record
+        // must expose the same named fields that verification interprets.
+        if record.version == 7
+            && serde_json::from_slice::<serde_json::Value>(&bytes)?
+                != serde_json::to_value(&record)?
+        {
+            return Err(Error::Invalid("unexpected research record shape".into()));
+        }
+
         let experiment = Experiment::load(&root.join("submission.json"), true)?;
         let digests = experiment.inputs.digests();
 
@@ -579,6 +608,7 @@ impl Saved {
                 evidence.deadline_unix_ms,
                 budget,
                 record.attempts.iter().map(|a| a.started_unix_ms),
+                evidence.research.as_deref(),
             )?;
         }
 
@@ -630,12 +660,23 @@ impl Saved {
                     && worker::accepted(&evidence.attempts)
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
             }
-            (6, Some(plan), None) => record.investigation.as_ref().is_some_and(|evidence| {
-                plan.effective.investigation.is_some()
-                    && plan.plan_id == evidence.approved_plan_id
-                    && super::service::run_id(Path::new(&evidence.run_id)).is_some()
-                    && record.limitations == PROBE_LIMITATIONS
-            }),
+            (version @ 6..=7, Some(plan), None) => {
+                record.investigation.as_ref().is_some_and(|evidence| {
+                    plan.effective
+                        .investigation
+                        .as_ref()
+                        .is_some_and(|spec| spec.version() == version)
+                        && plan.plan_id == evidence.approved_plan_id
+                        && super::service::run_id(Path::new(&evidence.run_id)).is_some()
+                        && (version == 7 || evidence.research.is_none())
+                        && record.limitations
+                            == if version == 7 {
+                                RESEARCH_LIMITATIONS
+                            } else {
+                                PROBE_LIMITATIONS
+                            }
+                })
+            }
             _ => false,
         };
 
@@ -646,7 +687,7 @@ impl Saved {
 
         if !valid
             || record.attempts.len() > 5
-            || spec.is_some() != (record.version == 6)
+            || spec.is_some() != matches!(record.version, 6..=7)
             || record.investigation.is_some() != spec.is_some()
         {
             return Err(Error::Invalid(
@@ -660,6 +701,20 @@ impl Saved {
     fn captures(root: &Path, record: &Record) -> Result<Vec<(Step, Capture)>, Error> {
         let mut observations = Vec::new();
         let mut ids = BTreeSet::new();
+
+        if let Some(turn) = record
+            .investigation
+            .as_ref()
+            .and_then(|e| e.research.as_deref())
+        {
+            if turn.completion.is_none() {
+                return Err(Error::Invalid(
+                    "unsettled worker in published record".into(),
+                ));
+            }
+
+            ids.insert(turn.id.as_str());
+        }
 
         for attempt in &record.attempts {
             attempt.verify_probe(record, &mut ids)?;

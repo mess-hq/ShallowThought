@@ -4,6 +4,14 @@ A provider answers one frozen assignment. It has no authority to approve
 a candidate, choose a retry or determine the verdict. For operator commands
 see [the walkthrough](investigations.md#switch-between-claude-code-and-codex).
 
+The [research path](investigations.md#ask-for-explanations) shares the
+Codex command, event decoder and process supervisor. Its
+[request and response contract](../src/experiment/investigation/research/)
+are specific to a supplied implementation. The worker receives public
+observations and returns data. The [owner](../src/experiment/store/research.rs)
+commits the reply and derived test together. The generation rules below
+still apply to assignments that ask for code.
+
 ## Where decisions live
 
 | Decision | Owner |

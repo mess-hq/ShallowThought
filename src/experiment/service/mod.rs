@@ -34,15 +34,15 @@ pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 5 carries local plan
-// approval and the verified finding for a bounded investigation.
+// of a Request, Reply or Snapshot changes. Version 6 carries a paired
+// research grant and the committed research request and reply.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
 
-    5
+    6
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
@@ -54,6 +54,10 @@ pub(crate) enum Control {
         candidate_sha256: Option<String>,
     },
     Generate(Box<super::worker::Launch>),
+    Research {
+        trust_local: bool,
+        launch: Box<super::worker::Launch>,
+    },
     Retry {
         trust_local: bool,
         attempt_id: String,
@@ -93,7 +97,10 @@ impl Request {
     pub(crate) fn control(id: String, action: Control) -> Self {
         let path = if matches!(
             action,
-            Control::Resume { .. } | Control::Retry { .. } | Control::Generate(_)
+            Control::Resume { .. }
+                | Control::Retry { .. }
+                | Control::Generate(_)
+                | Control::Research { .. }
         ) {
             process::search_path().into_vec()
         } else {

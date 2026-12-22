@@ -1,0 +1,14 @@
+version = 1
+claim = "Preserves the exact quoted bytes."
+candidate = "candidate.go"
+evaluator = "strings"
+budget_seconds = 300
+
+[investigation]
+question = "Does the observed quoting error extend to a related character?"
+first = "combined"
+rule = "minimax-v1"
+
+[investigation.research]
+framing = "Each frame starts with a big-endian uint16 byte length. The first frame is the initial builder. Append one quoted string per later frame. Return the full builder."
+requirements = 'Use double quotes. Escape quote and backslash with backslash. The short control escapes are a backslash followed by the letter for the corresponding hex byte (08=b 09=t 0a=n 0c=f 0d=r). Use \u00xx with lowercase hex for other bytes below 20 hex. Copy other valid UTF-8 literally. Replace each invalid byte with U+FFFD. Preserve the input.'

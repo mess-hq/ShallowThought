@@ -11,10 +11,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{Info, Login, executable, identifier, selector_digest};
-use super::{
-    Error, Observation, Proposal, digest,
-    live::{ProtocolError, SCHEMA},
-};
+use super::{Error, Observation, Proposal, digest, live::ProtocolError};
 
 pub(super) const INFO: Info = Info {
     name: "codex",
@@ -90,8 +87,9 @@ pub(super) fn command(
     login: &Login,
     dir: &Path,
     path: &OsStr,
+    schema: &str,
 ) -> io::Result<Command> {
-    fs::write(dir.join("response.schema.json"), SCHEMA)?;
+    fs::write(dir.join("response.schema.json"), schema)?;
     let mut cmd = Command::new(&config.executable);
     cmd.current_dir(dir)
         .env_clear()
@@ -152,8 +150,23 @@ pub(super) fn decode(
     success: bool,
     observation: &mut Observation,
 ) -> Result<Proposal, ProtocolError> {
-    let result = events::parse(stdout, observation);
+    classify(events::parse(stdout, observation), stderr, success)
+}
 
+pub(super) fn research_message(
+    stdout: &[u8],
+    stderr: &[u8],
+    success: bool,
+    observation: &mut Observation,
+) -> Result<String, ProtocolError> {
+    classify(events::message(stdout, observation), stderr, success)
+}
+
+fn classify<T>(
+    result: Result<T, ProtocolError>,
+    stderr: &[u8],
+    success: bool,
+) -> Result<T, ProtocolError> {
     if !success
         && !matches!(
             result,

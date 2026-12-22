@@ -1,5 +1,8 @@
 //! Preview and approval through the executable, with no tools on PATH.
 
+#[path = "investigation/research.rs"]
+mod research;
+
 use super::*;
 use serde_json::{Value, json};
 
