@@ -186,6 +186,62 @@ fn a_late_first_result_cannot_replace_a_committed_choice_or_a_new_intent() {
 }
 
 #[test]
+fn direct_admission_cannot_skip_the_evidence_or_controls() {
+    for (scenario, point, step) in [
+        ("broken", "baseline", Step::Candidate),
+        (
+            "broken-second",
+            "follow-up-baseline",
+            Step::FollowUpCandidate,
+        ),
+        ("decisive", "candidate", Step::FollowUpBaseline),
+        ("cancel", "selected", Step::FollowUpBaseline),
+        ("pause", "selected", Step::FollowUpBaseline),
+        ("expire", "selected", Step::FollowUpBaseline),
+        ("redirect", "selected", Step::FollowUpBaseline),
+    ] {
+        let candidate = if scenario == "decisive" {
+            "same"
+        } else {
+            "narrow"
+        };
+
+        let f = project(candidate, CAMPAIGN);
+
+        if scenario.starts_with("broken") {
+            File::create(f.root.path().join(scenario)).unwrap();
+        }
+
+        let mut owner = f.serve(point);
+        let receipt = submit(&f);
+        owner.checkpoint(point);
+
+        if matches!(scenario, "cancel" | "pause") {
+            let id = receipt["run_id"].as_str().unwrap();
+            finish(&mut f.client(&format!("tho {scenario} {id}")), "");
+        }
+
+        owner.crash();
+
+        if scenario == "expire" {
+            f.expire();
+        }
+
+        let mut store = Store::open(&f.out, false).unwrap();
+
+        if scenario == "redirect" {
+            store.journal.selection.as_mut().unwrap().probe = "right".into();
+        }
+
+        let before = fs::read(f.database()).unwrap();
+        assert!(store.begin(step).is_err(), "{scenario}");
+        assert!(store.journal.pending.is_none());
+        drop(store);
+        assert_eq!(fs::read(f.database()).unwrap(), before);
+    }
+}
+
+#[test]
 fn unknown_follow_up_launch_blocks_recovery_and_the_slot_even_after_cancellation() {
     let f = project("narrow", CAMPAIGN);
     let mut owner = f.serve("follow-up-intent");

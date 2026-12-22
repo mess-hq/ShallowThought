@@ -1,7 +1,6 @@
 //! Drive the fixed assessor from a verified prefix. Missing observations are
 //! dispatch requests only while there is no outstanding intent.
 
-use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,38 +115,9 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
     let Material::Ready(experiment) = &store.material else {
         return Ok(Progress::Awaiting);
     };
-    let mut ids = BTreeSet::new();
-
-    for intent in journal
-        .completed
-        .iter()
-        .map(|c| &c.intent)
-        .chain(&journal.pending)
-    {
-        if intent.command != intent.step.command()
-            || !ids.insert(&intent.id)
-            || (journal.investigation().is_some()
-                && !super::investigation::valid_attempt_id(&intent.id))
-        {
-            return Err(Error::Invalid(
-                "invalid command or duplicate attempt".into(),
-            ));
-        }
-    }
-
     let review = Review::journal(journal, &experiment.inputs.checks.spec)?;
-    let selection = review.finding.as_ref().and_then(|f| f.selection.as_ref());
 
-    if selection != journal.selection.as_ref()
-        || journal
-            .pending
-            .as_ref()
-            .is_some_and(|p| review.missing != Some(p.step) || journal.closed.is_some())
-    {
-        return Err(Error::Invalid("inconsistent recovery prefix".into()));
-    }
-
-    if let (Some(step), None) = (review.missing, &journal.closed) {
+    if let Some(step) = review.required() {
         if journal.publication.is_some() {
             return Err(Error::Invalid(
                 "publication with incomplete evidence".into(),

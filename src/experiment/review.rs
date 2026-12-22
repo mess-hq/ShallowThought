@@ -1,6 +1,8 @@
 //! One read-only interpretation of committed captures, shared by the
 //! execution owner, offline inspection and portable verification.
 
+use std::collections::BTreeSet;
+
 use super::bundle::Saved;
 use super::evaluate::{Assessment, Contract, Evaluation, Failure, Step, Verdict, assess};
 use super::investigation::{self, Finding};
@@ -17,6 +19,51 @@ pub(super) struct Review {
 
 impl Review {
     pub fn journal(journal: &Journal, contract: &Contract) -> Result<Self, Error> {
+        let mut ids = BTreeSet::new();
+
+        for intent in journal
+            .completed
+            .iter()
+            .map(|c| &c.intent)
+            .chain(&journal.pending)
+        {
+            if intent.command != intent.step.command()
+                || !ids.insert(&intent.id)
+                || (journal.investigation().is_some()
+                    && !investigation::valid_attempt_id(&intent.id))
+            {
+                return Err(Error::Invalid(
+                    "invalid command or duplicate attempt".into(),
+                ));
+            }
+        }
+
+        let review = Self::captures(journal, contract)?;
+        let selection = review.finding.as_ref().and_then(|f| f.selection.as_ref());
+
+        if selection != journal.selection.as_ref()
+            || journal
+                .pending
+                .as_ref()
+                .is_some_and(|p| review.required() != Some(p.step))
+        {
+            return Err(Error::Invalid("inconsistent recovery prefix".into()));
+        }
+
+        Ok(review)
+    }
+
+    // The first candidate and its choice are staged together. Only this
+    // writer may derive the choice before it exists in the journal.
+    pub fn choose(
+        journal: &Journal,
+        contract: &Contract,
+    ) -> Result<Option<investigation::Selection>, Error> {
+        let review = Self::captures(journal, contract)?;
+        Ok(review.finding.and_then(|f| f.selection))
+    }
+
+    fn captures(journal: &Journal, contract: &Contract) -> Result<Self, Error> {
         Self::read(
             journal.plan.as_ref(),
             contract,
@@ -108,6 +155,14 @@ impl Review {
             finding,
             missing,
         })
+    }
+
+    // A closed run can have a missing capture, but needs no further work.
+    pub fn required(&self) -> Option<Step> {
+        match self.result {
+            Err(Failure::Missing(_)) => self.missing,
+            _ => None,
+        }
     }
 
     pub fn verdict(&self) -> Verdict {

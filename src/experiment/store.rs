@@ -790,11 +790,11 @@ impl Store {
 
         if self.journal.investigation().is_some() {
             self.verify_owner()?;
-            self.journal.probe(step)?;
+            let review = Review::journal(&self.journal, self.material.contract())?;
 
             if self.journal.managed != Some(Managed::Open)
                 || self.journal.approved_plan_id != self.journal.plan_id()
-                || Step::INVESTIGATION.get(self.journal.completed.len()) != Some(&step)
+                || review.required() != Some(step)
             {
                 return Err(Error::Invalid("investigation step not authorized".into()));
             }
@@ -860,8 +860,7 @@ impl Store {
         if choose {
             // Commit the decision together with its parent. After a crash
             // there is no gap in which a second choice could be substituted.
-            let review = Review::journal(&self.journal, self.material.contract())?;
-            self.journal.selection = review.finding.and_then(|f| f.selection);
+            self.journal.selection = Review::choose(&self.journal, self.material.contract())?;
         }
 
         self.save()
