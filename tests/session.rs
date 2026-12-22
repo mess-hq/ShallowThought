@@ -309,6 +309,13 @@ fn copies_are_optional_confirmed_and_never_replace_anything() {
     let original = lab.reopen(&draft).finish();
     assert!(original.contains(SWEEP));
 
+    let mut both = lab.front();
+    let choices = both.enter("/open linux", "Type a number.");
+    assert!(choices.contains("1  linux  (project)") && choices.contains("2  linux  (personal)"));
+    let selected = both.enter("2", MENU);
+    assert!(selected.contains(FERRET) && selected.contains("investigations/linux.toml"));
+    both.quit();
+
     // Another home shares the project copy and none of the private history.
     fs::create_dir(lab.path("isolated")).unwrap();
     let mut other = lab.open_with(&[], |cmd| {

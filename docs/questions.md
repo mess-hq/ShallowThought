@@ -123,8 +123,10 @@ not a campaign, so `tho plan` and `tho run` do not accept it yet.
 private `investigations/`. Choose a number, a name or a file path. It looks
 in those two directories only and lists up to 100 files from each.
 
-- `/open linux-summary` finds a copy by name. If both directories have one,
-  you choose from the list.
+- `/open linux-summary` looks up that exact name outside the browsing limit.
+  If both directories have a copy, choose **1** for the project copy or
+  **2** for the personal copy. If the chosen file cannot be read, `tho`
+  reports the problem and leaves the other file alone.
 - `/open notes/idea.toml` reads that file, relative to where you started
   `tho`. Write `./NAME` for a file without a directory. `~` is not expanded.
 

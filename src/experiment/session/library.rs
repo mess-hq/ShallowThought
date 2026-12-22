@@ -146,12 +146,15 @@ impl Library {
     }
 
     /// Every file with this name, readable or not.
-    pub fn named(&self, name: &str) -> Vec<PathBuf> {
+    pub fn named(&self, name: &str) -> Vec<(Shelf, PathBuf)> {
         [Shelf::Project, Shelf::Personal]
             .into_iter()
-            .filter(|shelf| self.folder(*shelf).is_some())
-            .filter_map(|shelf| self.destination(shelf, name).ok())
-            .filter(|path| path.symlink_metadata().is_ok())
+            .filter_map(|shelf| {
+                self.folder(shelf)?;
+                let path = self.destination(shelf, name).ok()?;
+                path.symlink_metadata().ok()?;
+                Some((shelf, path))
+            })
             .collect()
     }
 

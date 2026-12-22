@@ -199,78 +199,115 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let mut argument = argument.to_owned();
         let mut heading = "Saved questions";
 
+        while argument.is_empty() {
+            let (entries, others) = self.library.entries();
+
+            if entries.is_empty() {
+                self.notice = Some(
+                    "No saved questions in research/ here or in your private home. \
+                     Use /open FILE for one kept elsewhere."
+                        .into(),
+                );
+                return Ok(None);
+            }
+
+            let mut lines = vec![format!("\n{heading}")];
+            lines.extend(entries.iter().enumerate().map(|(n, entry)| {
+                format!(
+                    "{:3}  {}  ({})  {}",
+                    n + 1,
+                    entry.name,
+                    entry.shelf.label(),
+                    diagnostic(entry.brief.question(), 48)
+                )
+            }));
+
+            if others > 0 {
+                lines.push(format!(
+                    "     {others} other TOML files there are not readable as questions"
+                ));
+            }
+
+            lines.push("Type a number, a name or a file path. Enter alone goes back.".into());
+            let line = self.ask(&lines.join("\n"), CARET)?;
+            let answer = line.trim();
+
+            if answer.is_empty() {
+                return Ok(None);
+            }
+
+            if let Ok(number) = answer.parse::<usize>() {
+                if let Some(entry) = number.checked_sub(1).and_then(|n| entries.get(n)) {
+                    return Ok(Some(entry.path.clone()));
+                }
+
+                heading = "There is no such number. Saved questions";
+                continue;
+            }
+
+            argument = answer.to_owned();
+        }
+
+        // A bare name means a saved question. Use ./NAME for a file.
+        if !valid_name(&argument) {
+            let directory = self.place.directory.as_deref().unwrap_or(Path::new("."));
+            return Ok(Some(directory.join(&argument)));
+        }
+
+        self.choose_named(&argument)
+    }
+
+    // Either match can be beyond the browsing limit. Keep both paths until
+    // the user chooses, even if one cannot be read as a question.
+    fn choose_named(&mut self, name: &str) -> Step<Option<PathBuf>> {
+        let found = self.library.named(name);
+
+        match found.as_slice() {
+            [] => {
+                self.report(
+                    "Cannot open",
+                    &invalid(format!(
+                        "no saved question is named {name}. Use ./{name} for a file"
+                    )),
+                );
+                return Ok(None);
+            }
+            [(_, path)] => return Ok(Some(path.clone())),
+            _ => {}
+        }
+
+        let mut lines = vec!["That name is in both places.".to_owned()];
+
+        for (n, (shelf, path)) in found.iter().enumerate() {
+            let summary = Brief::read(path)
+                .map(|(brief, _)| diagnostic(brief.question(), 48))
+                .unwrap_or_else(|_| "Unreadable question".into());
+            lines.push(format!(
+                "{:3}  {name}  ({})  {summary}",
+                n + 1,
+                shelf.label()
+            ));
+        }
+
+        lines.push("Type a number. Enter alone goes back.".into());
+        let choices = lines.join("\n");
+        let mut notice = "";
+
         loop {
-            if argument.is_empty() {
-                let (entries, others) = self.library.entries();
+            let line = self.ask(&format!("{notice}{choices}"), CARET)?;
+            let answer = line.trim();
 
-                if entries.is_empty() {
-                    self.notice = Some(
-                        "No saved questions in research/ here or in your private home. Use /open FILE for one kept elsewhere."
-                            .into(),
-                    );
-                    return Ok(None);
-                }
-
-                let mut lines = vec![format!("\n{heading}")];
-                lines.extend(entries.iter().enumerate().map(|(n, entry)| {
-                    format!(
-                        "{:3}  {}  ({})  {}",
-                        n + 1,
-                        entry.name,
-                        entry.shelf.label(),
-                        diagnostic(entry.brief.question(), 48)
-                    )
-                }));
-
-                if others > 0 {
-                    lines.push(format!(
-                        "     {others} other TOML files there are not readable as questions"
-                    ));
-                }
-
-                lines.push("Type a number, a name or a file path. Enter alone goes back.".into());
-                let line = self.ask(&lines.join("\n"), CARET)?;
-                let answer = line.trim();
-
-                if answer.is_empty() {
-                    return Ok(None);
-                }
-
-                if let Ok(number) = answer.parse::<usize>() {
-                    if let Some(entry) = number.checked_sub(1).and_then(|n| entries.get(n)) {
-                        return Ok(Some(entry.path.clone()));
-                    }
-
-                    heading = "There is no such number. Saved questions";
-                    continue;
-                }
-
-                argument = answer.to_owned();
+            if answer.is_empty() {
+                return Ok(None);
             }
 
-            // A bare name means a saved question. Use ./NAME for a file.
-            if !valid_name(&argument) {
-                let directory = self.place.directory.as_deref().unwrap_or(Path::new("."));
-                return Ok(Some(directory.join(&argument)));
+            if let Ok(number) = answer.parse::<usize>()
+                && let Some((_, path)) = number.checked_sub(1).and_then(|n| found.get(n))
+            {
+                return Ok(Some(path.clone()));
             }
 
-            let mut found = self.library.named(&argument);
-
-            if found.len() < 2 {
-                if found.is_empty() {
-                    self.report(
-                        "Cannot open",
-                        &invalid(format!(
-                            "no saved question is named {argument}. Use ./{argument} for a file"
-                        )),
-                    );
-                }
-
-                return Ok(found.pop());
-            }
-
-            heading = "That name is in both places. Saved questions";
-            argument.clear();
+            notice = "There is no such number. ";
         }
     }
 }

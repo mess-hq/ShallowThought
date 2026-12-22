@@ -283,6 +283,62 @@ fn every_entry_path_gives_the_same_brief() {
 }
 
 #[test]
+fn duplicate_names_beyond_the_browse_limit_offer_only_the_two_matches() {
+    let lab = Lab::new();
+    let entries = [
+        ("1", lab.path("sweep/research"), SWEEP),
+        ("2", lab.path("home/investigations"), FERRET),
+    ];
+    lab.type_in(&[SWEEP, "", "p", "zebra", "4821"]);
+    lab.type_in(&[FERRET, "", "m", "zebra", "y"]);
+
+    for (_, folder, _) in &entries {
+        let toml = fs::read(folder.join("zebra.toml")).unwrap();
+
+        for i in 0..100 {
+            fs::write(folder.join(format!("alpha{i}.toml")), &toml).unwrap();
+        }
+    }
+
+    let browse = lab.type_in(&["/open", "", "q"]);
+    assert!(!browse.contains("zebra  ("));
+    assert_eq!(browse.matches("alpha").count(), 200);
+
+    for (number, folder, question) in &entries {
+        let path = folder.join("zebra.toml");
+        let bytes = fs::read(&path).unwrap();
+        let shown = lab.type_in(&["/open zebra", "9", number, "q"]);
+        assert!(!shown.contains("alpha"), "unrelated files were listed");
+        assert!(shown.contains("zebra  (project)") && shown.contains("zebra  (personal)"));
+        assert!(shown.contains("no such number"));
+        let opened = lab.drafts().recent(1).unwrap().remove(0);
+        assert_eq!(opened.brief.question(), *question);
+        assert_eq!(
+            opened.origin,
+            Origin::File {
+                path: Some(path.to_str().unwrap().to_owned()),
+                sha256: super::super::bundle::digest(&bytes),
+            }
+        );
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    let before = lab.drafts().recent(10).unwrap();
+    lab.type_in(&["/open zebra", "", "q"]);
+    let mut moves = typed(&["/open zebra"]);
+    moves.push(Move::Meanwhile(Box::new(|| {
+        fs::remove_file(entries[0].1.join("zebra.toml")).unwrap();
+    })));
+    moves.extend(typed(&["1", "q"]));
+    let failed = lab.play(None, moves);
+    assert!(failed.contains("Cannot open"), "{failed}");
+    fs::write(entries[0].1.join("zebra.toml"), "invalid").unwrap();
+    let unreadable = lab.type_in(&["/open zebra", "1", "q"]);
+    assert!(unreadable.contains("Unreadable question") && unreadable.contains("Cannot open"));
+    assert_eq!(lab.drafts().recent(10).unwrap(), before);
+}
+
+#[test]
 fn opening_and_leaving_is_read_only_and_partial_input_is_dropped() {
     let lab = Lab::new();
 
