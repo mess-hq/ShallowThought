@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{COUNT_LIMIT, Error, SAMPLE_LIMIT};
 use crate::experiment::{
-    bundle::digest,
+    bundle::{FILE_LIMIT, digest},
     evaluate::{Evaluation, Step},
     process::LIMIT,
     worker::{self, Runtime},
@@ -24,6 +24,20 @@ pub(in crate::experiment) const MAX_TURNS: usize = Evaluation::PROBES.len() - 1;
 const MAX_REPLY: usize = 32 * 1024;
 const MAX_REQUEST: usize = 128 * 1024;
 const MAX_PROSE: usize = 1024;
+
+// Every settled turn has to fit one record file, or a run could spend all
+// its turns and then fail to publish. Per turn the record keeps the request,
+// the raw reply (escaping can double it), the parsed proposal, the selected
+// predictions, a frozen row and the chosen input. Each pair adds one
+// observation of five byte arrays. The last term is an allowance for the
+// plan and attempt metadata. `three_large_turns_still_fit_one_record`
+// measures a real run. Raising a ceiling or adding a turn must pass both.
+const _: () = {
+    let array = 4 * SAMPLE_LIMIT;
+    let turn = MAX_REQUEST + 4 * MAX_REPLY + 2 * array;
+    let observations = (MAX_TURNS + 1) * 5 * array;
+    assert!(MAX_TURNS * turn + observations + 64 * 1024 <= FILE_LIMIT);
+};
 const DISCLOSURE: &str = "question, public requirements and framing, first probe ID, input, expected, actual and after bytes, unused probe IDs and inputs, remaining limits, instructions and response schema";
 
 const CHALLENGE_DISCLOSURE: &str = "question, public requirements and framing, verified observations including matches, unused probe IDs and inputs, surviving claim and predictions, eliminated IDs with contradiction witnesses, remaining limits, instructions and response schema";

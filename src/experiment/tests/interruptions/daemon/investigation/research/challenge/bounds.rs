@@ -212,3 +212,55 @@ fn a_surviving_incumbent_stops_without_a_reopening() {
     .unwrap();
     assert_eq!(steps, Step::CHALLENGE[..7]);
 }
+
+// Each request and reply has its own ceiling. The record keeps all three
+// of each, so a full campaign with large rows must still publish as one file.
+#[test]
+fn three_large_turns_still_fit_one_record() {
+    let f = lab();
+    let path = f.root.path().join("source/contract.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    // These names sort after every probe that runs, so a tie never picks one.
+    let spare: Vec<_> = (0..12u8).map(|i| format!("z{i}")).collect();
+
+    for (i, name) in spare.iter().enumerate() {
+        data["cases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":name,"input":vec![200 + i; 1024],"expected":[0]}));
+    }
+
+    fs::write(path, data.to_string()).unwrap();
+    let [mut first, mut rival, mut last] = answers();
+
+    for (answer, length) in [(&mut first, 600), (&mut rival, 1024), (&mut last, 1024)] {
+        for row in answer["explanations"].as_array_mut().unwrap() {
+            for name in &spare {
+                row["predictions"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"probe":name,"output":vec![7; length]}));
+            }
+        }
+    }
+
+    for (stage, answer) in [("propose", first), ("challenge", rival), ("reopen", last)] {
+        reply(&f, stage, &answer);
+    }
+
+    let view = settled(&f);
+    assert_eq!(view["finding"]["stop_reason"], "reopen_limit");
+    assert_eq!(view["finding"]["survivors"], json!(["rival"]));
+    f.calls(CALLS);
+
+    for turn in view["turns"].as_array().unwrap() {
+        let request = serde_json::to_vec(&turn["request"]).unwrap().len();
+        let answer = &turn["completion"]["disposition"]["accepted"]["answer"];
+        assert!(request > 48 * 1024, "{request}");
+        assert!(answer.as_str().unwrap().len() > 24 * 1024);
+    }
+
+    let record = fs::metadata(f.out.join("record.json")).unwrap().len();
+    assert!(record > 256 * 1024, "{record}");
+    assert!(record <= bundle::FILE_LIMIT as u64, "{record}");
+}
