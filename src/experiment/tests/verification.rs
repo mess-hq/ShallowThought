@@ -9,8 +9,8 @@ use crate::cli;
 
 const VIEWS: [&str; 4] = ["", "--details", "--verbose", "--json"];
 
-fn invoke(bundle: &Path, option: &str) -> (i32, String, String) {
-    let mut args = vec![OsStr::new("tho"), OsStr::new("verify"), bundle.as_os_str()];
+fn invoke(command: &str, bundle: &Path, option: &str) -> (i32, String, String) {
+    let mut args = vec![OsStr::new("tho"), OsStr::new(command), bundle.as_os_str()];
 
     if !option.is_empty() {
         args.push(OsStr::new(option));
@@ -44,7 +44,7 @@ pub(super) fn check_views(bundle: &Path) {
     let before = contents(bundle);
 
     let read = |option| {
-        let (status, out, err) = invoke(bundle, option);
+        let (status, out, err) = invoke("verify", bundle, option);
         assert_eq!(status, 0, "{option}: {err}");
         assert!(err.is_empty());
         out
@@ -60,7 +60,17 @@ pub(super) fn check_views(bundle: &Path) {
     );
     assert!(audit.starts_with("VERIFIED — saved evidence only\n"));
 
-    if saved.record.investigation.is_some() {
+    let review = Review::saved(&saved).unwrap();
+
+    if let Some(finding) = review.finding() {
+        // Each view escapes the text it quotes. The escape of the complete
+        // output is a second guard and must leave that text alone.
+        for (shown, full) in [(&summary, false), (&details, true)] {
+            let failure = review.failure();
+            let text = investigation::inspect(&saved.record, finding, failure, full).unwrap();
+            assert_eq!(*shown, format!("{text}\n"));
+        }
+
         one_screen(&summary);
         let (body, _) = summary.rsplit_once("Use --details").unwrap();
         assert!(details.starts_with(body));
@@ -81,8 +91,10 @@ pub(super) fn check_views(bundle: &Path) {
 }
 
 pub(super) fn refused(bundle: &Path, reason: &str) {
-    for option in VIEWS {
-        let (status, out, err) = invoke(bundle, option);
+    let views = VIEWS.map(|option| ("verify", option));
+
+    for (command, option) in views.into_iter().chain([("replay", "--trust-local")]) {
+        let (status, out, err) = invoke(command, bundle, option);
         assert_eq!(status, 1, "{option}: {err}");
         assert!(out.is_empty(), "{option}: {out}");
         assert!(err.contains(reason), "{option}: {err}");
@@ -92,13 +104,17 @@ pub(super) fn refused(bundle: &Path, reason: &str) {
 }
 
 #[test]
-fn verification_bounds_untrusted_field_names_in_parse_errors() {
+fn verification_and_replay_bound_untrusted_field_names_in_parse_errors() {
     let f = Fixture::new();
     f.run(passing).unwrap();
     let mut record = f.record();
     record[format!("bad\nclaim\u{1b}[2J{}", "x".repeat(1024))] = json!(true);
     f.replace_record(&record);
     assert!(matches!(verify(&f.out, false), Err(Error::Json(_))));
+    assert!(matches!(
+        verify_as(&f.out, VerifyView::Summary),
+        Err(Error::Json(_))
+    ));
     refused(&f.out, r"bad\nclaim\u{1b}[2J");
 }
 

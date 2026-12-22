@@ -4,6 +4,7 @@
 
 mod bundle;
 pub(crate) mod definition;
+pub(crate) mod escape;
 mod evaluate;
 mod investigation;
 mod plan;
@@ -72,7 +73,7 @@ pub enum Error {
     Invalid(String),
     #[error("could not acquire exclusive access. Resume after inspection finishes")]
     Inspecting,
-    #[error("invalid JSON: {0}")]
+    #[error("invalid JSON: {}", escape::diagnostic(&.0.to_string(), 500))]
     Json(#[from] serde_json::Error),
     #[error("experiment I/O: {0}")]
     Io(#[from] std::io::Error),
@@ -274,11 +275,6 @@ fn claim_preview(claim: &str) -> String {
 
     text.push('"');
     text
-}
-
-// Quotes and backslashes have an escape but no effect on a terminal.
-fn printable(ch: char) -> bool {
-    matches!(ch, '"' | '\'' | '\\') || ch.escape_debug().count() == 1
 }
 
 /// Verify and recompute before executing any code. Call only for a bundle

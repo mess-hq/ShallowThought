@@ -8,8 +8,8 @@ mod summary;
 use std::collections::BTreeMap;
 
 use super::super::bundle::Record;
+use super::super::escape::{excerpt, preview};
 use super::super::evaluate::Failure;
-use super::super::verification::{excerpt, preview};
 use super::Error;
 use super::evidence::{Finding, Observation, Selection};
 use super::research::{Attempt, Completion, Stage, difference};

@@ -256,6 +256,7 @@ as before. No view adds a file to the bundle.
 
 Choose at most one flag. Conflicts return 2 before opening the bundle.
 Damaged evidence returns 1 on stderr with no partial finding on stdout.
+Errors from every command escape control characters before printing.
 A successful check returns 0 even for a rejected or unresolved run.
 
 ## Choose one follow-up

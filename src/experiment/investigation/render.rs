@@ -3,8 +3,8 @@
 mod turns;
 
 use super::super::bundle::{InvestigationEvidence, Record};
+use super::super::escape::printable;
 use super::super::evaluate::{Contract, Failure, Verdict};
-use super::super::printable;
 use super::evidence::{Choice, Finding, Observation, Stop};
 use super::{Rule, Spec};
 

@@ -14,6 +14,7 @@ use clap::{Parser, Subcommand};
 use crate::experiment::{
     VerifyView,
     definition::{self, Source},
+    escape::displayed,
     service::{self, Control, Request},
     worker::Provider,
 };
@@ -355,7 +356,8 @@ where
     match result {
         Ok(()) => EXIT_OK,
         Err(error) => {
-            let _ = writeln!(err, "tho: {error}");
+            // An error can quote a damaged file, a path or a tool's output.
+            let _ = writeln!(err, "tho: {}", displayed(&error.to_string()));
             // Both are resolved by changing the arguments, not the files.
             match error {
                 Error::Experiment(

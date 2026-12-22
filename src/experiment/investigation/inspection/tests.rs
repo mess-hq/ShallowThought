@@ -127,6 +127,18 @@ fn wording(line: &str) -> &'static str {
     .unwrap_or_else(|| panic!("{line}"))
 }
 
+// The last line of a check that ruled out the first few of these IDs.
+fn ending(probes: &[String], ids: &[String], ruled_out: usize, matched: bool) -> &'static str {
+    let (gone, left) = ids.split_at(ruled_out);
+    let gone: BTreeMap<_, _> = gone.iter().map(|id| (id, &probes[1])).collect();
+    let mut value = finding(probes, matched);
+    value["selection"] = selection(&probes[1], ids);
+    value["contradicted_by"] = json!(gone);
+    value["survivors"] = json!(left);
+    let lines = render(value, None, &[]);
+    wording(timeline(&lines).last().unwrap())
+}
+
 #[test]
 fn every_outcome_fits_beside_the_longest_label() {
     let mut seen = BTreeSet::new();
@@ -136,17 +148,7 @@ fn every_outcome_fits_beside_the_longest_label() {
 
         for (total, ruled_out) in [(2, 1), (2, 2), (16, 1), (16, 15), (16, 16)] {
             let ids: Vec<_> = (0..total).map(|i| id(length, i)).collect();
-            let (gone, left) = ids.split_at(ruled_out);
-            let gone: BTreeMap<_, _> = gone.iter().map(|id| (id, &probes[1])).collect();
-
-            for matched in [true, false] {
-                let mut value = finding(&probes, matched);
-                value["selection"] = selection(&probes[1], &ids);
-                value["contradicted_by"] = json!(gone);
-                value["survivors"] = json!(left);
-                let lines = render(value, None, &[]);
-                seen.insert(wording(timeline(&lines).last().unwrap()));
-            }
+            seen.extend([true, false].map(|matched| ending(&probes, &ids, ruled_out, matched)));
         }
     }
 
