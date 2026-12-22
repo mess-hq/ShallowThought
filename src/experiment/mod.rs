@@ -12,6 +12,7 @@ mod process;
 mod recovery;
 mod review;
 pub(crate) mod service;
+pub(crate) mod session;
 mod store;
 mod unique;
 mod verification;

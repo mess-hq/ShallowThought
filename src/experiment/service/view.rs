@@ -780,14 +780,14 @@ pub(super) fn render(reply: Reply, json: bool, older: bool) -> Result<String, Er
     }
 }
 
-// Leave the prompt in place when only a clock has changed.
-pub(super) fn menu(reply: Reply) -> Result<String, Error> {
+// One line per run, or nothing before the first one.
+pub(super) fn menu(reply: Reply) -> Result<Option<String>, Error> {
     let Reply::List { entries, next } = reply else {
         return Err(invalid("unexpected experiment list"));
     };
 
     if entries.is_empty() {
-        return render(Reply::List { entries, next }, false, false);
+        return Ok(None);
     }
 
     let mut lines = vec!["Recent experiments".to_owned()];
@@ -815,5 +815,5 @@ pub(super) fn menu(reply: Reply) -> Result<String, Error> {
         lines.push(format!("Older experiments: tho list --before {id}"));
     }
 
-    Ok(lines.join("\n"))
+    Ok(Some(lines.join("\n")))
 }

@@ -1,0 +1,267 @@
+//! What a person asked, independent of how they entered it. Planning takes
+//! this value. Identity, history and presentation stay with the session.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::super::{Error, definition};
+use super::invalid;
+
+/// Bytes allowed in the question and, separately, in the context.
+pub(in crate::experiment) const TEXT_LIMIT: usize = 4096;
+const KIND: &str = "question";
+
+/// A validated question with the context and review preference around it.
+/// Asking for review is a preference. Its absence grants no authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::experiment) struct Brief {
+    question: String,
+    context: Option<String>,
+    review_required: bool,
+}
+
+impl Brief {
+    /// Every entry path ends here, so equal answers give equal briefs.
+    /// Only surrounding whitespace changes. Blank context means none.
+    pub fn new(
+        question: &str,
+        context: Option<&str>,
+        review_required: bool,
+    ) -> Result<Self, Error> {
+        let question = question.trim();
+        let context = context.map(str::trim).filter(|text| !text.is_empty());
+
+        if question.is_empty() {
+            return Err(invalid("the question is empty"));
+        }
+
+        for (field, text) in [("question", Some(question)), ("context", context)] {
+            if let Some(text) = text {
+                check(field, text)?;
+            }
+        }
+
+        Ok(Self {
+            question: question.to_owned(),
+            context: context.map(str::to_owned),
+            review_required,
+        })
+    }
+
+    pub fn question(&self) -> &str {
+        &self.question
+    }
+
+    pub fn context(&self) -> Option<&str> {
+        self.context.as_deref()
+    }
+
+    pub fn review_required(&self) -> bool {
+        self.review_required
+    }
+
+    pub fn asking(&self, question: &str) -> Result<Self, Error> {
+        Self::new(question, self.context(), self.review_required)
+    }
+
+    pub fn within(&self, context: Option<&str>) -> Result<Self, Error> {
+        Self::new(&self.question, context, self.review_required)
+    }
+
+    /// Keeps the existing context and puts the addition on its own line.
+    pub fn adding(&self, context: &str) -> Result<Self, Error> {
+        match self.context() {
+            Some(existing) => self.within(Some(&format!("{existing}\n{}", context.trim()))),
+            None => self.within(Some(context)),
+        }
+    }
+
+    pub fn reviewed(&self, review_required: bool) -> Self {
+        Self {
+            review_required,
+            ..self.clone()
+        }
+    }
+
+    /// Reads a reusable definition without changing it.
+    pub fn read(path: &Path) -> Result<Self, Error> {
+        let (file, _) = definition::definition::<Definition>(path)?;
+        definition::version(path, file.version)?;
+
+        if file.kind != KIND {
+            return Err(definition::invalid(path, "kind", "use kind = \"question\""));
+        }
+
+        Self::new(
+            &file.question,
+            file.context.as_deref(),
+            file.review_required,
+        )
+        .map_err(|e| definition::invalid(path, "question", e))
+    }
+
+    /// Exactly what a reusable definition contains.
+    pub fn definition(&self) -> Result<String, Error> {
+        toml::to_string(&Definition {
+            version: 1,
+            kind: KIND.into(),
+            question: self.question.clone(),
+            context: self.context.clone(),
+            review_required: self.review_required,
+        })
+        .map_err(|_| invalid("cannot write this question as TOML"))
+    }
+}
+
+/// The portable format. It has no place for paths, IDs or session state.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Definition {
+    version: u32,
+    kind: String,
+    question: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<String>,
+    #[serde(default)]
+    review_required: bool,
+}
+
+// Name the field and never quote it. A question can be sensitive.
+fn check(field: &str, text: &str) -> Result<(), Error> {
+    if text.len() > TEXT_LIMIT {
+        return Err(invalid(format!(
+            "the {field} would be {} bytes. Use at most 4,096",
+            text.len()
+        )));
+    }
+
+    // Line editing without raw mode types an arrow key as an escape code.
+    let mut chars = text.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        let line_ending = ch == '\r' && chars.peek() == Some(&'\n');
+
+        if ch.is_control() && !matches!(ch, '\n' | '\t') && !line_ending {
+            return Err(invalid(format!(
+                "the {field} contains a control character, perhaps from an arrow key. Use Backspace to edit a line"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reopened(brief: &Brief) -> Brief {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("question.toml");
+        std::fs::write(&file, brief.definition().unwrap()).unwrap();
+        Brief::read(&file).unwrap()
+    }
+
+    #[test]
+    fn a_definition_is_readable_and_gives_back_the_same_brief() {
+        let brief = Brief::new(
+            "Investigate https://github.com/ziflex/sweep/issues/92",
+            Some("Preserve filesystem checks. Focus on Linux summary scans."),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            brief.definition().unwrap(),
+            r#"version = 1
+kind = "question"
+question = "Investigate https://github.com/ziflex/sweep/issues/92"
+context = "Preserve filesystem checks. Focus on Linux summary scans."
+review_required = true
+"#
+        );
+        assert_eq!(reopened(&brief), brief);
+
+        for text in [
+            "Why is \"x\" slower than 'y'?",
+            "'''mixed''' \"\"\"quotes\"\"\" and a \\ backslash \\u0041",
+            "first\nsecond\n\n  indented\tcell",
+            "carriage\r\nreturn",
+            "naïve 界 🦀 e\u{301} \u{202e}reversed\u{202c}",
+            "https://example.test/?a=1&b=%20#frag = [not.a.table]",
+            "ends with a quote \"",
+            "ends with a backslash \\",
+        ] {
+            let brief = Brief::new(text, Some(text), false).unwrap();
+            assert_eq!(reopened(&brief), brief, "{text:?}");
+            assert_eq!(brief.question(), text);
+        }
+    }
+
+    #[test]
+    fn limits_are_exact_and_messages_never_quote_the_text() {
+        let full = "é".repeat(TEXT_LIMIT / 2);
+        let brief = Brief::new(&format!("  {full}\n"), Some(&full), false).unwrap();
+        assert_eq!(brief.question(), full);
+        assert_eq!(reopened(&brief), brief);
+
+        for (question, context, field) in [
+            (" \n\t", None, "question"),
+            (&*format!("{full}x"), None, "question"),
+            ("fine", Some(&*format!("{full}x")), "context"),
+            ("secret \u{1b}[D", None, "control"),
+            ("secret \rhidden", None, "control"),
+            ("fine", Some("secret \0"), "context"),
+        ] {
+            let error = Brief::new(question, context, false)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(field), "{error}");
+            assert!(!error.contains("secret") && !error.contains("éé"));
+        }
+
+        assert!(brief.adding("more").is_err());
+    }
+
+    #[test]
+    fn context_can_grow_change_and_go_away() {
+        let brief = Brief::new("Why?", Some("  "), false).unwrap();
+        assert_eq!(brief.context(), None);
+        let brief = brief.adding(" first ").unwrap().adding("second").unwrap();
+        assert_eq!(brief.context(), Some("first\nsecond"));
+        assert_eq!(brief.within(None).unwrap().context(), None);
+        assert!(brief.reviewed(true).review_required());
+        assert_eq!(brief.asking("How?").unwrap().context(), brief.context());
+    }
+
+    #[test]
+    fn a_damaged_or_unrelated_definition_is_refused_without_its_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("question.toml");
+
+        for (text, expected) in [
+            ("not toml", "line 1"),
+            ("version = 2\nkind = 'question'\nquestion = 'x'", "version"),
+            ("version = 1\nkind = 'campaign'\nquestion = 'x'", "kind"),
+            ("version = 1\nkind = 'question'", "question"),
+            ("version = 1\nkind = 'question'\nquestion = ''", "empty"),
+            (
+                "version = 1\nkind = 'question'\nquestion = 'x'\nclaim = 'private'",
+                "claim",
+            ),
+            (
+                "version = 1\nkind = 'question'\nquestion = 'x'\nreview_required = 'private'",
+                "boolean",
+            ),
+            (
+                "version = 1\nkind = 'question'\nquestion = 'x'\nquestion = 'private'",
+                "duplicate",
+            ),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            let error = Brief::read(&file).unwrap_err().to_string();
+            assert!(error.contains(expected), "{expected}: {error}");
+            assert!(!error.contains("private"), "{error}");
+        }
+    }
+}

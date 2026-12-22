@@ -1,0 +1,214 @@
+//! Change a saved draft one committed step at a time.
+
+use std::io::Write;
+use std::path::Path;
+
+use super::{Brief, Draft, Error, Expect, Local, Runs, Session, Source, Step, displayed, problem};
+
+const UNCHANGED: &str = "Nothing changed";
+const SAVED: &str = "Draft saved locally";
+const SUPERSEDED: &str = "\
+Not saved. This draft was changed in another terminal, and that newer version is intact.
+Type L to load it, then make your change again.";
+
+impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
+    /// Shows a draft until the person finishes with it.
+    pub(super) fn refine(&mut self, mut draft: Draft, opening: &str) -> Step<()> {
+        self.current = Some(draft.id.clone());
+        self.watching = false;
+        let mut outcome = Outcome::new(opening);
+
+        loop {
+            let text = outcome.render(&draft, self.place.directory.as_deref());
+            let key = self.ask(&text, Expect::Choice)?;
+
+            let edited = match key.trim().to_ascii_lowercase().as_str() {
+                // The version on screen is not the saved one. Keep it out
+                // of a reusable copy.
+                "" if outcome.stale => return Ok(()),
+                "" => return self.finish(&draft.brief),
+                "l" if outcome.stale => {
+                    outcome = match self.drafts.load(&draft.id) {
+                        Ok(newer) => {
+                            draft = newer;
+                            Outcome::new("Newer version loaded")
+                        }
+                        Err(error) => Outcome::stale(problem("Cannot load", &error)),
+                    };
+                    continue;
+                }
+                "e" => self.reword(&draft.brief)?,
+                "c" => self.add(&draft.brief)?,
+                "w" if draft.brief.context().is_some() => self.rewrite(&draft.brief)?,
+                "r" => Ok(draft.brief.reviewed(!draft.brief.review_required())),
+                _ => Err(invalid_key()),
+            };
+
+            outcome = match edited {
+                Ok(brief) => self.commit(&mut draft, &brief, outcome.stale),
+                Err(error) => Outcome {
+                    headline: problem(UNCHANGED, &error),
+                    ..outcome
+                },
+            };
+        }
+    }
+
+    fn reword(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
+        let line = self.ask(
+            "Type the new question. Enter alone keeps the current one.",
+            Expect::Text,
+        )?;
+
+        if line.trim().is_empty() {
+            return Ok(Ok(brief.clone()));
+        }
+
+        Ok(brief.asking(&line))
+    }
+
+    fn add(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
+        let line = self.ask(
+            "Add context in your own words. Enter alone adds nothing.",
+            Expect::Text,
+        )?;
+
+        if line.trim().is_empty() {
+            return Ok(Ok(brief.clone()));
+        }
+
+        Ok(brief.adding(&line))
+    }
+
+    fn rewrite(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
+        let line = self.ask(
+            "Type the replacement context. Enter alone keeps it. /clear removes it.",
+            Expect::Text,
+        )?;
+
+        Ok(match line.trim() {
+            "" => Ok(brief.clone()),
+            "/clear" => brief.within(None),
+            text => brief.within(Some(text)),
+        })
+    }
+
+    fn commit(&mut self, draft: &mut Draft, brief: &Brief, stale: bool) -> Outcome {
+        if *brief == draft.brief {
+            return Outcome {
+                headline: UNCHANGED.into(),
+                stale,
+            };
+        }
+
+        let withdrawn = draft.brief.review_required() && !brief.review_required();
+        let local = Local {
+            directory: self.place.directory.as_deref(),
+            greeting: self.greeting,
+        };
+
+        match self.drafts.save(draft, brief, &local) {
+            Ok(Some(saved)) => {
+                *draft = saved;
+                Outcome::new(if withdrawn {
+                    "Review request withdrawn. That approves nothing. Draft saved locally"
+                } else {
+                    SAVED
+                })
+            }
+            Ok(None) => Outcome::stale(SUPERSEDED.into()),
+            Err(error) => Outcome {
+                headline: problem("Not saved", &error),
+                stale,
+            },
+        }
+    }
+}
+
+/// How the last step went, shown above the draft as it is now saved.
+struct Outcome {
+    headline: String,
+    /// Another terminal has saved a newer version than the one shown.
+    stale: bool,
+}
+
+impl Outcome {
+    fn new(headline: &str) -> Self {
+        Self {
+            headline: headline.into(),
+            stale: false,
+        }
+    }
+
+    fn stale(headline: String) -> Self {
+        Self {
+            headline,
+            stale: true,
+        }
+    }
+
+    fn render(&self, draft: &Draft, here: Option<&Path>) -> String {
+        let brief = &draft.brief;
+        let mut text = format!(
+            "\n{} · {}\n{}",
+            self.headline,
+            draft.id,
+            field("Question", brief.question())
+        );
+
+        if let Some(context) = brief.context() {
+            text.push_str(&field("Context", context));
+        }
+
+        // "This repository" in a question means the one it was asked in.
+        if let Some(origin) = &draft.directory
+            && here != Some(Path::new(origin))
+        {
+            text.push_str(&field("Asked in", origin));
+        }
+
+        if brief.review_required() {
+            text.push_str(&field(
+                "Review",
+                "Requested before experiments. Nothing has been approved.",
+            ));
+        }
+
+        text.push_str(
+            "\nNo research has started.\n[Enter] Finish   [E] Edit   [C] Add context   [R] ",
+        );
+        text.push_str(if brief.review_required() {
+            "Withdraw review request"
+        } else {
+            "Request review"
+        });
+
+        // These apply only sometimes. A second row keeps both within 80 columns.
+        let more: Vec<_> = [
+            (brief.context().is_some(), "[W] Rewrite context"),
+            (self.stale, "[L] Load newer version"),
+        ]
+        .into_iter()
+        .filter_map(|(applies, key)| applies.then_some(key))
+        .collect();
+
+        if !more.is_empty() {
+            text.push_str(&format!("\n{}", more.join("   ")));
+        }
+
+        text.push('\n');
+        text
+    }
+}
+
+// Indent later lines so that text cannot pass for the session's own words.
+fn field(label: &str, text: &str) -> String {
+    format!(
+        "{label:10}{}\n",
+        displayed(text).replace('\n', "\n          ")
+    )
+}
+
+fn invalid_key() -> Error {
+    super::invalid("type one of the letters shown, or Enter to finish")
+}

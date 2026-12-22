@@ -16,6 +16,7 @@ use crate::experiment::{
     definition::{self, Selected, Source},
     escape::displayed,
     service::{self, Control, Request},
+    session,
     worker::Provider,
 };
 
@@ -74,6 +75,7 @@ pub enum Error {
 #[command(
     name = "tho",
     about = "The second greatest computer of all time.",
+    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -355,8 +357,9 @@ where
     T: Into<OsString> + Clone,
 {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    let result = if interactive && args.len() == 1 {
-        service::browse(out, cancel).map_err(Error::from)
+
+    let result = if interactive && let Some(question) = opening(&args) {
+        session::open(question, out, cancel).map_err(Error::from)
     } else {
         let cli = match Cli::try_parse_from(args) {
             Ok(cli) => cli,
@@ -383,6 +386,19 @@ where
                 _ => EXIT_ERROR,
             }
         }
+    }
+}
+
+/// Recognizes arguments that open a session, with the question if one was
+/// supplied. A single word may be a mistyped command, so clap reports it.
+fn opening(args: &[OsString]) -> Option<Option<&str>> {
+    match args {
+        [_] => Some(None),
+        [_, text] => text
+            .to_str()
+            .filter(|text| !text.starts_with('-') && text.split_whitespace().nth(1).is_some())
+            .map(Some),
+        _ => None,
     }
 }
 

@@ -61,11 +61,11 @@ struct Evaluator {
     contract: PathBuf,
 }
 
-fn invalid(path: &Path, field: &str, reason: impl std::fmt::Display) -> Error {
+pub(super) fn invalid(path: &Path, field: &str, reason: impl std::fmt::Display) -> Error {
     Error::Invalid(format!("{}: {field}: {reason}", path.display()))
 }
 
-fn definition<T: DeserializeOwned>(path: &Path) -> Result<(T, String), Error> {
+pub(super) fn definition<T: DeserializeOwned>(path: &Path) -> Result<(T, String), Error> {
     let bytes = read(path, DEFINITION_LIMIT).map_err(|e| {
         Error::Invalid(format!("{e}. Supply a regular TOML file of at most 64 KiB"))
     })?;
@@ -121,7 +121,7 @@ fn without_value(message: &str) -> &str {
         .map_or("use the documented type", |start| &message[start..])
 }
 
-fn version(path: &Path, number: u32) -> Result<(), Error> {
+pub(super) fn version(path: &Path, number: u32) -> Result<(), Error> {
     if number != 1 {
         return Err(invalid(path, "version", "use version = 1"));
     }
@@ -137,8 +137,20 @@ fn reference(owner: &Path, field: &str, path: &Path) -> Result<PathBuf, Error> {
     Ok(parent(owner).join(path))
 }
 
+/// The nearest project that can name itself, with its directory.
+pub(super) fn nearest(dir: &Path) -> Option<(String, PathBuf)> {
+    let file = discover_from(dir).ok()??;
+    let (project, _) = definition::<Project>(&file).ok()?;
+    (project.version == 1 && valid_name(&project.name))
+        .then(|| (project.name, parent(&file).to_owned()))
+}
+
 fn discover() -> Result<Option<PathBuf>, Error> {
-    for dir in std::env::current_dir()?.ancestors() {
+    discover_from(&std::env::current_dir()?)
+}
+
+fn discover_from(dir: &Path) -> Result<Option<PathBuf>, Error> {
+    for dir in dir.ancestors() {
         let file = dir.join("tho.toml");
         match file.symlink_metadata() {
             Ok(_) => return Ok(Some(file)),

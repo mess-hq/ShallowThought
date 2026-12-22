@@ -1,16 +1,24 @@
 //! Canonical input throughout. A killed observer cannot strand a terminal
 //! in raw mode. Only a foreground wait translates interruption to cancellation.
 
-use std::io::{self, IsTerminal, Write};
+pub(in crate::experiment) mod input;
+
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::{DEFAULT_LIST_LIMIT, Error, Reply, Request, Source, client, invalid, run_id, view};
+use super::{
+    Error, MENU_LIST_LIMIT, MENU_TIMEOUT, Reply, Request, Source as Submission, client, invalid,
+    view,
+};
+use input::{Event, Input, Source};
+
+const REFRESH: Duration = Duration::from_millis(500);
 
 pub(in crate::experiment) fn foreground(
-    submission: Source,
+    submission: Submission,
     out: &std::path::Path,
     inputs: String,
     cancel: &AtomicBool,
@@ -48,7 +56,7 @@ pub(in crate::experiment) fn foreground(
 }
 
 pub(crate) fn run(
-    submission: Source,
+    submission: Submission,
     destination: PathBuf,
     detach: bool,
     json: bool,
@@ -83,7 +91,7 @@ pub(crate) fn run(
     }
 
     if display(out, &format!("Accepted {run_id}"))?
-        && let Some(snapshot) = watch(run_id, out, cancel)?
+        && let Some(snapshot) = watch(run_id, &mut Input::stdin(), out, cancel)?
         && snapshot.unresolved()
     {
         return Err(Error::Unresolved(format!(
@@ -95,7 +103,12 @@ pub(crate) fn run(
 }
 
 fn display(out: &mut impl Write, text: &str) -> Result<bool, Error> {
-    match writeln!(out, "{text}").and_then(|()| out.flush()) {
+    emit(out, &format!("{text}\n"))
+}
+
+/// Writes text as one piece. Returns false once nobody can read it.
+pub(in crate::experiment) fn emit(out: &mut impl Write, text: &str) -> Result<bool, Error> {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Ok(()) => Ok(true),
         Err(e)
             if e.kind() == io::ErrorKind::BrokenPipe
@@ -107,82 +120,41 @@ fn display(out: &mut impl Write, text: &str) -> Result<bool, Error> {
     }
 }
 
-fn input(cancel: &AtomicBool) -> io::Result<Option<String>> {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let input = io::stdin();
-
-    for _ in 0..10 {
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(Some("q".into()));
-        }
-
-        if input.is_terminal() {
-            let mut fds = [PollFd::new(&input, PollFlags::IN)];
-            match poll(&mut fds, Some(&Timespec::default())) {
-                Ok(0) | Err(rustix::io::Errno::INTR) => {}
-                Ok(_) => {
-                    let mut buf = [0; 128];
-                    let n = rustix::io::read(&input, &mut buf[..])?;
-
-                    if n == 0 {
-                        return Ok(Some("q".into()));
-                    }
-
-                    return Ok(Some(String::from_utf8_lossy(&buf[..n]).trim().to_owned()));
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-
-        thread::sleep(Duration::from_millis(50));
-    }
-
-    Ok(None)
-}
-
-pub(crate) fn browse(out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Error> {
+/// The menu of recent runs, or `None` before the first one. Asking counts as
+/// watching, so a live owner stays available while the menu is open.
+pub(in crate::experiment) fn recent() -> Result<Option<String>, Error> {
     let request = Request::List {
-        limit: DEFAULT_LIST_LIMIT,
+        limit: MENU_LIST_LIMIT,
         before: None,
         watch: true,
     };
-    let mut previous = String::new();
-    loop {
-        let text = view::menu(client::inspect(&request)?)?;
+    view::menu(client::inspect_within(&request, MENU_TIMEOUT)?)
+}
 
-        if text != previous {
-            if !display(
-                out,
-                &format!("{text}\nEnter a run ID to attach or q then Enter to quit."),
-            )? {
-                return Ok(());
-            }
-
-            previous = text;
-        }
-
-        if let Some(line) = input(cancel)? {
-            if line == "q" {
-                return Ok(());
-            }
-
-            if let Some(id) = run_id(line.as_ref()) {
-                return attach(id, out, cancel);
-            }
-
-            previous.clear();
-        }
-    }
+/// Finds a run without starting anything or changing who owns it.
+pub(in crate::experiment) fn check(id: &str) -> Result<(), Error> {
+    client::inspect(&Request::Status(id.to_owned())).map(|_| ())
 }
 
 pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Error> {
-    watch(&id, out, cancel).map(|_| ())
+    observe(&id, &mut Input::stdin(), out, cancel)
+}
+
+/// Attaches using the caller's input, which may already hold typed text.
+pub(in crate::experiment) fn observe(
+    id: &str,
+    input: &mut Input<impl Source>,
+    out: &mut impl Write,
+    cancel: &AtomicBool,
+) -> Result<(), Error> {
+    watch(id, input, out, cancel).map(|_| ())
 }
 
 // Only the submitting command interprets the verdict. A detached observer
 // has no final snapshot and must not infer one from an earlier frame.
 fn watch(
     id: &str,
+    input: &mut Input<impl Source>,
     out: &mut impl Write,
     cancel: &AtomicBool,
 ) -> Result<Option<Box<view::Snapshot>>, Error> {
@@ -228,8 +200,10 @@ fn watch(
             return Ok(Some(snapshot));
         }
 
-        if input(cancel)?.as_deref() == Some("q") {
-            break;
+        match input.next(REFRESH, cancel)? {
+            Event::Closed => break,
+            Event::Line(line) if line.trim() == "q" => break,
+            _ => {}
         }
     }
 

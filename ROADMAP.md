@@ -151,6 +151,25 @@ supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md
 needs separate approval. These development controls remain outside any
 future comparison.
 
+**Start with a question (ST.2g).** [Run `tho`](README.md#start-with-a-question)
+in any directory and type what you want to know. Add context or request a
+review, close the terminal and return to the same private draft. Save a
+[reusable copy](docs/questions.md) for a project or yourself only after
+seeing the file. Tests drive the real program on a pseudo-terminal with an
+empty `PATH`. They cover terminal loss, two terminals on one draft and refused
+overwrites, and find no service, provider or evaluator activity. The result is
+a saved question. It is not a plan and approves nothing. Whether capturing
+questions this way saves anyone time is unmeasured.
+
+The next steps build on that saved question.
+
+| Milestone | Adds |
+| --- | --- |
+| ST.2h | An agent reads the question and context, looks around and proposes a plan. |
+| ST.2i | Preview, question and correct the plan. Approve one exact revision. `--review` takes effect here. |
+| ST.2j–k | Agents prepare the evaluation. Supervised experiments collect the evidence. |
+| ST.2l | The first end-to-end investigation, on Sweep. |
+
 **Final validation.** Reserve Ferret and Forge for final validation.
 On an unresolved, portable Ferret question compare the fixed plan with
 ordinary Codex under matched conditions. Measure result quality,
