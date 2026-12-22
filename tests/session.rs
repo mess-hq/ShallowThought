@@ -24,7 +24,6 @@ const FRONT: &str = "to quit.";
 const MENU: &str = "No research has started.";
 const SHARE: &str = "reusable copy";
 const CONFIRM: &str = "[y/N]";
-const CARET: &str = "› ";
 
 /// One terminal window running `tho`.
 struct Window {
@@ -35,20 +34,14 @@ struct Window {
 
 impl Window {
     fn until(&mut self, marker: &str) -> String {
-        // A question that writes a file drops what arrives before its caret,
-        // so an answer has to wait for that.
-        let text = if marker == CONFIRM {
-            console::read_when(&mut self.master, |text| {
-                text.rsplit_once(CONFIRM)
-                    .is_some_and(|(_, rest)| rest.contains(CARET))
-            })
-        } else {
-            console::read_until(&mut self.master, marker)
-        }
-        .replace("\r\n", "\n");
-
+        let text = console::prompt(&mut self.master, marker).replace("\r\n", "\n");
         self.transcript.push_str(&text);
         text
+    }
+
+    fn message(&mut self, marker: &str) {
+        let text = console::read_until(&mut self.master, marker);
+        self.transcript.push_str(&text.replace("\r\n", "\n"));
     }
 
     fn send(&mut self, bytes: &[u8]) {
@@ -59,6 +52,12 @@ impl Window {
     fn enter(&mut self, line: &str, marker: &str) -> String {
         self.send(format!("{line}\n").as_bytes());
         self.until(marker)
+    }
+
+    fn last_reply(&mut self, line: &str, marker: &str) {
+        self.send(format!("{line}\n").as_bytes());
+        self.message(marker);
+        assert!(self.exited());
     }
 
     fn exited(&mut self) -> bool {
@@ -75,8 +74,7 @@ impl Window {
     /// Accepts the private default and closes.
     fn finish(mut self) -> String {
         self.enter("", SHARE);
-        self.enter("", "enter that ID");
-        assert!(self.exited());
+        self.last_reply("", "enter that ID");
         self.transcript
     }
 }
@@ -220,8 +218,7 @@ fn prompt_argument_and_file_ask_the_same_question() {
         window.enter("p", "Name the project copy");
         let preview = window.enter(name, CONFIRM);
         assert!(preview.contains(&format!("{}/{name}.toml", research.display())));
-        window.enter("y", "enter that ID");
-        assert!(window.exited());
+        window.last_reply("y", "enter that ID");
         fs::read_to_string(research.join(format!("{name}.toml"))).unwrap()
     };
 
@@ -270,8 +267,7 @@ fn copies_are_optional_confirmed_and_never_replace_anything() {
     assert!(lab.names("sweep").is_empty());
     window.enter("p", "Name the project copy");
     window.enter("linux", CONFIRM);
-    window.enter("y", "/open linux in tho");
-    assert!(window.exited());
+    window.last_reply("y", "/open linux in tho");
     let file = lab.path("sweep/research/linux.toml");
     let saved = fs::read(&file).unwrap();
 
@@ -286,8 +282,7 @@ fn copies_are_optional_confirmed_and_never_replace_anything() {
     window.enter("", "No copy was made");
     window.enter("m", "Name the personal copy");
     window.enter("linux", CONFIRM);
-    window.enter("y", "enter that ID");
-    assert!(window.exited());
+    window.last_reply("y", "enter that ID");
     assert_eq!(fs::read(&file).unwrap(), saved);
     assert_eq!(lab.names("sweep/research"), ["linux.toml"]);
     let personal = lab.path(".tho/investigations/linux.toml");
@@ -342,7 +337,7 @@ fn every_way_of_losing_a_terminal_keeps_the_last_saved_revision() {
         }
 
         if n < 2 {
-            window.until("Draft kept private");
+            window.message("Draft kept private");
         }
 
         assert_eq!(window.exited(), way != "kill", "{way}");
@@ -381,6 +376,25 @@ fn two_terminals_cannot_overwrite_each_other() {
     second.quit();
     let kept = lab.reopen(&id).quit();
     assert!(kept.contains(SWEEP) && kept.contains(CONTEXT) && kept.contains("Requested before"));
+}
+
+#[test]
+fn pasting_at_a_choice_or_blank_reply_keeps_the_saved_draft() {
+    let lab = Lab::new();
+    let mut window = lab.front();
+    let id = id(&window.enter(SWEEP, MENU));
+    window.send(b"e\nsecond line\n");
+    let edit = window.until("new question");
+    assert!(edit.contains("lines after it were ignored"), "{edit}");
+    window.enter("", MENU);
+    window.enter("c", "own words");
+    window.send(b"\ne\nsecond line\n");
+    let menu = window.until(MENU);
+    assert!(menu.contains("lines after it were ignored"), "{menu}");
+    window.quit();
+    let kept = lab.reopen(&id).quit();
+    assert!(kept.contains(SWEEP) && !kept.contains("second line"));
+    lab.offline();
 }
 
 #[test]
@@ -472,12 +486,12 @@ fn redirected_streams_never_open_a_session() {
         &["plan", FERRET, "x"],
     ] {
         let mut window = lab.open(args);
-        window.until("error:");
+        window.message("error:");
         assert!(!window.exited());
     }
 
     let mut help = lab.open(&["--help"]);
-    help.until("draft an investigation");
+    help.message("draft an investigation");
     assert!(help.exited());
     assert!(!lab.path(".tho").exists());
     lab.offline();

@@ -17,7 +17,7 @@ use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
-use console::{pty, read_until, terminal_pair, until, wait};
+use console::{prompt, pty, read_until, terminal_pair, until, wait};
 
 const BIN: &str = env!("CARGO_BIN_EXE_tho");
 const RUN: [&str; 5] = ["run", "proposal.json", "--out", "result", "--detach"];
@@ -1134,7 +1134,7 @@ fn terminal_quit_and_racing_controls_never_reopen_cancellation() {
 fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
     let f = Fixture::new();
     let (mut master, mut empty) = terminal(&f, "");
-    let hint = read_until(&mut master, "to quit");
+    let hint = prompt(&mut master, "to quit");
     assert!(
         hint.contains("Type a question") && !hint.contains("daemon"),
         "{hint}"
@@ -1154,11 +1154,11 @@ fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
     wait(&mut run);
     assert!(run.wait().unwrap().success());
     let (mut master, mut list) = terminal(&f, "");
-    let choices = read_until(&mut master, "to quit");
+    let choices = prompt(&mut master, "to quit");
     assert!(choices.contains(&id));
     // A missing ID keeps the prompt. A complete one follows the attach path.
     writeln!(master, "run-{}", "0".repeat(32)).unwrap();
-    read_until(&mut master, "unknown managed run ID");
+    prompt(&mut master, "unknown managed run ID");
     writeln!(master, "{id}").unwrap();
     assert!(read_frame(&mut master).contains("candidate"));
     kill_process(Pid::from_child(&list), Signal::INT).unwrap();
@@ -1184,18 +1184,18 @@ fn drafting_beside_a_live_run_neither_disturbs_nor_repeats_it() {
     let id = f.begin();
     let before = f.status(&id);
     let (mut master, mut menu) = terminal(&f, "");
-    assert!(read_until(&mut master, "to quit").contains(&id));
+    assert!(prompt(&mut master, "to quit").contains(&id));
     master.write_all(b"Why is this slow?\n").unwrap();
-    read_until(&mut master, "No research has started.");
+    prompt(&mut master, "No research has started.");
     master.write_all(b"r\n").unwrap();
-    read_until(&mut master, "Nothing has been approved.");
+    prompt(&mut master, "Nothing has been approved.");
     master.write_all(b"q\n").unwrap();
     read_until(&mut master, "Draft kept private");
     wait(&mut menu);
     assert!(menu.wait().unwrap().success());
 
     let (mut master, mut menu) = terminal(&f, "");
-    let choices = read_until(&mut master, "to quit");
+    let choices = prompt(&mut master, "to quit");
     assert!(choices.contains(&id) && choices.contains("Why is this slow?"));
     writeln!(master, "{id}").unwrap();
     assert!(read_frame(&mut master).contains("candidate"));
@@ -1612,10 +1612,10 @@ fn unknown_socket_and_unresponsive_owner_are_preserved_with_bounded_waits() {
     // The menu says what is missing and still takes a question.
     let start = Instant::now();
     let (mut master, mut menu) = terminal(&f, "");
-    let front = read_until(&mut master, "to quit");
+    let front = prompt(&mut master, "to quit");
     assert!(front.contains("Recent experiments unavailable"), "{front}");
     master.write_all(b"Why is this slow?\n").unwrap();
-    read_until(&mut master, "No research has started.");
+    prompt(&mut master, "No research has started.");
     let drafting = start.elapsed();
     master.write_all(b"q\n").unwrap();
     wait(&mut menu);
@@ -1783,7 +1783,7 @@ fn cross_version() {
             .stdout(slave)
             .spawn()
             .unwrap();
-        assert!(read_until(&mut master, "to quit").contains(&id));
+        assert!(prompt(&mut master, "to quit").contains(&id));
         writeln!(master, "{id}").unwrap();
 
         if active {

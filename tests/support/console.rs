@@ -29,6 +29,15 @@ pub fn read_until(stream: &mut (impl Read + std::os::fd::AsFd), marker: &str) ->
     read_when(stream, |text| text.contains(marker))
 }
 
+/// The body may arrive before queued input has been dropped. Wait for
+/// the final caret in the same read loop, even if both arrived together.
+pub fn prompt(stream: &mut (impl Read + std::os::fd::AsFd), marker: &str) -> String {
+    read_when(stream, |text| {
+        text.rsplit_once(marker)
+            .is_some_and(|(_, rest)| rest.ends_with("› "))
+    })
+}
+
 /// Reads until everything read so far satisfies `done`.
 pub fn read_when(
     stream: &mut (impl Read + std::os::fd::AsFd),

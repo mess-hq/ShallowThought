@@ -48,11 +48,11 @@ Add context in several steps, or put long text in a TOML file and open that.
 Line breaks and tabs are kept. Other control characters are refused, such as
 those an arrow key can type.
 
-**Pasting.** Only the first line of a paste is used and `tho` says when it
-ignored the rest. Lines that have arrived by the time a menu appears are
-dropped. A question that writes a file goes further. `tho` shows the file
-first and then drops everything that arrived before it, so only an answer
-given after the `›` prompt appears can confirm it.
+**Pasting.** Wait for `›` before answering. After showing each question,
+menu or file preview, `tho` clears queued input and then prints `›`. This
+also applies after a menu choice, a blank reply or a rejected line. It
+reports any complete lines it dropped. Text that arrives later can count as
+a new reply.
 
 ## Two terminals on one draft
 

@@ -388,6 +388,32 @@ fn the_question_limit_is_exact_and_long_or_hostile_text_is_safe() {
 }
 
 #[test]
+fn a_menu_choice_or_blank_line_cannot_answer_the_next_prompt() {
+    let lab = Lab::new();
+    lab.type_in(&[SWEEP, "q"]);
+    let before = lab.only();
+
+    for (prefix, paste) in [
+        (vec![], "e\nsecond line\n"),
+        (vec!["c"], "\ne\nsecond line\n"),
+        (vec!["c"], "\nr\n"),
+        (vec![], "unknown\nr\n"),
+    ] {
+        let mut moves = typed(&[&before.id]);
+        moves.extend(typed(&prefix));
+        moves.push(Move::Type(paste.into()));
+        moves.extend(typed(&["q"]));
+        let text = lab.play(None, moves);
+        assert_eq!(lab.only(), before, "{text}");
+        assert!(text.contains("lines after it were ignored"), "{text}");
+    }
+
+    lab.type_in(&[&before.id, "c", "", "e", "second line", "r", "q"]);
+    let after = lab.only();
+    assert_eq!(after.brief, Brief::new("second line", None, true).unwrap());
+}
+
+#[test]
 fn a_paste_or_early_answer_never_confirms_an_export() {
     let lab = Lab::new();
     // One read brings a whole block whose later lines look like answers.

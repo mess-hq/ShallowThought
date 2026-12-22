@@ -153,8 +153,6 @@ struct Session<'a, S, W, R> {
     current: Option<String>,
     /// The lists are on screen and could be read, so keep their owner.
     watching: bool,
-    /// The last line was free text. More of it may still be arriving.
-    unsettled: bool,
 }
 
 impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
@@ -183,7 +181,6 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             notice: None,
             current: None,
             watching: false,
-            unsettled: false,
         }
     }
 
@@ -329,56 +326,35 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
     /// `q`, so leaving never depends on where someone is.
     fn ask(&mut self, prompt: &str, expect: Expect) -> Step<String> {
         let caret = if expect == Expect::Name {
-            format!("Name {CARET}")
+            "Name › "
         } else {
-            CARET.to_owned()
+            CARET
         };
 
-        let mut prompt = prompt.to_owned();
+        let mut text = prompt;
 
         loop {
-            self.present(&prompt, &caret, expect == Expect::Confirmation)?;
+            self.present(text, expect == Expect::Confirmation)?;
+            self.show(caret)?;
 
             match self.line()? {
                 Ok(line) if line.trim() == "q" => return Err(Leave::Quit),
-                Ok(line) => {
-                    self.unsettled =
-                        matches!(expect, Expect::Text | Expect::Name) && !line.trim().is_empty();
-                    return Ok(line);
-                }
-                Err(reason) => {
-                    self.unsettled = true;
-                    prompt = reason.to_owned();
-                }
+                Ok(line) => return Ok(line),
+                Err(reason) => text = reason,
             }
         }
     }
 
-    // The caret says that input is now accepted. A confirmation writes its
-    // preview first and then drops whatever arrived before that, so a line
-    // sent ahead cannot approve a file nobody has seen. Dropping before the
-    // preview would let through anything that arrived while it was written.
-    // Elsewhere the rest of a paste must not act on a menu it never saw.
-    fn present(&mut self, prompt: &str, caret: &str, confirming: bool) -> Step<()> {
-        let unsettled = std::mem::take(&mut self.unsettled);
+    // A line can arrive while a long prompt is still being written. Flush
+    // the body before clearing both queues, then invite the next reply.
+    fn present(&mut self, prompt: &str, confirming: bool) -> Step<()> {
+        self.show(&format!("{prompt}\n"))?;
 
-        if confirming {
-            self.show(&format!("{prompt}\n"))?;
-
-            if self.input.discard()? {
-                self.show(EARLY)?;
-            }
-
-            return self.show(caret);
+        if self.input.discard()? {
+            self.show(if confirming { EARLY } else { PASTED })?;
         }
 
-        let notice = if unsettled && self.input.discard()? {
-            PASTED
-        } else {
-            ""
-        };
-
-        self.show(&format!("{notice}{prompt}\n{caret}"))
+        Ok(())
     }
 
     fn line(&mut self) -> Step<Result<String, &'static str>> {
