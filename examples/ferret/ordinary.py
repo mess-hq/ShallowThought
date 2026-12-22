@@ -1,6 +1,7 @@
 """Submit one reviewed Codex answer. The command never starts a provider."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -85,8 +86,10 @@ def freeze(root, answer, approved, deadline_ms):
     return budget
 
 
-def submit(root, answer, approved, deadline_ms, env=None):
+def submit(root, answer, approved, deadline_ms, path=None):
     budget = freeze(root, answer, approved, deadline_ms)
+    # The standalone handoff and the rehearsal must use the same lab defaults.
+    env = dict(HOME=root, PATH=os.environ["PATH"] if path is None else path)
     subprocess.run([THO, "run", "supplied", "--foreground", "--out", "result"],
                    cwd=root, env=env, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     status = json.loads(subprocess.check_output([THO, "status", "result", "--json"],
