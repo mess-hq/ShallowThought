@@ -9,7 +9,7 @@ use super::super::bundle::digest;
 use super::super::evaluate::{Contract, Evaluation, Failure, Step, Verdict};
 use super::super::process::Status;
 use super::super::unique;
-use super::research::{Attempt, Context, Disposition, Proposal, Stage};
+use super::research::{Attempt, Context, Disposition, FailureKind, Proposal, Stage};
 use super::selection::{self, Decision, Predictions};
 use super::{Error, Rule, Spec, bytes, case};
 
@@ -27,6 +27,15 @@ pub(in crate::experiment) struct Choice {
     #[serde(deserialize_with = "unique::map")]
     pub largest_groups: BTreeMap<String, usize>,
     pub selection: Option<Selection>,
+}
+
+// Research can stop short after a selection has been tested. That is a
+// separate fact from correctness and from the integrity of the evidence.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Incomplete {
+    pub stage: Stage,
+    pub reason: FailureKind,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +99,8 @@ pub(in crate::experiment) struct Finding {
     pub decisions: Vec<Choice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_research: Option<Stage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<Incomplete>,
     pub survivors: Vec<String>,
     #[serde(deserialize_with = "unique::map")]
     pub contradicted_by: BTreeMap<String, String>,
@@ -120,6 +131,7 @@ impl Finding {
             proposal: None,
             decisions: Vec::new(),
             pending_research: None,
+            incomplete: None,
             survivors: spec
                 .predictions
                 .iter()
@@ -284,6 +296,16 @@ impl Finding {
                 Disposition::Invalid { .. } => Stop::InvalidProposal,
                 _ => Stop::WorkerFailed,
             });
+
+            // A verified pair has already tested a selection. A worker that
+            // fails afterwards leaves research incomplete, not the result.
+            if stage != Stage::Propose
+                && let Disposition::Failed(reason) = done.disposition
+            {
+                self.incomplete = Some(Incomplete { stage, reason });
+                return Ok(None);
+            }
+
             return Ok(Some(Failure::Research(done.disposition.describe())));
         };
         let mut rows = reply.predictions();

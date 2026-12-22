@@ -39,6 +39,7 @@ while IFS= read -r line; do
         *) printf '%s\n' "$line" ;;
     esac
 done < "$PATH/$stage"
+if [ -f "$PATH/$stage.fail" ]; then exit 7; fi
 "#;
 
 fn proposal(names: &[&str], rows: &[(&str, &[u8])]) -> Value {

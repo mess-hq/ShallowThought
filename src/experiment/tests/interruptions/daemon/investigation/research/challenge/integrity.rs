@@ -104,33 +104,106 @@ fn fresh_workers_must_cite_each_match_and_cannot_revise_claims_or_add_actions() 
 }
 
 #[test]
-fn malformed_and_failed_later_turns_keep_the_rejection_but_prevent_replay() {
-    for (stage, index, reason, count) in [
-        ("challenge", 1, "invalid_proposal", 7),
-        ("reopen", 2, "invalid_proposal", 10),
-        ("reopen", 2, "worker_failed", 10),
-    ] {
+fn a_malformed_later_proposal_keeps_the_rejection_but_prevents_replay() {
+    for (stage, index, count) in [("challenge", 1, 7), ("reopen", 2, 10)] {
         let f = lab();
-
-        if reason == "worker_failed" {
-            fs::write(f.root.path().join(stage), "invalid envelope\n").unwrap();
-        } else {
-            let mut invalid = answers()[index].clone();
-            invalid["citations"][1]["first_difference"] = json!(0);
-            reply(&f, stage, &invalid);
-        }
-
+        let mut invalid = answers()[index].clone();
+        invalid["citations"][1]["first_difference"] = json!(0);
+        reply(&f, stage, &invalid);
         let view = settled(&f);
-        assert_eq!(view["finding"]["stop_reason"], reason);
+        assert_eq!(view["finding"]["stop_reason"], "invalid_proposal");
         assert_eq!(
             view["finding"]["decisions"].as_array().unwrap().len(),
             index
         );
         assert_eq!(view["result"], "unresolved");
+        assert!(view["finding"].get("incomplete").is_none());
         assert!(!view["latest"].as_str().unwrap().contains("pending"));
         assert!(refuse_before_execution(&f.out).contains("saved run"));
         f.calls(&CALLS[..count]);
     }
+}
+
+// A worker that fails after a tested selection cannot take back what the
+// verified pairs established. Only the research is left incomplete.
+#[test]
+fn a_failed_later_worker_leaves_research_incomplete_and_the_result_replayable() {
+    for (stage, index, kind, reason, count) in [
+        ("challenge", 1, "quota", "worker quota exhausted", 7),
+        ("reopen", 2, "protocol", "invalid provider event stream", 10),
+    ] {
+        let f = lab();
+        let root = f.root.path();
+
+        if kind == "quota" {
+            let event = json!({"type":"error","message":"quota exhausted"});
+            fs::write(root.join(stage), format!("{event}\n")).unwrap();
+            File::create(root.join(format!("{stage}.fail"))).unwrap();
+        } else {
+            fs::write(root.join(stage), "invalid envelope\n").unwrap();
+        }
+
+        let view = settled(&f);
+        let finding = &view["finding"];
+        assert_eq!(view["result"], "rejected");
+        assert_eq!(view["state"], "finished");
+        assert_eq!(finding["stop_reason"], "worker_failed");
+        assert_eq!(finding["incomplete"], json!({"stage":stage, "reason":kind}));
+        assert_eq!(finding["decisions"].as_array().unwrap().len(), index);
+        assert_eq!(
+            finding["survivors"],
+            json!([if index == 1 { "first" } else { "rival" }])
+        );
+        let failed = &view["turns"][index]["completion"];
+        assert_eq!(failed["disposition"]["failed"], kind);
+        assert_eq!(
+            failed["status"],
+            json!({"exit": if kind == "quota" { 7 } else { 0 }})
+        );
+
+        let report = f.file("report.txt");
+        assert!(report.starts_with("REJECTED\n"));
+
+        for line in [
+            "Research     INCOMPLETE".to_owned(),
+            format!("Stopped at   {stage}"),
+            format!("Reason       {reason}"),
+            format!("Observations {} verified", index + 1),
+            "Replay       Available".to_owned(),
+        ] {
+            assert!(report.contains(&line), "{line}");
+        }
+
+        f.calls(&CALLS[..count]);
+        let mut steps = vec![];
+        replay_with(&f.out, |_, step| {
+            steps.push(step);
+            success(&f.file(&format!("{}.stdout", step.name())))
+        })
+        .unwrap();
+        assert_eq!(steps, Step::CHALLENGE[..2 * index + 3]);
+        // Replay repeated local checks only. No worker ran again.
+        f.calls(&CALLS[..count]);
+
+        let mut record = f.record();
+        record["investigation"]["finding"]["incomplete"]["stage"] = json!("propose");
+        f.replace_record(&record);
+        let error = verify(&f.out, true).unwrap_err().to_string();
+        assert!(error.contains("recorded finding"), "{error}");
+    }
+}
+
+#[test]
+fn a_failed_first_worker_still_leaves_the_question_unresolved() {
+    let f = lab();
+    fs::write(f.root.path().join("propose"), "invalid envelope\n").unwrap();
+    let view = settled(&f);
+    assert_eq!(view["result"], "unresolved");
+    assert_eq!(view["finding"]["stop_reason"], "worker_failed");
+    assert_eq!(view["finding"]["correctness"], "rejected");
+    assert!(view["finding"].get("incomplete").is_none());
+    assert!(refuse_before_execution(&f.out).contains("saved run"));
+    f.calls(&CALLS[..4]);
 }
 
 fn replace_completion(turn: &mut Value, edit: impl FnOnce(&mut Completion)) -> String {

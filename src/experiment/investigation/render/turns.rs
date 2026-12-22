@@ -26,6 +26,18 @@ impl Finding {
         }
 
         lines.push(format!("Correctness  {}", self.summary()));
+
+        if let Some(stopped) = &self.incomplete {
+            // The verified pairs stand without the worker that failed.
+            lines.push("Research     INCOMPLETE".into());
+            lines.push(format!("Stopped at   {}", stopped.stage.name()));
+            lines.push(format!("Reason       {}", stopped.reason));
+            lines.push(format!("Observations {} verified", self.observations.len()));
+            lines.push(
+                "Replay       Available. Repeats the verified checks without a worker.".into(),
+            );
+        }
+
         lines.push(format!("Scope        {}", self.scope));
         lines.join("\n")
     }

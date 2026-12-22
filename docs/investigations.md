@@ -464,10 +464,25 @@ Inspect `turns` and `finding.decisions` in status JSON or under
 public requests, replies, scores, selected inputs and predictions.
 `finding.pending_research` identifies the next worker stage. A reasoned
 abstention, insufficient explanations and exhausted inputs are distinct
-stops. Failed or invalid evidence, expiry and cancellation leave the run
-unresolved. The original correctness rejection remains visible in
+stops. The original correctness rejection remains visible in
 `finding.correctness`. A surviving explanation establishes consistency
 only on the checked predictions. The cause stays open.
+
+Correctness, research completion and evidence integrity are reported
+separately. Once a verified pair has tested the first selection, a worker
+that fails afterwards leaves the research incomplete and the result intact.
+
+| Situation | Result | Replay |
+| --- | --- | --- |
+| The propose worker fails | unresolved | refused |
+| A challenge or reopen worker fails | rejected, research incomplete | available |
+| A worker abstains after a verified mismatch | rejected | available |
+| An invalid proposal, a failed check, expiry or cancellation | unresolved | refused |
+
+`finding.incomplete` names the stage and the reason, such as `quota`. The
+failed attempt keeps its exit status and usage in `turns`. The report adds
+`Research     INCOMPLETE` with the stage, reason and verified observation
+count. Replay repeats only the verified pairs and never calls a worker.
 
 After owner loss or pause, a committed choice permits
 `tho resume --trust-local RUN_ID` to finish that local pair. If another
