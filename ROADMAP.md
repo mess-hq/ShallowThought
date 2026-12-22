@@ -165,8 +165,8 @@ The next steps build on that saved question.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2h | An agent reads the question and context, looks around and proposes a plan. |
-| ST.2i | Preview, question and correct the plan. Approve one exact revision. `--review` takes effect here. |
+| ST.2h | An agent reads a frozen copy of the question and context, looks around and proposes a plan. The draft can still change, so the plan keeps that copy and its SHA-256. |
+| ST.2i | Preview, question and correct the plan. Approve one exact revision. A review requested in the draft takes effect here. |
 | ST.2j–k | Agents prepare the evaluation. Supervised experiments collect the evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 

@@ -49,7 +49,10 @@ Line breaks and tabs are kept. Other control characters are refused, such as
 those an arrow key can type.
 
 **Pasting.** Only the first line of a paste is used and `tho` says when it
-ignored the rest. A paste cannot answer a menu or confirm a file.
+ignored the rest. Lines that have arrived by the time a menu appears are
+dropped. A question that writes a file goes further. `tho` shows the file
+first and then drops everything that arrived before it, so only an answer
+given after the `›` prompt appears can confirm it.
 
 ## Two terminals on one draft
 
@@ -110,7 +113,9 @@ in those two directories only and lists up to 100 files from each.
 - `/open notes/idea.toml` reads that file, relative to where you started
   `tho`. Write `./NAME` for a file without a directory. `~` is not expanded.
 
-Each time, you get a **new draft**. Editing it never changes the file.
+Each time, you get a **new draft**. Editing it never changes the file. The
+draft shows the file as its **Source** with a SHA-256, which you can compare
+with `shasum -a 256 FILE`.
 
 ## Where drafts live
 
@@ -121,6 +126,10 @@ your first question. Looking around and quitting creates nothing. Set
 
 Each draft stores its text, review request, times and the directory where you
 asked. That directory is shown if you reopen the draft from somewhere else.
+A draft started with `/open` also stores the path of that file and the
+SHA-256 of what was read. Both are shown as its **Source** however much you
+edit it afterwards, because the first words may not have been yours. None of
+this is written to a reusable copy.
 The last opening line is stored too, so that the next session can differ.
 
 Only the latest version of a draft is kept. There is no command to delete one

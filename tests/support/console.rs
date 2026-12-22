@@ -26,6 +26,14 @@ pub fn wait(child: &mut Child) {
 }
 
 pub fn read_until(stream: &mut (impl Read + std::os::fd::AsFd), marker: &str) -> String {
+    read_when(stream, |text| text.contains(marker))
+}
+
+/// Reads until everything read so far satisfies `done`.
+pub fn read_when(
+    stream: &mut (impl Read + std::os::fd::AsFd),
+    done: impl Fn(&str) -> bool,
+) -> String {
     fcntl_setfl(&*stream, fcntl_getfl(&*stream).unwrap() | OFlags::NONBLOCK).unwrap();
     let mut bytes = Vec::new();
     until(|| {
@@ -38,7 +46,7 @@ pub fn read_until(stream: &mut (impl Read + std::os::fd::AsFd), marker: &str) ->
             Err(e) => panic!("{e}: {}", String::from_utf8_lossy(&bytes)),
         }
 
-        String::from_utf8_lossy(&bytes).contains(marker)
+        done(&String::from_utf8_lossy(&bytes))
     });
     // The last character may still be arriving.
     String::from_utf8_lossy(&bytes).into_owned()

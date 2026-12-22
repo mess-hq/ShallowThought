@@ -3,7 +3,9 @@
 use std::io::Write;
 use std::path::Path;
 
-use super::{Brief, Draft, Error, Expect, Local, Runs, Session, Source, Step, displayed, problem};
+use super::{
+    Brief, Draft, Error, Expect, Local, Origin, Runs, Session, Source, Step, displayed, problem,
+};
 
 const UNCHANGED: &str = "Nothing changed";
 const SAVED: &str = "Draft saved locally";
@@ -165,6 +167,12 @@ impl Outcome {
             && here != Some(Path::new(origin))
         {
             text.push_str(&field("Asked in", origin));
+        }
+
+        // Words from a file may be someone else's, however they read now.
+        if let Origin::File { path, sha256 } = &draft.origin {
+            let file = path.as_deref().unwrap_or("a file");
+            text.push_str(&field("Source", &format!("{file}\nSHA-256 {sha256}")));
         }
 
         if brief.review_required() {

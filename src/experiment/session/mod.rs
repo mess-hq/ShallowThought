@@ -1,6 +1,11 @@
 //! A conversation that ends with a question worth investigating, saved so it
 //! can be found again. Nothing here plans, runs or approves research. The
 //! [`Brief`] of a loaded [`Draft`] is the input for whatever does.
+//!
+//! A draft can still change and keeps only its latest revision. Planning
+//! therefore starts from its own copy of the brief and never from the ID
+//! alone. [`Origin`] says whether the first revision was typed here or read
+//! from a file that someone else may have written.
 
 mod brief;
 mod drafts;
@@ -25,7 +30,7 @@ use super::service::{
 };
 use super::{Error, definition};
 use brief::Brief;
-use drafts::{Draft, Drafts, Local};
+use drafts::{Draft, Drafts, Local, Origin};
 use entry::{Entry, HELP, HINTS};
 use library::Library;
 use runs::{Managed, Runs};
@@ -34,6 +39,8 @@ const CARET: &str = "› ";
 const RECENT: u32 = 5;
 // Observing the owner at this rate keeps it available to the open menu.
 const REFRESH: Duration = Duration::from_millis(500);
+const PASTED: &str = "Only the first line was used. The lines after it were ignored.\n\n";
+const EARLY: &str = "What arrived before this question was ignored.\n";
 /// Starts a session on the real terminal, optionally with its first question.
 pub(crate) fn open(
     question: Option<&str>,
@@ -121,7 +128,8 @@ impl From<io::Error> for Leave {
 type Step<T> = Result<T, Leave>;
 
 /// What the next line means. Only [`Expect::Confirmation`] can lead to a
-/// write outside the private home.
+/// write outside the private home, so it accepts only input that arrives
+/// after its preview has been written.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Expect {
     Text,
@@ -204,7 +212,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             let opening = format!("{}\n\n{CARET}{}\n", self.greeting, displayed(question));
             self.show(&opening)?;
 
-            if let Some(draft) = self.begin(Brief::new(question, None, false)) {
+            if let Some(draft) = self.begin(Brief::new(question, None, false), &Origin::Typed) {
                 return self.refine(draft, "Draft saved locally");
             }
         }
@@ -239,14 +247,14 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
                     Err(error) => self.report("Cannot open", &error),
                 },
                 Entry::Open(argument) => {
-                    if let Some(brief) = self.reopen(argument)?
-                        && let Some(draft) = self.begin(Ok(brief))
+                    if let Some((brief, origin)) = self.reopen(argument)?
+                        && let Some(draft) = self.begin(Ok(brief), &origin)
                     {
                         return self.refine(draft, "New draft saved locally from that file");
                     }
                 }
                 Entry::Question(text) => {
-                    if let Some(draft) = self.begin(Brief::new(text, None, false)) {
+                    if let Some(draft) = self.begin(Brief::new(text, None, false), &Origin::Typed) {
                         return self.refine(draft, "Draft saved locally");
                     }
                 }
@@ -297,10 +305,11 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
     }
 
     // The receipt follows the commit. Without one there is only a reason.
-    fn begin(&mut self, brief: Result<Brief, Error>) -> Option<Draft> {
+    fn begin(&mut self, brief: Result<Brief, Error>, origin: &Origin) -> Option<Draft> {
         let created = brief.and_then(|brief| {
             self.drafts.create(
                 &brief,
+                origin,
                 &Local {
                     directory: self.place.directory.as_deref(),
                     greeting: self.greeting,
@@ -328,18 +337,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
         let mut prompt = prompt.to_owned();
 
         loop {
-            // The rest of a paste must not act on a menu it never saw. A
-            // confirmation accepts nothing typed before it was shown.
-            if (std::mem::take(&mut self.unsettled) || expect == Expect::Confirmation)
-                && self.input.discard()?
-            {
-                prompt.insert_str(
-                    0,
-                    "Only the first line was used. The lines after it were ignored.\n\n",
-                );
-            }
-
-            self.show(&format!("{prompt}\n{caret}"))?;
+            self.present(&prompt, &caret, expect == Expect::Confirmation)?;
 
             match self.line()? {
                 Ok(line) if line.trim() == "q" => return Err(Leave::Quit),
@@ -354,6 +352,33 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
                 }
             }
         }
+    }
+
+    // The caret says that input is now accepted. A confirmation writes its
+    // preview first and then drops whatever arrived before that, so a line
+    // sent ahead cannot approve a file nobody has seen. Dropping before the
+    // preview would let through anything that arrived while it was written.
+    // Elsewhere the rest of a paste must not act on a menu it never saw.
+    fn present(&mut self, prompt: &str, caret: &str, confirming: bool) -> Step<()> {
+        let unsettled = std::mem::take(&mut self.unsettled);
+
+        if confirming {
+            self.show(&format!("{prompt}\n"))?;
+
+            if self.input.discard()? {
+                self.show(EARLY)?;
+            }
+
+            return self.show(caret);
+        }
+
+        let notice = if unsettled && self.input.discard()? {
+            PASTED
+        } else {
+            ""
+        };
+
+        self.show(&format!("{notice}{prompt}\n{caret}"))
     }
 
     fn line(&mut self) -> Step<Result<String, &'static str>> {

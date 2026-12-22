@@ -84,21 +84,23 @@ impl Brief {
         }
     }
 
-    /// Reads a reusable definition without changing it.
-    pub fn read(path: &Path) -> Result<Self, Error> {
-        let (file, _) = definition::definition::<Definition>(path)?;
+    /// Reads a reusable definition without changing it. The SHA-256 is of
+    /// the bytes this brief was read from.
+    pub fn read(path: &Path) -> Result<(Self, String), Error> {
+        let (file, sha256) = definition::definition::<Definition>(path)?;
         definition::version(path, file.version)?;
 
         if file.kind != KIND {
             return Err(definition::invalid(path, "kind", "use kind = \"question\""));
         }
 
-        Self::new(
+        let brief = Self::new(
             &file.question,
             file.context.as_deref(),
             file.review_required,
         )
-        .map_err(|e| definition::invalid(path, "question", e))
+        .map_err(|e| definition::invalid(path, "question", e))?;
+        Ok((brief, sha256))
     }
 
     /// Exactly what a reusable definition contains.
@@ -160,7 +162,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("question.toml");
         std::fs::write(&file, brief.definition().unwrap()).unwrap();
-        Brief::read(&file).unwrap()
+        Brief::read(&file).unwrap().0
     }
 
     #[test]

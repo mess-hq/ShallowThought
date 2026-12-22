@@ -131,7 +131,7 @@ impl Library {
                 };
 
                 match Brief::read(&path) {
-                    Ok(brief) => entries.push(Entry {
+                    Ok((brief, _)) => entries.push(Entry {
                         name,
                         shelf,
                         path,

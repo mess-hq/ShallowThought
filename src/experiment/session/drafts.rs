@@ -12,7 +12,8 @@ use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
 const FORMAT: i64 = 1;
-const COLUMNS: &str = "id,revision,question,context,review_required,directory";
+const COLUMNS: &str =
+    "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
 /// A committed brief and the local identity that finds it again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +23,45 @@ pub(in crate::experiment) struct Draft {
     /// Where the question was first asked. Shown when it is reopened from
     /// somewhere else and never copied into a reusable file.
     pub directory: Option<String>,
+    pub origin: Origin,
     revision: i64,
+}
+
+/// Who wrote the first revision. Later changes are made at the prompt and
+/// leave it as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::experiment) enum Origin {
+    /// Typed at the prompt or given as the argument.
+    Typed,
+    /// Read from a reusable file, whose words may be someone else's.
+    File {
+        /// As it was opened. Kept private, like [`Draft::directory`].
+        path: Option<String>,
+        /// Of the bytes that were read.
+        sha256: String,
+    },
+}
+
+impl Origin {
+    fn columns(&self) -> (&'static str, Option<&str>, Option<&str>) {
+        match self {
+            Self::Typed => ("typed", None, None),
+            Self::File { path, sha256 } => ("file", path.as_deref(), Some(sha256)),
+        }
+    }
+
+    fn read(row: &Row<'_>) -> Result<Self, Error> {
+        let kind: String = row.get(6)?;
+
+        match (kind.as_str(), row.get(8)?) {
+            ("typed", None) => Ok(Self::Typed),
+            ("file", Some(sha256)) => Ok(Self::File {
+                path: row.get(7)?,
+                sha256,
+            }),
+            _ => Err(invalid("a draft has an origin this tho does not know")),
+        }
+    }
 }
 
 /// Session details kept beside a draft and out of its brief.
@@ -41,7 +80,10 @@ impl Drafts {
         Self { home }
     }
 
-    /// The latest committed revision. This is where planning starts.
+    /// The latest committed revision. A draft can change and keeps no
+    /// history, so whatever plans from it copies the brief into its own
+    /// record first, as the [`Brief::definition`] bytes and their SHA-256.
+    /// The ID only says where that copy came from.
     pub fn load(&self, id: &str) -> Result<Draft, Error> {
         let unknown = || invalid(format!("no draft {id} in this private home"));
         let db = self.history()?.ok_or_else(unknown)?;
@@ -71,21 +113,31 @@ impl Drafts {
             .optional()?)
     }
 
-    pub fn create(&self, brief: &Brief, local: &Local<'_>) -> Result<Draft, Error> {
+    pub fn create(
+        &self,
+        brief: &Brief,
+        origin: &Origin,
+        local: &Local<'_>,
+    ) -> Result<Draft, Error> {
         let mut db = self.writable()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prepare(&tx)?;
         let id = format!("draft-{}", store::random_id(&tx)?);
         let now = now()?;
+        let (kind, path, sha256) = origin.columns();
         tx.execute(
-            "INSERT INTO drafts(id,revision,question,context,review_required,directory,created_ms,updated_ms)
-             VALUES (?1,1,?2,?3,?4,?5,?6,?6)",
+            "INSERT INTO drafts(id,revision,question,context,review_required,directory,
+                origin,origin_path,origin_sha256,created_ms,updated_ms)
+             VALUES (?1,1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
             (
                 &id,
                 brief.question(),
                 brief.context(),
                 brief.review_required(),
                 local.directory.and_then(Path::to_str),
+                kind,
+                path,
+                sha256,
                 now,
             ),
         )?;
@@ -201,7 +253,11 @@ fn prepare(db: &Connection) -> Result<(), Error> {
             "CREATE TABLE drafts(
                 id TEXT PRIMARY KEY, revision INTEGER NOT NULL,
                 question TEXT NOT NULL, context TEXT, review_required INTEGER NOT NULL,
-                directory TEXT, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL
+                directory TEXT,
+                origin TEXT NOT NULL CHECK(origin IN ('typed','file')),
+                origin_path TEXT,
+                origin_sha256 TEXT CHECK((origin='file') = (origin_sha256 IS NOT NULL)),
+                created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL
             ) STRICT;
             CREATE TABLE session(one INTEGER PRIMARY KEY CHECK(one=1), greeting TEXT NOT NULL) STRICT;
             PRAGMA user_version={FORMAT};"
@@ -238,6 +294,7 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
         revision: row.get(1)?,
         brief: Brief::new(&row.get::<_, String>(2)?, context.as_deref(), row.get(4)?)?,
         directory: row.get(5)?,
+        origin: Origin::read(row)?,
     })
 }
 
@@ -274,7 +331,9 @@ mod tests {
         );
         assert!(!home.exists());
 
-        let draft = drafts.create(&brief("Why?"), &LOCAL).unwrap();
+        let draft = drafts
+            .create(&brief("Why?"), &Origin::Typed, &LOCAL)
+            .unwrap();
         assert_eq!(draft_id(&draft.id), Some(&*draft.id));
         assert_eq!(drafts.load(&draft.id).unwrap(), draft);
         assert_eq!(drafts.greeting().unwrap().as_deref(), Some("hello"));
@@ -291,8 +350,12 @@ mod tests {
     fn a_stale_edit_never_replaces_a_newer_one() {
         let root = tempfile::tempdir().unwrap();
         let drafts = Drafts::new(root.path().join("home"));
-        let first = drafts.create(&brief("one"), &LOCAL).unwrap();
-        let other = drafts.create(&brief("other"), &LOCAL).unwrap();
+        let first = drafts
+            .create(&brief("one"), &Origin::Typed, &LOCAL)
+            .unwrap();
+        let other = drafts
+            .create(&brief("other"), &Origin::Typed, &LOCAL)
+            .unwrap();
         let newer = drafts.save(&first, &brief("two"), &LOCAL).unwrap().unwrap();
         assert!(
             drafts
@@ -314,15 +377,55 @@ mod tests {
     }
 
     #[test]
+    fn where_a_draft_began_stays_with_it_and_must_be_known() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let drafts = Drafts::new(home.clone());
+        let file = Origin::File {
+            path: Some("research/why.toml".into()),
+            sha256: "0".repeat(64),
+        };
+        let typed = drafts
+            .create(&brief("one"), &Origin::Typed, &LOCAL)
+            .unwrap();
+        let opened = drafts.create(&brief("two"), &file, &LOCAL).unwrap();
+        assert_eq!((&typed.origin, &opened.origin), (&Origin::Typed, &file));
+        assert_eq!(drafts.load(&opened.id).unwrap(), opened);
+        let edited = drafts
+            .save(&opened, &brief("three"), &LOCAL)
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.origin, file);
+        assert_eq!(drafts.recent(1).unwrap()[0].origin, file);
+
+        // A file without a digest, or a kind from elsewhere, is not a gap.
+        let db = Connection::open(home.join(DATABASE)).unwrap();
+        let set = |sql: &str| db.execute(sql, [&typed.id]);
+        assert!(set("UPDATE drafts SET origin='file' WHERE id=?").is_err());
+        assert!(set("UPDATE drafts SET origin='pasted' WHERE id=?").is_err());
+        db.pragma_update(None, "ignore_check_constraints", true)
+            .unwrap();
+        set("UPDATE drafts SET origin='pasted' WHERE id=?").unwrap();
+        let error = drafts.load(&typed.id).unwrap_err().to_string();
+        assert!(error.contains("origin"), "{error}");
+        assert!(drafts.recent(5).is_err());
+        assert_eq!(drafts.load(&opened.id).unwrap().origin, file);
+    }
+
+    #[test]
     fn unusable_storage_is_reported_without_the_question() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         let drafts = Drafts::new(home.clone());
-        let saved = drafts.create(&brief("secret"), &LOCAL).unwrap();
+        let saved = drafts
+            .create(&brief("secret"), &Origin::Typed, &LOCAL)
+            .unwrap();
 
         let refused = |expected: &str| {
             for error in [
-                drafts.create(&brief("secret"), &LOCAL).unwrap_err(),
+                drafts
+                    .create(&brief("secret"), &Origin::Typed, &LOCAL)
+                    .unwrap_err(),
                 drafts.save(&saved, &brief("secret"), &LOCAL).unwrap_err(),
             ] {
                 let error = error.to_string();

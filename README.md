@@ -93,9 +93,10 @@ review_required = true
 | Project copy, if you confirm | `research/<name>.toml` beside the nearest `tho.toml`, otherwise in the current directory | Anyone who can read the project |
 | Personal copy, if you confirm | `investigations/<name>.toml` in the same private home | Only your account |
 
-An existing file is never replaced. `/open` starts a new draft from a copy
-and leaves the file alone. The [question guide](docs/questions.md) covers the
-format, limits, edits from two terminals and recovery.
+An existing file is never replaced. `/open` starts a new draft from a copy,
+leaves the file alone and shows it as the draft's source. The
+[question guide](docs/questions.md) covers the format, limits, edits from
+two terminals and recovery.
 
 **A question is not permission to run anything.** These are three separate
 things.

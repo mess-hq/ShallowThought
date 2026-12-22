@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use super::super::plan::valid_name;
 use super::library::{Export, Shelf};
-use super::{Brief, Expect, Runs, Session, Source, Step, diagnostic, displayed, invalid, problem};
+use super::{
+    Brief, Expect, Origin, Runs, Session, Source, Step, diagnostic, displayed, invalid, problem,
+};
 
 const PRIVATE: &str = "No copy was made. Your private draft is unchanged.";
 
@@ -108,15 +110,21 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
     }
 
-    /// Reads a reusable question. `None` leaves a notice for the front prompt
-    /// unless the person simply went back.
-    pub(super) fn reopen(&mut self, argument: &str) -> Step<Option<Brief>> {
+    /// Reads a reusable question and notes which file it was. `None` leaves
+    /// a notice for the front prompt unless the person simply went back.
+    pub(super) fn reopen(&mut self, argument: &str) -> Step<Option<(Brief, Origin)>> {
         let Some(path) = self.choose(argument)? else {
             return Ok(None);
         };
 
         match Brief::read(&path) {
-            Ok(brief) => Ok(Some(brief)),
+            Ok((brief, sha256)) => Ok(Some((
+                brief,
+                Origin::File {
+                    path: path.to_str().map(str::to_owned),
+                    sha256,
+                },
+            ))),
             Err(error) => {
                 self.report("Cannot open", &error);
                 Ok(None)

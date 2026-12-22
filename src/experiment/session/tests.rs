@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::rc::Rc;
 
 use super::super::service::input::{Chunk, LINE_LIMIT};
 use super::*;
@@ -224,24 +225,48 @@ fn every_entry_path_gives_the_same_brief() {
     let lab = Lab::new();
     let mut briefs = Vec::new();
     let mut ids = Vec::new();
+    let mut origins = Vec::new();
 
     let mut keep = |lab: &Lab| {
         let draft = lab.drafts().recent(1).unwrap().remove(0);
         ids.push(draft.id);
         briefs.push(draft.brief);
+        origins.push(draft.origin);
     };
 
-    lab.greeted(101, None, typed(&[&format!("  {FERRET} "), "r", "q"]));
+    let typed_in = lab.greeted(101, None, typed(&[&format!("  {FERRET} "), "r", "q"]));
     keep(&lab);
-    lab.greeted(301, Some(FERRET), typed(&["r", "", "p", "ferret", "y"]));
+    let argued = lab.greeted(301, Some(FERRET), typed(&["r", "", "p", "ferret", "y"]));
     keep(&lab);
+    assert!(!typed_in.contains("SHA-256") && !argued.contains("SHA-256"));
     let file = lab.path("sweep/research/ferret.toml");
     let saved = fs::read_to_string(&file).unwrap();
 
+    // Where the first words came from outlasts an edit and stays out of
+    // the copy.
+    let source = Origin::File {
+        path: Some(file.to_str().unwrap().to_owned()),
+        sha256: super::super::bundle::digest(saved.as_bytes()),
+    };
+
     for (draw, open) in [(501, "/open ferret"), (0, "/open research/ferret.toml")] {
-        lab.greeted(draw, None, typed(&[open, "e", FERRET, "q"]));
+        let opened = lab.greeted(draw, None, typed(&[open, "e", FERRET, "q"]));
         keep(&lab);
+        let Origin::File { sha256, .. } = &source else {
+            unreachable!()
+        };
+        assert_eq!(
+            opened.matches(&format!("SHA-256 {sha256}")).count(),
+            2,
+            "{opened}"
+        );
     }
+
+    assert_eq!(
+        origins,
+        [Origin::Typed, Origin::Typed, source.clone(), source]
+    );
+    assert!(!saved.contains("sha") && !saved.contains("research"));
 
     ids.sort();
     ids.dedup();
@@ -373,8 +398,79 @@ fn a_paste_or_early_answer_never_confirms_an_export() {
     moves.extend(typed(&["", ""]));
     let text = lab.play(None, moves);
     assert_eq!(lab.only().brief.question(), SWEEP);
-    assert_eq!(text.matches("Only the first line was used").count(), 2);
+    assert_eq!(text.matches("Only the first line was used").count(), 1);
+    assert_eq!(text.matches("before this question was ignored").count(), 1);
     assert!(text.contains("[y/N]") && text.contains("No copy was made"));
+    assert!(!lab.path("sweep/research").exists());
+}
+
+/// A terminal whose owner answers while the file is still being shown.
+struct Hasty<'a> {
+    script: Script<'a>,
+    screen: Rc<RefCell<Vec<u8>>>,
+    dropped: Rc<RefCell<Vec<String>>>,
+}
+
+impl Source for Hasty<'_> {
+    fn read(&mut self, buf: &mut [u8], wait: Duration) -> io::Result<Chunk> {
+        self.script.read(buf, wait)
+    }
+
+    // The next line has already arrived when the preview is complete and its
+    // caret is not there yet. Only a flush at that moment can drop it.
+    fn discard(&mut self) -> io::Result<bool> {
+        if !self.screen.borrow().ends_with(b"[y/N]\n") {
+            return Ok(false);
+        }
+
+        if let Some(Move::Type(line)) = self.script.0.pop_front() {
+            self.dropped.borrow_mut().push(line);
+        }
+
+        Ok(true)
+    }
+}
+
+struct Screen(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Screen {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_answer_sent_while_the_file_is_shown_confirms_nothing() {
+    let lab = Lab::new();
+    let screen = Rc::new(RefCell::new(Vec::new()));
+    let dropped = Rc::new(RefCell::new(Vec::new()));
+    let input = Input::new(Hasty {
+        script: Script(typed(&[SWEEP, "", "p", "sweep", "y", "", ""]).into()),
+        screen: Rc::clone(&screen),
+        dropped: Rc::clone(&dropped),
+    });
+    let cancel = AtomicBool::new(false);
+    Session::new(
+        input,
+        &mut Screen(Rc::clone(&screen)),
+        &lab.runs,
+        lab.setting(1),
+        &cancel,
+    )
+    .run(None)
+    .unwrap();
+    let text = String::from_utf8(screen.borrow().clone()).unwrap();
+    assert_eq!(*dropped.borrow(), ["y\n"]);
+    assert!(
+        text.contains("[y/N]\nWhat arrived before this question was ignored.\n› "),
+        "{text}"
+    );
+    assert!(text.contains("No copy was made"));
     assert!(!lab.path("sweep/research").exists());
 }
 

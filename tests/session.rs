@@ -24,6 +24,7 @@ const FRONT: &str = "to quit.";
 const MENU: &str = "No research has started.";
 const SHARE: &str = "reusable copy";
 const CONFIRM: &str = "[y/N]";
+const CARET: &str = "› ";
 
 /// One terminal window running `tho`.
 struct Window {
@@ -34,7 +35,18 @@ struct Window {
 
 impl Window {
     fn until(&mut self, marker: &str) -> String {
-        let text = console::read_until(&mut self.master, marker).replace("\r\n", "\n");
+        // A question that writes a file drops what arrives before its caret,
+        // so an answer has to wait for that.
+        let text = if marker == CONFIRM {
+            console::read_when(&mut self.master, |text| {
+                text.rsplit_once(CONFIRM)
+                    .is_some_and(|(_, rest)| rest.contains(CARET))
+            })
+        } else {
+            console::read_until(&mut self.master, marker)
+        }
+        .replace("\r\n", "\n");
+
         self.transcript.push_str(&text);
         text
     }
@@ -245,10 +257,13 @@ fn copies_are_optional_confirmed_and_never_replace_anything() {
     window.enter("", SHARE);
     window.enter("p", "Name the project copy");
     // A paste that answers its own confirmation is cut at the first line.
+    // The file is shown before the answer is dropped.
     window.send(b"linux\ny\n");
     let asked = window.until(CONFIRM);
+    let (preview, after) = asked.rsplit_once(CONFIRM).unwrap();
     assert!(
-        asked.contains("The lines after it were ignored."),
+        preview.contains("linux.toml will contain")
+            && after.contains("What arrived before this question was ignored."),
         "{asked}"
     );
     window.enter("", "No copy was made");
