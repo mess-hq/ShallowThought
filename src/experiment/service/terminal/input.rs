@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
-use rustix::termios::{QueueSelector, tcflush};
+use rustix::termios::{LocalModes, QueueSelector, tcflush, tcgetattr};
 
 /// The longest line accepted, without its line ending. It matches the limit
 /// on a question.
@@ -81,7 +81,8 @@ impl<S: Source> Input<S> {
                 return Ok(Event::Idle);
             }
 
-            let mut buf = [0; 1024];
+            // Leave room for the delimiter even on a full terminal line.
+            let mut buf = [0; LINE_LIMIT + 1];
             match self.source.read(&mut buf, left.min(TICK))? {
                 Chunk::Idle => {}
                 Chunk::Bytes(n) => self.pending.extend_from_slice(&buf[..n]),
@@ -156,9 +157,18 @@ impl Source for Stdin {
             Err(e) => return Err(e.into()),
         }
 
-        match rustix::io::read(&self.0, buf) {
+        match rustix::io::read(&self.0, &mut *buf) {
             // A terminal that went away reports an I/O error on Linux.
             Ok(0) | Err(Errno::IO) => Ok(Chunk::Closed),
+            // Canonical input delivers one record per read. Ctrl-D can
+            // finish a record without a newline. Never join that text to
+            // the next command. Other sources can split a line anywhere.
+            Ok(n)
+                if !buf[..n].ends_with(b"\n")
+                    && tcgetattr(&self.0)?.local_modes.contains(LocalModes::ICANON) =>
+            {
+                Ok(Chunk::Closed)
+            }
             Ok(n) => Ok(Chunk::Bytes(n)),
             Err(Errno::INTR) => Ok(Chunk::Idle),
             Err(e) => Err(e.into()),

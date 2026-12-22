@@ -38,8 +38,9 @@ A review request is a preference for later planning. Withdrawing it, or
 never making it, approves nothing.
 
 `tho` confirms a change only after it is on disk. If the terminal
-closes or the machine stops, the last confirmed version reopens. A line that
-you had not finished with Enter is dropped.
+closes or the machine stops, the last confirmed version reopens. In normal
+terminal editing mode, one Ctrl-D ends the session and discards any text
+you had not finished with Enter.
 
 **Text limits.** The question and the context can each hold 4,096 bytes. A
 terminal keeps less in one typed line, about 1,000 bytes on macOS and 4,000

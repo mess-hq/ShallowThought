@@ -1199,12 +1199,13 @@ fn drafting_beside_a_live_run_neither_disturbs_nor_repeats_it() {
     assert!(choices.contains(&id) && choices.contains("Why is this slow?"));
     writeln!(master, "{id}").unwrap();
     assert!(read_frame(&mut master).contains("candidate"));
-    master.write_all(b"q\n").unwrap();
+    master.write_all(b"unfinished\x04").unwrap();
     read_until(&mut master, &format!("tho attach {id}"));
     wait(&mut menu);
     assert!(menu.wait().unwrap().success());
 
     let after = f.status(&id);
+    assert_eq!(after["attempt_id"], before["attempt_id"]);
     assert_eq!(after["outstanding"], before["outstanding"]);
     assert_eq!(after["deadline_unix_ms"], before["deadline_unix_ms"]);
     assert_eq!(f.list().len(), 1);

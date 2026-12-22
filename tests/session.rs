@@ -327,8 +327,7 @@ fn every_way_of_losing_a_terminal_keeps_the_last_saved_revision() {
 
         match way {
             "interrupt" => window.send(b"\x03"),
-            // The first ends the partial line and the second ends the input.
-            "eof" => window.send(b"\x04\x04"),
+            "eof" => window.send(b"\x04"),
             "hangup" => {
                 let (spare, _) = console::terminal_pair();
                 drop(std::mem::replace(&mut window.master, spare));
@@ -349,13 +348,45 @@ fn every_way_of_losing_a_terminal_keeps_the_last_saved_revision() {
     // The same endings before anything was saved leave no home at all.
     let fresh = Lab::new();
 
-    for end in [&b"\x03"[..], b"\x04\x04"] {
+    for end in [&b"\x03"[..], b"\x04"] {
         let mut window = fresh.front();
         window.send(partial);
         window.send(end);
         assert!(window.exited());
         assert!(!fresh.path(".tho").exists());
     }
+}
+
+#[test]
+fn an_unfinished_edit_cannot_consume_a_later_quit() {
+    let lab = Lab::new();
+    let mut window = lab.front();
+    let id = id(&window.enter(SWEEP, MENU));
+    window.enter("e", "new question");
+    window.send(b"unfinished\x04q\n");
+    assert!(window.exited());
+    let saved = lab.reopen(&id).quit();
+    assert!(saved.contains(SWEEP) && !saved.contains("unfinished"));
+    lab.offline();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn long_terminal_lines_need_enter_even_at_a_read_boundary() {
+    let lab = Lab::new();
+
+    for size in [1024, 2048] {
+        let line = "x".repeat(size);
+        let mut window = lab.front();
+        let saved = window.enter(&line, MENU);
+        assert!(saved.contains(&format!("Question  {line}\n")));
+        window.enter("e", "new question");
+        window.send(format!("{}\x04", "y".repeat(size)).as_bytes());
+        assert!(window.exited());
+        assert!(lab.reopen(&id(&saved)).quit().contains(&line));
+    }
+
+    lab.offline();
 }
 
 #[test]
