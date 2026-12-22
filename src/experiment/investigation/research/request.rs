@@ -198,12 +198,7 @@ impl Request {
             remaining_ms,
             remaining_probes,
             max_reply_bytes: policy.max_reply_bytes,
-            instructions: if policy.challenges() {
-                CHALLENGE_INSTRUCTIONS
-            } else {
-                INSTRUCTIONS
-            }
-            .into(),
+            instructions: policy.terms().instructions.into(),
         };
 
         // The public parent binds even an abstention to the exact handoff.

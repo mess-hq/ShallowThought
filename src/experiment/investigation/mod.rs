@@ -86,11 +86,9 @@ pub(super) struct Spec {
 
 impl Spec {
     pub fn version(&self) -> u32 {
-        match &self.research {
-            Some(policy) if policy.challenges() => 8,
-            Some(_) => 7,
-            None => 6,
-        }
+        self.research
+            .as_ref()
+            .map_or(6, |policy| policy.terms().record_version)
     }
 
     pub fn challenges(&self) -> bool {
@@ -183,7 +181,10 @@ fn predictions<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Predict
 
 pub(super) fn steps(spec: Option<&Spec>) -> Vec<Step> {
     match spec {
-        Some(s) if s.challenges() => Step::CHALLENGE.to_vec(),
+        Some(Spec {
+            research: Some(policy),
+            ..
+        }) => policy.terms().steps.to_vec(),
         Some(_) => Step::INVESTIGATION.to_vec(),
         None => Step::ORDER.to_vec(),
     }

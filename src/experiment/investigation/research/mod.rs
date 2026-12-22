@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::{COUNT_LIMIT, Error, SAMPLE_LIMIT};
 use crate::experiment::{
     bundle::digest,
-    evaluate::Evaluation,
+    evaluate::{Evaluation, Step},
     process::LIMIT,
     worker::{self, Runtime},
 };
@@ -33,6 +33,54 @@ const CONDITIONS: &str = "Propose after a verified mismatch with unchanged input
 #[serde(rename_all = "kebab-case")]
 enum Mode {
     ChallengeV1,
+}
+
+// The formats and ceilings one policy fixes. Every site that picks a
+// format reads them here, so a new policy has to state each of them.
+pub(in crate::experiment) struct Terms {
+    pub record_version: u32,
+    pub steps: &'static [Step],
+    pub request_domain: &'static str,
+    pub instructions: &'static str,
+    pub schema: &'static str,
+    wire_version: u32,
+    disclosure: &'static str,
+    max_attempts: usize,
+    max_probes: usize,
+}
+
+const SINGLE: Terms = Terms {
+    record_version: 7,
+    steps: &Step::INVESTIGATION,
+    request_domain: "tho.research.request.v1",
+    instructions: request::INSTRUCTIONS,
+    schema: proposal::SCHEMA,
+    wire_version: 1,
+    disclosure: DISCLOSURE,
+    max_attempts: 1,
+    max_probes: 2,
+};
+
+const CHALLENGE: Terms = Terms {
+    record_version: 8,
+    steps: &Step::CHALLENGE,
+    request_domain: "tho.research.request.v2",
+    instructions: request::CHALLENGE_INSTRUCTIONS,
+    schema: proposal::CHALLENGE_SCHEMA,
+    wire_version: 2,
+    disclosure: CHALLENGE_DISCLOSURE,
+    max_attempts: MAX_TURNS,
+    max_probes: MAX_TURNS + 1,
+};
+
+impl Public {
+    // Exhaustive on purpose. A second mode cannot inherit these by default.
+    fn terms(&self) -> &'static Terms {
+        match self.policy {
+            None => &SINGLE,
+            Some(Mode::ChallengeV1) => &CHALLENGE,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -71,31 +119,18 @@ impl Policy {
             ));
         };
 
-        let challenge = public.policy.is_some();
-
-        let (disclosure, version, instructions, schema, max_attempts, max_probes) = if challenge {
-            (
-                CHALLENGE_DISCLOSURE,
-                2,
-                request::CHALLENGE_INSTRUCTIONS,
-                proposal::CHALLENGE_SCHEMA,
-                MAX_TURNS,
-                MAX_TURNS + 1,
-            )
-        } else {
-            (DISCLOSURE, 1, request::INSTRUCTIONS, proposal::SCHEMA, 1, 2)
-        };
+        let terms = public.terms();
 
         Ok(Self {
             public,
             runtime: runtime.clone(),
-            disclosure: disclosure.into(),
-            request_version: version,
-            response_version: version,
-            instructions_sha256: digest(instructions.as_bytes()),
-            schema_sha256: digest(schema.as_bytes()),
-            max_attempts,
-            max_probes,
+            disclosure: terms.disclosure.into(),
+            request_version: terms.wire_version,
+            response_version: terms.wire_version,
+            instructions_sha256: digest(terms.instructions.as_bytes()),
+            schema_sha256: digest(terms.schema.as_bytes()),
+            max_attempts: terms.max_attempts,
+            max_probes: terms.max_probes,
             max_request_bytes: MAX_REQUEST,
             max_reply_bytes: MAX_REPLY,
             max_explanations: COUNT_LIMIT,
@@ -104,15 +139,15 @@ impl Policy {
         })
     }
 
-    pub fn challenges(&self) -> bool {
-        self.public.policy.is_some()
+    pub fn terms(&self) -> &'static Terms {
+        self.public.terms()
     }
 
-    pub fn schema(&self) -> &'static str {
-        if self.challenges() {
-            proposal::CHALLENGE_SCHEMA
-        } else {
-            proposal::SCHEMA
+    // Whether the owner keeps a chain of turns and decisions.
+    pub fn challenges(&self) -> bool {
+        match self.public.policy {
+            None => false,
+            Some(Mode::ChallengeV1) => true,
         }
     }
 

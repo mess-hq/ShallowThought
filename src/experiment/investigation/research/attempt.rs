@@ -95,14 +95,14 @@ impl Attempt {
             .ok_or_else(|| Error::Invalid("research request exceeds limit".into()))?;
         let parent_observation_sha256 = digest(&serde_json::to_vec(parent)?);
 
-        let domain = if spec.challenges() {
-            "tho.research.request.v2"
-        } else {
-            "tho.research.request.v1"
-        };
+        let terms = spec
+            .research
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("missing research policy".into()))?
+            .terms();
 
         let identity = (
-            domain,
+            terms.request_domain,
             context.run_id,
             context.plan_id,
             context.deadline_ms,

@@ -81,7 +81,7 @@ pub(in crate::experiment) fn research(
         .ok_or_else(|| Error::Invalid("missing research runtime".into()))?
         .model
         .to_owned();
-    let workspace = Workspace::prepare(launch, path, cancel, deadline, policy.schema())
+    let workspace = Workspace::prepare(launch, path, cancel, deadline, policy.terms().schema)
         .map_err(|e| Error::Invalid(format!("research workspace unavailable: {e}")))?;
     let attempt = guard.begin_research(owner, launch)?;
     let started = Instant::now();
