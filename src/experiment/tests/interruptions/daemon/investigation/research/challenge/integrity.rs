@@ -14,6 +14,7 @@ fn copied_history_replays_only_verified_pairs_and_stops_at_each_disagreement() {
     let copy = tmp.path().join("copy");
     copy_files(&f.out, &copy);
     drop(f);
+    verification::check_views(&copy);
 
     let record = status_json(
         command(tmp.path(), "cli")
@@ -118,6 +119,10 @@ fn a_malformed_later_proposal_keeps_the_rejection_but_prevents_replay() {
         );
         assert_eq!(view["result"], "unresolved");
         assert!(view["finding"].get("incomplete").is_none());
+        let text = summary(&f);
+        assert!(text.contains("Result      UNRESOLVED") && text.contains("Candidate   REJECTED"));
+        assert!(text.contains(&format!("{stage}: invalid proposal")));
+        assert!(text.contains("Replay      REFUSED"));
         assert!(!view["latest"].as_str().unwrap().contains("pending"));
         assert!(refuse_before_execution(&f.out).contains("saved run"));
         f.calls(&CALLS[..count]);
@@ -163,6 +168,17 @@ fn a_failed_later_worker_leaves_research_incomplete_and_the_result_replayable() 
 
         let report = f.file("report.txt");
         assert!(report.starts_with("REJECTED\n"));
+        let text = summary(&f);
+        assert!(text.contains("Candidate   REJECTED") && !text.contains("UNRESOLVED"));
+        assert!(text.contains(&format!("Research    INCOMPLETE   {stage}: {reason}.")));
+        assert!(text.contains("Replay      AVAILABLE") && text.contains("Evidence    VERIFIED"));
+        assert!(text.contains(&format!("{} worker attempts", index + 1)));
+        assert!(text.contains(&format!(
+            "usage reported for {index} of {} attempts",
+            index + 1
+        )));
+        assert!(details(&f).contains(&format!("{stage}  {reason}")));
+        verification::check_views(&f.out);
 
         for line in [
             "Research     INCOMPLETE".to_owned(),
@@ -201,6 +217,12 @@ fn a_failed_first_worker_still_leaves_the_question_unresolved() {
     assert_eq!(view["result"], "unresolved");
     assert_eq!(view["finding"]["stop_reason"], "worker_failed");
     assert_eq!(view["finding"]["correctness"], "rejected");
+    let text = summary(&f);
+    assert!(text.contains("Result      UNRESOLVED") && text.contains("Candidate   REJECTED"));
+    assert!(
+        text.contains("propose: worker failed") && text.contains("invalid provider event stream")
+    );
+    assert!(text.contains("Replay      REFUSED") && text.contains("1 worker attempt"));
     assert!(view["finding"].get("incomplete").is_none());
     assert!(refuse_before_execution(&f.out).contains("saved run"));
     f.calls(&CALLS[..4]);

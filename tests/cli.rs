@@ -35,6 +35,30 @@ fn inspect(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn verify_rejects_conflicts_before_looking_for_a_bundle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = inspect(tmp.path(), &["verify", "--help"]);
+
+    for flag in ["--details", "--verbose", "--json"] {
+        assert!(help.contains(flag));
+    }
+
+    for (left, right) in [
+        ("--details", "--verbose"),
+        ("--details", "--json"),
+        ("--verbose", "--json"),
+    ] {
+        let result = offline(tmp.path(), &["verify", left, "missing", right]);
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(message.contains(left) && message.contains(right));
+    }
+
+    assert!(tmp.path().read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn nested_and_explicit_previews_are_offline_stable_and_preserve_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

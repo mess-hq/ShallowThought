@@ -4,6 +4,7 @@
 mod bounds;
 mod integrity;
 mod lifecycle;
+mod manual;
 
 use super::*;
 
@@ -265,7 +266,10 @@ fn a_different_rival_changes_the_test_but_prose_and_row_order_do_not() {
                     .reverse();
             }
             _ => {
-                rival["explanations"][0]["explanation"] = json!("Choose tail. Do not check right.")
+                rival["explanations"][0]["explanation"] = json!(format!(
+                    "Choose tail.\nDo not check right.\t\"é\" {}END",
+                    "界".repeat(300)
+                ))
             }
         }
 
@@ -295,6 +299,7 @@ fn a_different_rival_changes_the_test_but_prose_and_row_order_do_not() {
             f.calls(&[&CALLS[..7], &["original tail", "narrow tail", "research"]].concat());
         } else {
             assert_eq!(decisions[1]["selection"]["probe"], "right");
+            bounds::check_claim(&f, change == "prose");
             f.calls(CALLS);
         }
     }
@@ -326,6 +331,8 @@ fn losing_both_explanations_requires_two_new_rows_and_only_one_more_test() {
         } else {
             assert_eq!(view["finding"]["survivors"], json!([]));
             assert_eq!(view["finding"]["stop_reason"], "insufficient_explanations");
+            assert!(summary(&f).contains("No tested explanation still fits."));
+            assert!(summary(&f).contains("5 explanations tested · 5 ruled out · 0 still fit"));
         }
 
         f.calls(CALLS);
@@ -361,6 +368,11 @@ fn omit_an_exhausted_turn_but_keep_a_reasoned_abstention_replayable() {
         let view = settled(&f);
         assert_eq!(view["result"], "rejected");
         let count = if exhausted { 9 } else { 7 };
+        assert!(summary(&f).contains(if exhausted {
+            "No unused input remained."
+        } else {
+            "ABSTAINED"
+        }));
         f.calls(&CALLS[..count]);
         assert_eq!(
             view["finding"]["stop_reason"],

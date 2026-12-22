@@ -3,12 +3,14 @@
 
 mod checks;
 mod evidence;
+mod inspection;
 mod render;
 pub(super) mod research;
 mod selection;
 
 pub(super) use checks::{assess_probes, repeat};
 pub(super) use evidence::{Choice, Finding, Selection, Turn};
+pub(super) use inspection::inspect;
 pub(super) use render::report;
 
 use std::collections::BTreeSet;

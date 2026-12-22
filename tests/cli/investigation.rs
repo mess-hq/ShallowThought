@@ -1,7 +1,9 @@
-//! Preview and approval through the executable, with no tools on PATH.
+//! Preview, approval and offline verification through the executable.
 
 #[path = "investigation/research.rs"]
 mod research;
+
+use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 use serde_json::{Value, json};
@@ -36,6 +38,80 @@ fn project() -> tempfile::TempDir {
 
 fn preview(dir: &Path) -> Value {
     serde_json::from_str(&inspect(dir, &["plan", "quoting", "--json"])).unwrap()
+}
+
+fn unresolved_copy() -> tempfile::TempDir {
+    let tmp = project();
+    let root = tmp.path();
+    let plan = preview(root);
+
+    // Admission fingerprints both tools. The fixture launcher exits
+    // before using either one, leaving a valid unresolved investigation.
+    for name in ["go", "mv"] {
+        let tool = root.join(name);
+        fs::write(&tool, "#!/bin/sh\nexit 99\n").unwrap();
+        fs::set_permissions(tool, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    let run = Command::new(env!("CARGO_BIN_EXE_tho"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("PATH", root)
+        .args([
+            "run",
+            "quoting",
+            "--approve-plan",
+            plan["plan_id"].as_str().unwrap(),
+            "--foreground",
+            "--out",
+            "result",
+        ])
+        .output()
+        .unwrap();
+    let stopped = offline(root, &["daemon", "stop"]);
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    assert!(stopped.status.success(), "{run:?}, {stopped:?}");
+    assert!(root.join("result").is_dir(), "{run:?}");
+    let copy = tempfile::tempdir().unwrap();
+    fs::rename(root.join("result"), copy.path().join("bundle")).unwrap();
+    copy
+}
+
+#[test]
+fn verify_reads_an_unresolved_copy_without_the_project_or_daemon() {
+    let copy = unresolved_copy();
+    let root = copy.path();
+    let summary = inspect(root, &["verify", "bundle"]);
+    assert!(summary.contains("Result      UNRESOLVED") && summary.contains("Evidence    VERIFIED"));
+    assert!(
+        summary.contains("Replay      REFUSED") && summary.contains("No predictions were tested.")
+    );
+    let details = inspect(root, &["verify", "bundle", "--details"]);
+    assert!(details.contains("Checks in order") && details.contains("reference  untested"));
+    let report = fs::read_to_string(root.join("bundle/report.txt")).unwrap();
+    assert_eq!(
+        inspect(root, &["verify", "bundle", "--verbose"]),
+        format!("VERIFIED — saved evidence only\n{}\n", report.trim_end())
+    );
+    let json = inspect(root, &["verify", "bundle", "--json"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&json).unwrap()["verdict"],
+        "unresolved"
+    );
+
+    fs::write(root.join("bundle/report.txt"), format!("{report}\n")).unwrap();
+
+    for flag in [None, Some("--details"), Some("--verbose"), Some("--json")] {
+        let mut args = vec!["verify", "bundle"];
+        args.extend(flag);
+        let bad = offline(root, &args);
+        assert_eq!(bad.status.code(), Some(1));
+        assert!(bad.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("report.txt"));
+    }
+
+    assert!(!root.join(".tho").exists());
 }
 
 #[test]

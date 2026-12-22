@@ -13,9 +13,12 @@ mod review;
 pub(crate) mod service;
 mod store;
 mod unique;
+mod verification;
 pub(crate) mod worker;
 
 pub use recovery::{resume, status};
+pub use verification::verify;
+pub(crate) use verification::{VerifyView, verify_as};
 #[cfg(test)]
 mod tests;
 
@@ -270,38 +273,6 @@ fn claim_preview(claim: &str) -> String {
     }
 
     text.push('"');
-    text
-}
-
-/// Recompute the saved result and check the rendered report. No execution,
-/// private state or work tree is needed, even for an unresolved run.
-pub fn verify(bundle: &Path, json: bool) -> Result<String, Error> {
-    let saved = Saved::open(bundle)?;
-    Review::saved(&saved)?;
-
-    if json {
-        return Ok(serde_json::to_string(&saved.record)?);
-    }
-
-    Ok(format!(
-        "VERIFIED — saved evidence only\n{}",
-        displayed(String::from_utf8_lossy(&saved.report).trim_end())
-    ))
-}
-
-// Reports are compared byte for byte, so older formats must keep their raw
-// diagnostics. Show those bytes without letting a terminal act on them.
-fn displayed(report: &str) -> String {
-    let mut text = String::with_capacity(report.len());
-
-    for ch in report.chars() {
-        if matches!(ch, '\n' | '\t') || printable(ch) {
-            text.push(ch);
-        } else {
-            text.extend(ch.escape_debug());
-        }
-    }
-
     text
 }
 

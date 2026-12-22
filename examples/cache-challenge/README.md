@@ -18,10 +18,13 @@ No account, network service or model is needed.
 ```sh
 cargo build --locked --release
 out=$(mktemp -d)
+export THO_HOME="$out/home"
 python3 -B examples/cache-challenge/run.py "$out/cache"
-cat "$out/cache/planted/plan.txt"
-cat "$out/cache/planted/bundle/report.txt"
-target/release/tho verify "$out/cache/planted/bundle" --json
+bundle="$out/cache/planted/bundle"
+target/release/tho verify "$bundle"
+target/release/tho verify "$bundle" --details
+target/release/tho verify "$bundle" --verbose
+target/release/tho verify "$bundle" --json
 ```
 
 The driver previews and approves only these disposable fixtures, submits
@@ -43,6 +46,45 @@ bytes. Only the owner chooses a probe.
 
 ## Read the planted result
 
+Start with the default view. Here is one offline run. Worker time varies
+between runs and stays fixed when you inspect the same bundle again.
+
+```text
+Why did the last lookup miss a recently used plan?
+
+Candidate   REJECTED     3 of 4 observed outputs differed from the reference.
+Research    COMPLETE     The one permitted reopening was used.
+Evidence    VERIFIED     Saved files checked. No code executed.
+
+Only "oldest" still fits (2 predictions tested).
+Worker claim
+  "A hit on the oldest resident skips the refresh, even before capacity."
+
+What changed the answer
+  incident  At byte offset 5 the candidate returned 00. Expected 01.
+  r5        Only fifo survived the test of 3 explanations.
+  r4        The candidate matched the reference and ruled out fifo.
+  r6        Ruled out full-only. Only oldest still fit.
+
+5 explanations tested · 4 ruled out · 1 still fits
+4 inputs unchecked · Root cause unconfirmed
+
+3 worker attempts · 0.237 s total · Token usage unknown · Billed cost unknown
+Use --details for the checks or --verbose for the audit record.
+```
+
+Use `--details` to check the turning point at `r4`. The final byte at
+zero-based offset 6 is a hit. Here are the relevant lines.
+
+```text
+    Reference  [00, 00, 00, 01, 00, 00, 01]
+    Candidate  [00, 00, 00, 01, 00, 00, 01]
+    Output matched the reference.
+    fifo predicted [00, 00, 00, 01, 00, 00, 00] (contradicted)
+      First difference at byte offset 6. fifo predicted 00, candidate returned 01.
+    oldest predicted [00, 00, 00, 01, 00, 00, 01] (matched)
+```
+
 1. **Incident** returns `000100` against LRU's `000101`. The implementation
    is **REJECTED**. No later match can erase that observation.
 2. **Propose** selects `r5`, the only three-way split. The result
@@ -58,7 +100,8 @@ bytes. Only the owner chooses a probe.
    the full-only prediction `001001`. The full-only control returns
    `001001`. The policy stops after this test.
 
-The oldest-slot rule remains consistent with the planted observations.
+Only `r4` and `r6` tested the oldest-slot prediction. The worker proposed
+it after `r5`. It remains consistent with both observations.
 The cause is open. Traces `r1`, `r2`, `r3` and `r7` remain unchecked.
 
 ## Check recovery and the copy
@@ -75,9 +118,14 @@ two Go checks remain. See [the policy](../../docs/investigations.md#challenge-th
 for earlier interruptions and the two grants needed at an unstarted turn.
 
 The driver removes each original project, worker and run state before
-verifying the copy. Verification launches nothing. Trusted replay executes
-only the recorded local checks. Inspect `replay.jsonl` and `replay.txt`
-separately from the original counts.
+verifying the copy. It checks all four views twice for identical output,
+unchanged bundle bytes and zero launches. Inspect `summary.txt`,
+`details.txt`, `verbose.txt` and `verified.json` alongside each copy.
+Use `--verbose` for the previous audit text and `--json` for automation.
+[Fixed experiments and investigations](../../docs/investigations.md#read-a-verified-result)
+share the same verification checks. Trusted replay then executes only the
+recorded local checks. Inspect `replay.jsonl` and `replay.txt` separately
+from the original counts.
 
 ## Open question
 

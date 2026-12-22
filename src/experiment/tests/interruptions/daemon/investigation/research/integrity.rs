@@ -12,6 +12,7 @@ fn copied_research_replays_in_order_without_the_original_worker_or_private_state
     let copy = tmp.path().join("copy");
     copy_files(&f.out, &copy);
     drop(f);
+    verification::check_views(&copy);
 
     let verified = status_json(
         command(tmp.path(), "cli")

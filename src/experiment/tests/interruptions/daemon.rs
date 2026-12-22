@@ -128,6 +128,7 @@ fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
     };
 
     for (name, verdict) in [(passing, "PASSED"), (rejected, "REJECTED")] {
+        verification::check_views(&dest.join(name));
         let result = replay(name);
         assert!(result.status.success(), "{result:?}");
         let text = String::from_utf8(result.stdout).unwrap();

@@ -9,7 +9,7 @@ use super::evidence::{Choice, Finding, Observation, Stop};
 use super::{Rule, Spec};
 
 impl Rule {
-    fn describe(self) -> &'static str {
+    pub(super) fn describe(self) -> &'static str {
         match self {
             Self::MinimaxV1 => {
                 "minimax-v1 minimizes the worst-case number of survivors. Ties go to the lowest probe ID."
@@ -310,7 +310,7 @@ pub(in crate::experiment) fn report(
     )
 }
 
-fn verdict(value: Verdict) -> &'static str {
+pub(super) fn verdict(value: Verdict) -> &'static str {
     match value {
         Verdict::Passed => "PASSED",
         Verdict::Rejected => "REJECTED",

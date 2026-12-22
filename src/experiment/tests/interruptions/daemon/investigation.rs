@@ -4,6 +4,7 @@
 use super::*;
 
 mod go;
+mod inspection;
 mod integrity;
 mod lifecycle;
 mod research;
@@ -111,6 +112,14 @@ fn approved_run(f: &Fixture) -> String {
     let preview: Value = serde_json::from_str(&plan).unwrap();
     let approved = preview["plan_id"].as_str().unwrap();
     format!("tho run choose --project source/tho.toml --out result --approve-plan {approved}")
+}
+
+fn summary(f: &Fixture) -> String {
+    verify_as(&f.out, VerifyView::Summary).unwrap()
+}
+
+fn details(f: &Fixture) -> String {
+    verify_as(&f.out, VerifyView::Details).unwrap()
 }
 
 fn submit(f: &Fixture) -> Value {
