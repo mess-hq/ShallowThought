@@ -107,6 +107,7 @@ struct Selection {
 #[group(id = "generation", multiple = false)]
 struct Generation {
     /// Authorize one generation or the reviewed Codex research turns (up to three with challenge-v1).
+    /// An approved brief-v1 plan also permits one final read-only interpretation.
     #[arg(long, value_enum)]
     allow_provider: Option<Provider>,
     /// Legacy Codex generation alias. Research requires --allow-provider codex.
@@ -124,7 +125,7 @@ impl Generation {
 #[derive(Debug, clap::Args)]
 #[group(id = "view", multiple = false)]
 struct VerifyOptions {
-    /// Show explanations, checks, predictions, selection scores and attempts.
+    /// Show explanations, citations, checks, predictions, selection scores and attempts.
     #[arg(long)]
     details: bool,
     /// Show the original audit report with provenance and limitations.
@@ -170,6 +171,9 @@ enum Command {
         environment: Option<PathBuf>,
     },
     /// Preview a named campaign without running any code.
+    ///
+    /// With challenge-v1, synthesis = "brief-v1" adds one optional final
+    /// interpretation. Review the disclosure and limits before approving.
     Plan {
         campaign: String,
         #[command(flatten)]
@@ -249,6 +253,9 @@ enum Command {
         run_id: String,
     },
     /// Continue a managed assignment, trusted local run or publication.
+    ///
+    /// After research finishes, --trust-local alone publishes without an unstarted
+    /// brief. Add --allow-provider codex with the matching environment to request it.
     Resume {
         /// Allow the frozen code to execute with your local permissions.
         #[arg(
@@ -277,11 +284,13 @@ enum Command {
         run_id: String,
         attempt_id: String,
     },
-    /// Check saved evidence without execution. Summarize investigations (v6–v8).
+    /// Check saved evidence without execution. Summarize investigations (v6–v9).
     ///
     /// Fixed experiments (v1–v5) keep their audit report in all text views.
     /// Success means the saved evidence checks out, even for a rejection
     /// or an unresolved run. Choose at most one output option.
+    /// A saved brief-v1 answer is worker interpretation. Verification checks
+    /// its citations. The cause remains unconfirmed. No view contacts a provider.
     Verify {
         bundle: PathBuf,
         #[command(flatten)]

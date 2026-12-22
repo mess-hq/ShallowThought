@@ -261,7 +261,7 @@ before sharing. Checksums detect damage and cannot establish authorship.
 ## Read a verified result
 
 Copy just the bundle and run `tho verify BUNDLE`. For investigation records
-(v6–v8), the default text now starts with the question and the result.
+(v6–v9), the default text starts with the question and the result.
 The [offline cache example](../examples/cache-challenge/README.md#read-the-planted-result)
 shows how a check that **matched** the reference ruled out a worker's
 explanation while the original rejection stood.
@@ -294,7 +294,7 @@ even if a check started.
 
 Supplied predictions (v6) can be tested by the first observation. The
 summary shows what that check ruled out along with any mismatch. A worker
-claim (v7 or v8) can only be tested by a later observation with unchanged
+claim (v7–v9) can only be tested by a later observation with unchanged
 input. A frozen choice alone tests nothing. The summary counts each
 tested explanation once. A surviving prediction establishes consistency
 on those checks. The cause remains open.
@@ -304,6 +304,13 @@ attempts. It excludes local checks and time between turns. Token totals
 use reported input and output counts. Cached input and reasoning output
 are already included. If only some attempts report usage, the summary
 labels that coverage. Actual billed cost remains unknown.
+
+With [synthesis enabled](#explain-the-finding), the report counts research
+and synthesis attempts separately and adds both to the time and token totals.
+Lines prefixed with `>` quote a worker. The engine supplies the status lines,
+check results and surviving set. Use `--details` for each citation's exact
+relationship, check number and capture files, and for the original claim
+with control characters escaped.
 
 For the previous audit text, use `tho verify BUNDLE --verbose`. Fixed
 experiments (v1–v5) show that report in every text view. The Rust
@@ -406,7 +413,7 @@ downtime. An unconfirmed launch blocks further attempts and the slot.
 JSON readers disagree about which value of a repeated key counts. Each
 prediction, finding and `input_sha256` map must therefore name a key once.
 Verification, replay and recovery refuse a repeat, even with an equal value
-or a different escape spelling. The `input_sha256` rule covers v1–v8 records.
+or a different escape spelling. The `input_sha256` rule covers v1–v9 records.
 `tho` has never written a repeated key, so its own records are unaffected.
 
 Copy just the bundle and run `tho verify BUNDLE --json`. This checks the
@@ -579,7 +586,7 @@ reply and choice together before starting a fresh baseline. Only a
 later verified observation tests those predictions.
 
 Inspect `turns` and `finding.decisions` in status JSON or under
-`investigation` in the v8 record. They preserve the chain of attempts,
+`investigation` in the v8 or v9 record. They preserve the chain of attempts,
 public requests, replies, scores, selected inputs and predictions.
 `finding.pending_research` identifies the next worker stage. A reasoned
 abstention, insufficient explanations and exhausted inputs are distinct
@@ -612,6 +619,96 @@ original `--environment FILE`. The deadline never resets. An uncertain intent bl
 after expiry. Verification reconstructs each turn from earlier evidence
 without a worker. Trusted replay uses the recorded pairs in order and
 stops on the first disagreement.
+
+## Explain the finding
+
+For one optional answer to the original question, add `synthesis` to
+the existing challenge campaign. Keep its public requirements and framing.
+Try the [offline comparison](../examples/cache-challenge/README.md#compare-the-answers)
+with the executable double first.
+
+```toml
+[investigation.research]
+policy = "challenge-v1"
+synthesis = "brief-v1"
+requirements = "Return ten times the input byte. Preserve the input."
+framing = "One unsigned byte in and one unsigned byte out."
+```
+
+Omit `synthesis` to keep v8. The opt-in requires a **new v9 approval**
+and the matching `--allow-provider codex` grant. Inspect `tho plan CAMPAIGN`
+and its `--json` view. The plan ID covers the runtime, public disclosure,
+eligibility, limits, instructions and schema digests. The same slot and
+deadline cover up to three research attempts, four probes including the
+incident and one fresh, read-only Codex synthesis attempt. Research gets
+the full budget. Synthesis gets at most 60 seconds of what remains,
+including downtime. It can consume quota. The application supplies no
+retry, alternate model, tools or further probe. Provider retries and billed
+cost remain unknown.
+
+The owner finishes the assessment and commits a checkpoint first. A
+completed challenge must have tested at least one frozen prediction on
+unchanged input. There may be one, several or zero survivors. A first
+match, mutation, research abstention, incomplete research, unresolved
+result or missing usable test skips the worker. Status and the v9 record
+give the reason.
+
+### What a citation means
+
+The worker starts with only the [response schema](../src/experiment/investigation/synthesis/response.schema.json)
+in its workspace. The request carries the public question and rules,
+checked observations in order, attributed claims and their **tested**
+predictions, survivors, the stop reason, remaining uncertainty and the
+response contract. Embedded text is data. There is no source, unchecked
+outcome, private state, transcript, credential, path or raw diagnostic in
+the handoff. Keep sensitive information out of public inputs.
+
+| Citation in the planted run | What verification can check |
+| --- | --- |
+| `observed(incident)` | The recorded input and the two verified outputs. |
+| `contradicted(fifo,r4)` | The candidate matched the reference and differed from FIFO's frozen prediction. |
+| `matched(oldest,r6)` | The candidate matched the prediction even though it differed from the reference. |
+| `matched(oldest,r5)` | Invalid. The worker introduced this explanation after observing r5. |
+
+The v1 reply echoes the request's `parent`, a SHA-256 of the compact
+request with that field empty. An answer must cite the incident, each
+overturned incumbent and a prediction tested at the last check. It can
+suggest one cited check and say which uncertainty it addresses. A worker
+can instead abstain with a reason. Answers and reasons are limited to
+240 UTF-8 bytes, checks to 96, uncertainty to 80 and each citation list to
+eight distinct IDs. The request must fit 64 KiB before dispatch. The
+reply limit is 4 KiB and the existing 64 KiB per-stream limit still applies.
+
+**Valid references do not establish a cause.** Even a misleading sentence
+can cite a real test. Treat all quoted text as interpretation and each
+suggestion as a proposal for human review. Nothing in the reply can select
+another input, change the verdict or authorize an action.
+
+### Return after a disconnect
+
+Use `tho status RUN_ID --json` to see the completed finding and
+`synthesis` checkpoint. The state `synthesizing` means the experiments
+have finished. The original clock continues while the client is away.
+
+| Last committed state | What happens next |
+| --- | --- |
+| Ready, no intent | A restarted owner has no grant. Use `tho resume --trust-local RUN_ID` for local publication alone. To spend the unstarted attempt, add `--allow-provider codex` with the matching operator settings. |
+| Intent without confirmed completion | The finding remains visible. An uncertain launch blocks the slot and redispatch, even after expiry. Preserve the journal and scratch for reconciliation. |
+| Settled or publication interrupted | The owner reuses the saved outcome and reconciles the destination without launching another child. |
+
+An abstention, malformed or incorrectly cited answer, different observed
+model, process or quota failure, cancellation or expiry during synthesis
+leaves the completed finding and replay eligibility intact. The summary
+shows the deterministic report and a short reason. Earlier cancellations
+and expiries still stop the investigation.
+
+The v9 record binds the checkpoint to the run, plan, local captures,
+research turns and final finding. It stores the request digest, admitted
+reply, requested and observed model, elapsed time, disposition and known
+usage. Invalid messages leave a reason, byte count and digest. Verification
+rebuilds the request from the checked history without a clock or private
+state. A damaged accepted reply fails verification before any finding is
+printed or replay starts. Reading the bundle never calls a provider.
 
 ## Submit, recover and replay
 

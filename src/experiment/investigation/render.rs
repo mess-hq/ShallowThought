@@ -292,6 +292,10 @@ pub(in crate::experiment) fn report(
         }
     }
 
+    if let Some(checkpoint) = &evidence.synthesis {
+        turn.push_str(&format!("\n{}", checkpoint.audit()));
+    }
+
     format!(
         "{}\nRun          {} (deadline {} Unix ms)\nApproved plan {}\nBuild        {}\n{}{turn}\n\n{}\n\n\
          Frozen probes and expectations in contract.json\n\

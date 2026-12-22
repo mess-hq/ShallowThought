@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{
     Error, Step, Verdict,
-    investigation::{Finding, research},
+    investigation::{Finding, research, synthesis},
     process::Status,
     recovery::{self, Destination, Progress},
     store::{Intent, Managed, Store, now_ms},
@@ -135,6 +135,8 @@ pub(super) struct Snapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     turns: Vec<research::Attempt>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    synthesis: Option<synthesis::Checkpoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     approved_candidate_sha256: Option<String>,
     step: Option<String>,
     attempt_id: Option<String>,
@@ -218,6 +220,18 @@ impl Snapshot {
                     Some(finding),
                 )
             }
+            Progress::Synthesis(review) => {
+                let phase = j
+                    .synthesis
+                    .as_ref()
+                    .map_or_else(|| "recording final result".into(), |s| s.description());
+                (
+                    Some("synthesis".into()),
+                    Some(review.verdict()),
+                    Some(format!("experiments finished, synthesis {phase}")),
+                    review.into_finding(),
+                )
+            }
             Progress::Need(step, finding) => {
                 let detail = finding
                     .as_ref()
@@ -257,11 +271,12 @@ impl Snapshot {
         let retry = j
             .retry_id()
             .map(|attempt| format!("tho retry --trust-local {} {attempt}", j.run_id));
+        let resting = if paused { "paused" } else { "interrupted" };
         let instruction;
         let (state, next) = if pending && !active {
             (
                 "blocked",
-                if j.pending_worker().is_some() || j.pending_research().is_some() {
+                if j.worker_outstanding() {
                     worker::UNCERTAIN
                 } else {
                     recovery::UNCERTAIN
@@ -310,6 +325,17 @@ impl Snapshot {
                     ),
                 ),
             }
+        } else if required.as_deref() == Some("synthesis") && active {
+            (
+                "synthesizing",
+                "experiments finished. Wait for the optional explanation",
+            )
+        } else if required.as_deref() == Some("synthesis") {
+            instruction = format!(
+                "tho resume --trust-local {} publishes without synthesis. To authorize it, add --allow-provider codex with the matching environment",
+                j.run_id
+            );
+            (resting, instruction.as_str())
         } else if result.is_some() {
             if active {
                 ("publishing", "wait for publication")
@@ -333,10 +359,7 @@ impl Snapshot {
                 "unstarted research turn. Only with approval and the original environment use tho resume --trust-local --allow-provider codex {}",
                 j.run_id
             );
-            (
-                if paused { "paused" } else { "interrupted" },
-                instruction.as_str(),
-            )
+            (resting, instruction.as_str())
         } else if let Some(live) = j.assignment().and_then(|task| task.runtime.live()) {
             instruction = if j.input_sha256.contains_key("candidate") {
                 format!(
@@ -350,13 +373,10 @@ impl Snapshot {
                     j.run_id
                 )
             };
-            (
-                if paused { "paused" } else { "interrupted" },
-                instruction.as_str(),
-            )
+            (resting, instruction.as_str())
         } else {
             (
-                if paused { "paused" } else { "interrupted" },
+                resting,
                 "resume --trust-local by ID after checking the original build and tools",
             )
         };
@@ -375,6 +395,7 @@ impl Snapshot {
                         .map_or(c.intent.step == Step::Candidate, |id| c.intent.id == *id)
                 })
         });
+        let synthesis_attempt = j.synthesis.as_ref().and_then(|s| s.attempt());
         Ok(Self {
             service_health: "ready".into(),
             run_id: j.run_id.clone(),
@@ -397,6 +418,7 @@ impl Snapshot {
             worker: WorkerView::read(store),
             research: j.research.clone(),
             turns: j.turns.clone(),
+            synthesis: j.synthesis.clone(),
             finding,
             approved_candidate_sha256: j.approved_candidate_sha256.clone(),
             outstanding: match j.pending_worker() {
@@ -414,14 +436,24 @@ impl Snapshot {
                         started_ms: a.started_unix_ms,
                         owner: a.owner.clone(),
                     })
+                    .or_else(|| {
+                        j.pending_synthesis().map(|a| Outstanding::Worker {
+                            id: a.id.clone(),
+                            step: "synthesis".into(),
+                            started_ms: a.started_unix_ms,
+                            owner: a.owner.clone(),
+                        })
+                    })
                     .or_else(|| j.pending.clone().map(Outstanding::Evaluator)),
             },
-            step: recent_turn
-                .map(|_| "research".into())
+            step: synthesis_attempt
+                .map(|_| "synthesis".into())
+                .or_else(|| recent_turn.map(|_| "research".into()))
                 .or_else(|| attempt.map(|i| i.step.name().into()))
                 .or_else(|| writer.map(|_| "worker".into())),
-            attempt_id: recent_turn
+            attempt_id: synthesis_attempt
                 .map(|a| a.id.clone())
+                .or_else(|| recent_turn.map(|a| a.id.clone()))
                 .or_else(|| attempt.map(|i| i.id.clone()))
                 .or_else(|| writer.map(|a| a.id.clone())),
             required,
@@ -459,6 +491,7 @@ impl Snapshot {
         self.service_health = "offline".into();
 
         if !self.complete()
+            && self.required.as_deref() != Some("synthesis")
             && self.cleanup == "confirmed"
             && !matches!(
                 self.publication,
@@ -477,7 +510,7 @@ impl Snapshot {
     pub fn watching(&self) -> bool {
         matches!(
             self.state.as_str(),
-            "running" | "cancelling" | "pause_pending" | "publishing" | "settling"
+            "running" | "synthesizing" | "cancelling" | "pause_pending" | "publishing" | "settling"
         )
     }
 
@@ -580,6 +613,10 @@ impl Snapshot {
             lines.push(turn.describe());
         }
 
+        if let Some(checkpoint) = &self.synthesis {
+            lines.push(checkpoint.audit());
+        }
+
         if let Some(finding) = &self.finding {
             lines.push(finding.describe());
         }
@@ -651,6 +688,7 @@ pub(super) fn discover(
                         view.finding = None;
                         view.research = None;
                         view.turns.clear();
+                        view.synthesis = None;
                         Listing::Run(Box::new(view))
                     }
                     Err(e) => Listing::Unavailable {

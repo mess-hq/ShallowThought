@@ -3,6 +3,7 @@
 //! losing the last intent must never look like permission to launch again.
 
 mod research;
+mod synthesis;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -97,6 +98,8 @@ pub(super) struct Journal {
     pub turns: Vec<investigation::research::Attempt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<investigation::Choice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synthesis: Option<investigation::synthesis::Checkpoint>,
     pub completed: Vec<Completed>,
     pub pending: Option<Intent>,
     pub publication: Option<Publication>,
@@ -177,9 +180,13 @@ impl Journal {
     }
 
     pub fn outstanding(&self) -> bool {
-        self.pending.is_some()
-            || self.pending_worker().is_some()
+        self.pending.is_some() || self.worker_outstanding()
+    }
+
+    pub fn worker_outstanding(&self) -> bool {
+        self.pending_worker().is_some()
             || self.pending_research().is_some()
+            || self.pending_synthesis().is_some()
     }
 
     pub fn retry_id(&self) -> Option<&str> {
@@ -406,6 +413,7 @@ impl Store {
             research: None,
             turns: Vec::new(),
             decisions: Vec::new(),
+            synthesis: None,
             completed: vec![],
             pending: None,
             publication: None,
@@ -471,7 +479,7 @@ impl Store {
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
 
-        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=8) {
+        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=9) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -597,7 +605,10 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
     let version = journal.investigation().map(investigation::Spec::version);
 
     if (journal.research.is_some() && version != Some(7))
-        || ((!journal.turns.is_empty() || !journal.decisions.is_empty()) && version != Some(8))
+        || ((!journal.turns.is_empty() || !journal.decisions.is_empty())
+            && !matches!(version, Some(8 | 9)))
+        || (journal.synthesis.is_some() && version != Some(9))
+        || (version == Some(9) && journal.publication.is_some() && journal.synthesis.is_none())
         || journal.turns.len() > investigation::research::MAX_TURNS
     {
         return Err(Error::Invalid("unexpected research attempt".into()));
@@ -631,7 +642,7 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         return Err(Error::Invalid("invalid recovery capture limits".into()));
     }
 
-    if journal.research.is_some() || version == Some(8) {
+    if journal.research.is_some() || matches!(version, Some(8 | 9)) {
         Review::journal(journal, material.contract())?;
     }
 
@@ -688,6 +699,13 @@ impl Store {
     // stale writer cannot roll back a completion or charge elapsed time twice.
     pub fn save(&mut self) -> Result<(), Error> {
         self.checksum = Self::update(&self.db, &self.journal, &self.checksum)?;
+        Ok(())
+    }
+
+    fn commit(&mut self, next: Journal) -> Result<(), Error> {
+        let checksum = Self::update(&self.db, &next, &self.checksum)?;
+        self.checksum = checksum;
+        self.journal = next;
         Ok(())
     }
 

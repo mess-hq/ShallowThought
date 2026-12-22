@@ -3,10 +3,12 @@
 
 mod checks;
 mod evidence;
+mod history;
 mod inspection;
 mod render;
 pub(super) mod research;
 mod selection;
+pub(super) mod synthesis;
 
 #[cfg(test)]
 #[path = "../../../examples/sweep-92/mod.rs"]
@@ -29,6 +31,7 @@ use selection::Predictions;
 // Keep the decision, complete observations and the portable report
 // bounded independently of the legacy evaluator's larger stream limit.
 const SAMPLE_LIMIT: usize = 1024;
+const TEXT_LIMIT: usize = 4096;
 const COUNT_LIMIT: usize = 16;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -94,7 +97,7 @@ impl Spec {
     pub fn version(&self) -> u32 {
         self.research
             .as_ref()
-            .map_or(6, |policy| policy.terms().record_version)
+            .map_or(6, research::Policy::record_version)
     }
 
     pub fn challenges(&self) -> bool {
@@ -107,7 +110,7 @@ impl Spec {
         let valid_count = 2..=COUNT_LIMIT;
 
         if self.question.trim().is_empty()
-            || self.question.len() > 4096
+            || self.question.len() > TEXT_LIMIT
             || self.predictions.is_some() == self.research.is_some()
             || self
                 .predictions

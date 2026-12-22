@@ -1,6 +1,8 @@
 //! SIGKILL after selection, with real Go and an independent log of the
 //! projected input and implementation that reached each check.
 
+mod synthesis;
+
 use super::*;
 
 fn tools(dir: &Path) -> std::ffi::OsString {
@@ -207,6 +209,16 @@ fn check_copy(f: Fixture, wrapper: &Path, control: &str, after: &Value, expected
     assert_eq!(verified["investigation"]["finding"], after["finding"]);
     assert_eq!(verified["investigation"]["research"], after["research"]);
     assert_eq!(verified["investigation"]["turns"], after["turns"]);
+    assert_eq!(verified["investigation"]["synthesis"], after["synthesis"]);
+
+    if verified["version"] == 9 {
+        for flags in [vec![], vec!["--details"], vec!["--verbose"]] {
+            let args = [&["verify", "saved"][..], &flags].concat();
+            let first = execute(&args);
+            assert_eq!(execute(&args), first);
+        }
+    }
+
     assert_eq!(calls(&logger), expected);
     let replay = execute(&["replay", "--trust-local", "saved"]);
     assert!(replay.contains("REPLAY AGREES") && replay.contains("REJECTED"));
@@ -215,7 +227,7 @@ fn check_copy(f: Fixture, wrapper: &Path, control: &str, after: &Value, expected
     all.extend(
         expected
             .into_iter()
-            .filter(|call| call["action"] != "research"),
+            .filter(|call| call["action"] == "check" || call["action"] == "version"),
     );
     assert_eq!(calls(&logger), all);
     assert!(!away.join(".tho").exists());
@@ -243,38 +255,12 @@ fn research_go_owner_loss() {
 #[ignore = "offline Go, Python 3.11+ and an executable Codex double after a release build"]
 fn cache_go_owner_loss_after_reopening() {
     let f = Fixture::new();
-    let lab = f.root.path().join("lab");
-    let prepared = Command::new("python3")
-        .args(["-B", "examples/cache-challenge/lab.py", "planted"])
-        .arg(&lab)
-        .status()
-        .unwrap();
-    assert!(prepared.success());
-    let draft = lab.join("project");
-    let wrapper = lab.join("tools");
-    let preview = definition::preview(
-        Some(draft.join("tho.toml")),
-        &adopt(&f, &lab),
-        "cache",
-        true,
-    )
-    .unwrap();
-    let plan: Value = serde_json::from_str(&preview).unwrap();
+    let plan = cache_plan(&f, false);
+    let draft = f.root.path().join("lab/project");
+    let wrapper = f.root.path().join("lab/tools");
     let expected = cache_calls(&plan);
-    let checkpoint = "research-committed-3";
-    let mut owner = f.serve(checkpoint);
-    let submit = format!(
-        "tho run cache --project lab/project/tho.toml --approve-plan {} --allow-provider codex --out result --detach --json",
-        plan["plan_id"].as_str().unwrap()
-    );
-    let receipt = status_json(
-        f.client(&submit)
-            .env("PATH", tools(&wrapper))
-            .output()
-            .unwrap(),
-    );
+    let (mut owner, receipt) = start_cache(&f, &plan, "research-committed-3");
     let id = receipt["run_id"].as_str().unwrap();
-    owner.checkpoint(checkpoint);
     let before = f.snapshot();
     assert_eq!(
         before["finding"]["decisions"][2]["selection"]["probe"],
@@ -325,6 +311,42 @@ fn cache_go_owner_loss_after_reopening() {
         json!(calls(&wrapper))
     );
     check_copy(f, &wrapper, "planted", &after, expected);
+}
+
+fn cache_plan(f: &Fixture, synthesis: bool) -> Value {
+    let lab = f.root.path().join("lab");
+    let mut prepare = Command::new("python3");
+    prepare
+        .args(["-B", "examples/cache-challenge/lab.py", "planted"])
+        .arg(&lab);
+
+    if synthesis {
+        prepare.arg("--synthesis");
+    }
+
+    let prepared = prepare.status().unwrap();
+    assert!(prepared.success());
+    let draft = lab.join("project");
+    let preview =
+        definition::preview(Some(draft.join("tho.toml")), &adopt(f, &lab), "cache", true).unwrap();
+    serde_json::from_str(&preview).unwrap()
+}
+
+fn start_cache(f: &Fixture, plan: &Value, checkpoint: &str) -> (Daemon, Value) {
+    let wrapper = f.root.path().join("lab/tools");
+    let mut owner = f.serve(checkpoint);
+    let submit = format!(
+        "tho run cache --project lab/project/tho.toml --approve-plan {} --allow-provider codex --out result --detach --json",
+        plan["plan_id"].as_str().unwrap()
+    );
+    let receipt = status_json(
+        f.client(&submit)
+            .env("PATH", tools(&wrapper))
+            .output()
+            .unwrap(),
+    );
+    owner.checkpoint(checkpoint);
+    (owner, receipt)
 }
 
 fn cache_calls(plan: &Value) -> Vec<Value> {

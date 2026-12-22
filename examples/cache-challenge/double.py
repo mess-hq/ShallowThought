@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 
+SCRIPT = "normal"
 RULES = {
     "fifo": "Hits never change insertion order.",
     "key-one": "Hits refresh except when the key is 1.",
@@ -45,13 +46,18 @@ def cite(row):
     return {"probe": row["probe"], "first_difference": offset}
 
 
-def answer(request):
+def answer(request, script=SCRIPT):
     history = request["history"]
     seen = [request["first"], *history["observations"]]
     reply = dict(parent=history["parent"], citations=[cite(row) for row in seen],
                  abstention="", explanations=[])
     policies = {"propose": ["fifo", "key-one", "newest"], "challenge": ["oldest"],
                 "reopen": ["full-only"]}[history["stage"]]
+    if history["stage"] == "propose":
+        if script == "ambiguous":
+            policies = ["oldest", "full-only", "newest"]
+        elif script == "none":
+            policies = ["key-one", "newest"]
     survivor = history["survivor"]
     rows = [survivor["predictions"]] if survivor else []
     for rule in policies:
@@ -67,6 +73,54 @@ def answer(request):
     return reply
 
 
+def synthesize(request, script=SCRIPT):
+    """Script a short interpretation using only the supplied evidence and its IDs."""
+    reply = dict(version=1, parent=request["parent"], abstention="", answer="",
+                 citations=[], suggestion=None)
+    if script == "abstain":
+        reply["abstention"] = "The traces do not show the internal eviction order."
+        return reply
+
+    checks = request["observations"]
+    last = checks[-1]
+    survivors = request["survivors"]
+    reply["citations"] = list(request["required"])
+    for test in last["tests"]:
+        if (not survivors or test["claim"] in survivors) and test["fact"] not in reply["citations"]:
+            reply["citations"].append(test["fact"])
+    check = "Trace the eviction order just before and after the hit on 1."
+    uncertainty = "Does the oldest entry move to the back?"
+    if survivors == ["fifo"]:
+        text = ("The hit on key 1 may have left it first in line, so adding 4 would evict it. "
+                "Even a hit on a middle entry failed to protect it, as FIFO predicts.")
+        check = "Trace the position of key 2 after the cache hits it."
+        uncertainty = "Do hits ever change the insertion order?"
+    elif survivors == ["full-only"]:
+        text = ("The hit on key 1 may have left it first in line because the cache was full, "
+                "so adding 4 would evict it. A middle hit ruled out FIFO. Before capacity, a "
+                "hit appears to protect even the oldest entry.")
+        check = "Compare the oldest entry's position after a hit at sizes two and three."
+        uncertainty = "Does refresh stop only at capacity?"
+    elif survivors == ["oldest"]:
+        text = ("The hit on key 1 may have left it first in line, so adding 4 would evict it. "
+                "A hit appears to protect a middle entry, ruling out FIFO, but can leave the "
+                "oldest exposed even before capacity.")
+    elif len(survivors) > 1:
+        text = ("Adding 4 may have evicted 1 despite the hit. Both remaining rules allow this "
+                "when the cache is full. The next trace ruled out evicting the newest entry "
+                "but could not distinguish the two rules.")
+        check = "Trace a hit on the oldest entry before the cache fills."
+        uncertainty = "Does skipping refresh depend on capacity?"
+    else:
+        text = ("Adding 4 may have evicted 1, but both proposed rules failed on the next "
+                "trace. Neither explains the miss across the checked inputs.")
+    reply.update(answer=text, suggestion=dict(check=check, uncertainty=uncertainty,
+                 citations=[checks[0]["fact"], last["fact"]]))
+    if script == "bad-citation":
+        reply["citations"].append(f"matched(oldest,{checks[1]['probe']})")
+    return reply
+
+
 def main():
     tools = Path(__file__).resolve().parent
     raw = sys.stdin.buffer.read()
@@ -78,9 +132,10 @@ def main():
         raise SystemExit("unexpected working directory")
     if sys.argv[1] != "exec" or sys.argv[-3:] != ["--output-schema", schema.name, "-"]:
         raise SystemExit("unexpected protocol")
-    stage = request["history"]["stage"]
+    brief = request.get("stage") == "synthesis"
+    stage = "synthesis" if brief else request["history"]["stage"]
     with (tools / "calls.jsonl").open("a") as log:
-        print(json.dumps({"action": "research", "stage": stage}), file=log)
+        print(json.dumps({"action": "synthesis" if brief else "research", "stage": stage}), file=log)
     # Write once per stage. The next process has no need to read previous logs.
     with (tools / f"{stage}.stdin").open("xb") as log:
         log.write(raw)
@@ -88,8 +143,14 @@ def main():
         json.dump(dict(pid=os.getpid(), files=files, argv=sys.argv[1:],
                        schema_sha256=hashlib.sha256(schema.read_bytes()).hexdigest(),
                        stdin_sha256=hashlib.sha256(raw).hexdigest()), log)
-    final = dict(id="answer", type="agent_message", phase="final_answer",
-                 text=json.dumps(answer(request), separators=(",", ":")))
+    if brief and SCRIPT == "quota":
+        print(json.dumps(dict(type="error", message="quota exhausted")))
+        raise SystemExit(1)
+    reply = synthesize(request) if brief else answer(request)
+    text = json.dumps(reply, separators=(",", ":"))
+    if brief and SCRIPT == "malformed":
+        text = '{"version":1,' + text[1:]
+    final = dict(id="answer", type="agent_message", phase="final_answer", text=text)
     for event in [
         dict(type="thread.started", thread_id="offline"),
         dict(type="turn.started", model="offline-double"),

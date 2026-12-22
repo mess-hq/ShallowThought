@@ -276,23 +276,11 @@ impl Completion {
             _ if self.status == Status::Cancelled => Err(inconsistent()),
             Disposition::Expired if expired => Ok(None),
             _ if expired => Err(inconsistent()),
-            Disposition::Failed(FailureKind::Protocol | FailureKind::Model)
-                if self.status != Status::Exit(0) =>
+            Disposition::Failed(reason)
+                if reason.consistent(&self.status, &self.observation, different) =>
             {
-                Err(inconsistent())
+                Ok(None)
             }
-            Disposition::Failed(FailureKind::Model) if !different => Err(inconsistent()),
-            Disposition::Failed(FailureKind::Process) if self.status == Status::Exit(0) => {
-                Err(inconsistent())
-            }
-            Disposition::Failed(FailureKind::Launch)
-                if !matches!(self.status, Status::Io(_))
-                    || self.observation.observed_model.is_some()
-                    || self.observation.usage.is_some() =>
-            {
-                Err(inconsistent())
-            }
-            Disposition::Failed(_) => Ok(None),
             _ if self.status != Status::Exit(0) || different => Err(inconsistent()),
             Disposition::Invalid {
                 problem,
@@ -385,6 +373,27 @@ pub(in crate::experiment) enum FailureKind {
     Unauthenticated,
     #[error("worker refused the request")]
     Refused,
+}
+
+impl FailureKind {
+    pub fn consistent(
+        self,
+        status: &Status,
+        observation: &worker::Observation,
+        different: bool,
+    ) -> bool {
+        match self {
+            Self::Protocol => *status == Status::Exit(0),
+            Self::Model => *status == Status::Exit(0) && different,
+            Self::Process => *status != Status::Exit(0),
+            Self::Launch => {
+                matches!(status, Status::Io(_))
+                    && observation.observed_model.is_none()
+                    && observation.usage.is_none()
+            }
+            Self::Quota | Self::Unauthenticated | Self::Refused => true,
+        }
+    }
 }
 
 fn inconsistent() -> Error {

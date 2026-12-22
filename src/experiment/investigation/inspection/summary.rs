@@ -4,8 +4,8 @@ use super::super::evidence::Stop;
 use super::super::render::verdict;
 use super::super::research::Disposition;
 use super::{
-    Check, Failure, Finding, HEIGHT, History, Hypothesis, QUESTION, Settled, WIDTH, count, excerpt,
-    first_difference, preview, resources,
+    Check, Failure, Finding, HEIGHT, History, Hypothesis, QUESTION, Settled, WIDTH, brief, count,
+    excerpt, first_difference, preview, resources,
 };
 use crate::experiment::evaluate::Verdict;
 use crate::experiment::process::Status;
@@ -19,6 +19,7 @@ pub(super) fn lines(
     result: Verdict,
     failure: Option<&Failure>,
     attempts: &[Settled<'_>],
+    synthesis: Option<&brief::Brief<'_>>,
 ) -> Vec<String> {
     let finding = history.finding;
     let mut lines = vec![excerpt(&finding.question, QUESTION), String::new()];
@@ -40,24 +41,60 @@ pub(super) fn lines(
     }
 
     lines.push(String::new());
-    conclusion(&mut lines, history);
+    let answer = synthesis.and_then(|b| b.answer());
+
+    if let Some(reply) = answer {
+        brief::interpretation(&mut lines, history, reply);
+    } else {
+        conclusion(&mut lines, history, true);
+
+        if let Some(brief) = synthesis {
+            lines.push(format!("Synthesis    {}", brief.checkpoint.description()));
+        }
+    }
+
     lines.push(String::new());
     lines.push("What changed the answer".into());
 
-    for (index, check) in history.checks.iter().enumerate() {
-        let mut name = label(index + 1, check.probe);
-        let width = name.chars().count().max(LABEL - 1);
+    // The incident is cited in the answer. Align the remaining probes
+    // and leave room for the surviving claim's test count on the last row.
+    let column = if answer.is_some() {
+        history
+            .checks
+            .iter()
+            .skip(1)
+            .map(|c| c.probe.len())
+            .fold(4, usize::max)
+            .min(LABEL)
+    } else {
+        LABEL
+    };
 
-        for text in change(check, finding) {
+    for (index, check) in history
+        .checks
+        .iter()
+        .enumerate()
+        .skip(usize::from(answer.is_some()))
+    {
+        let mut name = label(index + 1, check.probe);
+        let width = name.chars().count().max(column - 1);
+
+        let final_check = answer.is_some() && index + 1 == history.checks.len();
+        for text in change(check, finding, final_check) {
             lines.push(format!("  {name:<width$} {text}"));
             name.clear();
         }
     }
 
+    if let Some(reply) = answer {
+        conclusion(&mut lines, history, false);
+        brief::suggestion(&mut lines, history, reply);
+    }
+
     lines.push(String::new());
-    coverage(&mut lines, history);
+    coverage(&mut lines, history, answer.is_some());
     lines.push(String::new());
-    resources::summary(&mut lines, attempts);
+    resources::summary(&mut lines, attempts, synthesis.map(|b| b.checkpoint));
 
     // The caller adds one line. Give up blank lines before any content.
     while lines.len() >= HEIGHT
@@ -186,13 +223,13 @@ fn research(finding: &Finding, attempts: &[Settled<'_>]) -> String {
     format!("Research    {reason}")
 }
 
-fn conclusion(lines: &mut Vec<String>, history: &History<'_>) {
+fn conclusion(lines: &mut Vec<String>, history: &History<'_>, show_claim: bool) {
     match history.survivors().as_slice() {
         [] if history.finding.contradicted_by.is_empty() => {
             lines.push("No predictions were tested.".into());
         }
         [] => lines.push("No tested explanation still fits.".into()),
-        &[id] => survivor(lines, id, &history.hypotheses[id]),
+        &[id] => survivor(lines, id, &history.hypotheses[id], show_claim),
         ids => lines.push(format!(
             "{} explanations still fit: {}",
             ids.len(),
@@ -201,10 +238,19 @@ fn conclusion(lines: &mut Vec<String>, history: &History<'_>) {
     }
 }
 
-fn survivor(lines: &mut Vec<String>, id: &str, hypothesis: &Hypothesis<'_>) {
+fn survivor(lines: &mut Vec<String>, id: &str, hypothesis: &Hypothesis<'_>, show_claim: bool) {
     let tests = count(hypothesis.tests, "prediction");
 
     let sentence = format!("Only \"{id}\" still fits ({tests} tested).");
+
+    if !show_claim
+        && let Some(last) = lines.last_mut()
+        && last.len() + sentence.len() < WIDTH
+    {
+        last.push(' ');
+        last.push_str(&sentence);
+        return;
+    }
 
     if sentence.len() <= WIDTH {
         lines.push(sentence);
@@ -213,7 +259,7 @@ fn survivor(lines: &mut Vec<String>, id: &str, hypothesis: &Hypothesis<'_>) {
         lines.push(format!("  {tests} tested."));
     }
 
-    let Some(claim) = hypothesis.claim else {
+    let Some(claim) = hypothesis.claim.filter(|_| show_claim) else {
         return;
     };
     // Two spaces, two quotes and an ellipsis surround the claim.
@@ -248,7 +294,7 @@ fn tied_ids(ids: &[&str]) -> String {
     names
 }
 
-fn change(check: &Check<'_>, finding: &Finding) -> Vec<String> {
+fn change(check: &Check<'_>, finding: &Finding, final_check: bool) -> Vec<String> {
     let Some(row) = check.row else {
         return vec!["No verified observation. Predictions remain untested.".into()];
     };
@@ -270,7 +316,12 @@ fn change(check: &Check<'_>, finding: &Finding) -> Vec<String> {
     // Supplied predictions (v6) predate the first check, so it can rule
     // them out. Worker predictions can only be tested by a later check.
     if !check.predictions.is_empty() {
-        lines.push(outcome(check, finding, row.actual == row.expected));
+        lines.push(outcome(
+            check,
+            finding,
+            row.actual == row.expected,
+            final_check,
+        ));
     } else if lines.is_empty() {
         lines.push("The candidate matched the reference.".into());
     }
@@ -278,7 +329,7 @@ fn change(check: &Check<'_>, finding: &Finding) -> Vec<String> {
     lines
 }
 
-fn outcome(check: &Check<'_>, finding: &Finding, matched: bool) -> String {
+fn outcome(check: &Check<'_>, finding: &Finding, matched: bool, final_check: bool) -> String {
     let ruled_out: Vec<_> = finding
         .contradicted_by
         .iter()
@@ -308,6 +359,7 @@ fn outcome(check: &Check<'_>, finding: &Finding, matched: bool) -> String {
         (true, _, [id]) => fit(SENTENCE, id, |id| {
             format!("Matched the reference. Only {id} still fit.")
         }),
+        (false, [id], _) if final_check => fit(SENTENCE, id, |id| format!("Ruled out {id}.")),
         (false, [id], [survivor]) => {
             let full = format!("Ruled out {id}. Only {survivor} still fit.");
 
@@ -335,12 +387,22 @@ fn outcome(check: &Check<'_>, finding: &Finding, matched: bool) -> String {
     }
 }
 
-fn coverage(lines: &mut Vec<String>, history: &History<'_>) {
+fn coverage(lines: &mut Vec<String>, history: &History<'_>, concise: bool) {
     let tested = history.hypotheses.values().filter(|h| h.tests > 0).count();
     let untested = history.hypotheses.len() - tested;
     let ruled_out = history.finding.contradicted_by.len();
     let survivors = history.survivors().len();
     let verb = if survivors == 1 { "fits" } else { "fit" };
+
+    if concise {
+        lines.push(format!(
+            "{} tested · {survivors} still {verb} · {} unchecked",
+            count(tested, "explanation"),
+            count(history.finding.unchecked.len(), "input")
+        ));
+        return;
+    }
+
     let mut text = format!(
         "{} tested · {ruled_out} ruled out · {survivors} still {verb}",
         count(tested, "explanation")

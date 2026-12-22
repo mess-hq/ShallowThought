@@ -106,18 +106,95 @@ Only `r4` and `r6` tested the oldest-slot prediction. The worker proposed
 it after `r5`. It remains consistent with both observations.
 The cause is open. Traces `r1`, `r2`, `r3` and `r7` remain unchecked.
 
+## Compare the answers
+
+From the same checkout, run the four v8 controls again alongside the v9
+controls in a **new** output directory. Only the disposable v9 campaign
+adds `synthesis = "brief-v1"` under `[investigation.research]`. The driver
+approves its new plan with the matching offline double.
+
+```sh
+python3 -B examples/cache-challenge/run.py --synthesis "$out/compare"
+before="$out/compare/planted"
+after="$out/compare/brief/planted"
+paste "$before/summary.txt" "$after/summary.txt"
+target/release/tho verify "$after/bundle" --details
+```
+
+Here is the enabled view from an offline run. The observation at `r4`
+disagreed with FIFO even though the reference and candidate agreed.
+The engine checks that relationship. The link to key 1 is the worker's
+interpretation.
+
+```text
+Why did the last lookup miss a recently used plan?
+
+Candidate   REJECTED     3 of 4 observed outputs differed from the reference.
+Research    COMPLETE     The one permitted reopening was used.
+Evidence    VERIFIED     Saved files checked. No code executed.
+
+Worker interpretation · root cause unconfirmed
+  > The hit on key 1 may have left it first in line, so adding 4 would evict
+  > it. A hit appears to protect a middle entry, ruling out FIFO, but can leave
+  > the oldest exposed even before capacity. [incident, r4, r6]
+
+What changed the answer
+  r5  Only fifo survived the test of 3 explanations.
+  r4  The candidate matched the reference and ruled out fifo.
+  r6  Ruled out full-only. Only "oldest" still fits (2 predictions tested).
+
+Suggested check from the worker · for human review
+  > Trace the eviction order just before and after the hit on 1. Does the
+  > oldest entry move to the back? [incident, r6]
+
+5 explanations tested · 1 still fits · 4 inputs unchecked
+3 research attempts · 1 synthesis attempt · 0.262 s total
+Token usage unknown · Billed cost unknown
+Use --details for citations and checks or --verbose for the audit record.
+```
+
+Inspect `synthesis.stdin` beside the v9 bundle. It contains the observations
+and the predictions each one tested. Compare the citations in `details.txt`
+to the original check files. The surviving claim still appears there in full.
+The proposed trace is for a human to review. Nothing runs it.
+
+| Directory under `brief/` | What to look for | Research + synthesis | Go calls / replay |
+| --- | --- | ---: | ---: |
+| `planted` | A hit may leave the oldest key exposed even before capacity. | 3 + 1 | 9 / 9 |
+| `fifo` | The middle hit also fails to protect its key. FIFO survives. | 2 + 1 | 7 / 7 |
+| `full-only` | The last lookup at r6 hits. Skipping refresh may depend on capacity. | 3 + 1 | 9 / 9 |
+| `renamed` | The decisive citation follows the actual probe to `contradicted(fifo,a7)`. | 3 + 1 | 9 / 9 |
+| `ambiguous` | After r2, both `oldest` and `full-only` still fit. | 1 + 1 | 5 / 5 |
+| `none` | Both proposed rules fail on r5. | 1 + 1 | 5 / 5 |
+| `abstain` | The worker declines. Read its reason in the details. | 3 + 1 | 9 / 9 |
+| `bad-citation` | `matched(oldest,r5)` predates the claim and is rejected. | 3 + 1 | 9 / 9 |
+| `malformed` | A duplicate field invalidates the reply. | 3 + 1 | 9 / 9 |
+| `quota` | A scripted quota error leaves the assessment intact. | 3 + 1 | 9 / 9 |
+
+The last four runs keep the planted observations, rejection, decision
+history and deterministic report, with a short synthesis outcome. The
+driver compares the findings, allowing only run- and time-dependent
+bindings to vary. All four verification views launch zero processes.
+The executable scripts the prose. Live answer quality remains unmeasured.
+
 ## Check recovery and the copy
 
 ```sh
-cargo test --locked --release --lib cache_go_owner_loss -- --ignored --nocapture
+cargo test --locked --release --lib cache_go_owner_loss -- --ignored --nocapture --test-threads=1
 target/release/tho replay --trust-local "$out/cache/planted/bundle"
 ```
 
-The separate recovery test kills the owner after it commits the `r6`
+The v8 recovery test kills the owner after it commits the `r6`
 choice. It removes the project and worker, checks offline status and
 resumes with local trust under the original deadline. Exactly the last
 two Go checks remain. See [the policy](../../docs/investigations.md#challenge-the-survivor)
 for earlier interruptions and the two grants needed at an unstarted turn.
+
+The v9 test kills the owner before admission, after intent, after the
+worker returns, after settlement and on both sides of publication. A
+ready assessment can publish locally. An uncertain launch blocks reuse
+of the slot. A committed reply survives without another call. See
+[returning after a disconnect](../../docs/investigations.md#return-after-a-disconnect).
 
 The driver removes each original project, worker and run state before
 verifying the copy. It checks all four views twice for identical output,

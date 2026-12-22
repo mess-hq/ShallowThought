@@ -131,6 +131,21 @@ reconstructs the full sequence without executing code.
 Previews name the source. A flag overrides it for one command and `THO_HOME`
 isolates a lab. Provider grants and plan approvals stay explicit.
 
+**Read the finding (ST.2e.2).** Start with the question, checked facts,
+stop reason and limits on [one screen](docs/investigations.md#read-a-verified-result).
+Trace a claim to the prediction that was actually tested. Keep the audit
+report and checked record available offline.
+
+**Explain the finding (ST.2e.3).** An approved challenge can ask one
+final worker how the evidence bears on the original question and what
+to check next. The owner commits the assessment first. A copied v9 bundle
+checks citations against that history and quotes the saved interpretation.
+If no answer is admitted, the deterministic finding remains available.
+The [scripted cache runs](examples/cache-challenge/README.md#compare-the-answers)
+exercise attribution, failure and recovery. Live prose quality is unmeasured.
+Performance decision rules remain separate work for ST.2f. Adaptive
+direction belongs to ST.3.
+
 **Open question.** Can a live worker invent a useful rival? The double
 supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md#open-question)
 needs separate approval. These development controls remain outside any

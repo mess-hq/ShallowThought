@@ -13,7 +13,10 @@ use serde_json::json;
 use super::bundle::{self, Bundle, Material};
 use super::process::{self, Status};
 use super::store::{Managed, Publication, Store, now_ms};
-use super::{Capture, Error, Local, Review, Step, investigation::Finding};
+use super::{
+    Capture, Error, Local, Review, Step,
+    investigation::{Finding, synthesis::Skip},
+};
 use super::{plan::Plan, worker};
 
 /// Continue only trusted frozen code, or finish a pending publication.
@@ -74,14 +77,22 @@ pub(super) fn run_local(
         cancel,
         checked,
         || process::context(path),
-        |mut guard, deadline| {
-            let Some((instance, grant)) = research else {
-                // A local-only resume can finish an already selected pair.
-                // Pause at the first point that needs new provider authority.
-                guard.journal.managed = Some(Managed::Paused);
-                return guard.save();
+        |guard, phase, deadline| {
+            let Some((owner, launch)) = research else {
+                return phase.without_grant(guard);
             };
-            worker::research(store, guard, instance, grant, path, cancel, deadline)
+            let worker = worker::ReadOnlyWorker {
+                store,
+                owner,
+                launch,
+                path,
+                cancel,
+                deadline,
+            };
+            match phase {
+                Phase::Research => worker.research(guard),
+                Phase::Synthesis => worker.synthesize(guard),
+            }
         },
         |store, step, deadline| {
             let local =
@@ -118,6 +129,7 @@ pub(super) enum Progress {
     Awaiting,
     Research(Box<Finding>),
     Need(Step, Option<Box<Finding>>),
+    Synthesis(Box<Review>),
     Done(Box<Outcome>),
 }
 
@@ -147,6 +159,20 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
         }
 
         return Ok(Progress::Need(step, review.into_finding()));
+    }
+
+    if journal
+        .investigation()
+        .is_some_and(|spec| spec.version() == 9)
+        && journal.synthesis.as_ref().is_none_or(|s| !s.settled())
+    {
+        if journal.publication.is_some() {
+            return Err(Error::Invalid(
+                "publication before synthesis settled".into(),
+            ));
+        }
+
+        return Ok(Progress::Synthesis(Box::new(review)));
     }
 
     finish_evidence(experiment, journal, review)
@@ -181,6 +207,7 @@ fn finish_evidence(
             research: journal.research.clone(),
             turns: journal.turns.clone(),
             finding: finding.clone(),
+            synthesis: journal.synthesis.clone(),
         });
     }
 
@@ -279,7 +306,7 @@ pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
     let publication = destination(&store, &progress)?;
     let expired = now_ms()? >= journal.deadline_ms;
     let (next, result) = match &progress {
-        Progress::Awaiting | Progress::Research(_) => {
+        Progress::Awaiting | Progress::Research(_) | Progress::Synthesis(_) => {
             return Err(Error::Invalid("missing assignment".into()));
         }
         Progress::Need(step, _) => (Some(*step), None),
@@ -390,7 +417,7 @@ pub(super) fn drive(
         cancel,
         submission.is_some(),
         context,
-        |_, _| Err(Error::ResearchApproval),
+        |_, _, _| Err(Error::ResearchApproval),
         |store, step, deadline| {
             Ok(invoke(
                 &store.experiment()?.inputs,
@@ -408,12 +435,35 @@ pub(super) fn lock(store: &Mutex<Store>) -> Result<MutexGuard<'_, Store>, Error>
         .map_err(|_| Error::Invalid("execution owner failed. Inspect the recovery journal".into()))
 }
 
+pub(super) enum Phase {
+    Research,
+    Synthesis,
+}
+
+impl Phase {
+    fn without_grant(self, mut guard: MutexGuard<'_, Store>) -> Result<(), Error> {
+        match self {
+            // A local-only resume can finish the selected pair. A new
+            // research turn needs fresh authority, a brief can be omitted.
+            Self::Research => {
+                guard.journal.managed = Some(Managed::Paused);
+                guard.save()
+            }
+            Self::Synthesis => guard.skip_synthesis(Skip::LocalOnly),
+        }
+    }
+}
+
 pub(super) enum Next {
     Done(String),
     Paused,
     Generate,
-    Research,
-    Need(Step),
+    Run(Work),
+}
+
+pub(super) enum Work {
+    Worker(Phase),
+    Local(Step),
 }
 
 // Startup and expiry use this same path without authority to invoke a tool.
@@ -426,7 +476,7 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
     loop {
         let progress = progress(store)?;
 
-        if store.journal.pending_worker().is_some() || store.journal.pending_research().is_some() {
+        if store.journal.worker_outstanding() {
             return Err(Error::Invalid(worker::UNCERTAIN.into()));
         }
 
@@ -457,20 +507,20 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
                 return publish(store, *outcome, publication).map(Next::Done);
             }
             Progress::Awaiting => Next::Generate,
-            Progress::Research(_) => Next::Research,
-            Progress::Need(step, _) => Next::Need(step),
+            Progress::Research(_) => Next::Run(Work::Worker(Phase::Research)),
+            Progress::Synthesis(review) if store.journal.synthesis.is_none() => {
+                store.record_finding(&review)?;
+                #[cfg(test)]
+                super::tests::checkpoint("synthesis-ready");
+                continue;
+            }
+            Progress::Synthesis(_) => Next::Run(Work::Worker(Phase::Synthesis)),
+            Progress::Need(step, _) => Next::Run(Work::Local(step)),
         };
         let cancelled = cancel || store.journal.managed == Some(Managed::Cancelled);
 
         if cancelled || store.remaining()?.is_zero() {
-            store.journal.closed = Some(if cancelled {
-                Status::Cancelled
-            } else {
-                Status::Timeout
-            });
-            store.save()?;
-            #[cfg(test)]
-            super::tests::checkpoint("closed");
+            close_remaining(store, cancelled)?;
             continue;
         }
 
@@ -480,6 +530,26 @@ pub(super) fn advance(store: &mut Store, cancel: bool) -> Result<Next, Error> {
 
         return Ok(next);
     }
+}
+
+fn close_remaining(store: &mut Store, cancelled: bool) -> Result<(), Error> {
+    if store.journal.synthesis_ready() {
+        return store.skip_synthesis(if cancelled {
+            Skip::Cancelled
+        } else {
+            Skip::Expired
+        });
+    }
+
+    store.journal.closed = Some(if cancelled {
+        Status::Cancelled
+    } else {
+        Status::Timeout
+    });
+    store.save()?;
+    #[cfg(test)]
+    super::tests::checkpoint("closed");
+    Ok(())
 }
 
 pub(super) fn check_context(
@@ -500,12 +570,13 @@ fn execute(
     cancel: &AtomicBool,
     mut checked: bool,
     context: impl Fn() -> io::Result<String>,
-    mut research: impl FnMut(MutexGuard<'_, Store>, Instant) -> Result<(), Error>,
+    mut worker: impl FnMut(MutexGuard<'_, Store>, Phase, Instant) -> Result<(), Error>,
     mut invoke: impl FnMut(MutexGuard<'_, Store>, Step, Instant) -> Result<Capture, Error>,
 ) -> Result<String, Error> {
     loop {
         let mut store = lock(owner)?;
-        let step = match advance(&mut store, cancel.load(Ordering::Relaxed))? {
+
+        let work = match advance(&mut store, cancel.load(Ordering::Relaxed))? {
             Next::Generate => {
                 return Err(Error::Invalid(
                     "worker dispatch requires a managed owner".into(),
@@ -518,8 +589,7 @@ fn execute(
                 super::tests::checkpoint("paused");
                 return Ok("paused".into());
             }
-            Next::Need(step) => Some(step),
-            Next::Research => None,
+            Next::Run(work) => work,
         };
 
         if !checked {
@@ -534,11 +604,12 @@ fn execute(
             continue;
         }
 
-        let Some(step) = step else {
-            match research(store, deadline) {
+        let step = match work {
+            Work::Local(step) => step,
+            Work::Worker(phase) => match worker(store, phase, deadline) {
                 Ok(()) | Err(Error::DeadlineExpired) => continue,
                 Err(e) => return Err(e),
-            }
+            },
         };
 
         let id = match store.begin(step) {

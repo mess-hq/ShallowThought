@@ -5,6 +5,7 @@ mod bounds;
 mod integrity;
 mod lifecycle;
 mod manual;
+mod synthesis;
 
 use super::*;
 
@@ -39,7 +40,7 @@ done
 unset IFS
 set +f
 case "$stage" in
-    propose|challenge|reopen) ;;
+    propose|challenge|reopen|synthesis) ;;
     *) exit 80 ;;
 esac
 [ ! -e "$PATH/$stage.stdin" ] || exit 81

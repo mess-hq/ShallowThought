@@ -12,7 +12,7 @@ use live::Proposal;
 pub(super) use live::{Observation, Usage};
 pub(crate) use provider::{Launch, Provider};
 pub(super) use provider::{Operator, Runtime, authorize};
-pub(super) use research::research;
+pub(super) use research::ReadOnlyWorker;
 pub(crate) use scripted::scripted_worker;
 
 use serde::{Deserialize, Serialize};
