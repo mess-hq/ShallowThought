@@ -39,8 +39,12 @@ pub(super) fn lines(
     lines.push("\nWhat changed the answer".into());
 
     for check in &history.checks {
-        let probe = excerpt(check.probe, 10);
-        lines.push(format!("  {probe:<9} {}", change(check, finding)));
+        let mut label = excerpt(check.probe, 10);
+
+        for text in change(check, finding) {
+            lines.push(format!("  {label:<9} {text}"));
+            label.clear();
+        }
     }
 
     lines.push(String::new());
@@ -72,15 +76,19 @@ fn blocking_reason(error: &Failure) -> String {
 fn candidate(finding: &Finding) -> String {
     let rows = &finding.observations;
     let mismatches = rows.iter().filter(|r| r.expected != r.actual).count();
+    // A changed input rejects the candidate even when every output matched.
+    let changed = rows.iter().any(|r| r.input != r.after);
 
-    let observed = match rows.len() {
-        0 => "No verified observations.".into(),
-        1 if finding.stop_reason == Some(Stop::InputMutated) => {
-            "The candidate changed the input.".into()
+    let observed = match (rows.len(), mismatches) {
+        (0, _) => "No verified observations.".into(),
+        (1, _) if changed => "The candidate changed the input.".into(),
+        (1, 0) => "The observed output matched the reference.".into(),
+        (1, _) => "The observed output differed from the reference.".into(),
+        (_, 0) if changed => "An input changed. No observed output differed.".into(),
+        (n, _) if changed => {
+            format!("An input changed. {mismatches} of {n} observed outputs differed.")
         }
-        1 if mismatches == 0 => "The observed output matched the reference.".into(),
-        1 => "The observed output differed from the reference.".into(),
-        n => format!("{mismatches} of {n} observed outputs differed from the reference."),
+        (n, _) => format!("{mismatches} of {n} observed outputs differed from the reference."),
     };
 
     format!(
@@ -208,24 +216,37 @@ fn tied_ids(ids: &[&str]) -> String {
     names
 }
 
-fn change(check: &Check<'_>, finding: &Finding) -> String {
+fn change(check: &Check<'_>, finding: &Finding) -> Vec<String> {
     let Some(row) = check.row else {
-        return "No verified observation. Predictions remain untested.".into();
+        return vec!["No verified observation. Predictions remain untested.".into()];
     };
 
     if check.usable().is_none() {
-        return "The candidate changed the input. No predictions tested.".into();
+        return vec!["The candidate changed the input. No predictions tested.".into()];
     }
 
-    if check.selection.is_none() {
-        return match first_difference(&row.expected, &row.actual) {
-            Some((offset, expected, actual)) => format!(
-                "At byte offset {offset} the candidate returned {actual}. Expected {expected}."
-            ),
-            None => "The candidate matched the reference.".into(),
-        };
+    let mut lines = vec![];
+
+    if check.selection.is_none()
+        && let Some((offset, expected, actual)) = first_difference(&row.expected, &row.actual)
+    {
+        lines.push(format!(
+            "At byte offset {offset} the candidate returned {actual}. Expected {expected}."
+        ));
     }
 
+    // Supplied predictions (v6) predate the first check, so it can rule
+    // them out. Worker predictions can only be tested by a later check.
+    if !check.predictions.is_empty() {
+        lines.push(outcome(check, finding, row.actual == row.expected));
+    } else if lines.is_empty() {
+        lines.push("The candidate matched the reference.".into());
+    }
+
+    lines
+}
+
+fn outcome(check: &Check<'_>, finding: &Finding, matched: bool) -> String {
     let ruled_out: Vec<_> = finding
         .contradicted_by
         .iter()
@@ -239,7 +260,6 @@ fn change(check: &Check<'_>, finding: &Finding) -> String {
         .copied()
         .filter(|id| !ruled_out.contains(id))
         .collect();
-    let matched = row.actual == row.expected;
 
     match (matched, ruled_out.as_slice(), remaining.as_slice()) {
         (true, [id], _) if id.len() <= 14 => {

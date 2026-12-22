@@ -50,7 +50,8 @@ case "$impl $name" in
     "original left") [ ! -e "$PATH/broken-second" ] || actual=21 ;;
     "other start") actual=12 ;;
     "unknown start") actual=99 ;;
-    "same start") ;;
+    "same start" | "late start") ;;
+    "late right") input=42 ;;
     "mutation start") actual=11; input=42 ;;
     "missing start") exit 0 ;;
     "invalid start") actual=256 ;;

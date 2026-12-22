@@ -5,30 +5,37 @@ use super::*;
 
 #[test]
 fn supplied_predictions_include_the_incident_and_skip_mutated_inputs() {
-    for (candidate, conclusion, coverage) in [
+    const INCIDENT: &str = "start     At byte offset 0 the candidate returned";
+
+    for (candidate, conclusion, first, coverage) in [
         (
             "narrow",
             "Only \"local\" still fits (2 predictions tested).",
+            format!("{INCIDENT} 0B. Expected 0A.\n            3 of 5 explanations ruled out.\n"),
             "5 explanations tested · 4 ruled out",
         ),
         (
             "same",
             "Only \"plain\" still fits (1 prediction tested).",
+            "start     Matched the reference. Only plain still fit.\n".into(),
             "5 explanations tested · 4 ruled out",
         ),
         (
             "unknown",
             "No tested explanation still fits.",
+            format!("{INCIDENT} 63. Expected 0A.\n            5 of 5 explanations ruled out.\n"),
             "5 explanations tested · 5 ruled out",
         ),
         (
             "mutation",
             "No predictions were tested.",
+            "start     The candidate changed the input. No predictions tested.\n".into(),
             "0 explanations tested · 0 ruled out · 0 still fit · 5 untested",
         ),
         (
             "changed",
             "2 explanations still fit: leftward, local",
+            format!("{INCIDENT} 0B. Expected 0A.\n            3 of 5 explanations ruled out.\n"),
             "5 explanations tested · 3 ruled out",
         ),
     ] {
@@ -36,7 +43,7 @@ fn supplied_predictions_include_the_incident_and_skip_mutated_inputs() {
         run(&f);
         let text = summary(&f);
         assert!(
-            text.contains(conclusion) && text.contains(coverage),
+            text.contains(conclusion) && text.contains(&first) && text.contains(coverage),
             "{candidate}: {text}"
         );
         assert!(!text.contains("Worker claim"));
@@ -54,6 +61,32 @@ fn supplied_predictions_include_the_incident_and_skip_mutated_inputs() {
             assert!(text.contains("Candidate   REJECTED"));
             assert!(details(&f).contains("Input changed to [2A]. No predictions tested."));
         }
+    }
+}
+
+#[test]
+fn a_changed_input_explains_a_rejection_when_outputs_matched() {
+    let campaign = format!("{CAMPAIGN}\nextra = {{start=[10],left=[20],right=[31]}}");
+    let mismatch = "An input changed. 1 of 2 observed outputs differed.";
+
+    for (candidate, campaign, reason) in [
+        (
+            "late",
+            campaign.as_str(),
+            "An input changed. No observed output differed.",
+        ),
+        ("changed", CAMPAIGN, mismatch),
+    ] {
+        let f = project(candidate, campaign);
+        let finding = run(&f);
+        assert_eq!(finding["correctness"], "rejected");
+        assert_eq!(finding["stop_reason"], "input_mutated");
+        let text = summary(&f);
+        assert!(
+            text.contains(&format!("Candidate   REJECTED     {reason}\n")),
+            "{text}"
+        );
+        assert!(!text.contains("0 of 2"));
     }
 }
 

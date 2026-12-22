@@ -210,7 +210,8 @@ shows how a check that **matched** the reference ruled out a worker's
 explanation while the original rejection stood.
 
 - **Candidate** describes the verified cases. A different output or a
-  changed input rejects the candidate. If a later check fails, an earlier
+  changed input rejects the candidate, and the line names a changed input
+  even when every output matched. If a later check fails, an earlier
   mismatch still stands. A separate **Result** line shows the overall
   unresolved verdict and the failure that blocked progress.
 - **Research** says why testing stopped. A worker can abstain, a policy can
@@ -230,7 +231,8 @@ At the end of a shorter output, `missing` means there was no byte there.
 `00` is an observed zero. An unchecked input has no verified observation,
 even if a check started.
 
-Supplied predictions (v6) can be tested by the first observation. A worker
+Supplied predictions (v6) can be tested by the first observation. The
+summary shows what that check ruled out along with any mismatch. A worker
 claim (v7 or v8) can only be tested by a later observation with unchanged
 input. A frozen choice alone tests nothing. The summary counts each
 tested explanation once. A surviving prediction establishes consistency
