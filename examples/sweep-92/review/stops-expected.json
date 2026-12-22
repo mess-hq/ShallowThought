@@ -1,0 +1,95 @@
+{
+  "origin": "synthetic",
+  "cases": [
+    {
+      "set": "A",
+      "first_block": "t10",
+      "second_block": null,
+      "decision": "CONFIRM cap-10",
+      "survivors": [
+        "both"
+      ],
+      "reason": "10 of 12 joint wins suffice."
+    },
+    {
+      "set": "A",
+      "first_block": "t12",
+      "second_block": null,
+      "decision": "HOLD",
+      "survivors": [
+        "both",
+        "little",
+        "short"
+      ],
+      "reason": "Order reversal. No model is eliminated."
+    },
+    {
+      "set": "A",
+      "first_block": "t05",
+      "second_block": "t13",
+      "decision": "HOLD",
+      "survivors": [
+        "short"
+      ],
+      "reason": "Too few joint successes. The first observation still counts."
+    },
+    {
+      "set": "B",
+      "first_block": "t19",
+      "second_block": null,
+      "decision": "INVALID comparison",
+      "survivors": [
+        "both",
+        "little",
+        "long"
+      ],
+      "reason": "Exit failure is a recorded event, not a forecast category."
+    },
+    {
+      "set": "A",
+      "first_block": "t05",
+      "second_block": "t18",
+      "decision": "INVALID comparison",
+      "survivors": [
+        "short"
+      ],
+      "reason": "Preserve the first observation. Bad accounting rules out no additional forecast."
+    },
+    {
+      "set": "A",
+      "first_block": "t03",
+      "second_block": null,
+      "remaining_launches_after_first": 25,
+      "decision": "HOLD",
+      "survivors": [
+        "little"
+      ],
+      "reason": "A second complete block needs 26 launches. No partial launch or retry."
+    },
+    {
+      "set": "surprise",
+      "first_block": "t01",
+      "second_block": null,
+      "decision": "CONFIRM cap-10",
+      "survivors": [],
+      "reason": "An independently qualifying outcome can contradict every explanation."
+    },
+    {
+      "set": "A",
+      "first_block": "t05",
+      "second_block": "t04",
+      "decision": "CONFIRM cap-25",
+      "survivors": [
+        "short"
+      ],
+      "reason": "The first miss leaves one possibility worth checking. No second worker is needed."
+    }
+  ],
+  "record_damage_tests": [
+    "After freezing a valid record, increment one measured user_us by 1 without altering its category. Detect the change against an independently retained digest.",
+    "Remove one launch from a frozen block. A damaged record must not be reported as a verified invalid comparison.",
+    "Keep all rows, substitute KEEP 50 for a confirmation, then recompute decisions from the frozen plan and observations.",
+    "Substitute a different chosen probe with the same category. Check the frozen proposal, scores, probe and build, not just its category.",
+    "Remove the final decision and reconstruct from a read-only copy of inputs with all answer keys absent. This is an offline example check only."
+  ]
+}

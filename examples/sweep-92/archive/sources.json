@@ -1,0 +1,25 @@
+{
+  "issue": "https://github.com/ziflex/sweep/issues/92",
+  "published_in": "https://github.com/ziflex/sweep/pull/88",
+  "sweep_snapshot": "35aa04bc19b8d13b1ca161469a5f058e74482890",
+  "shallow_thought_snapshot": "8fcc85d7fcd3450a143ddb8a8424450ce951d619",
+  "measured_sweep_commit": "442d473a4c7757cd02efaca75df984d9b7d03f0d",
+  "source_files": [
+    {
+      "file": "archive/linux-arm64-vm.tsv",
+      "source": "https://github.com/ziflex/sweep/blob/35aa04bc19b8d13b1ca161469a5f058e74482890/docs/research/gdu/linux-arm64-vm.tsv",
+      "size_bytes": 17003,
+      "git_blob": "713f7fe4ade884aa45ad4b54581d5565f944c2c5",
+      "sha256": "f9a31e173f285aff0f74d49540d25235a8333f063aa5aeaed9d9d5a5445970c2"
+    },
+    {
+      "file": "archive/linux-arm64-vm.json",
+      "source": "https://github.com/ziflex/sweep/blob/35aa04bc19b8d13b1ca161469a5f058e74482890/docs/research/gdu/linux-arm64-vm.json",
+      "size_bytes": 5080,
+      "git_blob": "3b3d348e38874780908b135264aef53ae8b2e852",
+      "sha256": "032ca928a5cd42f077281d82937711839e5f9d98fdd6d4a1e3907fe88f5b63f5"
+    }
+  ],
+  "license": "https://github.com/ziflex/sweep/blob/35aa04bc19b8d13b1ca161469a5f058e74482890/LICENSE",
+  "limits": "The raw records are an archive of a prior run. Build IDs, host, bytes and checks are reported there. No original filesystem, binaries or per-scan reports are supplied."
+}

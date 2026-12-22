@@ -1,0 +1,27 @@
+block,probe,observed_rows,expected,why,P,L,B,all_min_saved_us,all_median_saved_us,all_max_saved_us,all_min_wall_ratio,all_median_wall_ratio,all_max_wall_ratio,all_median_label,stock_first_min_saved_us,stock_first_median_saved_us,stock_first_max_saved_us,stock_first_min_wall_ratio,stock_first_median_wall_ratio,stock_first_max_wall_ratio,stock_first_median_label,variant_first_min_saved_us,variant_first_median_saved_us,variant_first_max_saved_us,variant_first_min_wall_ratio,variant_first_median_wall_ratio,variant_first_max_wall_ratio,variant_first_median_label
+t01,cap-10,26,P,Clear CPU saving within wall limit,12,0,0,26500,27550,28700,64/63,334661/328192,1335/1304,P,26500,27550,28700,64/63,334661/328192,1335/1304,P,26900,27600,28300,645/634,838045/821712,1325/1296,P
+t02,cap-25,26,L,Clear CPU saving at excessive wall cost,0,12,0,25500,26450,27400,449/420,1759251/1635832,702/649,L,26100,26750,27400,455/424,1778961/1651144,702/649,L,25500,26150,26800,449/420,1739433/1620448,693/643,L
+t03,cap-10,26,B,Insufficient CPU saving,0,0,12,12100,13100,14000,2535/2524,1656965/1643508,263/260,B,12100,12800,13500,2535/2524,1639535/1628076,521/516,B,12700,13350,14000,2565/2548,92855/92016,263/260,B
+t04,cap-25,26,P,Clear CPU saving within wall limit,12,0,0,26700,27700,28700,1285/1264,84101/82432,1335/1304,P,27300,28000,28700,325/319,33989/33280,1335/1304,P,26700,27400,28100,1285/1264,832235/816592,330/323,P
+t05,cap-10,26,L,Clear CPU saving at excessive wall cost,0,12,0,25500,26550,27700,449/420,1765857/1640960,1413/1304,L,25900,26550,27200,1359/1268,196193/182320,699/647,L,25500,26550,27700,449/420,1765857/1640960,1413/1304,L
+t06,cap-25,26,B,Insufficient CPU saving,0,0,12,12000,13150,14200,253/252,207485/205761,165/163,B,12000,13150,14200,253/252,207485/205761,165/163,B,12500,13150,13800,511/508,414945/411502,655/648,B
+t07,cap-10,26,P,Exactly 20000 us and 21/20 of stock wall,12,0,0,20000,20000,20000,21/20,21/20,21/20,P,20000,20000,20000,21/20,21/20,21/20,P,20000,20000,20000,21/20,21/20,21/20,P
+t08,cap-25,26,B,19999 us saved with acceptable wall time,0,0,12,19999,19999,19999,1,1,1,B,19999,19999,19999,1,1,1,B,19999,19999,19999,1,1,1,B
+t09,cap-10,26,L,Exactly 20000 us saved with wall 1 us over the limit,0,12,0,20000,20000,20000,136921/130400,34675793/33024320,132931/126600,L,20000,20000,20000,136921/130400,174994291/166660000,134191/127800,L,20000,20000,20000,135661/129200,171756079/163576000,132931/126600,L
+t10,cap-10,26,P,"10 P, 2 L. Both L occur when the variant runs first",10,2,0,25500,27550,28700,645/634,1708375/1671848,461/428,P,26900,27600,28300,645/634,838045/821712,1325/1296,P,25500,27550,28700,261/256,1737875/1697808,461/428,P
+t11,cap-25,26,inconclusive,"9 P, 3 L. Misses the 10-pair requirement",9,3,0,26200,27200,28200,64/63,1679125/1646088,702/649,P,26500,27150,27800,64/63,1650025/1620448,2625/2572,P,26200,27200,28200,517/508,3455057/3297112,702/649,P
+t12,cap-10,26,inconclusive,Order reversal. All stock-first P and all variant-first L,6,6,0,25600,27050,28500,2595/2548,171673/164060,1389/1288,P,27200,27850,28500,2595/2548,187855/184032,133/130,P,25600,26250,26900,675/631,193999/180616,1389/1288,L
+t13,cap-25,26,inconclusive,"Ten pairs qualify on each margin, only eight qualify jointly",8,2,2,12200,27150,28600,635/632,67397/66048,1389/1288,P,12200,26900,28100,635/632,333469/327144,1389/1288,P,13900,27450,28600,2625/2596,33989/33280,1371/1276,P
+t14,cap-10,26,B,Negative CPU saving with faster wall time,0,0,12,-3000,-3000,-3000,41/42,160253/164096,637/652,B,-3000,-3000,-3000,41/42,160253/164096,637/652,B,-3000,-3000,-3000,206/211,5333/5461,632/647,B
+t15,cap-25,26,B,Both limits missed. CPU below target takes precedence,0,0,12,18000,18000,18000,178/163,44867/41024,23/21,B,18000,18000,18000,59/54,224996/205751,139/127,B,18000,18000,18000,178/163,44867/41024,23/21,B
+t16,cap-10,25,invalid,Last launch missing,,,,,,,,,,,,,,,,,,,,,,,,
+t17,cap-25,27,invalid,Last launch duplicated,,,,,,,,,,,,,,,,,,,,,,,,
+t18,cap-25,26,invalid,Wrong allocated bytes,,,,,,,,,,,,,,,,,,,,,,,,
+t19,cap-25,26,invalid,Failed process,,,,,,,,,,,,,,,,,,,,,,,,
+t20,cap-10,26,invalid,Warm-up has an incomplete report,,,,,,,,,,,,,,,,,,,,,,,,
+t21,cap-25,26,invalid,Fixture identity changed,,,,,,,,,,,,,,,,,,,,,,,,
+t22,cap-10,26,invalid,Nonpositive wall time,,,,,,,,,,,,,,,,,,,,,,,,
+t23,cap-25,26,invalid,Unapproved measured build,,,,,,,,,,,,,,,,,,,,,,,,
+t24,cap-10,26,invalid,Last pair has incorrect order,,,,,,,,,,,,,,,,,,,,,,,,
+t25,cap-25,26,invalid,One diagnostic in measured report,,,,,,,,,,,,,,,,,,,,,,,,
+t26,cap-10,26,invalid,Negative system CPU,,,,,,,,,,,,,,,,,,,,,,,,
