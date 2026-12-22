@@ -35,11 +35,12 @@ impl<'a> Workspace<'a> {
         path: &OsStr,
         cancel: &'a AtomicBool,
         deadline: Instant,
+        schema: &str,
     ) -> io::Result<Self> {
         let local = Local::new(cancel, deadline)?;
         let scratch = private_dir(local.home())?;
         let input = tempfile::tempfile_in(local.home())?;
-        let command = launch.research(scratch.path(), path)?;
+        let command = launch.research(scratch.path(), path, schema)?;
         Ok(Self {
             local,
             scratch,
@@ -68,21 +69,30 @@ pub(in crate::experiment) fn research(
     cancel: &AtomicBool,
     deadline: Instant,
 ) -> Result<(), Error> {
-    let model = guard
+    let policy = guard
         .journal
         .plan
         .as_ref()
         .and_then(|p| p.effective.research())
-        .and_then(|r| r.runtime.live())
+        .ok_or_else(|| Error::Invalid("missing research policy".into()))?;
+    let model = policy
+        .runtime
+        .live()
         .ok_or_else(|| Error::Invalid("missing research runtime".into()))?
         .model
         .to_owned();
-    let workspace = Workspace::prepare(launch, path, cancel, deadline)
+    let workspace = Workspace::prepare(launch, path, cancel, deadline, policy.schema())
         .map_err(|e| Error::Invalid(format!("research workspace unavailable: {e}")))?;
     let attempt = guard.begin_research(owner, launch)?;
     let started = Instant::now();
     #[cfg(test)]
-    crate::experiment::tests::checkpoint("research-intent");
+    {
+        crate::experiment::tests::checkpoint("research-intent");
+        crate::experiment::tests::checkpoint(&format!(
+            "research-intent-{}",
+            guard.journal.research_attempts().len()
+        ));
+    }
 
     // The mutex covers admission and spawn, never the wait for a reply.
     // A failed collection leaves the intent outstanding, including on restart.
@@ -111,7 +121,11 @@ pub(in crate::experiment) fn research(
     };
 
     #[cfg(test)]
-    crate::experiment::tests::checkpoint("research-handoff");
+    {
+        crate::experiment::tests::checkpoint("research-handoff");
+        let count = recovery::lock(store)?.journal.research_attempts().len();
+        crate::experiment::tests::checkpoint(&format!("research-handoff-{count}"));
+    }
     recovery::lock(store)?.complete_research(
         &attempt,
         started.elapsed(),
@@ -120,7 +134,11 @@ pub(in crate::experiment) fn research(
         disposition,
     )?;
     #[cfg(test)]
-    crate::experiment::tests::checkpoint("research-committed");
+    {
+        crate::experiment::tests::checkpoint("research-committed");
+        let count = recovery::lock(store)?.journal.research_attempts().len();
+        crate::experiment::tests::checkpoint(&format!("research-committed-{count}"));
+    }
     Ok(())
 }
 

@@ -12,7 +12,7 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 
 use super::super::{
-    Error,
+    Error, Review,
     bundle::Material,
     process,
     recovery::{self, Next},
@@ -524,7 +524,13 @@ impl Owner {
 // Generation never includes local execution authority.
 fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
     let j = &store.journal;
-    let unstarted = j.investigation().is_some_and(|s| s.research.is_some()) && j.research.is_none();
+
+    let unstarted = if j.research_attempts().is_empty() {
+        j.needs_research_grant(None)
+    } else {
+        j.needs_research_grant(Review::journal(j, store.material.contract())?.finding())
+    };
+
     match control {
         Control::Research { launch, .. } if unstarted => {
             worker::authorize(j.plan.as_ref(), Some(launch))

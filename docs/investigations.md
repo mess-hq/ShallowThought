@@ -291,7 +291,7 @@ downtime. An unconfirmed launch blocks further attempts and the slot.
 JSON readers disagree about which value of a repeated key counts. Each
 prediction, finding and `input_sha256` map must therefore name a key once.
 Verification, replay and recovery refuse a repeat, even with an equal value
-or a different escape spelling. The `input_sha256` rule covers v1–v7 records.
+or a different escape spelling. The `input_sha256` rule covers v1–v8 records.
 `tho` has never written a repeated key, so its own records are unaffected.
 
 Copy just the bundle and run `tho verify BUNDLE --json`. This checks the
@@ -401,6 +401,83 @@ recorded handoff time, checks the proposal and recomputes the selection
 and finding. `tho replay --trust-local BUNDLE` verifies first, refuses
 unresolved evidence and repeats only the recorded checks. It stops on
 disagreement without calling a worker or changing the test.
+
+## Challenge the survivor
+
+For a supplied candidate, add one field to the research table and review
+the new plan. Omitting `policy` keeps the single-turn v7 contract. See
+the [cache walkthrough](../examples/cache-challenge/README.md) for a
+complete offline run.
+
+```toml
+[investigation.research]
+policy = "challenge-v1"
+requirements = "Return ten times the input byte. Preserve the input."
+framing = "One unsigned byte in and one unsigned byte out."
+```
+
+The v8 plan binds the policy, disclosure, operator selection, v2 request
+instructions, [response schema](../src/experiment/investigation/research/challenge.schema.json)
+and limits. Use the same approval commands above with the **new** plan
+ID and matching Codex grant. A single-turn approval cannot authorize a
+challenge. One slot and one original deadline of at most 300 seconds,
+including downtime, cover at most three sequential worker attempts and
+four distinct probes. That is one Go version check and up to four
+baseline/candidate pairs. Timing, application retries and fallback are
+disabled. The same local execution, isolation and cost limits apply.
+
+1. **Propose** only after a verified output mismatch with unchanged input.
+   Test a disagreement among 2–16 proposals. Continue only if exactly
+   one survives and an unused input remains.
+2. **Challenge** that survivor with one new rival. The owner projects the
+   original predictions onto the remaining inputs. If the incumbent
+   survives the test, stop. If it fails and an unused input remains,
+   reopen once.
+3. **Reopen** with one rival to the surviving challenger, or exactly two
+   fresh explanations if both failed. Stop after the selected test,
+   including when every prediction fails.
+
+Each fresh, read-only process starts with only the schema in its working
+directory. Stdin contains `first` and the subsequent verified observations
+in `history.observations`, including matches. It supplies the public
+rules, unused inputs, stage, remaining limits at handoff, surviving
+claim and outstanding predictions. Each eliminated ID carries its
+contradicting probe, first differing byte offset and predicted and actual
+bytes. A missing byte at the end of a shorter output is `null`.
+There is no session transcript, source, private state or unused answer.
+The owner reserves space for all six digits of remaining milliseconds
+when checking the 128 KiB request limit. Overflow stops the investigation
+before a worker intent. No field is truncated.
+
+Echo `history.parent` in the reply's `parent`. Cite each observation in
+order in `citations`, even for an abstention. Each citation has `probe`
+and `first_difference` as above, with `null` for an exact match. Every new
+explanation needs an unused ID and one prediction for every unused
+input. Each row must differ from all others, including the frozen row,
+on at least one such input. The owner scores only those rows under
+`minimax-v1`, breaking ties by lowest probe ID. It commits the admitted
+reply and choice together before starting a fresh baseline. Only a
+later verified observation tests those predictions.
+
+Inspect `turns` and `finding.decisions` in status JSON or under
+`investigation` in the v8 record. They preserve the chain of attempts,
+public requests, replies, scores, selected inputs and predictions.
+`finding.pending_research` identifies the next worker stage. A reasoned
+abstention, insufficient explanations and exhausted inputs are distinct
+stops. Failed or invalid evidence, expiry and cancellation leave the run
+unresolved. The original correctness rejection remains visible in
+`finding.correctness`. A surviving explanation establishes consistency
+only on the checked predictions. The cause stays open.
+
+After owner loss or pause, a committed choice permits
+`tho resume --trust-local RUN_ID` to finish that local pair. If another
+worker becomes necessary, the run pauses. For an unstarted turn, renew
+both grants with
+`tho resume --trust-local --allow-provider codex --environment FILE RUN_ID`.
+The deadline never resets. An uncertain intent blocks redispatch even
+after expiry. Verification reconstructs each turn from earlier evidence
+without a worker. Trusted replay uses the recorded pairs in order and
+stops on the first disagreement.
 
 ## Submit, recover and replay
 
@@ -1135,7 +1212,7 @@ also selects the campaign. If the nearest `tho.toml` cannot be read, `tho`
 cannot rule out a campaign. Use `./name` for the file. Use an
 ST.1e-capable build for supplied named records and journals, ST.1f or later
 for scripted workers, ST.1g or later for Codex, ST.1h or later for
-Claude Code, ST.2c or later for fixed predictions and ST.2d or later for
-research proposals. The existing
+Claude Code, ST.2c or later for fixed predictions, ST.2d or later for
+single-turn proposals and ST.2e or later for challenges. The existing
 [terminal and script rules](../README.md#terminals-and-scripts) apply to
 both submission formats.

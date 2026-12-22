@@ -114,6 +114,10 @@ pub(super) enum Step {
     CandidateTime,
     FollowUpBaseline,
     FollowUpCandidate,
+    ChallengeBaseline,
+    ChallengeCandidate,
+    ReopenBaseline,
+    ReopenCandidate,
 }
 
 impl Step {
@@ -133,6 +137,18 @@ impl Step {
         Self::FollowUpCandidate,
     ];
 
+    pub const CHALLENGE: [Self; 9] = [
+        Self::Version,
+        Self::Baseline,
+        Self::Candidate,
+        Self::FollowUpBaseline,
+        Self::FollowUpCandidate,
+        Self::ChallengeBaseline,
+        Self::ChallengeCandidate,
+        Self::ReopenBaseline,
+        Self::ReopenCandidate,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Version => "version",
@@ -142,15 +158,24 @@ impl Step {
             Self::CandidateTime => "candidate-time",
             Self::FollowUpBaseline => "follow-up-baseline",
             Self::FollowUpCandidate => "follow-up-candidate",
+            Self::ChallengeBaseline => "challenge-baseline",
+            Self::ChallengeCandidate => "challenge-candidate",
+            Self::ReopenBaseline => "reopen-baseline",
+            Self::ReopenCandidate => "reopen-candidate",
         }
     }
 
     pub fn command(self) -> [&'static str; 3] {
         let action = match self {
             Self::Version => "version",
-            Self::Baseline | Self::Candidate | Self::FollowUpBaseline | Self::FollowUpCandidate => {
-                "check"
-            }
+            Self::Baseline
+            | Self::Candidate
+            | Self::FollowUpBaseline
+            | Self::FollowUpCandidate
+            | Self::ChallengeBaseline
+            | Self::ChallengeCandidate
+            | Self::ReopenBaseline
+            | Self::ReopenCandidate => "check",
             Self::BaselineTime | Self::CandidateTime => "time",
         };
         ["/bin/sh", "./evaluate.sh", action]
@@ -162,13 +187,24 @@ pub(super) enum Evaluation {
     Timed,
     Correctness,
     FollowUp,
+    Challenge,
+    Reopen,
 }
 
 impl Evaluation {
+    pub const PROBES: [Self; 4] = [
+        Self::Correctness,
+        Self::FollowUp,
+        Self::Challenge,
+        Self::Reopen,
+    ];
+
     pub fn checks(self) -> (Step, Step) {
         match self {
             Self::Timed | Self::Correctness => (Step::Baseline, Step::Candidate),
             Self::FollowUp => (Step::FollowUpBaseline, Step::FollowUpCandidate),
+            Self::Challenge => (Step::ChallengeBaseline, Step::ChallengeCandidate),
+            Self::Reopen => (Step::ReopenBaseline, Step::ReopenCandidate),
         }
     }
 }
@@ -187,8 +223,6 @@ pub(super) enum Failure {
     Baseline(String),
     #[error("missing or unexpected observation for {0}")]
     Missing(&'static str),
-    #[error("research reply pending")]
-    ResearchPending,
     #[error("research stopped ({0})")]
     Research(String),
 }

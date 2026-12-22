@@ -1,6 +1,7 @@
 //! A real child and the production Codex adapter, with isolated native
 //! events and a separate log at the process boundary. No external tools.
 
+mod challenge;
 mod integrity;
 mod lifecycle;
 mod replies;
@@ -33,7 +34,7 @@ model = "test-model"
 sandbox = "read-only"
 "#;
 
-const DOUBLE: &str = r#"#!/bin/sh
+const DOUBLE_SETUP: &str = r#"#!/bin/sh
 set -eu
 printf 'research\n' >> "$PATH/calls"
 printf '%s\n' "$@" > "$PATH/argv"
@@ -50,7 +51,9 @@ printf 'private diagnostic marker\n' >&2
 if [ -f "$PATH/block" ]; then
     while [ -f "$PATH/block" ]; do :; done
 fi
-while IFS= read -r line; do printf '%s\n' "$line"; done < "$PATH/reply"
+"#;
+
+const SINGLE_REPLY: &str = r#"while IFS= read -r line; do printf '%s\n' "$line"; done < "$PATH/reply"
 if [ -f "$PATH/fail" ]; then exit 7; fi
 "#;
 
@@ -94,7 +97,7 @@ fn setup(candidate: &str) -> Fixture {
     let root = f.root.path();
     fs::write(root.join("operator.toml"), OPERATOR).unwrap();
     let double = root.join("research-double");
-    fs::write(&double, DOUBLE).unwrap();
+    fs::write(&double, format!("{DOUBLE_SETUP}{SINGLE_REPLY}")).unwrap();
     fs::set_permissions(&double, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(root.join("reply"), events(&response().to_string())).unwrap();
     f

@@ -7,10 +7,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::super::{bytes, selection::Predictions, valid_name};
+use super::request::{Stage, difference};
 use super::{COUNT_LIMIT, Error, MAX_PROSE, MAX_REPLY, Request, SAMPLE_LIMIT, worker};
 use crate::experiment::evaluate::Contract;
 
-pub(in crate::experiment) const SCHEMA: &str = include_str!("response.schema.json");
+pub(super) const CHALLENGE_SCHEMA: &str = include_str!("challenge.schema.json");
+pub(super) const SCHEMA: &str = include_str!("response.schema.json");
 
 #[derive(Debug, Clone, Copy, Error, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +23,10 @@ pub(in crate::experiment) enum Invalid {
     Malformed,
     #[error("expected a reasoned abstention or 2–{COUNT_LIMIT} competing explanations")]
     Alternatives,
+    #[error("wrong number of new explanations for this turn")]
+    RivalCount,
+    #[error("stale parent or incorrect observation citations")]
+    History,
     #[error("invalid or repeated explanation ID or invalid explanation text")]
     Explanation,
     #[error("citation does not match the first differing byte of the observation")]
@@ -34,6 +40,10 @@ pub(in crate::experiment) enum Invalid {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Proposal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    citations: Option<Vec<Citation>>,
     pub abstention: String,
     pub explanations: Vec<Explanation>,
 }
@@ -54,26 +64,49 @@ impl Proposal {
             return Err(Invalid::Malformed);
         }
 
+        reply.check_references(request)?;
+
         if reply.explanations.is_empty() && prose(&reply.abstention) {
             return Ok(reply);
         }
 
-        if !reply.abstention.is_empty() || !(2..=COUNT_LIMIT).contains(&reply.explanations.len()) {
+        reply.check_count(request)?;
+        reply.check_rows(request)?;
+        Ok(reply)
+    }
+
+    fn check_count(&self, request: &Request) -> Result<(), Invalid> {
+        let count = self.explanations.len();
+
+        if let Some(history) = &request.history
+            && history.stage != Stage::Propose
+        {
+            let required = if history.survivor.is_some() { 1 } else { 2 };
+            if !self.abstention.is_empty() || count != required {
+                return Err(Invalid::RivalCount);
+            }
+        } else if !self.abstention.is_empty() || !(2..=COUNT_LIMIT).contains(&count) {
             return Err(Invalid::Alternatives);
         }
 
-        let first = &request.first;
-        let offset = first
-            .expected
-            .iter()
-            .zip(&first.actual)
-            .take_while(|(left, right)| left == right)
-            .count();
+        Ok(())
+    }
+
+    fn check_rows(&self, request: &Request) -> Result<(), Invalid> {
         let mut ids = BTreeSet::new();
         let mut rows = BTreeSet::new();
 
-        for item in &reply.explanations {
-            let row = item.validate(request, offset)?;
+        if let Some(history) = &request.history {
+            ids.extend(history.eliminated.iter().map(|w| &w.id));
+
+            if let Some(survivor) = &history.survivor {
+                ids.insert(&survivor.id);
+                rows.insert(survivor.row());
+            }
+        }
+
+        for item in &self.explanations {
+            let row = item.validate(request)?;
 
             if !ids.insert(&item.id) {
                 return Err(Invalid::Explanation);
@@ -84,7 +117,32 @@ impl Proposal {
             }
         }
 
-        Ok(reply)
+        Ok(())
+    }
+
+    fn check_references(&self, request: &Request) -> Result<(), Invalid> {
+        let Some(history) = &request.history else {
+            return if self.parent.is_none() && self.citations.is_none() {
+                Ok(())
+            } else {
+                Err(Invalid::History)
+            };
+        };
+        let expected = std::iter::once(&request.first)
+            .chain(&history.observations)
+            .map(|row| Citation {
+                probe: row.probe.clone(),
+                first_difference: difference(&row.expected, &row.actual),
+            })
+            .collect::<Vec<_>>();
+
+        if self.parent.as_ref() != Some(&history.parent)
+            || self.citations.as_deref() != Some(expected.as_slice())
+        {
+            return Err(Invalid::History);
+        }
+
+        Ok(())
     }
 
     pub(in crate::experiment) fn predictions(&self) -> Predictions {
@@ -100,6 +158,7 @@ impl Proposal {
     pub(in crate::experiment::investigation) fn check_capacity(
         contract: &Contract,
         first: &str,
+        challenge: bool,
     ) -> Result<(), Error> {
         let predictions = contract
             .cases
@@ -116,11 +175,18 @@ impl Proposal {
         let shortest = Explanation {
             id: "a".into(),
             explanation: "a".into(),
-            parent: first.into(),
-            first_difference: 0,
+            parent: (!challenge).then(|| first.into()),
+            first_difference: (!challenge).then_some(0),
             predictions,
         };
         let needed = serde_json::to_vec(&Self {
+            parent: challenge.then(|| "0".repeat(64)),
+            citations: challenge.then(|| {
+                vec![Citation {
+                    probe: first.into(),
+                    first_difference: Some(0),
+                }]
+            }),
             abstention: String::new(),
             explanations: vec![shortest.clone(), shortest],
         })?
@@ -141,22 +207,29 @@ impl Proposal {
 pub(in crate::experiment) struct Explanation {
     pub id: String,
     pub explanation: String,
-    pub parent: String,
-    pub first_difference: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_difference: Option<usize>,
     predictions: Vec<Prediction>,
 }
 
 impl Explanation {
-    fn validate(
-        &self,
-        request: &Request,
-        offset: usize,
-    ) -> Result<BTreeMap<String, Vec<u8>>, Invalid> {
+    fn validate(&self, request: &Request) -> Result<BTreeMap<String, Vec<u8>>, Invalid> {
         if !valid_name(&self.id) || !prose(&self.explanation) {
             return Err(Invalid::Explanation);
         }
 
-        if self.parent != request.first.probe || self.first_difference != offset {
+        let first = &request.first;
+
+        let cited = if request.history.is_some() {
+            self.parent.is_none() && self.first_difference.is_none()
+        } else {
+            self.parent.as_ref() == Some(&first.probe)
+                && self.first_difference == difference(&first.expected, &first.actual)
+        };
+
+        if !cited {
             return Err(Invalid::Citation);
         }
 
@@ -173,12 +246,25 @@ impl Explanation {
         Ok(row)
     }
 
-    fn row(&self) -> BTreeMap<String, Vec<u8>> {
+    pub(super) fn project(&self, unused: &[String]) -> Self {
+        let mut survivor = self.clone();
+        survivor.predictions.retain(|p| unused.contains(&p.probe));
+        survivor
+    }
+
+    pub(in crate::experiment::investigation) fn row(&self) -> BTreeMap<String, Vec<u8>> {
         self.predictions
             .iter()
             .map(|prediction| (prediction.probe.clone(), prediction.output.clone()))
             .collect()
     }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Citation {
+    probe: String,
+    first_difference: Option<usize>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]

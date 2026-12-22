@@ -4,7 +4,8 @@
 use super::super::bundle::Inputs;
 use super::super::evaluate::{Assessment, Contract, Evaluation, Failure, Step, assess};
 use super::super::process::Capture;
-use super::evidence::{Finding, Observation, Turn};
+use super::evidence::{Finding, Observation, Stop, Turn};
+use super::research::Request;
 use super::{Error, Spec, bytes, project};
 
 fn verified_row(
@@ -45,7 +46,7 @@ fn check(
     mode: Evaluation,
     mut observe: impl FnMut(Step) -> Option<Capture>,
 ) -> Result<(Assessment, Observation), Failure> {
-    // The two experiments share a tool version, never a baseline result.
+    // The experiments share a tool version, never a baseline result.
     let assessment = assess(contract, mode, |step| match step {
         Step::Version => version.clone(),
         _ => observe(step),
@@ -54,51 +55,66 @@ fn check(
     Ok((assessment, row))
 }
 
-pub(in crate::experiment) fn assess_probes(
+pub(in crate::experiment) fn assess_probes<'a>(
     spec: &Spec,
     contract: &Contract,
-    turn: Turn<'_>,
+    turns: &mut impl Iterator<Item = Turn<'a>>,
     mut observe: impl FnMut(Step) -> Option<Capture>,
 ) -> Result<(Result<String, Failure>, Finding), Error> {
     let version = observe(Step::Version);
     let mut finding = Finding::new(spec, contract);
-    let mut probe = spec.first.as_str();
+    let mut probe = spec.first.clone();
 
-    for mode in [Evaluation::Correctness, Evaluation::FollowUp] {
-        let single = project(contract, probe)?;
+    for mode in Evaluation::PROBES {
+        let single = project(contract, &probe)?;
 
         let (assessment, row) = match check(&single, &version, mode, &mut observe) {
             Ok(checked) => checked,
-            Err(_) if turn.is_some() && mode == Evaluation::Correctness => {
-                return Err(Error::Invalid(
-                    "research without a verified observation".into(),
-                ));
-            }
             Err(error) => {
                 finding.failed(&error);
                 return Ok((Err(error), finding));
             }
         };
 
-        if let Some(failure) = finding.record(spec, contract, mode, row, turn)? {
+        finding.record(spec, contract, mode, row)?;
+
+        if finding.pending_research.is_some()
+            && spec.challenges()
+            && !Request::fits(spec, contract, &finding)?
+        {
+            finding.pending_research = None;
+            finding.stop_reason = Some(Stop::RequestLimit);
+            return Ok((
+                Err(Failure::Research(
+                    "public request exceeds the byte limit".into(),
+                )),
+                finding,
+            ));
+        }
+
+        if finding.pending_research.is_some()
+            && let Some(turn) = turns.next()
+            && let Some(failure) = finding.admit(spec, contract, turn)?
+        {
             return Ok((Err(failure), finding));
         }
 
-        if finding.stop_reason.is_some() {
+        if finding.pending_research.is_some() || finding.stop_reason.is_some() {
             // Only the tool is shared. This probe's verdict may disagree
             // with the combined evidence retained by the finding.
             return Ok((Ok(assessment.tool), finding));
         }
 
         probe = finding
-            .selection
-            .as_ref()
+            .latest_selection()
             .ok_or_else(|| Error::Invalid("missing follow-up decision".into()))?
             .probe
-            .as_str();
+            .clone();
     }
 
-    Err(Error::Invalid("investigation exceeded two probes".into()))
+    Err(Error::Invalid(
+        "investigation exceeded the probe limit".into(),
+    ))
 }
 
 // Replay follows the verified record. If the first observation changes, stop
@@ -111,11 +127,7 @@ pub(in crate::experiment) fn repeat(
     let version = Some(invoke(inputs, Step::Version));
     let mut tool = String::new();
 
-    for (expected, mode) in finding
-        .observations
-        .iter()
-        .zip([Evaluation::Correctness, Evaluation::FollowUp])
-    {
+    for (expected, mode) in finding.observations.iter().zip(Evaluation::PROBES) {
         let single = inputs.for_probe(&expected.probe)?;
         let (assessment, row) = check(&single.checks.spec, &version, mode, |step| {
             Some(invoke(&single, step))

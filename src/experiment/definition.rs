@@ -797,12 +797,20 @@ pub(crate) fn preview(
         })?);
     }
 
-    let steps = if inquiry.is_some_and(|s| s.research.is_some()) {
+    let steps = if inquiry.is_some_and(investigation::Spec::challenges) {
+        "version -> incident pair -> on mismatch propose and test -> challenge a sole survivor and test -> if contradicted reopen and test once".into()
+    } else if inquiry.is_some_and(|s| s.research.is_some()) {
         "version -> baseline -> candidate -> on mismatch, one research turn -> optional follow-up baseline and candidate".into()
     } else if inquiry.is_some() {
         "version -> baseline -> candidate -> optional follow-up baseline and candidate".into()
     } else {
-        effective.steps.map(Step::name).join(" -> ")
+        effective
+            .steps
+            .iter()
+            .copied()
+            .map(Step::name)
+            .collect::<Vec<_>>()
+            .join(" -> ")
     };
 
     let mut lines = vec![

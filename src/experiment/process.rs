@@ -230,9 +230,11 @@ impl<'a> Local<'a> {
 
         if step != Step::Version {
             let implementation = match step {
-                Step::Candidate | Step::CandidateTime | Step::FollowUpCandidate => {
-                    &inputs.candidate
-                }
+                Step::Candidate
+                | Step::CandidateTime
+                | Step::FollowUpCandidate
+                | Step::ChallengeCandidate
+                | Step::ReopenCandidate => &inputs.candidate,
                 _ => &inputs.checks.baseline,
             };
             fs::write(dir.join("implementation"), implementation)?;

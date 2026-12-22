@@ -8,7 +8,7 @@ pub(super) mod research;
 mod selection;
 
 pub(super) use checks::{assess_probes, repeat};
-pub(super) use evidence::{Finding, Selection};
+pub(super) use evidence::{Choice, Finding, Selection, Turn};
 pub(super) use render::report;
 
 use std::collections::BTreeSet;
@@ -20,7 +20,7 @@ use super::evaluate::{Case, Contract, Sample};
 use super::{Error, Step, plan::valid_name, unique, worker::Runtime};
 use selection::Predictions;
 
-// Keep the decision, two complete observations and the portable report
+// Keep the decision, complete observations and the portable report
 // bounded independently of the legacy evaluator's larger stream limit.
 const SAMPLE_LIMIT: usize = 1024;
 const COUNT_LIMIT: usize = 16;
@@ -61,7 +61,7 @@ impl Definition {
         // An estimate for new campaigns only. Saved evidence is judged by
         // the reply it contains.
         if spec.research.is_some() {
-            research::Proposal::check_capacity(contract, &spec.first)?;
+            research::Proposal::check_capacity(contract, &spec.first, spec.challenges())?;
         }
 
         Ok(spec)
@@ -86,7 +86,17 @@ pub(super) struct Spec {
 
 impl Spec {
     pub fn version(&self) -> u32 {
-        if self.research.is_some() { 7 } else { 6 }
+        match &self.research {
+            Some(policy) if policy.challenges() => 8,
+            Some(_) => 7,
+            None => 6,
+        }
+    }
+
+    pub fn challenges(&self) -> bool {
+        self.research
+            .as_ref()
+            .is_some_and(research::Policy::challenges)
     }
 
     pub fn validate(&self, contract: &Contract) -> Result<(), Error> {
@@ -145,18 +155,28 @@ impl Spec {
     pub fn probe<'a>(
         &'a self,
         selection: Option<&'a Selection>,
+        decisions: &'a [Choice],
         step: Step,
     ) -> Result<Option<&'a str>, Error> {
-        match step {
-            Step::Version => Ok(None),
-            Step::Baseline | Step::Candidate => Ok(Some(&self.first)),
-            Step::FollowUpBaseline | Step::FollowUpCandidate => selection
-                .map(|s| Some(s.probe.as_str()))
-                .ok_or_else(|| Error::Invalid("missing committed follow-up".into())),
-            _ => Err(Error::Invalid(
-                "timing is unavailable for an investigation".into(),
-            )),
-        }
+        let committed = |index: usize| decisions.get(index).and_then(|d| d.selection.as_ref());
+
+        let chosen = match step {
+            Step::Version => return Ok(None),
+            Step::Baseline | Step::Candidate => return Ok(Some(&self.first)),
+            Step::FollowUpBaseline | Step::FollowUpCandidate if !self.challenges() => selection,
+            Step::FollowUpBaseline | Step::FollowUpCandidate => committed(0),
+            Step::ChallengeBaseline | Step::ChallengeCandidate => committed(1),
+            Step::ReopenBaseline | Step::ReopenCandidate => committed(2),
+            _ => {
+                return Err(Error::Invalid(
+                    "timing is unavailable for an investigation".into(),
+                ));
+            }
+        };
+
+        chosen
+            .map(|s| Some(s.probe.as_str()))
+            .ok_or_else(|| Error::Invalid("missing committed follow-up".into()))
     }
 }
 
@@ -164,11 +184,11 @@ fn predictions<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Predict
     unique::nested(de).map(Some)
 }
 
-pub(super) fn steps(spec: Option<&Spec>) -> [Step; 5] {
-    if spec.is_some() {
-        Step::INVESTIGATION
-    } else {
-        Step::ORDER
+pub(super) fn steps(spec: Option<&Spec>) -> Vec<Step> {
+    match spec {
+        Some(s) if s.challenges() => Step::CHALLENGE.to_vec(),
+        Some(_) => Step::INVESTIGATION.to_vec(),
+        None => Step::ORDER.to_vec(),
     }
 }
 
@@ -186,13 +206,14 @@ pub(super) fn verify_schedule(
     deadline: u64,
     budget: Duration,
     admissions: impl Iterator<Item = (Step, Option<u64>)>,
-    research: Option<&research::Attempt>,
+    research: &[research::Attempt],
 ) -> Result<(), Error> {
     if deadline.checked_sub(start).map(Duration::from_millis) != Some(budget) {
         return Err(Error::Invalid("inconsistent investigation deadline".into()));
     }
 
     let mut earliest = start;
+    let mut turns = research.iter();
 
     for (step, admission) in admissions {
         let Some(time) = admission.filter(|t| (earliest..deadline).contains(t)) else {
@@ -202,8 +223,10 @@ pub(super) fn verify_schedule(
         };
         earliest = time;
 
-        if step == Step::Candidate
-            && let Some(attempt) = research
+        if matches!(
+            step,
+            Step::Candidate | Step::FollowUpCandidate | Step::ChallengeCandidate
+        ) && let Some(attempt) = turns.next()
         {
             if !(time..deadline).contains(&attempt.started_unix_ms) {
                 return Err(Error::Invalid("invalid research admission time".into()));
@@ -216,6 +239,10 @@ pub(super) fn verify_schedule(
                 .as_ref()
                 .map_or(deadline, |done| done.finished_unix_ms);
         }
+    }
+
+    if turns.next().is_some() {
+        return Err(Error::Invalid("research without a parent attempt".into()));
     }
 
     Ok(())

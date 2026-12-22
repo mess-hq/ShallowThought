@@ -234,3 +234,110 @@ fn a_contract_whose_full_predictions_cannot_fit_a_reply_is_refused_at_preview() 
 
     untouched(dir);
 }
+
+#[test]
+fn challenge_requires_a_new_review_of_all_conditional_work() {
+    let tmp = research_project();
+    let dir = tmp.path();
+    let prior = plan(dir);
+    let path = dir.join("quoting.toml");
+    let challenge = format!("{CAMPAIGN}\npolicy = 'challenge-v1'\n");
+    fs::write(&path, &challenge).unwrap();
+    let preview = plan(dir);
+    check_challenge_preview(dir, &preview, &prior);
+
+    for command in ["run", "resume"] {
+        let help = inspect(dir, &[command, "--help"]);
+        assert!(help.contains("up to three with challenge-v1"));
+    }
+
+    let base = [
+        "run",
+        "quoting",
+        "--environment",
+        "operator.toml",
+        "--out",
+        "result",
+        "--detach",
+    ];
+    let id = preview["plan_id"].as_str().unwrap();
+    let previous = prior["plan_id"].as_str().unwrap();
+
+    for flags in [
+        &["--allow-provider", "codex"][..],
+        &["--approve-plan", id],
+        &["--approve-plan", previous, "--allow-provider", "codex"],
+        &["--approve-plan", id, "--allow-codex"],
+        &["--approve-plan", id, "--allow-provider", "claude"],
+    ] {
+        let output = offline(dir, &[&base[..], flags].concat());
+        assert_eq!(output.status.code(), Some(2), "{flags:?}");
+        assert!(output.stdout.is_empty());
+    }
+
+    for invalid in [
+        challenge.replace("challenge-v1", "challenge-v2"),
+        format!("{challenge}\nmax_attempts = 4"),
+        format!("{challenge}\nmax_probes = 5"),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert_eq!(
+            offline(dir, &["validate", "--environment", "operator.toml"])
+                .status
+                .code(),
+            Some(1)
+        );
+    }
+
+    untouched(dir);
+}
+
+fn check_challenge_preview(dir: &Path, preview: &Value, prior: &Value) {
+    let policy = &preview["effective"]["investigation"]["research"];
+    let previous = &prior["effective"]["investigation"]["research"];
+
+    for key in ["disclosure", "schema_sha256", "instructions_sha256"] {
+        assert_ne!(policy[key], previous[key]);
+    }
+
+    assert_ne!(preview["plan_id"], prior["plan_id"]);
+    assert_eq!(policy["request_version"], 2);
+    assert_eq!(policy["response_version"], 2);
+    assert_eq!(policy["max_attempts"], 3);
+    assert_eq!(policy["max_probes"], 4);
+    assert_eq!(policy["max_request_bytes"], 131072);
+    assert_eq!(policy["max_reply_bytes"], 32768);
+    assert_eq!(preview["authorization"]["max_worker_attempts"], 3);
+    assert_eq!(preview["authorization"]["max_experiments"], 4);
+    assert_eq!(preview["authorization"]["login_checked"], false);
+    assert_eq!(
+        preview["effective"]["steps"],
+        json!([
+            "version",
+            "baseline",
+            "candidate",
+            "follow-up-baseline",
+            "follow-up-candidate",
+            "challenge-baseline",
+            "challenge-candidate",
+            "reopen-baseline",
+            "reopen-candidate"
+        ])
+    );
+    let text = inspect(dir, &["plan", "quoting", "--environment", "operator.toml"]);
+
+    for phrase in [
+        "challenge-v1",
+        "3 sequential turns",
+        "4 distinct probes",
+        "reopen once",
+        "No billing cap",
+        "downtime",
+        "contradiction witnesses",
+        "--allow-provider codex",
+        "--approve-plan",
+        "no sandbox",
+    ] {
+        assert!(text.contains(phrase), "{phrase}");
+    }
+}

@@ -192,9 +192,11 @@ fn check_copy(f: Fixture, wrapper: &Path, control: &str, after: &Value, expected
     let verified: Value = serde_json::from_str(&execute(&["verify", "saved", "--json"])).unwrap();
     assert_eq!(verified["investigation"]["finding"], after["finding"]);
     assert_eq!(verified["investigation"]["research"], after["research"]);
+    assert_eq!(verified["investigation"]["turns"], after["turns"]);
     assert_eq!(calls(&logger), expected);
     let replay = execute(&["replay", "--trust-local", "saved"]);
     assert!(replay.contains("REPLAY AGREES") && replay.contains("REJECTED"));
+    let repeats = after["completed"].as_array().unwrap().len();
     let mut all = expected.clone();
     all.extend(
         expected
@@ -204,7 +206,7 @@ fn check_copy(f: Fixture, wrapper: &Path, control: &str, after: &Value, expected
     assert_eq!(calls(&logger), all);
     assert!(!away.join(".tho").exists());
     println!(
-        "{control} original project and private state removed, verification 0 calls, replay +5\n{replay}"
+        "{control} original project and private state removed, verification 0 calls, replay +{repeats}\n{replay}"
     );
 }
 
@@ -221,4 +223,120 @@ fn research_go_owner_loss() {
     recovered("wrong", "line-feed", "only-0009", true);
     recovered("replacement", "euro", "only-fffd", true);
     recovered("both-long", "line-feed", "all-short", true);
+}
+
+#[test]
+#[ignore = "offline Go, Python 3.11+ and an executable Codex double after a release build"]
+fn cache_go_owner_loss_after_reopening() {
+    let f = Fixture::new();
+    let lab = f.root.path().join("lab");
+    let prepared = Command::new("python3")
+        .args(["-B", "examples/cache-challenge/lab.py", "planted"])
+        .arg(&lab)
+        .status()
+        .unwrap();
+    assert!(prepared.success());
+    let draft = lab.join("project");
+    let wrapper = lab.join("tools");
+    let preview = definition::preview(
+        Some(draft.join("tho.toml")),
+        Some(draft.join("operator.toml")),
+        "cache",
+        true,
+    )
+    .unwrap();
+    let plan: Value = serde_json::from_str(&preview).unwrap();
+    let expected = cache_calls(&plan);
+    let checkpoint = "research-committed-3";
+    let mut owner = f.serve(checkpoint);
+    let submit = format!(
+        "tho run cache --project lab/project/tho.toml --approve-plan {} --environment lab/project/operator.toml --allow-provider codex --out result --detach --json",
+        plan["plan_id"].as_str().unwrap()
+    );
+    let receipt = status_json(
+        f.client(&submit)
+            .env("PATH", tools(&wrapper))
+            .output()
+            .unwrap(),
+    );
+    let id = receipt["run_id"].as_str().unwrap();
+    owner.checkpoint(checkpoint);
+    let before = f.snapshot();
+    assert_eq!(
+        before["finding"]["decisions"][2]["selection"]["probe"],
+        "r6"
+    );
+    assert_eq!(before["required"], "reopen-baseline");
+    assert!(before["outstanding"].is_null());
+    assert_eq!(calls(&wrapper), expected[..10]);
+    println!(
+        "Cache before SIGKILL {receipt} committed r6. Calls {}",
+        json!(calls(&wrapper))
+    );
+    owner.crash();
+    fs::remove_dir_all(&draft).unwrap();
+    fs::remove_file(wrapper.join("research-double")).unwrap();
+    let offline = f.json(&format!("tho status {id} --json"));
+    assert_eq!(offline["service_health"], "offline");
+    assert_eq!(offline["finding"], before["finding"]);
+    assert_eq!(offline["turns"], before["turns"]);
+    assert_eq!(calls(&wrapper), expected[..10]);
+    finish(
+        f.client(&format!("tho resume --trust-local {id}"))
+            .env("PATH", tools(&wrapper)),
+        "",
+    );
+    let after = f.wait_state(id, "finished");
+
+    for field in ["run_id", "plan_id", "deadline_unix_ms", "turns"] {
+        assert_eq!(after[field], before[field]);
+    }
+
+    assert_eq!(
+        after["finding"]["decisions"],
+        before["finding"]["decisions"]
+    );
+    assert_eq!(after["finding"]["survivors"], json!(["oldest"]));
+    assert_eq!(after["result"], "rejected");
+    assert_eq!(calls(&wrapper), expected);
+    assert_eq!(
+        fs::read_to_string(f.root.path().join("publications")).unwrap(),
+        "published\n"
+    );
+    finish(&mut f.client("tho daemon stop"), "");
+    println!(
+        "Cache recovered with original deadline {}, project and worker removed, +2 Go and +0 worker. Calls {}",
+        after["deadline_unix_ms"],
+        json!(calls(&wrapper))
+    );
+    check_copy(f, &wrapper, "planted", &after, expected);
+}
+
+fn cache_calls(plan: &Value) -> Vec<Value> {
+    let mut expected = vec![json!({"action":"version"})];
+
+    for (name, stage) in [
+        ("incident", "propose"),
+        ("r5", "challenge"),
+        ("r4", "reopen"),
+        ("r6", ""),
+    ] {
+        let case = plan["probes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap();
+
+        for role in ["baseline", "candidate"] {
+            expected.push(json!({"action":"check","probe":name,"input":case["input"],
+                "implementation_sha256":plan["input_sha256"][role]}));
+        }
+
+        if !stage.is_empty() {
+            expected.push(json!({"action":"research","stage":stage}));
+        }
+    }
+
+    expected
 }

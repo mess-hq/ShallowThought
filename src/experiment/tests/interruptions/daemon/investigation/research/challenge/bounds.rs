@@ -1,0 +1,166 @@
+//! Admission limits apply again after adding observations and a frozen row.
+
+use super::*;
+
+#[test]
+fn a_large_survivor_cannot_force_a_truncated_or_retried_handoff() {
+    let f = lab();
+    let project = f.root.path().join("source");
+    let public = "\\".repeat(4096);
+    let campaign = format!(
+        r#"
+version = 1
+claim = "check"
+candidate = "impl"
+evaluator = "check"
+[investigation]
+question = '{public}'
+rule = "minimax-v1"
+first = "start"
+[investigation.research]
+policy = "challenge-v1"
+requirements = '{public}'
+framing = '{public}'
+"#
+    );
+    fs::write(project.join("choose.toml"), campaign).unwrap();
+    large_inputs(&f, &project);
+    let view = settled(&f);
+    f.calls(&CALLS[..6]);
+    assert_eq!(view["result"], "unresolved");
+    assert_eq!(view["finding"]["stop_reason"], "request_limit");
+    assert_eq!(view["finding"]["survivors"], json!(["first"]));
+    assert_eq!(view["turns"].as_array().unwrap().len(), 1);
+    assert!(refuse_before_execution(&f.out).contains("saved run"));
+}
+
+fn large_inputs(f: &Fixture, project: &Path) {
+    let path = project.join("contract.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut answer = proposal(&["start"], &[("first", &[20]), ("other", &[21])]);
+    let bytes = vec![255; 1024];
+    data["cases"] = json!([
+        {"name":"start","input":bytes,"expected":bytes},
+        {"name":"left","input":vec![254; 1024],"expected":[20]}
+    ]);
+
+    // Even one very long row and one short one fit in the initial reply.
+    // Its projection plus two verified observations cannot fit in 128 KiB.
+    for i in 0..14 {
+        let name = format!("probe-{i}");
+        data["cases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":name,"input":vec![200+i;1024],"expected":[0]}));
+
+        let output = if i < 7 { bytes.as_slice() } else { &[] };
+        for (j, value) in [output, &[]].iter().enumerate() {
+            answer["explanations"][j]["predictions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"probe":name,"output":value}));
+        }
+    }
+
+    fs::write(path, data.to_string()).unwrap();
+    reply(f, "propose", &answer);
+    let start = vec!["255"; 1024].join(",");
+    let left = vec!["254"; 1024].join(",");
+    let evaluator = CHECK
+        .replace("[1]", "[255,")
+        .replace("[2]", "[254,")
+        .replace(
+            "input=1; actual=10",
+            &format!("input={start}; actual=$input"),
+        )
+        .replace("input=2;", &format!("input={left};"))
+        .replace("actual=11 ;;", &format!("actual={left} ;;"));
+    fs::write(project.join("evaluate.sh"), evaluator).unwrap();
+}
+
+#[test]
+fn a_failed_reference_leaves_the_rival_untested_and_blocks_replay() {
+    for (name, count, survivor) in [("right", 8, "first"), ("tail", 11, "rival")] {
+        let f = lab();
+        let path = f.root.path().join("source/evaluate.sh");
+        let broken = fs::read_to_string(&path).unwrap().replace(
+            r#""original "*) ;;"#,
+            &format!(
+                r#""original {name}") actual=99 ;;
+    "original "*) ;;"#
+            ),
+        );
+        fs::write(path, broken).unwrap();
+        let view = settled(&f);
+        f.calls(&CALLS[..count]);
+        assert_eq!(view["result"], "unresolved");
+        assert_eq!(view["finding"]["stop_reason"], "invalid_evidence");
+        assert_eq!(view["finding"]["survivors"], json!([survivor]));
+        assert!(
+            view["finding"]["unchecked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(name))
+        );
+        assert!(
+            f.file("report.txt")
+                .contains(&format!("No verified result for {name}"))
+        );
+        assert!(refuse_before_execution(&f.out).contains("saved run"));
+    }
+}
+
+#[test]
+fn several_survivors_stop_before_a_challenge_and_no_survivors_need_two_new_rows() {
+    let f = lab();
+    let first = proposal(
+        &["start"],
+        &[
+            ("a", &[20, 31, 41]),
+            ("b", &[20, 32, 41]),
+            ("c", &[21, 32, 41]),
+        ],
+    );
+    reply(&f, "propose", &first);
+    let view = settled(&f);
+    assert_eq!(view["finding"]["survivors"], json!(["a", "b"]));
+    assert_eq!(view["finding"]["stop_reason"], "multiple_survivors");
+    assert!(f.file("report.txt").contains("exactly one survivor"));
+    f.calls(&CALLS[..6]);
+
+    let f = lab();
+    let [_, mut rival, _] = answers();
+    rival["explanations"][0]["predictions"][0]["output"] = json!([32]);
+    reply(&f, "challenge", &rival);
+    let view = settled(&f);
+    assert_eq!(view["result"], "unresolved");
+    assert_eq!(view["finding"]["survivors"], json!([]));
+    assert_eq!(view["finding"]["stop_reason"], "invalid_proposal");
+    assert_eq!(
+        view["turns"][2]["completion"]["disposition"]["invalid"]["problem"],
+        "rival_count"
+    );
+    f.calls(&CALLS[..10]);
+}
+
+#[test]
+fn match_or_changed_input_never_spends_a_conditional_worker_grant() {
+    for (candidate, verdict, reason) in [
+        ("same", "passed", "first_match"),
+        ("mutation", "rejected", "input_mutated"),
+    ] {
+        let f = lab();
+        fs::write(f.root.path().join("source/impl"), candidate).unwrap();
+        let mut owner = f.serve("");
+        let receipt = start(&f);
+        let result = f.wait_state(receipt["run_id"].as_str().unwrap(), "finished");
+        owner.stop(&f);
+        assert_eq!(result["result"], verdict);
+        assert_eq!(result["finding"]["stop_reason"], reason);
+        assert!(result.get("turns").is_none());
+        assert!(result["finding"].get("decisions").is_none());
+        assert_eq!(f.record()["version"], 8);
+        verify(&f.out, true).unwrap();
+        f.calls(&["version", "original start", &format!("{candidate} start")]);
+    }
+}
