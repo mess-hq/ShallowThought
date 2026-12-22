@@ -204,7 +204,26 @@ impl Fixture {
 
     fn expire(&self) {
         let mut store = Store::open(&self.out, false).unwrap();
-        store.journal.deadline_ms = 1;
+        let journal = &mut store.journal;
+
+        // Simulate downtime by moving the entire v6 timeline into the past.
+        if let Some(start) = journal.started_ms {
+            let shift = journal.deadline_ms - start;
+            journal.started_ms = Some(start - shift);
+            journal.deadline_ms -= shift;
+
+            for intent in journal
+                .completed
+                .iter_mut()
+                .map(|c| &mut c.intent)
+                .chain(&mut journal.pending)
+            {
+                intent.started_ms -= shift;
+            }
+        } else {
+            journal.deadline_ms = 1;
+        }
+
         store.save().unwrap();
     }
 }

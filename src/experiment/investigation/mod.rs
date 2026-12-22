@@ -9,6 +9,7 @@ pub(super) use evidence::{Finding, Selection, assess_probes, repeat};
 pub(super) use render::report;
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -113,6 +114,32 @@ pub(super) fn valid_attempt_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+// Admission uses the wall clock across owner restarts. Monotonic elapsed
+// time includes process cleanup, which may finish after the deadline.
+pub(super) fn verify_schedule(
+    start: u64,
+    deadline: u64,
+    budget: Duration,
+    admissions: impl Iterator<Item = Option<u64>>,
+) -> Result<(), Error> {
+    if deadline.checked_sub(start).map(Duration::from_millis) != Some(budget) {
+        return Err(Error::Invalid("inconsistent investigation deadline".into()));
+    }
+
+    let mut earliest = start;
+
+    for admission in admissions {
+        let Some(time) = admission.filter(|t| (earliest..deadline).contains(t)) else {
+            return Err(Error::Invalid(
+                "invalid investigation admission time".into(),
+            ));
+        };
+        earliest = time;
+    }
+
+    Ok(())
 }
 
 fn bytes(sample: &Sample) -> Option<Vec<u8>> {

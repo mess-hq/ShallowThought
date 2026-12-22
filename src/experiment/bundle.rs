@@ -263,6 +263,7 @@ pub(super) struct WorkerEvidence {
 #[serde(deny_unknown_fields)]
 pub(super) struct InvestigationEvidence {
     pub run_id: String,
+    pub started_unix_ms: u64,
     pub deadline_unix_ms: u64,
     pub approved_plan_id: String,
     pub closed: Option<Status>,
@@ -293,6 +294,8 @@ struct Attempt {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    started_unix_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     probe: Option<String>,
     step: Step,
     command: [String; 3],
@@ -309,7 +312,7 @@ impl Attempt {
         ids: &mut BTreeSet<&'a str>,
     ) -> Result<(), Error> {
         let Some(evidence) = &record.investigation else {
-            return if self.id.is_none() && self.probe.is_none() {
+            return if self.id.is_none() && self.probe.is_none() && self.started_unix_ms.is_none() {
                 Ok(())
             } else {
                 Err(Error::Invalid("unexpected investigation attempt".into()))
@@ -428,7 +431,7 @@ impl Bundle {
         step: Step,
         elapsed_ms: u64,
         capture: &Capture,
-        id: Option<&str>,
+        admission: Option<(&str, u64)>,
         probe: Option<&str>,
     ) {
         let mut save = |suffix: &str, bytes: &[u8]| {
@@ -437,7 +440,8 @@ impl Bundle {
             digest(bytes)
         };
         self.record.attempts.push(Attempt {
-            id: id.map(str::to_owned),
+            id: admission.map(|(id, _)| id.to_owned()),
+            started_unix_ms: admission.map(|(_, started)| started),
             probe: probe.map(str::to_owned),
             step,
             command: step.command().map(str::to_owned),
@@ -562,8 +566,19 @@ impl Saved {
             }
         }
 
-        if record.deadline_seconds != plan::budget(record.plan.as_ref()).as_secs() {
+        let budget = plan::budget(record.plan.as_ref());
+
+        if record.deadline_seconds != budget.as_secs() {
             return Err(Error::Invalid("invalid evidence record deadline".into()));
+        }
+
+        if let Some(evidence) = &record.investigation {
+            investigation::verify_schedule(
+                evidence.started_unix_ms,
+                evidence.deadline_unix_ms,
+                budget,
+                record.attempts.iter().map(|a| a.started_unix_ms),
+            )?;
         }
 
         let observations = Self::captures(root, &record)?;
@@ -618,7 +633,6 @@ impl Saved {
                 plan.effective.investigation.is_some()
                     && plan.plan_id == evidence.approved_plan_id
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
-                    && evidence.deadline_unix_ms > 0
                     && record.limitations == PROBE_LIMITATIONS
             }),
             _ => false,

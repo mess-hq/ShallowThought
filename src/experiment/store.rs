@@ -74,6 +74,8 @@ pub(super) struct Journal {
     destination: Vec<u8>,
     pub build: String,
     pub context: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
     pub deadline_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
@@ -95,6 +97,27 @@ pub(super) struct Journal {
 impl Journal {
     pub fn investigation(&self) -> Option<&investigation::Spec> {
         self.plan.as_ref()?.effective.investigation.as_ref()
+    }
+
+    pub fn investigation_start(&self) -> Result<u64, Error> {
+        self.started_ms
+            .ok_or_else(|| Error::Invalid("missing investigation start".into()))
+    }
+
+    fn verify_schedule(&self, next: Option<u64>) -> Result<(), Error> {
+        let admissions = self
+            .completed
+            .iter()
+            .map(|c| &c.intent)
+            .chain(&self.pending)
+            .map(|i| i.started_ms)
+            .chain(next);
+        investigation::verify_schedule(
+            self.investigation_start()?,
+            self.deadline_ms,
+            self.budget(),
+            admissions.map(Some),
+        )
     }
 
     pub fn probe(&self, step: Step) -> Result<Option<&str>, Error> {
@@ -348,6 +371,7 @@ impl Store {
             destination: out.as_os_str().as_bytes().to_vec(),
             build: build.to_owned(),
             context: if cancelled { String::new() } else { context()? },
+            started_ms: approved_plan_id.as_ref().map(|_| started_ms),
             deadline_ms,
             plan,
             input_sha256: material.digests(),
@@ -529,13 +553,17 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
 
     if let Some(spec) = journal.investigation() {
         spec.validate(material.contract())?;
+        journal.verify_schedule(None)?;
 
         if journal.managed.is_none() || journal.approved_plan_id != journal.plan_id() {
             return Err(Error::Invalid(
                 "missing or mismatched investigation approval".into(),
             ));
         }
-    } else if journal.approved_plan_id.is_some() || journal.selection.is_some() {
+    } else if journal.approved_plan_id.is_some()
+        || journal.selection.is_some()
+        || journal.started_ms.is_some()
+    {
         return Err(Error::Invalid("unexpected investigation state".into()));
     }
 
@@ -796,11 +824,21 @@ impl Store {
             return Err(Error::Invalid("run cannot admit an attempt".into()));
         }
 
+        let started_ms = now_ms()?;
+
+        if self.journal.investigation().is_some() {
+            if started_ms >= self.journal.deadline_ms {
+                return Err(Error::DeadlineExpired);
+            }
+
+            self.journal.verify_schedule(Some(started_ms))?;
+        }
+
         self.journal.pending = Some(Intent {
             id: id.clone(),
             step,
             command: step.command().map(str::to_owned),
-            started_ms: now_ms()?,
+            started_ms,
         });
         self.save()?;
         Ok(id)

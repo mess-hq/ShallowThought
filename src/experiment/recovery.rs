@@ -179,6 +179,7 @@ fn finish_evidence(
     if let Some(finding) = review.finding.as_deref() {
         bundle.include_investigation(bundle::InvestigationEvidence {
             run_id: journal.run_id.clone(),
+            started_unix_ms: journal.investigation_start()?,
             deadline_unix_ms: journal.deadline_ms,
             approved_plan_id: journal
                 .approved_plan_id
@@ -190,12 +191,15 @@ fn finish_evidence(
     }
 
     for c in &journal.completed {
-        let id = review.finding.as_ref().map(|_| c.intent.id.as_str());
+        let admission = review
+            .finding
+            .as_ref()
+            .map(|_| (c.intent.id.as_str(), c.intent.started_ms));
         bundle.append(
             c.intent.step,
             c.elapsed_ms,
             &c.capture,
-            id,
+            admission,
             journal.probe(c.intent.step)?,
         );
     }
@@ -530,7 +534,13 @@ fn execute(
             continue;
         }
 
-        let id = store.begin(step)?;
+        let id = match store.begin(step) {
+            // A tick between the budget check and the intent belongs to
+            // the pre-admission closure path in advance.
+            Err(Error::DeadlineExpired) => continue,
+            result => result?,
+        };
+
         #[cfg(test)]
         super::tests::checkpoint("intent");
 

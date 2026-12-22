@@ -57,6 +57,24 @@ fn restart_keeps_parent_choice_and_deadline_and_only_runs_the_frozen_follow_up()
         before["completed"].as_array().unwrap()
     );
     assert_eq!(after["result"], "rejected");
+    let record = f.record();
+    let saved = Store::open(&f.out, true).unwrap();
+    let start = saved.journal.investigation_start().unwrap();
+    assert_eq!(record["investigation"]["started_unix_ms"], start);
+    assert_eq!(
+        record["investigation"]["deadline_unix_ms"],
+        receipt["deadline_unix_ms"]
+    );
+    assert_eq!(receipt["deadline_unix_ms"], start + 300_000);
+
+    for (i, attempt) in saved.journal.completed.iter().enumerate() {
+        assert_eq!(
+            record["attempts"][i]["started_unix_ms"],
+            attempt.intent.started_ms
+        );
+    }
+
+    drop(saved);
     finish(&mut f.client(&format!("tho resume --trust-local {id}")), "");
     f.calls(BOTH);
     assert_eq!(
@@ -192,8 +210,16 @@ fn unknown_follow_up_launch_blocks_recovery_and_the_slot_even_after_cancellation
 }
 
 #[test]
-fn a_resealed_journal_cannot_replace_the_choice_or_its_parent() {
-    for change in ["probe", "parent", "approval", "missing"] {
+fn a_resealed_journal_cannot_replace_the_choice_parent_or_budget() {
+    for change in [
+        "probe",
+        "parent",
+        "approval",
+        "missing",
+        "deadline",
+        "start",
+        "admission",
+    ] {
         let f = project("narrow", CAMPAIGN);
         let mut owner = f.serve("selected");
         let receipt = submit(&f);
@@ -207,6 +233,9 @@ fn a_resealed_journal_cannot_replace_the_choice_or_its_parent() {
             "probe" => journal.selection.as_mut().unwrap().probe = "right".into(),
             "parent" => journal.selection.as_mut().unwrap().parent = "other".into(),
             "approval" => journal.approved_plan_id = None,
+            "deadline" => journal.deadline_ms += 1,
+            "start" => journal.started_ms = None,
+            "admission" => journal.completed[2].intent.started_ms = journal.deadline_ms,
             _ => journal.selection = None,
         }
 
@@ -226,4 +255,19 @@ fn a_resealed_journal_cannot_replace_the_choice_or_its_parent() {
         f.calls(FIRST);
         fresh.stop(&f);
     }
+}
+
+#[test]
+fn pending_admission_must_also_be_within_the_original_budget() {
+    let f = project("narrow", CAMPAIGN);
+    let mut owner = f.serve("follow-up-intent");
+    submit(&f);
+    owner.checkpoint("follow-up-intent");
+    owner.crash();
+    let mut store = Store::open(&f.out, false).unwrap();
+    store.journal.pending.as_mut().unwrap().started_ms = store.journal.deadline_ms;
+    store.save().unwrap();
+    drop(store);
+    assert!(Store::open(&f.out, true).is_err());
+    f.calls(FIRST);
 }

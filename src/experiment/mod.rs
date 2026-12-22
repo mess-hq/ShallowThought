@@ -50,6 +50,8 @@ pub enum Error {
     PlanApproval,
     #[error("--approve-plan requires a campaign with an investigation")]
     UnexpectedPlanApproval,
+    #[error("investigation deadline expired before admission")]
+    DeadlineExpired,
     #[error(
         "ambiguous submission {campaign}. Use ./{campaign} for the file or --project {} for the campaign",
         project.display()

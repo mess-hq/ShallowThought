@@ -51,6 +51,43 @@ fn copied_evidence_can_be_verified_without_the_project_service_or_toolchain() {
 }
 
 #[test]
+fn portable_verification_checks_the_budget_and_every_admission_before_replay() {
+    let f = project("narrow", CAMPAIGN);
+    run(&f);
+    let original = f.record();
+    let start = original["investigation"]["started_unix_ms"]
+        .as_u64()
+        .unwrap();
+    let deadline = original["investigation"]["deadline_unix_ms"]
+        .as_u64()
+        .unwrap();
+
+    for (path, update) in [
+        ("/investigation/started_unix_ms", json!(start + 1)),
+        ("/investigation/deadline_unix_ms", json!(deadline + 1)),
+        ("/attempts/0/started_unix_ms", json!(start - 1)),
+        ("/attempts/3/started_unix_ms", json!(deadline)),
+        ("/attempts/4/started_unix_ms", Value::Null),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(path).unwrap() = update;
+        f.replace_record(&changed);
+        let error = verify(&f.out, true).unwrap_err().to_string();
+        assert!(
+            error.contains("deadline") || error.contains("admission time"),
+            "{error}"
+        );
+        assert_eq!(refuse_before_execution(&f.out), error);
+    }
+
+    let mut reordered = original;
+    reordered["attempts"][0]["started_unix_ms"] = json!(start + 1);
+    reordered["attempts"][1]["started_unix_ms"] = json!(start);
+    f.replace_record(&reordered);
+    assert!(refuse_before_execution(&f.out).contains("admission time"));
+}
+
+#[test]
 fn parent_prediction_observation_selection_and_authority_are_recomputed_before_replay() {
     let f = project("narrow", CAMPAIGN);
     run(&f);

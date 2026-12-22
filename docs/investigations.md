@@ -267,6 +267,15 @@ If the second experiment fails, the overall verdict is unresolved and
 `finding.correctness` retains any established rejection. A pre-launch stop
 appears in `investigation.closed` without inventing an attempt.
 
+In v6, `investigation.started_unix_ms` records when the original budget
+started. Adding the approved budget in milliseconds must give
+`investigation.deadline_unix_ms`. Each attempt's `started_unix_ms` records
+admission. Times must be in order, at or after the start and strictly
+before the deadline. Cleanup may finish later. Recovery and verification
+check these relationships independently of the current clock. They cannot
+authenticate the host clock. Earlier draft v6 records without these times
+require their original build. Versions 1–5 are unchanged.
+
 Use the [usual controls](#submit-recover-and-replay) by run ID. Inspection
 never dispatches. After owner loss, use `tho resume --trust-local RUN_ID`
 with the same build and tools. Recovery rechecks the parent and decision
