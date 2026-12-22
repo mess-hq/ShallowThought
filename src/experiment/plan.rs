@@ -32,7 +32,7 @@ pub(super) struct Effective {
     pub assignment: Option<Assignment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub investigation: Option<investigation::Spec>,
-    pub steps: [Step; 5],
+    pub steps: Vec<Step>,
     pub max_elapsed_seconds: u64,
     pub budget_seconds: u64,
     pub output_bytes_per_stream: usize,

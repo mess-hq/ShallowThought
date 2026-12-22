@@ -49,9 +49,9 @@ def check_calls(log, control, probes):
     fixture.require(calls(log) == expected, f"{control} unexpected Go calls: {calls(log)}")
 
 
-def publish(root, tho, preview, destination, *extra):
+def publish(root, tho, preview, destination, *extra, campaign="quoting"):
     (destination / "plan.json").write_text(json.dumps(preview, indent=2) + "\n")
-    receipt = json.loads(tho("run", "quoting", "--approve-plan", preview["plan_id"],
+    receipt = json.loads(tho("run", campaign, "--approve-plan", preview["plan_id"],
                              *extra, "--out", "../bundle", "--detach", "--json"))
     (destination / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     # The submitting process has exited. Wait for atomic publication without

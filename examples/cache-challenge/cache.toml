@@ -1,0 +1,15 @@
+version = 1
+claim = "Recently used plans remain cached under the specified replacement policy."
+candidate = "candidate.go"
+evaluator = "trace"
+budget_seconds = 300
+
+[investigation]
+question = "Why did the last lookup miss a recently used plan?"
+first = "incident"
+rule = "minimax-v1"
+
+[investigation.research]
+policy = "challenge-v1"
+framing = "Each numeric input byte is one plan key. Return one numeric byte per lookup, 1 for a hit and 0 for a miss. Preserve the input."
+requirements = "Start each trace with an empty cache of capacity three. On a miss, evict the oldest resident if full and insert the new key as newest. On a hit, move that resident to newest."

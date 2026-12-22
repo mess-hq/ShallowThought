@@ -104,7 +104,7 @@ struct Selection {
 #[derive(Debug, clap::Args)]
 #[group(id = "generation", multiple = false)]
 struct Generation {
-    /// Authorize one generation, or one Codex turn in a reviewed research campaign.
+    /// Authorize one generation or the reviewed Codex research turns (up to three with challenge-v1).
     #[arg(long, value_enum)]
     allow_provider: Option<Provider>,
     /// Legacy Codex generation alias. Research requires --allow-provider codex.

@@ -132,6 +132,8 @@ pub(super) struct Snapshot {
     finding: Option<Box<Finding>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     research: Option<Box<research::Attempt>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    turns: Vec<research::Attempt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     approved_candidate_sha256: Option<String>,
     step: Option<String>,
@@ -200,13 +202,37 @@ impl Snapshot {
                     None,
                 )
             }
-            Progress::Research(finding) => (
-                Some("research".to_owned()),
-                None,
-                Some("verified mismatch, research pending".into()),
-                Some(finding),
-            ),
-            Progress::Need(step, finding) => (Some(step.name().to_owned()), None, None, finding),
+            Progress::Research(finding) => {
+                let stage = finding.pending_research.map_or("research", |s| s.name());
+
+                let detail = if j.pending_research().is_some() {
+                    format!("{stage} worker intent recorded, completion pending")
+                } else {
+                    format!("verified observation, {stage} worker pending")
+                };
+
+                (
+                    Some("research".to_owned()),
+                    None,
+                    Some(detail),
+                    Some(finding),
+                )
+            }
+            Progress::Need(step, finding) => {
+                let detail = finding
+                    .as_ref()
+                    .and_then(|f| f.latest_selection())
+                    .filter(|s| s.response_id.is_some())
+                    .map(|s| {
+                        format!(
+                            "research selected {} after {}, {} pending",
+                            s.probe,
+                            s.parent,
+                            step.name()
+                        )
+                    });
+                (Some(step.name().to_owned()), None, detail, finding)
+            }
             Progress::Done(outcome) => {
                 let review = outcome.review;
                 (
@@ -256,8 +282,8 @@ impl Snapshot {
                 if cancelled && result == Some(Verdict::Unresolved) {
                     "cancelled"
                 } else if j.closed == Some(Status::Timeout)
-                    || j.research
-                        .as_ref()
+                    || j.research_attempts()
+                        .last()
                         .and_then(|a| a.completion.as_ref())
                         .is_some_and(|c| matches!(c.disposition, research::Disposition::Expired))
                     || last.is_some_and(|c| c.capture.status == Status::Timeout)
@@ -302,9 +328,9 @@ impl Snapshot {
             && !paused
         {
             ("retryable", retry.as_str())
-        } else if j.research.is_none() && j.investigation().is_some_and(|s| s.research.is_some()) {
+        } else if j.needs_research_grant(finding.as_deref()) {
             instruction = format!(
-                "research never started. Only with approval and the original environment use tho resume --trust-local --allow-provider codex {}",
+                "unstarted research turn. Only with approval and the original environment use tho resume --trust-local --allow-provider codex {}",
                 j.run_id
             );
             (
@@ -341,10 +367,14 @@ impl Snapshot {
             (false, _) => "confirmed",
         };
 
-        let recent_turn = j
-            .research
-            .as_deref()
-            .filter(|_| j.pending.is_none() && j.completed.len() == 3);
+        let recent_turn = j.research_attempts().last().filter(|turn| {
+            j.pending.is_none()
+                && last.is_some_and(|c| {
+                    turn.parent_attempt_id
+                        .as_ref()
+                        .map_or(c.intent.step == Step::Candidate, |id| c.intent.id == *id)
+                })
+        });
         Ok(Self {
             service_health: "ready".into(),
             run_id: j.run_id.clone(),
@@ -366,6 +396,7 @@ impl Snapshot {
                 .collect(),
             worker: WorkerView::read(store),
             research: j.research.clone(),
+            turns: j.turns.clone(),
             finding,
             approved_candidate_sha256: j.approved_candidate_sha256.clone(),
             outstanding: match j.pending_worker() {
@@ -545,7 +576,7 @@ impl Snapshot {
             }
         }
 
-        if let Some(turn) = &self.research {
+        for turn in self.research.as_deref().into_iter().chain(&self.turns) {
             lines.push(turn.describe());
         }
 
@@ -619,6 +650,7 @@ pub(super) fn discover(
                         // Keep a page of 100 listings within the wire bound.
                         view.finding = None;
                         view.research = None;
+                        view.turns.clear();
                         Listing::Run(Box::new(view))
                     }
                     Err(e) => Listing::Unavailable {

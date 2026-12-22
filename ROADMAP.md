@@ -108,14 +108,25 @@ observation and select line feed, then rule out opposite explanations.
 A third selects the euro sign. A committed choice survives owner loss,
 and a copied bundle verifies and replays without the worker.
 
+**Challenge the survivor (ST.2e).** With explicit approval, ask a fresh
+worker to challenge one surviving explanation. Keep its predictions
+frozen. If the next observation rules it out, reopen once. At most three
+sequential turns and four probes share the original deadline. In the
+[offline cache controls](examples/cache-challenge/README.md) a reference
+match rules out FIFO. The final check separates two rules for refreshing
+the oldest key. The rejection stands and the cause stays open. The owner
+can recover the last choice without the worker. A copied v8 bundle
+reconstructs the full sequence without executing code.
+
 **Configure once (ST.2e.1).** Keep limits and a preferred worker in one
 [private default](docs/investigations.md#operator-settings) across projects.
 Previews name the source. A flag overrides it for one command and `THO_HOME`
 isolates a lab. Provider grants and plan approvals stay explicit.
 
-**Open question.** Can a live model independently propose a useful
-distinction? That needs separate approval. These development controls
-remain outside any future comparison.
+**Open question.** Can a live worker invent a useful rival? The double
+supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md#open-question)
+needs separate approval. These development controls remain outside any
+future comparison.
 
 **Later evaluation.** Compare the fixed plan with ordinary Codex on one
 unresolved, portable Ferret question under matched conditions. Measure

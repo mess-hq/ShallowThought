@@ -1,9 +1,11 @@
 //! Render verified fields only. The report is checked byte for byte on read.
 
+mod turns;
+
 use super::super::bundle::{InvestigationEvidence, Record};
 use super::super::evaluate::{Contract, Failure, Verdict};
 use super::super::printable;
-use super::evidence::{Finding, Observation, Stop};
+use super::evidence::{Choice, Finding, Observation, Stop};
 use super::{Rule, Spec};
 
 impl Rule {
@@ -21,7 +23,11 @@ impl Spec {
         let mut lines = vec![
             format!("Question     {:?}", self.question),
             format!("First        {}", self.first),
-            "Follow-up    At most one unused probe, only if it separates survivors.".into(),
+            if self.challenges() {
+                "Follow-up    At most three unused probes. Each must separate competing predictions.".into()
+            } else {
+                "Follow-up    At most one unused probe, only if it separates survivors.".into()
+            },
             format!("Rule         {}", self.rule.describe()),
         ];
 
@@ -48,6 +54,17 @@ impl Spec {
 impl Stop {
     fn reason(self) -> &'static str {
         match self {
+            Self::MultipleSurvivors => {
+                "Several explanations fit. A challenge requires exactly one survivor."
+            }
+            Self::InputsExhausted => "No unused input remains.",
+            Self::IncumbentSurvived => {
+                "The incumbent survived the challenge. No reopening is allowed."
+            }
+            Self::ReopenLimit => "The policy allows one reopening. Its test is complete.",
+            Self::RequestLimit => {
+                "The public request exceeds the byte limit. No further worker ran."
+            }
             Self::FirstMatch => "The first probe matched. No worker was needed.",
             Self::Abstained => "The worker abstained. The cause remains open.",
             Self::InvalidProposal => "The worker proposal was invalid. No follow-up ran.",
@@ -96,6 +113,12 @@ impl Observation {
 impl Finding {
     pub fn summary(&self) -> String {
         let reason = match (self.proposal.as_ref(), self.stop_reason) {
+            (_, Some(Stop::InvalidProposal)) if !self.decisions.is_empty() => {
+                "The latest proposal was invalid. No further probe ran."
+            }
+            (_, Some(Stop::WorkerFailed)) if !self.decisions.is_empty() => {
+                "The latest worker failed. No further probe ran."
+            }
             (Some(_), Some(Stop::OneSurvivor)) => {
                 "One worker explanation still fits the new evidence."
             }
@@ -120,6 +143,10 @@ impl Finding {
             )),
         }
 
+        if !self.decisions.is_empty() {
+            return self.describe_turns(lines);
+        }
+
         if let Some(proposal) = &self.proposal {
             if !proposal.abstention.is_empty() {
                 lines.push(format!("Abstention   {:?}", proposal.abstention));
@@ -128,7 +155,10 @@ impl Finding {
             for item in &proposal.explanations {
                 lines.push(format!(
                     "Worker claim {} {:?} ({} first difference at byte {})",
-                    item.id, item.explanation, item.parent, item.first_difference
+                    item.id,
+                    item.explanation,
+                    item.parent.as_deref().unwrap_or_default(),
+                    item.first_difference.unwrap_or_default()
                 ));
             }
         }
@@ -253,9 +283,11 @@ pub(in crate::experiment) fn report(
             live.cli_version, live.model
         ));
 
-        if let Some(attempt) = &evidence.research {
+        for attempt in evidence.research_attempts() {
             turn.push_str(&format!("\n{}", attempt.describe()));
-        } else {
+        }
+
+        if evidence.research_attempts().is_empty() {
             turn.push_str("\nResearch     No worker attempt.");
         }
     }

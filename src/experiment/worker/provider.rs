@@ -239,17 +239,11 @@ impl Launch {
         })
     }
 
-    pub(super) fn research(&self, dir: &Path, path: &OsStr) -> io::Result<Command> {
+    pub(super) fn research(&self, dir: &Path, path: &OsStr, schema: &str) -> io::Result<Command> {
         let Operator::Codex(config) = &self.operator else {
             return Err(io::Error::other("expected Codex research worker"));
         };
-        codex::command(
-            config,
-            &self.login,
-            dir,
-            path,
-            crate::experiment::investigation::research::SCHEMA,
-        )
+        codex::command(config, &self.login, dir, path, schema)
     }
 
     pub(super) fn prepare(&self, dir: &Path, path: &OsStr) -> io::Result<Invocation> {

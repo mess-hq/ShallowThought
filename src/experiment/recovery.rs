@@ -74,8 +74,13 @@ pub(super) fn run_local(
         cancel,
         checked,
         || process::context(path),
-        |guard, deadline| {
-            let (instance, grant) = research.ok_or(Error::ResearchApproval)?;
+        |mut guard, deadline| {
+            let Some((instance, grant)) = research else {
+                // A local-only resume can finish an already selected pair.
+                // Pause at the first point that needs new provider authority.
+                guard.journal.managed = Some(Managed::Paused);
+                return guard.save();
+            };
             worker::research(store, guard, instance, grant, path, cancel, deadline)
         },
         |store, step, deadline| {
@@ -174,6 +179,7 @@ fn finish_evidence(
                 .ok_or(Error::PlanApproval)?,
             closed: journal.closed.clone(),
             research: journal.research.clone(),
+            turns: journal.turns.clone(),
             finding: finding.clone(),
         });
     }
