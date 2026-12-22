@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn grants(id: &str) -> String {
+pub(super) fn grants(id: &str) -> String {
     format!("tho resume --trust-local --environment operator.toml --allow-provider codex {id}")
 }
 
@@ -16,6 +16,10 @@ fn a_crash_after_selection_preserves_the_answer_without_requiring_a_provider() {
     let before = f.snapshot();
     f.calls(RESEARCHED);
     assert_eq!(before["required"], "follow-up-baseline");
+    assert_eq!(
+        before["latest"],
+        "research selected left after start, follow-up-baseline pending"
+    );
     assert!(before["outstanding"].is_null());
     assert_eq!(before["finding"]["selection"]["probe"], "left");
     owner.crash();

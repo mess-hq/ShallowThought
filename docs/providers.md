@@ -9,8 +9,12 @@ Codex command, event decoder and process supervisor. Its
 [request and response contract](../src/experiment/investigation/research/)
 are specific to a supplied implementation. The worker receives public
 observations and returns data. The [owner](../src/experiment/store/research.rs)
-commits the reply and derived test together. The generation rules below
-still apply to assignments that ask for code.
+commits the reply and derived test together. An opt-in
+[challenge](investigations.md#challenge-the-survivor) uses a fresh process
+and the [v2 response schema](../src/experiment/investigation/research/challenge.schema.json)
+for each turn. The owner rebuilds the public history and retains the
+previous predictions. A provider cannot choose a probe or initiate more
+work. The generation rules below still apply to assignments that ask for code.
 
 ## Where decisions live
 
@@ -86,8 +90,8 @@ grant to launch that earlier assignment.
 
 [ST.1g fixtures](../src/experiment/tests/st1g.rs) pin preview identities,
 a paused journal and exact publication bytes from `f220b6a`. The daemon
-[protocol](../src/experiment/service/mod.rs) is now 4 because generation
-requests and inspection replies changed. A busy incompatible owner keeps
+[protocol](../src/experiment/service/mod.rs) is now 7 because inspection
+replies can include multiple research attempts and decisions. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of
 supported offline evidence is possible. Resumption still requires the
 original build, PATH, shell and evaluator tools.

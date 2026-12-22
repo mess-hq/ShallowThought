@@ -9,13 +9,34 @@ use super::super::bundle::digest;
 use super::super::evaluate::{Contract, Evaluation, Failure, Step, Verdict};
 use super::super::process::Status;
 use super::super::unique;
-use super::research::{Attempt, Context, Disposition, Proposal};
+use super::research::{Attempt, Context, Disposition, FailureKind, Proposal, Stage};
 use super::selection::{self, Decision, Predictions};
 use super::{Error, Rule, Spec, bytes, case};
 
 const SCOPE: &str = "Only observed inputs and supplied predictions were checked. Other behavior and root cause remain unknown.";
 
-pub(super) type Turn<'a> = Option<(Context<'a>, &'a Attempt)>;
+pub(in crate::experiment) type Turn<'a> = (Context<'a>, &'a Attempt);
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Choice {
+    pub stage: Stage,
+    pub response_id: String,
+    pub incumbent: Option<String>,
+    pub proposal: Proposal,
+    #[serde(deserialize_with = "unique::map")]
+    pub largest_groups: BTreeMap<String, usize>,
+    pub selection: Option<Selection>,
+}
+
+// Research can stop short after a selection has been tested. That is a
+// separate fact from correctness and from the integrity of the evidence.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Incomplete {
+    pub stage: Stage,
+    pub reason: FailureKind,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +67,12 @@ pub(in crate::experiment) struct Selection {
 #[serde(rename_all = "snake_case")]
 pub(in crate::experiment) enum Stop {
     FirstMatch,
+    MultipleSurvivors,
+    InputsExhausted,
+    IncumbentSurvived,
+    ReopenLimit,
     Abstained,
+    RequestLimit,
     InvalidProposal,
     WorkerFailed,
     InsufficientExplanations,
@@ -69,6 +95,12 @@ pub(in crate::experiment) struct Finding {
     pub observations: Vec<Observation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<Proposal>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<Choice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_research: Option<Stage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<Incomplete>,
     pub survivors: Vec<String>,
     #[serde(deserialize_with = "unique::map")]
     pub contradicted_by: BTreeMap<String, String>,
@@ -97,6 +129,9 @@ impl Finding {
             },
             observations: vec![],
             proposal: None,
+            decisions: Vec::new(),
+            pending_research: None,
+            incomplete: None,
             survivors: spec
                 .predictions
                 .iter()
@@ -136,34 +171,22 @@ impl Finding {
         contract: &Contract,
         mode: Evaluation,
         row: Observation,
-        turn: Turn<'_>,
-    ) -> Result<Option<Failure>, Error> {
+    ) -> Result<(), Error> {
         self.observe(row);
 
-        if mode == Evaluation::Correctness
-            && turn.is_some()
-            && (spec.research.is_none()
-                || self.stop_reason.is_some()
-                || self.correctness != Verdict::Rejected)
-        {
-            return Err(Error::Invalid(
-                "research without a verified mismatch".into(),
-            ));
-        }
-
         if self.stop_reason.is_some() {
-            return Ok(None);
+            return Ok(());
         }
 
         if mode == Evaluation::Correctness {
-            return self.choose(spec, contract, turn);
+            return self.initial(spec, contract);
         }
 
-        self.compare(spec)?;
-        Ok(None)
+        self.compare(spec)
     }
 
     pub fn close_research(&mut self, status: &Status) -> Failure {
+        self.pending_research = None;
         let failure = Failure::Tool {
             step: "research",
             status: status.clone(),
@@ -192,42 +215,55 @@ impl Finding {
         self.observations.push(row);
     }
 
-    fn apply(
-        &mut self,
+    fn initial(&mut self, spec: &Spec, contract: &Contract) -> Result<(), Error> {
+        let first = self.observations.first().ok_or_else(missing_choice)?;
+
+        if let Some(rows) = &spec.predictions {
+            let decision = selection::decide(rows, &[(&first.probe, &first.actual)]);
+            self.selection = self.select(contract, rows, &decision, None)?;
+            self.survivors = decision.survivors;
+            self.contradicted_by = decision.contradicted_by;
+            self.largest_groups = decision.largest_groups;
+            if self.selection.is_none() {
+                self.finish();
+            }
+        } else if self.correctness == Verdict::Passed {
+            self.stop_reason = Some(Stop::FirstMatch);
+        } else {
+            self.pending_research = Some(Stage::Propose);
+        }
+
+        Ok(())
+    }
+
+    fn select(
+        &self,
         contract: &Contract,
         predictions: &Predictions,
-        decision: Decision,
+        decision: &Decision,
         response_id: Option<String>,
-    ) -> Result<(), Error> {
-        self.survivors = decision.survivors;
-        self.contradicted_by = decision.contradicted_by;
-        self.largest_groups = decision.largest_groups;
-
-        let Some(probe) = decision.selected else {
-            self.finish();
-            return Ok(());
+    ) -> Result<Option<Selection>, Error> {
+        let Some(probe) = &decision.selected else {
+            return Ok(None);
         };
 
-        let [parent] = self.observations.as_slice() else {
-            return Err(Error::Invalid("follow-up requires one observation".into()));
-        };
-        let input = bytes(&case(contract, &probe)?.input)
+        let parent = self.observations.last().ok_or_else(missing_choice)?;
+        let input = bytes(&case(contract, probe)?.input)
             .ok_or_else(|| Error::Invalid("invalid follow-up input".into()))?;
         // Both keys come from the complete matrix validated at freeze and on read.
-        let predictions = self
+        let predictions = decision
             .survivors
             .iter()
-            .map(|id| (id.clone(), predictions[id][&probe].clone()))
+            .map(|id| (id.clone(), predictions[id][probe].clone()))
             .collect();
-        self.selection = Some(Selection {
+        Ok(Some(Selection {
             parent: parent.probe.clone(),
             parent_observation_sha256: digest(&serde_json::to_vec(parent)?),
             response_id,
-            probe,
+            probe: probe.clone(),
             input,
             predictions,
-        });
-        Ok(())
+        }))
     }
 
     fn finish(&mut self) {
@@ -239,35 +275,20 @@ impl Finding {
         });
     }
 
-    fn choose(
+    pub(super) fn admit(
         &mut self,
         spec: &Spec,
         contract: &Contract,
-        turn: Turn<'_>,
+        (context, attempt): Turn<'_>,
     ) -> Result<Option<Failure>, Error> {
-        let [first] = self.observations.as_slice() else {
-            return Err(Error::Invalid("missing first observation".into()));
-        };
-
-        if let Some(rows) = &spec.predictions {
-            let decision = selection::decide(rows, &[(&first.probe, &first.actual)]);
-            self.apply(contract, rows, decision, None)?;
-            return Ok(None);
-        }
-
-        if self.correctness == Verdict::Passed {
-            self.stop_reason = Some(Stop::FirstMatch);
-            return Ok(None);
-        }
-
-        let Some((context, attempt)) = turn else {
-            return Ok(Some(Failure::ResearchPending));
-        };
-        let proposal = attempt.verify(context, spec, contract, first)?;
+        let stage = self.pending_research.ok_or_else(missing_choice)?;
+        let proposal = attempt.verify(context, spec, contract, self)?;
 
         let Some(done) = &attempt.completion else {
-            return Ok(Some(Failure::ResearchPending));
+            return Ok(None);
         };
+        self.pending_research = None;
+
         let Some(reply) = proposal else {
             self.stop_reason = Some(match done.disposition {
                 Disposition::Cancelled => Stop::Cancelled,
@@ -275,41 +296,118 @@ impl Finding {
                 Disposition::Invalid { .. } => Stop::InvalidProposal,
                 _ => Stop::WorkerFailed,
             });
+
+            // A verified pair has already tested a selection. A worker that
+            // fails afterwards leaves research incomplete, not the result.
+            if stage != Stage::Propose
+                && let Disposition::Failed(reason) = done.disposition
+            {
+                self.incomplete = Some(Incomplete { stage, reason });
+                return Ok(None);
+            }
+
             return Ok(Some(Failure::Research(done.disposition.describe())));
         };
+        let mut rows = reply.predictions();
 
-        if reply.explanations.is_empty() {
+        if rows.is_empty() {
             self.stop_reason = Some(Stop::Abstained);
-        } else {
-            let rows = reply.predictions();
-            let decision = selection::choose(&rows);
-            self.apply(contract, &rows, decision, Some(done.response_id.clone()))?;
+        } else if let Some((id, row)) = attempt.request.frozen_row() {
+            // Verification rebuilt this row from the original claim and
+            // projected it onto the same unused inputs as the new reply.
+            rows.insert(id, row);
         }
 
-        self.proposal = Some(reply);
+        let decision = selection::choose(&rows);
+        let selection = self.select(contract, &rows, &decision, Some(done.response_id.clone()))?;
+
+        if spec.challenges() {
+            // A proposed rival is untested until the next observation.
+            // Keep the last tested survivors separate from the new rows.
+            self.decisions.push(Choice {
+                stage,
+                response_id: done.response_id.clone(),
+                incumbent: self.survivors.first().cloned(),
+                proposal: reply,
+                largest_groups: decision.largest_groups,
+                selection,
+            });
+        } else {
+            self.survivors = decision.survivors;
+            self.largest_groups = decision.largest_groups;
+            self.selection = selection;
+            self.proposal = Some(reply);
+        }
+
         Ok(None)
     }
 
-    fn compare(&mut self, spec: &Spec) -> Result<(), Error> {
-        let observed: Vec<_> = self
-            .observations
-            .iter()
-            .map(|row| (row.probe.as_str(), row.actual.as_slice()))
-            .collect();
+    pub(in crate::experiment) fn latest_selection(&self) -> Option<&Selection> {
+        self.decisions
+            .last()
+            .and_then(|d| d.selection.as_ref())
+            .or(self.selection.as_ref())
+    }
 
-        let (survivors, contradicted) = if let Some(rows) = &spec.predictions {
-            selection::classify(rows, &observed)
-        } else {
-            let reply = self
-                .proposal
-                .as_ref()
-                .ok_or_else(|| Error::Invalid("missing prior proposal".into()))?;
-            selection::classify(&reply.predictions(), &observed[1..])
+    fn compare(&mut self, spec: &Spec) -> Result<(), Error> {
+        if let Some(rows) = &spec.predictions {
+            let observed: Vec<_> = self
+                .observations
+                .iter()
+                .map(|row| (row.probe.as_str(), row.actual.as_slice()))
+                .collect();
+            (self.survivors, self.contradicted_by) = selection::classify(rows, &observed);
+            self.finish();
+            return Ok(());
+        }
+
+        // Classify only the frozen predictions for this test. Earlier
+        // observations motivated the new rows and cannot test them.
+        let selected = self.latest_selection().ok_or_else(missing_choice)?;
+        let row = self.observations.last().ok_or_else(missing_choice)?;
+
+        if selected.probe != row.probe {
+            return Err(missing_choice());
+        }
+
+        let (survivors, contradicted): (Vec<_>, Vec<_>) = selected
+            .predictions
+            .keys()
+            .cloned()
+            .partition(|id| selected.predictions[id] == row.actual);
+        self.survivors = survivors;
+        self.contradicted_by
+            .extend(contradicted.into_iter().map(|id| (id, row.probe.clone())));
+
+        let Some(choice) = self.decisions.last() else {
+            self.finish();
+            return Ok(());
         };
 
-        self.survivors = survivors;
-        self.contradicted_by = contradicted;
-        self.finish();
+        match choice.stage {
+            Stage::Propose if self.survivors.is_empty() => self.finish(),
+            Stage::Propose if self.survivors.len() > 1 => {
+                self.stop_reason = Some(Stop::MultipleSurvivors)
+            }
+            Stage::Challenge
+                if choice
+                    .incumbent
+                    .as_ref()
+                    .is_some_and(|id| self.survivors.contains(id)) =>
+            {
+                self.stop_reason = Some(Stop::IncumbentSurvived);
+            }
+            Stage::Reopen if self.survivors.is_empty() => self.finish(),
+            Stage::Reopen => self.stop_reason = Some(Stop::ReopenLimit),
+            _ if self.unchecked.is_empty() => self.stop_reason = Some(Stop::InputsExhausted),
+            Stage::Propose => self.pending_research = Some(Stage::Challenge),
+            Stage::Challenge => self.pending_research = Some(Stage::Reopen),
+        }
+
         Ok(())
     }
+}
+
+fn missing_choice() -> Error {
+    Error::Invalid("missing or inconsistent research decision".into())
 }

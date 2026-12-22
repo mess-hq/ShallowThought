@@ -93,6 +93,10 @@ pub(super) struct Journal {
     pub selection: Option<investigation::Selection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub research: Option<Box<investigation::research::Attempt>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<investigation::research::Attempt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<investigation::Choice>,
     pub completed: Vec<Completed>,
     pub pending: Option<Intent>,
     pub publication: Option<Publication>,
@@ -122,13 +126,13 @@ impl Journal {
             self.deadline_ms,
             self.budget(),
             admissions.map(|(step, time)| (step, Some(time))),
-            self.research.as_deref(),
+            self.research_attempts(),
         )
     }
 
     pub fn probe(&self, step: Step) -> Result<Option<&str>, Error> {
         match self.investigation() {
-            Some(spec) => spec.probe(self.selection.as_ref(), step),
+            Some(spec) => spec.probe(self.selection.as_ref(), &self.decisions, step),
             None => Ok(None),
         }
     }
@@ -160,8 +164,16 @@ impl Journal {
             .filter(|a| a.completion.is_none())
     }
 
+    pub fn research_attempts(&self) -> &[investigation::research::Attempt] {
+        self.research
+            .as_deref()
+            .map_or(&self.turns, std::slice::from_ref)
+    }
+
     pub fn pending_research(&self) -> Option<&investigation::research::Attempt> {
-        self.research.as_deref().filter(|a| a.completion.is_none())
+        self.research_attempts()
+            .last()
+            .filter(|a| a.completion.is_none())
     }
 
     pub fn outstanding(&self) -> bool {
@@ -392,6 +404,8 @@ impl Store {
             approved_plan_id,
             selection: None,
             research: None,
+            turns: Vec::new(),
+            decisions: Vec::new(),
             completed: vec![],
             pending: None,
             publication: None,
@@ -457,7 +471,7 @@ impl Store {
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
 
-        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=7) {
+        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=8) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -580,7 +594,12 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         return Err(Error::Invalid("unexpected investigation state".into()));
     }
 
-    if journal.research.is_some() && journal.investigation().is_none_or(|s| s.research.is_none()) {
+    let version = journal.investigation().map(investigation::Spec::version);
+
+    if (journal.research.is_some() && version != Some(7))
+        || ((!journal.turns.is_empty() || !journal.decisions.is_empty()) && version != Some(8))
+        || journal.turns.len() > investigation::research::MAX_TURNS
+    {
         return Err(Error::Invalid("unexpected research attempt".into()));
     }
 
@@ -603,7 +622,7 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         return Err(Error::Invalid("missing candidate approval".into()));
     }
 
-    if journal.completed.len() > 5
+    if journal.completed.len() > journal.plan.as_ref().map_or(5, |p| p.effective.steps.len())
         || journal
             .completed
             .iter()
@@ -612,7 +631,7 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         return Err(Error::Invalid("invalid recovery capture limits".into()));
     }
 
-    if journal.research.is_some() {
+    if journal.research.is_some() || version == Some(8) {
         Review::journal(journal, material.contract())?;
     }
 
@@ -885,7 +904,8 @@ impl Store {
         if choose {
             // Commit the decision together with its parent. After a crash
             // there is no gap in which a second choice could be substituted.
-            self.journal.selection = Review::choose(&self.journal, self.material.contract())?;
+            self.journal.selection =
+                Review::choices(&self.journal, self.material.contract())?.selection;
         }
 
         self.save()

@@ -18,7 +18,13 @@ trigger one fresh worker to propose explanations. The owner chooses and
 runs a test, then shows which predictions failed. The offline example
 uses an executable double. You can also
 [supply fixed predictions](examples/follow-up/README.md) yourself.
-Check either decision with `tho verify BUNDLE` without executing saved code.
+Check the decisions with `tho verify BUNDLE` without executing saved code.
+
+Try the [cache investigation](examples/cache-challenge/README.md) to
+challenge the only surviving explanation. FIFO fits the first two
+observations. A third trace matches the reference and rules FIFO out.
+The owner reopens the question once, tests a new disagreement and stops.
+The report keeps every claim, contradiction and unchecked input.
 
 ## Define and inspect a local investigation
 
@@ -175,8 +181,10 @@ same evaluator, process supervision and frozen inputs. JSON submissions
 keep their five-minute budget and portable v1 record. Named campaigns
 can request shorter budgets. Their records include the plan in v2 for
 ordinary supplied candidates, v3 for scripted workers, v4 for Codex, v5 for
-Claude Code, v6 for fixed predictions and v7 for research proposals. A waiting foreground client
-exits 1 with an unresolved result at a live worker's review pause.
+Claude Code, v6 for fixed predictions, v7 for one research proposal and
+v8 for the [optional challenge](docs/investigations.md#challenge-the-survivor).
+A waiting foreground client exits 1 with an unresolved result at a live
+worker's review pause.
 
 ### Inspect and control an experiment
 
@@ -451,11 +459,11 @@ Each attempted step has raw `.stdout` and
 is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.
 
-Use `tho verify BUNDLE` to check a v1–v7 record, raw captures, recomputed
+Use `tho verify BUNDLE` to check a v1–v8 record, raw captures, recomputed
 verdict and report without launching tools. Add `--json` to print the checked
 record. The text output escapes control characters from saved diagnostics.
-For v6 and v7 this reconstructs the choice and finding. For v7 it also
-rebuilds the public request and checks the worker's admitted reply.
+For v6–v8 this reconstructs every choice and the finding. For v7 and v8
+it also rebuilds each public request and checks each admitted reply.
 Verification and replay never call a provider. An unresolved run can pass
 verification, but replay refuses to execute it.
 

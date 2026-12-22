@@ -53,6 +53,8 @@ jobs:
         run: python3 -B examples/follow-up/test_demo.py
       - name: Research double and public inputs (offline, no Go or provider)
         run: python3 -B examples/research-follow-up/test_double.py
+      - name: Cache policies and challenge inputs (offline, no Go or provider)
+        run: python3 -B examples/cache-challenge/test_double.py
       - name: Release build
         run: cargo build --locked --release
       - name: CLI smoke
