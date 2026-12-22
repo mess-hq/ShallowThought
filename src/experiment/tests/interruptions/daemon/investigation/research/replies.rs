@@ -107,6 +107,11 @@ fn broken_second_evidence_keeps_the_original_rejection_and_choice() {
         assert_eq!(view["finding"]["selection"]["probe"], "left");
         assert_eq!(view["finding"]["observations"].as_array().unwrap().len(), 1);
         assert_eq!(view["completed"].as_array().unwrap().len(), count - 1);
+        let text = summary(&f);
+        assert!(text.contains("0 explanations tested · 0 ruled out · 0 still fit · 2 untested"));
+        assert!(text.contains("Replay      REFUSED"));
+        assert!(details(&f).contains("extended  untested"));
+        assert!(details(&f).contains("local  untested"));
         assert!(
             f.file("report.txt")
                 .contains("Untested     extended, local")

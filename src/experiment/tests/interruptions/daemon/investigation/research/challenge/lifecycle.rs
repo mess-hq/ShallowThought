@@ -197,6 +197,15 @@ fn cancellation_or_late_results_cannot_install_a_second_decision() {
         assert_eq!(result["finding"]["decisions"].as_array().unwrap().len(), 1);
         assert_eq!(result["result"], "unresolved");
         assert_eq!(result["finding"]["correctness"], "rejected");
+        let text = summary(&f);
+        assert!(text.contains("Result      UNRESOLVED") && text.contains("Candidate   REJECTED"));
+        assert!(text.contains("Replay      REFUSED") && text.contains("2 worker attempts"));
+        assert!(text.contains("Research    INCOMPLETE   challenge:"));
+        assert!(text.contains(if cancelled {
+            "cancelled"
+        } else {
+            "deadline expired"
+        }));
         assert_eq!(result["deadline_unix_ms"], receipt["deadline_unix_ms"]);
         assert_eq!(
             result["turns"][1]["completion"]["disposition"],

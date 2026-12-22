@@ -55,6 +55,7 @@ fn copied_evidence_can_be_verified_without_the_project_service_or_toolchain() {
     let copy = tmp.path().join("copy");
     copy_files(&f.out, &copy);
     drop(f);
+    verification::check_views(&copy);
     let mut client = command(tmp.path(), "cli");
     let checked = status_json(
         client

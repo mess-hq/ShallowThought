@@ -148,6 +148,9 @@ fn worker_sees_only_public_inputs_after_the_first_observation() {
     let view = complete(&f);
     f.calls(ALL);
     check_disclosure(&f, &view);
+    assert!(summary(&f).contains("Only \"local\" still fits (1 prediction tested)."));
+    assert!(summary(&f).contains("21 input, 76 output"));
+    assert!(details(&f).contains("extended  ruled out by left (1 prediction tested)"));
     let turn = &view["research"];
     let completion = &turn["completion"];
     assert_eq!(completion["observation"]["observed_model"], "test-model");
@@ -261,6 +264,9 @@ fn reasoned_abstention_keeps_the_first_rejection_replayable() {
     assert_eq!(view["finding"]["proposal"], answer);
     assert!(view["finding"]["selection"].is_null());
     assert!(f.file("report.txt").contains("No supported distinction."));
+    assert!(summary(&f).contains("Research    ABSTAINED"));
+    assert!(summary(&f).contains("No predictions were tested."));
+    assert!(details(&f).contains("Worker abstention \"No supported distinction.\""));
     let mut steps = vec![];
     let replay = replay_with(&f.out, |_, step| {
         steps.push(step);

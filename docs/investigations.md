@@ -258,6 +258,64 @@ paths, the host tool search path and unrelated environment settings.
 Review the claim, source, evaluator output and diagnostics for private data
 before sharing. Checksums detect damage and cannot establish authorship.
 
+## Read a verified result
+
+Copy just the bundle and run `tho verify BUNDLE`. For investigation records
+(v6–v8), the default text now starts with the question and the result.
+The [offline cache example](../examples/cache-challenge/README.md#read-the-planted-result)
+shows how a check that **matched** the reference ruled out a worker's
+explanation while the original rejection stood.
+
+- **Candidate** describes the verified cases. A different output or a
+  changed input rejects the candidate, and the line names a changed input
+  even when every output matched. If a later check fails, an earlier
+  mismatch still stands. A separate **Result** line shows the overall
+  unresolved verdict and the failure that blocked progress.
+- **Research** says why testing stopped. A worker can abstain, a policy can
+  run out of turns, or the investigation can exhaust the permitted inputs.
+  If research is incomplete, look for the stage, reason and replay status.
+  [Failure and replay rules](#challenge-the-survivor) depend on which
+  observations were already established.
+- **Evidence** means the saved files agree. Verification reconstructs every
+  choice, checks worker requests and replies where present, and compares
+  the original `report.txt` byte for byte. It cannot authenticate the
+  source. It runs no saved code and needs no daemon or project.
+
+The summary fits 24 lines of 80 columns. It shortens long names. A long
+probe name starts with its position in the order of checks, such as `#2`,
+because names can share their first letters.
+
+Use `tho verify BUNDLE --details` to read the complete claims and names and
+follow the checks in order. For each selected input, compare the scores and frozen
+predictions with the candidate's output. Byte offsets start at zero.
+At the end of a shorter output, `missing` means there was no byte there.
+`00` is an observed zero. An unchecked input has no verified observation,
+even if a check started.
+
+Supplied predictions (v6) can be tested by the first observation. The
+summary shows what that check ruled out along with any mismatch. A worker
+claim (v7 or v8) can only be tested by a later observation with unchanged
+input. A frozen choice alone tests nothing. The summary counts each
+tested explanation once. A surviving prediction establishes consistency
+on those checks. The cause remains open.
+
+Worker time adds elapsed milliseconds across attempts, including failed
+attempts. It excludes local checks and time between turns. Token totals
+use reported input and output counts. Cached input and reasoning output
+are already included. If only some attempts report usage, the summary
+labels that coverage. Actual billed cost remains unknown.
+
+For the previous audit text, use `tho verify BUNDLE --verbose`. Fixed
+experiments (v1–v5) show that report in every text view. The Rust
+`experiment::verify(bundle, false)` interface retains that behavior too.
+For scripts use `tho verify BUNDLE --json` to get the same checked record
+as before. No view adds a file to the bundle.
+
+Choose at most one flag. Conflicts return 2 before opening the bundle.
+Damaged evidence returns 1 on stderr with no partial finding on stdout.
+Errors from every command escape control characters before printing.
+A successful check returns 0 even for a rejected or unresolved run.
+
 ## Choose one follow-up
 
 A supplied candidate can opt into a bounded correctness investigation.

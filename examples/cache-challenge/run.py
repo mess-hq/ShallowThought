@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -180,16 +181,79 @@ def investigate(root, control, destination):
     return status, local
 
 
+def check_views(binary, destination, env, status, log):
+    """Read every view twice before replay, with no worker or original project."""
+    bundle = destination / "bundle"
+
+    def snapshot():
+        return {path.name: path.read_bytes() for path in bundle.iterdir()}
+
+    def read(*flags):
+        result = subprocess.run([binary, "verify", "bundle", *flags], cwd=destination,
+                                env=env, capture_output=True, timeout=10)
+        require(result.returncode == 0 and not result.stderr, f"verification failed: {flags}")
+        require(not log.exists() and snapshot() == before, f"verification had effects: {flags}")
+        return result.stdout
+
+    before = snapshot()
+    for name, flags in [("summary.txt", []), ("details.txt", ["--details"]),
+                        ("verbose.txt", ["--verbose"]), ("verified.json", ["--json"])]:
+        output = read(*flags)
+        require(output == read(*flags), f"unstable verification: {name}")
+        (destination / name).write_bytes(output)
+
+    record = json.loads((destination / "verified.json").read_bytes())
+    finding = status["finding"]
+    require(record == json.loads(before["record.json"]) and record["version"] == 8
+            and record["investigation"]["finding"] == finding
+            and record["investigation"]["turns"] == status["turns"], "changed record")
+    audit = "VERIFIED — saved evidence only\n".encode() + before["report.txt"].rstrip() + b"\n"
+    require((destination / "verbose.txt").read_bytes() == audit, "changed audit text")
+    summary = (destination / "summary.txt").read_text()
+    details = (destination / "details.txt").read_text()
+    rows = finding["observations"]
+    mismatches = sum(row["actual"] != row["expected"] for row in rows)
+    survivor, = finding["survivors"]
+    tests = sum(survivor in turn["selection"]["predictions"] for turn in finding["decisions"])
+    claim, = [item["explanation"] for turn in finding["decisions"]
+              for item in turn["proposal"]["explanations"] if item["id"] == survivor]
+    timeline = summary.split("What changed the answer\n", 1)[1].split("\n\n", 1)[0]
+    require([line.split()[0] for line in timeline.splitlines()] == [row["probe"] for row in rows],
+            "changed order of checks")
+    ruled_out = len(finding["contradicted_by"])
+    stop = ("survived the challenge" if finding["stop_reason"] == "incumbent_survived"
+            else "one permitted reopening was used")
+    elapsed = sum(turn["completion"]["elapsed_ms"] for turn in status["turns"])
+    require(len(summary.splitlines()) <= 24 and all(len(line) <= 80 for line in summary.splitlines())
+            and summary.startswith(finding["question"])
+            and all(text in summary for text in [
+                "Candidate   REJECTED", "Research    COMPLETE", "Evidence    VERIFIED",
+                f"{mismatches} of {len(rows)} observed outputs differed",
+                f'Only "{survivor}" still fits ({tests} prediction', f'Worker claim\n  "{claim}"',
+                f"{ruled_out + 1} explanations tested · {ruled_out} ruled out · 1 still fits",
+                stop, "Root cause unconfirmed",
+                f"{len(finding['unchecked'])} inputs unchecked", "Token usage unknown",
+                f"{elapsed // 1000}.{elapsed % 1000:03} s", "Billed cost unknown",
+            ]), "wrong summary or exceeds one screen")
+    require(details.startswith(summary.rsplit("Use --details", 1)[0]), "changed conclusion")
+    for name, probe in finding["contradicted_by"].items():
+        require(f"{name}  ruled out by {probe}" in details, "wrong contradiction")
+    if "fifo" in finding["contradicted_by"]:
+        probe = finding["contradicted_by"]["fifo"]
+        require(any(line.split()[0] == probe and "matched the reference and ruled out fifo" in line
+                    for line in timeline.splitlines()), "missing decisive reference match")
+        if probe == "r4":
+            require("offset 6. fifo predicted 00, candidate returned 01" in details,
+                    "missing contradiction witness")
+
+
 def check_copy(root, control, destination, status, expected):
     binary = root / "tho"
     shutil.copy2(fixture.THO, binary)
     env = {"HOME": str(root), "PATH": tools(root / "tools")}
     log = root / "tools/calls.jsonl"
-    record = json.loads(command(binary, destination, env, "verify", "bundle", "--json"))
-    require(record == json.loads((destination / "bundle/record.json").read_bytes())
-            and record["version"] == 8 and record["investigation"]["finding"] == status["finding"]
-            and record["investigation"]["turns"] == status["turns"] and not log.exists(),
-            "verification changed the evidence or executed a tool")
+    check_views(binary, destination, env, status, log)
+    require(not (root / ".tho").exists(), "verification created private state")
     replay = command(binary, destination, env, "replay", "--trust-local", "bundle")
     require("REPLAY AGREES" in replay and calls(log) == expected and not (root / ".tho").exists(),
             "wrong replay calls or private state")

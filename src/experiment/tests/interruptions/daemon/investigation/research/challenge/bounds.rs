@@ -2,6 +2,19 @@
 
 use super::*;
 
+pub(super) fn check_claim(f: &Fixture, shortened: bool) {
+    let text = summary(f);
+    assert!(text.contains("Only \"rival\" still fits (2 predictions tested)."));
+    assert!(text.contains("4 explanations tested · 3 ruled out · 1 still fits"));
+    assert!(text.contains("Candidate   REJECTED"));
+
+    if shortened {
+        assert!(text.contains(r#"Choose tail.\nDo not check right.\t\"é\""#));
+        assert!(text.contains("full claim") && text.contains('…') && !text.contains("END"));
+        assert!(details(f).contains(&format!("{}END", "界".repeat(300))));
+    }
+}
+
 #[test]
 fn a_large_survivor_cannot_force_a_truncated_or_retried_handoff() {
     let f = lab();
@@ -29,6 +42,7 @@ framing = '{public}'
     f.calls(&CALLS[..6]);
     assert_eq!(view["result"], "unresolved");
     assert_eq!(view["finding"]["stop_reason"], "request_limit");
+    assert!(summary(&f).contains("The next request exceeded the byte limit."));
     assert_eq!(view["finding"]["survivors"], json!(["first"]));
     assert_eq!(view["turns"].as_array().unwrap().len(), 1);
     assert!(refuse_before_execution(&f.out).contains("saved run"));
@@ -96,6 +110,15 @@ fn a_failed_reference_leaves_the_rival_untested_and_blocks_replay() {
         assert_eq!(view["result"], "unresolved");
         assert_eq!(view["finding"]["stop_reason"], "invalid_evidence");
         assert_eq!(view["finding"]["survivors"], json!([survivor]));
+        let text = summary(&f);
+        assert!(text.contains("Result      UNRESOLVED") && text.contains("Candidate   REJECTED"));
+        assert!(text.contains("Replay      REFUSED") && text.contains("1 untested"));
+        assert!(text.contains("the reference failed its check") && !text.contains("[99]"));
+        assert!(text.contains(&format!(
+            "Only \"{survivor}\" still fits (1 prediction tested)."
+        )));
+        let untested = if name == "right" { "rival" } else { "last" };
+        assert!(details(&f).contains(&format!("{untested}  untested (0 predictions tested)")));
         assert!(
             view["finding"]["unchecked"]
                 .as_array()
@@ -125,6 +148,9 @@ fn several_survivors_stop_before_a_challenge_and_no_survivors_need_two_new_rows(
     let view = settled(&f);
     assert_eq!(view["finding"]["survivors"], json!(["a", "b"]));
     assert_eq!(view["finding"]["stop_reason"], "multiple_survivors");
+    let text = summary(&f);
+    assert!(text.contains("2 explanations still fit: a, b") && !text.contains("Worker claim"));
+    assert!(text.contains("A challenge requires exactly one survivor."));
     assert!(f.file("report.txt").contains("exactly one survivor"));
     f.calls(&CALLS[..6]);
 
@@ -160,6 +186,17 @@ fn match_or_changed_input_never_spends_a_conditional_worker_grant() {
         assert!(result.get("turns").is_none());
         assert!(result["finding"].get("decisions").is_none());
         assert_eq!(f.record()["version"], 8);
+        let text = summary(&f);
+        assert!(
+            text.contains("No worker attempts.") && text.contains("No predictions were tested.")
+        );
+
+        if candidate == "same" {
+            assert!(text.contains("Candidate   PASSED") && text.contains("Research    NOT NEEDED"));
+        } else {
+            assert!(text.contains("Candidate   REJECTED") && text.contains("changed the input"));
+        }
+
         verify(&f.out, true).unwrap();
         f.calls(&["version", "original start", &format!("{candidate} start")]);
     }
@@ -187,6 +224,7 @@ fn a_surviving_incumbent_stops_without_a_reopening() {
     let finding = &view["finding"];
     assert_eq!(view["result"], "rejected");
     assert_eq!(finding["stop_reason"], "incumbent_survived");
+    assert!(summary(&f).contains("The original explanation survived the challenge."));
     assert_eq!(finding["survivors"], json!(["first"]));
     assert_eq!(
         finding["contradicted_by"],

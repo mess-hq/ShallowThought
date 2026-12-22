@@ -24,7 +24,8 @@ Try the [cache investigation](examples/cache-challenge/README.md) to
 challenge the only surviving explanation. FIFO fits the first two
 observations. A third trace matches the reference and rules FIFO out.
 The owner reopens the question once, tests a new disagreement and stops.
-The report keeps every claim, contradiction and unchecked input.
+Run `tho verify BUNDLE` to see what changed the answer and why research
+stopped. Use `--details` to follow each prediction to its check.
 
 ## Define and inspect a local investigation
 
@@ -511,13 +512,26 @@ Each attempted step has raw `.stdout` and
 is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.
 
-Use `tho verify BUNDLE` to check a v1–v8 record, raw captures, recomputed
-verdict and report without launching tools. Add `--json` to print the checked
-record. The text output escapes control characters from saved diagnostics.
-For v6–v8 this reconstructs every choice and the finding. For v7 and v8
-it also rebuilds each public request and checks each admitted reply.
-Verification and replay never call a provider. An unresolved run can pass
-verification, but replay refuses to execute it.
+Use `tho verify BUNDLE` to check the record, captures, verdict and exact
+saved report without launching tools. For investigations (v6–v8) the
+default text now leads with the finding. A candidate can fail even when
+research is complete and the evidence verifies. The
+[guide to reading a result](docs/investigations.md#read-a-verified-result)
+explains what each status means.
+
+| Command | What you get |
+| --- | --- |
+| `tho verify BUNDLE` | The question, verdict, decisive checks, stop reason, uncertainty and worker totals. |
+| `tho verify BUNDLE --details` | The same conclusion followed by claims, predictions, scores, observations and attempts. |
+| `tho verify BUNDLE --verbose` | The previous text output, including the verification header and full audit report. |
+| `tho verify BUNDLE --json` | The unchanged checked record. Use this for automation. |
+
+Fixed experiments (v1–v5) keep the original report in all three text
+views. Choose at most one option. Verification returns 0 for any valid
+record, including a rejection or an unresolved result. Invalid evidence
+returns 1 with only a diagnostic on stderr. Conflicting options return 2
+before any file is opened. Replay refuses an unresolved run. Neither
+verification nor replay calls a provider.
 
 Copy just the binary and bundles to a fresh directory on the same host.
 `--trust-local` explicitly permits execution of the retained code.

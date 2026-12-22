@@ -3,6 +3,7 @@
 
 mod interruptions;
 mod st1g;
+mod verification;
 pub(super) use interruptions::checkpoint;
 
 use std::fs;
@@ -282,6 +283,7 @@ fn verification_shows_an_older_raw_diagnostic_without_terminal_controls() {
             .contains("\u{1b}[2J\tline\r\n\"C:\\é\" \u{202e}")
     );
     let shown = verify(&f.out, false).unwrap();
+    verification::check_views(&f.out);
     assert!(
         shown.contains("\\u{1b}[2J\tline\\r\n\"C:\\é\" \\u{202e}"),
         "{shown}"

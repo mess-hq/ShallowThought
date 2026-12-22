@@ -4,6 +4,7 @@
 use super::*;
 
 mod go;
+mod inspection;
 mod integrity;
 mod lifecycle;
 mod research;
@@ -49,7 +50,8 @@ case "$impl $name" in
     "original left") [ ! -e "$PATH/broken-second" ] || actual=21 ;;
     "other start") actual=12 ;;
     "unknown start") actual=99 ;;
-    "same start") ;;
+    "same start" | "late start") ;;
+    "late right") input=42 ;;
     "mutation start") actual=11; input=42 ;;
     "missing start") exit 0 ;;
     "invalid start") actual=256 ;;
@@ -111,6 +113,16 @@ fn approved_run(f: &Fixture) -> String {
     let preview: Value = serde_json::from_str(&plan).unwrap();
     let approved = preview["plan_id"].as_str().unwrap();
     format!("tho run choose --project source/tho.toml --out result --approve-plan {approved}")
+}
+
+fn summary(f: &Fixture) -> String {
+    let text = verify_as(&f.out, VerifyView::Summary).unwrap();
+    verification::one_screen(&text);
+    text
+}
+
+fn details(f: &Fixture) -> String {
+    verify_as(&f.out, VerifyView::Details).unwrap()
 }
 
 fn submit(f: &Fixture) -> Value {

@@ -211,6 +211,10 @@ impl Request {
         Ok((serde_json::to_vec(&request)?.len() <= MAX_REQUEST).then_some(request))
     }
 
+    pub(in crate::experiment::investigation) fn stage(&self) -> Stage {
+        self.history.as_ref().map_or(Stage::Propose, |h| h.stage)
+    }
+
     pub(in crate::experiment::investigation) fn frozen_row(
         &self,
     ) -> Option<(String, std::collections::BTreeMap<String, Vec<u8>>)> {

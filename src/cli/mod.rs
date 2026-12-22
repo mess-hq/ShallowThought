@@ -12,7 +12,9 @@ use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 
 use crate::experiment::{
+    VerifyView,
     definition::{self, Selected, Source},
+    escape::displayed,
     service::{self, Control, Request},
     worker::Provider,
 };
@@ -116,6 +118,34 @@ impl Generation {
     fn grant(self) -> Option<Provider> {
         self.allow_provider
             .or(self.allow_codex.then_some(Provider::Codex))
+    }
+}
+
+#[derive(Debug, clap::Args)]
+#[group(id = "view", multiple = false)]
+struct VerifyOptions {
+    /// Show explanations, checks, predictions, selection scores and attempts.
+    #[arg(long)]
+    details: bool,
+    /// Show the original audit report with provenance and limitations.
+    #[arg(long)]
+    verbose: bool,
+    /// Print only the checked record as JSON for automation.
+    #[arg(long)]
+    json: bool,
+}
+
+impl VerifyOptions {
+    fn view(self) -> VerifyView {
+        if self.json {
+            VerifyView::Json
+        } else if self.verbose {
+            VerifyView::Verbose
+        } else if self.details {
+            VerifyView::Details
+        } else {
+            VerifyView::Summary
+        }
     }
 }
 
@@ -247,12 +277,15 @@ enum Command {
         run_id: String,
         attempt_id: String,
     },
-    /// Recompute the finding from saved evidence without executing any code.
+    /// Check saved evidence without execution. Summarize investigations (v6–v8).
+    ///
+    /// Fixed experiments (v1–v5) keep their audit report in all text views.
+    /// Success means the saved evidence checks out, even for a rejection
+    /// or an unresolved run. Choose at most one output option.
     Verify {
         bundle: PathBuf,
-        /// Print the checked record as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        output: VerifyOptions,
     },
     /// Verify saved evidence and repeat the trusted correctness checks.
     Replay {
@@ -325,7 +358,8 @@ where
     match result {
         Ok(()) => EXIT_OK,
         Err(error) => {
-            let _ = writeln!(err, "tho: {error}");
+            // An error can quote a damaged file, a path or a tool's output.
+            let _ = writeln!(err, "tho: {}", displayed(&error.to_string()));
             // Resolved by changing the arguments rather than the inputs.
             match error {
                 Error::Experiment(
@@ -475,7 +509,7 @@ fn execute(
             ),
             false,
         )?,
-        Command::Verify { bundle, json } => crate::experiment::verify(&bundle, json)?,
+        Command::Verify { bundle, output } => crate::experiment::verify_as(&bundle, output.view())?,
         Command::Replay { bundle, .. } => crate::experiment::replay(&bundle, cancel)?,
     };
     writeln!(out, "{message}")?;
