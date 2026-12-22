@@ -2,20 +2,31 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use super::super::plan::valid_name;
 use super::library::{Export, Shelf};
 use super::{
-    Brief, CARET, EARLY, Origin, Runs, Session, Source, Step, diagnostic, displayed, invalid,
-    problem,
+    Brief, CARET, Draft, EARLY, Leave, Origin, Runs, Session, Source, Step, diagnostic, displayed,
+    invalid, problem,
 };
 
 const PRIVATE: &str = "No copy was made. Your private draft is unchanged.";
 
+enum CopyOutcome {
+    Saved(String),
+    Retry(String),
+    Reload(String),
+}
+
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
-    /// Offers one reusable copy. Any answer but a confirmed name keeps the
-    /// question private.
-    pub(super) fn finish(&mut self, brief: &Brief) -> Step<()> {
+    /// Offers one reusable copy. Return a reason to reload if the draft
+    /// can no longer be confirmed as the version on screen.
+    pub(super) fn finish(&mut self, draft: &Draft) -> Step<Option<String>> {
+        if let Some(reason) = self.reload_reason(draft) {
+            return Ok(Some(reason));
+        }
+
         let mut notice = String::new();
 
         loop {
@@ -25,7 +36,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             )?;
 
             let shelf = match key.trim().to_ascii_lowercase().as_str() {
-                "" => return Ok(()),
+                "" => return Ok(None),
                 "p" => Shelf::Project,
                 "m" => Shelf::Personal,
                 _ => {
@@ -34,18 +45,34 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 }
             };
 
-            match self.copy(brief, shelf)? {
-                Ok(saved) => return self.show(&saved),
-                Err(reason) => notice = format!("{reason}\n"),
+            match self.copy(draft, shelf)? {
+                CopyOutcome::Saved(saved) => {
+                    self.show(&saved)?;
+                    return Ok(None);
+                }
+                CopyOutcome::Retry(reason) => notice = format!("{reason}\n"),
+                CopyOutcome::Reload(reason) => return Ok(Some(reason)),
             }
         }
     }
 
-    // The inner error explains why there is no copy.
-    fn copy(&mut self, brief: &Brief, shelf: Shelf) -> Step<Result<String, String>> {
-        let definition = match brief.definition() {
+    // Comparing the committed draft includes the revision, even if an
+    // edit was undone. Each read ends before asking for more input.
+    fn reload_reason(&self, draft: &Draft) -> Option<String> {
+        match self.drafts.load(&draft.id) {
+            Ok(latest) if latest == *draft => None,
+            Ok(_) => Some(
+                "No copy was made. This draft changed in another terminal. Load it and confirm again."
+                    .into(),
+            ),
+            Err(error) => Some(problem("No copy was made. Cannot check this draft", &error)),
+        }
+    }
+
+    fn copy(&mut self, draft: &Draft, shelf: Shelf) -> Step<CopyOutcome> {
+        let definition = match draft.brief.definition() {
             Ok(definition) => definition,
-            Err(error) => return Ok(Err(problem(PRIVATE, &error))),
+            Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
         };
 
         let mut prompt = format!(
@@ -58,7 +85,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             let name = line.trim();
 
             if name.is_empty() {
-                return Ok(Err(PRIVATE.into()));
+                return Ok(CopyOutcome::Retry(PRIVATE.into()));
             }
 
             let path = match self.library.destination(shelf, name) {
@@ -78,17 +105,27 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             }
 
             if !self.confirm(shelf, name, &shown, &definition)? {
-                return Ok(Err(PRIVATE.into()));
+                return Ok(CopyOutcome::Retry(PRIVATE.into()));
+            }
+
+            // Export starts by staging the previewed bytes in the destination.
+            // Check again before even a temporary file can become visible.
+            if let Some(reason) = self.reload_reason(draft) {
+                return Ok(CopyOutcome::Reload(reason));
+            }
+
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(Leave::Quit);
             }
 
             match self.library.export(shelf, name, &definition) {
                 Ok(Export::Saved) => {
-                    return Ok(Ok(format!(
+                    return Ok(CopyOutcome::Saved(format!(
                         "\nSaved {shown}\nOpen it again with /open {name} in tho.\n\n"
                     )));
                 }
                 Ok(Export::Taken) => prompt = taken,
-                Err(error) => return Ok(Err(problem(PRIVATE, &error))),
+                Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
             }
         }
     }

@@ -28,7 +28,13 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 // The version on screen is not the saved one. Keep it out
                 // of a reusable copy.
                 "" if outcome.stale => return Ok(()),
-                "" => return self.finish(&draft.brief),
+                "" => {
+                    let Some(reason) = self.finish(&draft)? else {
+                        return Ok(());
+                    };
+                    outcome = Outcome::stale(reason);
+                    continue;
+                }
                 "l" if outcome.stale => {
                     outcome = match self.drafts.load(&draft.id) {
                         Ok(newer) => {
@@ -130,7 +136,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 /// How the last step went, shown above the draft as it is now saved.
 struct Outcome {
     headline: String,
-    /// Another terminal has saved a newer version than the one shown.
+    /// The visible version is outdated or could not be checked.
     stale: bool,
 }
 
@@ -182,9 +188,9 @@ impl Outcome {
             ));
         }
 
-        text.push_str(
-            "\nNo research has started.\n[Enter] Finish   [E] Edit   [C] Add context   [R] ",
-        );
+        text.push_str("\nNo research has started.\n[Enter] ");
+        text.push_str(if self.stale { "Keep private" } else { "Finish" });
+        text.push_str("   [E] Edit   [C] Add context   [R] ");
         text.push_str(if brief.review_required() {
             "Withdraw review request"
         } else {

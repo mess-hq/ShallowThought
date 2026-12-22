@@ -429,6 +429,40 @@ fn two_terminals_cannot_overwrite_each_other() {
 }
 
 #[test]
+fn exporting_requires_the_revision_in_the_preview() {
+    let lab = Lab::new();
+    let mut first = lab.front();
+    let id = id(&first.enter(SWEEP, MENU));
+    let mut second = lab.reopen(&id);
+    second.enter("e", "new question");
+    second.enter(FERRET, MENU);
+    let conflict = first.enter("", "[L] Load newer version");
+    assert!(conflict.contains("No copy was made") && !conflict.contains(SHARE));
+    assert!(first.enter("l", MENU).contains(FERRET));
+    first.enter("", SHARE);
+    first.enter("p", "Name the project copy");
+    let old = first.enter("trial", PROJECT);
+    assert!(old.contains("review_required = false"));
+
+    // The preview must not hold a lock while another terminal saves.
+    second.enter("r", "Nothing has been approved.");
+    second.quit();
+    first.enter(project_code(&old), "[L] Load newer version");
+    assert!(!lab.path("sweep/research").exists());
+    first.enter("l", "Nothing has been approved.");
+    first.enter("", SHARE);
+    first.enter("p", "Name the project copy");
+    let current = first.enter("trial", PROJECT);
+    assert_ne!(project_code(&old), project_code(&current));
+    assert!(current.contains("review_required = true"));
+    first.last_reply(project_code(&current), "enter that ID");
+    let saved = fs::read_to_string(lab.path("sweep/research/trial.toml")).unwrap();
+    assert!(saved.contains(FERRET) && saved.contains("review_required = true"));
+    assert!(!saved.contains(SWEEP));
+    lab.offline();
+}
+
+#[test]
 fn pasting_at_a_choice_or_blank_reply_keeps_the_saved_draft() {
     let lab = Lab::new();
     let mut window = lab.front();

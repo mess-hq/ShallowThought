@@ -61,6 +61,12 @@ If another terminal has saved a newer version, your change is not saved and
 the newer version stays. Type **L** to load it, then make your change again.
 Copy your text from the screen first if you want to keep it.
 
+Both kinds of copy require the saved revision you see. `tho` checks it at
+Finish and again after you confirm, before writing the copy. If the revision
+has changed, press **L** to load it, then finish and confirm a fresh preview.
+This also applies if only the review request changed. Enter keeps the draft
+private. If the draft cannot be checked, no copy is made.
+
 ## Save a reusable copy
 
 Choose **P** or **M** at the end and give the copy a name. Check the

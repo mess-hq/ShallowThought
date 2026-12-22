@@ -204,6 +204,87 @@ fn long_replies_and_failed_exports_consume_the_code() {
 }
 
 #[test]
+fn a_new_revision_blocks_finish_even_if_the_edit_was_undone() {
+    let lab = Lab::new();
+    lab.type_in(&[SWEEP, "q"]);
+    let draft = lab.only();
+    let mut moves = typed(&[&draft.id]);
+    moves.push(Move::Meanwhile(Box::new(|| {
+        lab.type_in(&[&draft.id, "r", "r", "q"]);
+    })));
+    moves.extend(typed(&["", "", "p", "stale", "4821"]));
+    let text = lab.play(None, moves);
+    assert!(text.contains("[L] Load newer version"), "{text}");
+    assert!(!text.contains("Save a reusable copy"));
+    assert_eq!(lab.only().brief, draft.brief);
+    assert_ne!(lab.only(), draft);
+    assert!(!lab.path("sweep/research").exists());
+}
+
+#[test]
+fn a_review_change_during_confirmation_requires_a_new_preview() {
+    for (shelf, folder, old, fresh) in [
+        ("p", "sweep/research", "4821", "4822"),
+        ("m", "home/investigations", "y", "yes"),
+    ] {
+        let lab = Lab::new();
+        lab.type_in(&[SWEEP, "q"]);
+        let draft = lab.only();
+        let mut moves = typed(&[&draft.id, "", shelf, "old"]);
+        moves.push(Move::Meanwhile(Box::new(|| {
+            lab.type_in(&[&draft.id, "r", "q"]);
+        })));
+        moves.push(Move::Type(format!("{old}\n")));
+        moves.push(Move::Meanwhile(Box::new(|| {
+            assert!(!lab.path(folder).exists())
+        })));
+        moves.extend(typed(&["l", "", shelf, "new", fresh]));
+        let text = lab.play(None, moves);
+        assert!(text.contains("[L] Load newer version"), "{text}");
+        assert_eq!(text.matches("will contain").count(), 2);
+        assert!(!lab.path(folder).join("old.toml").exists());
+        let saved = fs::read_to_string(lab.path(folder).join("new.toml")).unwrap();
+        assert_eq!(saved, lab.only().brief.definition().unwrap());
+        assert!(saved.contains("review_required = true"));
+    }
+}
+
+#[test]
+fn an_unreadable_draft_or_interruption_stops_a_confirmed_copy() {
+    for interrupted in [false, true] {
+        let lab = Lab::new();
+        let cancel = AtomicBool::new(false);
+        let mut moves = typed(&[SWEEP, "", "p", "copy"]);
+        moves.push(Move::Meanwhile(Box::new(|| {
+            if interrupted {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                fs::set_permissions(lab.path("home"), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        })));
+        moves.extend(typed(&["4821", ""]));
+        let input = Input::new(Script(moves.into()));
+        let mut out = Vec::new();
+        Session::new(input, &mut out, &lab.runs, lab.setting(1), &cancel)
+            .run(None)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("Type 4821") && !text.contains("\nSaved "),
+            "{text}"
+        );
+        assert!(!lab.path("sweep/research").exists());
+
+        if !interrupted {
+            assert!(
+                text.contains("0700") && text.contains("No copy was made"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn copies_need_a_free_name_and_confirmation() {
     let lab = Lab::new();
     let text = lab.type_in(&[
