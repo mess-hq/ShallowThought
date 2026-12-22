@@ -1,27 +1,40 @@
 //! Worker elapsed time excludes the local checks and time between attempts.
 
+use super::super::synthesis::Checkpoint;
 use super::{Settled, WIDTH, count};
 use crate::experiment::worker::Usage;
 
-pub(super) fn summary(lines: &mut Vec<String>, attempts: &[Settled<'_>]) {
-    let total = attempts.len();
+pub(super) fn summary(
+    lines: &mut Vec<String>,
+    attempts: &[Settled<'_>],
+    synthesis: Option<&Checkpoint>,
+) {
+    let extra = synthesis
+        .and_then(|s| s.attempt())
+        .and_then(|a| a.completion.as_ref());
+    let total = attempts.len() + usize::from(extra.is_some());
 
-    if total == 0 {
+    if total == 0 && synthesis.is_none() {
         lines.push("No worker attempts.".into());
         return;
     }
 
-    // At most three observations, each as large as u64::MAX. Cached input
+    // At most four observations, each as large as u64::MAX. Cached input
     // and reasoning output are subtotals, not additional tokens.
     let mut elapsed = 0_u128;
     let mut input = 0_u128;
     let mut output = 0_u128;
     let mut reported = 0;
 
-    for Settled { done, .. } in attempts {
-        elapsed += u128::from(done.elapsed_ms);
+    let work = attempts
+        .iter()
+        .map(|a| (a.done.elapsed_ms, a.done.observation.usage))
+        .chain(extra.map(|d| (d.elapsed_ms, d.observation.usage)));
 
-        if let Some(usage) = done.observation.usage
+    for (ms, usage) in work {
+        elapsed += u128::from(ms);
+
+        if let Some(usage) = usage
             && let (Some(i), Some(o)) = (usage.input_tokens, usage.output_tokens)
         {
             input += u128::from(i);
@@ -30,21 +43,41 @@ pub(super) fn summary(lines: &mut Vec<String>, attempts: &[Settled<'_>]) {
         }
     }
 
-    let work = format!(
-        "{} · {}.{:03} s total",
-        count(total, "worker attempt"),
-        elapsed / 1000,
-        elapsed % 1000
-    );
+    let time = format!("{}.{:03} s total", elapsed / 1000, elapsed % 1000);
+
+    let work = if synthesis.is_some() {
+        let research = count(attempts.len(), "research attempt");
+        let synthesis = count(usize::from(extra.is_some()), "synthesis attempt");
+        format!("{research} · {synthesis} · {time}")
+    } else {
+        format!("{} · {time}", count(total, "worker attempt"))
+    };
 
     if reported == 0 {
-        lines.push(format!(
-            "{work} · Token usage unknown · Billed cost unknown"
-        ));
+        if synthesis.is_some() {
+            lines.push(work);
+            lines.push("Token usage unknown · Billed cost unknown".into());
+        } else {
+            lines.push(format!(
+                "{work} · Token usage unknown · Billed cost unknown"
+            ));
+        }
+
         return;
     }
 
-    lines.push(format!("{work} · Billed cost unknown"));
+    let cost = format!("{work} · Billed cost unknown");
+
+    if cost.chars().count() > WIDTH && synthesis.is_some() {
+        lines.push(format!(
+            "{} research + {} synthesis · {time} · Billed cost unknown",
+            attempts.len(),
+            usize::from(extra.is_some())
+        ));
+    } else {
+        lines.push(cost);
+    }
+
     let mut tokens = format!("Reported tokens  {input} input, {output} output");
 
     if reported < total {

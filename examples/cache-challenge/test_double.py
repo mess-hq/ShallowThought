@@ -41,6 +41,14 @@ def split(rows):
     return {probe: outcomes for probe, outcomes in groups.items() if len(outcomes) == len(rows)}
 
 
+def terminal(survivors, last, required=()):
+    tests = [dict(claim=name, fact=f"matched({name},{last})") for name in survivors]
+    return dict(parent="binding", survivors=survivors,
+                observations=[dict(fact="observed(incident)", probe="incident"),
+                              dict(fact=f"observed({last})", probe=last, tests=tests)],
+                required=["observed(incident)", *required])
+
+
 class CacheTests(unittest.TestCase):
     def test_oracles_and_public_rules(self):
         campaign = tomllib.loads((lab.HERE / "cache.toml").read_text())["investigation"]
@@ -77,6 +85,41 @@ class CacheTests(unittest.TestCase):
         self.assertTrue(reply["abstention"])
         self.assertEqual(reply["explanations"], [])
         self.assertEqual(reply["citations"][0]["first_difference"], 5)
+
+    def test_interpretation_follows_the_survivors_and_supplied_facts(self):
+        for name, last, conclusion in [
+            ("fifo", "r4", "as FIFO predicts"),
+            ("full-only", "r6", "because the cache was full"),
+            ("oldest", "r6", "even before capacity"),
+        ]:
+            required = [] if name == "fifo" else ["contradicted(fifo,a7)"]
+            data = terminal([name], last, required)
+            reply = double.synthesize(data)
+            self.assertEqual(reply["parent"], "binding")
+            self.assertIn("key 1", reply["answer"])
+            self.assertIn(conclusion, reply["answer"])
+            self.assertLessEqual(len(reply["answer"].encode()), 240)
+            self.assertEqual(reply["citations"], [*data["required"], f"matched({name},{last})"])
+            suggestion = reply["suggestion"]
+            self.assertTrue(suggestion["check"] and suggestion["uncertainty"])
+            self.assertEqual(suggestion["citations"], ["observed(incident)", f"observed({last})"])
+
+    def test_ambiguity_no_survivor_and_declined_answer(self):
+        tied = terminal(["oldest", "full-only"], "r2")
+        reply = double.synthesize(tied)
+        self.assertIn("could not distinguish", reply["answer"])
+        self.assertEqual(reply["citations"][1:], ["matched(oldest,r2)", "matched(full-only,r2)"])
+        none = terminal([], "r5")
+        for name in ("key-one", "newest"):
+            none["observations"][-1]["tests"].append(
+                dict(claim=name, fact=f"contradicted({name},r5)"))
+        reply = double.synthesize(none)
+        self.assertIn("both proposed rules failed", reply["answer"])
+        self.assertIn("contradicted(newest,r5)", reply["citations"])
+        self.assertIn("matched(oldest,r5)", double.synthesize(none, "bad-citation")["citations"])
+        declined = double.synthesize(tied, "abstain")
+        self.assertTrue(declined["abstention"])
+        self.assertFalse(declined["citations"] or declined["answer"] or declined["suggestion"])
 
 
 if __name__ == "__main__":

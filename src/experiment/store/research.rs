@@ -82,7 +82,7 @@ impl Store {
 
         next.verify_schedule(None)?;
         Review::journal(&next, contract)?;
-        self.commit_research(next)?;
+        self.commit(next)?;
         Ok(attempt)
     }
 
@@ -138,13 +138,6 @@ impl Store {
 
         next.selection = finding.selection;
         next.decisions = finding.decisions;
-        self.commit_research(next)
-    }
-
-    fn commit_research(&mut self, next: Journal) -> Result<(), Error> {
-        let checksum = Self::update(&self.db, &next, &self.checksum)?;
-        self.checksum = checksum;
-        self.journal = next;
-        Ok(())
+        self.commit(next)
     }
 }

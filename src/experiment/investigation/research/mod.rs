@@ -12,9 +12,10 @@ pub(in crate::experiment) use request::{Request, Stage};
 
 use serde::{Deserialize, Serialize};
 
-use super::{COUNT_LIMIT, Error, SAMPLE_LIMIT};
+use super::{COUNT_LIMIT, Error, SAMPLE_LIMIT, TEXT_LIMIT, synthesis};
 use crate::experiment::{
     bundle::{FILE_LIMIT, digest},
+    definition::DEFINITION_LIMIT,
     evaluate::{Evaluation, Step},
     process::LIMIT,
     worker::{self, Runtime},
@@ -25,18 +26,25 @@ const MAX_REPLY: usize = 32 * 1024;
 const MAX_REQUEST: usize = 128 * 1024;
 const MAX_PROSE: usize = 1024;
 
-// Every settled turn has to fit one record file, or a run could spend all
-// its turns and then fail to publish. Per turn the record keeps the request,
-// the raw reply (escaping can double it), the parsed proposal, the selected
-// predictions, a frozen row and the chosen input. Each pair adds one
-// observation of five byte arrays. The last term is an allowance for the
-// plan and attempt metadata. `three_large_turns_still_fit_one_record`
-// measures a real run. Raising a ceiling or adding a turn must pass both.
+// Bundle::seal falls back to compact JSON. Include the entire campaign
+// twice for string escaping (including the private submission claim), and
+// the question again in the finding. A turn retains its request, a doubly
+// escaped valid JSON reply and the parsed proposal. The first selection's
+// row map fits inside one proposal. Challenge and Reopen test only two
+// predictions each. Each selection also stores its input. Observations
+// have four arrays (input, reference, candidate, after).
 const _: () = {
-    let array = 4 * SAMPLE_LIMIT;
-    let turn = MAX_REQUEST + 4 * MAX_REPLY + 2 * array;
-    let observations = (MAX_TURNS + 1) * 5 * array;
-    assert!(MAX_TURNS * turn + observations + 64 * 1024 <= FILE_LIMIT);
+    let array = 4 * SAMPLE_LIMIT + 1; // [255,...,255]
+    let text = 2 * (DEFINITION_LIMIT + TEXT_LIMIT);
+    let turns = MAX_TURNS * (MAX_REQUEST + 3 * MAX_REPLY);
+    let selections = MAX_REPLY + (MAX_TURNS + 2 * (MAX_TURNS - 1)) * array;
+    let observations = (MAX_TURNS + 1) * 4 * array;
+    // Plan, fixed fields, scores and names (16 inputs, at most 19 claims),
+    // 9 local and 3 research attempt headers, counters and digests.
+    let metadata = 64 * 1024;
+    let research = text + turns + selections + observations + metadata;
+    // Leave one byte for the trailing newline.
+    assert!(research + synthesis::RECORD_ALLOWANCE < FILE_LIMIT);
 };
 const DISCLOSURE: &str = "question, public requirements and framing, first probe ID, input, expected, actual and after bytes, unused probe IDs and inputs, remaining limits, instructions and response schema";
 
@@ -102,8 +110,10 @@ impl Public {
 pub(in crate::experiment) struct Public {
     #[serde(skip_serializing_if = "Option::is_none")]
     policy: Option<Mode>,
-    requirements: String,
-    framing: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    synthesis: Option<synthesis::Mode>,
+    pub(super) requirements: String,
+    pub(super) framing: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -123,6 +133,8 @@ pub(in crate::experiment) struct Policy {
     max_explanations: usize,
     max_prediction_bytes: usize,
     max_prose_bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synthesis: Option<synthesis::Terms>,
 }
 
 impl Policy {
@@ -133,7 +145,12 @@ impl Policy {
             ));
         };
 
+        if public.synthesis.is_some() && public.policy != Some(Mode::ChallengeV1) {
+            return Err(Error::Invalid("brief-v1 requires challenge-v1".into()));
+        }
+
         let terms = public.terms();
+        let synthesis = public.synthesis.map(synthesis::Terms::new);
 
         Ok(Self {
             public,
@@ -150,11 +167,20 @@ impl Policy {
             max_explanations: COUNT_LIMIT,
             max_prediction_bytes: SAMPLE_LIMIT,
             max_prose_bytes: MAX_PROSE,
+            synthesis,
         })
     }
 
     pub fn terms(&self) -> &'static Terms {
         self.public.terms()
+    }
+
+    pub fn record_version(&self) -> u32 {
+        if self.synthesis.is_some() {
+            synthesis::RECORD_VERSION
+        } else {
+            self.terms().record_version
+        }
     }
 
     // Whether the owner keeps a chain of turns and decisions.
@@ -170,7 +196,9 @@ impl Policy {
 
         if ![question, &public.requirements, &public.framing]
             .iter()
-            .all(|text| !text.trim().is_empty() && text.len() <= 4096 && worker::reviewable(text))
+            .all(|text| {
+                !text.trim().is_empty() && text.len() <= TEXT_LIMIT && worker::reviewable(text)
+            })
         {
             return Err(Error::Invalid(
                 "public question, requirements and framing each need 1–4096 visible UTF-8 bytes"
@@ -202,6 +230,12 @@ impl Policy {
             summary["max_worker_attempts"] = self.max_attempts.into();
             summary["cost"] = "unknown, no billing cap".into();
             summary["deadline"] = "one original deadline including downtime".into();
+        }
+
+        if let Some(terms) = &self.synthesis {
+            summary["max_worker_attempts"] = (self.max_attempts + 1).into();
+            summary["max_research_attempts"] = self.max_attempts.into();
+            summary["synthesis"] = serde_json::json!(terms);
         }
 
         summary
@@ -247,6 +281,10 @@ impl Policy {
                 "Worker       Codex CLI {} (declared), model {}, read-only, ephemeral, no tools or application retries",
                 live.cli_version, live.model
             ));
+        }
+
+        if let Some(terms) = &self.synthesis {
+            lines.extend(terms.preview());
         }
 
         lines

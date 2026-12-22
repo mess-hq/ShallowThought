@@ -20,6 +20,7 @@ const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit suppli
 const PROBE_LIMITATIONS: &str =
     "Trusted local code without a sandbox, network isolation or memory limit.";
 const CHALLENGE_LIMITATIONS: &str = "At most three sequential Codex attempts and four distinct probes, including the incident. One deadline includes downtime. The CLI version is declared. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit.";
+const SYNTHESIS_LIMITATIONS: &str = "At most three research attempts, four probes including the incident and one optional read-only synthesis attempt. One deadline includes downtime. The CLI version is declared. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit. Citation checks do not verify the worker's interpretation or establish a root cause.";
 
 const RESEARCH_LIMITATIONS: &str = "At most one Codex research turn. The operator declares the CLI version and requests a model. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit.";
 const WORKER_LIMITATIONS: &str = "Scripted fixture only. No model capability is measured. Provider usage is unknown. Trusted local code with separate workspaces, no sandbox, network isolation or memory limit. Correctness covers only the specified cases. One timing pair does not establish a speedup.";
@@ -29,6 +30,7 @@ const LIVE_LIMITATIONS: &str = "One CLI generation attempt. The operator declare
 
 fn investigation_limits(version: u32) -> &'static str {
     match version {
+        9 => SYNTHESIS_LIMITATIONS,
         8 => CHALLENGE_LIMITATIONS,
         7 => RESEARCH_LIMITATIONS,
         _ => PROBE_LIMITATIONS,
@@ -283,6 +285,8 @@ pub(super) struct InvestigationEvidence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<investigation::research::Attempt>,
     pub finding: investigation::Finding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synthesis: Option<investigation::synthesis::Checkpoint>,
 }
 
 impl InvestigationEvidence {
@@ -307,7 +311,7 @@ pub(super) struct Record {
     pub investigation: Option<InvestigationEvidence>,
     #[serde(deserialize_with = "unique::map")]
     input_sha256: BTreeMap<String, String>,
-    attempts: Vec<Attempt>,
+    pub attempts: Vec<Attempt>,
     pub verdict: Verdict,
     pub limitations: String,
 }
@@ -320,11 +324,11 @@ impl Record {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Attempt {
+pub(super) struct Attempt {
     #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
+    pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    started_unix_ms: Option<u64>,
+    pub started_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     probe: Option<String>,
     step: Step,
@@ -336,6 +340,26 @@ struct Attempt {
 }
 
 impl Attempt {
+    pub fn recorded(
+        step: Step,
+        elapsed_ms: u64,
+        capture: &Capture,
+        admission: Option<(&str, u64)>,
+        probe: Option<&str>,
+    ) -> Self {
+        Self {
+            id: admission.map(|(id, _)| id.to_owned()),
+            started_unix_ms: admission.map(|(_, started)| started),
+            probe: probe.map(str::to_owned),
+            step,
+            command: step.command().map(str::to_owned),
+            elapsed_ms,
+            status: capture.status.clone(),
+            stdout_sha256: digest(&capture.stdout),
+            stderr_sha256: digest(&capture.stderr),
+        }
+    }
+
     fn verify_probe<'a>(
         &'a self,
         record: &Record,
@@ -476,19 +500,13 @@ impl Bundle {
         let mut save = |suffix: &str, bytes: &[u8]| {
             self.files
                 .insert(format!("{}.{suffix}", step.name()), bytes.to_vec());
-            digest(bytes)
         };
-        self.record.attempts.push(Attempt {
-            id: admission.map(|(id, _)| id.to_owned()),
-            started_unix_ms: admission.map(|(_, started)| started),
-            probe: probe.map(str::to_owned),
-            step,
-            command: step.command().map(str::to_owned),
-            elapsed_ms,
-            status: capture.status.clone(),
-            stdout_sha256: save("stdout", &capture.stdout),
-            stderr_sha256: save("stderr", &capture.stderr),
-        });
+
+        save("stdout", &capture.stdout);
+        save("stderr", &capture.stderr);
+        self.record.attempts.push(Attempt::recorded(
+            step, elapsed_ms, capture, admission, probe,
+        ));
     }
 
     pub fn seal(&mut self, report: String) -> Result<String, Error> {
@@ -679,7 +697,7 @@ impl Saved {
                     && worker::accepted(&evidence.attempts)
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
             }
-            (version @ 6..=8, Some(plan), None) => {
+            (version @ 6..=9, Some(plan), None) => {
                 record.investigation.as_ref().is_some_and(|evidence| {
                     plan.effective
                         .investigation
@@ -688,7 +706,8 @@ impl Saved {
                         && plan.plan_id == evidence.approved_plan_id
                         && super::service::run_id(Path::new(&evidence.run_id)).is_some()
                         && (version == 7 || evidence.research.is_none())
-                        && (version == 8 || evidence.turns.is_empty())
+                        && (version >= 8 || evidence.turns.is_empty())
+                        && (version == 9) == evidence.synthesis.is_some()
                         && evidence.turns.len() <= investigation::research::MAX_TURNS
                         && record.limitations == investigation_limits(version)
                 })
@@ -703,7 +722,7 @@ impl Saved {
 
         if !valid
             || record.attempts.len() > investigation::steps(spec).len()
-            || spec.is_some() != matches!(record.version, 6..=8)
+            || spec.is_some() != matches!(record.version, 6..=9)
             || record.investigation.is_some() != spec.is_some()
         {
             return Err(Error::Invalid(
@@ -717,6 +736,14 @@ impl Saved {
     fn captures(root: &Path, record: &Record) -> Result<Vec<(Step, Capture)>, Error> {
         let mut observations = Vec::new();
         let mut ids = BTreeSet::new();
+
+        if let Some(attempt) = record
+            .investigation
+            .as_ref()
+            .and_then(|e| e.synthesis.as_ref()?.attempt())
+        {
+            ids.insert(attempt.id.as_str());
+        }
 
         for turn in record
             .investigation

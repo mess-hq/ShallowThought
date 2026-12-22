@@ -21,7 +21,7 @@ use super::worker::{self, Assignment, EVENT_LIMIT, Launch, Provider, Runtime};
 use super::{Error, Experiment, Step, investigation};
 use environment::Environment;
 
-const DEFINITION_LIMIT: usize = 64 * 1024;
+pub(super) const DEFINITION_LIMIT: usize = 64 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -701,7 +701,7 @@ pub(crate) fn preview(
         })?);
     }
 
-    let steps = if inquiry.is_some_and(investigation::Spec::challenges) {
+    let mut steps = if inquiry.is_some_and(investigation::Spec::challenges) {
         "version -> incident pair -> on mismatch propose and test -> challenge a sole survivor and test -> if contradicted reopen and test once".into()
     } else if inquiry.is_some_and(|s| s.research.is_some()) {
         "version -> baseline -> candidate -> on mismatch, one research turn -> optional follow-up baseline and candidate".into()
@@ -716,6 +716,10 @@ pub(crate) fn preview(
             .collect::<Vec<_>>()
             .join(" -> ")
     };
+
+    if effective.research().is_some_and(|p| p.synthesis.is_some()) {
+        steps.push_str(" -> if eligible, one optional synthesis");
+    }
 
     let mut lines = vec![
         format!(

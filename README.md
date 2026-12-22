@@ -26,6 +26,9 @@ observations. A third trace matches the reference and rules FIFO out.
 The owner reopens the question once, tests a new disagreement and stops.
 Run `tho verify BUNDLE` to see what changed the answer and why research
 stopped. Use `--details` to follow each prediction to its check.
+Opt into a [final interpretation](docs/investigations.md#explain-the-finding)
+to see how the observations could explain the miss and what to inspect
+next. The worker's words are quoted. The cause stays open.
 
 ## Define and inspect a local investigation
 
@@ -230,8 +233,9 @@ same evaluator, process supervision and frozen inputs. JSON submissions
 keep their five-minute budget and portable v1 record. Named campaigns
 can request shorter budgets. Their records include the plan in v2 for
 ordinary supplied candidates, v3 for scripted workers, v4 for Codex, v5 for
-Claude Code, v6 for fixed predictions, v7 for one research proposal and
-v8 for the [optional challenge](docs/investigations.md#challenge-the-survivor).
+Claude Code, v6 for fixed predictions, v7 for one research proposal,
+v8 for the [optional challenge](docs/investigations.md#challenge-the-survivor)
+and v9 when that challenge also enables `synthesis = "brief-v1"`.
 A waiting foreground client exits 1 with an unresolved result at a live
 worker's review pause.
 
@@ -513,7 +517,7 @@ is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.
 
 Use `tho verify BUNDLE` to check the record, captures, verdict and exact
-saved report without launching tools. For investigations (v6–v8) the
+saved report without launching tools. For investigations (v6–v9) the
 default text now leads with the finding. A candidate can fail even when
 research is complete and the evidence verifies. The
 [guide to reading a result](docs/investigations.md#read-a-verified-result)
@@ -522,7 +526,7 @@ explains what each status means.
 | Command | What you get |
 | --- | --- |
 | `tho verify BUNDLE` | The question, verdict, decisive checks, stop reason, uncertainty and worker totals. |
-| `tho verify BUNDLE --details` | The same conclusion followed by claims, predictions, scores, observations and attempts. |
+| `tho verify BUNDLE --details` | The same conclusion followed by citations, claims, predictions, scores, observations and attempts. |
 | `tho verify BUNDLE --verbose` | The previous text output, including the verification header and full audit report. |
 | `tho verify BUNDLE --json` | The unchanged checked record. Use this for automation. |
 

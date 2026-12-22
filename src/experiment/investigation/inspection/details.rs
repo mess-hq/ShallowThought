@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use super::super::synthesis::Checkpoint;
 use super::{
     Check, Failure, History, QUESTION, Settled, count, excerpt, first_difference, preview,
     resources,
@@ -13,6 +14,7 @@ pub(super) fn append(
     attempts: &[Settled<'_>],
     failure: Option<&Failure>,
     limitations: &str,
+    synthesis: Option<&Checkpoint>,
 ) {
     let finding = history.finding;
 
@@ -50,6 +52,11 @@ pub(super) fn append(
     }
 
     resources::details(lines, attempts);
+
+    if let Some(checkpoint) = synthesis {
+        lines.push(format!("\n{}", checkpoint.audit()));
+    }
+
     lines.push("\nLimits".into());
     lines.push(finding.scope.clone());
     lines.push(limitations.into());
@@ -128,11 +135,7 @@ fn describe(lines: &mut Vec<String>, check: &Check<'_>) {
     }
 
     for (id, predicted) in &check.predictions {
-        let status = match check.usable() {
-            None => "untested",
-            Some(row) if *predicted == row.actual => "matched",
-            Some(_) => "contradicted",
-        };
+        let status = check.relationship(predicted);
 
         lines.push(format!("    {id} predicted {predicted:02X?} ({status})"));
 

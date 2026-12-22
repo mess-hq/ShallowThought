@@ -1,5 +1,8 @@
 //! Both grants must match the offline preview before a daemon can start.
 
+#[path = "research/synthesis.rs"]
+mod synthesis;
+
 use super::*;
 
 const CAMPAIGN: &str = include_str!("../../../examples/research-follow-up/quoting.toml");

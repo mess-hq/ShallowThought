@@ -1,7 +1,7 @@
 //! Names, outcomes and failures at their extremes, without running a bundle.
 //! The interruption suites check the same limits on real evidence.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -88,6 +88,7 @@ fn render(value: Value, failure: Option<&Failure>, attempts: &[Settled<'_>]) -> 
         Verdict::Unresolved,
         failure,
         attempts,
+        None,
     );
 
     // The caller still has to add the hint.

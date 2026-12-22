@@ -18,6 +18,18 @@ pub(super) fn check_claim(f: &Fixture, shortened: bool) {
 #[test]
 fn a_large_survivor_cannot_force_a_truncated_or_retried_handoff() {
     let f = lab();
+    wide_public_inputs(&f);
+    let view = settled(&f);
+    f.calls(&CALLS[..6]);
+    assert_eq!(view["result"], "unresolved");
+    assert_eq!(view["finding"]["stop_reason"], "request_limit");
+    assert!(summary(&f).contains("The next request exceeded the byte limit."));
+    assert_eq!(view["finding"]["survivors"], json!(["first"]));
+    assert_eq!(view["turns"].as_array().unwrap().len(), 1);
+    assert!(refuse_before_execution(&f.out).contains("saved run"));
+}
+
+pub(super) fn wide_public_inputs(f: &Fixture) {
     let project = f.root.path().join("source");
     let public = "\\".repeat(4096);
     let campaign = format!(
@@ -37,15 +49,7 @@ framing = '{public}'
 "#
     );
     fs::write(project.join("choose.toml"), campaign).unwrap();
-    large_inputs(&f, &project);
-    let view = settled(&f);
-    f.calls(&CALLS[..6]);
-    assert_eq!(view["result"], "unresolved");
-    assert_eq!(view["finding"]["stop_reason"], "request_limit");
-    assert!(summary(&f).contains("The next request exceeded the byte limit."));
-    assert_eq!(view["finding"]["survivors"], json!(["first"]));
-    assert_eq!(view["turns"].as_array().unwrap().len(), 1);
-    assert!(refuse_before_execution(&f.out).contains("saved run"));
+    large_inputs(f, &project);
 }
 
 fn large_inputs(f: &Fixture, project: &Path) {
@@ -256,6 +260,11 @@ fn a_surviving_incumbent_stops_without_a_reopening() {
 #[test]
 fn three_large_turns_still_fit_one_record() {
     let f = lab();
+    wide_turns(&f);
+    check_large_turns(&f);
+}
+
+pub(super) fn wide_turns(f: &Fixture) {
     let path = f.root.path().join("source/contract.json");
     let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     // These names sort after every probe that runs, so a tie never picks one.
@@ -282,10 +291,12 @@ fn three_large_turns_still_fit_one_record() {
             }
         }
 
-        reply(&f, stage, &answer);
+        reply(f, stage, &answer);
     }
+}
 
-    let view = settled(&f);
+fn check_large_turns(f: &Fixture) {
+    let view = settled(f);
     assert_eq!(view["finding"]["stop_reason"], "reopen_limit");
     assert_eq!(view["finding"]["survivors"], json!(["rival"]));
     f.calls(CALLS);

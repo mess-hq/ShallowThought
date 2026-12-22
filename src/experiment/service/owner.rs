@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 use super::super::{
     Error, Review,
     bundle::Material,
+    investigation::synthesis::Skip,
     process,
     recovery::{self, Next},
     store::{self, Managed, Store, now_ms},
@@ -121,7 +122,7 @@ impl Owner {
         }
 
         match recovery::advance(store, false) {
-            Ok(Next::Paused | Next::Need(_) | Next::Generate | Next::Research) => {
+            Ok(Next::Paused | Next::Run(_) | Next::Generate) => {
                 self.expires
                     .insert(store.journal.run_id.clone(), store.journal.deadline_ms);
             }
@@ -401,9 +402,7 @@ impl Owner {
         if store.journal.outstanding() {
             return if control == Control::Cancel {
                 Ok(())
-            } else if store.journal.pending_worker().is_some()
-                || store.journal.pending_research().is_some()
-            {
+            } else if store.journal.worker_outstanding() {
                 Err(invalid(worker::UNCERTAIN))
             } else {
                 Err(invalid(recovery::UNCERTAIN))
@@ -429,11 +428,21 @@ impl Owner {
                 return if resume { result.map(|_| ()) } else { Ok(()) };
             }
             Err(error) => return Err(error),
-            Ok(Next::Paused | Next::Need(_) | Next::Generate | Next::Research) => {
+            Ok(Next::Paused | Next::Run(_) | Next::Generate) => {
                 // A restored journal may have missed startup reconciliation.
                 self.expires
                     .insert(id.to_owned(), store.journal.deadline_ms);
             }
+        }
+
+        // Local publication needs no executable or environment once
+        // the last experiment is committed. Startup cannot choose this.
+        if store.journal.synthesis_ready() && matches!(control, Control::Resume { .. }) {
+            validate_control(&store, &control)?;
+            store.skip_synthesis(Skip::LocalOnly)?;
+            self.errors.remove(id);
+            self.expires.remove(id);
+            return recovery::advance(&mut store, false).map(|_| ());
         }
 
         if resume {
@@ -532,7 +541,7 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
     };
 
     match control {
-        Control::Research { launch, .. } if unstarted => {
+        Control::Research { launch, .. } if unstarted || j.synthesis_ready() => {
             worker::authorize(j.plan.as_ref(), Some(launch))
         }
         Control::Research { .. } => Err(invalid(

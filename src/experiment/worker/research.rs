@@ -1,4 +1,4 @@
-//! One read-only Codex turn between correctness probes. The provider
+//! One read-only Codex turn between probes or after the final result. The provider
 //! receives a fresh working directory containing only the response schema.
 
 use std::ffi::OsStr;
@@ -7,7 +7,7 @@ use std::io::{self, Seek, Write};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -15,9 +15,13 @@ use super::{
     Capture, Error, Launch, Local, Observation, Status, Store, codex, live::ProtocolError, recovery,
 };
 use crate::experiment::{
-    investigation::research::{Disposition, FailureKind, Request},
+    investigation::{
+        research::{Disposition, FailureKind},
+        synthesis,
+    },
     private_dir,
     process::Running,
+    store::now_ms,
 };
 
 // Everything a turn needs before its request exists. A failure to prepare
@@ -49,7 +53,7 @@ impl<'a> Workspace<'a> {
         })
     }
 
-    fn start(mut self, request: &Request) -> Result<(Local<'a>, Running), Status> {
+    fn start(mut self, request: &impl serde::Serialize) -> Result<(Local<'a>, Running), Status> {
         let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
         self.input.write_all(&bytes)?;
         self.input.rewind()?;
@@ -60,94 +64,171 @@ impl<'a> Workspace<'a> {
     }
 }
 
-pub(in crate::experiment) fn research(
-    store: &Mutex<Store>,
-    mut guard: MutexGuard<'_, Store>,
-    owner: &str,
-    launch: &Launch,
-    path: &OsStr,
-    cancel: &AtomicBool,
-    deadline: Instant,
-) -> Result<(), Error> {
-    let policy = guard
-        .journal
-        .plan
-        .as_ref()
-        .and_then(|p| p.effective.research())
-        .ok_or_else(|| Error::Invalid("missing research policy".into()))?;
-    let model = policy
-        .runtime
-        .live()
-        .ok_or_else(|| Error::Invalid("missing research runtime".into()))?
-        .model
-        .to_owned();
-    let workspace = Workspace::prepare(launch, path, cancel, deadline, policy.terms().schema)
+pub(in crate::experiment) struct ReadOnlyWorker<'a> {
+    pub store: &'a Mutex<Store>,
+    pub owner: &'a str,
+    pub launch: &'a Launch,
+    pub path: &'a OsStr,
+    pub cancel: &'a AtomicBool,
+    pub deadline: Instant,
+}
+
+impl ReadOnlyWorker<'_> {
+    pub fn research(&self, mut guard: MutexGuard<'_, Store>) -> Result<(), Error> {
+        let policy = guard
+            .journal
+            .plan
+            .as_ref()
+            .and_then(|p| p.effective.research())
+            .ok_or_else(|| Error::Invalid("missing research policy".into()))?;
+        let model = policy
+            .runtime
+            .live()
+            .ok_or_else(|| Error::Invalid("missing research runtime".into()))?
+            .model
+            .to_owned();
+        let workspace = Workspace::prepare(
+            self.launch,
+            self.path,
+            self.cancel,
+            self.deadline,
+            policy.terms().schema,
+        )
         .map_err(|e| Error::Invalid(format!("research workspace unavailable: {e}")))?;
-    let attempt = guard.begin_research(owner, launch)?;
-    let started = Instant::now();
-    #[cfg(test)]
-    {
-        crate::experiment::tests::checkpoint("research-intent");
-        crate::experiment::tests::checkpoint(&format!(
-            "research-intent-{}",
-            guard.journal.research_attempts().len()
-        ));
-    }
-
-    // The mutex covers admission and spawn, never the wait for a reply.
-    // A failed collection leaves the intent outstanding, including on restart.
-    let child = if guard.remaining()?.is_zero() {
-        Err(Status::Timeout)
-    } else {
-        workspace.start(&attempt.request)
-    };
-
-    drop(guard);
-
-    let mut observation = Observation::default();
-
-    let (status, disposition) = match child {
-        Ok((mut local, running)) => {
-            let capture = local.finish(running)?;
-            let disposition = decode(&capture, &attempt.request, &model, &mut observation);
-            (capture.status, disposition)
+        let attempt = guard.begin_research(self.owner, self.launch)?;
+        let started = Instant::now();
+        #[cfg(test)]
+        {
+            crate::experiment::tests::checkpoint("research-intent");
+            crate::experiment::tests::checkpoint(&format!(
+                "research-intent-{}",
+                guard.journal.research_attempts().len()
+            ));
         }
-        Err(status) => (status, Disposition::Failed(FailureKind::Launch)),
-    };
 
-    let status = match status {
-        Status::Io(_) => Status::Io("worker I/O failed".into()),
-        status => status,
-    };
+        // The mutex covers admission and spawn, never the wait for a reply.
+        // A failed collection leaves the intent outstanding, including on restart.
+        let child = if guard.remaining()?.is_zero() {
+            Err(Status::Timeout)
+        } else {
+            workspace.start(&attempt.request)
+        };
 
-    #[cfg(test)]
-    {
-        crate::experiment::tests::checkpoint("research-handoff");
-        let count = recovery::lock(store)?.journal.research_attempts().len();
-        crate::experiment::tests::checkpoint(&format!("research-handoff-{count}"));
+        drop(guard);
+
+        let reply = Reply::collect(child, &model)?;
+        let disposition = reply.message.map_or_else(Disposition::Failed, |text| {
+            Disposition::check(text, &attempt.request)
+        });
+
+        #[cfg(test)]
+        {
+            crate::experiment::tests::checkpoint("research-handoff");
+            let count = recovery::lock(self.store)?
+                .journal
+                .research_attempts()
+                .len();
+            crate::experiment::tests::checkpoint(&format!("research-handoff-{count}"));
+        }
+        recovery::lock(self.store)?.complete_research(
+            &attempt,
+            started.elapsed(),
+            reply.status,
+            reply.observation,
+            disposition,
+        )?;
+        #[cfg(test)]
+        {
+            crate::experiment::tests::checkpoint("research-committed");
+            let count = recovery::lock(self.store)?
+                .journal
+                .research_attempts()
+                .len();
+            crate::experiment::tests::checkpoint(&format!("research-committed-{count}"));
+        }
+        Ok(())
     }
-    recovery::lock(store)?.complete_research(
-        &attempt,
-        started.elapsed(),
-        status,
-        observation,
-        disposition,
-    )?;
-    #[cfg(test)]
-    {
-        crate::experiment::tests::checkpoint("research-committed");
-        let count = recovery::lock(store)?.journal.research_attempts().len();
-        crate::experiment::tests::checkpoint(&format!("research-committed-{count}"));
+
+    pub fn synthesize(&self, mut guard: MutexGuard<'_, Store>) -> Result<(), Error> {
+        let (attempt, request) = guard.begin_synthesis(self.owner, self.launch)?;
+        let started = Instant::now();
+        let remaining = Duration::from_millis(attempt.deadline_unix_ms.saturating_sub(now_ms()?));
+        let end = self
+            .deadline
+            .min(started + remaining.min(Duration::from_millis(synthesis::MAX_MS)));
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("synthesis-intent");
+
+        // A known failure to prepare or spawn settles this one attempt.
+        // Unconfirmed child cleanup leaves the intent outstanding.
+        let child = if now_ms()? >= attempt.deadline_unix_ms {
+            Err(Status::Timeout)
+        } else {
+            Workspace::prepare(self.launch, self.path, self.cancel, end, synthesis::SCHEMA)
+                .map_err(Status::from)
+                .and_then(|workspace| workspace.start(&request))
+        };
+
+        drop(guard);
+        let reply = Reply::collect(child, &attempt.requested_model)?;
+        let disposition = reply
+            .message
+            .map_or_else(synthesis::Disposition::Failed, |text| {
+                synthesis::Disposition::check(text, &request)
+            });
+
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("synthesis-handoff");
+        recovery::lock(self.store)?.complete_synthesis(
+            &attempt,
+            started.elapsed(),
+            reply.status,
+            reply.observation,
+            disposition,
+        )?;
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("synthesis-committed");
+        Ok(())
     }
-    Ok(())
+}
+
+struct Reply {
+    status: Status,
+    observation: Observation,
+    message: Result<String, FailureKind>,
+}
+
+impl Reply {
+    fn collect(child: Result<(Local<'_>, Running), Status>, model: &str) -> Result<Self, Error> {
+        let mut observation = Observation::default();
+
+        let (status, message) = match child {
+            Ok((mut local, running)) => {
+                let capture = local.finish(running)?;
+                let message = decode(&capture, model, &mut observation);
+                (capture.status, message)
+            }
+            Err(status) => (status, Err(FailureKind::Launch)),
+        };
+
+        let status = match status {
+            Status::Io(_) => Status::Io("worker I/O failed".into()),
+            status => status,
+        };
+
+        Ok(Self {
+            status,
+            observation,
+            message,
+        })
+    }
 }
 
 fn decode(
     capture: &Capture,
-    request: &Request,
     model: &str,
     observation: &mut Observation,
-) -> Disposition {
+) -> Result<String, FailureKind> {
     let success = capture.status == Status::Exit(0);
     let answer = codex::research_message(&capture.stdout, &capture.stderr, success, observation);
 
@@ -167,8 +248,8 @@ fn decode(
         {
             FailureKind::Model
         }
-        Ok(message) => return Disposition::check(message, request),
+        Ok(message) => return Ok(message),
     };
 
-    Disposition::Failed(cause)
+    Err(cause)
 }

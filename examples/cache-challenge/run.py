@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+import brief
 import lab
 from demo import calls, command, publish
 from prepare import fixture, tools
@@ -60,7 +61,8 @@ def check_turns(folder, status, preview, destination):
                 and all(request[k] == policy["public"][k] for k in ("requirements", "framing"))
                 and fixture.sha(request["instructions"].encode()) == policy["instructions_sha256"]
                 and request["remaining_ms"] == status["deadline_unix_ms"] - turn["started_unix_ms"]
-                and request["remaining_probes"] == 3 - index, "wrong public inputs or limits")
+                and request["remaining_probes"] == min(4, len(preview["probes"])) - index - 1,
+                "wrong public inputs or limits")
         history = request["history"]
         require(set(history) == {"stage", "parent", "observations", "survivor", "eliminated",
                                  "remaining_attempts"}, "unexpected history")
@@ -150,8 +152,8 @@ def go_calls(preview, probes):
     return expected
 
 
-def investigate(root, control, destination):
-    env = lab.setup(root, control)
+def investigate(root, control, destination, synthesis=False):
+    env = lab.setup(root, control, synthesis)
     project = root / "project"
     log = root / "tools/calls.jsonl"
 
@@ -169,19 +171,25 @@ def investigate(root, control, destination):
     status = publish(root, tho, preview, destination, "--allow-provider", "codex",
                      campaign="cache")
     (destination / "status.json").write_text(json.dumps(status, indent=2) + "\n")
-    probes = check_outcome(control, status, preview)
+    if control in ("ambiguous", "none"):
+        probes = brief.special_outcome(control, status)
+    else:
+        probes = check_outcome(control, status, preview)
     check_turns(log.parent, status, preview, destination)
     local = go_calls(preview, probes)
     expected = local.copy()
     for i, stage in enumerate(STAGES[:len(probes) - 1]):
         expected.insert(3 + 3 * i, dict(action="research", stage=stage))
+    if synthesis:
+        brief.check_worker(log.parent, control, status, preview, destination)
+        expected.append(dict(action="synthesis", stage="synthesis"))
     require(calls(log) == expected, "unexpected dispatch")
     shutil.copytree(root / "bundle", destination / "bundle")
     shutil.copyfile(log, destination / "run.jsonl")
     return status, local
 
 
-def check_views(binary, destination, env, status, log):
+def check_views(binary, destination, env, status, log, control):
     """Read every view twice before replay, with no worker or original project."""
     bundle = destination / "bundle"
 
@@ -204,13 +212,17 @@ def check_views(binary, destination, env, status, log):
 
     record = json.loads((destination / "verified.json").read_bytes())
     finding = status["finding"]
-    require(record == json.loads(before["record.json"]) and record["version"] == 8
+    require(record == json.loads(before["record.json"])
             and record["investigation"]["finding"] == finding
             and record["investigation"]["turns"] == status["turns"], "changed record")
     audit = "VERIFIED — saved evidence only\n".encode() + before["report.txt"].rstrip() + b"\n"
     require((destination / "verbose.txt").read_bytes() == audit, "changed audit text")
     summary = (destination / "summary.txt").read_text()
     details = (destination / "details.txt").read_text()
+    if "synthesis" in status:
+        brief.check_summary(control, status, record, summary, details)
+        return
+    require(record["version"] == 8, "changed evidence version")
     rows = finding["observations"]
     mismatches = sum(row["actual"] != row["expected"] for row in rows)
     survivor, = finding["survivors"]
@@ -252,7 +264,7 @@ def check_copy(root, control, destination, status, expected):
     shutil.copy2(fixture.THO, binary)
     env = {"HOME": str(root), "PATH": tools(root / "tools")}
     log = root / "tools/calls.jsonl"
-    check_views(binary, destination, env, status, log)
+    check_views(binary, destination, env, status, log, control)
     require(not (root / ".tho").exists(), "verification created private state")
     replay = command(binary, destination, env, "replay", "--trust-local", "bundle")
     require("REPLAY AGREES" in replay and calls(log) == expected and not (root / ".tho").exists(),
@@ -260,24 +272,38 @@ def check_copy(root, control, destination, status, expected):
     shutil.copyfile(log, destination / "replay.jsonl")
     (destination / "replay.txt").write_text(replay)
     finding = status["finding"]
-    print(f"{control}  {finding['stop_reason']}  {finding['correctness']}  "
+    extra = int("synthesis" in status)
+    print(f"v{8 + extra} {control}  {finding['stop_reason']}  {finding['correctness']}  "
           f"ruled out {finding['contradicted_by']}  fits {finding['survivors']}  "
-          f"{len(expected)} Go + {len(status['turns'])} worker / 0 verify / "
+          f"{len(expected)} Go + {len(status['turns'])} research + {extra} synthesis / 0 verify / "
           f"{len(expected)} Go replay", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="new directory for offline results")
-    output = parser.parse_args().destination.resolve()
+    parser.add_argument("--synthesis", action="store_true",
+                        help="also run the v9 explanations and failure controls")
+    args = parser.parse_args()
+    output = args.destination.resolve()
+    original = run_cases(output, lab.CONTROLS, False)
+    if args.synthesis:
+        outcomes = run_cases(output / "brief", brief.CONTROLS, True)
+        for name in (*lab.CONTROLS, *brief.FALLBACK):
+            baseline = original.get(name, original["planted"])
+            require(brief.comparable(outcomes[name]) == brief.comparable(baseline),
+                    f"synthesis changed the investigation for {name}")
+
+
+def run_cases(output, controls, synthesis):
     output.mkdir(mode=0o700)
     results = {}
-    for control in lab.CONTROLS:
+    for control in controls:
         destination = output / control
         destination.mkdir(mode=0o700)
         root = Path(tempfile.mkdtemp(prefix="st2e-", dir="/tmp")).resolve()
         try:
-            status, expected = investigate(root, control, destination)
+            status, expected = investigate(root, control, destination, synthesis)
         except BaseException:
             print(f"Preserved {root}. Inspect with THO_HOME={root / '.tho'} before retrying.",
                   file=sys.stderr)
@@ -292,6 +318,7 @@ def main():
         require(planted["observations"][:count] == other["observations"][:count]
                 and [d["selection"]["probe"] for d in planted["decisions"][:count]]
                 == [d["selection"]["probe"] for d in other["decisions"]], "controls diverged early")
+    return results
 
 
 if __name__ == "__main__":

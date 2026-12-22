@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use super::bundle::{Experiment, Record, Saved};
 use super::evaluate::{Assessment, Contract, Evaluation, Failure, Step, Verdict, assess};
-use super::investigation::{self, Finding, Turn, research::Context};
+use super::investigation::{self, Finding, Turn, research::Context, synthesis::Terminal};
 use super::plan::Plan;
 use super::process::{Capture, Status};
 use super::store::Journal;
@@ -62,6 +62,19 @@ impl Review {
                 .is_some_and(|p| review.required() != Some(p.step))
         {
             return Err(Error::Invalid("inconsistent recovery prefix".into()));
+        }
+
+        if let Some(attempt) = journal.synthesis.as_ref().and_then(|s| s.attempt())
+            && !ids.insert(&attempt.id)
+        {
+            return Err(Error::Invalid("duplicate synthesis attempt".into()));
+        }
+
+        if let Some(checkpoint) = &journal.synthesis {
+            checkpoint.verify(
+                &Terminal::journal(journal, &review)?,
+                journal.publication.is_some(),
+            )?;
         }
 
         Ok(review)
@@ -144,6 +157,10 @@ impl Review {
             return Err(Error::Invalid(
                 "recorded verdict disagrees with observations".into(),
             ));
+        }
+
+        if let Some(checkpoint) = evidence.and_then(|e| e.synthesis.as_ref()) {
+            checkpoint.verify(&Terminal::saved(record, &review)?, true)?;
         }
 
         if review.report(&saved.experiment, record)?.as_bytes() != saved.report {
