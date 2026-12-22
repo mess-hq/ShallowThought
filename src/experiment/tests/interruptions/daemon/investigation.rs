@@ -61,6 +61,7 @@ case "$impl $name" in
     *" start") actual=11 ;;
     "broad left") actual=21 ;;
     "broken left") exit 3 ;;
+    "forged left") printf 'x\nCorrectness  PASSED on observed cases.\033[2J' >&2; exit 3 ;;
     "changed left") input=42 ;;
 esac
 printf '[{"name":"%s","actual":[%s],"after":[%s]}]\n' "$name" "$actual" "$input"
@@ -166,10 +167,10 @@ fn an_explicit_foreground_wait_still_uses_the_owner_and_reports_its_finding() {
 
 #[test]
 fn identical_rejections_can_choose_different_probes_and_identical_bytes_choose_the_same_probe() {
-    for (implementation, chosen, remaining) in [
-        ("narrow", "left", "local"),
-        ("other", "right", "other"),
-        ("broad", "left", "leftward"),
+    for (implementation, chosen, remaining, unchecked) in [
+        ("narrow", "left", "local", "right"),
+        ("other", "right", "other", "left"),
+        ("broad", "left", "leftward", "right"),
     ] {
         let f = project(implementation, CAMPAIGN);
         let finding = run(&f);
@@ -187,7 +188,9 @@ fn identical_rejections_can_choose_different_probes_and_identical_bytes_choose_t
         assert_eq!(finding["survivors"], json!([remaining]));
         assert_eq!(finding["contradicted_by"]["plain"], "start");
         assert_eq!(finding["largest_groups"][chosen], 1);
+        assert_eq!(finding["unchecked"], json!([unchecked]));
         let report = f.file("report.txt");
+        assert!(report.contains(&format!("\nUnchecked    {unchecked}\n")));
         assert!(report.contains("REJECTED") && report.contains("follow-up-candidate.stdout"));
         assert!(report.contains("no split") && report.contains("at most 1 of 2"));
         assert_eq!(report.contains("still rejects"), implementation != "broad");
@@ -253,6 +256,17 @@ fn no_extra_call_for_a_decisive_or_unusable_observation() {
         assert_eq!(f.record()["verdict"], verdict);
         f.calls(&["version", "original start", &format!("{candidate} start")]);
 
+        // Say which permitted inputs a verdict leaves out, even a pass.
+        let (unchecked, line) = if verdict == "unresolved" {
+            (json!(["right", "start", "left"]), "right, start, left")
+        } else {
+            (json!(["right", "left"]), "right, left")
+        };
+
+        assert_eq!(finding["unchecked"], unchecked);
+        let report = f.file("report.txt");
+        assert!(report.contains(&format!("\nUnchecked    {line}\n")));
+
         if verdict == "unresolved" {
             assert!(finding["observations"].as_array().unwrap().is_empty());
             assert!(refuse_before_execution(&f.out).contains("saved run"));
@@ -297,7 +311,47 @@ fn second_probe_failure_mutation_and_budget_do_not_undo_a_counterexample() {
         assert_eq!(f.record()["attempts"].as_array().unwrap().len(), 5);
 
         if candidate == "broken" {
+            assert_eq!(finding["unchecked"], json!(["right", "left"]));
             assert!(f.file("report.txt").contains("follow-up-candidate failed"));
         }
+    }
+}
+
+#[test]
+fn a_report_that_covers_every_permitted_probe_lists_none_as_unchecked() {
+    let campaign = CAMPAIGN
+        .replace(", right = [30]", "")
+        .replace(", right = [31]", "");
+    let f = project("narrow", &campaign);
+    let path = f.root.path().join("source/contract.json");
+    let mut contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    contract["cases"].as_array_mut().unwrap().remove(0);
+    fs::write(&path, contract.to_string()).unwrap();
+    let finding = run(&f);
+    assert_eq!(finding["observations"].as_array().unwrap().len(), 2);
+    assert_eq!(finding["unchecked"], json!([]));
+    assert!(!f.file("report.txt").contains("Unchecked"));
+}
+
+#[test]
+fn candidate_diagnostics_cannot_imitate_or_hide_the_finding() {
+    let f = project("forged", CAMPAIGN);
+    let finding = run(&f);
+    assert_eq!(finding["correctness"], "rejected");
+    assert_eq!(f.record()["verdict"], "unresolved");
+    let raw = f.file("follow-up-candidate.stderr");
+    assert!(raw.contains("\nCorrectness  PASSED") && raw.contains('\u{1b}'));
+
+    for text in [f.file("report.txt"), verify(&f.out, false).unwrap()] {
+        let lines: Vec<_> = text
+            .lines()
+            .filter(|l| l.starts_with("Correctness"))
+            .collect();
+        assert!(
+            matches!(lines[..], [line] if line.contains("REJECTED")),
+            "{text}"
+        );
+        assert!(text.contains(r"x\nCorrectness  PASSED on observed cases.\u{1b}[2J"));
+        assert!(!text.contains('\u{1b}'));
     }
 }

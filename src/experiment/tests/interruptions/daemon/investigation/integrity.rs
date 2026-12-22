@@ -152,6 +152,7 @@ fn parent_prediction_observation_selection_and_authority_are_recomputed_before_r
         ("/investigation/finding/observations/0/actual/0", json!(12)),
         ("/investigation/finding/observations/1/after/0", json!(45)),
         ("/investigation/finding/survivors", json!(["plain"])),
+        ("/investigation/finding/unchecked", json!([])),
         ("/investigation/finding/largest_groups/right", json!(1)),
         (
             "/investigation/finding/contradicted_by/leftward",

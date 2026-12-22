@@ -259,8 +259,10 @@ Live worker approval remains separate.
 `tho status RUN_ID --json` exposes `finding` during and after the run.
 The v6 record stores it under `investigation`. Each probe is identified by
 its run and case name. Each process attempt has a separate ID. Inspect
-`observations`, `contradicted_by`, `largest_groups`, `selection`, `survivors`
-and `stop_reason`. The selection includes its parent ID and the SHA-256 of
+`observations`, `contradicted_by`, `largest_groups`, `selection`, `survivors`,
+`unchecked` and `stop_reason`. A verdict says nothing about the permitted
+probes in `unchecked`, which have no verified observation. The report names
+them too. The selection includes its parent ID and the SHA-256 of
 the first observation encoded as compact UTF-8 JSON in record field order
 without a trailing newline. Its prediction keys identify the first survivors.
 If the second experiment fails, the overall verdict is unresolved and
@@ -274,7 +276,7 @@ admission. Times must be in order, at or after the start and strictly
 before the deadline. Cleanup may finish later. Recovery and verification
 check these relationships independently of the current clock. They cannot
 authenticate the host clock. Earlier draft v6 records without these times
-require their original build. Versions 1–5 are unchanged.
+or `unchecked` require their original build. Versions 1–5 are unchanged.
 
 Use the [usual controls](#submit-recover-and-replay) by run ID. Inspection
 never dispatches. After owner loss, use `tho resume --trust-local RUN_ID`

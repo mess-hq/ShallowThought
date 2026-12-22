@@ -58,6 +58,9 @@ pub(in crate::experiment) struct Finding {
     pub survivors: Vec<String>,
     pub contradicted_by: BTreeMap<String, String>,
     pub largest_groups: BTreeMap<String, usize>,
+    // Permitted probes without a verified observation, in contract order.
+    // One can have been launched and failed.
+    pub unchecked: Vec<String>,
     pub selection: Option<Selection>,
     pub stop_reason: Option<Stop>,
     pub correctness: Verdict,
@@ -66,7 +69,7 @@ pub(in crate::experiment) struct Finding {
 // Keep the correctness of the observed cases separate from whether the
 // follow-up question was resolved. A failed second tool cannot undo a rejection.
 impl Finding {
-    fn new(spec: &Spec) -> Self {
+    fn new(spec: &Spec, contract: &Contract) -> Self {
         Self {
             question: spec.question.clone(),
             first: spec.first.clone(),
@@ -76,6 +79,7 @@ impl Finding {
             survivors: spec.predictions.keys().cloned().collect(),
             contradicted_by: BTreeMap::new(),
             largest_groups: BTreeMap::new(),
+            unchecked: contract.cases.iter().map(|c| c.name.clone()).collect(),
             selection: None,
             stop_reason: None,
             correctness: Verdict::Unresolved,
@@ -102,6 +106,8 @@ impl Finding {
     }
 
     fn observe(&mut self, spec: &Spec, contract: &Contract, row: Observation) -> Result<(), Error> {
+        self.unchecked.retain(|probe| *probe != row.probe);
+
         if row.input != row.after {
             self.correctness = Verdict::Rejected;
             self.observations.push(row);
@@ -218,7 +224,7 @@ pub(in crate::experiment) fn assess_probes(
     mut observe: impl FnMut(Step) -> Option<Capture>,
 ) -> Result<(Result<String, Failure>, Finding), Error> {
     let version = observe(Step::Version);
-    let mut finding = Finding::new(spec);
+    let mut finding = Finding::new(spec, contract);
     let mut probe = spec.first.as_str();
 
     for mode in [Evaluation::Correctness, Evaluation::FollowUp] {

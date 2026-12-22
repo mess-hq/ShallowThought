@@ -451,8 +451,9 @@ These checks can detect damage. They cannot identify who supplied the code.
 
 Use `tho verify BUNDLE` to check a v1–v6 record, raw captures, recomputed
 verdict and report without launching tools. Add `--json` to print the checked
-record. For v6 this also reconstructs the choice and finding. A valid record
-of an unresolved run passes verification and remains unresolved.
+record. The text output escapes control characters from saved diagnostics.
+For v6 this also reconstructs the choice and finding. A valid record of an
+unresolved run passes verification and remains unresolved.
 
 Copy just the binary and bundles to a fresh directory on the same host.
 `--trust-local` explicitly permits execution of the retained code.

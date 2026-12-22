@@ -2,6 +2,7 @@
 
 use super::super::bundle::{InvestigationEvidence, Record};
 use super::super::evaluate::{Contract, Failure, Verdict};
+use super::super::printable;
 use super::evidence::{Finding, Observation, Stop};
 use super::{Rule, Spec};
 
@@ -130,6 +131,10 @@ impl Finding {
             lines.push(format!("Unassessed   {survivors}"));
         }
 
+        if !self.unchecked.is_empty() {
+            lines.push(format!("Unchecked    {}", self.unchecked.join(", ")));
+        }
+
         if let [first, second] = self.observations.as_slice()
             && first.actual != first.expected
             && second.actual == second.expected
@@ -187,7 +192,9 @@ pub(in crate::experiment) fn report(
 ) -> String {
     let tool = match result {
         Ok(tool) => format!("Tool         {tool:?}"),
-        Err(error) => format!("Failure      {error}"),
+        // This can quote the candidate's stderr. Keep it on one escaped
+        // line so it cannot pass for a line of the report.
+        Err(error) => format!("Failure      {:?}", error.to_string()),
     };
 
     format!(
@@ -220,13 +227,7 @@ fn display(bytes: &[u8]) -> String {
     // Show literal printable UTF-8 beside the hex. Escaping a backslash
     // here would misrepresent the very bytes being compared.
     match std::str::from_utf8(bytes) {
-        Ok(text)
-            if text
-                .chars()
-                .all(|c| matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1) =>
-        {
-            format!("{bytes:02X?}  {text}")
-        }
+        Ok(text) if text.chars().all(printable) => format!("{bytes:02X?}  {text}"),
         _ => format!("{bytes:02X?}"),
     }
 }

@@ -250,6 +250,30 @@ fn infrastructure_failures_preserve_raw_diagnostics_without_retry() {
 }
 
 #[test]
+fn verification_shows_an_older_raw_diagnostic_without_terminal_controls() {
+    let f = Fixture::new();
+    f.run(|inputs, step| match step {
+        Step::Candidate => Capture {
+            status: Status::Exit(3),
+            stdout: vec![],
+            stderr: "\u{1b}[2J\tline\r\n\"C:\\é\" \u{202e}".into(),
+        },
+        _ => passing(inputs, step),
+    })
+    .unwrap_err();
+    // The saved v1 bytes are fixed. Only the display may change.
+    assert!(
+        f.file("report.txt")
+            .contains("\u{1b}[2J\tline\r\n\"C:\\é\" \u{202e}")
+    );
+    let shown = verify(&f.out, false).unwrap();
+    assert!(
+        shown.contains("\\u{1b}[2J\tline\\r\n\"C:\\é\" \\u{202e}"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn malformed_output_is_never_a_counterexample() {
     let row = r#"{"name":"order","actual":[3,1,2],"after":[3,1,3,2]}"#;
     let positional = CORRECT.replace(row, r#"["order",[3,1,2],[3,1,3,2]]"#);

@@ -280,8 +280,29 @@ pub fn verify(bundle: &Path, json: bool) -> Result<String, Error> {
 
     Ok(format!(
         "VERIFIED — saved evidence only\n{}",
-        String::from_utf8_lossy(&saved.report).trim_end()
+        displayed(String::from_utf8_lossy(&saved.report).trim_end())
     ))
+}
+
+// Reports are compared byte for byte, so older formats must keep their raw
+// diagnostics. Show those bytes without letting a terminal act on them.
+fn displayed(report: &str) -> String {
+    let mut text = String::with_capacity(report.len());
+
+    for ch in report.chars() {
+        if matches!(ch, '\n' | '\t') || printable(ch) {
+            text.push(ch);
+        } else {
+            text.extend(ch.escape_debug());
+        }
+    }
+
+    text
+}
+
+// Quotes and backslashes have an escape but no effect on a terminal.
+fn printable(ch: char) -> bool {
+    matches!(ch, '"' | '\'' | '\\') || ch.escape_debug().count() == 1
 }
 
 /// Verify and recompute before executing any code. Call only for a bundle
