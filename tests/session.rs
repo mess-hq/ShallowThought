@@ -23,7 +23,8 @@ const TOOLS: [&str; 8] = [
 const FRONT: &str = "to quit.";
 const MENU: &str = "No research has started.";
 const SHARE: &str = "reusable copy";
-const CONFIRM: &str = "[y/N]";
+const PROJECT: &str = " to confirm, or press Enter to cancel.";
+const PERSONAL: &str = "[y/N]";
 
 /// One terminal window running `tho`.
 struct Window {
@@ -181,6 +182,15 @@ fn id(text: &str) -> String {
     id
 }
 
+// The preview itself can contain arbitrary prompt-like text.
+fn project_code(text: &str) -> &str {
+    let prompt = text.strip_suffix("\n› ").unwrap();
+    let (_, tail) = prompt.rsplit_once("\nType ").unwrap();
+    let code = tail.strip_suffix(PROJECT).unwrap();
+    assert!(!code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()));
+    code
+}
+
 #[test]
 fn a_question_survives_the_terminal_that_asked_it() {
     let lab = Lab::new();
@@ -216,9 +226,9 @@ fn prompt_argument_and_file_ask_the_same_question() {
     let share = |mut window: Window, name: &str| {
         window.enter("", SHARE);
         window.enter("p", "Name the project copy");
-        let preview = window.enter(name, CONFIRM);
+        let preview = window.enter(name, PROJECT);
         assert!(preview.contains(&format!("{}/{name}.toml", research.display())));
-        window.last_reply("y", "enter that ID");
+        window.last_reply(project_code(&preview), "enter that ID");
         fs::read_to_string(research.join(format!("{name}.toml"))).unwrap()
     };
 
@@ -256,18 +266,24 @@ fn copies_are_optional_confirmed_and_never_replace_anything() {
     // A paste that answers its own confirmation is cut at the first line.
     // The file is shown before the answer is dropped.
     window.send(b"linux\ny\n");
-    let asked = window.until(CONFIRM);
-    let (preview, after) = asked.rsplit_once(CONFIRM).unwrap();
+    let asked = window.until(PROJECT);
+    let (preview, after) = asked
+        .rsplit_once("What arrived before this question was ignored.")
+        .unwrap();
     assert!(
-        preview.contains("linux.toml will contain")
-            && after.contains("What arrived before this question was ignored."),
+        preview.contains("linux.toml will contain") && after.contains(PROJECT),
         "{asked}"
     );
-    window.enter("", "No copy was made");
+    window.enter("y", "No copy was made");
     assert!(lab.names("sweep").is_empty());
     window.enter("p", "Name the project copy");
-    window.enter("linux", CONFIRM);
-    window.last_reply("y", "/open linux in tho");
+    let retry = window.enter("linux", PROJECT);
+    assert_ne!(project_code(&retry), project_code(&asked));
+    window.enter(project_code(&asked), "No copy was made");
+    assert!(lab.names("sweep").is_empty());
+    window.enter("p", "Name the project copy");
+    let final_preview = window.enter("linux", PROJECT);
+    window.last_reply(project_code(&final_preview), "/open linux in tho");
     let file = lab.path("sweep/research/linux.toml");
     let saved = fs::read(&file).unwrap();
 
@@ -281,8 +297,11 @@ fn copies_are_optional_confirmed_and_never_replace_anything() {
     window.enter("linux", "already exists");
     window.enter("", "No copy was made");
     window.enter("m", "Name the personal copy");
-    window.enter("linux", CONFIRM);
-    window.last_reply("y", "enter that ID");
+    window.send(b"linux\ny\n");
+    let preview = window.until(PERSONAL);
+    assert!(preview.contains("before this question was ignored"));
+    assert!(!lab.path(".tho/investigations").exists());
+    window.last_reply("yes", "enter that ID");
     assert_eq!(fs::read(&file).unwrap(), saved);
     assert_eq!(lab.names("sweep/research"), ["linux.toml"]);
     let personal = lab.path(".tho/investigations/linux.toml");

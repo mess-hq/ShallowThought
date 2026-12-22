@@ -75,9 +75,10 @@ tho "How can I improve memory consumption in Ferret scripts?"
 ```
 
 **Enter** finishes and offers a reusable copy. Keeping the question private
-is the default. **P** or **M** asks for a name, shows the exact file and its
-destination, and writes only after `y`. A copy is small enough to edit by
-hand.
+is the default. Choose **P** for a project copy or **M** for a personal
+copy, then give it a name. Read the file and its destination. To save a
+project copy, type the fresh code shown below the preview. For a personal
+copy, answer `y`. Press Enter alone to cancel either copy.
 
 ```toml
 version = 1

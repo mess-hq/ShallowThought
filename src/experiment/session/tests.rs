@@ -1,11 +1,12 @@
 //! Whole conversations with scripted input, a disposable home and no
 //! terminal. The real binary and pseudo-terminals are in tests/session.rs.
 
+mod export;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::rc::Rc;
 
 use super::super::service::input::{Chunk, LINE_LIMIT};
 use super::*;
@@ -126,6 +127,8 @@ impl Lab {
             home: self.path("home"),
             place: Place::at(Some(self.path("sweep"))),
             draw,
+            // Repeat the draw so every retry exercises code freshness.
+            code_draw: || 482,
         }
     }
 
@@ -236,7 +239,7 @@ fn every_entry_path_gives_the_same_brief() {
 
     let typed_in = lab.greeted(101, None, typed(&[&format!("  {FERRET} "), "r", "q"]));
     keep(&lab);
-    let argued = lab.greeted(301, Some(FERRET), typed(&["r", "", "p", "ferret", "y"]));
+    let argued = lab.greeted(301, Some(FERRET), typed(&["r", "", "p", "ferret", "4821"]));
     keep(&lab);
     assert!(!typed_in.contains("SHA-256") && !argued.contains("SHA-256"));
     let file = lab.path("sweep/research/ferret.toml");
@@ -299,10 +302,15 @@ fn opening_and_leaving_is_read_only_and_partial_input_is_dropped() {
     moves.push(Move::Type("half an ed".into()));
     lab.play(None, moves);
     assert_eq!(lab.only().brief.question(), SWEEP);
-    let mut moves = typed(&[&lab.only().id, "", "p", "name"]);
-    moves.push(Move::Type("y".into()));
-    lab.play(None, moves);
+
+    for (shelf, reply) in [("p", "4821"), ("m", "y")] {
+        let mut moves = typed(&[&lab.only().id, "", shelf, "name"]);
+        moves.push(Move::Type(reply.into()));
+        lab.play(None, moves);
+    }
+
     assert!(!lab.path("sweep/research").exists());
+    assert!(!lab.path("home/investigations").exists());
 }
 
 #[test]
@@ -414,93 +422,6 @@ fn a_menu_choice_or_blank_line_cannot_answer_the_next_prompt() {
 }
 
 #[test]
-fn a_paste_or_early_answer_never_confirms_an_export() {
-    let lab = Lab::new();
-    // One read brings a whole block whose later lines look like answers.
-    let block = format!("{SWEEP}\n\np\nsweep\ny\n");
-    let mut moves = vec![Move::Type(block)];
-    moves.extend(typed(&["", "p"]));
-    moves.push(Move::Type("sweep\ny\n".into()));
-    moves.extend(typed(&["", ""]));
-    let text = lab.play(None, moves);
-    assert_eq!(lab.only().brief.question(), SWEEP);
-    assert_eq!(text.matches("Only the first line was used").count(), 1);
-    assert_eq!(text.matches("before this question was ignored").count(), 1);
-    assert!(text.contains("[y/N]") && text.contains("No copy was made"));
-    assert!(!lab.path("sweep/research").exists());
-}
-
-/// A terminal whose owner answers while the file is still being shown.
-struct Hasty<'a> {
-    script: Script<'a>,
-    screen: Rc<RefCell<Vec<u8>>>,
-    dropped: Rc<RefCell<Vec<String>>>,
-}
-
-impl Source for Hasty<'_> {
-    fn read(&mut self, buf: &mut [u8], wait: Duration) -> io::Result<Chunk> {
-        self.script.read(buf, wait)
-    }
-
-    // The next line has already arrived when the preview is complete and its
-    // caret is not there yet. Only a flush at that moment can drop it.
-    fn discard(&mut self) -> io::Result<bool> {
-        if !self.screen.borrow().ends_with(b"[y/N]\n") {
-            return Ok(false);
-        }
-
-        if let Some(Move::Type(line)) = self.script.0.pop_front() {
-            self.dropped.borrow_mut().push(line);
-        }
-
-        Ok(true)
-    }
-}
-
-struct Screen(Rc<RefCell<Vec<u8>>>);
-
-impl Write for Screen {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-#[test]
-fn an_answer_sent_while_the_file_is_shown_confirms_nothing() {
-    let lab = Lab::new();
-    let screen = Rc::new(RefCell::new(Vec::new()));
-    let dropped = Rc::new(RefCell::new(Vec::new()));
-    let input = Input::new(Hasty {
-        script: Script(typed(&[SWEEP, "", "p", "sweep", "y", "", ""]).into()),
-        screen: Rc::clone(&screen),
-        dropped: Rc::clone(&dropped),
-    });
-    let cancel = AtomicBool::new(false);
-    Session::new(
-        input,
-        &mut Screen(Rc::clone(&screen)),
-        &lab.runs,
-        lab.setting(1),
-        &cancel,
-    )
-    .run(None)
-    .unwrap();
-    let text = String::from_utf8(screen.borrow().clone()).unwrap();
-    assert_eq!(*dropped.borrow(), ["y\n"]);
-    assert!(
-        text.contains("[y/N]\nWhat arrived before this question was ignored.\n› "),
-        "{text}"
-    );
-    assert!(text.contains("No copy was made"));
-    assert!(!lab.path("sweep/research").exists());
-}
-
-#[test]
 fn a_newer_edit_from_another_terminal_wins_until_it_is_loaded() {
     let lab = Lab::new();
     lab.type_in(&[SWEEP, "q"]);
@@ -565,83 +486,6 @@ fn a_failed_write_has_a_reason_and_no_receipt() {
     assert!(!text.contains("saved locally") && !text.contains("Draft kept"));
     mode(0o700);
     assert_eq!(lab.only(), draft);
-}
-
-#[test]
-fn copies_need_a_free_name_and_a_yes() {
-    let lab = Lab::new();
-    let text = lab.type_in(&[
-        SWEEP, "r", "", "x", "p", "", "p", "../up", "Upper", "linux", "n", "p", "linux", "y",
-    ]);
-    let file = lab.path("sweep/research/linux.toml");
-    assert!(
-        text.contains(&format!("Saved {}", file.display())),
-        "{text}"
-    );
-    assert!(text.contains("Anyone who can read this project"));
-    assert_eq!(text.matches("Not a usable name").count(), 2);
-    let saved = fs::read_to_string(&file).unwrap();
-    // The preview is the file, indented.
-    assert!(text.contains(&saved.trim_end().replace('\n', "\n  ")));
-
-    for private in ["sweep", "home", "draft-", "greeting"] {
-        let own = saved.replace(SWEEP, "");
-        assert!(!own.contains(private), "{private}: {saved}");
-    }
-
-    let text = lab.type_in(&[
-        "/open linux",
-        "e",
-        FERRET,
-        "",
-        "p",
-        "linux",
-        "",
-        "m",
-        "linux",
-        "y",
-    ]);
-    assert!(text.contains("already exists and was left alone"));
-    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
-    let personal = lab.path("home/investigations/linux.toml");
-    assert!(fs::read_to_string(&personal).unwrap().contains(FERRET));
-    assert_eq!(lab.drafts().recent(9).unwrap().len(), 2);
-
-    // A shared name needs a choice from the list.
-    let text = lab.type_in(&["/open linux", "9", "2", "q"]);
-    assert!(text.contains("in both places") && text.contains("no such number"));
-    assert_eq!(lab.drafts().recent(1).unwrap()[0].brief.question(), FERRET);
-    fs::write(&file, "version = 1\nkind = 'other'\nquestion = 'secret'").unwrap();
-    let text = lab.type_in(&[
-        "/open",
-        "",
-        "/open ./research/linux.toml",
-        "/open none",
-        "q",
-    ]);
-    assert!(text.contains("1 other TOML files") && text.contains("use kind"));
-    assert!(text.contains("no saved question is named none") && !text.contains("secret"));
-    assert_eq!(lab.drafts().recent(9).unwrap().len(), 3);
-}
-
-#[test]
-fn a_known_project_names_itself_and_receives_the_copy() {
-    let lab = Lab::new();
-    fs::write(
-        lab.path("tho.toml"),
-        "version = 1\nname = 'dedup'\nsource = '.'\n[campaigns]\n[evaluators]\n",
-    )
-    .unwrap();
-    let text = lab.type_in(&[SWEEP, "", "p", "sweep", "y"]);
-    assert!(text.contains("Working in sweep · project dedup"));
-    assert!(lab.path("research/sweep.toml").exists());
-    let before = fs::read_to_string(lab.path("tho.toml")).unwrap();
-    assert!(before.ends_with("[evaluators]\n"));
-    // A project that cannot be read has no name and gets nothing.
-    fs::write(lab.path("tho.toml"), "damaged").unwrap();
-    let text = lab.type_in(&[SWEEP, "", "p", "sweep", "y"]);
-    assert!(text.contains("Working in sweep\n"));
-    assert!(lab.path("sweep/research/sweep.toml").exists());
 }
 
 #[test]

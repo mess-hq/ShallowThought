@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use super::super::plan::valid_name;
 use super::library::{Export, Shelf};
 use super::{
-    Brief, Expect, Origin, Runs, Session, Source, Step, diagnostic, displayed, invalid, problem,
+    Brief, CARET, EARLY, Origin, Runs, Session, Source, Step, diagnostic, displayed, invalid,
+    problem,
 };
 
 const PRIVATE: &str = "No copy was made. Your private draft is unchanged.";
@@ -20,7 +21,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         loop {
             let key = self.ask(
                 &format!("{notice}\nSave a reusable copy as well?\n[Enter] Keep private   [P] Project   [M] Personal\n"),
-                Expect::Choice,
+                CARET,
             )?;
 
             let shelf = match key.trim().to_ascii_lowercase().as_str() {
@@ -53,7 +54,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         );
 
         loop {
-            let line = self.ask(&prompt, Expect::Name)?;
+            let line = self.ask(&prompt, "Name › ")?;
             let name = line.trim();
 
             if name.is_empty() {
@@ -76,25 +77,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 continue;
             }
 
-            let answer = self.ask(
-                &format!(
-                    "\n{shown} will contain\n\n  {}\n\n{}\nSave {}/{name}.toml in {}? [y/N]",
-                    displayed(definition.trim_end()).replace('\n', "\n  "),
-                    match shelf {
-                        Shelf::Project =>
-                            "Anyone who can read this project will be able to read it.",
-                        Shelf::Personal => "It stays in your private home.",
-                    },
-                    shelf.folder(),
-                    match shelf {
-                        Shelf::Project => "this project",
-                        Shelf::Personal => "your private home",
-                    }
-                ),
-                Expect::Confirmation,
-            )?;
-
-            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            if !self.confirm(shelf, name, &shown, &definition)? {
                 return Ok(Err(PRIVATE.into()));
             }
 
@@ -106,6 +89,49 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 }
                 Ok(Export::Taken) => prompt = taken,
                 Err(error) => return Ok(Err(problem(PRIVATE, &error))),
+            }
+        }
+    }
+
+    fn confirm(&mut self, shelf: Shelf, name: &str, shown: &str, definition: &str) -> Step<bool> {
+        let contents = displayed(definition.trim_end()).replace('\n', "\n  ");
+
+        let warning = match shelf {
+            Shelf::Project => "Anyone who can read this project will be able to read it.",
+            Shelf::Personal => "It stays in your private home.",
+        };
+
+        let preview = format!("\n{shown} will contain\n\n  {contents}\n\n{warning}");
+        self.present(&preview, EARLY)?;
+
+        // Issue the code after dropping early replies. The counter keeps a
+        // previous code invalid even if two draws in this session coincide.
+        let file = format!("{}/{name}.toml", shelf.folder());
+
+        let code = match shelf {
+            Shelf::Project => {
+                self.project_previews += 1;
+                let code = format!("{:03}{}", (self.code_draw)() % 1000, self.project_previews);
+                self.show(&format!(
+                    "Save {file} in this project?\nType {code} to confirm, or press Enter to cancel.\n{CARET}"
+                ))?;
+                Some(code)
+            }
+            Shelf::Personal => {
+                self.show(&format!("Save {file} in your private home? [y/N]\n{CARET}"))?;
+                None
+            }
+        };
+
+        // A refused line ends this attempt too. A retry needs a full preview.
+        match self.line()? {
+            Ok(answer) => Ok(match code {
+                Some(code) => answer.trim() == code,
+                None => matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
+            }),
+            Err(reason) => {
+                self.show(&format!("{reason}\n"))?;
+                Ok(false)
             }
         }
     }
@@ -166,7 +192,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 }
 
                 lines.push("Type a number, a name or a file path. Enter alone goes back.".into());
-                let line = self.ask(&lines.join("\n"), Expect::Text)?;
+                let line = self.ask(&lines.join("\n"), CARET)?;
                 let answer = line.trim();
 
                 if answer.is_empty() {

@@ -18,6 +18,7 @@ mod share;
 #[cfg(test)]
 mod tests;
 
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -41,6 +42,7 @@ const RECENT: u32 = 5;
 const REFRESH: Duration = Duration::from_millis(500);
 const PASTED: &str = "Only the first line was used. The lines after it were ignored.\n\n";
 const EARLY: &str = "What arrived before this question was ignored.\n";
+
 /// Starts a session on the real terminal, optionally with its first question.
 pub(crate) fn open(
     question: Option<&str>,
@@ -50,9 +52,15 @@ pub(crate) fn open(
     let setting = Setting {
         home: service::home_path()?,
         place: Place::here(),
-        draw: greeting::draw(),
+        draw: draw(),
+        code_draw: draw,
     };
     Session::new(Input::stdin(), out, Managed, setting, cancel).run(question)
+}
+
+// The greeting and each project prompt get independent draws.
+fn draw() -> u64 {
+    RandomState::new().hash_one(())
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -64,6 +72,7 @@ struct Setting {
     home: PathBuf,
     place: Place,
     draw: u64,
+    code_draw: fn() -> u64,
 }
 
 /// The working directory as local context. It is named and never searched.
@@ -127,17 +136,6 @@ impl From<io::Error> for Leave {
 
 type Step<T> = Result<T, Leave>;
 
-/// What the next line means. Only [`Expect::Confirmation`] can lead to a
-/// write outside the private home, so it accepts only input that arrives
-/// after its preview has been written.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Expect {
-    Text,
-    Name,
-    Choice,
-    Confirmation,
-}
-
 struct Session<'a, S, W, R> {
     input: Input<S>,
     out: &'a mut W,
@@ -147,6 +145,8 @@ struct Session<'a, S, W, R> {
     drafts: Drafts,
     library: Library,
     greeting: &'static str,
+    code_draw: fn() -> u64,
+    project_previews: u64,
     /// Shown above the next prompt at the front of the session.
     notice: Option<String>,
     /// The draft to name when the session ends.
@@ -178,6 +178,8 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             },
             place: setting.place,
             greeting: greeting::choose(setting.draw, previous.as_deref()),
+            code_draw: setting.code_draw,
+            project_previews: 0,
             notice: None,
             current: None,
             watching: false,
@@ -222,7 +224,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
                 None => self.front(),
             };
 
-            let line = self.ask(&text, Expect::Text)?;
+            let line = self.ask(&text, CARET)?;
 
             match Entry::read(&line) {
                 Entry::Refresh => self.masthead()?,
@@ -324,34 +326,25 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
 
     /// Shows a prompt and waits for one complete line. Every prompt accepts
     /// `q`, so leaving never depends on where someone is.
-    fn ask(&mut self, prompt: &str, expect: Expect) -> Step<String> {
-        let caret = if expect == Expect::Name {
-            "Name › "
-        } else {
-            CARET
-        };
-
-        let mut text = prompt;
-
+    fn ask(&mut self, mut prompt: &str, caret: &str) -> Step<String> {
         loop {
-            self.present(text, expect == Expect::Confirmation)?;
+            self.present(prompt, PASTED)?;
             self.show(caret)?;
 
             match self.line()? {
-                Ok(line) if line.trim() == "q" => return Err(Leave::Quit),
                 Ok(line) => return Ok(line),
-                Err(reason) => text = reason,
+                Err(reason) => prompt = reason,
             }
         }
     }
 
     // A line can arrive while a long prompt is still being written. Flush
     // the body before clearing both queues, then invite the next reply.
-    fn present(&mut self, prompt: &str, confirming: bool) -> Step<()> {
+    fn present(&mut self, prompt: &str, notice: &str) -> Step<()> {
         self.show(&format!("{prompt}\n"))?;
 
         if self.input.discard()? {
-            self.show(if confirming { EARLY } else { PASTED })?;
+            self.show(notice)?;
         }
 
         Ok(())
@@ -360,6 +353,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
     fn line(&mut self) -> Step<Result<String, &'static str>> {
         loop {
             match self.input.next(REFRESH, self.cancel)? {
+                Event::Line(line) if line.trim() == "q" => return Err(Leave::Quit),
                 Event::Line(line) => return Ok(Ok(line)),
                 Event::Refused(reason) => return Ok(Err(reason)),
                 // Printing a changed list here would break up the question

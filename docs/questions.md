@@ -63,8 +63,16 @@ Copy your text from the screen first if you want to keep it.
 
 ## Save a reusable copy
 
-A copy is made only when you choose **P** or **M** at the end, name it and
-answer `y`. The preview shows every byte of the file and where it will go.
+Choose **P** or **M** at the end and give the copy a name. Check the
+contents and destination in the preview. Press Enter alone to cancel.
+
+For a **project** copy, type the code shown below the preview and press
+Enter. A delayed `y` cannot share the file. A wrong code or rejected line
+cancels that attempt. Each new preview has a fresh code, even if you only
+changed the name.
+
+For a **personal** copy, answer `y` or `yes` at `[y/N]`. A pasted answer
+that arrives after the input queue is cleared can confirm a personal copy.
 
 - **Project** copies go in `research/` beside the nearest `tho.toml` in this
   directory or its parents. Without a usable one, `research/` is created in

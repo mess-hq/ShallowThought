@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{
-    Brief, Draft, Error, Expect, Local, Origin, Runs, Session, Source, Step, displayed, problem,
+    Brief, CARET, Draft, Error, Local, Origin, Runs, Session, Source, Step, displayed, problem,
 };
 
 const UNCHANGED: &str = "Nothing changed";
@@ -22,7 +22,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
         loop {
             let text = outcome.render(&draft, self.place.directory.as_deref());
-            let key = self.ask(&text, Expect::Choice)?;
+            let key = self.ask(&text, CARET)?;
 
             let edited = match key.trim().to_ascii_lowercase().as_str() {
                 // The version on screen is not the saved one. Keep it out
@@ -59,7 +59,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     fn reword(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
         let line = self.ask(
             "Type the new question. Enter alone keeps the current one.",
-            Expect::Text,
+            CARET,
         )?;
 
         if line.trim().is_empty() {
@@ -72,7 +72,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     fn add(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
         let line = self.ask(
             "Add context in your own words. Enter alone adds nothing.",
-            Expect::Text,
+            CARET,
         )?;
 
         if line.trim().is_empty() {
@@ -85,7 +85,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     fn rewrite(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
         let line = self.ask(
             "Type the replacement context. Enter alone keeps it. /clear removes it.",
-            Expect::Text,
+            CARET,
         )?;
 
         Ok(match line.trim() {

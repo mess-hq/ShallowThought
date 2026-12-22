@@ -1,8 +1,6 @@
 //! One opening line per session. It is decoration, so it never reaches a
 //! brief, a saved definition, a diagnostic or anything a script reads.
 
-use std::hash::{BuildHasher, RandomState};
-
 pub(super) const BANNER: &str = "Shallow Thought\nMinistry of Extremely Serious Science";
 
 const LINES: [&str; 16] = [
@@ -25,11 +23,6 @@ const LINES: [&str; 16] = [
 ];
 const RARE: &str = "42.\n\nSorry. Force of habit.\n\nWhat was the question?";
 const RARITY: u64 = 100;
-
-/// An unpredictable number is enough here. Nothing depends on its quality.
-pub(super) fn draw() -> u64 {
-    RandomState::new().hash_one(BANNER)
-}
 
 /// The same draw and previous line always give the same greeting.
 pub(super) fn choose(draw: u64, previous: Option<&str>) -> &'static str {
