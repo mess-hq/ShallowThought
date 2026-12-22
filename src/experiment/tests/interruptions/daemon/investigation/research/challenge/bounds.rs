@@ -214,7 +214,7 @@ fn a_surviving_incumbent_stops_without_a_reopening() {
 }
 
 // Each request and reply has its own ceiling. The record keeps all three
-// of each, so a full campaign with large rows must still publish as one file.
+// of each, so a full campaign with wide rows must still publish as one file.
 #[test]
 fn three_large_turns_still_fit_one_record() {
     let f = lab();
@@ -231,20 +231,19 @@ fn three_large_turns_still_fit_one_record() {
     }
 
     fs::write(path, data.to_string()).unwrap();
-    let [mut first, mut rival, mut last] = answers();
 
-    for (answer, length) in [(&mut first, 600), (&mut rival, 1024), (&mut last, 1024)] {
+    let stages = ["propose", "challenge", "reopen"];
+
+    for ((stage, mut answer), width) in stages.into_iter().zip(answers()).zip([600, 1024, 1024]) {
         for row in answer["explanations"].as_array_mut().unwrap() {
             for name in &spare {
                 row["predictions"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!({"probe":name,"output":vec![7; length]}));
+                    .push(json!({"probe":name,"output":vec![7; width]}));
             }
         }
-    }
 
-    for (stage, answer) in [("propose", first), ("challenge", rival), ("reopen", last)] {
         reply(&f, stage, &answer);
     }
 

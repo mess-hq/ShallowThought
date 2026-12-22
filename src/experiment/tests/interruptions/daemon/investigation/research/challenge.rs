@@ -23,16 +23,26 @@ const CALLS: &[&str] = &[
 ];
 
 const CHALLENGE: &str = r#"
-case "$input" in
-    *'"stage":"propose"'*) stage=propose ;;
-    *'"stage":"challenge"'*) stage=challenge ;;
-    *'"stage":"reopen"'*) stage=reopen ;;
+# Removing a prefix by pattern takes quadratic time in dash, and a request
+# can reach 128 KiB. Split it on quotes once and read both fields in one pass.
+stage= parent= a= b=
+set -f
+IFS='"'
+for word in $input; do
+    case "$a$b" in
+        stage:) [ -n "$stage" ] || stage=$word ;;
+        parent:) [ -n "$parent" ] || parent=$word ;;
+    esac
+    a=$b b=$word
+done
+unset IFS
+set +f
+case "$stage" in
+    propose|challenge|reopen) ;;
     *) exit 80 ;;
 esac
 [ ! -e "$PATH/$stage.stdin" ] || exit 81
 printf '%s' "$input" > "$PATH/$stage.stdin"
-rest=${input#*'"parent":"'}
-parent=${rest%%'"'*}
 while IFS= read -r line; do
     case "$line" in
         *PARENT*) printf '%s%s%s\n' "${line%%PARENT*}" "$parent" "${line#*PARENT}" ;;
@@ -73,8 +83,18 @@ fn answers() -> [Value; 3] {
     ]
 }
 
+// The double swaps in the parent with shell patterns, which take time
+// quadratic in the text before the marker. Lead with the parent, so a reply
+// near the size ceiling stays cheap on every shell.
 fn reply(f: &Fixture, stage: &str, answer: &Value) {
-    fs::write(f.root.path().join(stage), events(&answer.to_string())).unwrap();
+    let mut rest = answer.clone();
+
+    let text = match rest.as_object_mut().and_then(|row| row.remove("parent")) {
+        Some(parent) => format!(r#"{{"parent":{parent},{}"#, &rest.to_string()[1..]),
+        None => answer.to_string(),
+    };
+
+    fs::write(f.root.path().join(stage), events(&text)).unwrap();
 }
 
 fn lab() -> Fixture {
