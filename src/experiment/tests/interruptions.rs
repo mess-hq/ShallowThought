@@ -195,6 +195,22 @@ impl Fixture {
         self.root.path().join(".result.tho/run.sqlite3")
     }
 
+    // Commit edited text with a valid checksum, as a buggy owner or a later
+    // code path that skipped the control checks could have saved it.
+    fn rewrite_journal(&self, edit: impl FnOnce(&str) -> String) {
+        let db = Connection::open(self.database()).unwrap();
+        let bytes: Vec<u8> = db
+            .query_row("SELECT journal FROM run WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        let journal = edit(std::str::from_utf8(&bytes).unwrap()).into_bytes();
+        let checksum = bundle::digest(&journal);
+        db.execute(
+            "UPDATE run SET journal=?, sha256=? WHERE id=1",
+            (journal, checksum),
+        )
+        .unwrap();
+    }
+
     fn snapshot(&self) -> Value {
         let before = fs::read(self.database()).unwrap();
         let text = status(&self.out, "inspection", true).unwrap();

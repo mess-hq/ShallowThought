@@ -36,22 +36,12 @@ fn damaged_source_cannot_be_reviewed_or_approved() {
     }
 }
 
-// Rewrite the committed journal with a valid checksum, as a buggy owner or
-// a later code path that skipped the control checks could have saved it.
 fn rewrite_journal(f: &Fixture, edit: impl FnOnce(&mut Value)) {
-    let db = Connection::open(f.database()).unwrap();
-    let bytes: Vec<u8> = db
-        .query_row("SELECT journal FROM run WHERE id=1", [], |r| r.get(0))
-        .unwrap();
-    let mut journal: Value = serde_json::from_slice(&bytes).unwrap();
-    edit(&mut journal);
-    let bytes = serde_json::to_vec(&journal).unwrap();
-    let checksum = bundle::digest(&bytes);
-    db.execute(
-        "UPDATE run SET journal=?, sha256=? WHERE id=1",
-        (bytes, checksum),
-    )
-    .unwrap();
+    f.rewrite_journal(|text| {
+        let mut journal: Value = serde_json::from_str(text).unwrap();
+        edit(&mut journal);
+        journal.to_string()
+    });
 }
 
 // The owner refuses an unapproved resume first, so these checks never run

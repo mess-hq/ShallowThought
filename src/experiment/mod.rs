@@ -12,6 +12,7 @@ mod recovery;
 mod review;
 pub(crate) mod service;
 mod store;
+mod unique;
 pub(crate) mod worker;
 
 pub use recovery::{resume, status};

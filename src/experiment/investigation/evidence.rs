@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::super::bundle::{Inputs, digest};
 use super::super::evaluate::{Assessment, Contract, Evaluation, Failure, Step, Verdict, assess};
 use super::super::process::{Capture, Status};
+use super::super::unique;
 use super::{Error, Rule, Spec, bytes, case, project, selection::decide};
 
 const SCOPE: &str = "Only observed inputs and supplied predictions were checked. Other behavior and root cause remain unknown.";
@@ -31,6 +32,7 @@ pub(in crate::experiment) struct Selection {
     pub parent_observation_sha256: String,
     pub probe: String,
     pub input: Vec<u8>,
+    #[serde(deserialize_with = "unique::map")]
     pub predictions: BTreeMap<String, Vec<u8>>,
 }
 
@@ -56,7 +58,9 @@ pub(in crate::experiment) struct Finding {
     pub scope: String,
     pub observations: Vec<Observation>,
     pub survivors: Vec<String>,
+    #[serde(deserialize_with = "unique::map")]
     pub contradicted_by: BTreeMap<String, String>,
+    #[serde(deserialize_with = "unique::map")]
     pub largest_groups: BTreeMap<String, usize>,
     // Permitted probes without a verified observation, in contract order.
     // One can have been launched and failed.

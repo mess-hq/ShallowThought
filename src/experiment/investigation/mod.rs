@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::evaluate::{Case, Contract, Sample};
-use super::{Error, Step, plan::valid_name};
+use super::{Error, Step, plan::valid_name, unique};
 use selection::Predictions;
 
 // Keep the decision, two complete observations and the portable report
@@ -34,6 +34,7 @@ pub(super) struct Spec {
     pub question: String,
     pub first: String,
     pub rule: Rule,
+    #[serde(deserialize_with = "unique::nested")]
     pub predictions: Predictions,
 }
 

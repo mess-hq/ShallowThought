@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::bundle::{self, Checks, FILE_LIMIT, Material, digest};
 use super::plan::{self, Plan};
 use super::process::{LIMIT, Status};
-use super::{Capture, Error, Experiment, Review, Step, investigation, worker};
+use super::{Capture, Error, Experiment, Review, Step, investigation, unique, worker};
 
 const LEGACY_SCHEMA: i64 = 1;
 const NAMED_SCHEMA: i64 = 2;
@@ -79,6 +79,7 @@ pub(super) struct Journal {
     pub deadline_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
+    #[serde(deserialize_with = "unique::map")]
     pub input_sha256: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worker_attempts: Vec<worker::Attempt>,

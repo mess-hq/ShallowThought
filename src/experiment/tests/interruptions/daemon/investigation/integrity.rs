@@ -213,6 +213,50 @@ fn parent_prediction_observation_selection_and_authority_are_recomputed_before_r
 }
 
 #[test]
+fn a_repeated_key_is_refused_before_replay_wherever_a_reader_could_pick_either_value() {
+    let f = project("narrow", CAMPAIGN);
+    run(&f);
+    let original = f.file("record.json");
+
+    // Each entry comes before the original, which an ordinary map would keep.
+    for (map, entry) in [
+        (r#""plain": {"#, r#""right": [77]"#),
+        (r#""plain": {"#, r#""right": [30]"#),
+        (r#""plain": {"#, r#""\u0072ight": [77]"#),
+        (
+            r#""investigation": {
+        "question": "Which other byte, if any, changes?",
+        "first": "start",
+        "rule": "minimax-v1",
+        "predictions": {"#,
+            r#""plain": {"left": [1], "right": [1], "start": [1]}"#,
+        ),
+        (
+            r#""input": [
+          2
+        ],
+        "predictions": {"#,
+            r#""local": [50]"#,
+        ),
+        (r#""contradicted_by": {"#, r#""plain": "left""#),
+        (r#""largest_groups": {"#, r#""left": 2"#),
+        (r#""input_sha256": {"#, r#""baseline": "changed""#),
+    ] {
+        f.reseal(&repeat_key(&original, map, entry));
+        let error = refuse_before_execution(&f.out);
+        assert!(error.contains("repeated key"), "{entry}: {error}");
+        assert_eq!(verify(&f.out, true).unwrap_err().to_string(), error);
+    }
+
+    f.reseal(&original);
+    verify(&f.out, true).unwrap();
+    let replayed = replay_with(&f.out, |_, step| {
+        success(&f.file(&format!("{}.stdout", step.name())))
+    });
+    assert!(replayed.unwrap().contains("REPLAY AGREES"));
+}
+
+#[test]
 fn fresh_disagreement_does_not_authorize_a_different_second_experiment() {
     let f = project("narrow", CAMPAIGN);
     run(&f);

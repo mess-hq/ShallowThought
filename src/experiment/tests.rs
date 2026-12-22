@@ -76,13 +76,16 @@ impl Fixture {
     }
 
     fn replace_record(&self, record: &Value) {
-        let bytes = serde_json::to_vec_pretty(record).unwrap();
+        self.reseal(&serde_json::to_string_pretty(record).unwrap());
+    }
+
+    fn reseal(&self, record: &str) {
         fs::write(
             self.out.join("record.sha256"),
-            bundle::record_checksum(&bytes),
+            bundle::record_checksum(record.as_bytes()),
         )
         .unwrap();
-        fs::write(self.out.join("record.json"), bytes).unwrap();
+        fs::write(self.out.join("record.json"), record).unwrap();
     }
 }
 
@@ -111,6 +114,13 @@ fn rejecting(inputs: &Inputs, step: Step) -> Capture {
         Step::CandidateTime | Step::BaselineTime => panic!("timed a rejection"),
         _ => passing(inputs, step),
     }
+}
+
+// Edit the text. Parsing it into a map would already drop one of the values.
+fn repeat_key(json: &str, map: &str, entry: &str) -> String {
+    let (before, after) = json.split_once(map).unwrap();
+    assert!(!after.contains(map), "ambiguous {map}");
+    format!("{before}{map}{entry},{after}")
 }
 
 fn refuse_before_execution(bundle: &Path) -> String {
@@ -365,6 +375,29 @@ fn replay_rechecks_named_fields_even_when_checksums_and_values_match() {
         Saved::open(&f.out).unwrap();
         refuse_before_execution(&f.out);
     }
+}
+
+#[test]
+fn an_input_digest_cannot_be_repeated_in_any_version() {
+    let f = Fixture::new();
+    f.run(passing).unwrap();
+    let record = f.file("record.json");
+    assert_eq!(f.record()["version"], 1);
+    f.reseal(&repeat_key(
+        &record,
+        r#""input_sha256": {"#,
+        r#""baseline": "changed""#,
+    ));
+
+    for error in [
+        verify(&f.out, true).unwrap_err().to_string(),
+        refuse_before_execution(&f.out),
+    ] {
+        assert!(error.contains("repeated key"), "{error}");
+    }
+
+    f.reseal(&record);
+    verify(&f.out, true).unwrap();
 }
 
 fn run_large_claim(claim: String, fail: bool) {

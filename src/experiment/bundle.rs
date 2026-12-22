@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use super::evaluate::{Contract, Step, Verdict};
 use super::plan::{self, Plan};
 use super::process::{Capture, LIMIT, Status};
-use super::{Error, investigation, worker};
+use super::{Error, investigation, unique, worker};
 
 pub(super) const FILE_LIMIT: usize = 1024 * 1024;
 const LIMITATIONS: &str = "Trusted local code. No sandbox or memory limit supplied by tho. Correctness covers only the specified cases. Timings do not establish a speedup.";
@@ -282,6 +282,7 @@ pub(super) struct Record {
     pub worker: Option<WorkerEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub investigation: Option<InvestigationEvidence>,
+    #[serde(deserialize_with = "unique::map")]
     input_sha256: BTreeMap<String, String>,
     attempts: Vec<Attempt>,
     pub verdict: Verdict,

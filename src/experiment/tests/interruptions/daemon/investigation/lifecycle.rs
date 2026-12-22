@@ -314,6 +314,37 @@ fn a_resealed_journal_cannot_replace_the_choice_parent_or_budget() {
 }
 
 #[test]
+fn a_repeated_key_in_the_private_journal_blocks_continuation() {
+    for (map, entry) in [
+        (r#""input":[2],"predictions":{"#, r#""local":[50]"#),
+        (r#""plain":{"#, r#""right":[77]"#),
+        (r#""input_sha256":{"#, r#""baseline":"changed""#),
+    ] {
+        let f = project("narrow", CAMPAIGN);
+        let mut owner = f.serve("selected");
+        let receipt = submit(&f);
+        let id = receipt["run_id"].as_str().unwrap();
+        owner.checkpoint("selected");
+        owner.crash();
+        f.rewrite_journal(|journal| repeat_key(journal, map, entry));
+        let before = fs::read(f.database()).unwrap();
+        let mut fresh = f.serve("");
+
+        for command in ["status", "resume --trust-local"] {
+            finish(
+                &mut f.client(&format!("tho {command} {id}")),
+                "repeated key",
+            );
+        }
+
+        assert_eq!(fs::read(f.database()).unwrap(), before);
+        assert!(!f.out.exists());
+        f.calls(FIRST);
+        fresh.stop(&f);
+    }
+}
+
+#[test]
 fn pending_admission_must_also_be_within_the_original_budget() {
     let f = project("narrow", CAMPAIGN);
     let mut owner = f.serve("follow-up-intent");

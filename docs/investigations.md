@@ -284,6 +284,12 @@ with the same build and tools. Recovery rechecks the parent and decision
 before continuing from the frozen inputs. The original deadline includes
 downtime. An unconfirmed launch blocks further attempts and the slot.
 
+JSON readers disagree about which value of a repeated key counts. Each
+prediction, finding and `input_sha256` map must therefore name a key once.
+Verification, replay and recovery refuse a repeat, even with an equal value
+or a different escape spelling. The `input_sha256` rule covers v1–v6 records.
+`tho` has never written a repeated key, so its own records are unaffected.
+
 Copy just the bundle and run `tho verify BUNDLE --json`. This checks the
 files, replays the decision from raw captures and compares the finding,
 verdict and report without executing the launcher, evaluator or candidate.
