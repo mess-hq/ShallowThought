@@ -22,7 +22,10 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use thiserror::Error;
 
-use super::{Inputs, evaluate::Step};
+use super::{
+    Inputs,
+    evaluate::{Role, Step},
+};
 
 pub(super) const LIMIT: usize = 64 * 1024;
 pub(super) const BUDGET: Duration = Duration::from_secs(300);
@@ -228,14 +231,10 @@ impl<'a> Local<'a> {
         let dir = scratch.path();
         fs::write(dir.join("evaluate.sh"), &inputs.checks.launcher)?;
 
-        if step != Step::Version {
-            let implementation = match step {
-                Step::Candidate
-                | Step::CandidateTime
-                | Step::FollowUpCandidate
-                | Step::ChallengeCandidate
-                | Step::ReopenCandidate => &inputs.candidate,
-                _ => &inputs.checks.baseline,
+        if let Some(role) = step.role() {
+            let implementation = match role {
+                Role::Candidate => &inputs.candidate,
+                Role::Baseline => &inputs.checks.baseline,
             };
             fs::write(dir.join("implementation"), implementation)?;
             fs::write(dir.join("evaluator"), &inputs.checks.evaluator)?;

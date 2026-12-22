@@ -104,6 +104,13 @@ struct Timing {
     nanoseconds: u64,
 }
 
+// Which frozen implementation a step runs. The version check runs neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    Baseline,
+    Candidate,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Step {
@@ -179,6 +186,33 @@ impl Step {
             Self::BaselineTime | Self::CandidateTime => "time",
         };
         ["/bin/sh", "./evaluate.sh", action]
+    }
+
+    // Exhaustive on purpose. A new step cannot run until its role is named,
+    // so it can never fall back to the reference in the candidate's place.
+    pub fn role(self) -> Option<Role> {
+        match self {
+            Self::Version => None,
+            Self::Baseline
+            | Self::BaselineTime
+            | Self::FollowUpBaseline
+            | Self::ChallengeBaseline
+            | Self::ReopenBaseline => Some(Role::Baseline),
+            Self::Candidate
+            | Self::CandidateTime
+            | Self::FollowUpCandidate
+            | Self::ChallengeCandidate
+            | Self::ReopenCandidate => Some(Role::Candidate),
+        }
+    }
+
+    // The position of this step's pair among the investigation probes.
+    // Timing and the version check belong to none of them.
+    pub fn round(self) -> Option<usize> {
+        Evaluation::PROBES.iter().position(|mode| {
+            let (baseline, candidate) = mode.checks();
+            self == baseline || self == candidate
+        })
     }
 }
 
@@ -381,4 +415,31 @@ pub(super) fn assess(
         counterexample,
         timings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Evaluation, Role, Step};
+
+    #[test]
+    fn each_probe_step_takes_its_role_and_round_from_its_pair() {
+        for (round, mode) in Evaluation::PROBES.into_iter().enumerate() {
+            let (baseline, candidate) = mode.checks();
+            assert_eq!(baseline.role(), Some(Role::Baseline));
+            assert_eq!(candidate.role(), Some(Role::Candidate));
+            assert_eq!(baseline.round(), Some(round));
+            assert_eq!(candidate.round(), Some(round));
+        }
+
+        // Every step a challenge can run is covered by one of those pairs.
+        for step in Step::CHALLENGE.into_iter().skip(1) {
+            assert!(step.role().is_some() && step.round().is_some());
+        }
+
+        assert_eq!((Step::Version.role(), Step::Version.round()), (None, None));
+        assert_eq!(Step::BaselineTime.role(), Some(Role::Baseline));
+        assert_eq!(Step::CandidateTime.role(), Some(Role::Candidate));
+        assert_eq!(Step::BaselineTime.round(), None);
+        assert_eq!(Step::CandidateTime.round(), None);
+    }
 }

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::evaluate::{Case, Contract, Sample};
+use super::evaluate::{Case, Contract, Role, Sample};
 use super::{Error, Step, plan::valid_name, unique, worker::Runtime};
 use selection::Predictions;
 
@@ -158,16 +158,13 @@ impl Spec {
         decisions: &'a [Choice],
         step: Step,
     ) -> Result<Option<&'a str>, Error> {
-        let committed = |index: usize| decisions.get(index).and_then(|d| d.selection.as_ref());
-
-        let chosen = match step {
-            Step::Version => return Ok(None),
-            Step::Baseline | Step::Candidate => return Ok(Some(&self.first)),
-            Step::FollowUpBaseline | Step::FollowUpCandidate if !self.challenges() => selection,
-            Step::FollowUpBaseline | Step::FollowUpCandidate => committed(0),
-            Step::ChallengeBaseline | Step::ChallengeCandidate => committed(1),
-            Step::ReopenBaseline | Step::ReopenCandidate => committed(2),
-            _ => {
+        let chosen = match step.round() {
+            Some(0) => return Ok(Some(&self.first)),
+            Some(1) if !self.challenges() => selection,
+            // Each later pair tests the choice committed before it.
+            Some(round) => decisions.get(round - 1).and_then(|d| d.selection.as_ref()),
+            None if step == Step::Version => return Ok(None),
+            None => {
                 return Err(Error::Invalid(
                     "timing is unavailable for an investigation".into(),
                 ));
@@ -223,11 +220,13 @@ pub(super) fn verify_schedule(
         };
         earliest = time;
 
-        if matches!(
-            step,
-            Step::Candidate | Step::FollowUpCandidate | Step::ChallengeCandidate
-        ) && let Some(attempt) = turns.next()
-        {
+        // A worker turn can follow the candidate of every pair but the last.
+        let handoff = step.role() == Some(Role::Candidate)
+            && step
+                .round()
+                .is_some_and(|round| round < research::MAX_TURNS);
+
+        if handoff && let Some(attempt) = turns.next() {
             if !(time..deadline).contains(&attempt.started_unix_ms) {
                 return Err(Error::Invalid("invalid research admission time".into()));
             }
