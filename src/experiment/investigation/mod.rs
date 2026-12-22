@@ -57,6 +57,13 @@ impl Definition {
             research,
         };
         spec.validate(contract)?;
+
+        // An estimate for new campaigns only. Saved evidence is judged by
+        // the reply it contains.
+        if spec.research.is_some() {
+            research::Proposal::check_capacity(contract, &spec.first)?;
+        }
+
         Ok(spec)
     }
 }

@@ -359,7 +359,9 @@ a sandbox, network isolation or memory limit.
    fields, bad citations, duplicate rows and missing or invalid bytes.
    The caps are 128 KiB for stdin, 32 KiB for the final answer, 64 KiB
    per process stream and 1,024 UTF-8 bytes per explanation or reason.
-   Oversize output fails. Prose never authorizes an action.
+   Oversize output fails. Preview refuses a contract when two explanations
+   with predictions as long as the reference outputs would exceed the
+   final answer cap. Prose never authorizes an action.
 4. Score every admitted row together. The first mismatch inspired these
    explanations and cannot test them. Commit the reply and derived choice
    together before admitting the second baseline. Only a verified new

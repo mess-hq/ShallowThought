@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::super::{selection::Predictions, valid_name};
-use super::{COUNT_LIMIT, MAX_PROSE, MAX_REPLY, Request, SAMPLE_LIMIT, worker};
+use super::super::{bytes, selection::Predictions, valid_name};
+use super::{COUNT_LIMIT, Error, MAX_PROSE, MAX_REPLY, Request, SAMPLE_LIMIT, worker};
+use crate::experiment::evaluate::Contract;
 
 pub(in crate::experiment) const SCHEMA: &str = include_str!("response.schema.json");
 
@@ -91,6 +92,47 @@ impl Proposal {
             .iter()
             .map(|item| (item.id.clone(), item.row()))
             .collect()
+    }
+
+    // The reference outputs estimate how long a prediction will be. Two of
+    // the shortest explanations must fit before an operator approves a turn.
+    // Shorter predictions remain admissible, so this never judges a reply.
+    pub(in crate::experiment::investigation) fn check_capacity(
+        contract: &Contract,
+        first: &str,
+    ) -> Result<(), Error> {
+        let predictions = contract
+            .cases
+            .iter()
+            .filter(|case| case.name != first)
+            .map(|case| {
+                Some(Prediction {
+                    probe: case.name.clone(),
+                    output: bytes(&case.expected)?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| Error::Invalid("invalid reference output".into()))?;
+        let shortest = Explanation {
+            id: "a".into(),
+            explanation: "a".into(),
+            parent: first.into(),
+            first_difference: 0,
+            predictions,
+        };
+        let needed = serde_json::to_vec(&Self {
+            abstention: String::new(),
+            explanations: vec![shortest.clone(), shortest],
+        })?
+        .len();
+
+        if needed > MAX_REPLY {
+            return Err(Error::Invalid(format!(
+                "two explanations with predictions as long as the reference outputs need {needed} reply bytes and the limit is {MAX_REPLY}. Use fewer probes or shorter outputs"
+            )));
+        }
+
+        Ok(())
     }
 }
 

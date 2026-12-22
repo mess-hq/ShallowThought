@@ -196,3 +196,41 @@ fn the_campaign_cannot_supply_its_own_provider_policy_or_answers() {
 
     untouched(dir);
 }
+
+#[test]
+fn a_contract_whose_full_predictions_cannot_fit_a_reply_is_refused_at_preview() {
+    let tmp = research_project();
+    let dir = tmp.path();
+    let original: Value = serde_json::from_str(CONTRACT).unwrap();
+
+    // Each reference output needs just over 4 KiB of JSON. Two rows over
+    // three unused probes fit in 32 KiB. A fourth probe cannot.
+    let write = |unused: u8| {
+        let mut contract = original.clone();
+        let first = contract["cases"][0].clone();
+        let others = (0..unused).map(
+            |n| json!({"name": format!("long-{n}"), "input": [n], "expected": vec![255; 1024]}),
+        );
+        contract["cases"] = std::iter::once(first).chain(others).collect();
+        fs::write(dir.join("contract.json"), contract.to_string()).unwrap();
+    };
+
+    write(3);
+    assert_eq!(plan(dir)["probes"].as_array().unwrap().len(), 4);
+    write(4);
+
+    for command in [&["plan", "quoting"][..], &["validate"]] {
+        let output = offline(
+            dir,
+            &[command, &["--environment", "operator.toml"]].concat(),
+        );
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command:?}: {error}");
+        assert!(
+            error.contains("reply bytes and the limit is 32768"),
+            "{error}"
+        );
+    }
+
+    untouched(dir);
+}
