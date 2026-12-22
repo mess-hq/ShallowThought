@@ -137,7 +137,7 @@ fn previous_claude_policy_verifies_but_cannot_spend_a_new_grant() {
     worker::authorize(Some(&checked), Some(&grant)).unwrap();
     assert!(worker::authorize(Some(plan), Some(&grant)).is_err());
 
-    let text = report(
+    let text = fixed_report(
         &saved.experiment,
         &saved.record,
         &Err(Failure::Missing("version")),

@@ -1,7 +1,7 @@
 //! Render verified fields only. The report is checked byte for byte on read.
 
 use super::super::bundle::{InvestigationEvidence, Record};
-use super::super::evaluate::{Assessment, Contract, Failure, Verdict};
+use super::super::evaluate::{Contract, Failure, Verdict};
 use super::evidence::{Finding, Observation, Stop};
 use super::{Rule, Spec};
 
@@ -183,10 +183,10 @@ impl Finding {
 pub(in crate::experiment) fn report(
     record: &Record,
     evidence: &InvestigationEvidence,
-    result: &Result<Assessment, Failure>,
+    result: Result<&str, &Failure>,
 ) -> String {
     let tool = match result {
-        Ok(assessment) => format!("Tool         {:?}", assessment.tool),
+        Ok(tool) => format!("Tool         {tool:?}"),
         Err(error) => format!("Failure      {error}"),
     };
 

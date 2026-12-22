@@ -216,7 +216,7 @@ pub(in crate::experiment) fn assess_probes(
     spec: &Spec,
     contract: &Contract,
     mut observe: impl FnMut(Step) -> Option<Capture>,
-) -> Result<(Result<Assessment, Failure>, Finding), Error> {
+) -> Result<(Result<String, Failure>, Finding), Error> {
     let version = observe(Step::Version);
     let mut finding = Finding::new(spec);
     let mut probe = spec.first.as_str();
@@ -235,7 +235,9 @@ pub(in crate::experiment) fn assess_probes(
         finding.observe(spec, contract, row)?;
 
         if finding.stop_reason.is_some() {
-            return Ok((Ok(assessment), finding));
+            // Only the tool is shared. This probe's verdict may disagree
+            // with the combined evidence retained by the finding.
+            return Ok((Ok(assessment.tool), finding));
         }
 
         probe = finding

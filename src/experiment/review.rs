@@ -3,17 +3,24 @@
 
 use std::collections::BTreeSet;
 
-use super::bundle::Saved;
+use super::bundle::{Experiment, Record, Saved};
 use super::evaluate::{Assessment, Contract, Evaluation, Failure, Step, Verdict, assess};
 use super::investigation::{self, Finding};
 use super::plan::Plan;
 use super::process::{Capture, Status};
 use super::store::Journal;
-use super::{Error, report};
+use super::{Error, fixed_report};
+
+pub(super) enum Outcome {
+    Fixed(Result<Assessment, Failure>),
+    Investigation {
+        tool: Result<String, Failure>,
+        finding: Box<Finding>,
+    },
+}
 
 pub(super) struct Review {
-    pub result: Result<Assessment, Failure>,
-    pub finding: Option<Box<Finding>>,
+    pub outcome: Outcome,
     pub missing: Option<Step>,
 }
 
@@ -39,7 +46,7 @@ impl Review {
         }
 
         let review = Self::captures(journal, contract)?;
-        let selection = review.finding.as_ref().and_then(|f| f.selection.as_ref());
+        let selection = review.finding().and_then(|f| f.selection.as_ref());
 
         if selection != journal.selection.as_ref()
             || journal
@@ -60,7 +67,7 @@ impl Review {
         contract: &Contract,
     ) -> Result<Option<investigation::Selection>, Error> {
         let review = Self::captures(journal, contract)?;
-        Ok(review.finding.and_then(|f| f.selection))
+        Ok(review.into_finding().and_then(|f| f.selection))
     }
 
     fn captures(journal: &Journal, contract: &Contract) -> Result<Self, Error> {
@@ -90,13 +97,13 @@ impl Review {
             "inconsistent sequence of observations",
         )?;
 
-        if matches!(review.result, Err(Failure::Missing(_))) {
+        if review.required().is_some() {
             return Err(Error::Invalid(
                 "inconsistent sequence of observations".into(),
             ));
         }
 
-        if review.finding.as_deref() != evidence.map(|e| &e.finding) {
+        if review.finding() != evidence.map(|e| &e.finding) {
             return Err(Error::Invalid(
                 "recorded finding or selection disagrees with observations".into(),
             ));
@@ -108,7 +115,7 @@ impl Review {
             ));
         }
 
-        if report(&saved.experiment, record, &review.result).as_bytes() != saved.report {
+        if review.report(&saved.experiment, record)?.as_bytes() != saved.report {
             return Err(Error::Invalid("report.txt disagrees with evidence".into()));
         }
 
@@ -134,13 +141,15 @@ impl Review {
                 })
         };
 
-        let (result, finding) =
-            if let Some(spec) = plan.and_then(|p| p.effective.investigation.as_ref()) {
-                let (result, finding) = investigation::assess_probes(spec, contract, observe)?;
-                (result, Some(Box::new(finding)))
-            } else {
-                (assess(contract, Evaluation::Timed, observe), None)
-            };
+        let outcome = if let Some(spec) = plan.and_then(|p| p.effective.investigation.as_ref()) {
+            let (tool, finding) = investigation::assess_probes(spec, contract, observe)?;
+            Outcome::Investigation {
+                tool,
+                finding: Box::new(finding),
+            }
+        } else {
+            Outcome::Fixed(assess(contract, Evaluation::Timed, observe))
+        };
 
         if tape.next().is_some()
             || closed.is_some_and(|s| {
@@ -150,34 +159,69 @@ impl Review {
             return Err(Error::Invalid(invalid_sequence.into()));
         }
 
-        Ok(Self {
-            result,
-            finding,
-            missing,
-        })
+        Ok(Self { outcome, missing })
     }
 
     // A closed run can have a missing capture, but needs no further work.
     pub fn required(&self) -> Option<Step> {
-        match self.result {
-            Err(Failure::Missing(_)) => self.missing,
+        match self.failure() {
+            Some(Failure::Missing(_)) => self.missing,
             _ => None,
         }
     }
 
+    pub fn finding(&self) -> Option<&Finding> {
+        match &self.outcome {
+            Outcome::Fixed(_) => None,
+            Outcome::Investigation { finding, .. } => Some(finding),
+        }
+    }
+
+    pub fn into_finding(self) -> Option<Box<Finding>> {
+        match self.outcome {
+            Outcome::Fixed(_) => None,
+            Outcome::Investigation { finding, .. } => Some(finding),
+        }
+    }
+
+    pub fn failure(&self) -> Option<&Failure> {
+        match &self.outcome {
+            Outcome::Fixed(result) => result.as_ref().err(),
+            Outcome::Investigation { tool, .. } => tool.as_ref().err(),
+        }
+    }
+
     pub fn verdict(&self) -> Verdict {
-        match (&self.result, &self.finding) {
-            (Err(_), _) => Verdict::Unresolved,
-            (Ok(_), Some(finding)) => finding.correctness,
-            (Ok(assessment), None) => assessment.verdict(),
+        match &self.outcome {
+            Outcome::Fixed(Ok(assessment)) => assessment.verdict(),
+            Outcome::Investigation {
+                tool: Ok(_),
+                finding,
+            } => finding.correctness,
+            _ => Verdict::Unresolved,
         }
     }
 
     pub fn describe(&self) -> String {
-        match (&self.result, &self.finding) {
-            (Err(e), _) => e.to_string(),
-            (Ok(_), Some(finding)) => finding.summary(),
-            (Ok(assessment), None) => assessment.describe(),
+        match &self.outcome {
+            Outcome::Fixed(Ok(assessment)) => assessment.describe(),
+            Outcome::Investigation {
+                tool: Ok(_),
+                finding,
+            } => finding.summary(),
+            Outcome::Fixed(Err(e)) | Outcome::Investigation { tool: Err(e), .. } => e.to_string(),
+        }
+    }
+
+    pub fn report(&self, experiment: &Experiment, record: &Record) -> Result<String, Error> {
+        match (&self.outcome, &record.investigation) {
+            (Outcome::Fixed(result), None) => Ok(fixed_report(experiment, record, result)),
+            (Outcome::Investigation { tool, .. }, Some(evidence)) => {
+                Ok(investigation::report(record, evidence, tool.as_deref()))
+            }
+            _ => Err(Error::Invalid(
+                "report and review disagree on investigation".into(),
+            )),
         }
     }
 }

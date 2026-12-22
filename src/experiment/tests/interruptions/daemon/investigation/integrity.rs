@@ -4,6 +4,50 @@
 use super::*;
 
 #[test]
+fn a_matching_follow_up_keeps_the_first_rejection_in_every_review() {
+    let f = project("narrow", CAMPAIGN);
+    let finding = run(&f);
+    let rows = &finding["observations"];
+    assert_ne!(rows[0]["actual"], rows[0]["expected"]);
+    assert_eq!(rows[1]["actual"], rows[1]["expected"]);
+
+    let saved = Saved::open(&f.out).unwrap();
+    let review = Review::saved(&saved).unwrap();
+    assert_eq!(review.verdict(), Verdict::Rejected);
+    assert!(review.describe().starts_with("REJECTED"));
+    assert!(review.failure().is_none());
+    let review::Outcome::Investigation { tool, finding } = review.outcome else {
+        panic!("expected an aggregate investigation");
+    };
+    assert_eq!(tool.unwrap(), "tool");
+    assert_eq!(finding.correctness, Verdict::Rejected);
+    assert_eq!(finding.observations.len(), 2);
+
+    let verified = verify(&f.out, false).unwrap();
+    assert!(verified.starts_with("VERIFIED — saved evidence only\nREJECTED\n"));
+    assert!(verified.contains("Tool         \"tool\""));
+    let replayed = replay_with(&f.out, |_, step| {
+        success(&f.file(&format!("{}.stdout", step.name())))
+    })
+    .unwrap();
+    assert!(replayed.contains("Correctness  REJECTED"));
+    assert!(replayed.contains("Recorded tool: tool\nReplay tool: tool"));
+}
+
+#[test]
+fn a_failed_follow_up_preserves_the_rejection_but_prevents_replay() {
+    let f = project("broken", CAMPAIGN);
+    run(&f);
+    let saved = Saved::open(&f.out).unwrap();
+    let review = Review::saved(&saved).unwrap();
+    assert_eq!(review.verdict(), Verdict::Unresolved);
+    assert_eq!(review.finding().unwrap().correctness, Verdict::Rejected);
+    assert!(review.failure().is_some());
+    assert!(review.describe().contains("follow-up-candidate failed"));
+    assert!(refuse_before_execution(&f.out).contains("follow-up-candidate failed"));
+}
+
+#[test]
 fn copied_evidence_can_be_verified_without_the_project_service_or_toolchain() {
     let f = project("narrow", CAMPAIGN);
     let finding = run(&f);

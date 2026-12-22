@@ -123,15 +123,11 @@ fn run_with(
     )
 }
 
-fn report(
+fn fixed_report(
     experiment: &Experiment,
     record: &Record,
     result: &Result<Assessment, Failure>,
 ) -> String {
-    if let Some(evidence) = &record.investigation {
-        return investigation::report(record, evidence, result);
-    }
-
     let description = match result {
         Ok(assessment) => format!("{}\nTool: {}", assessment.describe(), assessment.tool),
         Err(error) => format!("UNRESOLVED — {error}"),
@@ -311,20 +307,20 @@ fn replay_saved(
     mut invoke: impl FnMut(&Inputs, Step) -> Capture,
 ) -> Result<String, Error> {
     let review = Review::saved(&saved)?;
-    let recorded = review
-        .result
-        .map_err(|e| Error::Unresolved(format!("saved run: {e}")))?;
     let experiment = saved.experiment;
+    let unresolved = |e| Error::Unresolved(format!("saved run: {e}"));
 
-    if let Some(finding) = review.finding {
-        let tool = investigation::repeat(&experiment.inputs, &finding, invoke)?;
-        return Ok(format!(
-            "REPLAY AGREES — verified decision and repeated correctness checks\n{}\nRecorded tool: {}\nReplay tool: {}",
-            finding.describe(),
-            recorded.tool,
-            tool
-        ));
-    }
+    let recorded = match review.outcome {
+        review::Outcome::Fixed(result) => result.map_err(unresolved)?,
+        review::Outcome::Investigation { tool, finding } => {
+            let recorded_tool = tool.map_err(unresolved)?;
+            let fresh_tool = investigation::repeat(&experiment.inputs, &finding, invoke)?;
+            return Ok(format!(
+                "REPLAY AGREES — verified decision and repeated correctness checks\n{}\nRecorded tool: {recorded_tool}\nReplay tool: {fresh_tool}",
+                finding.describe()
+            ));
+        }
+    };
 
     let fresh = assess(
         &experiment.inputs.checks.spec,

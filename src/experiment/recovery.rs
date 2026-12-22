@@ -13,7 +13,7 @@ use serde_json::json;
 use super::bundle::{self, Bundle, Material};
 use super::process::{self, Status};
 use super::store::{Managed, Publication, Store, now_ms};
-use super::{Capture, Error, Local, Review, Step, investigation::Finding, report};
+use super::{Capture, Error, Local, Review, Step, investigation::Finding};
 use super::{plan::Plan, worker};
 
 /// Continue only trusted frozen code, or finish a pending publication.
@@ -124,7 +124,7 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
             ));
         }
 
-        return Ok(Progress::Need(step, review.finding));
+        return Ok(Progress::Need(step, review.into_finding()));
     }
 
     finish_evidence(experiment, journal, review)
@@ -146,7 +146,7 @@ fn finish_evidence(
         });
     }
 
-    if let Some(finding) = review.finding.as_deref() {
+    if let Some(finding) = review.finding() {
         bundle.include_investigation(bundle::InvestigationEvidence {
             run_id: journal.run_id.clone(),
             started_unix_ms: journal.investigation_start()?,
@@ -162,8 +162,7 @@ fn finish_evidence(
 
     for c in &journal.completed {
         let admission = review
-            .finding
-            .as_ref()
+            .finding()
             .map(|_| (c.intent.id.as_str(), c.intent.started_ms));
         bundle.append(
             c.intent.step,
@@ -176,14 +175,14 @@ fn finish_evidence(
 
     // v1 represents a pre-spawn stop as a failed step with empty streams.
     // Keep it distinct from an admitted attempt in the recovery log.
-    if review.finding.is_none()
+    if review.finding().is_none()
         && let (Some(step), Some(status)) = (review.missing, &journal.closed)
     {
         bundle.append(step, 0, &Capture::stopped(status.clone()), None, None);
     }
 
     bundle.record.verdict = review.verdict();
-    let sha256 = bundle.seal(report(experiment, &bundle.record, &review.result))?;
+    let sha256 = bundle.seal(review.report(experiment, &bundle.record)?)?;
 
     if journal
         .publication
@@ -564,7 +563,7 @@ fn publish(store: &mut Store, outcome: Outcome, publication: Destination) -> Res
 
     let mut description = outcome.review.describe();
 
-    if outcome.review.result.is_err() {
+    if outcome.review.failure().is_some() {
         return Err(Error::Unresolved(description));
     }
 

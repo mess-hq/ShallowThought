@@ -205,7 +205,7 @@ impl Snapshot {
                     None,
                     Some(review.verdict()),
                     Some(review.describe()),
-                    review.finding,
+                    review.into_finding(),
                 )
             }
         };
