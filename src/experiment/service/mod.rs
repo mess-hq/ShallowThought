@@ -23,15 +23,19 @@ use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
 pub(crate) use server::serve;
-pub(super) use terminal::foreground;
-pub(crate) use terminal::{attach, browse, run};
+pub(crate) use terminal::{attach, run};
+pub(super) use terminal::{check, emit, foreground, input, observe, recent};
 
 const SOCKET: &str = "daemon.sock";
 const MAX_REQUEST: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
+// Few enough to leave room for drafts and the prompt on a small terminal.
+const MENU_LIST_LIMIT: u16 = 5;
 pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
+// A menu can open without its list, so it does not wait as long for an owner.
+const MENU_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Only managed work creates the home. A read-only history can still be
 /// inspected, but cannot supply defaults for new work.
@@ -186,22 +190,28 @@ pub(crate) fn run_id(argument: &Path) -> Option<String> {
     (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| text.to_owned())
 }
 
+const REMEDY: &str = "Restore the original private home for managed runs";
+
+/// Where the private home belongs. Nothing has been checked or created.
+pub(super) fn home_path() -> Result<PathBuf, Error> {
+    if let Some(dir) = std::env::var_os("THO_HOME") {
+        return Ok(dir.into());
+    }
+
+    let home = std::env::var_os("HOME")
+        .ok_or_else(|| invalid(format!("set HOME or THO_HOME. {REMEDY}")))?;
+    Ok(PathBuf::from(home).join(".tho"))
+}
+
 pub(super) fn home(access: HomeAccess) -> Result<Option<PathBuf>, Error> {
-    let remedy = "Restore the original private home for managed runs";
+    home_at(&home_path()?, access)
+}
 
-    let dir = match std::env::var_os("THO_HOME") {
-        Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(
-            std::env::var_os("HOME")
-                .ok_or_else(|| invalid(format!("set HOME or THO_HOME. {remedy}")))?,
-        )
-        .join(".tho"),
-    };
-
+pub(super) fn home_at(dir: &Path, access: HomeAccess) -> Result<Option<PathBuf>, Error> {
     // A trailing slash or /. makes even lstat follow the final link. Strip
     // them without resolving parent links or changing the meaning of "..".
     let dir: PathBuf = dir.components().collect();
-    let unusable = |reason: &dyn std::fmt::Display| invalid(format!("{dir:?}: {reason}. {remedy}"));
+    let unusable = |reason: &dyn std::fmt::Display| invalid(format!("{dir:?}: {reason}. {REMEDY}"));
 
     if !dir.is_absolute() {
         return Err(unusable(&"use an absolute path for the private home"));

@@ -108,21 +108,37 @@ fn check_child(child: &mut Option<Child>) -> Result<(), Error> {
     Ok(())
 }
 
-fn pause(until: Instant) -> Result<(), Error> {
-    let left = until.saturating_duration_since(Instant::now());
-
-    if left.is_zero() {
-        return Err(timeout());
-    }
-
-    thread::sleep(left.min(Duration::from_millis(25)));
-    Ok(())
+/// One limit on the whole exchange, whatever it has to wait for.
+struct Deadline {
+    limit: Duration,
+    until: Instant,
 }
 
-fn timeout() -> Error {
-    invalid(
-        "owner did not respond within 10 seconds. Preserve existing work and check tho list before retrying",
-    )
+impl Deadline {
+    fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            until: Instant::now() + limit,
+        }
+    }
+
+    fn check(&self) -> Result<Duration, Error> {
+        let left = self.until.saturating_duration_since(Instant::now());
+
+        if left.is_zero() {
+            return Err(invalid(format!(
+                "owner did not respond within {} seconds. Preserve existing work and check tho list before retrying",
+                self.limit.as_secs()
+            )));
+        }
+
+        Ok(left)
+    }
+
+    fn pause(&self) -> Result<(), Error> {
+        thread::sleep(self.check()?.min(Duration::from_millis(25)));
+        Ok(())
+    }
 }
 
 enum State {
@@ -194,15 +210,18 @@ fn recorded_receipt(dir: &Path, out: &Path, inputs: &str) -> Result<Reply, Error
 }
 
 pub(super) fn inspect(request: &Request) -> Result<Reply, Error> {
-    interact(request, false)
+    inspect_within(request, TIMEOUT)
+}
+
+pub(super) fn inspect_within(request: &Request, limit: Duration) -> Result<Reply, Error> {
+    interact(request, false, &Deadline::new(limit))
 }
 
 pub(super) fn managed(request: &Request) -> Result<Reply, Error> {
-    interact(request, true)
+    interact(request, true, &Deadline::new(TIMEOUT))
 }
 
-fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
-    let until = Instant::now() + TIMEOUT;
+fn interact(request: &Request, ensure: bool, deadline: &Deadline) -> Result<Reply, Error> {
     let unsent = |e: Error| match request {
         Request::Submit { .. } => invalid(format!(
             "submission not sent ({e}). Inspect tho list before retrying"
@@ -231,12 +250,10 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
     let mut rejected = false;
     let mut changing_since = None;
     let result = (|| loop {
-        if Instant::now() >= until {
-            return Err(timeout());
-        }
-
+        deadline.check()?;
         check_child(&mut candidate)?;
-        let ready = match probe(&dir, until)? {
+
+        let ready = match probe(&dir, deadline.until)? {
             State::Offline(guard) => {
                 if !ensure {
                     return offline(Some(&dir), request);
@@ -270,7 +287,7 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                     candidate = Some(launch(&dir)?);
                 }
 
-                pause(until)?;
+                deadline.pause()?;
                 continue;
             }
             State::Changing => {
@@ -282,7 +299,7 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                     return Err(invalid(UNKNOWN));
                 }
 
-                pause(until)?;
+                deadline.pause()?;
                 continue;
             }
             State::Live(ready) => ready,
@@ -292,7 +309,7 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
         if let Some(child) = &candidate
             && child.id() != ready.pid
         {
-            pause(until)?;
+            deadline.pause()?;
             continue;
         }
 
@@ -316,8 +333,9 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
         } else {
             request
         };
-        match call(&dir, &ready.instance, action, until) {
-            Ok(Reply::Changed) | Err(Failure::Before(_)) => pause(until)?,
+
+        match call(&dir, &ready.instance, action, deadline.until) {
+            Ok(Reply::Changed) | Err(Failure::Before(_)) => deadline.pause()?,
             Ok(Reply::Stopped) if incompatible => continue,
             Ok(_) if incompatible => return Err(invalid(UNKNOWN)),
             Ok(reply) => return Ok(reply),
@@ -347,7 +365,7 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
                     _ => {}
                 }
 
-                pause(until)?;
+                deadline.pause()?;
             }
         }
     })();

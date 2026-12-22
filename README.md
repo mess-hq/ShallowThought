@@ -2,6 +2,10 @@
 
 The second greatest computer of all time.
 
+Run `tho`, type a question and close the terminal. Your exact words are there
+when you [come back](#start-with-a-question). Recording a question needs no
+project, evaluator or provider.
+
 Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
 tests whether a faster implementation preserves first-occurrence order.
@@ -34,6 +38,78 @@ stopped. Use `--details` to follow each prediction to its check.
 Opt into a [final interpretation](docs/investigations.md#explain-the-finding)
 to see how the observations could explain the miss and what to inspect
 next. The worker's words are quoted. The cause stays open.
+
+## Start with a question
+
+Put a [release build](#build-and-run-from-source) of `tho` on your PATH. In
+any directory, run `tho` and type what you want to know. A link is text and
+is never fetched. The first line under the title changes between sessions.
+
+```text
+$ tho
+Shallow Thought
+Ministry of Extremely Serious Science
+Working in sweep
+
+What worked yesterday?
+
+Type a question to save a private draft. Enter a run or draft ID to return.
+Type /open for a saved question or q then Enter to quit.
+
+› Investigate https://github.com/ziflex/sweep/issues/92
+
+Draft saved locally · draft-728ff8f6b71286b87403da23a5ea57d5
+Question  Investigate https://github.com/ziflex/sweep/issues/92
+
+No research has started.
+[Enter] Finish   [E] Edit   [C] Add context   [R] Request review
+```
+
+Type **c** to add context in your own words, or **r** to ask for a review of
+the plan and evaluator before anything runs. Every accepted change is saved
+at once. Close the terminal whenever you like, then run `tho` anywhere and
+enter the draft ID to continue. You can also start with the question.
+
+```sh
+tho "How can I improve memory consumption in Ferret scripts?"
+```
+
+**Enter** finishes and offers a reusable copy. Keeping the question private
+is the default. Choose **P** for a project copy or **M** for a personal
+copy, then give it a name. Read the file and its destination. To save a
+project copy, type the fresh code shown below the preview. For a personal
+copy, answer `y`. Press Enter alone to cancel either copy.
+
+```toml
+version = 1
+kind = "question"
+question = "Investigate https://github.com/ziflex/sweep/issues/92"
+context = "Preserve filesystem checks. Focus on Linux summary scans."
+review_required = true
+```
+
+| Kept as | Where | Who can read it |
+| --- | --- | --- |
+| Private draft, always | `drafts.sqlite3` in `$THO_HOME` if set, otherwise in `~/.tho` | Only your account |
+| Project copy, if you confirm | `research/<name>.toml` beside the nearest `tho.toml`, otherwise in the current directory | Anyone who can read the project |
+| Personal copy, if you confirm | `investigations/<name>.toml` in the same private home | Only your account |
+
+An existing file is never replaced. `/open` starts a new draft from a copy,
+leaves the file alone and shows it as the draft's source. The
+[question guide](docs/questions.md) covers the format, limits, edits from
+two terminals and recovery.
+
+**A question is not permission to run anything.** These are three separate
+things.
+
+| | What it is | What it allows |
+| --- | --- | --- |
+| Question | Your words, context and whether you want to review the plan | Nothing. Leaving out the review request approves nothing either. |
+| Approved plan | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
+| Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
+
+`tho` cannot yet turn a question into a plan. For now, write the campaign
+yourself as shown next. The [roadmap](ROADMAP.md) lists what follows.
 
 ## Define and inspect a local investigation
 
@@ -117,8 +193,8 @@ even with a trailing `/` or `/.`.
 `tho` never searches a project for operator defaults.
 **A configured worker grants no permission.** Each run still
 needs its provider grant and, for an investigation, the reviewed plan ID.
-`THO_HOME` moves your run history as well as these defaults, so a lab
-that sets it starts without either. See [the selection rules](docs/investigations.md#operator-settings).
+`THO_HOME` moves your run history and drafts as well as these defaults, so
+a lab that sets it starts without any of them. See [the selection rules](docs/investigations.md#operator-settings).
 
 ## Ask for a candidate
 
@@ -200,8 +276,9 @@ tho status RUN_ID --json
 
 A finished run shows the result and bundle location immediately. Open
 `report.txt` in that directory. The ordered example should pass all six
-cases and record two timings. Bare `tho` in a terminal also lists recent
-experiments. Enter an ID to attach or **q then Enter** to quit.
+cases and record two timings. Bare `tho` in a terminal also shows the five
+newest experiments above your drafts. Enter a run ID to attach or
+**q then Enter** to quit. Enter alone refreshes the list.
 
 To try a counterexample, return to the repository root and submit the
 sorted implementation. Its receipt includes the ID and deadline. It should
@@ -220,7 +297,9 @@ tho run examples/dedup/sorted.json --out "$results/sorted" --detach --json
 | `tho run` with redirected input or output | Run in the foreground and wait for the result. Interrupting requests cancellation. |
 | `tho run --foreground` | Select foreground behavior even in a terminal. |
 | `tho run --detach` | Return the durable run ID immediately after acceptance. Add `--json` for a machine-readable receipt. |
-| Bare `tho` with either stream redirected | Print usage on stderr and exit 2. |
+| Bare `tho` with terminal input and output | Ask for a question and show recent drafts and runs. Nothing starts. |
+| `tho "SEVERAL WORDS"` with terminal input and output | Save that question as a draft and continue from there. A single word is read as a command. |
+| Either of these with a stream redirected | Print an error or usage on stderr and exit 2. Nothing is saved. |
 
 When interactive `tho run` displays a final verdict, it exits 0 for a pass
 or rejection and 1 for an unresolved result. Detaching after acceptance
@@ -291,8 +370,8 @@ Install a C compiler too. For the walkthrough, put the resulting
 The `rusqlite` dependency builds bundled SQLite so
 Linux and macOS use the same database features without a server, SQLite CLI
 or system SQLite development package.
-The `toml` dependency parses versioned definitions with Serde and rejects
-duplicate keys. The CLI never executes a configuration script.
+The `toml` dependency reads and writes versioned definitions with Serde and
+rejects duplicate keys. The CLI never executes a configuration script.
 
 ```sh
 cargo build --locked --release
@@ -399,9 +478,10 @@ and reconnection share a ten-second client wait bound.
   establish that the owner is gone.
 - Use one account on one trusted host. The private `~/.tho/` directory
   contains `runs.sqlite3`, `daemon.sock`, an endpoint identity marker and
-  your optional `environment.toml`. For isolated use, set `THO_HOME` to the
-  same absolute, private directory in each shell. It replaces both the run
-  history and the operator defaults. Its parent must exist. Use mode 0700
+  your optional `environment.toml`. Your questions are there too, in
+  `drafts.sqlite3` and `investigations/`. For isolated use, set `THO_HOME` to
+  the same absolute, private directory in each shell. It replaces the run
+  history, operator defaults and drafts. Its parent must exist. Use mode 0700
   and a short UTF-8 path that fits a Unix socket name. You can still inspect
   history with `list` and `status` at mode 0500. Restore mode 0700 on the
   original directory before resuming work.
@@ -421,9 +501,11 @@ a new experiment in a fresh one.
 For normal cleanup, check every mapped run and copy any bundles you want
 to keep. Once all work is accounted for, stop the daemon. Copy
 `environment.toml` elsewhere if you want to keep your defaults, then retire
-the private directory and its mapped private siblings together. Removing
-individual mapped journals leaves the service unable to account for those
-runs. Portable replay needs none of this private state.
+the private directory and its mapped private siblings together. **This also
+removes your drafts and personal questions.** To keep them, first copy
+`drafts.sqlite3` and `investigations/` elsewhere with every `tho` closed.
+Removing individual mapped journals leaves the service unable to account for
+those runs. Portable replay needs none of this private state.
 
 ## Inspect and recover an interrupted foreground run
 

@@ -1,12 +1,13 @@
 //! Real CLI, daemon, terminal and evaluator processes. The fixture only uses
 //! builtins of the runner's fixed /bin/sh and the test's private pseudo-terminals.
 
+#[path = "support/console.rs"]
+mod console;
+
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
+
+use console::{prompt, pty, read_until, terminal_pair, until, wait};
 
 const BIN: &str = env!("CARGO_BIN_EXE_tho");
 const RUN: [&str; 5] = ["run", "proposal.json", "--out", "result", "--detach"];
@@ -51,14 +54,6 @@ case "$1" in
 esac
 "#;
 
-fn until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !condition() {
-        assert!(Instant::now() < deadline, "checkpoint timed out");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 fn success(output: Output) -> String {
     assert!(
         output.status.success() && output.stderr.is_empty(),
@@ -67,30 +62,8 @@ fn success(output: Output) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-fn wait(child: &mut Child) {
-    until(|| child.try_wait().unwrap().is_some());
-}
-
 fn read_frame(stream: &mut (impl Read + std::os::fd::AsFd)) -> String {
     read_until(stream, "Detach with")
-}
-
-fn read_until(stream: &mut (impl Read + std::os::fd::AsFd), marker: &str) -> String {
-    fcntl_setfl(&*stream, fcntl_getfl(&*stream).unwrap() | OFlags::NONBLOCK).unwrap();
-    let mut bytes = Vec::new();
-    until(|| {
-        let mut buf = [0; 4096];
-
-        match stream.read(&mut buf) {
-            Ok(0) => panic!("unexpected EOF: {}", String::from_utf8_lossy(&bytes)),
-            Ok(n) => bytes.extend_from_slice(&buf[..n]),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-            Err(e) => panic!("{e}: {}", String::from_utf8_lossy(&bytes)),
-        }
-
-        String::from_utf8_lossy(&bytes).contains(marker)
-    });
-    String::from_utf8(bytes).unwrap()
 }
 
 struct Fixture {
@@ -277,65 +250,18 @@ impl Drop for Fixture {
     }
 }
 
-// Become a real controlling session, then replace this shell stand-in with
-// the attached client. Closing the master hangs up its foreground group.
-#[test]
-fn terminal_session() {
-    if std::env::var_os("THO_TEST_TTY").is_none() {
-        return;
-    }
-
-    rustix::process::setsid().unwrap();
-    rustix::process::ioctl_tiocsctty(io::stdin()).unwrap();
-    let args = std::env::var("THO_TEST_TTY").unwrap();
-    panic!("{}", Command::new(BIN).args(args.split_whitespace()).exec());
-}
-
-fn pty() -> (File, PathBuf) {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let name = ptsname(&master, vec![]).unwrap();
-    (
-        master.into(),
-        Path::new(std::ffi::OsStr::from_bytes(name.as_bytes())).to_owned(),
-    )
-}
-
 fn terminal(f: &Fixture, args: &str) -> (File, Child) {
     terminal_with_path(f, args, f.dir.as_os_str())
 }
 
-fn terminal_pair() -> (File, File) {
-    let (master, path) = pty();
-    let slave = File::from(
-        open(
-            path,
-            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .unwrap(),
-    );
-    (master, slave)
-}
-
 fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (File, Child) {
-    let (master, slave) = terminal_pair();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "terminal_session", "--nocapture"])
-        .current_dir(&f.dir)
-        .env_clear()
-        .env("HOME", &f.dir)
-        .env("PATH", search)
-        .env("THO_TEST_TTY", args)
-        .stdin(slave.try_clone().unwrap())
-        .stdout(slave.try_clone().unwrap())
-        .stderr(slave)
-        .spawn()
-        .unwrap();
-    (master, child)
+    let args: Vec<_> = args.split_whitespace().collect();
+    console::session(Path::new(BIN), &args, |cmd| {
+        cmd.current_dir(&f.dir)
+            .env_clear()
+            .env("HOME", &f.dir)
+            .env("PATH", search);
+    })
 }
 
 #[test]
@@ -1208,9 +1134,9 @@ fn terminal_quit_and_racing_controls_never_reopen_cancellation() {
 fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
     let f = Fixture::new();
     let (mut master, mut empty) = terminal(&f, "");
-    let hint = read_until(&mut master, "to quit");
+    let hint = prompt(&mut master, "to quit");
     assert!(
-        hint.contains("tho run") && !hint.contains("daemon"),
+        hint.contains("Type a question") && !hint.contains("daemon"),
         "{hint}"
     );
     master.write_all(b"q\n").unwrap();
@@ -1228,8 +1154,11 @@ fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
     wait(&mut run);
     assert!(run.wait().unwrap().success());
     let (mut master, mut list) = terminal(&f, "");
-    let choices = read_until(&mut master, "to quit");
+    let choices = prompt(&mut master, "to quit");
     assert!(choices.contains(&id));
+    // A missing ID keeps the prompt. A complete one follows the attach path.
+    writeln!(master, "run-{}", "0".repeat(32)).unwrap();
+    prompt(&mut master, "unknown managed run ID");
     writeln!(master, "{id}").unwrap();
     assert!(read_frame(&mut master).contains("candidate"));
     kill_process(Pid::from_child(&list), Signal::INT).unwrap();
@@ -1247,6 +1176,44 @@ fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
     );
     assert!(!f.dir.join(".tho/daemon.sock").exists());
     f.calls(5);
+}
+
+#[test]
+fn drafting_beside_a_live_run_neither_disturbs_nor_repeats_it() {
+    let f = Fixture::new();
+    let id = f.begin();
+    let before = f.status(&id);
+    let (mut master, mut menu) = terminal(&f, "");
+    assert!(prompt(&mut master, "to quit").contains(&id));
+    master.write_all(b"Why is this slow?\n").unwrap();
+    prompt(&mut master, "No research has started.");
+    master.write_all(b"r\n").unwrap();
+    prompt(&mut master, "Nothing has been approved.");
+    master.write_all(b"q\n").unwrap();
+    read_until(&mut master, "Draft kept private");
+    wait(&mut menu);
+    assert!(menu.wait().unwrap().success());
+
+    let (mut master, mut menu) = terminal(&f, "");
+    let choices = prompt(&mut master, "to quit");
+    assert!(choices.contains(&id) && choices.contains("Why is this slow?"));
+    writeln!(master, "{id}").unwrap();
+    assert!(read_frame(&mut master).contains("candidate"));
+    master.write_all(b"unfinished\x04").unwrap();
+    read_until(&mut master, &format!("tho attach {id}"));
+    wait(&mut menu);
+    assert!(menu.wait().unwrap().success());
+
+    let after = f.status(&id);
+    assert_eq!(after["attempt_id"], before["attempt_id"]);
+    assert_eq!(after["outstanding"], before["outstanding"]);
+    assert_eq!(after["deadline_unix_ms"], before["deadline_unix_ms"]);
+    assert_eq!(f.list().len(), 1);
+    f.calls(3);
+    f.release();
+    f.state(&id, "finished");
+    f.calls(5);
+    f.stop();
 }
 
 #[test]
@@ -1642,7 +1609,21 @@ fn unknown_socket_and_unresponsive_owner_are_preserved_with_bounded_waits() {
         .map(|c| c.wait_with_output().unwrap())
         .collect();
     let elapsed = start.elapsed();
+
+    // The menu says what is missing and still takes a question.
+    let start = Instant::now();
+    let (mut master, mut menu) = terminal(&f, "");
+    let front = prompt(&mut master, "to quit");
+    assert!(front.contains("Recent experiments unavailable"), "{front}");
+    master.write_all(b"Why is this slow?\n").unwrap();
+    prompt(&mut master, "No research has started.");
+    let drafting = start.elapsed();
+    master.write_all(b"q\n").unwrap();
+    wait(&mut menu);
+    assert!(menu.wait().unwrap().success());
     kill_process(pid, Signal::CONT).unwrap();
+    println!("question saved beside an unresponsive owner in {drafting:?}");
+    assert!(drafting < Duration::from_secs(8));
 
     for reply in replies {
         assert_eq!(reply.status.code(), Some(1), "{reply:?}");
@@ -1803,7 +1784,7 @@ fn cross_version() {
             .stdout(slave)
             .spawn()
             .unwrap();
-        assert!(read_until(&mut master, "to quit").contains(&id));
+        assert!(prompt(&mut master, "to quit").contains(&id));
         writeln!(master, "{id}").unwrap();
 
         if active {
