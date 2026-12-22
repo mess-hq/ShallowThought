@@ -119,6 +119,39 @@ fn a_running_owner_never_substitutes_its_own_default() {
 }
 
 #[test]
+fn an_explicit_file_bypasses_bad_settings_but_managed_work_still_needs_its_home() {
+    let f = fixture();
+    let draft = named::project(&f, false);
+    let file = f.configure("not toml");
+    let home = file.parent().unwrap();
+    let mut owner = f.serve("");
+    finish(f.client(SUBMIT).current_dir(&draft), "--environment FILE");
+
+    let explicit = format!("{SUBMIT} --environment operator.toml");
+    let receipt = status_json(f.client(&explicit).current_dir(&draft).output().unwrap());
+    let id = receipt["run_id"].as_str().unwrap();
+    f.wait_state(id, "finished");
+    owner.stop(&f);
+
+    fs::set_permissions(home, fs::Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(f.json("tho list --json")[0]["run_id"], id);
+    let status = f.json(&format!("tho status {id} --json"));
+    assert_eq!(status["service_health"], "offline");
+    let other = explicit.replace("../result", "../other");
+    finish(
+        f.client(&other).current_dir(&draft),
+        "original private home",
+    );
+    finish(
+        &mut f.client(&format!("tho resume --trust-local {id}")),
+        "original private home",
+    );
+    fs::set_permissions(home, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!f.root.path().join("other").exists());
+    f.calls(&ALL);
+}
+
+#[test]
 fn file_submissions_recovery_and_inspection_ignore_an_unusable_default() {
     let f = fixture();
     let draft = named::project(&f, false);

@@ -99,9 +99,14 @@ tho plan NAME
 tho plan NAME --environment ./other.toml
 ```
 
-An unusable file or private directory is an error. Only a missing one
-selects the built-in limits. `tho` never looks for operator settings in
-a project. **A configured worker grants no permission.** Each run still
+Only a missing home directory or default file selects the built-in limits. If the
+default file is unusable, fix it or pass `--environment FILE`. Managed
+runs still need the original private home for their history. Use a
+directory you own with mode 0700. A symlink at the home itself is refused,
+even with a trailing `/` or `/.`.
+
+`tho` never searches a project for operator defaults.
+**A configured worker grants no permission.** Each run still
 needs its provider grant and, for an investigation, the reviewed plan ID.
 `THO_HOME` moves your run history as well as these defaults, so a lab
 that sets it starts without either. See [the selection rules](docs/investigations.md#operator-settings).
@@ -386,8 +391,10 @@ and reconnection share a ten-second client wait bound.
   contains `runs.sqlite3`, `daemon.sock`, an endpoint identity marker and
   your optional `environment.toml`. For isolated use, set `THO_HOME` to the
   same absolute, private directory in each shell. It replaces both the run
-  history and the operator defaults. Its parent must exist. Use mode 0700 and a short path
-  that fits a Unix socket name. Managed paths must be UTF-8.
+  history and the operator defaults. Its parent must exist. Use mode 0700
+  and a short UTF-8 path that fits a Unix socket name. You can still inspect
+  history with `list` and `status` at mode 0500. Restore mode 0700 on the
+  original directory before resuming work.
 - The index locates runs. Each recovery journal holds progress and evidence.
   Listing reads only the requested page. Startup and admission check the
   whole history. If a mapping is unavailable or mismatched, preserve the

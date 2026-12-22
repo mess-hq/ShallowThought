@@ -27,19 +27,18 @@ impl Selected {
             return Ok(Self::Explicit(absolute(file)?));
         }
 
-        Self::home().map_err(|e| {
+        let Some(dir) = service::home(service::HomeAccess::Settings)? else {
+            return Ok(Self::BuiltIn);
+        };
+
+        Self::default_file(dir.join(FILE)).map_err(|e| {
             Error::Invalid(format!(
                 "cannot use the default environment ({e}). Correct it or select --environment FILE"
             ))
         })
     }
 
-    fn home() -> Result<Self, Error> {
-        let Some(dir) = service::home(false)? else {
-            return Ok(Self::BuiltIn);
-        };
-        let file = dir.join(FILE);
-
+    fn default_file(file: PathBuf) -> Result<Self, Error> {
         // Inspect the entry itself. Following a dangling link would report
         // it as absent and silently drop the operator's limits.
         match file.symlink_metadata() {

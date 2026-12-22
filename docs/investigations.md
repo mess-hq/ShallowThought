@@ -130,8 +130,8 @@ Choose limits and an optional worker once in your private home, or per
 command. The first source that applies is the only one used.
 
 1. **`--environment FILE`.** Relative to the submitting shell's directory.
-   The private home is never read, even if it is unusable. A missing or
-   invalid file is an error. A file with only limits selects no worker.
+   This skips the default settings file. A missing or invalid explicit file
+   is an error. A file with only limits selects no worker.
 2. **`environment.toml` in the private home.** This is `$THO_HOME` when
    set, otherwise `$HOME/.tho`. `THO_HOME` replaces the normal home
    completely.
@@ -140,11 +140,20 @@ command. The first source that applies is the only one used.
 
 Lookup creates nothing. It never searches the working directory, its
 parents or the checkout, and it ignores `env.toml`. The private home must
-be an absolute path to a directory you own with mode 0700. The default must
-be a regular file. A link, even a dangling one, a directory, a malformed
-file or an unusable home stops the command. Correct the reported location
-or select a file explicitly. With neither `HOME` nor `THO_HOME` set, select
-a file explicitly.
+be an absolute path to a directory you own with mode 0700. The default
+must be a regular file. Both entries reject symlinks, including dangling
+links. A trailing `/` or `/.` on the home makes no difference. Parent
+directories may be symlinks.
+
+If the default file is unusable, correct it or pass `--environment FILE`.
+With an explicit file, `plan` and `validate` work even if neither `HOME`
+nor `THO_HOME` is set. So does `run --foreground` for a supplied candidate.
+
+Managed submissions and resumes need the private home for run history even
+with an explicit file. This includes foreground assignments and investigations.
+If the home is unusable, restore the original directory and its permissions
+before retrying. At mode 0500 you can still inspect history with `list` and
+`status`.
 
 `validate` and `plan` show the source and the selected path. `plan --json`
 includes only `environment_source` (`explicit`, `home` or `built-in`). The

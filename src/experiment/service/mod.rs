@@ -32,6 +32,16 @@ const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
 pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Only managed work creates the home. A read-only history can still be
+/// inspected, but cannot supply defaults for new work.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HomeAccess {
+    Inspect,
+    Settings,
+    Manage,
+}
+
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
 // of a Request, Reply or Snapshot changes. Version 7 carries ordered
@@ -176,24 +186,28 @@ pub(crate) fn run_id(argument: &Path) -> Option<String> {
     (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| text.to_owned())
 }
 
-// Everything private to one operator: run history, the service and optional
-// default settings. Lookup alone must never create it.
-pub(super) fn home(create: bool) -> Result<Option<PathBuf>, Error> {
+pub(super) fn home(access: HomeAccess) -> Result<Option<PathBuf>, Error> {
+    let remedy = "Restore the original private home for managed runs";
+
     let dir = match std::env::var_os("THO_HOME") {
         Some(dir) => PathBuf::from(dir),
-        None => {
-            PathBuf::from(std::env::var_os("HOME").ok_or_else(|| invalid("set HOME or THO_HOME"))?)
-                .join(".tho")
-        }
+        None => PathBuf::from(
+            std::env::var_os("HOME")
+                .ok_or_else(|| invalid(format!("set HOME or THO_HOME. {remedy}")))?,
+        )
+        .join(".tho"),
     };
 
-    let unusable = |reason: &dyn std::fmt::Display| invalid(format!("{dir:?}: {reason}"));
+    // A trailing slash or /. makes even lstat follow the final link. Strip
+    // them without resolving parent links or changing the meaning of "..".
+    let dir: PathBuf = dir.components().collect();
+    let unusable = |reason: &dyn std::fmt::Display| invalid(format!("{dir:?}: {reason}. {remedy}"));
 
     if !dir.is_absolute() {
         return Err(unusable(&"use an absolute path for the private home"));
     }
 
-    if create
+    if access == HomeAccess::Manage
         && let Err(e) = DirBuilder::new().mode(0o700).create(&dir)
         && e.kind() != io::ErrorKind::AlreadyExists
     {
@@ -202,24 +216,26 @@ pub(super) fn home(create: bool) -> Result<Option<PathBuf>, Error> {
 
     let meta = match dir.symlink_metadata() {
         Ok(meta) => meta,
-        Err(e) if !create && e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if access != HomeAccess::Manage && e.kind() == io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
         Err(e) => return Err(unusable(&e)),
     };
 
-    if !meta.is_dir()
-        || meta.mode() & 0o077 != 0
-        || meta.uid() != rustix::process::geteuid().as_raw()
-    {
+    let mode = meta.mode() & 0o777;
+    let allowed = mode == 0o700 || (access == HomeAccess::Inspect && mode == 0o500);
+
+    if !meta.is_dir() || !allowed || meta.uid() != rustix::process::geteuid().as_raw() {
         return Err(unusable(
-            &"the private home must be a directory owned by this user (mode 0700)",
+            &"use a directory you own (mode 0700) as the private home, never a symlink",
         ));
     }
 
-    Ok(Some(dir.canonicalize()?))
+    dir.canonicalize().map(Some).map_err(|e| unusable(&e))
 }
 
 fn private_home() -> Result<PathBuf, Error> {
-    home(true)?.ok_or_else(|| invalid("cannot create private experiment history"))
+    home(HomeAccess::Manage)?.ok_or_else(|| invalid("cannot create private experiment history"))
 }
 
 pub(crate) fn candidate(id: String) -> Result<String, Error> {

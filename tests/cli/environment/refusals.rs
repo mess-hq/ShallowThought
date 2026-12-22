@@ -5,9 +5,10 @@ use std::os::unix::fs::symlink;
 
 const ID: &str = "run-0123456789abcdef0123456789abcdef";
 const REMEDY: &str = "--environment FILE";
+const RESTORE: &str = "original private home";
 
 /// Checks every command that needs the default, then those that must not.
-fn unusable(lab: &Lab, configure: impl Fn(&mut Command), location: &str) {
+fn unusable(lab: &Lab, configure: impl Fn(&mut Command), location: &str, remedy: &str) {
     let before = lab.entries();
 
     let command = |args: &[&str]| {
@@ -20,6 +21,7 @@ fn unusable(lab: &Lab, configure: impl Fn(&mut Command), location: &str) {
         &["plan", "ordered"][..],
         &["plan", "ordered", "--json"],
         &["validate"],
+        &["run", "ordered", "--out", "result", "--foreground"],
         &["run", "ordered", "--out", "result", "--detach"],
         &["run", "ordered", "--out", "result", "--allow-codex"],
         &["preflight", "claude"],
@@ -28,9 +30,10 @@ fn unusable(lab: &Lab, configure: impl Fn(&mut Command), location: &str) {
     ] {
         let error = refused(&mut command(args), 1);
         assert!(
-            error.contains(location) && error.contains(REMEDY),
+            error.contains(location) && error.contains(remedy),
             "{location}: {error}"
         );
+        assert_eq!(error.contains(REMEDY), remedy == REMEDY, "{error}");
         assert!(!error.contains(PRIVATE), "{error}");
     }
 
@@ -63,14 +66,14 @@ fn an_invalid_default_is_reported_and_never_replaced() {
         format!("version = 1\n{}", "#".repeat(65 * 1024)),
     ] {
         fs::write(&file, settings).unwrap();
-        unusable(&lab, |_| {}, "environment.toml");
+        unusable(&lab, |_| {}, "environment.toml", REMEDY);
     }
 
     fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
 
     // A privileged user can still read the file, so the case cannot arise.
     if fs::File::open(&file).is_err() {
-        unusable(&lab, |_| {}, "environment.toml");
+        unusable(&lab, |_| {}, "environment.toml", REMEDY);
     }
 }
 
@@ -82,13 +85,13 @@ fn links_and_directories_never_stand_in_for_the_default() {
     fs::write(&target, limits(280)).unwrap();
     fs::remove_file(&file).unwrap();
     symlink(&target, &file).unwrap();
-    unusable(&lab, |_| {}, "environment.toml");
+    unusable(&lab, |_| {}, "environment.toml", REMEDY);
     // A dangling link is a mistake to report, not an absent file.
     fs::remove_file(&target).unwrap();
-    unusable(&lab, |_| {}, "environment.toml");
+    unusable(&lab, |_| {}, "environment.toml", REMEDY);
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    unusable(&lab, |_| {}, "environment.toml");
+    unusable(&lab, |_| {}, "environment.toml", REMEDY);
 }
 
 #[test]
@@ -102,16 +105,21 @@ fn an_unsafe_private_home_is_reported_and_never_replaced() {
     fs::write(lab.path("file"), "").unwrap();
     lab.private("open", &limits(260));
     fs::set_permissions(lab.path("open"), fs::Permissions::from_mode(0o755)).unwrap();
+    lab.private("readonly", &limits(260));
+    fs::set_permissions(lab.path("readonly"), fs::Permissions::from_mode(0o500)).unwrap();
 
-    for name in ["link", "dangling", "file", "open", "file/below"] {
+    for name in ["link", "dangling", "file", "open", "readonly", "file/below"] {
         unusable(
             &lab,
             |cmd| {
                 cmd.env("THO_HOME", lab.path(name));
             },
             name,
+            RESTORE,
         );
     }
+
+    fs::set_permissions(lab.path("readonly"), fs::Permissions::from_mode(0o700)).unwrap();
 
     for relative in ["", "closed"] {
         unusable(
@@ -120,6 +128,7 @@ fn an_unsafe_private_home_is_reported_and_never_replaced() {
                 cmd.env("THO_HOME", relative);
             },
             "absolute path",
+            RESTORE,
         );
     }
 
@@ -129,7 +138,82 @@ fn an_unsafe_private_home_is_reported_and_never_replaced() {
             cmd.env_remove("HOME");
         },
         "set HOME or THO_HOME",
+        RESTORE,
     );
+}
+
+#[test]
+fn trailing_separators_and_dots_preserve_the_home_entry() {
+    let lab = Lab::new();
+    lab.private("parent/closed", &limits(260));
+    symlink("parent", lab.path("alias")).unwrap();
+    symlink("parent/closed", lab.path("link")).unwrap();
+    symlink("nowhere", lab.path("dangling")).unwrap();
+    let before = lab.entries();
+
+    for suffix in ["/", "/.", "//./"] {
+        let command = |name: &str| {
+            let mut cmd = lab.cmd("project", &["plan", "ordered", "--json"]);
+            cmd.env("THO_HOME", lab.path(&format!("{name}{suffix}")));
+            cmd
+        };
+
+        for name in ["parent/closed", "alias/closed"] {
+            assert_eq!(ceiling(&plan(&mut command(name))), ("home", 260));
+        }
+
+        assert_eq!(ceiling(&plan(&mut command("missing"))), ("built-in", 300));
+
+        for name in ["dangling", "link"] {
+            let error = refused(&mut command(name), 1);
+            assert!(error.contains(name) && error.contains(RESTORE), "{error}");
+        }
+    }
+
+    assert_eq!(lab.entries(), before);
+}
+
+#[test]
+fn an_explicit_worker_file_cannot_bypass_a_linked_run_history() {
+    let lab = Lab::new();
+    lab.research();
+    lab.private("closed", &limits(260));
+    symlink("closed", lab.path("link")).unwrap();
+    symlink("nowhere", lab.path("dangling")).unwrap();
+    fs::write(lab.path("research/operator.toml"), lab.codex()).unwrap();
+    let selection = ["quoting", "--environment", "operator.toml"];
+    let reviewed = lab.plan("research", &selection);
+    let id = reviewed["plan_id"].as_str().unwrap();
+    let before = lab.entries();
+
+    for mode in ["--foreground", "--detach"] {
+        let args = [
+            &["run"][..],
+            &selection,
+            &[
+                "--approve-plan",
+                id,
+                "--allow-provider",
+                "codex",
+                "--out",
+                "result",
+                mode,
+            ],
+        ]
+        .concat();
+
+        for name in ["link/.", "dangling/"] {
+            let mut run = lab.cmd("research", &args);
+            let error = refused(run.env("THO_HOME", lab.path(name)), 1);
+            assert!(
+                error.contains(RESTORE) && !error.contains(REMEDY),
+                "{error}"
+            );
+        }
+    }
+
+    // A worker launch, daemon startup or accepted run leaves a new entry.
+    assert_eq!(lab.entries(), before);
 }
 
 #[test]
