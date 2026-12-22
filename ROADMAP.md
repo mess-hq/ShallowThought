@@ -118,6 +118,11 @@ the oldest key. The rejection stands and the cause stays open. The owner
 can recover the last choice without the worker. A copied v8 bundle
 reconstructs the full sequence without executing code.
 
+**Configure once (ST.2e.1).** Keep limits and a preferred worker in one
+[private default](docs/investigations.md#operator-settings) across projects.
+Previews name the source. A flag overrides it for one command and `THO_HOME`
+isolates a lab. Provider grants and plan approvals stay explicit.
+
 **Open question.** Can a live worker invent a useful rival? The double
 supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md#open-question)
 needs separate approval. These development controls remain outside any

@@ -130,7 +130,7 @@ class Trial:
         checked(answer["source"].encode(), self.approved)
         self.info["calls_before_approval"] = calls(self.root)
         self.phase("review")
-        self.info.update(ordinary.submit(self.root, answer, self.approved, deadline, self.env))
+        self.info.update(ordinary.submit(self.root, answer, self.approved, deadline, self.env["PATH"]))
 
     def managed(self):
         root = self.root

@@ -32,7 +32,6 @@ def setup(root, control):
     for name in ("cache.toml", "baseline.go", "evaluator.go", "contract.json"):
         shutil.copyfile(HERE / name, project / name)
     shutil.copyfile(HERE.parent / "dedup/evaluate.sh", project / "evaluate.sh")
-    shutil.copyfile(HERE.parent / "research-follow-up/operator.toml", project / "operator.toml")
     (project / "tho.toml").write_text(
         'version = 1\nname = "cache"\nsource = "."\n[campaigns]\ncache = "cache.toml"\n'
         '[evaluators]\ntrace = "trace.toml"\n')
@@ -46,6 +45,10 @@ def setup(root, control):
         cases[-1]["name"] = "a7"
         cases[:-1] = reversed(cases[:-1])
         path.write_text(json.dumps(data) + "\n")
+    # Select the double through the lab's own private home, never the project.
+    home = root / ".tho"
+    home.mkdir(mode=0o700)
+    shutil.copyfile(HERE.parent / "research-follow-up/operator.toml", home / "environment.toml")
     path = tools(root / "tools")
     double = root / "tools/research-double"
     shutil.copyfile(HERE / "double.py", double)

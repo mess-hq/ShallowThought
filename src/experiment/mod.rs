@@ -48,15 +48,19 @@ pub enum Error {
     #[error("resume with a provider grant or --candidate-sha256 requires a managed run ID")]
     ManagedIdRequired,
     #[error(
-        "--project and --environment require a campaign name. Omit them and --approve-plan for a JSON path"
+        "--project, --environment and provider grants require a campaign name. Omit them and --approve-plan for a JSON path"
     )]
     CampaignOptionsOnFile,
     #[error("review 'tho plan' and supply --approve-plan with the matching investigation plan ID")]
     PlanApproval,
     #[error(
-        "only research campaigns combine local approval with --allow-provider codex --environment FILE"
+        "only research campaigns combine local approval with --allow-provider codex and a matching Codex environment"
     )]
     ResearchApproval,
+    #[error(
+        "no environment selects a provider. Configure environment.toml in ~/.tho (or THO_HOME) or use --environment FILE"
+    )]
+    EnvironmentRequired,
     #[error("--approve-plan requires a campaign with an investigation")]
     UnexpectedPlanApproval,
     #[error("investigation deadline expired before admission")]

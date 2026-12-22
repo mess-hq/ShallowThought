@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::transport::{Failure, Identity, UNKNOWN, call};
 use super::{
-    Error, Ready, Reply, Request, SOCKET, TIMEOUT, executable, home, invalid, protocol,
+    Error, HomeAccess, Ready, Reply, Request, SOCKET, TIMEOUT, executable, home, invalid, protocol,
     registry::Registry, view,
 };
 
@@ -210,12 +210,19 @@ fn interact(request: &Request, ensure: bool) -> Result<Reply, Error> {
         _ => e,
     };
     let attaching = matches!(request, Request::Attach(_));
-    let Some(dir) = home(ensure && !attaching).map_err(unsent)? else {
+
+    let access = if ensure && !attaching {
+        HomeAccess::Manage
+    } else {
+        HomeAccess::Inspect
+    };
+
+    let Some(dir) = home(access).map_err(unsent)? else {
         return offline(None, request);
     };
     // A compatible owner can reconcile and display its own evidence. Asking
     // it to retire here would conflict with the menu's live observation.
-    let executable = (ensure && !attaching)
+    let executable = (access == HomeAccess::Manage)
         .then(executable)
         .transpose()
         .map_err(unsent)?;

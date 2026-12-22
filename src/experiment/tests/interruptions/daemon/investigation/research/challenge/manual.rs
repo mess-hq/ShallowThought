@@ -33,16 +33,11 @@ fn freeze(f: &Fixture) -> (Store, Box<Launch>) {
     fs::write(path, contract.to_string()).unwrap();
     let project = project.join("tho.toml");
     let operator = root.join("operator.toml");
-    let preview = definition::preview(
-        Some(project.clone()),
-        Some(operator.clone()),
-        "choose",
-        true,
-    )
-    .unwrap();
+    let selected = Selected::Explicit(operator.clone());
+    let preview = definition::preview(Some(project.clone()), &selected, "choose", true).unwrap();
     let plan: Value = serde_json::from_str(&preview).unwrap();
     let id = plan["plan_id"].as_str().unwrap();
-    let launch = definition::launch(&operator, Provider::Codex).unwrap();
+    let launch = definition::launch(&selected, Provider::Codex).unwrap();
     let source = Source::Named {
         project,
         campaign: "choose".into(),

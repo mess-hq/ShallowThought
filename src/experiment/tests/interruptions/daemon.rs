@@ -2,7 +2,9 @@
 //! Only the library test executable has the checkpoint handshake.
 
 use super::*;
+use crate::experiment::definition::Selected;
 
+mod environment;
 mod generated;
 mod investigation;
 mod named;
@@ -153,6 +155,15 @@ fn replay_pair(dest: &Path, go: bool, passing: &str, rejected: &str) {
 }
 
 impl Fixture {
+    /// Writes the operator's default for clients whose HOME is this root.
+    fn configure(&self, settings: &str) -> PathBuf {
+        let home = self.root.path().join(".tho");
+        fs::create_dir_all(&home).unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(home.join("environment.toml"), settings).unwrap();
+        home.join("environment.toml")
+    }
+
     fn client(&self, args: &str) -> Command {
         let mut cmd = self.cmd("cli");
         cmd.env("HOME", self.root.path())

@@ -39,12 +39,19 @@ fn expected(plan: &Value, probe: &str) -> Vec<Value> {
     log
 }
 
+/// Makes the lab's default the client's, so submissions need no flag.
+fn adopt(f: &Fixture, lab: &Path) -> Selected {
+    let home = f.root.path().join(".tho");
+    fs::rename(lab.join(".tho"), &home).unwrap();
+    Selected::Home(home.join("environment.toml"))
+}
+
 fn recovered(control: &str, probe: &str, survivor: &str, research: bool) {
     let (script, checkpoint, flags) = if research {
         (
             "examples/research-follow-up/lab.py",
             "research-committed",
-            "--environment lab/project/operator.toml --allow-provider codex",
+            "--allow-provider codex",
         )
     } else {
         ("examples/follow-up/prepare.py", "selected", "")
@@ -60,9 +67,15 @@ fn recovered(control: &str, probe: &str, survivor: &str, research: bool) {
     assert!(prepared.success());
     let draft = lab.join("project");
     let wrapper = lab.join("tools");
-    let operator = research.then(|| draft.join("operator.toml"));
+
+    let operator = if research {
+        adopt(&f, &lab)
+    } else {
+        Selected::BuiltIn
+    };
+
     let preview =
-        definition::preview(Some(draft.join("tho.toml")), operator, "quoting", true).unwrap();
+        definition::preview(Some(draft.join("tho.toml")), &operator, "quoting", true).unwrap();
     let plan: Value = serde_json::from_str(&preview).unwrap();
     let mut expected = expected(&plan, probe);
 
@@ -102,6 +115,7 @@ fn recovered(control: &str, probe: &str, survivor: &str, research: bool) {
     if research {
         check_turn(&before, &wrapper);
         fs::remove_file(wrapper.join("research-double")).unwrap();
+        fs::remove_file(f.root.path().join(".tho/environment.toml")).unwrap();
     }
 
     let offline = f.json(&format!("tho status {id} --json"));
@@ -240,7 +254,7 @@ fn cache_go_owner_loss_after_reopening() {
     let wrapper = lab.join("tools");
     let preview = definition::preview(
         Some(draft.join("tho.toml")),
-        Some(draft.join("operator.toml")),
+        &adopt(&f, &lab),
         "cache",
         true,
     )
@@ -250,7 +264,7 @@ fn cache_go_owner_loss_after_reopening() {
     let checkpoint = "research-committed-3";
     let mut owner = f.serve(checkpoint);
     let submit = format!(
-        "tho run cache --project lab/project/tho.toml --approve-plan {} --environment lab/project/operator.toml --allow-provider codex --out result --detach --json",
+        "tho run cache --project lab/project/tho.toml --approve-plan {} --allow-provider codex --out result --detach --json",
         plan["plan_id"].as_str().unwrap()
     );
     let receipt = status_json(
@@ -276,6 +290,7 @@ fn cache_go_owner_loss_after_reopening() {
     owner.crash();
     fs::remove_dir_all(&draft).unwrap();
     fs::remove_file(wrapper.join("research-double")).unwrap();
+    fs::remove_file(f.root.path().join(".tho/environment.toml")).unwrap();
     let offline = f.json(&format!("tho status {id} --json"));
     assert_eq!(offline["service_health"], "offline");
     assert_eq!(offline["finding"], before["finding"]);

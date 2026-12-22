@@ -1,8 +1,10 @@
 //! Authoring files are read only for inspection and new submissions.
 //! A service request carries the client's selection, never the client's cwd.
 
+mod environment;
 mod pinned;
 mod starter;
+pub(crate) use environment::{Selected, launch};
 pub(crate) use starter::init;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,9 +16,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::bundle::{Checks, FILE_LIMIT, Material, Submission, digest, parent, read};
 use super::plan::{Effective, Plan, Sources, valid_name};
-use super::process::{BUDGET, LIMIT, search_path};
-use super::worker::{self, Assignment, EVENT_LIMIT, Launch, Operator, Provider, Runtime};
+use super::process::{LIMIT, search_path};
+use super::worker::{self, Assignment, EVENT_LIMIT, Launch, Provider, Runtime};
 use super::{Error, Experiment, Step, investigation};
+use environment::Environment;
 
 const DEFINITION_LIMIT: usize = 64 * 1024;
 
@@ -56,120 +59,6 @@ struct Task {
 struct Evaluator {
     version: u32,
     contract: PathBuf,
-}
-
-#[derive(Deserialize)]
-struct Environment {
-    version: u32,
-    max_elapsed_seconds: Option<u64>,
-    worker: Option<String>,
-    #[serde(flatten, deserialize_with = "provider_table")]
-    provider: Option<Operator>,
-}
-
-// Flattening Option<Operator> directly would treat a malformed provider
-// table as absent, which could silently admit a scripted worker instead.
-fn provider_table<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Operator>, D::Error> {
-    use serde::de::Error as _;
-    let fields = toml::Table::deserialize(de)?;
-    let Some(key) = fields.keys().next() else {
-        return Ok(None);
-    };
-
-    if fields.len() != 1 {
-        return Err(D::Error::custom("expected at most one provider table"));
-    }
-
-    let label = if valid_name(key) {
-        key.as_str()
-    } else {
-        "provider"
-    }
-    .to_owned();
-    toml::Value::Table(fields)
-        .try_into()
-        .map(Some)
-        .map_err(|_| D::Error::custom(format!("unknown field or invalid settings for {label}")))
-}
-
-impl Environment {
-    fn read(file: &Path) -> Result<(Self, String), Error> {
-        let (env, hash) = definition::<Self>(file)?;
-        version(file, env.version)?;
-
-        if env
-            .max_elapsed_seconds
-            .is_some_and(|s| !(1..=BUDGET.as_secs()).contains(&s))
-        {
-            return Err(invalid(
-                file,
-                "max_elapsed_seconds",
-                format!("use 1–{} seconds", BUDGET.as_secs()),
-            ));
-        }
-
-        Ok((env, hash))
-    }
-
-    fn runtime(&self, file: &Path) -> Result<Option<Runtime>, Error> {
-        let mismatch = || {
-            invalid(
-                file,
-                "worker",
-                "select one worker and its matching settings table",
-            )
-        };
-        match (self.worker.as_deref(), &self.provider) {
-            (None, None) => Ok(None),
-            (Some("scripted-ordered"), None) => Ok(Some(Runtime::ScriptedOrdered {})),
-            (Some("scripted-sorted"), None) => Ok(Some(Runtime::ScriptedSorted {})),
-            (Some(name), Some(config)) => {
-                let runtime = config
-                    .runtime()
-                    .map_err(|reason| invalid(file, "worker", reason))?;
-
-                if runtime.name() != name {
-                    return Err(mismatch());
-                }
-
-                Ok(Some(runtime))
-            }
-            _ => Err(mismatch()),
-        }
-    }
-}
-
-// Only explicit preflight or generation requests capture the caller's CLI
-// location and login directory. Neither belongs in a plan or journal.
-pub(crate) fn launch(file: &Path, grant: Provider) -> Result<Box<Launch>, Error> {
-    let (env, _) = Environment::read(file)?;
-    let selected = env.runtime(file)?;
-    let mismatch = || {
-        invalid(
-            file,
-            "worker",
-            format!(
-                "{} requires a matching {} environment",
-                grant.info().grant,
-                grant.info().label
-            ),
-        )
-    };
-
-    if selected
-        .as_ref()
-        .and_then(Runtime::live)
-        .is_none_or(|live| live.provider != grant)
-    {
-        return Err(mismatch());
-    }
-
-    let config = env.provider.ok_or_else(mismatch)?;
-    Ok(Box::new(Launch::new(
-        grant,
-        config,
-        env.max_elapsed_seconds,
-    )?))
 }
 
 fn invalid(path: &Path, field: &str, reason: impl std::fmt::Display) -> Error {
@@ -212,10 +101,24 @@ fn definition<T: DeserializeOwned>(path: &Path) -> Result<(T, String), Error> {
         invalid(
             path,
             &format!("fix the v1 TOML definition{line}"),
-            e.to_string().trim(),
+            without_value(e.to_string().trim()),
         )
     })?;
     Ok((value, digest(&bytes)))
+}
+
+// A type mismatch quotes the rejected value, which can be private. Keep what
+// was expected. A string can contain the same words, so take the last match.
+fn without_value(message: &str) -> &str {
+    let quoted = ["invalid type: ", "invalid value: "];
+
+    if !quoted.iter().any(|prefix| message.starts_with(prefix)) {
+        return message;
+    }
+
+    message
+        .rfind("expected ")
+        .map_or("use the documented type", |start| &message[start..])
 }
 
 fn version(path: &Path, number: u32) -> Result<(), Error> {
@@ -280,7 +183,8 @@ impl Source {
         approve_plan: Option<String>,
     ) -> Result<Self, Error> {
         let name = argument.to_str().filter(|s| valid_name(s));
-        let options = project.is_some() || environment.is_some() || approve_plan.is_some();
+        let options =
+            project.is_some() || environment.is_some() || grant.is_some() || approve_plan.is_some();
 
         let file = || {
             if options {
@@ -306,6 +210,7 @@ impl Source {
 
                 // Operator limits apply only to campaigns, so the file
                 // reading would be a usage error rather than an alternative.
+                // A default in the private home does not express that choice.
                 if environment.is_none() {
                     return Err(Error::AmbiguousSubmission {
                         campaign: campaign.to_owned(),
@@ -313,23 +218,22 @@ impl Source {
                     });
                 }
 
-                path
+                Some(path)
             }
-            project => project_path(project)?,
+            project => project,
         };
+
+        // Only a campaign has operator settings. An unusable default must
+        // not affect a file submission.
+        let selected = Selected::resolve(environment)?;
         Ok(Self::Named {
-            project,
+            launch: grant
+                .map(|provider| launch(&selected, provider))
+                .transpose()?,
+            project: project_path(project)?,
             campaign: campaign.to_owned(),
             approve_plan,
-            launch: grant
-                .map(|provider| {
-                    let file = environment.as_deref().ok_or_else(|| {
-                        Error::Invalid("generation requires --environment".into())
-                    })?;
-                    launch(file, provider)
-                })
-                .transpose()?,
-            environment: environment.map(absolute).transpose()?,
+            environment: selected.path().map(Path::to_owned),
         })
     }
 
@@ -560,7 +464,7 @@ impl<'a> ProjectFiles<'a> {
                     invalid(
                         &file,
                         "assignment",
-                        "enable a scripted worker or a CLI provider explicitly with --environment FILE",
+                        "enable a scripted worker or a CLI provider explicitly in environment.toml under ~/.tho (or THO_HOME) or with --environment FILE",
                     )
                 })?;
                 let assignment = Assignment {
@@ -682,12 +586,9 @@ impl<'a> ProjectFiles<'a> {
     }
 }
 
-pub(crate) fn validate(
-    project: Option<PathBuf>,
-    environment: Option<PathBuf>,
-) -> Result<String, Error> {
+pub(crate) fn validate(project: Option<PathBuf>, environment: &Selected) -> Result<String, Error> {
     let path = project_path(project)?;
-    let files = ProjectFiles::open(&path, environment.as_deref())?;
+    let files = ProjectFiles::open(&path, environment.path())?;
     let mut selected = BTreeSet::new();
 
     for name in files.project.campaigns.keys() {
@@ -702,7 +603,7 @@ pub(crate) fn validate(
     }
 
     Ok(format!(
-        "Valid project {} — campaigns: {}",
+        "Valid project {} — campaigns: {}\n{}",
         files.project.name,
         files
             .project
@@ -710,18 +611,19 @@ pub(crate) fn validate(
             .keys()
             .cloned()
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", "),
+        environment.describe()
     ))
 }
 
 pub(crate) fn preview(
     project: Option<PathBuf>,
-    environment: Option<PathBuf>,
+    environment: &Selected,
     name: &str,
     json: bool,
 ) -> Result<String, Error> {
     let path = project_path(project)?;
-    let files = ProjectFiles::open(&path, environment.as_deref())?;
+    let files = ProjectFiles::open(&path, environment.path())?;
     let (material, plan) = files.resolve(name, &search_path())?;
     let effective = &plan.effective;
     let contract = material.contract();
@@ -757,6 +659,7 @@ pub(crate) fn preview(
             probes: Option<&'a [super::evaluate::Case]>,
             workload: &'a serde_json::Value,
             limit_sources: serde_json::Value,
+            environment_source: &'static str,
             timing: &'static str,
             execution: serde_json::Value,
             runtime: serde_json::Value,
@@ -775,6 +678,7 @@ pub(crate) fn preview(
                 "max_elapsed_seconds": ceiling, "budget_seconds": budget,
                 "output_bytes_per_stream": "built-in per step"
             }),
+            environment_source: environment.source(),
             timing: if inquiry.is_some() { "never" } else { "only after both correctness checks pass" },
             execution: serde_json::json!({ "trust": "local", "sandbox": false, "memory_limit": false, "network_isolation": false }),
             runtime: serde_json::json!({ "run_id": null, "deadline_unix_ms": null, "tool_version": null, "result": null }),
@@ -819,6 +723,7 @@ pub(crate) fn preview(
             effective.project, effective.campaign
         ),
         format!("Plan ID      {}", plan.plan_id),
+        environment.describe(),
     ];
 
     if let Some(task) = &effective.assignment {

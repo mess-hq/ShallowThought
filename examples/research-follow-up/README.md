@@ -41,28 +41,33 @@ root's shell. Keep the printed directory name for the next terminal.
 work=$(mktemp -d)
 python3 -B examples/research-follow-up/lab.py wrong "$work/lab"
 printf '%s\n' "$work"
-target/release/tho plan quoting --project "$work/lab/project/tho.toml" \
-  --environment "$work/lab/project/operator.toml"
+export THO_HOME="$work/lab/.tho"
+target/release/tho plan quoting --project "$work/lab/project/tho.toml"
 ```
+
+The lab has its own private home. `THO_HOME` selects the double from
+`environment.toml` there in place of your normal defaults and keeps this run
+out of your history. The preview shows `home` and that path.
 
 Review the inputs and replace `ID` with the printed plan ID. The restricted
 PATH below selects the disposable double and the logging Go wrapper.
 The two flags approve local checks and that worker separately.
 
 ```sh
-THO_HOME="$work/.tho" HOME="$work" PATH="$work/lab/tools:$work/lab/tools/local" \
+HOME="$work" PATH="$work/lab/tools:$work/lab/tools/local" \
   target/release/tho run quoting --project "$work/lab/project/tho.toml" \
-  --environment "$work/lab/project/operator.toml" --approve-plan ID \
-  --allow-provider codex --out "$work/bundle" --detach --json
+  --approve-plan ID --allow-provider codex --out "$work/bundle" --detach --json
 ```
 
 After the receipt you can close the terminal. From the repository root
-in a new shell, set `work` to the saved directory. Substitute the returned
-run ID and wait for `finished` before stopping the lab owner.
+in a new shell, set `work` to the saved directory and select the same lab.
+Substitute the returned run ID and wait for `finished` before stopping the
+lab owner.
 
 ```sh
-THO_HOME="$work/.tho" target/release/tho status RUN_ID
-THO_HOME="$work/.tho" target/release/tho daemon stop
+export THO_HOME="$work/lab/.tho"
+target/release/tho status RUN_ID
+target/release/tho daemon stop
 target/release/tho verify "$work/bundle"
 ```
 
@@ -107,5 +112,7 @@ before retrying.
 
 See [the approval and recovery contract](../../docs/investigations.md#ask-for-explanations)
 for a named project. The [operator file](operator.toml) here selects only
-the offline double. These known controls are excluded from future comparisons.
+the offline double. Each lab installs it as `environment.toml` in its private
+home, so no command needs `--environment`. The driver also passes the same file
+explicitly once and requires an identical plan. These known controls are excluded from future comparisons.
 Whether a live model can propose a useful distinction remains untested.

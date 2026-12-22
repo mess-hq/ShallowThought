@@ -105,7 +105,7 @@ fn project(candidate: &str, campaign: &str) -> Fixture {
 fn approved_run(f: &Fixture) -> String {
     let plan = definition::preview(
         Some(f.root.path().join("source/tho.toml")),
-        None,
+        &Selected::BuiltIn,
         "choose",
         true,
     )

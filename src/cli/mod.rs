@@ -13,7 +13,7 @@ use clap::{Parser, Subcommand};
 
 use crate::experiment::{
     VerifyView,
-    definition::{self, Source},
+    definition::{self, Selected, Source},
     escape::displayed,
     service::{self, Control, Request},
     worker::Provider,
@@ -98,7 +98,7 @@ struct Selection {
     /// Select this project file instead of the nearest ancestor tho.toml.
     #[arg(long, value_name = "FILE")]
     project: Option<PathBuf>,
-    /// Apply operator limits and optional worker selection.
+    /// Use only this operator file instead of environment.toml in ~/.tho or THO_HOME.
     #[arg(long, value_name = "FILE")]
     environment: Option<PathBuf>,
 }
@@ -107,10 +107,10 @@ struct Selection {
 #[group(id = "generation", multiple = false)]
 struct Generation {
     /// Authorize one generation or the reviewed Codex research turns (up to three with challenge-v1).
-    #[arg(long, value_enum, requires = "environment")]
+    #[arg(long, value_enum)]
     allow_provider: Option<Provider>,
     /// Legacy Codex generation alias. Research requires --allow-provider codex.
-    #[arg(long, requires = "environment")]
+    #[arg(long)]
     allow_codex: bool,
 }
 
@@ -164,9 +164,10 @@ enum Command {
         /// Provider with a built-in login check (currently claude).
         #[arg(value_enum, hide_possible_values = true)]
         provider: Provider,
-        /// Operator file selecting the trusted CLI executable.
+        /// Operator file selecting the trusted CLI executable. Defaults to
+        /// environment.toml in ~/.tho or THO_HOME.
         #[arg(long, value_name = "FILE")]
-        environment: PathBuf,
+        environment: Option<PathBuf>,
     },
     /// Preview a named campaign without running any code.
     Plan {
@@ -261,7 +262,8 @@ enum Command {
         candidate_sha256: Option<String>,
         #[command(flatten)]
         generation: Generation,
-        /// Supply the original operator selection for an unstarted worker turn.
+        /// Match the original operator settings for an unstarted worker turn.
+        /// Defaults to environment.toml in ~/.tho or THO_HOME.
         #[arg(long, requires = "generation", value_name = "FILE")]
         environment: Option<PathBuf>,
         #[arg(value_name = "OUT_OR_RUN_ID")]
@@ -358,12 +360,13 @@ where
         Err(error) => {
             // An error can quote a damaged file, a path or a tool's output.
             let _ = writeln!(err, "tho: {}", displayed(&error.to_string()));
-            // Both are resolved by changing the arguments, not the files.
+            // Resolved by changing the arguments rather than the inputs.
             match error {
                 Error::Experiment(
                     crate::experiment::Error::CampaignOptionsOnFile
                     | crate::experiment::Error::PlanApproval
                     | crate::experiment::Error::ResearchApproval
+                    | crate::experiment::Error::EnvironmentRequired
                     | crate::experiment::Error::UnexpectedPlanApproval
                     | crate::experiment::Error::ManagedIdRequired
                     | crate::experiment::Error::AmbiguousSubmission { .. },
@@ -385,18 +388,24 @@ fn execute(
         Command::Version => version.render(),
         Command::ScriptedWorker => return Ok(crate::experiment::worker::scripted_worker(out)?),
         Command::Init => definition::init(".".as_ref())?,
-        Command::Validate(selection) => {
-            definition::validate(selection.project, selection.environment)?
-        }
+        Command::Validate(selection) => definition::validate(
+            selection.project,
+            &Selected::resolve(selection.environment)?,
+        )?,
         Command::Preflight {
             provider,
             environment,
-        } => definition::launch(&environment, provider)?.preflight(cancel)?,
+        } => definition::launch(&Selected::resolve(environment)?, provider)?.preflight(cancel)?,
         Command::Plan {
             campaign,
             selection,
             json,
-        } => definition::preview(selection.project, selection.environment, &campaign, json)?,
+        } => definition::preview(
+            selection.project,
+            &Selected::resolve(selection.environment)?,
+            &campaign,
+            json,
+        )?,
         Command::Run {
             submission,
             selection,
@@ -475,30 +484,16 @@ fn execute(
             candidate_sha256,
             environment,
             generation,
-        } => match service::run_id(&out) {
-            Some(id) => {
-                let action = match (generation.grant(), environment) {
-                    (Some(Provider::Codex), Some(file)) if trust_local => Control::Research {
-                        trust_local,
-                        launch: definition::launch(&file, Provider::Codex)?,
-                    },
-                    (Some(_), _) if trust_local => {
-                        return Err(crate::experiment::Error::ResearchApproval.into());
-                    }
-                    (Some(grant), Some(file)) => {
-                        Control::Generate(definition::launch(&file, grant)?)
-                    }
-                    _ => Control::Resume {
-                        trust_local,
-                        candidate_sha256,
-                    },
-                };
+        } => match (service::run_id(&out), generation.grant()) {
+            (Some(id), grant) => {
+                let action = resumption(trust_local, candidate_sha256, environment, grant)?;
                 service::request(Request::control(id, action), false)?
             }
-            None if environment.is_some() || candidate_sha256.is_some() => {
+            // A grant cannot stand in for the local trust a path requires.
+            (None, grant) if grant.is_some() || candidate_sha256.is_some() => {
                 return Err(crate::experiment::Error::ManagedIdRequired.into());
             }
-            None => crate::experiment::resume(&out, &version.render(), cancel)?,
+            (None, _) => crate::experiment::resume(&out, &version.render(), cancel)?,
         },
         Command::Retry {
             run_id,
@@ -519,6 +514,38 @@ fn execute(
     };
     writeln!(out, "{message}")?;
     Ok(())
+}
+
+/// Chooses the authority a managed resume carries. Only a fresh provider
+/// grant needs operator settings. Local recovery uses frozen evidence and
+/// must work even if the default settings are gone or unusable.
+fn resumption(
+    trust_local: bool,
+    candidate_sha256: Option<String>,
+    environment: Option<PathBuf>,
+    grant: Option<Provider>,
+) -> Result<Control, crate::experiment::Error> {
+    let Some(provider) = grant else {
+        return Ok(Control::Resume {
+            trust_local,
+            candidate_sha256,
+        });
+    };
+
+    if trust_local && provider != Provider::Codex {
+        return Err(crate::experiment::Error::ResearchApproval);
+    }
+
+    let launch = definition::launch(&Selected::resolve(environment)?, provider)?;
+
+    if trust_local {
+        return Ok(Control::Research {
+            trust_local,
+            launch,
+        });
+    }
+
+    Ok(Control::Generate(launch))
 }
 
 /// Reports a parse result that is not a command: help goes to `out` with
@@ -634,7 +661,9 @@ mod tests {
             assert!(out.contains(expected), "{out}");
         }
 
-        let (code, out, err) = call(&["plan", "unknown", "--project", selection[1]]);
+        // Select the operator file here too, so this process never depends on
+        // the private home of whoever runs the tests.
+        let (code, out, err) = call(&[&["plan", "unknown"][..], &selection].concat());
         assert_eq!(code, EXIT_ERROR);
         assert!(out.is_empty() && err.contains("unknown campaign") && err.contains("[campaigns]"));
         for args in [
