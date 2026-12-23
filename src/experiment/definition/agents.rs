@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{Environment, environment::FILE, valid_name};
 use crate::experiment::{
     Error,
-    process::BUDGET,
+    process::{self, BUDGET},
     service::{self, HomeAccess},
     worker::{Launch, Operator, Profile},
 };
@@ -145,11 +145,28 @@ impl Selection {
         format!("{:<21} {target}{relation}", role.label())
     }
 
-    pub fn initial(home: &Path) -> Option<Self> {
-        // A broken or absent operator file must never block question capture.
-        let defaults = Preferences::load(home).ok()?.selected;
-        defaults.validate().ok()?;
-        (!defaults.agents.is_empty()).then_some(defaults)
+    /// Capture and export share the request preview's choice. Unavailable
+    /// operator settings must never prevent a question or a saved copy.
+    pub fn initial(home: &Path, saved: Option<&Self>) -> Option<Self> {
+        if saved.is_some_and(|s| s.roles.planner.is_some()) {
+            return saved.cloned();
+        }
+
+        let Ok(mut preview) = Preferences::load(home) else {
+            return saved.cloned();
+        };
+        preview.use_saved(saved);
+
+        if preview
+            .resolve_single(Need::Both, &process::search_path())
+            .is_err()
+            || preview.selected.validate().is_err()
+            || preview.selected.agents.is_empty()
+        {
+            return saved.cloned();
+        }
+
+        Some(preview.selected)
     }
 }
 
@@ -177,13 +194,48 @@ impl Preferences {
         })
     }
 
+    /// A reviewer-only definition still needs a planner. Never let a
+    /// same-named private default silently change the saved profile.
+    fn use_saved(&mut self, saved: Option<&Selection>) {
+        let Some(saved) = saved else { return };
+        self.selected = saved.clone();
+
+        if self.selected.roles.planner.is_some() {
+            return;
+        }
+
+        let Some(name) = self.env.planner() else {
+            return;
+        };
+        let profile = self.env.agents.get(name);
+
+        if self
+            .selected
+            .agents
+            .get(name)
+            .is_some_and(|p| Some(p) != profile)
+        {
+            return;
+        }
+
+        self.selected.roles.planner = Some(name.into());
+
+        if let Some(p) = profile {
+            self.selected.agents.insert(name.into(), p.clone());
+        }
+    }
+
     fn profile(&self, role: Role) -> Result<(&str, &Profile), Error> {
         let label = role.label();
-        let name = self
-            .selected
-            .roles
-            .name(role)
-            .ok_or_else(|| invalid(format!("{label} needs a profile")))?;
+        let Some(name) = self.selected.roles.name(role) else {
+            if let Some(name) = self.env.planner() {
+                return Err(invalid(format!(
+                    "Default planner {name} conflicts with the saved reviewer. Choose a planner explicitly"
+                )));
+            }
+
+            return Err(invalid(format!("{label} needs a profile")));
+        };
         let profile = self
             .selected
             .agents
@@ -192,51 +244,41 @@ impl Preferences {
         Ok((name, profile))
     }
 
-    pub fn operator(&self, role: Role) -> Result<(&str, Operator), Error> {
+    pub fn operator(&self, role: Role, path: &OsStr) -> Result<(&str, Operator, String), Error> {
         let (name, profile) = self.profile(role)?;
-        let op = self.env.bind(profile).map_err(|why| {
+        let (operator, identity) = self.resolve(profile, path).map_err(|why| {
             invalid(format!(
                 "{} {name} · {} · {why}",
                 role.label(),
                 profile.provider.info().label
             ))
         })?;
-        Ok((name, op))
+        Ok((name, operator, identity))
     }
 
     /// Capture login context only on the client. The owner checks the
     /// submitted launch against operator() without consulting its own HOME.
-    pub fn launch(&self, role: Role) -> Result<Launch, Error> {
+    pub fn launch(&self, role: Role, path: &OsStr) -> Result<Launch, Error> {
         let (name, profile) = self.profile(role)?;
-        let (_, op) = self.operator(role)?;
+        let (_, op, _) = self.operator(role, path)?;
         Launch::new(profile.provider, op, Some(self.seconds()))
             .map_err(|e| invalid(format!("{} {name} · {e}", role.label())))
     }
 
     pub fn ready(&self, role: Role, path: &OsStr) -> Result<(), Error> {
-        self.launch(role)?;
-        let (name, profile) = self.profile(role)?;
-
-        if !self.installed(profile, path) {
-            return Err(invalid(format!(
-                "{} {name} · configured executable unavailable",
-                role.label()
-            )));
-        }
-
-        Ok(())
+        self.launch(role, path).map(|_| ())
     }
 
-    fn resolve_single(&mut self, path: &OsStr) -> Result<(), Error> {
-        if self.selected.roles.planner.is_some() {
+    fn needs_planner(&self, need: Need) -> bool {
+        self.selected.roles.name(need.first()).is_none() && self.env.planner().is_none()
+    }
+
+    pub fn resolve_single(&mut self, need: Need, path: &OsStr) -> Result<(), Error> {
+        if !self.needs_planner(need) {
             return Ok(());
         }
 
-        let mut names = self
-            .available()
-            .into_iter()
-            .filter(|(_, profile)| self.installed(profile, path))
-            .map(|(name, _)| name);
+        let mut names = self.choices(path).into_keys();
 
         if let Some(name) = names.next()
             && names.next().is_none()
@@ -250,20 +292,20 @@ impl Preferences {
     pub fn choices(&self, path: &OsStr) -> BTreeMap<String, Profile> {
         let mut choices = self.available();
         choices.retain(|_, profile| {
-            self.installed(profile, path)
-                && self
-                    .env
-                    .bind(profile)
-                    .is_ok_and(|op| Launch::new(profile.provider, op, Some(self.seconds())).is_ok())
+            self.resolve(profile, path).is_ok_and(|(op, _)| {
+                Launch::new(profile.provider, op, Some(self.seconds())).is_ok()
+            })
         });
         choices
     }
 
-    fn installed(&self, profile: &Profile, path: &OsStr) -> bool {
-        self.env
-            .providers
-            .get(&profile.provider)
-            .is_some_and(|cli| cli.available(path))
+    fn resolve(&self, profile: &Profile, path: &OsStr) -> Result<(Operator, String), &'static str> {
+        let (cli, identity) = self
+            .env
+            .installation(profile)?
+            .resolve(path)
+            .ok_or("configured executable unavailable")?;
+        Ok((profile.bind(&cli)?, identity))
     }
 
     fn available(&self) -> BTreeMap<String, Profile> {

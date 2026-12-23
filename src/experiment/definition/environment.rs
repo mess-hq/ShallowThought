@@ -139,32 +139,27 @@ impl Environment {
         Ok((env, hash))
     }
 
+    pub fn planner(&self) -> Option<&str> {
+        self.roles
+            .planner
+            .as_deref()
+            .or_else(|| self.worker.as_deref().filter(|name| profile_name(name)))
+    }
+
     pub fn defaults(&self) -> Selection {
         let mut roles = self.roles.clone();
-
-        if roles.planner.is_none() {
-            roles.planner = self.worker.clone().filter(|n| profile_name(n));
-        }
-
-        if roles.planner.is_none() {
-            let mut available = self.agents.iter().filter(|(_, p)| self.bind(p).is_ok());
-
-            if let Some((name, _)) = available.next()
-                && available.next().is_none()
-            {
-                roles.planner = Some(name.clone());
-            }
-        }
-
+        roles.planner = self.planner().map(str::to_owned);
         Selection::referenced(roles, &self.agents)
     }
 
-    pub fn bind(&self, profile: &Profile) -> Result<Operator, &'static str> {
-        let cli = self
-            .providers
+    pub fn installation(&self, profile: &Profile) -> Result<&Installation, &'static str> {
+        self.providers
             .get(&profile.provider)
-            .ok_or("provider is not configured in private environment.toml")?;
-        profile.bind(cli)
+            .ok_or("provider is not configured in private environment.toml")
+    }
+
+    pub fn bind(&self, profile: &Profile) -> Result<Operator, &'static str> {
+        profile.bind(self.installation(profile)?)
     }
 
     fn worker(&self, file: &Path) -> Result<Option<Operator>, Error> {

@@ -60,6 +60,7 @@ impl Lab {
             .create(&brief, &Origin::Typed, &local)
             .unwrap();
         fs::write(home.join("environment.toml"), OPERATOR).unwrap();
+        fixture::program(&home);
         Self {
             _root: root,
             home,
@@ -71,7 +72,7 @@ impl Lab {
     fn request(&self) -> Submission {
         let launch = serde_json::from_value(json!({
             "grant":"codex", "operator":{"codex":{
-                "executable":"offline","cli_version":"0.179.0","model":"offline","sandbox":"read-only"
+                "executable":self.home.join("offline"),"cli_version":"0.179.0","model":"offline","sandbox":"read-only"
             }}, "ceiling":12, "login":{"home": self.home, "config":null}
         })).unwrap();
         Preview::freeze(

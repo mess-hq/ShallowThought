@@ -133,7 +133,7 @@ impl Drafts {
             brief,
             origin,
             local,
-            Selection::initial(&self.home).as_ref(),
+            Selection::initial(&self.home, None).as_ref(),
         )
     }
 

@@ -58,7 +58,14 @@ revision, brief, snapshot, each [recipient](../src/experiment/planning/settings.
 operator file digest, transient launch context, maximum call count and
 total deadline. The owner checks the submitted launches against the
 exact selected names, providers, models, options and draft settings at
-admission and again before dispatch. A change never redirects a call. With an inventory it covers selection,
+admission and again before dispatch. The preview resolves the configured
+executable against the client's PATH. Both the subscription check and
+model command use that absolute path. The owner checks the file's device,
+inode, size and change time again before sending the prompt. A changed
+installation needs a fresh preview. These checks rely on a trusted host
+and do not attest to the binary's contents or its interpreter.
+
+With an inventory the grant covers selection,
 proposal and one conditional methodology review. From the brief alone
 it covers the last two. No reviewer runs for a failed proposal, a request
 for clarification or an already superseded plan. The grant never

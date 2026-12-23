@@ -2,6 +2,7 @@
 //! Binding them is the only way a named profile can yield a launch.
 
 use std::ffi::OsStr;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use rustix::fs::{Access, AtFlags, CWD, accessat};
@@ -19,21 +20,38 @@ pub(in crate::experiment) struct Installation {
 }
 
 impl Installation {
-    /// Check only the configured command. No version probe, login or
-    /// provider discovery belongs in an interactive preview.
-    pub fn available(&self, path: &OsStr) -> bool {
+    /// Give the CLI an absolute command so losing the first PATH entry
+    /// cannot run another installation. Bind changes to the file itself
+    /// to the preview as well. Neither check executes the program.
+    pub fn resolve(&self, path: &OsStr) -> Option<(Self, String)> {
         let runnable = |file: &Path| {
             file.is_file() && accessat(CWD, file, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
         };
 
         let file = Path::new(&self.executable);
 
-        if file.is_absolute() {
-            return runnable(file);
-        }
+        let program = if file.is_absolute() {
+            runnable(file).then(|| file.to_owned())?
+        } else {
+            process::search_dirs(path)
+                .ok()?
+                .into_iter()
+                .map(|dir| dir.join(file))
+                .find(|candidate| runnable(candidate))?
+        };
 
-        process::search_dirs(path)
-            .is_ok_and(|dirs| dirs.iter().any(|dir| runnable(&dir.join(file))))
+        let m = program.metadata().ok()?;
+        let identity = format!(
+            "{}:{}:{}:{}:{}",
+            m.dev(),
+            m.ino(),
+            m.size(),
+            m.ctime(),
+            m.ctime_nsec()
+        );
+        let mut cli = self.clone();
+        cli.executable = program.to_str()?.into();
+        Some((cli, identity))
     }
 
     pub fn valid(&self, provider: Provider) -> bool {
@@ -47,7 +65,7 @@ impl Installation {
                 #[cfg(test)]
                 Provider::Echo => {
                     self.sandbox.is_none()
-                        && self.executable == "fixture-echo"
+                        && Path::new(&self.executable).ends_with("fixture-echo")
                         && self.cli_version == "1.0.0"
                 }
             }

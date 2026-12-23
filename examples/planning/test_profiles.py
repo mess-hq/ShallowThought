@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import sys
 import tomllib
 import unittest
@@ -13,6 +14,7 @@ from terminal import Lab, code, draft_id, until
 
 SOL, ASTRA = "codex-sol", "codex-astra"
 FABLE, OPUS = "claude-fable", "claude-opus"
+REVERSAL = "Does reversing a list always preserve its first item?"
 
 
 def choose(window, role, profile):
@@ -223,10 +225,100 @@ class Profiles(unittest.TestCase):
         self.assertEqual(only.preview().count("gpt-6.2-sol"), 2)
         self.assertEqual((lab.calls(), lab.checks()), ([], []))
 
+    def test_single_eligible_planner_matches_the_export_and_a_later_grant(self):
+        lab = self.lab
+        header = lab.config.read_text().split("[roles]")[0].replace('worker = "codex-sol"', '')
+        available = "\n".join(line for line in header.splitlines()
+                              if not line.startswith((OPUS + " =", ASTRA + " ="))) + "\n"
+        lab.config.write_text(available)
+        (lab.bin / "claude").chmod(0o600)
+        first = lab.open()
+        first.draft()
+        self.assertEqual(first.preview("b").count("gpt-6.2-sol"), 2)
+        first.enter("")
+        _, copy = save(first, "m", "one")
+        self.assertEqual(copy["roles"], dict(planner=SOL))
+        self.assertEqual(copy["agents"], {SOL: self.catalog[SOL]})
+
+        # A bare draft can acquire the same choice later. Only the client
+        # can see that the Claude login directory is unusable in this session.
+        (lab.bin / "claude").chmod(0o700)
+        lab.env["CLAUDE_CONFIG_DIR"] = "relative"
+        lab.config.unlink()
+        second = lab.open()
+        draft = second.draft(REVERSAL)
+        lab.config.write_text(available)
+        grant = second.preview("b")
+        self.assertEqual(grant.count("gpt-6.2-sol"), 2)
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+        second.grant(grant)
+        lab.assessed(draft)
+        self.assertEqual(self.preferences(draft)[1]["roles"],
+                         dict(planner=SOL, methodology_reviewer=None))
+        self.assertEqual(lab.recipients(), [["codex", "gpt-6.2-sol"]] * 2)
+        self.assertEqual(lab.checks(), [])
+
+    def reviewer_only(self):
+        lab = self.lab
+        text = lab.config.read_text().replace('worker = "codex-sol"', '')
+        lab.config.write_text(text.replace('planner = "codex-sol"', ''))
+        first = lab.open()
+        first.draft(REVERSAL)
+        path, copy = save(first, "p", "reviewer")
+        self.assertEqual(copy["roles"], dict(methodology_reviewer=FABLE))
+        self.assertEqual(copy["agents"], {FABLE: self.catalog[FABLE]})
+        return path
+
+    def test_reviewer_only_copy_resolves_the_worker_and_pins_it_at_admission(self):
+        lab = self.lab
+        path = self.reviewer_only()
+        original = path.read_bytes()
+        lab.profiles(SOL, OPUS)
+        lab.config.write_text(lab.config.read_text().replace('planner = "codex-sol"', ''))
+        window = lab.open()
+        draft = draft_id(window.enter("/open reviewer"))
+        prompt = window.preview("b")
+        self.assertIn(SOL, prompt)
+        self.assertIn(FABLE, prompt)
+        self.assertNotIn(OPUS, prompt)
+        window.enter("")
+        self.assertEqual(self.preferences(draft)[1]["roles"],
+                         dict(planner=None, methodology_reviewer=FABLE))
+        window.grant(window.preview("b"))
+        lab.assessed(draft)
+        self.assertEqual(self.preferences(draft)[1]["roles"],
+                         dict(planner=SOL, methodology_reviewer=FABLE))
+        self.assertEqual(lab.recipients(), [["codex", "gpt-6.2-sol"], ["claude", "claude-fable-5"]])
+        lab.profiles(ASTRA, OPUS)
+        window.close()
+        back = lab.open()
+        back.enter(draft)
+        _, copy = save(back, "m", "resolved")
+        self.assertEqual(copy["agents"], {n: self.catalog[n] for n in (SOL, FABLE)})
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_a_colliding_default_cannot_silently_choose_a_saved_reviewer_as_planner(self):
+        lab = self.lab
+        self.reviewer_only()
+        lab.profiles(FABLE, OPUS)
+        lab.config.write_text(lab.config.read_text().replace("claude-fable-5", "claude-fable-6"))
+        window = lab.open()
+        draft = draft_id(window.enter("/open reviewer"))
+        window.enter("g")
+        options = window.enter("b", "conflicts with the saved reviewer")
+        self.assertNotIn("to allow", options)
+        window.enter(SOL, "Use for this investigation only")
+        grant = window.enter("1", "to allow this planning request")
+        self.assertIn(SOL, grant)
+        self.assertIn("claude-fable-5", grant)
+        self.assertNotIn("claude-fable-6", grant)
+        self.assertEqual(self.preferences(draft)[1]["agents"][FABLE], self.catalog[FABLE])
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
     def test_a_saved_pair_runs_with_no_global_names_or_worker(self):
         lab = self.lab
         first = lab.open()
-        first.draft("Does reversing a list always preserve its first item?")
+        first.draft(REVERSAL)
         path, data = save(first, "p", "independent")
         original = path.read_bytes()
         providers = lab.config.read_text().split("[agents]")[0]
@@ -511,6 +603,43 @@ class Dispatch(unittest.TestCase):
         back.enter("approve", "Methodology review incomplete")
         self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
 
+    def test_disappearing_first_installation_never_uses_another_on_path(self):
+        lab = self.lab
+        other = lab.base / "other"
+        other.mkdir()
+        shutil.copy2(lab.bin / "claude", other / "claude")
+        lab.env["PATH"] += os.pathsep + str(other)
+        window = lab.open()
+        window.draft(REVERSAL)
+        grant = window.preview("b")
+        (lab.bin / "claude").unlink()
+        window.enter(code(grant), "settings or preview changed")
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+        self.assertIn(FABLE, window.preview("b"))
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
+    def test_replacing_the_checked_executable_stops_before_disclosure(self):
+        lab = self.lab
+        lab.mode("block-check-1")
+        window = lab.open()
+        draft = window.draft(REVERSAL)
+        window.grant(window.preview("b"))
+        until(lambda: (lab.login / "1.auth").exists())
+        executable = lab.bin / "claude"
+        replacement = lab.bin / "replacement"
+        shutil.copy2(executable, replacement)
+        replacement.replace(executable)
+        (lab.login / "release").touch()
+        proposal = lab.assessed(draft)["inputs"]["id"]
+        result = events(lab, proposal)[1]["entry"]["completion"]["result"]
+        self.assertTrue(result["preflight_confirmed"])
+        self.assertEqual(result["message"], {"Err": "launch"})
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (1, 1))
+        review = lab.open(lab.empty, ("--review", proposal))
+        review.enter("approve", "Methodology review incomplete")
+        self.assertIn(FABLE, review.enter("request", "one read-only call"))
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (1, 1))
+
     def test_losing_reviewer_never_redirects_or_runs_the_planner_again(self):
         lab = self.lab
         lab.mode("block-propose")
@@ -520,9 +649,9 @@ class Dispatch(unittest.TestCase):
         until(lambda: (lab.login / "2.process").exists())
         (lab.bin / "claude").unlink()
         (lab.login / "release").touch()
-        proposal = lab.assessed(draft)["inputs"]["id"]
-        result = events(lab, proposal)[1]["entry"]["completion"]["result"]
-        self.assertEqual(result["message"], {"Err": "launch"})
+        proposal = lab.settled(draft)["inputs"]["id"]
+        skipped = settled(lab, proposal, 1)
+        self.assertEqual(skipped[0]["entry"], {"skipped": "settings"})
         self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 0))
         back = lab.open(lab.empty, ("--review", proposal))
         back.enter("show", "Collect user and kernel stacks")
@@ -541,8 +670,9 @@ class Dispatch(unittest.TestCase):
         self.assertIn(SOL, prompt)
         self.assertEqual(len(lab.calls()), 2)
         submit(back, prompt)
-        history = settled(lab, proposal, 4)
-        assessment(history, 2, None, "supported")
+        history = settled(lab, proposal, 3)
+        self.assertEqual(history[:1], skipped)
+        assessment(history, 1, None, "supported")
         self.assertEqual([c["role"] for c in lab.calls()], ["select", "propose", "methodology"])
         self.assertEqual(lab.recipients()[2], ["codex", "gpt-6.2-sol"])
 

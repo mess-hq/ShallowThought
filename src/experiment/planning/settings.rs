@@ -24,9 +24,9 @@ pub(super) struct Launches {
 
 impl Launches {
     pub fn prepare(home: &Path, draft: &str, need: Need) -> Result<Self, Error> {
-        let preview =
-            DraftSettings::load(home, &journal::open(home)?, draft, &process::search_path())?;
-        let launch = |role| preview.preferences.launch(role).map(Box::new);
+        let path = process::search_path();
+        let preview = DraftSettings::preview(home, &journal::open(home)?, draft, need, &path)?;
+        let launch = |role| preview.preferences.launch(role, &path).map(Box::new);
         Ok(Self {
             primary: launch(need.first())?,
             reviewer: (need == Need::Both)
@@ -74,7 +74,7 @@ impl Recipient {
         launch: &Launch,
         path: &OsStr,
     ) -> Result<Self, Error> {
-        let (name, op) = preview.preferences.operator(role)?;
+        let (name, op, executable) = preview.preferences.operator(role, path)?;
         let runtime = op.runtime().map_err(invalid)?;
 
         if runtime.read_only().is_none() || !launch.matches(&runtime, preview.preferences.seconds())
@@ -87,6 +87,7 @@ impl Recipient {
             runtime,
             launch_sha256: hash(&(
                 launch,
+                executable,
                 path.as_bytes(),
                 preview.revision(),
                 &preview.preferences.selected,
@@ -232,7 +233,7 @@ pub(super) struct Binding {
 impl Binding {
     pub fn recheck(&self, launch: &Launches, path: &OsStr) -> Result<(), Error> {
         let db = journal::open(&self.home)?;
-        let preview = DraftSettings::load(&self.home, &db, &self.draft, path)?;
+        let preview = DraftSettings::load(&self.home, &db, &self.draft)?;
 
         if Settings::bind(&preview, self.need, launch, path)? != self.approved {
             return Err(changed());

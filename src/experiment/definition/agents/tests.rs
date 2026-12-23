@@ -27,9 +27,9 @@ fn defaults_can_be_previewed_and_edited_without_a_terminal_or_database() {
 
     edit.choose(Role::Planner, Some("codex-astra".into()))
         .unwrap();
-    assert_eq!(edit.operator(Role::Reviewer).unwrap().0, "claude-fable");
+    assert_eq!(edit.profile(Role::Reviewer).unwrap().0, "claude-fable");
     edit.choose(Role::Reviewer, None).unwrap();
-    assert_eq!(edit.operator(Role::Reviewer).unwrap().0, "codex-astra");
+    assert_eq!(edit.profile(Role::Reviewer).unwrap().0, "codex-astra");
     assert!(
         edit.selected
             .describe(Role::Reviewer)
@@ -172,14 +172,14 @@ fn roles_distinguish_an_identical_pinned_profile_from_following_the_planner() {
         p.selected.agents["claude-opus"],
         p.selected.agents["claude-fable"]
     );
-    assert_eq!(p.operator(Role::Reviewer).unwrap().0, "claude-fable");
+    assert_eq!(p.profile(Role::Reviewer).unwrap().0, "claude-fable");
     p.choose(Role::Reviewer, Some("claude-opus".into()))
         .unwrap();
     p.choose(Role::Planner, Some("codex-sol".into())).unwrap();
-    assert_eq!(p.operator(Role::Reviewer).unwrap().0, "claude-opus");
+    assert_eq!(p.profile(Role::Reviewer).unwrap().0, "claude-opus");
     p.restore();
-    assert_eq!(p.operator(Role::Reviewer).unwrap().0, "claude-fable");
-    assert_eq!(p.operator(Role::Planner).unwrap().0, "codex-sol");
+    assert_eq!(p.profile(Role::Reviewer).unwrap().0, "claude-fable");
+    assert_eq!(p.profile(Role::Planner).unwrap().0, "codex-sol");
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn private_settings_reject_unregistered_or_misplaced_capabilities() {
         let text = EXAMPLE.replace(old, invalid);
         let home = home(&text);
         assert!(Preferences::load(home.path()).is_err(), "{invalid}");
-        assert!(Selection::initial(home.path()).is_none());
+        assert!(Selection::initial(home.path(), None).is_none());
         assert_eq!(fs::read_to_string(home.path().join(FILE)).unwrap(), text);
     }
 }

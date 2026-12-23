@@ -106,7 +106,10 @@ uses disposable homes and scripted CLIs.
 | `request` | No call | Supply a missing assessment |
 
 The planner defaults to `roles.planner`, then to the named `worker`.
-A single eligible choice needs no menu. If several qualify without a
+A single eligible choice needs no menu. The preview and export use the
+same rules. Eligibility checks the configured executable and login
+directory settings locally. It spends no calls and cannot establish
+whether the CLI is signed in. If several profiles qualify without a
 default, choose one by name or number. An explicit unavailable choice
 requires a replacement or cancellation. There is no automatic fallback.
 Omitting `methodology_reviewer` means **Same as planner**. Naming a profile
@@ -415,6 +418,11 @@ with `shasum -a 256 FILE`.
 Saved names resolve within the copy even if your global profiles disappear
 or those names now refer to different models. Only your private file may
 supply commands and limits. A missing role is resolved before a grant.
+For example, a copy with only a reviewer uses the usual planner defaults.
+If the default planner's name means a different profile in that copy,
+choose the planner explicitly. Confirming the request saves the resolved
+pair with the private draft. Cancelling the preview leaves it unchanged.
+
 In `agents`, choose **1** after editing to keep changes local, **2** to
 also update your defaults or **3** to cancel. If a name conflicts with
 a global definition, compare both and type `replace` only if you want

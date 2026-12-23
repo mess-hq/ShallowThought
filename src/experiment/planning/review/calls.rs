@@ -94,7 +94,13 @@ impl Preview {
     ) -> Result<Self, Error> {
         review.check_turn(role)?;
         let settings = Settings::bind(
-            &DraftSettings::load(home, &planning::open(home)?, review.draft(), &path)?,
+            &DraftSettings::preview(
+                home,
+                &planning::open(home)?,
+                review.draft(),
+                role.need(),
+                &path,
+            )?,
             role.need(),
             &launch,
             &path,
@@ -158,7 +164,13 @@ impl Submission {
         }
 
         let request = bounded(review, inputs.role, &inputs.message)?;
-        let preview = DraftSettings::load(home, db, review.draft(), OsStr::from_bytes(&self.path))?;
+        let preview = DraftSettings::confirmed(
+            home,
+            db,
+            review.draft(),
+            inputs.role.need(),
+            &inputs.settings.profile,
+        )?;
         let settings = Settings::bind(
             &preview,
             inputs.role.need(),

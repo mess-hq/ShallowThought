@@ -157,7 +157,7 @@ impl Preview {
         path: OsString,
     ) -> Result<Self, Error> {
         let settings = Settings::bind(
-            &DraftSettings::load(home, &journal::open(home)?, &draft.id, &path)?,
+            &DraftSettings::preview(home, &journal::open(home)?, &draft.id, Need::Both, &path)?,
             Need::Both,
             &launch,
             &path,
@@ -275,7 +275,7 @@ impl Submission {
     fn check(&self, home: &Path, db: &rusqlite::Connection) -> Result<(), Error> {
         let input = &self.inputs;
         let preview =
-            DraftSettings::load(home, db, &input.draft_id, OsStr::from_bytes(&self.path))?;
+            DraftSettings::confirmed(home, db, &input.draft_id, Need::Both, &input.profile)?;
         let settings = Settings::bind(
             &preview,
             Need::Both,

@@ -31,7 +31,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         };
         let path = crate::experiment::process::search_path();
 
-        let mut draft = match DraftSettings::load(&self.library.home, &db, id, &path) {
+        let mut draft = match DraftSettings::preview(&self.library.home, &db, id, need, &path) {
             Ok(p) => p,
             Err(e) => {
                 self.show(&format!("{}\n", problem(unavailable, &e)))?;
@@ -61,6 +61,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             Some(Action::Resolve) => true,
             Some(Action::Restore) => {
                 preview.restore();
+                preview.resolve_single(need, &path)?;
                 true
             }
             Some(Action::Change(role)) => self.choose_profile(preview, role, &path)?,

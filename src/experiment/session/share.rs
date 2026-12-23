@@ -93,9 +93,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             .ok_or_else(|| invalid("missing draft history"))?;
         let mut stored = Stored::read(&db, &draft.id)?;
 
-        if stored.selection.is_none() {
-            stored.selection = Selection::initial(&self.library.home);
-        }
+        stored.selection = Selection::initial(&self.library.home, stored.selection.as_ref());
 
         Ok(stored)
     }

@@ -154,7 +154,7 @@ impl Continuation {
                 return Ok((Entry::Skipped(Reason::Deadline), None));
             }
 
-            let current = agents::DraftSettings::load(&self.home, db, review.draft(), path)
+            let current = agents::DraftSettings::load(&self.home, db, review.draft())
                 .and_then(|p| Settings::single(&p, agents::Role::Reviewer, launch, path));
 
             if current.as_ref().ok() != Some(&permit.settings) {
