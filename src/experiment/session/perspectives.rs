@@ -14,7 +14,7 @@ use crate::experiment::planning::{
 
 const CANCELLED: &str = "Cancelled. No request sent.";
 const UNAVAILABLE: &str = "Perspectives unavailable";
-const NO_POOL: &str = "No research pool chosen. Add [pools.NAME] to private environment.toml, or type agents to choose one. The plan is unchanged.";
+const NO_POOL: &str = "No research pool chosen. Add [pools.NAME] to private environment.toml, add a pool in tho setup, or type agents to choose one. The plan is unchanged.";
 
 enum Choice {
     Agents(Vec<String>),

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
-use super::{Conflicts, Error, Need, Preferences, Role, Selection, invalid};
+use super::{Conflicts, Error, Need, Original, Preferences, Role, Selection, invalid};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::experiment) struct Stored {
@@ -116,6 +116,27 @@ impl DraftSettings {
         Ok(current)
     }
 
+    /// Why nobody can plan here, if setup could supply an agent. A planner
+    /// saved with the draft needs a person to replace it, and unusable
+    /// settings need a repair. Neither is setup's to offer.
+    pub fn unequipped(home: &Path, db: &Connection, draft: &str, path: &OsStr) -> Option<String> {
+        if Original::absent(home).ok()? {
+            return Some("No planning agent yet.".into());
+        }
+
+        let current = Self::load(home, db, draft).ok()?;
+        let saved = current.stored.selection.as_ref();
+
+        if saved.is_some_and(|s| s.roles.planner.is_some())
+            || !current.preferences.choices(path).is_empty()
+        {
+            return None;
+        }
+
+        let reason = current.preferences.ready(Role::Planner, path).err()?;
+        Some(format!("No planning agent can start here. {reason}."))
+    }
+
     /// Only the client knows which login directories it can use. If no
     /// assignment exists, bind the disclosed name from the current catalog.
     /// The owner then checks the complete settings and launch digests.
@@ -179,7 +200,7 @@ impl DraftSettings {
 
         match scope {
             Scope::Investigation => {
-                self.preferences.unchanged()?;
+                self.preferences.original.text()?;
             }
             Scope::Remember(conflicts) => self.preferences.save_defaults(conflicts)?,
         }

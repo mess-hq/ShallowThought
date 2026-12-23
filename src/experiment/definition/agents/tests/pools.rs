@@ -42,7 +42,6 @@ fn unusable_pools_are_refused_by_name_before_any_question() {
         ("max_parallel = 2", "parallel = 2", "parallel"),
         ("[pools.research]", "[pools.Research]", "pool names"),
         ("[roles]", "[roles]\nresearch_pool = 'other'", "named pool"),
-        ("cost = \"low\"", "cost = \"free\"", "free"),
         ("cost = \"low\"", "price = 1", "price"),
         ("Routine exploration", "Routine\\nexploration", "one-line"),
         ("Routine exploration", "\\u202eexploration", "one-line"),
@@ -50,6 +49,37 @@ fn unusable_pools_are_refused_by_name_before_any_question() {
         let error = rejected(old, new);
         assert!(error.contains(why), "{new}: {error}");
     }
+}
+
+#[test]
+fn private_values_are_omitted_from_catalog_errors() {
+    for (old, new, hint) in [
+        ("cost = \"low\"", "cost = 'free, expected PRIVATE'", "cost"),
+        ("provider = \"codex\"", "provider = 'PRIVATE'", "provider"),
+        (
+            "effort = \"high\"",
+            "effort = 'PRIVATE'",
+            "reasoning_effort",
+        ),
+    ] {
+        let error = rejected(old, new);
+        assert!(error.contains("at line") && error.contains(hint), "{error}");
+        assert!(
+            error.contains("expected ") && !error.contains("PRIVATE"),
+            "{error}"
+        );
+        assert!(!error.contains("free"), "{error}");
+    }
+
+    let error = rejected(
+        "\"codex-astra\", \"claude-fable\"",
+        "\"PRIVATE\", \"claude-fable\"",
+    );
+    assert!(
+        error.contains("pools.research") && error.contains("member 2"),
+        "{error}"
+    );
+    assert!(!error.contains("PRIVATE"), "{error}");
 }
 
 #[test]

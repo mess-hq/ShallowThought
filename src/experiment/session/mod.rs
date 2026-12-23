@@ -17,10 +17,12 @@ mod proposals;
 mod refine;
 mod review;
 mod runs;
+pub(crate) mod setup;
 mod share;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -32,7 +34,7 @@ use super::service::{
     self,
     input::{Event, Input, Source},
 };
-use super::{Error, planning::History};
+use super::{Error, planning::History, process};
 pub(super) use brief::Brief;
 use drafts::Local;
 pub(super) use drafts::{Draft, Drafts, Origin};
@@ -50,9 +52,23 @@ const EARLY: &str = "What arrived before this question was ignored.\n";
 /// Everything about the surroundings that a test needs to choose.
 struct Setting {
     home: PathBuf,
+    /// Where to look for provider CLIs. Nothing found there is executed.
+    path: OsString,
     place: Place,
     draw: u64,
     code_draw: fn() -> u64,
+}
+
+impl Setting {
+    fn new(place: Place) -> Result<Self, Error> {
+        Ok(Self {
+            home: service::home_path()?,
+            path: process::search_path(),
+            place,
+            draw: draw(),
+            code_draw: draw,
+        })
+    }
 }
 
 /// Why a conversation ended before its natural finish.
@@ -82,6 +98,7 @@ struct Session<'a, S, W, R> {
     out: &'a mut W,
     cancel: &'a AtomicBool,
     runs: R,
+    path: OsString,
     place: Place,
     drafts: Drafts,
     library: Library,
@@ -120,6 +137,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
                 project: setting.place.root(),
                 home: setting.home,
             },
+            path: setting.path,
             place: setting.place,
             greeting: greeting::choose(setting.draw, previous.as_deref()),
             code_draw: setting.code_draw,
@@ -362,12 +380,7 @@ pub(crate) fn open(
     out: &mut impl Write,
     cancel: &AtomicBool,
 ) -> Result<(), Error> {
-    let setting = Setting {
-        home: service::home_path()?,
-        place: Place::opening(review, question),
-        draw: draw(),
-        code_draw: draw,
-    };
+    let setting = Setting::new(Place::opening(review, question))?;
     let mut session = Session::new(Input::stdin(), out, Managed, setting, cancel);
     session.review_flag = review;
     session.run(question)

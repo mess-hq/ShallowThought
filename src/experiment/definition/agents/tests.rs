@@ -1,6 +1,7 @@
 //! The same preferences editor works without a session or a history database.
 
 mod pools;
+mod setup;
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -87,6 +88,61 @@ fn inline_roles_and_operator_comments_survive_a_change() {
             editor.selected
         );
     }
+}
+
+#[test]
+fn setup_edits_only_the_note_and_keeps_explicit_defaults() {
+    let text = "version = 1\n[agents.daily]\nprovider = 'codex'\nmodel = 'offline'\n\
+                cost = 'unknown' # waiting for the invoice\n\
+                options = {} # use the provider defaults\n\
+                description = 'Before' # private\n";
+    let home = home(text);
+    let mut setup = Setup::open(home.path()).unwrap();
+    setup.note("daily", Some("After")).unwrap();
+    setup.save().unwrap();
+    let saved = fs::read_to_string(home.path().join(FILE)).unwrap();
+    assert_eq!(saved, text.replace("'Before'", "\"After\""));
+}
+
+#[test]
+fn returning_to_inherited_choices_keeps_them_implicit() {
+    let text = EXAMPLE
+        .replace("max_elapsed_seconds = 300\n", "")
+        .replace("planner = \"codex-sol\"\n", "")
+        .replace('\n', "\r\n");
+    let home = home(&text);
+    let mut setup = Setup::open(home.path()).unwrap();
+    setup.choose(Role::Planner, Some("codex-astra")).unwrap();
+    setup.choose(Role::Planner, Some("codex-sol")).unwrap();
+    assert_eq!(setup.text().unwrap(), text);
+    setup.limit(60).unwrap();
+    setup.limit(300).unwrap();
+    assert_eq!(setup.text().unwrap(), text);
+    assert!(setup.changes().is_empty());
+    assert!(!setup.save().unwrap());
+
+    Preferences::load(home.path())
+        .unwrap()
+        .save_defaults(Conflicts::Refuse)
+        .unwrap();
+    assert_eq!(fs::read_to_string(home.path().join(FILE)).unwrap(), text);
+}
+
+#[test]
+fn unresolved_roles_and_worker_reserve_names_even_in_an_empty_catalog() {
+    let home = home(
+        "version = 1\nworker = 'codex-sol'\n[roles]\n\
+         planner = 'codex-sol-2'\nmethodology_reviewer = 'codex-sol-3'\n",
+    );
+    let mut setup = Setup::open(home.path()).unwrap();
+    let profile = Profile {
+        provider: crate::experiment::worker::Provider::Codex,
+        model: "gpt-6.2-sol".into(),
+        options: Default::default(),
+    };
+    let name = setup.add(profile, &BTreeMap::new()).unwrap();
+    assert_eq!(name, "codex-sol-4");
+    assert_eq!(setup.names(), [name]);
 }
 
 #[test]

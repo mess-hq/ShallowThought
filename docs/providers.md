@@ -45,16 +45,26 @@ isolation. The offline rehearsals use doubles for both CLIs.
 The [settings editor](../src/experiment/definition/agents.rs) reads one
 strict operator file, resolves names, checks options and previews changes
 without a terminal or database. [Private updates](../src/experiment/definition/agents/edit.rs)
-preserve unrelated tables and comments, compare the previewed file under a
-lock on that file and atomically publish the staged bytes. [Draft settings](../src/experiment/definition/agents/storage.rs)
+preserve unrelated tables and comments. They are [published](../src/experiment/definition/agents/file.rs)
+by comparing the previewed file under a lock on that file, then replacing
+it atomically. A missing file is created without replacing one that
+appeared meanwhile. Identical bytes are never written, because running
+work is bound to them. [Draft settings](../src/experiment/definition/agents/storage.rs)
 have their own revision and a short write transaction. A draft can pin
 profiles independently of defaults. Saving preferences never changes a
 plan, assessment or receipt. If a crash interrupts an update to both
 stores, inspect each before repeating it. The file and SQLite transaction
 have separate commit points.
 
+A draft's selection keeps only the profiles it uses. [`tho setup`](../src/experiment/definition/agents/setup.rs)
+therefore edits the complete catalog, checks it as a whole and lists each
+change with everything that shares the entry. Discovery reads file metadata
+and starts no process. For a new adapter, add its CLI name, the version and
+model help and their checks to the [registry](../src/experiment/worker/provider.rs).
+Setup then offers it without further changes.
+
 [Pools, ratings and descriptions](../src/experiment/definition/agents/pools.rs)
-extend that same editor, so `tho setup` can reuse them. A profile stays
+extend that same editor. A profile stays
 portable. Its rating and description are a private note beside it, matched
 by name, provider, model and options on every read. Replacing a profile
 drops its old note. Neither field reaches a provider or decides eligibility.
@@ -277,7 +287,7 @@ authorization.
 
 [Separate perspectives](questions.md#ask-for-separate-perspectives) put one
 question about a settled plan to several agents of a
-[research pool](questions.md#choose-agents). The owner coordinates the round.
+[research pool](questions.md#rate-describe-and-pool-profiles). The owner coordinates the round.
 No agent directs another, and no call combines the answers.
 
 **One input.** The [request](../src/experiment/planning/review/perspectives/contract.rs)

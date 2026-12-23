@@ -715,14 +715,16 @@ class Perspectives(unittest.TestCase):
         good = 'agents = ["codex-sol", "codex-astra", "claude-fable"]'
         for bad, reason in (
             ("agents = []", "list at least one agent"),
-            ('agents = ["codex-sol", "missing"]', "missing"),
+            ('agents = ["codex-sol", "private-missing-member"]', "member 2 is not in [agents]"),
             ('agents = ["codex-sol", "codex-sol"]', "codex-sol"),
         ):
             with self.subTest(pool=bad):
                 lab.pooled()
                 self.edit(good, bad)
                 window.enter("perspectives", "Enter alone cancels")
-                self.assertIn(reason, window.enter(QUESTION, "Perspectives unavailable"))
+                shown = window.enter(QUESTION, "Perspectives unavailable")
+                self.assertIn(reason, shown)
+                self.assertNotIn("private-missing-member", shown)
         lab.pooled()
         self.edit("max_parallel = 2", "max_parallel = 0")
         window.enter("perspectives", "Enter alone cancels")

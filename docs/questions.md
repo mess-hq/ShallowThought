@@ -93,9 +93,7 @@ private. If the draft cannot be checked, no copy is made.
 ## Choose agents
 
 Start with your question. You can capture, inspect and save it with no
-providers configured. For a real request, define [private CLI settings
-and named profiles](../README.md#set-your-operator-defaults-once).
-Check the executable, CLI version, model and approved login yourself.
+providers configured. A real request needs [an agent](#set-up-an-agent).
 The offline [Sweep #92 rehearsal](../examples/planning/methodology-92/)
 uses disposable homes and scripted CLIs.
 
@@ -125,6 +123,50 @@ or **3** to cancel. The worker and unrelated profiles stay as they were.
 Draft choices survive a restart. A settings change alone cannot replace
 an assessment, retire an approval or authorize any work. At a request
 preview, read the revised disclosure and use only its new code.
+
+### Set up an agent
+
+Run `tho setup`, or press **G** and choose **1** when no agent is configured.
+Both edit your [private settings](../README.md#set-your-operator-defaults-once)
+and neither needs a running service. Enter alone cancels at any point.
+
+- **Setup runs nothing.** It looks for `codex` and `claude` in the absolute
+  directories on your PATH and shows the file it found. With several you
+  choose. With none you can enter an absolute path. When you choose a CLI,
+  the summary shows the absolute path and version to save, even if your
+  file previously named just `codex` or `claude`. If that file disappears,
+  setup waits for your choice, even if another copy is on your PATH.
+  Opening setup alone leaves existing command names unchanged.
+- **You declare the version and model.** `tho` checks only their form.
+  Sign-in, model access and billing stay unknown until a request runs.
+- **One profile is enough.** The reviewer follows the planner in a fresh
+  process. Naming that same profile as reviewer keeps it there when you
+  change the planner.
+- **More options** hold the rest. Cancelling a new profile at the model
+  prompt also discards the CLI change you made for it. A profile you add
+  stays in the catalog without a role. You can rename a profile until you
+  save it, because drafts and copies may use saved names. A new model
+  drops the old rating and note.
+- **Shared entries name what they reach.** Changing a profile or CLI lists
+  the other roles, the campaign worker and the pools that use it. The time
+  limit also applies to campaigns that use these defaults.
+
+**Editing while work is pending.** A preview is bound to the exact settings
+file, including your private notes. After a real edit, open previews expire
+and a call that has not started yet is not sent. The saved plan stays. Type
+`request` in its review to ask for a missing assessment. Saving without a
+change leaves the file untouched and stops nothing. This includes switching
+back to a planner inherited from `worker` or restoring the default time limit.
+
+**Conflicts.** If another terminal changed the settings after you opened
+them, your save is refused and theirs stays. If the question changed during
+setup, you return to the draft and **L** loads the newer version. A draft
+that already names an agent keeps it, whatever you save as defaults.
+
+Setup never replaces a file it cannot read, one in an earlier format or a
+symlink. Correct the named line, or move the file aside and start again.
+
+### Rate, describe and pool profiles
 
 **Rate and describe your profiles.** A profile can carry an optional
 `cost` of `low`, `medium`, `high` or `unknown` and a short `description`.
@@ -629,7 +671,8 @@ still has no release.
 
 | Message | What to do |
 | --- | --- |
-| `Planning unavailable` | Check the selected profiles, private provider settings, absolute PATH entries and original directory. Try **B** when project access is unavailable. |
+| `No planning agent yet` | Choose **1** to [set one up](#set-up-an-agent). Enter returns to the saved draft. |
+| `Planning unavailable` | Check the selected profiles, private provider settings, absolute PATH entries and original directory. `tho setup` can repair a missing CLI. Try **B** when project access is unavailable. |
 | `receipt unconfirmed` | Reopen the draft and check the saved request before considering any further action. |
 | `interrupted before dispatch` | Inspect the settled calls with **V**. A successor records the interruption and never launches the next call. A new request needs a fresh grant. |
 | `Do not retry` | A call lacks confirmed settlement. Preserve the private home and account for any process, disclosure and cost independently. Never signal a remembered PID. The slot stays blocked until you [record that with **A**](#account-for-a-lost-call). |

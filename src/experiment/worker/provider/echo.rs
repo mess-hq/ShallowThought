@@ -10,6 +10,8 @@ pub(super) const INFO: Info = Info {
     grant: "--allow-provider echo",
     login: "approved fixture",
     controls: "local fixture",
+    version_help: "Enter 1.0.0.",
+    model_help: "Enter fixture.",
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

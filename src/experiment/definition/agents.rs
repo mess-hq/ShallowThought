@@ -2,26 +2,30 @@
 //! environment owns the CLI. A draft owns only its selected profiles.
 
 mod edit;
+mod file;
 mod pools;
 mod selection;
+mod setup;
 mod storage;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{Environment, environment::FILE, valid_name};
 use crate::experiment::{
     Error,
     process::BUDGET,
-    service::{self, HomeAccess},
     worker::{Launch, Operator, Profile},
 };
 
 pub(in crate::experiment) use edit::Conflicts;
 pub(in crate::experiment) use pools::{Cost, Listed, Pool};
 pub(in crate::experiment) use selection::{Roles, Selection};
+pub(in crate::experiment) use setup::{Setup, Status};
 pub(in crate::experiment) use storage::{DraftSettings, Scope, Stored};
+
+use file::Original;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::experiment) enum Role {
@@ -87,25 +91,24 @@ impl Need {
 /// The settings editor is also usable without a draft, terminal or database.
 /// It reads a single operator file. Reopen it after publishing an edit.
 pub(in crate::experiment) struct Preferences {
-    file: PathBuf,
+    original: Original,
     env: Environment,
-    hash: String,
     pub selected: Selection,
 }
 
 impl Preferences {
     pub fn load(home: &Path) -> Result<Self, Error> {
-        let dir =
-            service::home_at(home, HomeAccess::Settings)?.ok_or(Error::EnvironmentRequired)?;
-        let file = dir.join(FILE);
-        let (env, hash) = Environment::read(&file)?;
+        let (original, env) = Original::load(home)?;
+        Ok(Self::over(original, env))
+    }
+
+    fn over(original: Original, env: Environment) -> Self {
         let selected = env.defaults();
-        Ok(Self {
-            file,
+        Self {
+            original,
             env,
-            hash,
             selected,
-        })
+        }
     }
 
     /// A reviewer-only definition still needs a planner. Never let a
@@ -281,7 +284,7 @@ impl Preferences {
     }
 
     pub fn digest(&self) -> &str {
-        &self.hash
+        self.original.digest()
     }
 
     pub fn seconds(&self) -> u64 {

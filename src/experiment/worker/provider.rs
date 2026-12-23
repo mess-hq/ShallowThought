@@ -30,6 +30,9 @@ pub(in crate::experiment) struct Info {
     pub login: &'static str,
     pub login_check: Option<&'static str>,
     pub controls: &'static str,
+    /// What a person can enter during setup, and where to find it.
+    pub version_help: &'static str,
+    pub model_help: &'static str,
 }
 
 #[derive(

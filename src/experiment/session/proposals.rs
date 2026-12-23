@@ -10,6 +10,7 @@ use super::super::{
 };
 use super::{
     CARET, Draft, EARLY, Leave, Runs, Session, Source, Step, diagnostic, problem, refine::Outcome,
+    setup::Offered,
 };
 
 const CANCELLED: &str = "Planning cancelled. No request sent";
@@ -172,7 +173,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     }
 
     fn allow(&mut self, draft: &Draft, inspect: bool) -> Step<Option<Preview>> {
-        let mut edit = false;
+        let mut edit = match self.offer_setup(draft)? {
+            Offered::Continue => false,
+            Offered::Recheck => true,
+            Offered::Back => return Ok(None),
+        };
 
         loop {
             if !self.agents(&draft.id, Some(Need::Both), edit, "Planning unavailable")? {

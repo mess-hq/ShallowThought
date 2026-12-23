@@ -1,18 +1,12 @@
-//! Compare the previewed bytes before publishing a complete private file.
-//! TOML edits preserve operator comments, unrelated profiles and limits.
+//! Turn a changed environment into edits of the text a person wrote. Only
+//! what differs is touched, so comments, order and other entries stay.
 
-use std::fs::File;
-use std::io::Write;
+use std::path::Path;
 
-use tempfile::NamedTempFile;
-use toml_edit::{DocumentMut, Item, Table, TableLike, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
-use super::{Environment, Error, Preferences, invalid};
-use crate::experiment::{
-    bundle::{digest, read},
-    definition::DEFINITION_LIMIT,
-    service::{self, HomeAccess},
-};
+use super::{Cost, Environment, Error, Listed, Pool, Preferences, file::cannot_edit, invalid};
+use crate::experiment::{definition::DEFINITION_LIMIT, worker::Installation};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::experiment) enum Conflicts {
@@ -40,22 +34,6 @@ impl Preferences {
         agents.chain(pools).collect()
     }
 
-    pub(super) fn unchanged(&self) -> Result<String, Error> {
-        let dir = self.file.parent().ok_or_else(cannot_edit)?;
-
-        if service::home_at(dir, HomeAccess::Settings)?.as_deref() != Some(dir) {
-            return Err(cannot_edit());
-        }
-
-        let bytes = read(&self.file, DEFINITION_LIMIT)?;
-
-        if digest(&bytes) != self.hash {
-            return Err(invalid("private environment.toml changed. Preview again"));
-        }
-
-        String::from_utf8(bytes).map_err(|_| cannot_edit())
-    }
-
     pub fn save_defaults(&self, conflicts: Conflicts) -> Result<(), Error> {
         self.selected.validate()?;
 
@@ -63,125 +41,222 @@ impl Preferences {
             return Err(invalid("confirm the conflicting profile definitions first"));
         }
 
-        let bytes = self.render(&self.unchanged()?)?;
-        let dir = self.file.parent().ok_or_else(cannot_edit)?;
-        let mut staged = NamedTempFile::new_in(dir)?;
-        staged.write_all(bytes.as_bytes())?;
-        staged.as_file().sync_all()?;
-
-        // An owner locks the directory for its whole life, so waiting for
-        // that would never end. A writer that waited on a replaced file
-        // reads the new bytes at this path and refuses.
-        let lock = File::open(&self.file)?;
-        lock.lock()?;
-        self.unchanged()?;
-        staged.persist(&self.file).map_err(|e| e.error)?;
+        let text = self.original.text()?;
+        let text = rewrite(&text, &self.env, &self.remembered(), self.original.file())?;
+        self.original.publish(&text)?;
         Ok(())
     }
 
-    fn render(&self, original: &str) -> Result<String, Error> {
+    fn remembered(&self) -> Environment {
         let selected = &self.selected;
-        let mut doc = original.parse::<DocumentMut>().map_err(|_| cannot_edit())?;
-        let mut expected = self.env.clone();
-        expected.roles = selected.roles.clone();
+        let mut next = self.env.clone();
+        next.roles = selected.roles.clone();
 
-        // An unstated default stays unstated. A draft without a pool says
-        // nothing about which one the operator prefers.
+        // Selection resolves inherited defaults to names. Remembering those
+        // names must not pin a planner that follows the campaign worker.
+        if selected.roles.planner.as_deref() == self.env.planner() {
+            next.roles.planner.clone_from(&self.env.roles.planner);
+        }
+
+        // A draft without a pool says nothing about the operator's preference.
         if selected.roles.research_pool.is_none()
             || selected.roles.research_pool.as_deref() == self.env.research_pool()
         {
-            expected.roles.research_pool = self.env.roles.research_pool.clone();
+            next.roles.research_pool = self.env.roles.research_pool.clone();
         }
 
         // A rating and note describe the assignment they were written for.
         // A replacement starts unrated.
         for (name, profile) in &selected.agents {
-            if expected.profile(name) != Some(profile) {
-                insert(&mut doc, "agents", name, profile)?;
-                expected.agents.insert(name.clone(), profile.clone().into());
+            if next.profile(name) != Some(profile) {
+                next.agents.insert(name.clone(), profile.clone().into());
             }
         }
 
-        for (name, pool) in &selected.pools {
-            if expected.pools.get(name) != Some(pool) {
-                insert(&mut doc, "pools", name, pool)?;
-                expected.pools.insert(name.clone(), pool.clone());
-            }
+        next.pools.extend(selected.pools.clone());
+        next
+    }
+}
+
+/// The text to publish. Reading it back must give exactly `after`.
+pub(super) fn rewrite(
+    original: &str,
+    before: &Environment,
+    after: &Environment,
+    file: &Path,
+) -> Result<String, Error> {
+    // Replacing a profile can also change a pool that was not chosen.
+    after.check(file)?;
+
+    if before == after {
+        return Ok(original.to_owned());
+    }
+
+    let mut doc = original.parse::<DocumentMut>().map_err(|_| cannot_edit())?;
+
+    if after.max_elapsed_seconds != before.max_elapsed_seconds {
+        let seconds = after
+            .max_elapsed_seconds
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| cannot_edit())?;
+        assign(doc.as_table_mut(), "max_elapsed_seconds", seconds);
+    }
+
+    for (provider, cli) in &after.providers {
+        if before.providers.get(provider) != Some(cli) {
+            install(entry(&mut doc, "providers", provider.info().name)?, cli);
         }
+    }
 
-        // Replacing a profile can also change a pool that was not chosen.
-        expected.check(&self.file)?;
+    for (name, listed) in &after.agents {
+        let old = before.agents.get(name);
 
+        if old != Some(listed) {
+            list(entry(&mut doc, "agents", name)?, old, listed)?;
+        }
+    }
+
+    for (name, pool) in &after.pools {
+        if before.pools.get(name) != Some(pool) {
+            gather(entry(&mut doc, "pools", name)?, pool);
+        }
+    }
+
+    if after.roles != before.roles {
         let roles = table(&mut doc, "roles")?;
-        assign(roles, "planner", selected.roles.planner.as_deref());
+        assign(roles, "planner", after.roles.planner.as_deref());
         assign(
             roles,
             "methodology_reviewer",
-            selected.roles.methodology_reviewer.as_deref(),
+            after.roles.methodology_reviewer.as_deref(),
         );
-        assign(
-            roles,
-            "research_pool",
-            expected.roles.research_pool.as_deref(),
-        );
-
-        let text = doc.to_string();
-
-        if text.len() > DEFINITION_LIMIT
-            || toml::from_str::<Environment>(&text).ok().as_ref() != Some(&expected)
-        {
-            return Err(cannot_edit());
-        }
-
-        Ok(text)
+        assign(roles, "research_pool", after.roles.research_pool.as_deref());
     }
+
+    let text = doc.to_string();
+
+    if text.len() > DEFINITION_LIMIT {
+        return Err(invalid(format!(
+            "these settings would take {} bytes. The limit is {DEFINITION_LIMIT}. Shorten a note or remove an unused entry",
+            text.len()
+        )));
+    }
+
+    if toml::from_str::<Environment>(&text).ok().as_ref() != Some(after) {
+        return Err(cannot_edit());
+    }
+
+    Ok(text)
 }
 
-fn insert(
-    doc: &mut DocumentMut,
-    key: &str,
-    name: &str,
-    entry: &impl serde::Serialize,
-) -> Result<(), Error> {
-    let entry = toml::to_string(entry)
-        .map_err(|_| cannot_edit())?
-        .parse::<DocumentMut>()
-        .map_err(|_| cannot_edit())?;
-    table(doc, key)?.insert(name, value(entry.into_table().into_inline_table()));
+fn install(entry: &mut dyn TableLike, cli: &Installation) {
+    assign(entry, "executable", Some(cli.executable.as_str()));
+    assign(entry, "cli_version", Some(cli.cli_version.as_str()));
+    assign(entry, "sandbox", cli.sandbox.as_deref());
+}
+
+fn list(entry: &mut dyn TableLike, old: Option<&Listed>, listed: &Listed) -> Result<(), Error> {
+    let Listed { profile, note } = listed;
+    assign(entry, "provider", Some(profile.provider.info().name));
+    assign(entry, "model", Some(profile.model.as_str()));
+
+    // Explicit defaults can carry comments. Only remove them when the
+    // operator actually cleared the corresponding setting.
+    if old.and_then(|l| l.profile.options.reasoning_effort) != profile.options.reasoning_effort {
+        if let Some(effort) = profile.options.reasoning_effort {
+            let options = child(entry, "options", || value(InlineTable::new()))?;
+            assign(options, "reasoning_effort", Some(effort.name()));
+        } else {
+            entry.remove("options");
+        }
+    }
+
+    if old.map_or(Cost::Unknown, |l| l.note.cost) != note.cost {
+        let cost = (note.cost != Cost::Unknown).then(|| note.cost.name());
+        assign(entry, "cost", cost);
+    }
+
+    assign(entry, "description", note.description.as_deref());
     Ok(())
 }
 
-fn assign(roles: &mut dyn TableLike, key: &str, name: Option<&str>) {
-    let Some(name) = name else {
-        roles.remove(key);
+fn gather(entry: &mut dyn TableLike, pool: &Pool) {
+    let agents: Array = pool.agents.iter().map(String::as_str).collect();
+    assign(entry, "agents", Some(agents));
+    assign(entry, "max_parallel", Some(i64::from(pool.max_parallel)));
+}
+
+/// Set one key, or drop it. An equal value keeps its own spelling.
+fn assign(table: &mut dyn TableLike, key: &str, next: Option<impl Into<Value>>) {
+    let Some(next) = next else {
+        table.remove(key);
         return;
     };
-    let mut next = toml_edit::Value::from(name);
+    let mut next = next.into();
 
-    if let Some(old) = roles.get_mut(key).and_then(Item::as_value_mut) {
-        if old.as_str() != Some(name) {
-            *next.decor_mut() = old.decor().clone();
-            *old = next;
-        }
-
+    let Some(old) = table.get_mut(key).and_then(Item::as_value_mut) else {
+        table.insert(key, value(next));
         return;
-    }
+    };
 
-    roles.insert(key, value(next));
+    if !same(old, &next) {
+        *next.decor_mut() = old.decor().clone();
+        *old = next;
+    }
+}
+
+fn same(old: &Value, next: &Value) -> bool {
+    match (old, next) {
+        (Value::Array(old), Value::Array(next)) => {
+            old.len() == next.len() && old.iter().zip(next).all(|(old, next)| same(old, next))
+        }
+        _ => {
+            (old.as_str().is_some() && old.as_str() == next.as_str())
+                || (old.as_integer().is_some() && old.as_integer() == next.as_integer())
+        }
+    }
+}
+
+/// One named entry. A new one follows the style of its neighbours.
+fn entry<'a>(
+    doc: &'a mut DocumentMut,
+    key: &str,
+    name: &str,
+) -> Result<&'a mut dyn TableLike, Error> {
+    let parent = table(doc, key)?;
+    let headed = parent.iter().any(|(_, item)| item.is_table());
+
+    child(parent, name, || {
+        if headed {
+            section()
+        } else {
+            value(InlineTable::new())
+        }
+    })
 }
 
 fn table<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut dyn TableLike, Error> {
-    let root = doc.as_table_mut();
-
-    if !root.contains_key(key) {
-        root.insert(key, Item::Table(Table::new()));
-    }
-
-    root.get_mut(key)
-        .and_then(Item::as_table_like_mut)
-        .ok_or_else(cannot_edit)
+    child(doc.as_table_mut(), key, section)
 }
 
-fn cannot_edit() -> Error {
-    invalid("cannot safely update the private environment.toml")
+fn section() -> Item {
+    let mut table = Table::new();
+    table.decor_mut().set_prefix("\n");
+    Item::Table(table)
+}
+
+fn child<'a>(
+    parent: &'a mut dyn TableLike,
+    key: &str,
+    new: impl FnOnce() -> Item,
+) -> Result<&'a mut dyn TableLike, Error> {
+    if !parent.contains_key(key) {
+        parent.insert(key, new());
+    }
+
+    parent
+        .get_mut(key)
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(cannot_edit)
 }

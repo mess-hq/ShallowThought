@@ -99,6 +99,21 @@ pub(super) struct Environment {
 }
 
 impl Environment {
+    /// What a new private file starts from, as text and as settings.
+    pub const EMPTY: &str = "version = 1\n";
+
+    pub fn empty() -> Self {
+        Self {
+            version: 1,
+            max_elapsed_seconds: None,
+            worker: None,
+            providers: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            pools: BTreeMap::new(),
+            roles: Roles::default(),
+        }
+    }
+
     pub fn read(file: &Path) -> Result<(Self, String), Error> {
         let (env, hash) = definition::<Self>(file)?;
         env.check(file)?;
@@ -177,6 +192,11 @@ impl Environment {
             .iter()
             .map(|(name, listed)| (name.clone(), listed.profile.clone()))
             .collect()
+    }
+
+    /// Campaigns run this profile. Planning uses it only without a planner.
+    pub fn campaign_worker(&self) -> Option<&str> {
+        self.worker.as_deref()
     }
 
     /// A sole pool needs no setting. Several need a choice.

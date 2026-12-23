@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use super::{CARET, Leave, Origin, Runs, Session, Source, Step, problem};
 use crate::experiment::definition::agents::{
-    Conflicts, DraftSettings, Need, Preferences, Role, Scope,
+    Conflicts, DraftSettings, Need, Preferences, Role, Scope, Setup,
 };
 
 const CANCELLED: &str = "Agent settings unchanged. No work authorized.\n";
@@ -32,7 +32,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let Some(mut db) = self.drafts.history()? else {
             return Ok(false);
         };
-        let path = crate::experiment::process::search_path();
+        let path = self.path.clone();
 
         let home = &self.library.home;
 
@@ -44,7 +44,14 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let mut draft = match settings {
             Ok(p) => p,
             Err(e) => {
-                self.show(&format!("{}\n", problem(unavailable, &e)))?;
+                let advice = if Setup::absent(home).unwrap_or(false) {
+                    " Run tho setup to add an agent. The draft is safe."
+                } else {
+                    ""
+                };
+
+                let reason = problem(unavailable, &e);
+                self.show(&format!("{reason}{advice}\n"))?;
                 return Ok(false);
             }
         };
@@ -156,7 +163,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let pools: Vec<_> = preview.pools().into_iter().collect();
 
         if pools.is_empty() {
-            self.show("No research pools. Add [pools.NAME] to private environment.toml. The draft is safe.\n")?;
+            self.show("No research pools. Add [pools.NAME] to private environment.toml, or a pool under More options in tho setup. The draft is safe.\n")?;
             return Ok(false);
         }
 
@@ -214,7 +221,9 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
 
         if names.is_empty() {
-            self.show("No eligible profiles. Check [providers] and [agents] in private environment.toml. The draft is safe.\n")?;
+            self.show(
+                "No eligible profiles. Run tho setup to add or repair one. The draft is safe.\n",
+            )?;
             return Ok(false);
         }
 
