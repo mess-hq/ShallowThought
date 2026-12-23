@@ -147,6 +147,25 @@ impl Review {
         Ok(())
     }
 
+    /// A reply that settled first, or an earlier cancellation, is a
+    /// refusal to report. Only replay may call an impossible stored
+    /// transition damaged history.
+    pub(super) fn check_cancel(&self, id: &str) -> Result<(), Error> {
+        let Some(turn) = self.pending().filter(|t| t.id() == id) else {
+            return Err(invalid(
+                "review call already settled. Reload to read the reply",
+            ));
+        };
+
+        match turn.mark {
+            None => Ok(()),
+            Some(Mark::Cancel) => Err(invalid(
+                "cancellation already recorded. Reload to check settlement",
+            )),
+            Some(_) => Err(invalid("review call was lost. Reload and account for it")),
+        }
+    }
+
     pub(super) fn begin(&mut self, intent: Intent) -> Result<(), Error> {
         if self.pending().is_some()
             || (intent.inputs.role == Role::Change && self.approved())

@@ -160,7 +160,9 @@ pub(in crate::experiment::planning) fn settle(home: &Path, id: &str) -> Result<(
     mark(home, &held.proposal, id, Mark::Account)
 }
 
-pub(super) fn mark(home: &Path, proposal: &str, id: &str, kind: Mark) -> Result<(), Error> {
+// Only the owner's recovery writes these. A person's cancellation is
+// checked against the saved review first.
+fn mark(home: &Path, proposal: &str, id: &str, kind: Mark) -> Result<(), Error> {
     append(home, proposal, |_, _| {
         Ok((
             Entry::Mark {

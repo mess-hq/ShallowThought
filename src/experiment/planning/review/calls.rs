@@ -231,8 +231,17 @@ impl Job {
         })
     }
 
+    /// The saved review decides, inside the write transaction.
     pub fn cancel(&self) -> Result<(), Error> {
-        journal::mark(&self.home, &self.proposal, &self.id, Mark::Cancel)
+        journal::append(&self.home, &self.proposal, |review, _| {
+            review.check_cancel(&self.id)?;
+            let entry = Entry::Mark {
+                id: self.id.clone(),
+                kind: Mark::Cancel,
+                at_ms: store::now_ms()?,
+            };
+            Ok((entry, ()))
+        })
     }
 
     pub fn finish(

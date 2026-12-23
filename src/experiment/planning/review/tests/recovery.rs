@@ -185,3 +185,37 @@ fn cancellation_timeout_and_draft_changes_keep_the_answer_as_evidence_only() {
         assert!(lab.read().handoff().is_err());
     }
 }
+
+#[test]
+fn cancelling_a_settled_cancelled_or_lost_call_is_refused_without_damage() {
+    let lab = Lab::new();
+    let settled = lab.admit(lab.preview(Role::Ask, "Why?").unwrap()).unwrap();
+    finish(&settled, answer()).unwrap();
+    let refused = settled.cancel().unwrap_err().to_string();
+    assert!(refused.contains("already settled"), "{refused}");
+    assert!(!refused.contains("damaged"));
+    let saved = lab.read();
+    assert!(saved.problem.is_none());
+    assert_eq!(saved.turns.len(), 1);
+    assert!(saved.turns[0].reply.is_some() && saved.turns[0].mark.is_none());
+
+    let writer = lab
+        .admit(lab.preview(Role::Change, CORRECTION).unwrap())
+        .unwrap();
+    writer.cancel().unwrap();
+    let repeated = writer.cancel().unwrap_err().to_string();
+    assert!(repeated.contains("already recorded"), "{repeated}");
+    finish(&writer, replacement(&lab.read())).unwrap();
+    let after = lab.read();
+    assert!(after.problem.is_none());
+    assert_eq!(after.number(), 1);
+    assert!(!after.turns[1].held() && after.turns[1].reply.is_none());
+
+    let lost = lab
+        .admit(lab.preview(Role::Ask, "Again?").unwrap())
+        .unwrap();
+    reconcile(&HomeLock::held(&lab.home)).unwrap();
+    let unsettled = lost.cancel().unwrap_err().to_string();
+    assert!(unsettled.contains("was lost"), "{unsettled}");
+    assert_eq!(lab.read().unsettled(), Some(lost.id.as_str()));
+}
