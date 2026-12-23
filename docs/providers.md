@@ -33,7 +33,10 @@ maximum call count and total deadline. It never authorizes generation or
 evaluation. The [owner](../src/experiment/planning/dispatch.rs) records
 acceptance and each dispatch intent in the private draft database. It
 shares the service's execution slot and holds it across client disconnects.
-An unsettled intent after owner loss blocks further work.
+An unsettled intent after owner loss blocks further work until a person
+[records that they accounted for it](questions.md#account-for-a-lost-call).
+That record keeps the call without a result and with unknown cost. It
+never resumes the grant.
 
 The v1 [selection](../src/experiment/planning/select.schema.json) and
 [proposal](../src/experiment/planning/propose.schema.json) schemas have

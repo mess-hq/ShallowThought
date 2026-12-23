@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
     Drafts, Error, Submission, digest, invalid,
-    record::{Record, Stop, damaged},
+    record::{Record, Stop, damaged, unsettled},
 };
 use crate::experiment::{
     service::{self, HomeLock},
@@ -51,6 +51,21 @@ impl History {
     pub fn cancellable(&self) -> Option<&str> {
         (self.record.held() && !self.offline && self.record.stop.is_none())
             .then_some(&self.record.inputs.id)
+    }
+
+    /// Without an owner, show an open request as the next owner will
+    /// record it. That read never changes the saved bytes.
+    pub(super) fn stop(&self) -> Option<Stop> {
+        if self.offline {
+            Some(self.record.interrupted())
+        } else {
+            self.record.stop
+        }
+    }
+
+    /// The request whose lost call a person may account for.
+    pub fn unsettled(&self) -> Option<&str> {
+        (self.stop() == Some(Stop::Uncertain)).then_some(&self.record.inputs.id)
     }
 }
 
@@ -165,7 +180,7 @@ impl std::fmt::Display for Hold {
         match self {
             Self::Unsettled { draft, .. } => write!(
                 f,
-                "an unsettled planning call for {draft} holds the execution slot. Reopen that draft to inspect it"
+                "an unsettled planning call for {draft} holds the execution slot. Reopen that draft to inspect it and record the accounting"
             ),
             Self::Unreadable { draft, reason } => {
                 let subject = draft
@@ -190,6 +205,39 @@ pub(in crate::experiment) fn reconcile(owner: &HomeLock) -> Option<Hold> {
             reason: e.to_string(),
         })
     })
+}
+
+/// Record a person's accounting for the one unsettled call. Compare the
+/// previous bytes, so neither a late writer nor a repeat changes the record.
+pub(in crate::experiment) fn settle(owner: &HomeLock, id: &str) -> Result<(), Error> {
+    let mut db = open(owner.dir())?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+    if !exists(&tx)? {
+        return Err(unsettled());
+    }
+
+    let Some((mut record, previous)) = fetch(&tx, None, None)? else {
+        return Err(unsettled());
+    };
+
+    if record.inputs.id != id {
+        return Err(unsettled());
+    }
+
+    record.account()?;
+    let (bytes, sha256) = encode(&record)?;
+    let changed = tx.execute(
+        "UPDATE proposals SET body=?, sha256=?, held=0 WHERE id=? AND held=1 AND sha256=?",
+        (bytes, &sha256, id, &previous),
+    )?;
+
+    if changed != 1 {
+        return Err(damaged());
+    }
+
+    tx.commit()?;
+    Ok(())
 }
 
 // Losing an intent is different from stopping between two settled calls.

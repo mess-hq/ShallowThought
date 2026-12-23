@@ -10,25 +10,46 @@ use super::super::{
 use super::{CARET, Draft, EARLY, Leave, Runs, Session, Source, Step, diagnostic, problem};
 
 const CANCELLED: &str = "Planning cancelled. No request sent";
+const UNRECORDED: &str = "Nothing recorded. The call stays unsettled";
+const ACCOUNT: &str = "\
+This call has no recorded result. It may have reached Codex and may have been billed.
+Record this only after you have checked for a surviving process and accept that
+its disclosure and cost stay unknown. Nothing is retried. The call stays unsettled
+in this draft's history, and the execution slot is released.";
+
+/// What the draft view shows and can act on for its latest request.
+pub(super) struct Planning {
+    pub text: String,
+    pub cancel: Option<String>,
+    pub unsettled: Option<String>,
+}
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
-    pub(super) fn history(&mut self, draft: &Draft) -> (String, Option<String>) {
+    pub(super) fn history(&mut self, draft: &Draft) -> Planning {
         let history = History::load(&self.library.home, &draft.id, None);
         self.disclosure_possible |= !matches!(history, Ok(None));
 
-        match history {
+        let (text, cancel, unsettled) = match history {
             Ok(Some(history)) => (
                 history.summary(draft),
                 history.cancellable().map(str::to_owned),
+                history.unsettled().map(str::to_owned),
             ),
-            Ok(None) => ("No research has started.".into(), None),
+            Ok(None) => ("No research has started.".into(), None, None),
             Err(e) => (
                 format!(
                     "{}\n[V N] Inspect an earlier request by number",
                     problem("Cannot verify proposal", &e)
                 ),
                 None,
+                None,
             ),
+        };
+
+        Planning {
+            text,
+            cancel,
+            unsettled,
         }
     }
 
@@ -53,6 +74,34 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             Ok(()) => "Cancellation recorded. Reopen to check settlement".into(),
             Err(e) => problem("Cannot confirm cancellation", &e),
         }
+    }
+
+    /// A person closes a lost call. The code is for this one record and
+    /// grants nothing: no retry, no new request and no approval.
+    pub(super) fn account_proposal(&mut self, id: &str) -> Step<String> {
+        self.present(ACCOUNT, EARLY)?;
+        let code = self.fresh_code();
+        self.show(&format!(
+            "Type {code} to record it, or press Enter to leave it unsettled.\n{CARET}"
+        ))?;
+
+        match self.line()? {
+            Ok(line) if line.trim() == code => {}
+            Ok(_) => return Ok(UNRECORDED.into()),
+            Err(reason) => {
+                self.show(&format!("{reason}\n"))?;
+                return Ok(UNRECORDED.into());
+            }
+        }
+
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(Leave::Quit);
+        }
+
+        Ok(match service::settle_planning(id) {
+            Ok(()) => "Accounting recorded. The call stays unsettled and its cost unknown".into(),
+            Err(e) => problem("Cannot confirm the record", &e),
+        })
     }
 
     pub(super) fn generate(&mut self, draft: &Draft) -> Step<String> {

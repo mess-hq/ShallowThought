@@ -60,9 +60,9 @@ fn prompt(master: &mut File) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-fn submit(f: &Fixture, message: &str) {
-    let (mut master, slave) = generated::terminal_pair();
-    let mut client = f
+fn session(f: &Fixture) -> (File, std::process::Child) {
+    let (master, slave) = generated::terminal_pair();
+    let client = f
         .client("tho")
         .current_dir(f.root.path().join("project"))
         .env("THO_TEST_TERMINAL", "1")
@@ -71,6 +71,24 @@ fn submit(f: &Fixture, message: &str) {
         .stderr(slave)
         .spawn()
         .unwrap();
+    (master, client)
+}
+
+// Each consent names its own fresh code on the last line shown.
+fn code(shown: &str) -> &str {
+    let code = shown
+        .split("Type ")
+        .last()
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    assert!(code.bytes().all(|c| c.is_ascii_digit()), "{shown}");
+    code
+}
+
+fn submit(f: &Fixture, message: &str) {
+    let (mut master, mut client) = session(f);
 
     for line in ["What is known?", "g", "d"] {
         prompt(&mut master);
@@ -78,15 +96,25 @@ fn submit(f: &Fixture, message: &str) {
     }
 
     let preview = prompt(&mut master);
-    let code = preview
-        .split("Type ")
-        .last()
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap();
-    assert!(code.bytes().all(|c| c.is_ascii_digit()), "{preview}");
-    writeln!(master, "{code}").unwrap();
+    writeln!(master, "{}", code(&preview)).unwrap();
+    let receipt = prompt(&mut master);
+    assert!(receipt.contains(message), "{receipt}");
+    writeln!(master, "q").unwrap();
+    assert!(client.wait().unwrap().success());
+}
+
+// Reopen the draft and answer the accounting prompt. Enter declines.
+fn account(f: &Fixture, draft: &str, accept: bool, message: &str) {
+    let (mut master, mut client) = session(f);
+    prompt(&mut master);
+    writeln!(master, "{draft}").unwrap();
+    let view = prompt(&mut master);
+    assert!(view.contains("[A] Record that you accounted"), "{view}");
+    writeln!(master, "a").unwrap();
+    let ask = prompt(&mut master);
+    assert!(ask.contains("Nothing is retried"), "{ask}");
+    let answer = if accept { code(&ask) } else { "" };
+    writeln!(master, "{answer}").unwrap();
     let receipt = prompt(&mut master);
     assert!(receipt.contains(message), "{receipt}");
     writeln!(master, "q").unwrap();
@@ -171,9 +199,33 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
     assert!(history(&f).contains("Do not retry"));
     let mut next = f.serve("");
     assert!(history(&f).contains("Do not retry"));
-    let refusal = format!("planning call for {} holds the execution slot", latest(&f));
+    let draft = latest(&f);
+    let refusal = format!("planning call for {draft} holds the execution slot");
     submit(&f, &refusal);
     finish(&mut f.client(SUBMIT), &refusal);
-    next.stop(&f);
+    account(&f, &draft, false, "Nothing recorded");
+    finish(&mut f.client(SUBMIT), &refusal);
     f.calls(&[]);
+
+    // Only the typed code records it. The lost call stays without a result
+    // and nothing launches until a separate request is granted.
+    account(&f, &draft, true, "unsettled call accounted for");
+    let home = f.root.path().join(".tho");
+    let saved = Drafts::new(home.clone()).load(&draft).unwrap();
+    let view = History::load(&home, &draft, None)
+        .unwrap()
+        .unwrap()
+        .details(&saved);
+    assert!(view.contains("Settlement, usage and observed model unknown"));
+    f.calls(&[]);
+    submit(&f, "Planning started");
+    let until = Instant::now() + Duration::from_secs(20);
+
+    while !history(&f).contains("invalid reply") {
+        assert!(Instant::now() < until, "{}", history(&f));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    next.stop(&f);
+    f.calls(&["called", "called"]);
 }

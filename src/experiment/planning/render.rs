@@ -1,16 +1,16 @@
 //! Only verified, attributed text reaches the terminal. Preserve raw bytes
 //! privately, indent every untrusted line and keep native diagnostics out.
 
+mod detail;
+
 use super::{
     Draft, GRANT, History, Preview,
-    contract::{self, Answer, Proposal, Validation},
+    contract::{self, Answer, Validation},
     inventory::{Excerpt, MAX_SELECTED},
-    record::{Record, Stop},
+    record::Stop,
 };
-use crate::experiment::{
-    escape::{diagnostic, displayed},
-    worker::Usage,
-};
+use crate::experiment::escape::{diagnostic, displayed};
+use detail::{calls, proposal};
 
 const BOUNDARY: &str = "No experiment has run. Nothing has been approved.";
 
@@ -122,6 +122,10 @@ impl History {
             lines.push("[X] Cancel this request   [L] Reload".into());
         }
 
+        if self.unsettled().is_some() {
+            lines.push("[A] Record that you accounted for this call".into());
+        }
+
         lines.join("\n")
     }
 
@@ -221,13 +225,7 @@ impl History {
     fn status(&self) -> &'static str {
         let r = &self.record;
 
-        let stop = if self.offline {
-            Some(r.interrupted())
-        } else {
-            r.stop
-        };
-
-        match stop {
+        match self.stop() {
             Some(Stop::Uncertain) => {
                 return "owner lost or cleanup uncertain. Account for the process and cost. Do not retry.";
             }
@@ -238,6 +236,9 @@ impl History {
             Some(Stop::Expired) => return "deadline expired",
             Some(Stop::Interrupted) => {
                 return "interrupted before dispatch. Check the settled calls before a fresh request.";
+            }
+            Some(Stop::Accounted) => {
+                return "unsettled call accounted for. Its result, cost and disclosure stay unknown.";
             }
             None => {}
         }
@@ -256,105 +257,6 @@ impl History {
             Some(Validation::Failed) => "provider attempt failed",
             _ => "planning in progress. You can leave and reopen this draft.",
         }
-    }
-}
-
-fn calls(record: &Record, lines: &mut Vec<String>) {
-    lines.push(format!(
-        "Recorded attempts · {} · billed cost unknown",
-        record.attempts.len()
-    ));
-
-    for (index, attempt) in record.attempts.iter().enumerate() {
-        lines.push(format!(
-            "Call {} · {:?} · stdin SHA-256 {}",
-            index + 1,
-            attempt.request.role,
-            attempt.stdin_sha256
-        ));
-
-        if let Some(done) = &attempt.completion {
-            let obs = &done.observation;
-            lines.push(format!(
-                "  {} · {} ms · observed model {} · {}",
-                done.status,
-                done.elapsed_ms,
-                obs.observed_model.as_deref().unwrap_or("unknown"),
-                Usage::describe(obs.usage)
-            ));
-
-            if let Err(reason) = done.message {
-                lines.push(format!("  {reason}"));
-            } else if let Validation::Selected(ids) = &done.validation {
-                lines.push(format!("  Selected [{}]", ids.join(", ")));
-            }
-        } else {
-            lines.push("  Settlement, usage and observed model unknown.".into());
-        }
-    }
-}
-
-fn proposal(p: &Proposal, lines: &mut Vec<String>) {
-    lines.push("Agent proposal · unapproved".into());
-
-    for (label, text) in [
-        ("Decision", &p.decision),
-        ("Constraints", &p.constraints),
-        (
-            "User statements as understood by the agent",
-            &p.user_statements,
-        ),
-        ("First test", &p.first_test),
-        ("Rationale", &p.rationale),
-    ] {
-        lines.push(field(label, text));
-    }
-
-    for observation in &p.observations {
-        let o = &observation.0;
-        lines.push(field(
-            &format!(
-                "Agent observation · {} lines {}–{}",
-                o.source_id, o.first, o.last
-            ),
-            &o.claim,
-        ));
-        lines.push(field("Quoted text", &o.quote));
-    }
-
-    for (index, explanation) in p.hypotheses.iter().enumerate() {
-        lines.push(field(&format!("Hypothesis {}", index + 1), explanation));
-    }
-
-    for (index, comparison) in p.comparisons.iter().enumerate() {
-        let c = &comparison.0;
-        lines.push(format!("Comparison {}", index + 1));
-
-        for (label, text) in [
-            ("Vary", &c.vary),
-            ("Hold fixed", &c.hold_fixed),
-            ("Measure", &c.measure),
-            ("Correctness", &c.correctness),
-        ] {
-            lines.push(field(label, text));
-        }
-
-        for (n, prediction) in c.predictions.iter().enumerate() {
-            lines.push(field(&format!("Favors hypothesis {}", n + 1), prediction));
-        }
-    }
-
-    for (label, text) in [
-        ("Stop or reconsider", &p.stop),
-        ("Unknowns", &p.unknowns),
-        ("Reuse", &p.reuse),
-        ("Evaluator work", &p.evaluator_work),
-        ("Resource estimate", &p.resources),
-        ("Assumptions", &p.assumptions),
-        ("Permissions still needed", &p.permissions),
-        ("Suggested thresholds", &p.suggested_thresholds),
-    ] {
-        lines.push(field(label, text));
     }
 }
 

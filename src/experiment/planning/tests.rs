@@ -1,5 +1,6 @@
 //! Admission and replay with injected paths. No ambient settings or tools.
 
+mod recovery;
 mod responses;
 
 use std::fs;

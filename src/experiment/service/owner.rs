@@ -545,6 +545,22 @@ impl Owner {
                 active.cancel()?;
                 Ok(Reply::Planning(id))
             }
+            Request::SettlePlanning(id) => {
+                let unsettled = matches!(
+                    &self.planning_hold,
+                    Some(planning::Hold::Unsettled { proposal, .. }) if *proposal == id
+                );
+
+                if self.planning.is_some() || !unsettled {
+                    return Err(invalid(
+                        "no unsettled planning call with that ID. Reopen the draft",
+                    ));
+                }
+
+                planning::settle(&self.lock, &id)?;
+                self.planning_hold = planning::reconcile(&self.lock);
+                Ok(Reply::Planning(id))
+            }
             Request::Stop | Request::Retire => match (&self.planning, &self.worker) {
                 (Some(job), _) => Err(invalid(format!(
                     "busy planning for {}. Reopen it to cancel or wait for completion",

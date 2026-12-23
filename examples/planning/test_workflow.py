@@ -293,6 +293,58 @@ class Workflow(unittest.TestCase):
         lab.check_wire(recovered)
         self.assertEqual(len(lab.calls()), 1)
 
+    def test_a_lost_call_holds_the_slot_until_a_person_accounts_for_it(self):
+        lab = self.lab
+        lab.mode("block-select")
+        owner = subprocess.Popen(
+            [lab.binary, "daemon", "serve"], cwd=lab.empty, env=lab.env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            until(lambda: (lab.home / "daemon.identity").exists())
+            window = lab.open()
+            draft = window.draft()
+            window.grant(window.preview())
+            until(lambda: (lab.login / "1.schema").exists())
+        finally:
+            owner.kill()
+            owner.wait(timeout=10)
+        self.assertIn("[A] Record that you accounted", window.enter("l", "Do not retry"))
+
+        # A successor cannot tell whether the worker stopped. It names the
+        # draft, launches nothing and leaves the decision to a person.
+        refusal = f"planning call for {draft} holds the execution slot"
+        window.enter(code(window.preview()), refusal)
+        window.enter("a", "Nothing is retried")
+        window.enter("", "Nothing recorded")
+        window.enter(code(window.preview()), refusal)
+        self.assertEqual(len(lab.calls()), 1)
+
+        # The worker did outlive its owner. Let it finish with nobody to
+        # answer, as the person accounting for it would have to find out.
+        (lab.login / "release").touch()
+        orphan = until(lambda: (lab.login / "double-error").exists() and lab.login / "double-error")
+        self.assertIn("BrokenPipeError", orphan.read_text())
+        orphan.unlink()
+        asked = window.enter("a", "Nothing is retried")
+        window.enter(code(asked, "record"), "Accounting recorded")
+        record = lab.settled(draft)
+        self.assertEqual(record["stop"], "accounted")
+        self.assertIsNone(record["attempts"][0]["completion"])
+        self.assertEqual(record["selected"], [])
+        viewed = window.enter("v", "unsettled call accounted for")
+        self.assertIn("Settlement, usage and observed model unknown", viewed)
+        self.assertEqual(len(lab.calls()), 1)
+
+        # Only a separate grant starts new work. The lost call stays as it was.
+        lab.mode("ok")
+        window.grant(window.preview())
+        second = lab.settled(draft, 2)
+        self.assertEqual(second["attempts"][-1]["completion"]["validation"], "proposal")
+        self.assertEqual(lab.settled(draft), record)
+        lab.check_wire(second, 1)
+        self.assertEqual(len(lab.calls()), 3)
+
     def test_timeout_respects_the_operator_ceiling(self):
         lab = self.lab
         lab.configure(2)
