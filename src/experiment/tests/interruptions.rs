@@ -7,9 +7,10 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
+use rustix::event::{PollFd, PollFlags, poll};
 
 use super::*;
 use crate::experiment::store::Store;
@@ -65,12 +66,35 @@ fn pause_with_stdout(cmd: &mut Command, point: &str, stdout: Stdio) -> Child {
         .stdout(stdout)
         .spawn()
         .unwrap();
-    let mut line = String::new();
-    BufReader::new(child.stderr.as_mut().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    assert_eq!(line.trim(), format!("ready {point}"));
+    announced(&mut child, point);
     child
+}
+
+// A blocked run never reaches its checkpoint, and an idle service keeps the
+// pipe open. Without a limit one lost checkpoint would hang the whole suite.
+fn announced(child: &mut Child, point: &str) {
+    let until = Instant::now() + Duration::from_secs(60);
+    let pipe = child.stderr.as_mut().unwrap();
+    let mut line = Vec::new();
+
+    while line.last() != Some(&b'\n') {
+        let left = until.saturating_duration_since(Instant::now());
+        let ready = poll(
+            &mut [PollFd::new(&*pipe, PollFlags::IN)],
+            Some(&left.try_into().unwrap()),
+        )
+        .unwrap();
+        let text = String::from_utf8_lossy(&line);
+        assert!(ready > 0, "no checkpoint {point} in 60 s. Got {text:?}");
+        let mut byte = [0];
+        assert!(
+            pipe.read(&mut byte).unwrap() > 0,
+            "exited before checkpoint {point}. Got {text:?}"
+        );
+        line.push(byte[0]);
+    }
+
+    assert_eq!(line, format!("ready {point}\n").into_bytes());
 }
 
 fn kill(mut child: Child) {

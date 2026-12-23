@@ -29,6 +29,8 @@ use super::{
 
 pub(super) const LIMIT: usize = 64 * 1024;
 pub(super) const BUDGET: Duration = Duration::from_secs(300);
+/// How long a stopped process group may take to disappear.
+const CLEANUP: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Error)]
 #[serde(rename_all = "snake_case")]
@@ -273,37 +275,12 @@ impl<'a> Local<'a> {
 
         let exit = child.wait()?;
 
-        // macOS can return EPERM for a group consisting only of the
-        // unreaped leader. Confirm the group is gone before accepting it.
-        if let Err(error) = killed
-            && error != Errno::SRCH
-            && test_kill_process_group(pid) != Err(Errno::SRCH)
-        {
-            return Err(io::Error::other(format!(
-                "cannot stop child process group: {error}"
-            )));
-        }
-
-        // A successful group signal alone need not mean every member has
-        // exited yet, even on a normal exit, timeout or output overflow.
-        // Never transfer this probe to a new owner.
-        let until = Instant::now() + Duration::from_millis(500);
-
-        while test_kill_process_group(pid) != Err(Errno::SRCH) {
-            // Members left only as zombies have stopped. Their reaper may be
-            // an init that reaps slowly, or never, so do not wait for it.
-            if matches!(group_live(pid), Ok(false)) {
-                break;
-            }
-
-            if Instant::now() >= until {
-                return Err(io::Error::other(
-                    "cannot confirm child process group cleanup",
-                ));
-            }
-
-            thread::sleep(Duration::from_millis(5));
-        }
+        confirm_stopped(
+            killed,
+            || test_kill_process_group(pid),
+            || group_live(pid),
+            CLEANUP,
+        )?;
 
         match reason {
             Ok(Some(reason)) => return Ok(reason),
@@ -348,6 +325,45 @@ impl<'a> Local<'a> {
             thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+// A signal only starts the end of a group, so wait for the group itself. Every
+// member may still be exiting after a normal exit, timeout or output overflow.
+//
+// macOS refuses a signal to a group that holds only its unreaped leader. It can
+// repeat that for about a millisecond after the leader is reaped, although no
+// member is left. A refusal is therefore no answer yet. It gets the same wait,
+// and stands if anything is still there at the end. Nothing here signals again,
+// because the leader is gone and its ID may pass to another process. Never
+// transfer this probe to a new owner.
+fn confirm_stopped(
+    killed: Result<(), Errno>,
+    probe: impl Fn() -> Result<(), Errno>,
+    live: impl Fn() -> io::Result<bool>,
+    grace: Duration,
+) -> io::Result<()> {
+    let until = Instant::now() + grace;
+
+    while probe() != Err(Errno::SRCH) {
+        // Members left only as zombies have stopped. Their reaper may be
+        // an init that reaps slowly, or never, so do not wait for it.
+        if matches!(live(), Ok(false)) {
+            break;
+        }
+
+        if Instant::now() >= until {
+            return Err(io::Error::other(match killed {
+                Err(error) if error != Errno::SRCH => {
+                    format!("cannot stop child process group: {error}")
+                }
+                _ => "cannot confirm child process group cleanup".into(),
+            }));
+        }
+
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    Ok(())
 }
 
 // Whether any member of the process group can still run code. A zombie holds
@@ -592,6 +608,65 @@ mod tests {
         child.wait().unwrap();
         assert_eq!(test_kill_process_group(pid), Err(Errno::SRCH));
         assert!(!group_live(pid).unwrap());
+    }
+
+    #[test]
+    fn a_refused_signal_waits_for_the_group_and_stands_if_it_remains() {
+        use std::cell::Cell;
+
+        const PERM: Result<(), Errno> = Err(Errno::PERM);
+        const GONE: Result<(), Errno> = Err(Errno::SRCH);
+        let grace = Duration::from_millis(60);
+
+        // What each probe answers in turn. The last answer repeats.
+        let confirm = |killed, answers: &[Result<(), Errno>]| {
+            let next = Cell::new(0);
+            confirm_stopped(
+                killed,
+                || {
+                    let index = next.replace(next.get() + 1);
+                    answers[index.min(answers.len() - 1)]
+                },
+                || Ok(true),
+                grace,
+            )
+            .map_err(|e| e.to_string())
+        };
+
+        // Observed on macOS. The refusal outlived the reaped leader by 1.1 ms.
+        assert_eq!(confirm(PERM, &[PERM, PERM, GONE]), Ok(()));
+        assert_eq!(confirm(PERM, &[GONE]), Ok(()));
+        assert_eq!(confirm(Ok(()), &[Ok(()), GONE]), Ok(()));
+
+        for remains in [PERM, Ok(())] {
+            let refused = confirm(PERM, &[remains]).unwrap_err();
+            assert!(refused.starts_with("cannot stop"), "{refused}");
+            let silent = confirm(Ok(()), &[remains]).unwrap_err();
+            assert!(silent.starts_with("cannot confirm"), "{silent}");
+        }
+    }
+
+    #[test]
+    fn a_real_survivor_of_a_refused_signal_is_still_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = spawn(helper("sleeper").current_dir(dir.path())).unwrap();
+        let pid = Pid::from_child(&child);
+
+        let confirm = || {
+            confirm_stopped(
+                Err(Errno::PERM),
+                || test_kill_process_group(pid),
+                || group_live(pid),
+                Duration::from_millis(100),
+            )
+        };
+
+        let error = confirm().unwrap_err().to_string();
+        assert!(error.starts_with("cannot stop"), "{error}");
+        assert!(child.try_wait().unwrap().is_none(), "the probe stopped it");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        confirm().unwrap();
     }
 
     #[test]
