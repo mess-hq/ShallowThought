@@ -5,6 +5,7 @@ mod capacity;
 mod export;
 mod perspectives;
 mod review;
+mod setup;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -128,6 +129,8 @@ impl Lab {
     fn setting(&self, draw: u64) -> Setting {
         Setting {
             home: self.path("home"),
+            // Never the developer's own, where a real CLI could be found.
+            path: self.path("bin").into(),
             place: Place::at(Some(self.path("sweep"))),
             draw,
             // Repeat the draw so every retry exercises code freshness.
@@ -157,9 +160,9 @@ impl Lab {
 #[test]
 fn missing_planning_settings_leave_an_editable_draft() {
     let lab = Lab::new();
-    let text = lab.type_in(&["Why?", "g", "b", "e", "Reworded?", "q"]);
-    assert!(text.contains("Planning unavailable"), "{text}");
-    assert!(text.contains("environment.toml"));
+    let text = lab.type_in(&["Why?", "g", "b", "", "e", "Reworded?", "q"]);
+    assert!(text.contains("No planning agent yet."), "{text}");
+    assert!(text.contains("[1] Set up an agent   [Enter] Back to draft"));
     assert!(!text.contains("to allow this planning request"));
     assert_eq!(lab.only().brief.question(), "Reworded?");
     assert!(!lab.path("home/daemon.sock").exists());

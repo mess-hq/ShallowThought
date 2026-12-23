@@ -75,7 +75,7 @@ pub enum Error {
 #[command(
     name = "tho",
     about = "The second greatest computer of all time.",
-    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.\nUse tho --review [\"question\" | draft-ID | proposal-ID] to review a plan. Approval requires a methodology review and explicit confirmation.\nUse agents in a draft or request preview to choose named planner and reviewer profiles from private environment.toml.",
+    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.\nUse tho --review [\"question\" | draft-ID | proposal-ID] to review a plan. Approval requires a methodology review and explicit confirmation.\nUse tho setup to add an agent, then agents in a draft or request preview to choose named planner and reviewer profiles.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -158,6 +158,12 @@ enum Command {
     Version,
     #[command(hide = true)]
     ScriptedWorker,
+    /// Choose a planning agent and save private defaults. Sends nothing.
+    ///
+    /// Finds installed codex and claude CLIs without running them, asks for
+    /// the version and model, and edits environment.toml in ~/.tho or THO_HOME
+    /// after one confirmation. Sign-in, model access and billing stay unchecked.
+    Setup,
     /// Create an editable dedup project here, preserving existing files.
     Init,
     /// Check all local definitions and referenced inputs offline.
@@ -397,6 +403,7 @@ where
                     | crate::experiment::Error::EnvironmentRequired
                     | crate::experiment::Error::UnexpectedPlanApproval
                     | crate::experiment::Error::ManagedIdRequired
+                    | crate::experiment::Error::TerminalRequired
                     | crate::experiment::Error::AmbiguousSubmission { .. },
                 ) => EXIT_USAGE,
                 _ => EXIT_ERROR,
@@ -433,6 +440,8 @@ fn execute(
     let message = match command {
         Command::Version => version.render(),
         Command::ScriptedWorker => return Ok(crate::experiment::worker::scripted_worker(out)?),
+        Command::Setup if interactive => return Ok(session::setup::run(out, cancel)?),
+        Command::Setup => return Err(crate::experiment::Error::TerminalRequired.into()),
         Command::Init => definition::init(".".as_ref())?,
         Command::Validate(selection) => definition::validate(
             selection.project,

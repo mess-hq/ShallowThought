@@ -63,6 +63,7 @@ fn review_help_and_redirected_input_leave_no_private_state() {
         vec!["--review", "Why is this slower?"],
         vec!["--review", "proposal-00000000000000000000000000000000"],
         vec!["--review", "approve", "v1"],
+        vec!["setup"],
     ] {
         let result = offline(root, &args);
         assert_eq!(result.status.code(), Some(2), "{result:?}");
