@@ -27,7 +27,7 @@ impl History {
     pub fn load(home: &Path, draft: &str, number: Option<i64>) -> Result<Option<Self>, Error> {
         let db = open(home)?;
 
-        if drafts::format(&db)? < 2 {
+        if !exists(&db)? {
             return Ok(None);
         }
 
@@ -157,7 +157,7 @@ pub(in crate::experiment) fn reconcile(home: &Path) -> Result<bool, Error> {
         return Ok(false);
     };
 
-    if drafts::format(&db)? < 2 {
+    if !exists(&db)? {
         return Ok(false);
     }
 
@@ -180,6 +180,29 @@ pub(in crate::experiment) fn reconcile(home: &Path) -> Result<bool, Error> {
     Ok(outcome == Stop::Uncertain)
 }
 
+/// The whole schema of this journal. The draft upgrade calls it inside its
+/// own transaction, so a draft and its proposals appear together.
+pub(in crate::experiment) fn migrate(db: &Connection) -> Result<(), Error> {
+    db.execute_batch(
+        "CREATE TABLE proposals(
+            id TEXT PRIMARY KEY, draft TEXT NOT NULL, number INTEGER NOT NULL,
+            held INTEGER NOT NULL CHECK(held IN (0,1)), sha256 TEXT NOT NULL,
+            body BLOB NOT NULL, UNIQUE(draft,number)
+        ) STRICT;
+        CREATE UNIQUE INDEX planning_slot ON proposals(held) WHERE held=1;",
+    )?;
+    Ok(())
+}
+
+// Older draft storage has no journal until its first write upgrades it.
+pub(super) fn exists(db: &Connection) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='proposals')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub(super) fn open(home: &Path) -> Result<Connection, Error> {
     Drafts::new(home.into())
         .history()?
@@ -187,7 +210,7 @@ pub(super) fn open(home: &Path) -> Result<Connection, Error> {
 }
 
 pub(super) fn next(db: &Connection, draft: &str) -> Result<i64, Error> {
-    if drafts::format(db)? < 2 {
+    if !exists(db)? {
         return Ok(1);
     }
 

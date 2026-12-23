@@ -14,7 +14,7 @@ use super::{
 };
 use crate::experiment::{
     process::Status,
-    session::drafts::{self, Local},
+    session::drafts::Local,
     worker::{Observation, ReadOnlyReply},
 };
 
@@ -161,15 +161,9 @@ fn authorization_covers_the_job_scope_operator_transport_and_budget() {
         assert!(lab.history().unwrap().is_none());
     }
 
-    assert_eq!(
-        drafts::format(&journal::open(&lab.home).unwrap()).unwrap(),
-        1
-    );
+    assert!(!journal::exists(&journal::open(&lab.home).unwrap()).unwrap());
     lab.admit(&job).unwrap();
-    assert_eq!(
-        drafts::format(&journal::open(&lab.home).unwrap()).unwrap(),
-        2
-    );
+    assert!(journal::exists(&journal::open(&lab.home).unwrap()).unwrap());
     assert!(lab.admit(&job).is_err());
     assert!(!reconcile(&lab.home).unwrap());
     assert!(lab.admit(&job).is_err());

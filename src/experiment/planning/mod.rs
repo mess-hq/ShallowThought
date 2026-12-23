@@ -25,7 +25,7 @@ use super::{
 use inventory::{Excerpt, Frozen, Inventory};
 
 pub(super) use dispatch::Active;
-pub(super) use journal::{History, reconcile};
+pub(super) use journal::{History, migrate, reconcile};
 
 const GRANT: &str = "codex-planning-v1";
 const CONFIGURE: &str = "For planning, select worker = \"codex\" and a [codex] table with executable, cli_version, model and sandbox = \"read-only\" in private environment.toml. The draft is safe";
