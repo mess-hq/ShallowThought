@@ -58,6 +58,14 @@ pub(super) struct Excerpt {
     pub text: String,
 }
 
+impl Excerpt {
+    /// Re-disclosure checks only the frozen selection, without walking
+    /// the original directory or asking the provider to select again.
+    pub fn admissible(&self) -> bool {
+        self.source.admissible() && self.text.len() <= MAX_EXCERPT && plain(&self.text)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Eligible {

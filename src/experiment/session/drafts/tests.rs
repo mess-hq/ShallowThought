@@ -54,10 +54,13 @@ fn a_stale_edit_never_replaces_a_newer_one() {
     let other = drafts
         .create(&brief("other"), &Origin::Typed, &LOCAL)
         .unwrap();
-    let newer = drafts.save(&first, &brief("two"), &LOCAL).unwrap().unwrap();
+    let newer = drafts
+        .save(&first, &brief("two"), &Standing::Absent, &LOCAL)
+        .unwrap()
+        .unwrap();
     assert!(
         drafts
-            .save(&first, &brief("stale"), &LOCAL)
+            .save(&first, &brief("stale"), &Standing::Absent, &LOCAL)
             .unwrap()
             .is_none()
     );
@@ -66,7 +69,7 @@ fn a_stale_edit_never_replaces_a_newer_one() {
     assert_eq!(drafts.load(&other.id).unwrap(), other);
     assert!(
         drafts
-            .save(&newer, &brief("three"), &LOCAL)
+            .save(&newer, &brief("three"), &Standing::Absent, &LOCAL)
             .unwrap()
             .is_some()
     );
@@ -90,7 +93,7 @@ fn where_a_draft_began_stays_with_it_and_must_be_known() {
     assert_eq!((&typed.origin, &opened.origin), (&Origin::Typed, &file));
     assert_eq!(drafts.load(&opened.id).unwrap(), opened);
     let edited = drafts
-        .save(&opened, &brief("three"), &LOCAL)
+        .save(&opened, &brief("three"), &Standing::Absent, &LOCAL)
         .unwrap()
         .unwrap();
     assert_eq!(edited.origin, file);
@@ -124,7 +127,9 @@ fn unusable_storage_is_reported_without_the_question() {
             drafts
                 .create(&brief("secret"), &Origin::Typed, &LOCAL)
                 .unwrap_err(),
-            drafts.save(&saved, &brief("secret"), &LOCAL).unwrap_err(),
+            drafts
+                .save(&saved, &brief("secret"), &Standing::Absent, &LOCAL)
+                .unwrap_err(),
         ] {
             let error = error.to_string();
             assert!(

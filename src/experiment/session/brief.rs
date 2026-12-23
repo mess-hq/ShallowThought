@@ -36,15 +36,35 @@ impl Brief {
             return Err(invalid("the question is empty"));
         }
 
-        for (field, text) in [("question", Some(question)), ("context", context)] {
-            if let Some(text) = text {
-                check(field, text)?;
-            }
+        limit("question", question)?;
+
+        if let Some(text) = context {
+            limit("context", text)?;
+        }
+
+        Self::stored(
+            question.to_owned(),
+            context.map(str::to_owned),
+            review_required,
+        )
+    }
+
+    /// Stored text must already be canonical. A tighter size limit for new
+    /// questions must not prevent review of an earlier submission.
+    pub(super) fn stored(
+        question: String,
+        context: Option<String>,
+        review_required: bool,
+    ) -> Result<Self, Error> {
+        check("question", &question)?;
+
+        if let Some(text) = &context {
+            check("context", text)?;
         }
 
         Ok(Self {
-            question: question.to_owned(),
-            context: context.map(str::to_owned),
+            question,
+            context,
             review_required,
         })
     }
@@ -105,13 +125,14 @@ impl Brief {
 
     /// A frozen v1 brief must round-trip byte for byte, including defaults.
     pub(in crate::experiment) fn frozen(bytes: &str) -> Result<Self, Error> {
+        let brief = Self::recorded(bytes)?;
+        Self::new(brief.question(), brief.context(), brief.review_required)
+    }
+
+    pub(in crate::experiment) fn recorded(bytes: &str) -> Result<Self, Error> {
         let damaged = || invalid("invalid frozen question");
         let file: Definition = toml::from_str(bytes).map_err(|_| damaged())?;
-        let brief = Self::new(
-            &file.question,
-            file.context.as_deref(),
-            file.review_required,
-        )?;
+        let brief = Self::stored(file.question, file.context, file.review_required)?;
 
         if brief.definition()? != bytes {
             return Err(damaged());
@@ -147,12 +168,20 @@ struct Definition {
 }
 
 // Name the field and never quote it. A question can be sensitive.
-fn check(field: &str, text: &str) -> Result<(), Error> {
+fn limit(field: &str, text: &str) -> Result<(), Error> {
     if text.len() > TEXT_LIMIT {
         return Err(invalid(format!(
             "the {field} would be {} bytes. Use at most 4,096",
             text.len()
         )));
+    }
+
+    Ok(())
+}
+
+fn check(field: &str, text: &str) -> Result<(), Error> {
+    if text.is_empty() || text != text.trim() {
+        return Err(invalid(format!("noncanonical {field}")));
     }
 
     // Line editing without raw mode types an arrow key as an escape code.
@@ -240,6 +269,16 @@ review_required = true
         }
 
         assert!(brief.adding("more").is_err());
+    }
+
+    #[test]
+    fn an_older_brief_can_be_read_independently_of_new_admission_limits() {
+        let brief = Brief::stored("x".repeat(TEXT_LIMIT + 1), None, true).unwrap();
+        let bytes = brief.definition().unwrap();
+        assert_eq!(Brief::recorded(&bytes).unwrap(), brief);
+        assert!(Brief::frozen(&bytes).is_err());
+        assert!(Brief::recorded(&bytes.replace("version = 1", "version = 2")).is_err());
+        assert!(Brief::stored(" x".into(), None, false).is_err());
     }
 
     #[test]

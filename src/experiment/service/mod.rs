@@ -53,15 +53,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 8 adds planning grants
-// and cancellation without changing any run or bundle formats.
+// of a Request, Reply or Snapshot changes. Version 10 sends the approval
+// that a planning preview named. Run formats are unchanged.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
 
-    8
+    10
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
@@ -91,7 +91,7 @@ pub(crate) enum Request {
     Start,
     Stop,
     Retire,
-    Planning(Box<planning::Submission>),
+    Planning(planning::Task),
     CancelPlanning(String),
     SettlePlanning(String),
     Submit {
@@ -130,7 +130,7 @@ impl Request {
     fn lost_receipt(&self, repeated: bool) -> Result<bool, Error> {
         match self {
             Self::Planning(_) | Self::CancelPlanning(_) | Self::SettlePlanning(_) => Err(invalid(
-                "planning receipt unconfirmed. Reopen the draft and check its history before any new request",
+                "request receipt unconfirmed. Reopen the draft and check its history before any new request",
             )),
             Self::Control { id, .. } => Err(invalid(format!(
                 "action unconfirmed. Check tho status {id} before taking another action"
@@ -284,15 +284,15 @@ fn private_home() -> Result<PathBuf, Error> {
 }
 
 pub(super) fn plan(
-    job: planning::Submission,
+    job: planning::Task,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), Error> {
     let id = job.id().to_owned();
 
-    match client::planning(&Request::Planning(Box::new(job)), cancel)? {
+    match client::planning(&Request::Planning(job), cancel)? {
         Reply::Planning(saved) if saved == id => Ok(()),
         _ => Err(invalid(
-            "planning receipt unconfirmed. Reopen the draft before taking action",
+            "request receipt unconfirmed. Reopen the draft before taking action",
         )),
     }
 }

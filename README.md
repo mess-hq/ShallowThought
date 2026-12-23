@@ -6,8 +6,9 @@ Run `tho`, type a question and close the terminal. Your exact words are there
 when you [come back](#start-with-a-question). Recording a question needs no
 project, evaluator or provider. With a separate planning grant, Codex can
 select relevant project excerpts and [propose a first test](docs/questions.md#ask-for-a-proposal).
-Try the [offline Sweep #92 walkthrough](examples/planning/README.md) with
-a scripted worker, then recover the original proposal after editing the draft.
+You can [question the plan, correct it and approve one exact revision](docs/questions.md#review-a-plan).
+Try the [offline Sweep #92 review](examples/planning/review-92/) with a
+scripted worker, including a restart without the checkout or provider.
 
 Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
@@ -76,6 +77,7 @@ enter the draft ID to continue. You can also start with the question.
 
 ```sh
 tho "How can I improve memory consumption in Ferret scripts?"
+tho --review "Why does Sweep use more CPU than gdu on Linux tree summaries?"
 ```
 
 **G** previews an optional planning request using the [private Codex
@@ -91,6 +93,29 @@ missing fact. **V** shows the full proposal, selected sources and recorded
 usage even without the checkout or provider. **V 1** opens the first
 request. An edit makes earlier proposals historical. Nothing runs from a
 proposal.
+
+**Review a plan.** With **R** set or `--review` on the command line,
+reopening a draft leads with its current plan. Otherwise type `review`
+from the draft. You can also run `tho --review proposal-…` with the full
+ID. Opening a saved draft leaves its review preference alone.
+
+1. Type `ask`, then “Why not just try the 25 µs poll first?” A checked
+   quote can locate the simulation. A question leaves the plan unchanged.
+2. Type `change`, then “I can only collect user-space profiles. Keep all
+   filesystem checks.” Each of these two turns needs its own code for
+   one potentially billed Codex call. Press **L** to check the reply.
+3. Use `diff` to see the actual changes and `sources` to inspect the
+   retained lines. Read `show v1` for the original, then **L** to return.
+4. Type `approve`, read the full plan, permissions and SHA-256, then
+   confirm with the new code. You can approve v1 directly, offline.
+   Use `withdraw` before correcting an approved plan.
+
+The receipt settles the design only. Later evaluator review is required
+if the frozen question requested it or you used `--review` to approve.
+Code generation and experimental execution still need separate permission.
+Use `back` to return to the draft, or `q` to leave. Editing that draft or
+requesting a new proposal retires the approval for good. `tho` names the
+decision first, and an edit needs its own code.
 
 **Enter** finishes and offers a reusable copy. Keeping the question private
 is the default. Choose **P** for a project copy or **M** for a personal
@@ -123,13 +148,15 @@ two terminals and recovery.
 | --- | --- | --- |
 | Question | Your words, context and whether you want to review the plan | Nothing. Leaving out the review request approves nothing either. |
 | Planning grant | The code for one preview of a saved draft | Disclose that brief, eligible filenames and any selected excerpts to Codex within the displayed limits. |
-| Proposal | A private, unapproved suggestion with its own `proposal-` ID and sources | Inspection only. It cannot be passed as an approval to `tho run`. |
-| Approved plan | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
+| Proposal | An agent suggestion with a `proposal-` ID and frozen sources | Local review. It starts unapproved. |
+| Question or correction grant | A code for the displayed message, revision, context, model and deadline | One read-only Codex call. |
+| Design approval | A local human receipt for one plan SHA-256 | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
+| Campaign plan approval | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
 | Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
 
 For an executable investigation, write a campaign as shown next.
 `tho plan NAME` still previews that campaign deterministically. The
-[roadmap](ROADMAP.md) describes the next steps for reviewing proposals.
+[roadmap](ROADMAP.md) describes the next steps after design approval.
 
 ## Define and inspect a local investigation
 
@@ -319,7 +346,8 @@ tho run examples/dedup/sorted.json --out "$results/sorted" --detach --json
 | `tho run --detach` | Return the durable run ID immediately after acceptance. Add `--json` for a machine-readable receipt. |
 | Bare `tho` with terminal input and output | Ask for a question and show recent drafts and runs. Nothing starts. |
 | `tho "SEVERAL WORDS"` with terminal input and output | Save that question as a draft and continue from there. A single word is read as a command. |
-| Either of these with a stream redirected | Print an error or usage on stderr and exit 2. Nothing is saved. |
+| `tho --review` with terminal input and output | Open the prompt, optionally with a quoted question, draft ID or proposal ID. New drafts request evaluator review. |
+| Any of these three draft invocations with a stream redirected | Print an error or usage on stderr and exit 2. Nothing is saved. |
 
 When interactive `tho run` displays a final verdict, it exits 0 for a pass
 or rejection and 1 for an unresolved result. Detaching after acceptance
@@ -498,7 +526,7 @@ and reconnection share a ten-second client wait bound.
   establish that the owner is gone.
 - Use one account on one trusted host. The private `~/.tho/` directory
   contains `runs.sqlite3`, `daemon.sock`, an endpoint identity marker and
-  your optional `environment.toml`. Your drafts and planning records live in
+  your optional `environment.toml`. Your drafts, proposals and review history live in
   `drafts.sqlite3`, and personal copies live in `investigations/`. For isolated use, set `THO_HOME` to
   the same absolute, private directory in each shell. It replaces the run
   history, operator defaults and drafts. Its parent must exist. Use mode 0700
@@ -516,7 +544,7 @@ process tree and any effects independently. Neither lock release, a PID,
 nor deadline expiry establishes that it stopped. Never signal a remembered
 PID. There is no force release. Only after accounting for all work and
 preserving the evidence should you retire that environment and authorize
-a new experiment in a fresh one. A lost planning call is the one exception.
+a new experiment in a fresh one. Lost planning and review calls have a separate procedure.
 No later step uses its output, so you can [record your accounting](docs/questions.md#account-for-a-lost-call)
 from its draft and keep the home.
 
@@ -524,7 +552,7 @@ For normal cleanup, check every mapped run and copy any bundles you want
 to keep. Once all work is accounted for, stop the daemon. Copy
 `environment.toml` elsewhere if you want to keep your defaults, then retire
 the private directory and its mapped private siblings together. **This also
-removes your drafts, saved proposals, sources and personal questions.** To keep them, first copy
+removes your drafts, proposals, sources, review receipts and personal questions.** To keep them, first copy
 `drafts.sqlite3` and `investigations/` elsewhere with every `tho` closed.
 Removing individual mapped journals leaves the service unable to account for
 those runs. Portable replay needs none of this private state.

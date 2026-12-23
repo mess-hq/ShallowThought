@@ -37,7 +37,14 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
             let shelf = match key.trim().to_ascii_lowercase().as_str() {
                 "" => return Ok(None),
-                "p" => Shelf::Project,
+                "p" => {
+                    if self.review_flag {
+                        self.library.project =
+                            super::Place::at(self.place.directory.clone()).root();
+                    }
+
+                    Shelf::Project
+                }
                 "m" => Shelf::Personal,
                 _ => {
                     notice = "Type P, M or Enter.\n".into();

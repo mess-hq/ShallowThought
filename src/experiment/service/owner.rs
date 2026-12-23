@@ -231,8 +231,14 @@ impl Owner {
         }
 
         if let Some(job) = &self.planning {
+            let kind = if job.id.starts_with("review-") {
+                "review"
+            } else {
+                "planning"
+            };
+
             return Err(invalid(format!(
-                "planning for {} holds the execution slot. Reopen it to check or cancel",
+                "{kind} for {} holds the execution slot. Reopen it to check or cancel",
                 job.draft
             )));
         }
@@ -281,7 +287,7 @@ impl Owner {
         Ok(())
     }
 
-    fn plan(&mut self, job: planning::Submission) -> Result<Reply, Error> {
+    fn plan(&mut self, job: planning::Task) -> Result<Reply, Error> {
         self.available(None)?;
         let id = job.id().to_owned();
         let active = planning::Active::start(&self.lock, job, &self.instance, &self.build)
@@ -554,7 +560,7 @@ impl Owner {
     pub fn handle(&mut self, request: Request) -> Result<Reply, Error> {
         match request {
             Request::Hello | Request::Start => Err(invalid("unexpected negotiation")),
-            Request::Planning(job) => self.plan(*job),
+            Request::Planning(job) => self.plan(job),
             Request::CancelPlanning(id) => {
                 let active = self
                     .planning

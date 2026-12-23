@@ -4,10 +4,12 @@ use std::io::Write;
 use std::sync::atomic::Ordering;
 
 use super::super::{
-    planning::{History, Preview},
+    planning::{History, Preview, Task, review::Review},
     service,
 };
-use super::{CARET, Draft, EARLY, Leave, Runs, Session, Source, Step, diagnostic, problem};
+use super::{
+    CARET, Draft, EARLY, Leave, Runs, Session, Source, Step, diagnostic, problem, refine::Outcome,
+};
 
 const CANCELLED: &str = "Planning cancelled. No request sent";
 const UNRECORDED: &str = "Nothing recorded. The call stays unsettled";
@@ -20,6 +22,8 @@ in this draft's history, and the execution slot is released.";
 /// What the draft view shows and can act on for its latest request.
 pub(super) struct Planning {
     pub text: String,
+    pub review: Option<Review>,
+    pub empty: bool,
     pub cancel: Option<String>,
     pub unsettled: Option<String>,
 }
@@ -27,15 +31,17 @@ pub(super) struct Planning {
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     pub(super) fn history(&mut self, draft: &Draft) -> Planning {
         let history = History::load(&self.library.home, &draft.id, None);
-        self.disclosure_possible |= !matches!(history, Ok(None));
+        let empty = matches!(history, Ok(None));
+        self.disclosure_possible |= !empty;
 
-        let (text, cancel, unsettled) = match history {
+        let (text, cancel, unsettled, review) = match history {
             Ok(Some(history)) => (
                 history.summary(draft),
                 history.cancellable().map(str::to_owned),
                 history.unsettled().map(str::to_owned),
+                history.review,
             ),
-            Ok(None) => ("No research has started.".into(), None, None),
+            Ok(None) => ("No research has started.".into(), None, None, None),
             Err(e) => (
                 format!(
                     "{}\n[V N] Inspect an earlier request by number",
@@ -43,11 +49,14 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 ),
                 None,
                 None,
+                None,
             ),
         };
 
         Planning {
             text,
+            review,
+            empty,
             cancel,
             unsettled,
         }
@@ -108,7 +117,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         })
     }
 
-    pub(super) fn generate(&mut self, draft: &Draft) -> Step<String> {
+    pub(super) fn generate(&mut self, draft: &Draft) -> Step<Outcome> {
         let directory = draft.directory.as_deref().map(|d| diagnostic(d, 4096));
 
         let caution = if draft.directory_id.is_none() {
@@ -132,32 +141,38 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         {
             "d" if directory.is_some() => true,
             "b" => false,
-            _ => return Ok(CANCELLED.into()),
+            _ => return Ok(Outcome::new(CANCELLED)),
         };
 
         let preview = match Preview::prepare(draft, &self.library.home, inspect) {
             Ok(preview) => preview,
-            Err(e) => return Ok(problem("Planning unavailable", &e)),
+            Err(e) => return Ok(Outcome::new(&problem("Planning unavailable", &e))),
         };
 
         if !self.allow(&preview)? {
-            return Ok(CANCELLED.into());
+            return Ok(Outcome::new(CANCELLED));
         }
 
         if self.cancel.load(Ordering::Relaxed) {
             return Err(Leave::Quit);
         }
 
+        let standing = preview.standing().clone();
         let job = preview.grant()?;
         self.disclosure_possible = true;
 
-        match service::plan(job, self.cancel) {
-            Ok(()) => Ok(format!(
-                "Planning started · revision {}\nYou can close the terminal and reopen this draft",
-                draft.revision
-            )),
-            Err(e) => Ok(problem("Planning request", &e)),
-        }
+        Ok(
+            match service::plan(Task::Propose(Box::new(job)), self.cancel) {
+                Ok(()) => Outcome::new(&format!(
+                    "Planning started · revision {}\nYou can close the terminal and reopen this draft",
+                    draft.revision
+                )),
+                Err(e) => Outcome {
+                    headline: problem("Planning request", &e),
+                    stale: self.outdated(draft, &standing),
+                },
+            },
+        )
     }
 
     fn allow(&mut self, preview: &Preview) -> Step<bool> {

@@ -1,0 +1,233 @@
+//! A local human decision settles the research design only. There is no
+//! conversion from an approved revision to a campaign or execution grant.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Error, Link, Position, Review, Revision, Role, Source, Stamp, damaged, invalid,
+    journal::{self, Entry},
+    stale,
+};
+use crate::experiment::{planning::hex, store};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::experiment) enum Choice {
+    Approve,
+    Withdraw,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::experiment) enum Action {
+    Approve {
+        review_flag: bool,
+        evaluator_review_required: bool,
+    },
+    Withdraw {
+        approval: String,
+        approval_sha256: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Decision {
+    pub actor: Actor,
+    pub id: String,
+    pub decided_ms: u64,
+    pub revision: usize,
+    pub plan_sha256: String,
+    pub action: Action,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::experiment) enum Actor {
+    LocalHuman,
+}
+
+pub(in crate::experiment) struct Confirmation {
+    pub(super) stamp: Stamp,
+    pub(super) action: Action,
+}
+
+impl Confirmation {
+    pub fn commit(self, home: &Path) -> Result<String, Error> {
+        journal::append(home, &self.stamp.source.proposal, |review, db| {
+            if !review.current() || self.stamp != review.stamp() || !review.permits(&self.action) {
+                return Err(stale());
+            }
+
+            let id = format!("decision-{}", store::random_id(db)?);
+            let decision = Decision {
+                actor: Actor::LocalHuman,
+                id: id.clone(),
+                decided_ms: store::now_ms()?,
+                revision: review.number(),
+                plan_sha256: review.latest().sha256.clone(),
+                action: self.action,
+            };
+            Ok((Entry::Decision(decision), id))
+        })
+    }
+}
+
+/// A snapshot of the verified head, including its exact constraints,
+/// outstanding permissions, source and local decision. It reports status
+/// and authorizes nothing by itself. A consumer that commits later work
+/// derives the review again inside the transaction that records its own
+/// intent, compares this decision ID and SHA-256 and stores them there.
+/// A draft edit or newer request retires an approval without an event,
+/// so that stored link is the only evidence it stood at admission.
+pub(in crate::experiment) struct Approved<'a> {
+    pub source: &'a Source,
+    pub revision: &'a Revision,
+    pub decision: &'a Decision,
+    pub decision_sha256: &'a str,
+    pub review_flag: bool,
+    pub evaluator_review_required: bool,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub(in crate::experiment) enum Unavailable<'a> {
+    #[error("review history could not be verified ({0})")]
+    Unverified(&'a str),
+    #[error("latest proposal unknown ({0})")]
+    Unknown(&'a str),
+    #[error("historical proposal")]
+    Historical,
+    #[error("correction pending")]
+    Pending,
+    #[error("awaiting review")]
+    Unapproved,
+    #[error("approval withdrawn")]
+    Withdrawn,
+}
+
+impl Review {
+    /// This is the only approval lookup, shared with terminal status.
+    /// On a fresh `Review::load(home, proposal)` it answers a status
+    /// question. Admission of later work calls it again on a review
+    /// derived under its own write transaction, as `commit` does above.
+    pub fn handoff(&self) -> Result<Approved<'_>, Unavailable<'_>> {
+        if let Some(problem) = &self.problem {
+            return Err(Unavailable::Unverified(problem));
+        }
+
+        match &self.position {
+            Position::Current => {}
+            Position::Historical => return Err(Unavailable::Historical),
+            Position::Unknown(reason) => return Err(Unavailable::Unknown(reason)),
+        }
+
+        if self.revising() {
+            return Err(Unavailable::Pending);
+        }
+
+        let (decision, link) = self
+            .decisions
+            .last()
+            .filter(|(d, _)| d.revision == self.number())
+            .ok_or(Unavailable::Unapproved)?;
+        let Action::Approve {
+            evaluator_review_required,
+            review_flag,
+        } = decision.action
+        else {
+            return Err(Unavailable::Withdrawn);
+        };
+
+        Ok(Approved {
+            source: &self.source,
+            revision: self.latest(),
+            decision,
+            decision_sha256: &link.sha256,
+            review_flag,
+            evaluator_review_required,
+        })
+    }
+
+    pub fn confirm(&self, choice: Choice, review_flag: bool) -> Result<Confirmation, Error> {
+        self.writable()?;
+
+        if self.revising() {
+            return Err(invalid(
+                "a correction is pending. Wait for settlement and reload",
+            ));
+        }
+
+        let action = match (choice, self.handoff()) {
+            (Choice::Approve, Ok(_)) => return Err(invalid("this revision is already approved")),
+            (Choice::Approve, Err(_)) => Action::Approve {
+                review_flag,
+                evaluator_review_required: self.source.review_required || review_flag,
+            },
+            (Choice::Withdraw, Ok(approved)) => Action::Withdraw {
+                approval: approved.decision.id.clone(),
+                approval_sha256: approved.decision_sha256.into(),
+            },
+            (Choice::Withdraw, Err(_)) => return Err(invalid("no current approval to withdraw")),
+        };
+
+        Ok(Confirmation {
+            stamp: self.stamp(),
+            action,
+        })
+    }
+
+    pub(super) fn record(&mut self, decision: Decision, link: &Link) -> Result<(), Error> {
+        if !decision
+            .id
+            .strip_prefix("decision-")
+            .is_some_and(|id| hex(id, 32))
+            || decision.revision != self.number()
+            || decision.plan_sha256 != self.latest().sha256
+            || self.decisions.iter().any(|(d, _)| d.id == decision.id)
+            || !self.permits(&decision.action)
+        {
+            return Err(damaged());
+        }
+
+        self.decisions.push((decision, link.clone()));
+        Ok(())
+    }
+
+    pub(super) fn approved(&self) -> bool {
+        self.decisions
+            .last()
+            .is_some_and(|(d, _)| matches!(d.action, Action::Approve { .. }))
+    }
+
+    fn revising(&self) -> bool {
+        self.pending()
+            .is_some_and(|t| t.intent.inputs.role == Role::Change)
+    }
+
+    // Replay checks the state at the event, independently of today's draft.
+    fn permits(&self, action: &Action) -> bool {
+        if self.revising() {
+            return false;
+        }
+
+        match action {
+            Action::Approve {
+                review_flag,
+                evaluator_review_required,
+            } => {
+                !self.approved()
+                    && *evaluator_review_required == (*review_flag || self.source.review_required)
+            }
+            Action::Withdraw {
+                approval,
+                approval_sha256,
+            } => {
+                self.approved()
+                    && self.decisions.last().is_some_and(|(d, link)| {
+                        d.id == *approval && link.sha256 == *approval_sha256
+                    })
+            }
+        }
+    }
+}

@@ -55,8 +55,120 @@ structure, hashes and order, so a later change of those rules leaves
 earlier requests readable. The reply rules are part of the v1 contract and
 do apply on every read. [Two pinned v1 records](../src/experiment/planning/tests/v1)
 guard both. A record with another version reads as unsupported. Use the
-build that wrote it.
-Planning has no campaign, probe, evaluator, bundle or approval transition.
+build that wrote it. A planning call cannot approve its proposal.
+
+## Review a frozen proposal
+
+[Plan review](questions.md#review-a-plan) starts at a verified, settled
+proposal. The original private v1 record is immutable. A
+[`codex-review-ask-v1` grant](../src/experiment/planning/review/ask.schema.json)
+allows one question. A
+[`codex-review-change-v1` grant](../src/experiment/planning/review/change.schema.json)
+allows one correction. Neither grant is interchangeable with the other
+or with planning. Service protocol 9 introduced a tagged planning or
+review request. Protocol **10** adds the approval that a planning preview
+named. The same owner, slot, read-only workspace, decoder, process
+supervisor and cancellation path handle both. Run and replay formats are
+unchanged.
+
+The [v1 review request](../src/experiment/planning/review/contract.rs)
+includes the frozen brief, current structured plan, selected excerpts,
+verbatim corrections, unresolved clarification requests and new message.
+It includes at most one prior exchange, the last valid, timely reply
+with its original message, role, number and revision. A failed or
+cancelled response cannot supply context. Treat all this text as data.
+No inventory, new checkout access, tools, URL retrieval, automatic retry
+or alternate model is available. A new message may use 4,096 bytes.
+New disclosures recheck the retained selection against current filters
+and refuse the whole request above 192 KiB of serialized input.
+
+The [owner](../src/experiment/planning/review/calls.rs) reconstructs the
+displayed revision and exact input, verifies the one-use grant, schema,
+model and private launch settings and commits intent before dispatch.
+One call gets at most 300 seconds or the operator's lower ceiling. The
+same 64 KiB stream and 32 KiB decoded reply bounds apply. Persisted
+evidence includes the requested runtime, build, owner, deadline, elapsed
+time, outcome and available model and usage observations. The CLI may
+omit usage. The charge remains unknown. Terminal loss leaves the owner
+responsible. Lost intent settlement requires [human accounting](questions.md#account-for-a-lost-call).
+
+An answer needs one to eight checked citations or an explicit unknown.
+A change may ask for clarification, explain why nothing changed or
+return a complete proposal under the original structural and citation
+rules. Only different validated plan content creates a new revision.
+Matching text alone cannot verify the agent's interpretation. The
+reviewer checks the actual field changes against the original evidence.
+
+**Storage and handoff.** Draft format 3 added the review journal. Format 4
+adds a reference to each draft's latest admitted request. The first write
+to an idle home upgrades older storage. Format 2 waits for a planning
+call to settle and format 3 for a call of either kind, so a busy
+protocol 8 or 9 owner can finish writing its reply. An older build refuses
+format 4, because it would admit a request without moving the reference.
+The [review journal](../src/experiment/planning/review/journal.rs) links
+events per proposal with a sequence number and SHA-256 of the previous
+event. A separate head checks the tail and outstanding slot. Local replay
+reconstructs the requests, validates bounded replies against retained
+lines and derives revisions and decisions again. A damaged or unsupported
+suffix prevents handoff and further writes to that review. Hashes detect
+damage on a trusted host. They cannot authenticate the database writer.
+
+The [latest request](../src/experiment/planning/head.rs) is recorded apart
+from the requests, by proposal ID and number, in the transaction that
+admits it. A proposal is current only while that reference, the newest
+saved request and the draft revision agree. If the reference and the
+requests disagree, `handoff()` reports the latest proposal as unknown.
+Nothing falls back to the largest number that remains, reuses a missing
+number or plans again from that draft. A review call already running can
+still settle, and its reply stays an observation. The upgrade to format 4
+takes the newest saved request as the latest. It leaves a draft unverified
+if a review names a missing request. The loss of a request without a
+review before that upgrade leaves no trace to detect.
+
+[Plan identity v1](../src/experiment/planning/review/mod.rs) hashes
+compact UTF-8 JSON in declared field order. It contains the version,
+source reference, parent SHA-256 (null on v1), applicable corrections in
+order and complete structured plan. The source names the proposal and
+record digest, draft and revision, canonical brief digest, frozen review
+preference, inventory and selection digests. Review discussion, agent
+summaries, timing and local decisions stay outside the plan identity.
+
+The [local decision](../src/experiment/planning/review/decision.rs)
+rechecks the displayed draft, proposal, review head, revision, digest
+and decision state in one write transaction.
+`Review::load(home, proposal_id)` followed by `handoff()` is a status
+lookup, as the terminal uses it. It returns the exact plan with
+constraints and outstanding permissions, source, decision and evaluator
+review requirement, or why it is unavailable. Approval settles only the
+design. There is no evaluator generation, campaign approval or
+execution in this path.
+
+**A consumer such as ST.2j must not act on that lookup alone.** A
+withdrawal, a draft edit or a newer request can land between the lookup
+and the consumer's own commit. Whatever admits later work must:
+
+1. Derive the review again inside the immediate transaction on
+   `drafts.sqlite3` that records its own intent.
+2. Refuse unless `handoff()` still returns the decision ID and decision
+   SHA-256 that the person saw in the preview.
+3. Record that decision ID, decision SHA-256, plan SHA-256 and source
+   in the intent.
+
+Question, correction and decision admission already work this way in
+[`Submission::check`](../src/experiment/planning/review/calls.rs) and
+`Confirmation::commit`. Draft edits and planning requests do so through
+[`Standing`](../src/experiment/planning/review/standing.rs). It holds the
+proposal, plan revision and SHA-256, decision ID and decision SHA-256 on
+display, or a verified absence. The write that would retire the approval
+derives it again in its own immediate transaction and refuses a mismatch
+or a failed check. A planning request carries it beside the v1 inputs and
+grant, whose bytes do not change. The recorded link is evidence as well as
+a guard. An approval stops being current when the draft changes or a newer
+request is admitted. No review event marks that moment, so only the
+consumer's intent can show that the approval stood at admission. A
+consumer that cannot share that transaction needs a consumption event in
+the review journal under a new event version. Never cache a receipt as
+authorization.
 
 ## Where decisions live
 

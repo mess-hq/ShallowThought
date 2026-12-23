@@ -41,6 +41,32 @@ fn inspect(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn review_help_and_redirected_input_leave_no_private_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(inspect(root, &["--help"]).contains("--review"));
+
+    for flag in ["-h", "--help"] {
+        let help = inspect(root, &["--review", flag]);
+        assert!(help.contains("Usage: tho --review"));
+        assert!(help.contains("Approval never authorizes execution"));
+    }
+
+    for args in [
+        vec!["--review"],
+        vec!["--review", "Why is this slower?"],
+        vec!["--review", "proposal-00000000000000000000000000000000"],
+        vec!["--review", "approve", "v1"],
+    ] {
+        let result = offline(root, &args);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(result.stdout.is_empty() && !result.stderr.is_empty());
+    }
+
+    assert!(root.read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn a_proposal_id_cannot_authorize_an_executable_plan() {
     let tmp = investigation::project();
     let root = tmp.path();
@@ -65,6 +91,37 @@ fn a_proposal_id_cannot_authorize_an_executable_plan() {
     assert!(!root.join("unexpected").exists());
     assert!(!root.join(".tho").exists());
     assert_eq!(before, inspect(root, &plan));
+}
+
+#[test]
+fn the_offline_design_receipt_cannot_authorize_a_campaign() {
+    let tmp = investigation::project();
+    let root = tmp.path();
+    let receipt: serde_json::Value =
+        serde_json::from_str(include_str!("../examples/planning/review-92/approval.json")).unwrap();
+    let decision = &receipt["entry"]["decision"];
+
+    for field in ["id", "plan_sha256"] {
+        let id = decision[field].as_str().unwrap();
+        let denied = offline(
+            root,
+            &[
+                "run",
+                "quoting",
+                "--approve-plan",
+                id,
+                "--out",
+                "result",
+                "--detach",
+            ],
+        );
+        assert_eq!(denied.status.code(), Some(2), "{denied:?}");
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("--approve-plan"));
+    }
+
+    assert!(!root.join("result").exists());
+    assert!(!root.join("unexpected").exists());
+    assert!(!root.join(".tho").exists());
 }
 
 #[test]

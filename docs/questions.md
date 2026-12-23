@@ -1,18 +1,27 @@
-# Questions, drafts and investigation proposals
+# Questions, drafts and plan review
 
 Running `tho` in a terminal records what you want to know. Start with the
 [one-minute walkthrough](../README.md#start-with-a-question). This guide has
 the details. Capturing, editing, copying, reopening or inspecting a question
-works locally without a provider or a running service. Only the separate
-[planning grant](#ask-for-a-proposal) can start provider work from a draft.
+works locally without a provider or a running service. The same is true
+of inspecting a plan, comparing revisions, approving and withdrawing.
+Provider work requires a separate [planning grant](#ask-for-a-proposal)
+or a grant for **one** question or correction.
 A link stays text. Nothing in this workflow runs the project.
 
 ## At the first prompt
+
+Run `tho` for quick capture. Use `tho --review` or
+`tho --review "Why does Sweep use more CPU than gdu on Linux tree summaries?"`
+to set `review_required = true` on new drafts, including drafts created
+with `/open`. The imported file stays untouched. Either command requires
+terminal input and output. You can quit as soon as the draft is saved.
 
 | You type | What happens |
 | --- | --- |
 | A question | It is saved as a new private draft. |
 | A complete `draft-…` ID | That draft reopens as it was last saved. |
+| A complete `proposal-…` ID | Verify the local record digest and open the exact proposal. |
 | A complete `run-…` ID | You [attach](../README.md#start-in-one-terminal-and-return-in-another) to that run. |
 | `/open`, `/open NAME` or `/open FILE` | A new draft starts from a [reusable copy](#open-a-copy). |
 | Enter alone | The lists refresh. They do not change while you type. |
@@ -36,13 +45,19 @@ ID. If the runs cannot be listed, the session says so and you can still write.
 | **R** | Request a review of the plan and evaluator before anything runs, or withdraw the request. |
 | **G** | Preview an optional request for a proposal. |
 | **V** or **V N** | Read the latest request or request number N and its sources. |
+| `review` | Open the latest proposal for review. |
 | **L** | Reload the saved draft and planning status. |
 | **X** | Ask the owner to cancel the active request shown on this draft. |
 | **A** | Record that you accounted for a call whose result was lost. Shown only for such a call. |
 | **Enter** | Finish and choose whether to make a reusable copy. |
 
-A review request is a preference for later planning. Withdrawing it, or
-never making it, approves nothing.
+**R** edits the draft preference. An edit with **E**, **C**, **W** or
+**R** retires any earlier approval for good, even if you undo the edit.
+When the current plan is approved, the edit first names that decision
+and waits for a new code. Enter keeps the approval and discards the
+edit. Neither setting approves anything. To revoke a decision while
+keeping the same brief and sources, use `withdraw` in
+[plan review](#review-a-plan).
 
 `tho` confirms a change only after it is on disk. If the terminal
 closes or the machine stops, the last confirmed version reopens. In normal
@@ -166,6 +181,92 @@ and citations locally. This detects damage, without authenticating who
 created the record. Model and token observations can be missing. A billed
 cost remains unknown even when the CLI reports usage.
 
+## Review a plan
+
+Reopen the draft or press **L** after planning. With **R** set or
+`--review` on the command line, a current plan opens first. Otherwise
+read the short summary and type `review`. To go straight to one record,
+run `tho --review proposal-…` or `tho --review draft-…` with the complete
+ID in the same private home. Existing drafts keep their original text,
+preference and revision. A clarification, failed request or lost call
+has no plan to approve. Use **V N** to find an earlier proposal ID.
+
+The [offline Sweep #92 session](../examples/planning/review-92/) follows
+one question from the archived CPU gap to an approved design. It also
+works to approve v1 directly with zero additional model calls.
+
+| Type | Effect |
+| --- | --- |
+| `show` or `show v1` | Read the complete current plan or a specific version, including the frozen question, corrections, permissions, source IDs and digests. |
+| `sources` | Read the archived lines. Check whether each cited passage supports the agent's inference. |
+| `history` | Inspect revisions, prior decisions, questions, answers and attempt accounting. |
+| `diff` or `diff v2` | Compare the selected plan with its parent locally. Minus lines are old values and plus lines are new. Array indices start at one. |
+| `ask` | **Potentially billed.** Ask one question. A grounded answer or explicit unknown leaves both the plan and any approval unchanged. |
+| `change` | **Potentially billed.** Say what to correct. A valid replacement with changed plan content creates the next unapproved version. |
+| `approve` or `withdraw` | Preview a local decision and confirm with its own code. |
+| **L**, **X**, **A** | Reload this proposal, cancel a pending call or [account for a lost call](#account-for-a-lost-call). |
+| `help`, `back`, `q` | List controls, return to the draft or quit. |
+
+**Question the reasoning.** Type `ask`, then “Why not just try the 25 µs
+poll first?” Read the recipient, requested model, time limit and material.
+**I** shows the exact JSON and schema, then replaces the code. Every turn
+includes the frozen brief, plan, selected excerpts, applicable corrections
+and your message. The preview identifies the latest usable exchange by
+number, action and revision when one is included. Check `history` before
+referring to an older answer. No new project files or URLs are read.
+
+Only the current code grants one read-only Codex call. It may be billed
+even on failure. The time limit is 300 seconds or the operator's lower
+limit. Cost is unknown. Stale inputs, settings or review state stop
+admission. Press **L** to see the outcome, or quit and return. Queued
+input is discarded before confirmation. A blank line, `y`, a wrong or
+old code, Ctrl-D or interruption grants nothing. A grant for planning
+never carries over. There is no automatic retry or fallback.
+
+**Correct the design.** Type `change`, then “I can only collect user-space
+profiles. Keep all filesystem checks.” If the worker asks for clarification,
+answer with another `change`. The unresolved requests travel with the
+next turn. A clarification, refusal, identical plan or invalid reply
+leaves the revision alone. A replacement retains the applicable researcher
+messages verbatim. Those statements are distinct from measurements.
+Check the local diff even if the summary looks right. Compare predictions,
+correctness checks, costs, stop conditions and outstanding permissions.
+Use `back` and edit the draft for a different objective or source set,
+then request a fresh proposal. Oversized inputs are refused in full.
+
+**Approve one revision.** Return to the latest plan with **L**. Type
+`approve` and check the full design, SHA-256 and evaluator review choice.
+Any still-unapplied request is excluded. Type the new code only if that
+exact version is acceptable. A pending correction blocks approval. If
+another terminal changes the draft, proposal, plan or decision, reload
+and inspect again. A new proposal request retires the previous one, even
+if the new attempt later fails. The **G** preview names an approval it
+would retire directly above its code. A draft edit asks for a code of
+its own. Older versions and decisions stay in history. A receipt never
+transfers to a different draft or plan.
+
+**Two terminals on one draft.** A code retires only the decision shown
+with it. If another terminal withdraws that approval, or approves again
+before you confirm, nothing is saved or started. The other terminal's
+decision stays exactly as it was, even if it covers the same plan. Press
+**L**, read the new prompt and confirm again if you still mean it. An edit
+that asked for no code is held to the same check when it is saved, so it
+cannot retire an approval recorded a moment earlier. If the approval
+cannot be verified, `tho` refuses the edit or request and says why.
+
+The receipt names the local human decision, time, plan and proposal
+digests. Evaluator review is required if the frozen brief requested it
+**or** you approved in a `--review` session. Reopening without the flag
+keeps that decision. If the terminal closes before you see the receipt,
+reopen by proposal ID and read `history` before acting. This works
+without the checkout, operator file, provider or service.
+
+**Withdraw before correcting an approved design.** Confirm `withdraw`
+locally. The old receipt remains withdrawn even if the next request
+fails or changes nothing. Fresh approval needs a new decision.
+Design approval spends nothing. It cannot authorize code generation,
+experiments, adoption of a result or `tho run --approve-plan`.
+
 ## Save a reusable copy
 
 Choose **P** or **M** at the end and give the copy a name. Check the
@@ -251,13 +352,30 @@ The last opening line is stored too, so that the next session can differ.
 Only the latest editable text is kept. The same private database stores
 separate planning records, including the frozen briefs, selected source
 bytes, exact requests, bounded replies or failure classifications and
-accounting. Keep that database private. A write upgrades older draft
-storage to version 2 in a transaction. New drafts record the directory's
+accounting. Separate review events keep your messages, agent responses,
+call records and local decisions. A separate reference names the latest
+request of each draft. Keep that database private. A write upgrades older
+storage to version 4 in a transaction, preserving the original planning
+and review bytes. While an earlier owner still has a call in the slot, you
+can save drafts and the upgrade waits until that call settles or you
+account for it. Saving reviews in version 2 waits as well. Reading alone
+requires no upgrade.
+
+If the latest request of a draft disappears, the one before it stays
+history and its approval stays retired. You can read what remains with
+**V N** or by proposal ID. That draft accepts no approval, edit or new
+request, and its missing request number is never used again. Start a new
+draft to continue. Before version 4 only the saved requests themselves
+showed which was latest. The upgrade takes the newest one it finds, unless
+a review names a request that is gone. It cannot detect the loss of a
+request without a review if that happened before the upgrade.
+
+New drafts record the directory's
 device and inode when available. Older drafts have only a path, so check
 the checkout and preview carefully. Prefer **B** if unsure.
 
 There is no individual delete command. Deleting `drafts.sqlite3` loses all
-drafts and proposals. It is never needed to release the slot. A lost call
+drafts, proposals, reviews and decisions. It is never needed to release the slot. A lost call
 travels with the database and is [closed from its draft](#account-for-a-lost-call)
 in any home. Before retiring a private home, account for every attempt,
 stop the owner, close all clients and preserve the evidence. Follow the
@@ -268,10 +386,10 @@ stop the owner, close all clients and preserve the evidence. Follow the
 If the owner dies while a call is running, or cannot save its result, the
 request reads `Do not retry`. The call may have reached Codex and may have
 been billed, and its worker may still be running. Until someone accounts
-for it, the execution slot refuses every new planning request and run, and
+for it, the execution slot refuses every new planning request, review call and run, and
 each refusal names the draft.
 
-1. Reopen that draft and read **V**. The lost call shows no settlement,
+1. Reopen that draft and read **V** for planning or `history` for review. The lost call shows no settlement,
    usage or observed model.
 2. Check for a surviving worker yourself. Neither a PID, lock release nor
    an elapsed deadline proves it stopped. Never signal a remembered PID.
@@ -282,8 +400,8 @@ each refusal names the draft.
 
 The record says only that you accounted for the call. The call keeps no
 result, its usage and cost stay unknown, and nothing is retried. The slot
-is released. A new proposal needs its own preview and grant. This applies
-to planning calls alone. A run with an [unconfirmed launch](../README.md#troubleshooting-managed-experiments)
+is released. A new proposal or review turn needs its own preview and grant.
+A run with an [unconfirmed launch](../README.md#troubleshooting-managed-experiments)
 still has no release.
 
 ## If something goes wrong
@@ -298,6 +416,13 @@ still has no release.
 | `cannot check planning history` | The reason follows. Preserve `drafts.sqlite3`, fix the storage problem or use the build that wrote it, then restart the owner. Nothing runs while the history is unreadable. |
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
 | `damaged planning record` | Preserve the database and try an intact request by number. |
+| `Review request unavailable` | Check the reason. The plan remains local. You can still inspect or approve a verified current revision without a provider. |
+| `The approval changed in another terminal` | The decision you were shown is no longer the one on record. Nothing was saved or started. Press **L**, read the plan and decide again. |
+| `cannot verify the approval of this draft` | The reason follows. An edit or new request could retire a decision that `tho` cannot show you, so neither is accepted. Preserve the database. Intact history stays readable. Continue in a new draft. |
+| `review call already settled` or `cancellation already recorded` | **X** arrived after the reply was saved, or twice. Nothing was written and the history is intact. Press **L** to read the outcome. |
+| `damaged review history` | Preserve the database. You can inspect the readable prefix. No decision or handoff is available for this record. |
+| `latest proposal unknown` | The latest request of this draft is missing, or its saved reference is. Preserve the database. Intact requests stay readable with **V N** or by proposal ID. None of them can be approved or handed off. Continue in a new draft. |
+| `unsupported review history version` | Use the build that wrote it. Earlier readable revisions remain available here. |
 | `unsupported planning record version` | A different `tho` wrote that request. Read it with that build. Other requests still open here. |
 | `Not saved` | The reason follows. Nothing changed on disk. Fix it and enter the text again. |
 | `Recent drafts unavailable` | Check the private home. It must be your own directory with mode 0700, not a symlink. If the database is damaged, preserve it and account for active work before moving anything. |

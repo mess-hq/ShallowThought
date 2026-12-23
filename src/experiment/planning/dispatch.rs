@@ -1,5 +1,5 @@
-//! The service owns one planning job across client disconnects. Each call
-//! gets a fresh private workspace, one input and the same absolute deadline.
+//! One execution slot, cancellation path and read-only workspace for both
+//! proposal generation and review. A grant never crosses between them.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
@@ -10,8 +10,14 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 use super::{
-    Error, Submission, contract::Role, invalid, inventory::Excerpt, journal::Journal, record::Stop,
+    Error, Submission, invalid,
+    inventory::Excerpt,
+    journal::Journal,
+    record::{self, Stop},
+    review,
 };
 use crate::experiment::{
     process::Status,
@@ -19,6 +25,22 @@ use crate::experiment::{
     store::now_ms,
     worker::{Launch, ReadOnlyReply, ReadOnlyWorkspace},
 };
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Task {
+    Propose(Box<Submission>),
+    Review(Box<review::Submission>),
+}
+
+impl Task {
+    pub(in crate::experiment) fn id(&self) -> &str {
+        match self {
+            Self::Propose(job) => job.id(),
+            Self::Review(job) => job.id(),
+        }
+    }
+}
 
 pub(in crate::experiment) struct Active {
     pub id: String,
@@ -28,30 +50,53 @@ pub(in crate::experiment) struct Active {
 }
 
 impl Active {
-    pub fn start(
-        lock: &HomeLock,
-        submission: Submission,
-        owner: &str,
-        build: &str,
-    ) -> Result<Self, Error> {
-        // Bind both clocks. A wall-clock correction during admission
-        // cannot extend a short operator ceiling to the system maximum.
+    pub fn start(lock: &HomeLock, task: Task, owner: &str, build: &str) -> Result<Self, Error> {
         let start = Instant::now();
-        let journal = Journal::admit(lock.dir(), &submission, owner, build)?;
-        let deadline = start + Duration::from_secs(journal.record.inputs.seconds);
-        let id = submission.inputs.id.clone();
-        let draft = submission.inputs.draft_id.clone();
+        let id = task.id().to_owned();
+        let home = lock.dir();
+
+        let (work, launch, path) = match task {
+            Task::Propose(submission) => {
+                let journal = Journal::admit(home, &submission, owner, build)?;
+                (
+                    Work::Propose(Box::new(journal), submission.excerpts),
+                    submission.launch,
+                    submission.path,
+                )
+            }
+            Task::Review(submission) => {
+                let (job, launch, path) = review::Job::admit(home, *submission, owner, build)?;
+                (Work::Review(Box::new(job)), launch, path)
+            }
+        };
+
+        let (draft, seconds, until) = match &work {
+            Work::Propose(journal, _) => {
+                let record = &journal.record;
+                (
+                    record.inputs.draft_id.clone(),
+                    record.inputs.seconds,
+                    record.deadline_ms,
+                )
+            }
+            Work::Review(job) => (job.draft.clone(), job.seconds, job.deadline_ms),
+        };
+
+        // Neither a wall-clock adjustment nor admission time can extend
+        // the operator's ceiling.
         let job = Arc::new(Job {
-            journal: Mutex::new(journal),
+            work: Mutex::new(work),
             cancel: AtomicBool::new(false),
-            deadline,
-            launch: submission.launch,
-            path: OsString::from_vec(submission.path),
+            start,
+            deadline: start + Duration::from_secs(seconds),
+            until,
+            launch,
+            path: OsString::from_vec(path),
         });
         let worker = Arc::clone(&job);
         let handle = thread::Builder::new()
             .name("planning".into())
-            .spawn(move || worker.run(submission.excerpts))?;
+            .spawn(move || worker.run())?;
         Ok(Self {
             id,
             draft,
@@ -61,14 +106,20 @@ impl Active {
     }
 
     pub fn cancel(&self) -> Result<(), Error> {
-        let mut journal = self.job.lock()?;
+        let mut work = self.job.lock()?;
 
-        if !journal.record.held() {
-            return Err(invalid("planning already settled. Reopen the draft"));
+        match &mut *work {
+            Work::Propose(journal, _) => {
+                if !journal.record.held() {
+                    return Err(invalid("planning already settled. Reopen the draft"));
+                }
+
+                journal.record.stop = Some(Stop::Cancelled);
+                journal.save()?;
+            }
+            Work::Review(job) => job.cancel()?,
         }
 
-        journal.record.stop = Some(Stop::Cancelled);
-        journal.save()?;
         self.job.cancel.store(true, Ordering::Release);
         Ok(())
     }
@@ -84,88 +135,122 @@ impl Active {
     }
 }
 
+enum Work {
+    Propose(Box<Journal>, Vec<Excerpt>),
+    Review(Box<review::Job>),
+}
+
 struct Job {
-    journal: Mutex<Journal>,
+    work: Mutex<Work>,
     cancel: AtomicBool,
+    start: Instant,
     deadline: Instant,
+    until: u64,
     launch: Box<Launch>,
     path: OsString,
 }
 
 impl Job {
-    fn lock(&self) -> Result<MutexGuard<'_, Journal>, Error> {
-        self.journal
+    fn lock(&self) -> Result<MutexGuard<'_, Work>, Error> {
+        self.work
             .lock()
             .map_err(|_| invalid("planning owner failed"))
     }
 
-    fn run(&self, mut eligible: Vec<Excerpt>) -> Result<(), Error> {
+    fn run(&self) -> Result<(), Error> {
         loop {
-            let mut journal = self.lock()?;
-            let Some(role) = journal.record.next() else {
-                return Ok(());
+            let mut work = self.lock()?;
+
+            let (id, model, started, child) = match &mut *work {
+                Work::Propose(journal, _) => {
+                    let Some(role) = journal.record.next() else {
+                        return Ok(());
+                    };
+
+                    if self.expired()? {
+                        journal.record.stop = Some(Stop::Expired);
+                        return journal.save();
+                    }
+
+                    journal.record.begin(role, now_ms()?)?;
+                    journal.save()?;
+                    #[cfg(test)]
+                    crate::experiment::tests::checkpoint("planning-intent");
+                    let attempt = journal.record.attempts.last().ok_or_else(record::damaged)?;
+                    let model = journal.record.inputs.model().to_owned();
+                    let started = Instant::now();
+                    let child = self
+                        .workspace(role.schema())
+                        .and_then(|w| w.start(&attempt.request));
+                    (attempt.id.clone(), model, started, child)
+                }
+                Work::Review(job) => {
+                    // The one intent was committed with admission.
+                    let request = job.request.take().ok_or_else(review::damaged)?;
+                    let child = self
+                        .workspace(request.role.schema())
+                        .and_then(|w| w.start(&request));
+                    (job.id.clone(), job.model.clone(), self.start, child)
+                }
             };
 
-            if self.expired(&journal)? {
-                journal.record.stop = Some(Stop::Expired);
-                return journal.save();
-            }
-
-            journal.record.begin(role, now_ms()?)?;
-            journal.save()?;
-            #[cfg(test)]
-            crate::experiment::tests::checkpoint("planning-intent");
-            let attempt = journal
-                .record
-                .attempts
-                .last()
-                .ok_or_else(super::record::damaged)?;
-            let id = attempt.id.clone();
-            let model = journal.record.inputs.model().to_owned();
-            let started = Instant::now();
-            let workspace = self.workspace(role, journal.record.deadline_ms);
-            let child = workspace.and_then(|w| w.start(&attempt.request));
-            drop(journal);
-
+            drop(work);
             // A collection error leaves the intent outstanding. Neither the
             // original owner nor a successor may repeat it speculatively.
             let reply = ReadOnlyReply::collect(child, &model)?;
+            let mut work = self.lock()?;
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            let mut journal = self.lock()?;
 
-            if journal.record.stop.is_none() && self.expired(&journal)? {
-                journal.record.stop = Some(Stop::Expired);
+            match &mut *work {
+                Work::Review(job) => return job.finish(reply, elapsed, now_ms()?),
+                Work::Propose(journal, eligible) => {
+                    if journal.record.stop.is_none() && self.expired()? {
+                        journal.record.stop = Some(Stop::Expired);
+                    }
+
+                    journal
+                        .record
+                        .complete(&id, reply, elapsed, now_ms()?, eligible)?;
+                    journal.save()?;
+                }
             }
 
-            journal
-                .record
-                .complete(&id, reply, elapsed, now_ms()?, &mut eligible)?;
-            journal.save()?;
-            drop(journal);
+            #[cfg(test)]
+            let selected = matches!(&*work, Work::Propose(journal, _) if journal.record.attempts.last().is_some_and(|a| a.request.role == super::contract::Role::Select));
+            drop(work);
 
             #[cfg(test)]
-            if role == Role::Select {
+            if selected {
                 crate::experiment::tests::checkpoint("planning-selected");
             }
         }
     }
 
-    fn workspace(&self, role: Role, until: u64) -> Result<ReadOnlyWorkspace<'_>, Status> {
+    fn workspace(&self, schema: &str) -> Result<ReadOnlyWorkspace<'_>, Status> {
         let now = now_ms().map_err(|_| Status::Timeout)?;
-        let left = Duration::from_millis(until.saturating_sub(now));
+        let left = Duration::from_millis(self.until.saturating_sub(now));
         let end = self
             .deadline
             .min(Instant::now() + left.min(super::process::BUDGET));
+
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(Status::Cancelled);
+        }
+
+        if Instant::now() >= end {
+            return Err(Status::Timeout);
+        }
+
         Ok(ReadOnlyWorkspace::prepare(
             &self.launch,
             &self.path,
             &self.cancel,
             end,
-            role.schema(),
+            schema,
         )?)
     }
 
-    fn expired(&self, journal: &Journal) -> Result<bool, Error> {
-        Ok(Instant::now() >= self.deadline || now_ms()? >= journal.record.deadline_ms)
+    fn expired(&self) -> Result<bool, Error> {
+        Ok(Instant::now() >= self.deadline || now_ms()? >= self.until)
     }
 }

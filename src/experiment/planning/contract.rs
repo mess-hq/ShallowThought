@@ -155,9 +155,9 @@ pub(super) enum Answer {
     Clarification { question: String, why: String },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Proposal {
+pub(in crate::experiment) struct Proposal {
     pub decision: String,
     pub constraints: String,
     pub user_statements: String,
@@ -177,7 +177,7 @@ pub(super) struct Proposal {
 }
 
 impl Proposal {
-    fn valid(&self, excerpts: &[Excerpt]) -> bool {
+    pub(super) fn valid(&self, excerpts: &[Excerpt]) -> bool {
         [
             &self.decision,
             &self.constraints,
@@ -213,9 +213,9 @@ impl Proposal {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Observation {
+pub(in crate::experiment) struct Observation {
     pub claim: String,
     pub source_id: String,
     pub first: usize,
@@ -224,7 +224,7 @@ pub(super) struct Observation {
 }
 
 impl Observation {
-    fn valid(&self, excerpts: &[Excerpt]) -> bool {
+    pub(super) fn valid(&self, excerpts: &[Excerpt]) -> bool {
         let Some(x) = excerpts.iter().find(|x| x.source.id == self.source_id) else {
             return false;
         };
@@ -248,9 +248,9 @@ impl Observation {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Comparison {
+pub(in crate::experiment) struct Comparison {
     pub vary: String,
     pub hold_fixed: String,
     pub measure: String,

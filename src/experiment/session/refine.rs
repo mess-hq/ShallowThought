@@ -6,23 +6,46 @@ use std::path::Path;
 use super::{
     Brief, CARET, Draft, Error, Local, Origin, Runs, Session, Source, Step, displayed, problem,
 };
+use crate::experiment::planning::review::Standing;
 
 const UNCHANGED: &str = "Nothing changed";
 const SAVED: &str = "Draft saved locally";
+const KEPT: &str = "Nothing changed. Approval kept";
 const SUPERSEDED: &str = "\
 Not saved. This draft was changed in another terminal, and that newer version is intact.
 Type L to load it, then make your change again.";
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     /// Shows a draft until the person finishes with it.
-    pub(super) fn refine(&mut self, mut draft: Draft, opening: &str) -> Step<()> {
+    pub(super) fn refine(&mut self, draft: Draft, opening: &str) -> Step<()> {
+        self.draft_menu(draft, opening, true)
+    }
+
+    pub(super) fn draft_menu(
+        &mut self,
+        mut draft: Draft,
+        opening: &str,
+        mut returning: bool,
+    ) -> Step<()> {
         self.current = Some(draft.id.clone());
         self.watching = false;
         let mut outcome = Outcome::new(opening);
 
         loop {
-            let planning = self.history(&draft);
-            let text = outcome.render(&draft, self.place.directory.as_deref(), &planning.text);
+            let mut planning = self.history(&draft);
+
+            if returning
+                && (self.review_flag || draft.brief.review_required())
+                && let Some(review) = planning.review.take_if(|r| r.current())
+            {
+                self.review_plan(review)?;
+                returning = false;
+                outcome = Outcome::new("Back to draft");
+                continue;
+            }
+
+            returning = false;
+            let text = outcome.render(&draft, self.place.directory.as_deref(), &planning);
             let key = self.ask(&text, CARET)?;
 
             let edited = match key.trim().to_ascii_lowercase().as_str() {
@@ -40,6 +63,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     outcome = match self.drafts.load(&draft.id) {
                         Ok(newer) => {
                             draft = newer;
+                            returning = true;
                             Outcome::new("Newer version loaded")
                         }
                         Err(error) => Outcome::stale(problem("Cannot load", &error)),
@@ -47,14 +71,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     continue;
                 }
                 "g" if !outcome.stale => {
-                    let message = self.generate(&draft)?;
-                    outcome = if self.drafts.load(&draft.id).is_ok_and(|d| d == draft) {
-                        Outcome::new(&message)
-                    } else {
-                        Outcome::stale(format!(
-                            "{message}\nDraft changed or unavailable. Type L to reload."
-                        ))
-                    };
+                    outcome = self.request(&draft)?;
+                    continue;
+                }
+                "review" => {
+                    outcome.headline = self.optional_review(planning.review)?;
                     continue;
                 }
                 "x" => {
@@ -82,13 +103,64 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             };
 
             outcome = match edited {
-                Ok(brief) => self.commit(&mut draft, &brief, outcome.stale),
+                Ok(brief) if brief == draft.brief => Outcome {
+                    headline: UNCHANGED.into(),
+                    ..outcome
+                },
+                Ok(brief) => self.edit(&mut draft, &brief, outcome.stale)?,
                 Err(error) => Outcome {
                     headline: problem(UNCHANGED, &error),
                     ..outcome
                 },
             };
         }
+    }
+
+    // Every edit bumps the revision, which makes the current proposal
+    // historical for good. Ask before an approval goes with it, then save
+    // only if that is still the one, or if there is still none.
+    fn edit(&mut self, draft: &mut Draft, brief: &Brief, stale: bool) -> Step<Outcome> {
+        let standing = match Standing::load(&self.library.home, &draft.id) {
+            Ok(standing) => standing,
+            Err(error) => {
+                return Ok(Outcome {
+                    headline: problem("Not saved", &error),
+                    stale,
+                });
+            }
+        };
+
+        if let Standing::Approved(approval) = &standing
+            && !self.retire(approval)?
+        {
+            return Ok(Outcome {
+                headline: KEPT.into(),
+                stale,
+            });
+        }
+
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("edit-verified");
+        Ok(self.commit(draft, brief, &standing, stale))
+    }
+
+    fn request(&mut self, draft: &Draft) -> Step<Outcome> {
+        let outcome = self.generate(draft)?;
+
+        if self.drafts.load(&draft.id).is_ok_and(|d| d == *draft) {
+            return Ok(outcome);
+        }
+
+        Ok(Outcome::stale(format!(
+            "{}\nDraft changed or unavailable. Type L to reload.",
+            outcome.headline
+        )))
+    }
+
+    /// After a refusal, offer a reload if the approval has changed. Another
+    /// failure leaves the version on screen as usable as it was.
+    pub(super) fn outdated(&self, draft: &Draft, seen: &Standing) -> bool {
+        Standing::load(&self.library.home, &draft.id).is_ok_and(|now| now != *seen)
     }
 
     fn reword(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
@@ -130,21 +202,20 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         })
     }
 
-    fn commit(&mut self, draft: &mut Draft, brief: &Brief, stale: bool) -> Outcome {
-        if *brief == draft.brief {
-            return Outcome {
-                headline: UNCHANGED.into(),
-                stale,
-            };
-        }
-
+    fn commit(
+        &mut self,
+        draft: &mut Draft,
+        brief: &Brief,
+        standing: &Standing,
+        stale: bool,
+    ) -> Outcome {
         let withdrawn = draft.brief.review_required() && !brief.review_required();
         let local = Local {
             directory: self.place.directory.as_deref(),
             greeting: self.greeting,
         };
 
-        match self.drafts.save(draft, brief, &local) {
+        match self.drafts.save(draft, brief, standing, &local) {
             Ok(Some(saved)) => {
                 *draft = saved;
                 Outcome::new(if withdrawn {
@@ -156,21 +227,21 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             Ok(None) => Outcome::stale(SUPERSEDED.into()),
             Err(error) => Outcome {
                 headline: problem("Not saved", &error),
-                stale,
+                stale: stale || self.outdated(draft, standing),
             },
         }
     }
 }
 
 /// How the last step went, shown above the draft as it is now saved.
-struct Outcome {
-    headline: String,
+pub(super) struct Outcome {
+    pub headline: String,
     /// The visible version is outdated or could not be checked.
-    stale: bool,
+    pub stale: bool,
 }
 
 impl Outcome {
-    fn new(headline: &str) -> Self {
+    pub fn new(headline: &str) -> Self {
         Self {
             headline: headline.into(),
             stale: false,
@@ -184,7 +255,12 @@ impl Outcome {
         }
     }
 
-    fn render(&self, draft: &Draft, here: Option<&Path>, history: &str) -> String {
+    fn render(
+        &self,
+        draft: &Draft,
+        here: Option<&Path>,
+        planning: &super::proposals::Planning,
+    ) -> String {
         let brief = &draft.brief;
         let mut text = format!(
             "\n{} · {}\n{}",
@@ -211,13 +287,16 @@ impl Outcome {
         }
 
         if brief.review_required() {
-            text.push_str(&field(
-                "Review",
-                "Requested before experiments. Nothing has been approved.",
-            ));
+            let status = if planning.empty {
+                "Requested before experiments. Nothing has been approved."
+            } else {
+                "Requested before experiments."
+            };
+
+            text.push_str(&field("Review", status));
         }
 
-        text.push_str(&format!("\n{history}\n[Enter] "));
+        text.push_str(&format!("\n{}\n[Enter] ", planning.text));
         text.push_str(if self.stale { "Keep private" } else { "Finish" });
         text.push_str("   [E] Edit   [C] Add context   [R] ");
         text.push_str(if brief.review_required() {

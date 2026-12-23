@@ -2,6 +2,7 @@
 //! terminal. The real binary and pseudo-terminals are in tests/session.rs.
 
 mod export;
+mod review;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

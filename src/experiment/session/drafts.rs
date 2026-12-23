@@ -8,11 +8,14 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 
 use super::super::service::{self, HomeAccess};
-use super::super::{planning, store};
+use super::super::{
+    planning::{self, review::Standing},
+    store,
+};
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 2;
+const FORMAT: i64 = 4;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -160,38 +163,40 @@ impl Drafts {
     }
 
     /// Replaces the revision the caller last saw. Returns `None`, and changes
-    /// nothing, if another terminal has committed a newer one.
+    /// nothing, if another terminal has committed a newer one. An error is as
+    /// harmless if the approval this retires is not the one the caller saw.
     pub fn save(
         &self,
         seen: &Draft,
         brief: &Brief,
+        standing: &Standing,
         local: &Local<'_>,
     ) -> Result<Option<Draft>, Error> {
+        let missing = || invalid("this draft is no longer in the private home");
         let mut db = self.writable()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prepare(&tx)?;
-        let changed = tx.execute(
+
+        if read(&tx, &seen.id)?.ok_or_else(missing)?.revision != seen.revision {
+            return Ok(None);
+        }
+
+        standing.check(&tx, &seen.id)?;
+        tx.execute(
             "UPDATE drafts SET revision=revision+1,question=?,context=?,review_required=?,updated_ms=?
-             WHERE id=? AND revision=?",
+             WHERE id=?",
             (
                 brief.question(),
                 brief.context(),
                 brief.review_required(),
                 now()?,
                 &seen.id,
-                seen.revision,
             ),
         )?;
-        let current = read(&tx, &seen.id)?
-            .ok_or_else(|| invalid("this draft is no longer in the private home"))?;
-
-        if changed == 0 {
-            return Ok(None);
-        }
-
+        let saved = read(&tx, &seen.id)?.ok_or_else(missing)?;
         remember(&tx, local.greeting)?;
         tx.commit()?;
-        Ok(Some(current))
+        Ok(Some(saved))
     }
 
     // Reading creates neither the home nor the database.
@@ -296,6 +301,22 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
         db.execute_batch("PRAGMA user_version=2;")?;
     }
 
+    // A protocol 8 owner may still be writing a planning reply. Its
+    // recovery path cannot open format 3. Ordinary draft writes already
+    // fit format 2, so defer the upgrade until the held request settles.
+    if format(db)? == 2 && !planning::held(db)? {
+        planning::review::migrate(db)?;
+        db.execute_batch("PRAGMA user_version=3;")?;
+    }
+
+    // Protocol 9 admits requests without naming the latest, so format 4 has
+    // to refuse it. Its busy owner still settles in format 3, whichever kind
+    // of call it holds. Nobody can admit another request until then.
+    if format(db)? == 3 && planning::idle(db)? {
+        planning::track(db)?;
+        db.execute_batch("PRAGMA user_version=4;")?;
+    }
+
     Ok(())
 }
 
@@ -327,7 +348,7 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
     Ok(Draft {
         id: row.get(0)?,
         revision: row.get(1)?,
-        brief: Brief::new(&row.get::<_, String>(2)?, context.as_deref(), row.get(4)?)?,
+        brief: Brief::stored(row.get(2)?, context, row.get(4)?)?,
         directory: row.get(5)?,
         directory_id: row.get(9)?,
         origin: Origin::read(row)?,
