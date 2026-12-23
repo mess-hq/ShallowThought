@@ -1,7 +1,7 @@
 //! Discovery never launches. Managed requests may start or cooperatively
 //! replace an owner, but the startup handshake contains no experiment action.
 
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::lock::unowned;
 use super::transport::{Failure, Identity, UNKNOWN, call};
 use super::{
     Error, HomeAccess, Ready, Reply, Request, SOCKET, TIMEOUT, executable, home, invalid, protocol,
@@ -146,23 +147,6 @@ enum State {
     Offline(File),
     Live(Ready),
     Changing,
-}
-
-// An owner holds the home exclusively for its whole life. A free shared
-// lock therefore means there is none, and keeping it holds a snapshot.
-fn unowned(dir: &Path) -> Result<Option<File>, Error> {
-    let lock = File::open(dir)?;
-
-    match lock.try_lock_shared() {
-        Ok(()) => Ok(Some(lock)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(e.into()),
-    }
-}
-
-/// Whether no owner holds this private home right now.
-pub(in crate::experiment) fn owner_absent(dir: &Path) -> Result<bool, Error> {
-    Ok(unowned(dir)?.is_some())
 }
 
 fn probe(dir: &Path, until: Instant) -> Result<State, Error> {

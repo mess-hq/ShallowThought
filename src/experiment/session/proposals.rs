@@ -78,7 +78,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
     /// A person closes a lost call. The code is for this one record and
     /// grants nothing: no retry, no new request and no approval.
-    pub(super) fn account_proposal(&mut self, id: &str) -> Step<String> {
+    pub(super) fn account_proposal(&mut self, id: Option<&str>) -> Step<String> {
+        let Some(id) = id else {
+            return Ok("No unsettled planning call to account for".into());
+        };
+
         self.present(ACCOUNT, EARLY)?;
         let code = self.fresh_code();
         self.show(&format!(

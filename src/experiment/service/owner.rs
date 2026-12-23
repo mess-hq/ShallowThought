@@ -532,6 +532,25 @@ impl Owner {
         Snapshot::read(&store, executing, self.errors.get(&entry.id))
     }
 
+    // Only the request that holds the slot can be accounted for, and only
+    // while no job runs. The hold is read again from the saved record.
+    fn settle_planning(&mut self, id: String) -> Result<Reply, Error> {
+        let unsettled = matches!(
+            &self.planning_hold,
+            Some(planning::Hold::Unsettled { proposal, .. }) if *proposal == id
+        );
+
+        if self.planning.is_some() || !unsettled {
+            return Err(invalid(
+                "no unsettled planning call with that ID. Reopen the draft",
+            ));
+        }
+
+        planning::settle(&self.lock, &id)?;
+        self.planning_hold = planning::reconcile(&self.lock);
+        Ok(Reply::Planning(id))
+    }
+
     pub fn handle(&mut self, request: Request) -> Result<Reply, Error> {
         match request {
             Request::Hello | Request::Start => Err(invalid("unexpected negotiation")),
@@ -545,22 +564,7 @@ impl Owner {
                 active.cancel()?;
                 Ok(Reply::Planning(id))
             }
-            Request::SettlePlanning(id) => {
-                let unsettled = matches!(
-                    &self.planning_hold,
-                    Some(planning::Hold::Unsettled { proposal, .. }) if *proposal == id
-                );
-
-                if self.planning.is_some() || !unsettled {
-                    return Err(invalid(
-                        "no unsettled planning call with that ID. Reopen the draft",
-                    ));
-                }
-
-                planning::settle(&self.lock, &id)?;
-                self.planning_hold = planning::reconcile(&self.lock);
-                Ok(Reply::Planning(id))
-            }
+            Request::SettlePlanning(id) => self.settle_planning(id),
             Request::Stop | Request::Retire => match (&self.planning, &self.worker) {
                 (Some(job), _) => Err(invalid(format!(
                     "busy planning for {}. Reopen it to cancel or wait for completion",

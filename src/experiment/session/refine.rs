@@ -65,10 +65,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     continue;
                 }
                 "a" => {
-                    outcome.headline = match &planning.unsettled {
-                        Some(id) => self.account_proposal(id)?,
-                        None => "No unsettled planning call to account for".into(),
-                    };
+                    outcome.headline = self.account_proposal(planning.unsettled.as_deref())?;
                     continue;
                 }
                 key if key == "v" || key.starts_with("v ") => {

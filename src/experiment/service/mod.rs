@@ -2,6 +2,7 @@
 //! new submission or explicit trusted control can authorize execution.
 
 mod client;
+mod lock;
 mod owner;
 mod registry;
 mod server;
@@ -9,7 +10,7 @@ mod terminal;
 mod transport;
 mod view;
 
-use std::fs::{DirBuilder, File, TryLockError};
+use std::fs::DirBuilder;
 use std::io;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -22,7 +23,7 @@ use super::{Error, Source, planning, process, store};
 use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
-pub(super) use client::owner_absent;
+pub(super) use lock::{HomeLock, owner_absent};
 pub(crate) use server::serve;
 pub(crate) use terminal::{attach, run};
 pub(super) use terminal::{check, emit, foreground, input, observe, recent};
@@ -276,38 +277,6 @@ pub(super) fn home_at(dir: &Path, access: HomeAccess) -> Result<Option<PathBuf>,
     }
 
     dir.canonicalize().map(Some).map_err(|e| unusable(&e))
-}
-
-/// Proof that this process is the only execution owner of a private home.
-/// A write that assumes no other owner takes it instead of a bare path.
-pub(super) struct HomeLock {
-    dir: PathBuf,
-    _file: File,
-}
-
-impl HomeLock {
-    fn acquire(dir: &Path) -> Result<Option<Self>, Error> {
-        let file = File::open(dir)?;
-
-        match file.try_lock() {
-            Ok(()) => Ok(Some(Self {
-                dir: dir.into(),
-                _file: file,
-            })),
-            // Another candidate won or an offline reader still holds a snapshot.
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(e)) => Err(e.into()),
-        }
-    }
-
-    pub(super) fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    #[cfg(test)]
-    pub(super) fn held(dir: &Path) -> Self {
-        Self::acquire(dir).unwrap().unwrap()
-    }
 }
 
 fn private_home() -> Result<PathBuf, Error> {
