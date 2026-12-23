@@ -48,6 +48,14 @@ the stdin and schema. It keeps native diagnostics out of the record.
 [Offline verification](../src/experiment/planning/record.rs) reconstructs
 the exact v1 requests and rechecks the retained reply against the original
 excerpts. Keep those bytes stable when adding a new contract version.
+
+The file filters, size limits, brief rules and time ceiling apply once,
+when the owner admits a request. Reading a saved record checks only its
+structure, hashes and order, so a later change of those rules leaves
+earlier requests readable. The reply rules are part of the v1 contract and
+do apply on every read. [Two pinned v1 records](../src/experiment/planning/tests/v1)
+guard both. A record with another version reads as unsupported. Use the
+build that wrote it.
 Planning has no campaign, probe, evaluator, bundle or approval transition.
 
 ## Where decisions live

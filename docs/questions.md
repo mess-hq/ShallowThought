@@ -297,7 +297,8 @@ still has no release.
 | `holds the execution slot` | Reopen the draft the message names. Wait or cancel with **X** if planning is active, or account for a lost call with **A**. |
 | `cannot check planning history` | The reason follows. Preserve `drafts.sqlite3`, fix the storage problem or use the build that wrote it, then restart the owner. Nothing runs while the history is unreadable. |
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
-| `damaged planning record` or an unsupported version | Preserve the database and try an intact request by number with the original build. |
+| `damaged planning record` | Preserve the database and try an intact request by number. |
+| `unsupported planning record version` | A different `tho` wrote that request. Read it with that build. Other requests still open here. |
 | `Not saved` | The reason follows. Nothing changed on disk. Fix it and enter the text again. |
 | `Recent drafts unavailable` | Check the private home. It must be your own directory with mode 0700, not a symlink. If the database is damaged, preserve it and account for active work before moving anything. |
 | `a newer tho wrote these drafts` | Use that version. An older one leaves the file alone. |

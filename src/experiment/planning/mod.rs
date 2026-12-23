@@ -67,7 +67,9 @@ impl Inputs {
                 .is_ok_and(|s| s == &self.brief)
     }
 
-    fn valid(&self) -> bool {
+    /// What a saved record must satisfy to be read back. It holds no limit
+    /// or filter that admission policy may change later.
+    fn consistent(&self) -> bool {
         self.id
             .strip_prefix("proposal-")
             .is_some_and(|s| hex(s, 32))
@@ -84,16 +86,23 @@ impl Inputs {
                 Origin::Typed => true,
                 Origin::File { sha256: hash, .. } => sha256(hash),
             }
-            && Brief::frozen(&self.brief).is_ok()
             && digest(self.brief.as_bytes()) == self.brief_sha256
-            && self.inventory.valid()
+            && self.inventory.consistent()
             && hash(&self.inventory).is_ok_and(|h| h == self.snapshot_sha256)
             && matches!(self.runtime, Runtime::Codex { .. })
-            && self.runtime.valid()
             && sha256(&self.environment_sha256)
             && sha256(&self.launch_sha256)
-            && (1..=process::BUDGET.as_secs()).contains(&self.seconds)
+            && self.seconds >= 1
             && self.calls == calls(&self.inventory)
+    }
+
+    /// Today's policy for a new request. The owner applies it once, before
+    /// acceptance, and never again to what it has already saved.
+    fn admissible(&self) -> bool {
+        Brief::frozen(&self.brief).is_ok()
+            && self.inventory.admissible()
+            && self.runtime.valid()
+            && self.seconds <= process::BUDGET.as_secs()
     }
 
     fn model(&self) -> &str {
@@ -218,7 +227,8 @@ impl Submission {
         let (runtime, ceiling, fingerprint) =
             definition::planning_settings(home).map_err(|_| invalid(CONFIGURE))?;
 
-        if !input.valid()
+        if !input.consistent()
+            || !input.admissible()
             || !self.grant.check(input)
             || input.environment_sha256 != fingerprint
             || input.runtime != runtime

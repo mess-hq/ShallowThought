@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
     Drafts, Error, Submission, digest, invalid,
-    record::{Record, Stop, damaged, unsettled},
+    record::{Record, Stop, damaged, unsettled, unsupported},
 };
 use crate::experiment::{
     service::{self, HomeLock},
@@ -355,12 +355,25 @@ fn fetch(
         .transpose()
 }
 
+// Another version has its own fields and rules. Read this one field
+// first, so that such a record is unsupported here rather than damaged.
+#[derive(serde::Deserialize)]
+struct Versioned {
+    version: u32,
+}
+
 fn decode(row: &rusqlite::Row<'_>) -> Result<(Record, String), Error> {
     let sha256: String = row.get(4)?;
     let bytes: Vec<u8> = row.get(6)?;
 
     if row.get::<_, i64>(5)? > LIMIT as i64 || digest(&bytes) != sha256 {
         return Err(damaged());
+    }
+
+    let seen: Versioned = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
+
+    if seen.version != 1 {
+        return Err(unsupported());
     }
 
     let record: Record = serde_json::from_slice(&bytes).map_err(|_| damaged())?;

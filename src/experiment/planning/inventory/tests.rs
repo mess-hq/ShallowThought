@@ -98,17 +98,21 @@ fn stable_labels_complete_lines_and_frozen_content_survive_edits() {
     assert!(first.inventory.check(&first.excerpts));
     assert!(!first.inventory.check(&read(&root).excerpts));
 
-    for bad in [
-        "../x.md",
-        "/root.txt",
-        "inner//f.rs",
-        "dir/../x.py",
-        "auth.json",
-        ".git/config.md",
+    // A path that could leave the directory is never a readable label.
+    // A filtered name is readable, and refused when a request is admitted.
+    for (bad, readable) in [
+        ("../x.md", false),
+        ("/root.txt", false),
+        ("inner//f.rs", false),
+        ("dir/../x.py", false),
+        ("auth.json", true),
+        (".git/config.md", true),
     ] {
         let mut copy = first.inventory.clone();
         copy.entries[0].source.path = bad.into();
-        assert!(!copy.valid(), "{bad}");
+        assert_eq!(copy.consistent(), readable, "{bad}");
+        assert!(!copy.check(&first.excerpts), "{bad}");
+        assert!(!readable || !copy.admissible(), "{bad}");
     }
 }
 

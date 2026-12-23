@@ -159,7 +159,10 @@ impl History {
         if let Some(runtime) = i.runtime.live() {
             lines.push(format!(
                 "Codex CLI {} (declared) · requested {} · {} s · {} call(s) maximum",
-                runtime.cli_version, runtime.model, i.seconds, i.calls
+                diagnostic(runtime.cli_version, 128),
+                diagnostic(runtime.model, 128),
+                i.seconds,
+                i.calls
             ));
         }
 

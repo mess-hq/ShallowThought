@@ -172,16 +172,18 @@ impl Record {
     /// travelling with the record provides integrity, never authenticity.
     pub fn verify(&self) -> Result<(), Error> {
         if self.version != 1 {
-            return Err(invalid("unsupported planning record version"));
+            return Err(unsupported());
         }
 
         let inputs = &self.inputs;
 
-        if !inputs.valid()
+        // Integrity and order only. Admission policy applied once, when the
+        // owner accepted the request, and may have changed since.
+        if !inputs.consistent()
             || !self.grant.check(inputs)
             || self.owner.is_empty()
             || self.build.is_empty()
-            || self.deadline_ms.checked_sub(self.accepted_ms) != Some(inputs.seconds * 1000)
+            || self.deadline_ms.checked_sub(self.accepted_ms) != inputs.seconds.checked_mul(1000)
             || self.attempts.len() > inputs.calls
             || (self.stop == Some(Stop::Interrupted)
                 && self.attempts.last().is_some_and(|t| t.selected().is_none()))
@@ -338,6 +340,10 @@ impl Completion {
 
 pub(super) fn unsettled() -> Error {
     invalid("no unsettled planning call to account for. Reopen the draft")
+}
+
+pub(super) fn unsupported() -> Error {
+    invalid("unsupported planning record version. Use the tho build that wrote it")
 }
 
 pub(super) fn damaged() -> Error {

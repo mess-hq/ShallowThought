@@ -30,10 +30,20 @@ pub(super) struct Source {
 }
 
 impl Source {
-    fn valid(&self, index: usize) -> bool {
+    // What a saved label must satisfy to be read back and cited.
+    fn consistent(&self, index: usize) -> bool {
         self.id == identifier(index)
             && self.first == 1
-            && (1..=MAX_LINES).contains(&self.last)
+            && self.last >= 1
+            && self
+                .path
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | ".."))
+    }
+
+    // What may be disclosed today. Checked when a request is admitted.
+    fn admissible(&self) -> bool {
+        self.last <= MAX_LINES
             && self.path.len() <= MAX_PATH
             && self.path.split('/').count() <= MAX_DEPTH + 1
             && self.path.split('/').all(allowed_name)
@@ -61,7 +71,6 @@ impl Eligible {
         self.source == excerpt.source
             && self.bytes == excerpt.text.len()
             && self.source.last == excerpt.text.lines().count()
-            && plain(&excerpt.text)
             && self.sha256 == digest(excerpt.text.as_bytes())
     }
 }
@@ -79,27 +88,43 @@ pub(super) struct Inventory {
 }
 
 impl Inventory {
-    pub fn valid(&self) -> bool {
-        self.entries.len() <= MAX_FILES
-            && self.skipped <= MAX_VISITS
-            && self.shortened <= self.entries.len()
+    /// The structure a reader relies on. It holds no limit or filter, so a
+    /// later change of policy leaves every saved manifest readable.
+    pub fn consistent(&self) -> bool {
+        self.shortened <= self.entries.len()
             && (self.inspected
                 || (self.entries.is_empty() && self.skipped == 0 && !self.limit_reached))
             && self.entries.iter().enumerate().all(|(i, e)| {
-                e.source.valid(i)
-                    && (1..=MAX_EXCERPT).contains(&e.bytes)
+                e.source.consistent(i)
+                    && e.bytes >= 1
                     && super::sha256(&e.sha256)
                     && !self.entries[..i]
                         .iter()
                         .any(|p| p.source.path == e.source.path)
             })
+    }
+
+    /// Today's limits and name filters, for a request being admitted.
+    pub fn admissible(&self) -> bool {
+        self.entries.len() <= MAX_FILES
+            && self.skipped <= MAX_VISITS
+            && self
+                .entries
+                .iter()
+                .all(|e| e.source.admissible() && e.bytes <= MAX_EXCERPT)
             && self.entries.iter().map(|e| e.bytes).sum::<usize>() <= MAX_TOTAL
     }
 
+    /// Admission compares the manifest with the text actually supplied.
     pub fn check(&self, excerpts: &[Excerpt]) -> bool {
-        self.valid()
+        self.consistent()
+            && self.admissible()
             && excerpts.len() == self.entries.len()
-            && self.entries.iter().zip(excerpts).all(|(e, x)| e.matches(x))
+            && self
+                .entries
+                .iter()
+                .zip(excerpts)
+                .all(|(e, x)| e.matches(x) && plain(&x.text))
     }
 
     pub fn get(&self, id: &str) -> Option<&Eligible> {
