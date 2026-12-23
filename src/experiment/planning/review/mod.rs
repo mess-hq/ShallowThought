@@ -7,6 +7,7 @@ mod contract;
 pub(in crate::experiment) mod decision;
 mod journal;
 mod render;
+mod standing;
 mod turns;
 
 use std::path::Path;
@@ -36,6 +37,7 @@ pub(in crate::experiment) use contract::Role;
 pub(in crate::experiment) use decision::Choice;
 pub(in crate::experiment) use journal::migrate;
 pub(super) use journal::{active, has_history, orphaned, reconcile, settle};
+pub(in crate::experiment) use standing::{Receipt, Standing};
 
 /// Resolves the exact original record, including the validated reply.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

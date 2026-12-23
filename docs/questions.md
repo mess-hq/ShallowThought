@@ -242,10 +242,17 @@ another terminal changes the draft, proposal, plan or decision, reload
 and inspect again. A new proposal request retires the previous one, even
 if the new attempt later fails. The **G** preview names an approval it
 would retire directly above its code. A draft edit asks for a code of
-its own. Both read the saved decision when you press the key. They
-catch a slip and lock nothing, so check a second terminal yourself.
-Older versions and decisions stay in history. A receipt never transfers
-to a different draft or plan.
+its own. Older versions and decisions stay in history. A receipt never
+transfers to a different draft or plan.
+
+**Two terminals on one draft.** A code retires only the decision shown
+with it. If another terminal withdraws that approval, or approves again
+before you confirm, nothing is saved or started. The other terminal's
+decision stays exactly as it was, even if it covers the same plan. Press
+**L**, read the new prompt and confirm again if you still mean it. An edit
+that asked for no code is held to the same check when it is saved, so it
+cannot retire an approval recorded a moment earlier. If the approval
+cannot be verified, `tho` refuses the edit or request and says why.
 
 The receipt names the local human decision, time, plan and proposal
 digests. Evaluator review is required if the frozen brief requested it
@@ -356,11 +363,11 @@ requires no upgrade.
 
 If the latest request of a draft disappears, the one before it stays
 history and its approval stays retired. You can read what remains with
-**V N** or by proposal ID. That draft accepts no approval or new request,
-and its missing request number is never used again. Start a new draft to
-continue. Before version 4 only the saved requests themselves showed
-which was latest. The upgrade takes the newest one it finds, unless a
-review names a request that is gone. It cannot detect the loss of a
+**V N** or by proposal ID. That draft accepts no approval, edit or new
+request, and its missing request number is never used again. Start a new
+draft to continue. Before version 4 only the saved requests themselves
+showed which was latest. The upgrade takes the newest one it finds, unless
+a review names a request that is gone. It cannot detect the loss of a
 request without a review if that happened before the upgrade.
 
 New drafts record the directory's
@@ -410,6 +417,8 @@ still has no release.
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
 | `damaged planning record` | Preserve the database and try an intact request by number. |
 | `Review request unavailable` | Check the reason. The plan remains local. You can still inspect or approve a verified current revision without a provider. |
+| `The approval changed in another terminal` | The decision you were shown is no longer the one on record. Nothing was saved or started. Press **L**, read the plan and decide again. |
+| `cannot verify the approval of this draft` | The reason follows. An edit or new request could retire a decision that `tho` cannot show you, so neither is accepted. Preserve the database. Intact history stays readable. Continue in a new draft. |
 | `review call already settled` or `cancellation already recorded` | **X** arrived after the reply was saved, or twice. Nothing was written and the history is intact. Press **L** to read the outcome. |
 | `damaged review history` | Preserve the database. You can inspect the readable prefix. No decision or handoff is available for this record. |
 | `latest proposal unknown` | The latest request of this draft is missing, or its saved reference is. Preserve the database. Intact requests stay readable with **V N** or by proposal ID. None of them can be approved or handed off. Continue in a new draft. |

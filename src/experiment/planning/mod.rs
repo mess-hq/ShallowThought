@@ -28,6 +28,7 @@ use super::{
     worker::{Launch, Runtime},
 };
 use inventory::{Excerpt, Frozen, Inventory};
+use review::Standing;
 
 pub(super) use dispatch::Active;
 pub(crate) use dispatch::Task;
@@ -152,6 +153,7 @@ impl Settings {
 /// Exists only until consent. Never stage unselected content on disk.
 pub(super) struct Preview {
     inputs: Inputs,
+    standing: Standing,
     launch: Box<Launch>,
     path: Vec<u8>,
     excerpts: Vec<Excerpt>,
@@ -186,7 +188,10 @@ impl Preview {
             Frozen::default()
         };
 
-        let db = journal::open(home)?;
+        // One snapshot supplies the number and the approval on display.
+        let mut db = journal::open(home)?;
+        let db = db.transaction()?;
+        let standing = Standing::read(&db, &draft.id)?;
         let brief = draft.brief.definition()?;
         let inputs = Inputs {
             id: format!("proposal-{}", store::random_id(&db)?),
@@ -208,10 +213,16 @@ impl Preview {
         };
         Ok(Self {
             inputs,
+            standing,
             launch,
             path: path.into_vec(),
             excerpts: frozen.excerpts,
         })
+    }
+
+    /// The approval that this request would retire on admission.
+    pub fn standing(&self) -> &Standing {
+        &self.standing
     }
 
     pub fn grant(self) -> Result<Submission, Error> {
@@ -221,6 +232,7 @@ impl Preview {
                 inputs_sha256: hash(&self.inputs)?,
             },
             inputs: self.inputs,
+            standing: self.standing,
             launch: self.launch,
             path: self.path,
             excerpts: self.excerpts,
@@ -245,6 +257,8 @@ impl Grant {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Submission {
     inputs: Inputs,
+    /// Checked once at admission. The v1 record and its grant leave it out.
+    standing: Standing,
     launch: Box<Launch>,
     path: Vec<u8>,
     excerpts: Vec<Excerpt>,

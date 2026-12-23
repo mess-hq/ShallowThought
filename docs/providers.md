@@ -65,10 +65,11 @@ proposal. The original private v1 record is immutable. A
 allows one question. A
 [`codex-review-change-v1` grant](../src/experiment/planning/review/change.schema.json)
 allows one correction. Neither grant is interchangeable with the other
-or with planning. Service protocol **9** replaces protocol 8's proposal
-payload with a tagged planning or review request. The same owner, slot,
-read-only workspace, decoder, process supervisor and cancellation path
-handle both. Run and replay formats are unchanged.
+or with planning. Service protocol 9 introduced a tagged planning or
+review request. Protocol **10** adds the approval that a planning preview
+named. The same owner, slot, read-only workspace, decoder, process
+supervisor and cancellation path handle both. Run and replay formats are
+unchanged.
 
 The [v1 review request](../src/experiment/planning/review/contract.rs)
 includes the frozen brief, current structured plan, selected excerpts,
@@ -155,12 +156,18 @@ and the consumer's own commit. Whatever admits later work must:
 
 Question, correction and decision admission already work this way in
 [`Submission::check`](../src/experiment/planning/review/calls.rs) and
-`Confirmation::commit`. The recorded link is evidence as well as a
-guard. An approval stops being current when the draft changes or a newer
-request is admitted. No review event marks that moment, so only the consumer's
-intent can show that the approval stood at admission. A consumer that
-cannot share that transaction needs a consumption event in the review
-journal under a new event version. Never cache a receipt as
+`Confirmation::commit`. Draft edits and planning requests do so through
+[`Standing`](../src/experiment/planning/review/standing.rs). It holds the
+proposal, plan revision and SHA-256, decision ID and decision SHA-256 on
+display, or a verified absence. The write that would retire the approval
+derives it again in its own immediate transaction and refuses a mismatch
+or a failed check. A planning request carries it beside the v1 inputs and
+grant, whose bytes do not change. The recorded link is evidence as well as
+a guard. An approval stops being current when the draft changes or a newer
+request is admitted. No review event marks that moment, so only the
+consumer's intent can show that the approval stood at admission. A
+consumer that cannot share that transaction needs a consumption event in
+the review journal under a new event version. Never cache a receipt as
 authorization.
 
 ## Where decisions live

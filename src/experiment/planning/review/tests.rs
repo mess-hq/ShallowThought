@@ -4,6 +4,7 @@
 mod compat;
 mod integrity;
 mod recovery;
+mod standing;
 mod supersession;
 
 use std::fs;
@@ -138,6 +139,7 @@ impl Lab {
         db.save(
             &draft,
             &draft.brief.reviewed(!draft.brief.review_required()),
+            &Standing::load(&self.home, &self.draft).unwrap(),
             &local,
         )
         .unwrap()

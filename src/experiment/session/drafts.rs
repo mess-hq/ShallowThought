@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 
 use super::super::service::{self, HomeAccess};
-use super::super::{planning, store};
+use super::super::{
+    planning::{self, review::Standing},
+    store,
+};
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
@@ -160,38 +163,40 @@ impl Drafts {
     }
 
     /// Replaces the revision the caller last saw. Returns `None`, and changes
-    /// nothing, if another terminal has committed a newer one.
+    /// nothing, if another terminal has committed a newer one. An error is as
+    /// harmless if the approval this retires is not the one the caller saw.
     pub fn save(
         &self,
         seen: &Draft,
         brief: &Brief,
+        standing: &Standing,
         local: &Local<'_>,
     ) -> Result<Option<Draft>, Error> {
+        let missing = || invalid("this draft is no longer in the private home");
         let mut db = self.writable()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prepare(&tx)?;
-        let changed = tx.execute(
+
+        if read(&tx, &seen.id)?.ok_or_else(missing)?.revision != seen.revision {
+            return Ok(None);
+        }
+
+        standing.check(&tx, &seen.id)?;
+        tx.execute(
             "UPDATE drafts SET revision=revision+1,question=?,context=?,review_required=?,updated_ms=?
-             WHERE id=? AND revision=?",
+             WHERE id=?",
             (
                 brief.question(),
                 brief.context(),
                 brief.review_required(),
                 now()?,
                 &seen.id,
-                seen.revision,
             ),
         )?;
-        let current = read(&tx, &seen.id)?
-            .ok_or_else(|| invalid("this draft is no longer in the private home"))?;
-
-        if changed == 0 {
-            return Ok(None);
-        }
-
+        let saved = read(&tx, &seen.id)?.ok_or_else(missing)?;
         remember(&tx, local.greeting)?;
         tx.commit()?;
-        Ok(Some(current))
+        Ok(Some(saved))
     }
 
     // Reading creates neither the home nor the database.

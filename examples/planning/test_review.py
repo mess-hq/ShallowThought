@@ -14,6 +14,10 @@ from terminal import Lab, code, draft_id, sha, until
 
 BINARY = Path("target/debug/tho")
 EXAMPLE = Path(__file__).resolve().parent / "review-92"
+CHANGED = (
+    "The approval changed in another terminal.\n"
+    "Nothing was saved or started. Press L to reload and try again."
+)
 
 
 class Case(unittest.TestCase):
@@ -402,7 +406,29 @@ class Review(Case):
 
 
 class Retirement(Case):
-    """An approval that ended once stays ended."""
+    """An approval ends once, and only by the action that named it."""
+
+    # The new question, added context and replacement context for E, C and W.
+    WORDS = {"e": "Why does Sweep use more CPU?", "c": "Only Linux.", "w": "Keep every check."}
+
+    def propose(self, window, key, marker=""):
+        """Stop at the consent for G or at the guard for one of the four edits."""
+        if key == "g":
+            return window.preview("b")
+        if key in self.WORDS:
+            window.enter(key, "Enter alone")
+            return window.enter(self.WORDS[key], marker)
+        return window.enter(key, marker)
+
+    def code(self, prompt, key):
+        return code(prompt, "allow" if key == "g" else "save the edit")
+
+    def edit(self):
+        """Open the draft menu. A current plan opens its review first."""
+        window = self.lab.open(self.lab.empty)
+        if "[E] Edit" not in window.enter(self.draft):
+            window.enter("back", "[E] Edit")
+        return window
 
     def test_a_lost_replacement_never_restores_the_approval_it_retired(self):
         for mode, calls in (("ok", 4), ("malformed", 3), ("block-select", 3)):
@@ -445,6 +471,7 @@ class Retirement(Case):
                 by_draft.enter("v 2", "Cannot verify proposal")
                 by_draft.enter("g", "Original directory")
                 self.assertNotIn("to allow", by_draft.enter("b", "Planning unavailable"))
+                self.assertNotIn("to save the edit", by_draft.enter("r", "Not saved"))
                 self.assertEqual(self.saved(), before)
 
                 lab.mode("ok")
@@ -455,6 +482,120 @@ class Retirement(Case):
                 self.assertEqual(lab.settled(draft)["inputs"]["number"], 1)
                 self.assertEqual(len(lab.calls()), calls + 2)
                 self.assertNotIn("Plan v1 · approved", self.reopen().transcript)
+
+    def test_an_old_code_never_retires_a_decision_it_did_not_name(self):
+        cases = [(key, "replaced") for key in "ecwrg"]
+        cases += [("r", "withdrawn"), ("g", "withdrawn"), ("g", "approved")]
+        for key, change in cases:
+            with self.subTest(key=key, change=change):
+                self.fresh()
+                first = self.start()
+                other = self.reopen()
+                shown = None
+                if change != "approved":
+                    self.confirm(other)
+                    shown = self.decision()
+                first.enter("back", "Back to draft")
+                prompt = self.propose(first, key, "retire this approval")
+                if shown:
+                    self.assertIn(f"retires approval {shown} of plan v1", prompt)
+                else:
+                    self.assertNotIn("retires approval", prompt)
+                # The first terminal is waiting for its code. The same plan
+                # bytes, draft revision and request number stay in place.
+                if change != "approved":
+                    self.confirm(other, "withdraw")
+                if change != "withdrawn":
+                    self.confirm(other)
+                standing = None if change == "withdrawn" else self.decision()
+                self.assertNotEqual(standing, shown)
+                before = self.saved()
+                refused = first.enter(self.code(prompt, key))
+                self.assertEqual(self.saved(), before)
+                self.assertIn(CHANGED, refused)
+                self.assertIn("[L]", refused)
+                self.assertNotIn("[G]", refused)
+
+                # Reload, read a fresh prompt and mean it.
+                first.enter("l", "Plan v1 · approv")
+                first.enter("back", "Back to draft")
+                history = self.events()
+                if key == "r" and not standing:
+                    first.enter("r", "Draft saved locally")
+                else:
+                    again = self.propose(first, key, "retire this approval")
+                    self.assertNotEqual(self.code(again, key), self.code(prompt, key))
+                    if standing:
+                        self.assertIn(f"retires approval {standing} of plan v1", again)
+                    else:
+                        self.assertNotIn("retires approval", again)
+                    first.enter(self.code(again, key), "Planning started" if key == "g"
+                                else "Draft saved locally")
+                if key == "g":
+                    self.lab.settled(self.draft, 2)
+                self.assertEqual(self.events(), history)
+                self.assertIn("Plan v1 · historical proposal", self.reopen().transcript)
+                self.assertEqual(len(self.lab.calls()), 3 if key == "g" else 2)
+
+    def test_an_approval_that_cannot_be_checked_stops_edits_and_requests(self):
+        for name, damage in (
+            ("review", "UPDATE review_heads SET sha256='damaged'"),
+            ("proposal", "UPDATE proposals SET sha256='damaged'"),
+            ("lookup", "ALTER TABLE review_events RENAME TO misplaced"),
+        ):
+            with self.subTest(damage=name):
+                self.fresh()
+                first = self.start()
+                self.confirm(first)
+                first.enter("back", "Plan v1 · approved")
+                other = self.edit()
+                edit = self.propose(first, "r", "retire this approval")
+                request = self.propose(other, "g")
+                with self.lab.connection() as db:
+                    db.execute(damage)
+                before = self.saved()
+                # Codes from a verified preview fail once the check does.
+                first.enter(self.code(edit, "r"), "Not saved")
+                other.enter(self.code(request, "g"), "Planning request")
+                self.assertEqual(self.saved(), before)
+                # Without a verified answer there is no code to type.
+                for key in ("r", *self.WORDS):
+                    refused = self.propose(first, key, "Not saved")
+                    self.assertIn("cannot verify", refused)
+                    self.assertNotIn("to save the edit", refused)
+                fresh = self.edit()
+                fresh.enter("g", "Original directory")
+                self.assertNotIn("to allow", fresh.enter("b", "Planning unavailable"))
+                self.assertEqual(self.saved(), before)
+                self.assertEqual(len(self.lab.calls()), 2)
+
+    def test_each_edit_key_retires_only_the_approval_on_its_own_prompt(self):
+        lab = self.lab
+        window = self.start()
+        for number, key in enumerate(("e", "c", "w", "r"), 1):
+            if number > 1:
+                window.grant(window.preview())
+                self.proposal = lab.settled(self.draft, number)["inputs"]["id"]
+                window.enter("l", "Plan v1 · awaiting review")
+            self.confirm(window)
+            window.enter("back", "Plan v1 · approved")
+            before = self.saved()
+            guard = self.propose(window, key, "retire this approval")
+            self.assertIn(f"retires approval {self.decision()} of plan v1", guard)
+            window.enter("", "Nothing changed. Approval kept")
+            for reply in ("y", self.code(guard, key)):
+                self.propose(window, key, "retire this approval")
+                window.enter(reply, "Nothing changed. Approval kept")
+            if key in self.WORDS:
+                window.enter(key, "Enter alone")
+                unchanged = window.enter("", "Nothing changed")
+                self.assertNotIn("to save the edit", unchanged)
+            self.assertEqual(self.saved(), before)
+            guard = self.propose(window, key, "retire this approval")
+            window.enter(self.code(guard, key), "Draft saved locally")
+            self.assertEqual(len(self.events()), 1)
+            self.assertIn("Plan v1 · historical proposal", self.reopen().transcript)
+        self.assertEqual(len(lab.calls()), 8)
 
 
 if __name__ == "__main__":

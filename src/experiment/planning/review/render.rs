@@ -202,19 +202,6 @@ impl Review {
         }
     }
 
-    /// Names the approval that a draft edit or a newer request would
-    /// retire. Unapproved review work becomes historical as well, like any
-    /// proposal after an edit, and needs no warning of its own.
-    pub fn standing(&self) -> Option<String> {
-        let approved = self.handoff().ok()?;
-        Some(format!(
-            "approval {} of plan v{} · plan SHA-256 {}",
-            approved.decision.id,
-            self.number(),
-            approved.revision.sha256
-        ))
-    }
-
     fn heading(&self) -> String {
         let label = match self.handoff() {
             Ok(_) => "approved".into(),

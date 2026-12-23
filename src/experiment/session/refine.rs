@@ -6,6 +6,7 @@ use std::path::Path;
 use super::{
     Brief, CARET, Draft, Error, Local, Origin, Runs, Session, Source, Step, displayed, problem,
 };
+use crate::experiment::planning::review::Standing;
 
 const UNCHANGED: &str = "Nothing changed";
 const SAVED: &str = "Draft saved locally";
@@ -102,11 +103,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             };
 
             outcome = match edited {
-                Ok(brief) if self.keeps_approval(&draft, &brief)? => Outcome {
-                    headline: KEPT.into(),
+                Ok(brief) if brief == draft.brief => Outcome {
+                    headline: UNCHANGED.into(),
                     ..outcome
                 },
-                Ok(brief) => self.commit(&mut draft, &brief, outcome.stale),
+                Ok(brief) => self.edit(&mut draft, &brief, outcome.stale)?,
                 Err(error) => Outcome {
                     headline: problem(UNCHANGED, &error),
                     ..outcome
@@ -116,28 +117,50 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     }
 
     // Every edit bumps the revision, which makes the current proposal
-    // historical for good. Ask before an approval goes with it.
-    fn keeps_approval(&mut self, draft: &Draft, brief: &Brief) -> Step<bool> {
-        if *brief == draft.brief {
-            return Ok(false);
+    // historical for good. Ask before an approval goes with it, then save
+    // only if that is still the one, or if there is still none.
+    fn edit(&mut self, draft: &mut Draft, brief: &Brief, stale: bool) -> Step<Outcome> {
+        let standing = match Standing::load(&self.library.home, &draft.id) {
+            Ok(standing) => standing,
+            Err(error) => {
+                return Ok(Outcome {
+                    headline: problem("Not saved", &error),
+                    stale,
+                });
+            }
+        };
+
+        if let Standing::Approved(approval) = &standing
+            && !self.retire(approval)?
+        {
+            return Ok(Outcome {
+                headline: KEPT.into(),
+                stale,
+            });
         }
 
-        match self.standing_approval(draft) {
-            Some(approval) => Ok(!self.retire(&approval)?),
-            None => Ok(false),
-        }
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("edit-verified");
+        Ok(self.commit(draft, brief, &standing, stale))
     }
 
     fn request(&mut self, draft: &Draft) -> Step<Outcome> {
-        let message = self.generate(draft)?;
+        let outcome = self.generate(draft)?;
 
         if self.drafts.load(&draft.id).is_ok_and(|d| d == *draft) {
-            return Ok(Outcome::new(&message));
+            return Ok(outcome);
         }
 
         Ok(Outcome::stale(format!(
-            "{message}\nDraft changed or unavailable. Type L to reload."
+            "{}\nDraft changed or unavailable. Type L to reload.",
+            outcome.headline
         )))
+    }
+
+    /// After a refusal, offer a reload if the approval has changed. Another
+    /// failure leaves the version on screen as usable as it was.
+    pub(super) fn outdated(&self, draft: &Draft, seen: &Standing) -> bool {
+        Standing::load(&self.library.home, &draft.id).is_ok_and(|now| now != *seen)
     }
 
     fn reword(&mut self, brief: &Brief) -> Step<Result<Brief, Error>> {
@@ -179,21 +202,20 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         })
     }
 
-    fn commit(&mut self, draft: &mut Draft, brief: &Brief, stale: bool) -> Outcome {
-        if *brief == draft.brief {
-            return Outcome {
-                headline: UNCHANGED.into(),
-                stale,
-            };
-        }
-
+    fn commit(
+        &mut self,
+        draft: &mut Draft,
+        brief: &Brief,
+        standing: &Standing,
+        stale: bool,
+    ) -> Outcome {
         let withdrawn = draft.brief.review_required() && !brief.review_required();
         let local = Local {
             directory: self.place.directory.as_deref(),
             greeting: self.greeting,
         };
 
-        match self.drafts.save(draft, brief, &local) {
+        match self.drafts.save(draft, brief, standing, &local) {
             Ok(Some(saved)) => {
                 *draft = saved;
                 Outcome::new(if withdrawn {
@@ -205,21 +227,21 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             Ok(None) => Outcome::stale(SUPERSEDED.into()),
             Err(error) => Outcome {
                 headline: problem("Not saved", &error),
-                stale,
+                stale: stale || self.outdated(draft, standing),
             },
         }
     }
 }
 
 /// How the last step went, shown above the draft as it is now saved.
-struct Outcome {
-    headline: String,
+pub(super) struct Outcome {
+    pub headline: String,
     /// The visible version is outdated or could not be checked.
-    stale: bool,
+    pub stale: bool,
 }
 
 impl Outcome {
-    fn new(headline: &str) -> Self {
+    pub fn new(headline: &str) -> Self {
         Self {
             headline: headline.into(),
             stale: false,

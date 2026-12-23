@@ -7,7 +7,9 @@ use super::super::{
     planning::{History, Preview, Task, review::Review},
     service,
 };
-use super::{CARET, Draft, EARLY, Leave, Runs, Session, Source, Step, diagnostic, problem};
+use super::{
+    CARET, Draft, EARLY, Leave, Runs, Session, Source, Step, diagnostic, problem, refine::Outcome,
+};
 
 const CANCELLED: &str = "Planning cancelled. No request sent";
 const UNRECORDED: &str = "Nothing recorded. The call stays unsettled";
@@ -115,7 +117,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         })
     }
 
-    pub(super) fn generate(&mut self, draft: &Draft) -> Step<String> {
+    pub(super) fn generate(&mut self, draft: &Draft) -> Step<Outcome> {
         let directory = draft.directory.as_deref().map(|d| diagnostic(d, 4096));
 
         let caution = if draft.directory_id.is_none() {
@@ -139,51 +141,43 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         {
             "d" if directory.is_some() => true,
             "b" => false,
-            _ => return Ok(CANCELLED.into()),
+            _ => return Ok(Outcome::new(CANCELLED)),
         };
 
         let preview = match Preview::prepare(draft, &self.library.home, inspect) {
             Ok(preview) => preview,
-            Err(e) => return Ok(problem("Planning unavailable", &e)),
+            Err(e) => return Ok(Outcome::new(&problem("Planning unavailable", &e))),
         };
 
-        if !self.allow(&preview, draft)? {
-            return Ok(CANCELLED.into());
+        if !self.allow(&preview)? {
+            return Ok(Outcome::new(CANCELLED));
         }
 
         if self.cancel.load(Ordering::Relaxed) {
             return Err(Leave::Quit);
         }
 
+        let standing = preview.standing().clone();
         let job = preview.grant()?;
         self.disclosure_possible = true;
 
-        match service::plan(Task::Propose(Box::new(job)), self.cancel) {
-            Ok(()) => Ok(format!(
-                "Planning started · revision {}\nYou can close the terminal and reopen this draft",
-                draft.revision
-            )),
-            Err(e) => Ok(problem("Planning request", &e)),
-        }
+        Ok(
+            match service::plan(Task::Propose(Box::new(job)), self.cancel) {
+                Ok(()) => Outcome::new(&format!(
+                    "Planning started · revision {}\nYou can close the terminal and reopen this draft",
+                    draft.revision
+                )),
+                Err(e) => Outcome {
+                    headline: problem("Planning request", &e),
+                    stale: self.outdated(draft, &standing),
+                },
+            },
+        )
     }
 
-    // A newer request makes the current proposal historical as soon as it
-    // is admitted. The planning code is the only confirmation.
-    fn disclosure(&self, preview: &Preview, draft: &Draft) -> String {
-        let summary = preview.summary();
-
-        match self.standing_approval(draft) {
-            Some(approval) => format!(
-                "{summary}\nGranting this request retires {approval}, even if the request fails."
-            ),
-            None => summary,
-        }
-    }
-
-    fn allow(&mut self, preview: &Preview, draft: &Draft) -> Step<bool> {
+    fn allow(&mut self, preview: &Preview) -> Step<bool> {
         loop {
-            let summary = self.disclosure(preview, draft);
-            self.present(&summary, EARLY)?;
+            self.present(&preview.summary(), EARLY)?;
             let code = self.fresh_code();
             self.show(&format!(
                 "Type {code} to allow this Codex planning request.\n{CARET}"

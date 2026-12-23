@@ -54,6 +54,7 @@ impl Journal {
             ));
         }
 
+        submission.standing.check(&tx, &inputs.draft_id)?;
         submission.check(home)?;
         drafts::prepare(&tx)?;
 

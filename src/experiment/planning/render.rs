@@ -9,6 +9,7 @@ use super::{
     head::Position,
     inventory::{Excerpt, MAX_SELECTED},
     record::Stop,
+    review::Standing,
 };
 use crate::experiment::escape::{diagnostic, displayed};
 use detail::calls;
@@ -60,6 +61,13 @@ impl Preview {
             lines.push("[I] Inspect exact eligible files and text   [Enter] Cancel".into());
         } else {
             lines.push("[Enter] Cancel".into());
+        }
+
+        // The planning code is the only confirmation, so name it here.
+        if let Standing::Approved(receipt) = &self.standing {
+            lines.push(format!(
+                "Granting this request retires {receipt}, even if the request fails."
+            ));
         }
 
         lines.join("\n")
