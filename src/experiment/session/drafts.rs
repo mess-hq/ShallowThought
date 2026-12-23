@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 
+use super::super::definition::agents::{Selection, Stored};
 use super::super::service::{self, HomeAccess};
 use super::super::{
     planning::{self, review::Standing},
@@ -15,7 +16,7 @@ use super::super::{
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 4;
+const FORMAT: i64 = 6;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -128,6 +129,21 @@ impl Drafts {
         origin: &Origin,
         local: &Local<'_>,
     ) -> Result<Draft, Error> {
+        self.create_with(
+            brief,
+            origin,
+            local,
+            Selection::initial(&self.home, None).as_ref(),
+        )
+    }
+
+    pub fn create_with(
+        &self,
+        brief: &Brief,
+        origin: &Origin,
+        local: &Local<'_>,
+        selected: Option<&Selection>,
+    ) -> Result<Draft, Error> {
         let mut db = self.writable()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prepare(&tx)?;
@@ -156,6 +172,11 @@ impl Drafts {
                 root,
             ),
         )?;
+
+        if let Some(selected) = selected {
+            Stored::write(&tx, &id, selected)?;
+        }
+
         remember(&tx, local.greeting)?;
         let saved = read(&tx, &id)?.ok_or_else(|| invalid("the draft was not stored"))?;
         tx.commit()?;
@@ -315,6 +336,19 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
     if format(db)? == 3 && planning::idle(db)? {
         planning::track(db)?;
         db.execute_batch("PRAGMA user_version=4;")?;
+    }
+
+    // Protocol 10 can settle its own intent, but cannot enforce methodology
+    // review. Keep its busy home readable until the first idle write.
+    if format(db)? == 4 && planning::idle(db)? {
+        db.execute_batch("PRAGMA user_version=5;")?;
+    }
+
+    // Protocol 11 would not see an outstanding round in the shared slot.
+    // Its busy home stays readable until the first idle write.
+    if format(db)? == 5 && planning::idle(db)? {
+        planning::review::perspectives::migrate(db)?;
+        db.execute_batch("PRAGMA user_version=6;")?;
     }
 
     Ok(())

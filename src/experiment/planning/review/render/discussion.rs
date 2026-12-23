@@ -27,8 +27,13 @@ impl Review {
                 Action::Approve {
                     evaluator_review_required,
                     review_flag,
+                    assessment,
                 } => format!(
-                    "approved · --review used {review_flag} · evaluator review required {evaluator_review_required}"
+                    "approved · --review used {review_flag} · evaluator review required {evaluator_review_required} · {}",
+                    assessment.as_ref().map_or_else(
+                        || "legacy approval without methodology review".into(),
+                        |a| format!("{} · assessment SHA-256 {}", a.review, a.sha256)
+                    )
                 ),
                 Action::Withdraw { approval, .. } => format!("withdrew {approval}"),
             };
@@ -45,8 +50,8 @@ impl Review {
                 "{} · {} · {} · {} seconds · deadline {} Unix ms\n\
                  Owner {} · build {} · stdin SHA-256 {}\n{}",
                 turn.id(),
-                input.role.grant(),
-                diagnostic(input.model(), 128),
+                turn.intent.grant.name,
+                input.settings.assignments(input.role.need()),
                 input.settings.seconds,
                 turn.intent.deadline_ms,
                 diagnostic(&turn.intent.owner, 128),
@@ -68,6 +73,8 @@ impl Review {
                     Usage::describe(r.observation.usage)
                 ));
 
+                r.provider_details(&mut lines);
+
                 if let Err(reason) = r.message {
                     lines.push(format!("  {reason}"));
                 }
@@ -75,9 +82,16 @@ impl Review {
                 lines.push("  Settlement, usage and cost unknown.".into());
             }
 
-            lines.push(self.exchange(i));
+            if input.role == Role::Methodology {
+                if turn.reply.is_some() {
+                    lines.push(self.method(Some(turn.revision)));
+                }
+            } else {
+                lines.push(self.exchange(i));
+            }
         }
 
+        lines.extend(self.round_history());
         lines.join("\n")
     }
 
@@ -119,7 +133,7 @@ impl Review {
                 lines.push(field("Why", why));
                 lines.push("Use change to clarify. For a new objective or sources, edit the draft and request a fresh proposal.".into());
             }
-            None => {}
+            Some(Reply::Assessment(_)) | None => {}
         }
 
         if t.reply.is_some()
@@ -139,6 +153,7 @@ impl Turn {
         let action = match self.intent.inputs.role {
             Role::Ask => "Question",
             Role::Change => "Correction",
+            Role::Methodology => "Methodology review",
         };
 
         let state = match (self.mark, &self.completion) {
@@ -169,6 +184,7 @@ fn validation(v: &Validation) -> &'static str {
         Validation::Clarification => "clarification requested",
         Validation::Unchanged => "no change",
         Validation::Revision => "revision saved",
+        Validation::Assessment(_) => "assessment saved",
         Validation::InvalidReply => "invalid reply or citation",
         Validation::Oversized => "reply too large",
         Validation::Failed => "provider attempt failed",

@@ -54,7 +54,7 @@ impl Lab {
 #[test]
 fn a_write_retires_only_the_decision_its_preview_named() {
     for change in ["replaced", "withdrawn", "approved"] {
-        let lab = Lab::new();
+        let lab = Lab::reviewed();
 
         if change != "approved" {
             lab.decide(Choice::Approve);
@@ -118,7 +118,7 @@ fn an_approval_that_cannot_be_verified_is_not_an_absent_one() {
         ("DELETE FROM proposal_heads", "nothing on record confirms"),
     ] {
         for approved in [true, false] {
-            let lab = Lab::new();
+            let lab = Lab::reviewed();
             lab.decide(Choice::Approve);
 
             if !approved {
@@ -138,7 +138,7 @@ fn an_approval_that_cannot_be_verified_is_not_an_absent_one() {
 
 #[test]
 fn a_newer_draft_or_request_is_reported_before_its_approval() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     lab.decide(Choice::Approve);
     let shown = lab.shown();
     let other = lab.shown();
@@ -152,7 +152,7 @@ fn a_newer_draft_or_request_is_reported_before_its_approval() {
 
 #[test]
 fn a_question_asked_meanwhile_leaves_the_named_approval_standing() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     lab.decide(Choice::Approve);
     let shown = lab.shown();
     lab.send(Role::Ask, "Why?", answer());
@@ -165,7 +165,7 @@ fn a_question_asked_meanwhile_leaves_the_named_approval_standing() {
 
 #[test]
 fn an_altered_expectation_cannot_pass_for_the_one_on_record() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     lab.decide(Choice::Approve);
     let shown = lab.shown();
     let raw = json!(shown.request);
@@ -199,7 +199,7 @@ fn an_altered_expectation_cannot_pass_for_the_one_on_record() {
 #[test]
 fn a_withdrawal_and_an_edit_of_the_same_approval_cannot_both_land() {
     for _ in 0..16 {
-        let lab = Lab::new();
+        let lab = Lab::reviewed();
         lab.decide(Choice::Approve);
         let shown = lab.shown();
         let withdrawal = lab.read().confirm(Choice::Withdraw, false).unwrap();

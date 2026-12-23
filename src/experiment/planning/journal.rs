@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
-    Drafts, Error, Submission, digest,
+    Drafts, Error, Hold, Submission, digest,
     head::{self, Head},
-    invalid,
+    hold::{REVIEW, ROUND},
+    invalid, kind,
     record::{Record, Stop, damaged, unsettled, unsupported},
     review,
 };
@@ -31,6 +32,10 @@ pub(super) struct Journal {
 }
 
 impl Journal {
+    pub fn continuation(&self) -> Option<review::Continuation> {
+        review::Continuation::proposal(&self.home, &self.record, &self.sha256)
+    }
+
     pub fn admit(
         home: &Path,
         submission: &Submission,
@@ -55,11 +60,13 @@ impl Journal {
         }
 
         submission.standing.check(&tx, &inputs.draft_id)?;
-        submission.check(home)?;
+        submission.check(home, &tx)?;
         drafts::prepare(&tx)?;
 
-        if review::active(&tx)?.is_some() {
-            return Err(invalid("a review call holds the execution slot"));
+        if review::active(&tx)?.is_some() || review::perspectives::held(&tx)? {
+            return Err(invalid(
+                "a review or perspectives call holds the execution slot",
+            ));
         }
 
         if let Some((held, _)) = fetch(&tx, None, None)? {
@@ -130,48 +137,6 @@ impl Journal {
     }
 }
 
-/// Why the owner cannot hand out the execution slot. A person resolves it
-/// from the named draft, so every refusal says which one.
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::experiment) enum Hold {
-    Unsettled {
-        draft: String,
-        proposal: String,
-    },
-    Unreadable {
-        draft: Option<String>,
-        reason: String,
-    },
-}
-
-impl std::fmt::Display for Hold {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unsettled { draft, proposal } => {
-                let kind = if proposal.starts_with("review-") {
-                    "review"
-                } else {
-                    "planning"
-                };
-
-                write!(
-                    f,
-                    "an unsettled {kind} call for {draft} holds the execution slot. Reopen that draft to inspect it and record the accounting"
-                )
-            }
-            Self::Unreadable { draft, reason } => {
-                let subject = draft
-                    .as_ref()
-                    .map_or(String::new(), |d| format!(" for {d}"));
-                write!(
-                    f,
-                    "cannot check planning history{subject} ({reason}). The execution slot stays blocked"
-                )
-            }
-        }
-    }
-}
-
 /// Only the owner can call this, between planning threads. If a held row
 /// cannot be checked, the slot cannot safely go to another process.
 pub(in crate::experiment) fn reconcile(owner: &HomeLock) -> Option<Hold> {
@@ -187,8 +152,10 @@ pub(in crate::experiment) fn reconcile(owner: &HomeLock) -> Option<Hold> {
 /// Record a person's accounting for the one unsettled call. Compare the
 /// previous bytes, so neither a late writer nor a repeat changes the record.
 pub(in crate::experiment) fn settle(owner: &HomeLock, id: &str) -> Result<(), Error> {
-    if id.starts_with("review-") {
-        return review::settle(owner.dir(), id);
+    match kind(id) {
+        REVIEW => return review::settle(owner.dir(), id),
+        ROUND => return review::perspectives::settle(owner.dir(), id),
+        _ => {}
     }
 
     let mut db = open(owner.dir())?;
@@ -227,12 +194,18 @@ fn interrupted(home: &Path) -> Result<Option<Hold>, Error> {
         return Ok(None);
     };
 
-    if !exists(&db)? {
-        return review::reconcile(&db, home);
-    }
+    let proposal = if exists(&db)? {
+        fetch(&db, None, None)?
+    } else {
+        None
+    };
 
-    let Some((record, sha256)) = fetch(&db, None, None)? else {
-        return review::reconcile(&db, home);
+    let Some((record, sha256)) = proposal else {
+        if let Some(hold) = review::reconcile(&db, home)? {
+            return Ok(Some(hold));
+        }
+
+        return review::perspectives::reconcile(&db, home);
     };
 
     let mut journal = Journal {
@@ -272,7 +245,8 @@ fn held_draft(home: &Path) -> Option<String> {
                 |row| row.get(0),
             )
             .ok()
-        })?;
+        })
+        .or_else(|| review::perspectives::held_draft(&db))?;
     drafts::draft_id(&draft).is_some().then_some(draft)
 }
 
@@ -307,10 +281,12 @@ pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
     )?)
 }
 
-/// Neither kind of call holds the slot. A slot that cannot be checked counts
+/// No kind of call holds the slot. A slot that cannot be checked counts
 /// as busy, because its owner may still have a reply to save.
 pub(in crate::experiment) fn idle(db: &Connection) -> Result<bool, Error> {
-    Ok(!held(db)? && matches!(review::active(db), Ok(None)))
+    Ok(!held(db)?
+        && matches!(review::active(db), Ok(None))
+        && matches!(review::perspectives::held(db), Ok(false)))
 }
 
 pub(super) fn open(home: &Path) -> Result<Connection, Error> {
@@ -372,7 +348,7 @@ fn decode(row: &rusqlite::Row<'_>) -> Result<(Record, String), Error> {
 
     let seen: Versioned = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
 
-    if seen.version != 1 {
+    if !matches!(seen.version, 1 | 2) {
         return Err(unsupported());
     }
 

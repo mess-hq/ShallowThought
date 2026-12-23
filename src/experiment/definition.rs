@@ -1,11 +1,11 @@
 //! Authoring files are read only for inspection and new submissions.
 //! A service request carries the client's selection, never the client's cwd.
 
+pub(super) mod agents;
 mod environment;
 mod pinned;
 mod starter;
 pub(crate) use environment::{Selected, launch};
-pub(super) use environment::{planning_launch, planning_settings};
 pub(crate) use starter::init;
 
 use std::collections::{BTreeMap, BTreeSet};

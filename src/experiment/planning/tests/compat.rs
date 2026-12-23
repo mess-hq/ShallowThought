@@ -102,7 +102,10 @@ fn today_s_limits_and_filters_apply_at_admission_and_never_to_a_saved_record() {
     assert!(!unbounded.consistent());
     assert!(!inputs.admissible() && !inputs.inventory.admissible());
     assert!(!inputs.inventory.check(&job.excerpts));
-    let refused = job.check(&lab.home).unwrap_err().to_string();
+    let refused = job
+        .check(&lab.home, &journal::open(&lab.home).unwrap())
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("Request a fresh preview"), "{refused}");
     assert!(lab.admit(&job).is_err());
     assert!(lab.history().unwrap().is_none());
@@ -150,7 +153,7 @@ fn today_s_limits_and_filters_apply_at_admission_and_never_to_a_saved_record() {
 fn another_record_version_is_unsupported_rather_than_damaged() {
     for (version, expected) in [
         (
-            json!(2),
+            json!(3),
             "unsupported planning record version. Use the tho build that wrote it",
         ),
         (json!(0), "unsupported planning record version"),
@@ -167,4 +170,26 @@ fn another_record_version_is_unsupported_rather_than_damaged() {
         // An unreadable settled row never blocks the slot or a new request.
         assert_eq!(lab.reconcile(), None);
     }
+}
+
+#[test]
+fn unbound_development_grants_are_refused_without_conversion() {
+    let lab = Lab::new();
+    let request = lab.request();
+    let mut old = record::Record::new(&request, "old-owner", "old-build", 1);
+    old.inputs.profile.clear();
+    old.inputs.reviewer = None;
+    old.grant.name = "codex-planning-v2".into();
+    old.grant.inputs_sha256 = hash(&old.inputs).unwrap();
+    let bytes = serde_json::to_vec(&old).unwrap();
+    let (_, checksum) = store(&lab, &bytes, true);
+    let error = lab.history().err().unwrap().to_string();
+    assert!(error.contains("without named agent profiles"), "{error}");
+    let retained: (Vec<u8>, String, bool) = journal::open(&lab.home)
+        .unwrap()
+        .query_row("SELECT body,sha256,held FROM proposals", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(retained, (bytes, checksum, true));
 }

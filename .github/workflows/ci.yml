@@ -61,6 +61,12 @@ jobs:
         run: python3 -B examples/planning/test_workflow.py target/release/tho
       - name: Review and approve one design (offline PTYs and scripted Codex)
         run: python3 -B examples/planning/test_review.py target/release/tho
+      - name: Offline methodology review and recovery
+        run: python3 -B examples/planning/test_methodology.py target/release/tho
+      - name: Offline agent selection and mixed-provider review
+        run: python3 -B examples/planning/test_profiles.py target/release/tho
+      - name: Offline research pools and concurrent perspectives
+        run: python3 -B examples/planning/test_perspectives.py target/release/tho
       - name: CLI smoke
         shell: bash
         run: |

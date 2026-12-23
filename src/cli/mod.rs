@@ -75,7 +75,7 @@ pub enum Error {
 #[command(
     name = "tho",
     about = "The second greatest computer of all time.",
-    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.\nUse tho --review [\"question\" | draft-ID | proposal-ID] to review a plan. Only explicit confirmation approves a revision.",
+    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.\nUse tho --review [\"question\" | draft-ID | proposal-ID] to review a plan. Approval requires a methodology review and explicit confirmation.\nUse agents in a draft or request preview to choose named planner and reviewer profiles from private environment.toml.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -364,8 +364,14 @@ where
             out,
             "Usage: tho --review [\"question\" | draft-ID | proposal-ID]\n\n\
             Open an interactive design review. New drafts request later evaluator review.\n\
-            Inspect, approve or withdraw locally. Only ask and change can contact Codex,\n\
-            each with its own confirmation. Approval never authorizes execution."
+            Every new or changed plan needs a fresh methodology review before approval.\n\
+            G previews up to 3 read-only calls (2 from the brief alone) with Codex or Claude Code in either role.\n\
+            Type agents at G, ask, change or request to choose profiles for this draft or remember defaults.\n\
+            Saving preferences grants no calls. Claude Code checks the subscription before each Claude call.\n\
+            Use method to inspect the critique locally. Use request for one missing review.\n\
+            Ask uses one call. Change includes a second call only if the plan changes.\n\
+            Confirm each operation separately. Inspect, approve and withdraw locally.\n\
+            Approval never authorizes execution."
         )
         .map_err(Error::from)
     } else if interactive && let Some((question, review)) = opening(&args) {

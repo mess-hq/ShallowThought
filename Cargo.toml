@@ -24,13 +24,16 @@ libc = "0.2"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustix = { version = "1", features = ["fs", "process", "event", "net", "termios"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Preserve the exact structured response inside a provider envelope for replay.
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 signal-hook = { version = "0.3", default-features = false }
 tempfile = "3"
 thiserror = "2"
 # Parse and write versioned local definitions with Serde, including TOML duplicate-key checks.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde", "display"] }
+# Update only the selected roles and profiles without discarding operator comments or formatting.
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 
 [dev-dependencies]
 rustix = { version = "1", features = ["pty"] }

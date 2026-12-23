@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Error, Link, Position, Review, Revision, Role, Source, Stamp, damaged, invalid,
     journal::{self, Entry},
+    method::{AssessmentId, Outcome},
     stale,
 };
 use crate::experiment::{planning::hex, store};
@@ -24,6 +25,8 @@ pub(in crate::experiment) enum Action {
     Approve {
         review_flag: bool,
         evaluator_review_required: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assessment: Option<AssessmentId>,
     },
     Withdraw {
         approval: String,
@@ -56,7 +59,10 @@ pub(in crate::experiment) struct Confirmation {
 impl Confirmation {
     pub fn commit(self, home: &Path) -> Result<String, Error> {
         journal::append(home, &self.stamp.source.proposal, |review, db| {
-            if !review.current() || self.stamp != review.stamp() || !review.permits(&self.action) {
+            if !review.current()
+                || self.stamp != review.stamp()
+                || !review.permits(&self.action, false)
+            {
                 return Err(stale());
             }
 
@@ -78,7 +84,8 @@ impl Confirmation {
 /// outstanding permissions, source and local decision. It reports status
 /// and authorizes nothing by itself. A consumer that commits later work
 /// derives the review again inside the transaction that records its own
-/// intent, compares this decision ID and SHA-256 and stores them there.
+/// intent, compares the decision, plan and assessment identities and
+/// stores them there.
 /// A draft edit or newer request retires an approval without an event,
 /// so that stored link is the only evidence it stood at admission.
 pub(in crate::experiment) struct Approved<'a> {
@@ -86,6 +93,7 @@ pub(in crate::experiment) struct Approved<'a> {
     pub revision: &'a Revision,
     pub decision: &'a Decision,
     pub decision_sha256: &'a str,
+    pub assessment: &'a AssessmentId,
     pub review_flag: bool,
     pub evaluator_review_required: bool,
 }
@@ -104,14 +112,41 @@ pub(in crate::experiment) enum Unavailable<'a> {
     Unapproved,
     #[error("approval withdrawn")]
     Withdrawn,
+    #[error("legacy approval without methodology review")]
+    Legacy,
 }
 
 impl Review {
-    /// This is the only approval lookup, shared with terminal status.
-    /// On a fresh `Review::load(home, proposal)` it answers a status
-    /// question. Admission of later work calls it again on a review
-    /// derived under its own write transaction, as `commit` does above.
+    /// Later work must call this again inside its own admission transaction.
     pub fn handoff(&self) -> Result<Approved<'_>, Unavailable<'_>> {
+        let (decision, link) = self.receipt()?;
+        let Action::Approve {
+            evaluator_review_required,
+            review_flag,
+            assessment: Some(assessment),
+        } = &decision.action
+        else {
+            return Err(Unavailable::Legacy);
+        };
+
+        if self.eligible().as_ref() != Some(assessment) {
+            return Err(Unavailable::Unverified("methodology assessment changed"));
+        }
+
+        Ok(Approved {
+            source: &self.source,
+            revision: self.latest(),
+            decision,
+            decision_sha256: &link.sha256,
+            assessment,
+            review_flag: *review_flag,
+            evaluator_review_required: *evaluator_review_required,
+        })
+    }
+
+    /// A legacy decision still guards edits and can be withdrawn. Its
+    /// existence alone does not qualify the design for handoff.
+    pub(super) fn receipt(&self) -> Result<(&Decision, &Link), Unavailable<'_>> {
         if let Some(problem) = &self.problem {
             return Err(Unavailable::Unverified(problem));
         }
@@ -131,22 +166,12 @@ impl Review {
             .last()
             .filter(|(d, _)| d.revision == self.number())
             .ok_or(Unavailable::Unapproved)?;
-        let Action::Approve {
-            evaluator_review_required,
-            review_flag,
-        } = decision.action
-        else {
-            return Err(Unavailable::Withdrawn);
-        };
 
-        Ok(Approved {
-            source: &self.source,
-            revision: self.latest(),
-            decision,
-            decision_sha256: &link.sha256,
-            review_flag,
-            evaluator_review_required,
-        })
+        if !matches!(decision.action, Action::Approve { .. }) {
+            return Err(Unavailable::Withdrawn);
+        }
+
+        Ok((decision, link))
     }
 
     pub fn confirm(&self, choice: Choice, review_flag: bool) -> Result<Confirmation, Error> {
@@ -158,15 +183,16 @@ impl Review {
             ));
         }
 
-        let action = match (choice, self.handoff()) {
+        let action = match (choice, self.receipt()) {
             (Choice::Approve, Ok(_)) => return Err(invalid("this revision is already approved")),
             (Choice::Approve, Err(_)) => Action::Approve {
                 review_flag,
                 evaluator_review_required: self.source.review_required || review_flag,
+                assessment: Some(self.eligible().ok_or_else(|| self.blocked())?),
             },
-            (Choice::Withdraw, Ok(approved)) => Action::Withdraw {
-                approval: approved.decision.id.clone(),
-                approval_sha256: approved.decision_sha256.into(),
+            (Choice::Withdraw, Ok((decision, link))) => Action::Withdraw {
+                approval: decision.id.clone(),
+                approval_sha256: link.sha256.clone(),
             },
             (Choice::Withdraw, Err(_)) => return Err(invalid("no current approval to withdraw")),
         };
@@ -177,7 +203,12 @@ impl Review {
         })
     }
 
-    pub(super) fn record(&mut self, decision: Decision, link: &Link) -> Result<(), Error> {
+    pub(super) fn record(
+        &mut self,
+        decision: Decision,
+        link: &Link,
+        legacy: bool,
+    ) -> Result<(), Error> {
         if !decision
             .id
             .strip_prefix("decision-")
@@ -185,7 +216,7 @@ impl Review {
             || decision.revision != self.number()
             || decision.plan_sha256 != self.latest().sha256
             || self.decisions.iter().any(|(d, _)| d.id == decision.id)
-            || !self.permits(&decision.action)
+            || !self.permits(&decision.action, legacy)
         {
             return Err(damaged());
         }
@@ -205,8 +236,20 @@ impl Review {
             .is_some_and(|t| t.intent.inputs.role == Role::Change)
     }
 
+    fn blocked(&self) -> Error {
+        match self.assessment(self.number()).map(|a| a.assessment.outcome) {
+            Some(Outcome::RevisionNeeded) => invalid(
+                "Methodology review blocks approval. Use method to inspect or change to correct the plan",
+            ),
+            Some(Outcome::Clarification) => {
+                invalid("A researcher decision is missing. Use change to clarify the design")
+            }
+            _ => invalid("Methodology review incomplete. Check method before approval"),
+        }
+    }
+
     // Replay checks the state at the event, independently of today's draft.
-    fn permits(&self, action: &Action) -> bool {
+    fn permits(&self, action: &Action, legacy: bool) -> bool {
         if self.revising() {
             return false;
         }
@@ -215,9 +258,14 @@ impl Review {
             Action::Approve {
                 review_flag,
                 evaluator_review_required,
+                assessment,
             } => {
                 !self.approved()
                     && *evaluator_review_required == (*review_flag || self.source.review_required)
+                    && match assessment {
+                        None => legacy,
+                        Some(id) => !legacy && self.eligible().as_ref() == Some(id),
+                    }
             }
             Action::Withdraw {
                 approval,

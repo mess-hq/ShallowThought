@@ -2,8 +2,10 @@ version = 1
 worker = "codex"
 
 # Offline protocol double installed only in the disposable demo's PATH.
-[codex]
+[providers.codex]
 executable = "research-double"
 cli_version = "0.179.0"
-model = "offline-double"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "offline-double"

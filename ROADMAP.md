@@ -164,8 +164,8 @@ questions this way saves anyone time is unmeasured.
 **Propose an investigation (ST.2h).** From a [saved question](docs/questions.md#ask-for-a-proposal),
 let a Codex worker choose from frozen local filenames and ranges, then
 propose the cheapest useful comparison or ask for one missing fact.
-One explicit planning grant covers at most two calls in a shared five
-minutes or less. A private owner preserves the original brief, selected
+The original grant covered at most two author calls in five minutes
+or less. Current grants also cover a conditional review (ST.2i.2). A private owner preserves the original brief, selected
 excerpts, replies and accounting across disconnects and later edits. A
 proposal starts unapproved.
 
@@ -184,12 +184,58 @@ receipt binds the design, evidence and evaluator review requirement.
 Withdrawal is required before further corrections. A newer proposal or
 draft edit retires that approval. Questions leave it intact.
 
-In the [scripted Sweep #92 review](examples/planning/review-92/) the
+In the [archived ST.2i Sweep #92 review](examples/planning/review-92/) the
 researcher can collect user-space profiles only. The revised design keeps
 both workloads and filesystem checks and leaves kernel attribution open.
 Two initial calls, one question and one correction lead to a locally
 verified approval. No evaluator was prepared. Live conversational
 quality, cost and research value remain unmeasured.
+
+**Check what the design can establish (ST.2i.2).** A fresh read-only
+reviewer challenges each saved proposal and changed revision.
+`method` shows the critique locally. Approval requires a supported
+decision and binds the plan and the exact assessment. A missing review
+needs its own grant. A valid blocker calls for a design change.
+
+In the [offline Sweep #92 comparison](examples/planning/methodology-92/),
+one pair per workload cannot show a repeatable cause. The same observations
+can check whether user-space profiles distinguish polling from construction.
+The rehearsal spends three scripted calls to plan and review, two to narrow
+the claim and review again, and zero to reopen and approve. Kernel attribution
+remains unresolved. Hold tuning. Live reviewer quality remains unmeasured.
+
+**Choose who plans and reviews (ST.2i.3).** [Name profiles](README.md#set-your-operator-defaults-once)
+for Codex or Claude Code and assign either to each role. `agents` can
+remember defaults, keep this investigation local or copy defaults once.
+An explicit save carries the referenced profiles independently of later
+edits. A new assignment cannot replace a verdict or a decision.
+
+The [mixed-provider rehearsal](examples/planning/methodology-92/) checks
+the actual inputs and fresh processes for Sol planning and Fable reviewing.
+Five scripted model calls and two separate login checks precede offline
+approval. Reversing the roles, using two Codex models and repeating one
+profile preserve the same decision rule. The third adapter is test-only.
+These checks measure neither live model quality nor billing.
+
+**Ask for separate explanations (ST.2i.3.1).** [Name a research pool](docs/questions.md#choose-agents)
+and type `perspectives` to put one frozen question to several agents at the
+same time. The preview counts the calls by your own cost ratings, including
+unknown ones. Answers stay separate hypotheses and change neither the plan
+nor its approval.
+
+In the [offline Sweep #92 session](examples/planning/perspectives-92/) one
+scripted agent suspects polling and another tree construction. Two calls
+return both explanations and what would weaken each. No call summarizes
+them, the cause stays unresolved and tuning stays on hold. Checks cover
+overlap, isolation, partial results and owner loss. Live answer quality
+and real cost remain unmeasured.
+
+**Trust what the screen says (ST.2i.3.2).** The confirmation now authorizes
+exactly the models and ratings it shows, even if another terminal edits them
+first. A plan without sources can support hypotheses that
+[quote your own account](docs/questions.md#ask-for-separate-perspectives),
+labelled as yours. A reusable copy is offered only if `/open` can read it
+back. Each correction has an offline regression test.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
@@ -197,7 +243,8 @@ says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and records the decision ID, decision SHA-256 and plan SHA-256. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
+| ST.2i.4 | Reuse the [settings editor](src/experiment/definition/agents.rs) in `tho setup` for CLI discovery, profile creation, pools, cost ratings and guided configuration. |
+| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 

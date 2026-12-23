@@ -152,6 +152,10 @@ pub(in crate::experiment) struct Observation {
 }
 
 impl Observation {
+    pub fn is_empty(&self) -> bool {
+        self.usage.is_none() && self.observed_model.is_none() && self.estimated_cost_usd.is_none()
+    }
+
     pub fn valid_codex(&self) -> bool {
         self.observed_model.as_deref().is_none_or(identifier)
             && self.estimated_cost_usd.is_none()
@@ -160,12 +164,14 @@ impl Observation {
 
     pub fn valid(&self, task: &Assignment, completed: bool) -> bool {
         if !completed || task.runtime.live().is_none() {
-            return self.usage.is_none()
-                && self.observed_model.is_none()
-                && self.estimated_cost_usd.is_none();
+            return self.is_empty();
         }
 
-        if task.runtime.evidence_version() == 4 {
+        self.valid_for(&task.runtime)
+    }
+
+    pub fn valid_for(&self, runtime: &super::Runtime) -> bool {
+        if runtime.evidence_version() == 4 {
             return self.valid_codex();
         }
 

@@ -10,17 +10,20 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use super::provider::{Info, Login, executable, identifier, selector_digest};
+use super::provider::{
+    Effort, Info, Installation, Login, Profile, executable, identifier, selector_digest,
+};
 use super::{Error, Observation, Proposal, digest, live::ProtocolError};
 
 pub(super) const INFO: Info = Info {
     name: "codex",
+    login_check: None,
     label: "Codex",
     grant: "--allow-provider codex (or --allow-codex)",
     login: "approved ChatGPT login",
     controls: "read-only",
 };
-pub(super) const REQUIREMENTS: &str = "select worker = \"codex\" with [codex] executable, cli_version, model and sandbox = \"read-only\"";
+pub(super) const REQUIREMENTS: &str = "select a Codex profile with [providers.codex] executable, cli_version and sandbox = \"read-only\"";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +32,34 @@ pub(in crate::experiment) struct Operator {
     cli_version: String,
     model: String,
     sandbox: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reasoning_effort: Option<Effort>,
+}
+
+impl Operator {
+    pub(super) fn new(cli: &Installation, profile: &Profile) -> Self {
+        Self {
+            executable: cli.executable.clone(),
+            cli_version: cli.cli_version.clone(),
+            model: profile.model.clone(),
+            sandbox: "read-only".into(),
+            reasoning_effort: profile.options.reasoning_effort,
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        executable(&self.executable) && self.settings().valid()
+    }
+
+    pub fn settings(&self) -> Settings {
+        Settings {
+            executable_sha256: digest(self.executable.as_bytes()),
+            cli_version: self.cli_version.clone(),
+            model: self.model.clone(),
+            sandbox: self.sandbox.clone(),
+            reasoning_effort: self.reasoning_effort,
+        }
+    }
 }
 
 // Bind the operator's selection to the assignment without publishing paths.
@@ -40,35 +71,24 @@ pub(in crate::experiment) struct Settings {
     pub cli_version: String,
     pub model: String,
     sandbox: String,
-}
-
-impl Operator {
-    pub fn valid(&self) -> bool {
-        executable(&self.executable) && self.settings().valid()
-    }
-
-    pub fn settings(&self) -> Settings {
-        Settings {
-            executable_sha256: digest(self.executable.as_bytes()),
-            cli_version: self.cli_version.clone(),
-            model: self.model.clone(),
-            sandbox: self.sandbox.clone(),
-        }
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reasoning_effort: Option<Effort>,
 }
 
 impl Settings {
     pub fn valid(&self) -> bool {
         self.sandbox == "read-only"
             && identifier(&self.model)
-            && self.cli_version.len() <= 32
-            && self.cli_version.split('.').count() == 3
-            && self
-                .cli_version
-                .split('.')
-                .all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            && version(&self.cli_version)
             && selector_digest(&self.executable_sha256)
     }
+}
+
+pub(super) fn version(s: &str) -> bool {
+    s.len() <= 32
+        && s.split('.').count() == 3
+        && s.split('.')
+            .all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
 }
 
 pub(super) fn login() -> Result<Login, Error> {
@@ -123,6 +143,13 @@ pub(super) fn command(
         "unbounded_connection_retries",
     ] {
         cmd.args(["--disable", feature]);
+    }
+
+    if let Some(effort) = config.reasoning_effort {
+        cmd.args([
+            "-c",
+            &format!("model_reasoning_effort=\"{}\"", effort.name()),
+        ]);
     }
 
     cmd.args([

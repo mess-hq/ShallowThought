@@ -1,4 +1,4 @@
-"""Offline Codex executable. Its only project inputs come from stdin."""
+"""Scripted read-only clients. Their only project inputs come from stdin."""
 
 import csv
 import hashlib
@@ -13,6 +13,39 @@ from decimal import Decimal
 from pathlib import Path
 
 MODEL = "offline-planner"
+
+
+def claim(home, kind):
+    """Number concurrent processes in the order they arrive."""
+    n = 1
+    while True:
+        try:
+            (home / f"{n}.{kind}-slot").touch(exist_ok=False)
+            return n
+        except FileExistsError:
+            n += 1
+
+
+def publish(path, data):
+    """A reader sees either no file or the whole of it."""
+    part = path.with_name(path.name + ".part")
+    part.write_bytes(data)
+    part.rename(path)
+
+
+def behavior(home, model):
+    """One agent can fail or wait while the others answer."""
+    own = home / f"mode-{model}"
+    return (own if own.exists() else home / "mode").read_text().strip()
+
+
+def wait(home, model):
+    """Announce this process, then hold its reply until the test lets go."""
+    (home / f"ready-{model}").touch()
+    until = time.monotonic() + 30
+    while not ((home / "release").exists() or (home / f"release-{model}").exists()):
+        assert time.monotonic() < until
+        time.sleep(0.01)
 
 
 def select(request):
@@ -166,12 +199,73 @@ def handbook(file):
     }
 
 
-def propose(request):
+def first_scan():
+    """A plan drawn from the researcher's account alone."""
+    return {
+        "kind": "proposal",
+        "decision": "Decide whether the first scan needs a separate investigation.",
+        "constraints": "Use the same data for every scan.",
+        "user_statements": "The researcher reports a slower first scan.",
+        "observations": [],
+        "hypotheses": ["Startup work is paid once.", "The filesystem cache is cold."],
+        "unknowns": "No timing was supplied.",
+        "first_test": "Time two scans in one process.",
+        "rationale": "The second scan separates one-time work from repeated work.",
+        "comparisons": [{
+            "vary": "First versus second scan.",
+            "hold_fixed": "Same process, data and options.",
+            "measure": "Elapsed time per scan.",
+            "correctness": "Both scans report equal totals.",
+            "predictions": ["Only the first is slow.", "Both slow down on a cold cache."],
+        }],
+        "stop": "Stop if both scans take equally long.",
+        "reuse": "Nothing measured yet.",
+        "evaluator_work": "Check equal totals.",
+        "resources": "One host and one small tree.",
+        "assumptions": "The report describes one host.",
+        "permissions": "Ask before running.",
+        "suggested_thresholds": "None.",
+    }
+
+
+def userspace(plan):
+    plan.update(
+        constraints="Collect user-space samples only. Keep all identity and automount checks.",
+        user_statements="The researcher reports user-space access only. Kernel stacks are unavailable.",
+        first_test="Profile user-space CPU on matched Linux tree summaries, then wide.",
+        rationale="Separate polling from construction before tuning. Kernel time cannot be attributed.",
+        unknowns="Kernel attribution, any unexplained CPU and transfer beyond this VM remain open.",
+        stop="Hold tuning if samples cannot separate polling from construction or totals differ. Report unexplained CPU.",
+        evaluator_work="Pair by workload and round, check totals and classify user-space stacks only.",
+        resources="One Linux host, user-space sampler and one pair per workload. Budget still needed.",
+        permissions="Obtain separate approval and a budget before collecting user-space profiles.",
+        assumptions="The researcher reports user-space sampling is available. Verify it before relying on it.",
+    )
+    plan["comparisons"][0].update(
+        measure="Measure paired user and system CPU and wall time. Sample user-space stacks only. Report residual CPU.",
+        predictions=[
+            "Polling frames account for the excess on tree.",
+            "Allocation and construction dominate user-space samples. Defer poll changes.",
+            "Residual system CPU may be large. Its origin stays unknown without kernel stacks.",
+        ],
+    )
+
+
+def propose(request, mode):
     files = {Path(x["source"]["path"]).name: x for x in request.get("excerpts", [])}
     if "handbook.md" in files:
         answer = handbook(files["handbook.md"])
     elif {"issue.md", "coordinator.rs", "synthetic.md"} <= files.keys():
         answer = sweep(files)
+        if mode == "causal":
+            userspace(answer)
+            answer.update(decision=CAUSAL, stop="Attribute the repeatable gap to polling if its frames dominate on tree.")
+    elif "reversing a list" in request["brief"]:
+        assert not files
+        answer = reversal()
+    elif "first scan" in request["brief"]:
+        assert not files
+        answer = first_scan()
     else:
         answer = {
             "kind": "clarification",
@@ -183,7 +277,8 @@ def propose(request):
 
 def review(request, mode):
     """The only review answers used by this example. No live fallback."""
-    assert set(request) == {
+    extra = {"methodology"} if request["role"] == "change" and "methodology" in request else set()
+    assert set(request) == extra | {
         "version", "role", "instructions", "brief", "revision", "plan",
         "excerpts", "corrections", "awaiting_clarification", "previous", "message",
     }
@@ -217,72 +312,109 @@ def review(request, mode):
     if mode == "decline":
         return {"kind": "unchanged", "reason": "Edit the draft for a new objective."}
     plan = request["plan"]
-    if mode != "no-op":
+    if mode == "no-op":
+        pass
+    elif plan["decision"] == CAUSAL:
+        assert request["methodology"]["outcome"] == "revision_needed"
+        assert request["message"] and request["methodology"]["findings"][0]["repair"]
         plan.update(
-            constraints="Collect user-space samples only. Keep all identity and automount checks.",
-            user_statements="The researcher reports user-space access only. Kernel stacks are unavailable.",
-            first_test="Profile user-space CPU on matched Linux tree summaries, then wide.",
-            rationale="Separate polling from construction before tuning. Kernel time cannot be attributed.",
-            unknowns="Kernel attribution, any unexplained CPU and transfer beyond this VM remain open.",
-            stop="Hold tuning if samples cannot separate polling from construction or totals differ. Report unexplained CPU.",
-            evaluator_work="Pair by workload and round, check totals and classify user-space stacks only.",
-            resources="One Linux host, user-space sampler and one pair per workload. Budget still needed.",
-            permissions="Obtain separate approval and a budget before collecting user-space profiles.",
-            assumptions="The researcher reports user-space sampling is available. Verify it before relying on it.",
+            decision="Check only whether user-space samples distinguish polling from construction.",
+            stop="Stop if totals differ or checks fail. Report whether frames are distinguishable and leave residual CPU unattributed. Hold tuning.",
         )
-        plan["comparisons"][0].update(
-            measure="Measure paired user and system CPU and wall time. Sample user-space stacks only. Report residual CPU.",
-            predictions=[
-                "Polling frames account for the excess on tree.",
-                "Allocation and construction dominate user-space samples. Defer poll changes.",
-                "Residual system CPU may be large. Its origin stays unknown without kernel stacks.",
-            ],
+        return {"kind": "revision", "summary": "Author-only summary of the correction.", "plan": plan}
+    elif plan["decision"] == UNIVERSAL:
+        assert request["methodology"]["outcome"] == "revision_needed"
+        plan.update(
+            decision="Look for a counterexample to first-item preservation.",
+            first_test="Reverse [1, 2] and compare the first item before and after.",
+            stop="One mismatch disproves the claim. Otherwise leave it open.",
         )
+    else:
+        userspace(plan)
     # Deliberately omit the changed predictions and permissions from this summary.
     return {"kind": "revision", "summary": "Use user-space profiles only.", "plan": plan}
+
+
+def quote_brief(request, model, mode):
+    """Reason from the researcher's own words. A mode names one bad quote."""
+    brief = tomllib.loads(request["brief"])
+    field, quote = ("context", "only on the first scan") if "context" in brief else ("question", "first scan slower")
+    assert quote in brief[field] and "brief is the only material" in request["instructions"]
+    if mode == "wrong-field":
+        field = {"context": "question", "question": "context"}[field]
+    if mode == "round-question":
+        field, quote = "question", request["question"]
+    if mode == "fabricated":
+        quote = "missing quotation"
+    citation = {"claim": "The researcher ties the delay to the first scan.", "field": field, "quote": quote}
+    if mode == "source-id":
+        citation = {"claim": citation["claim"], "source_id": "s001", "first": 1, "last": 1, "quote": quote}
+    if mode == "unknown" or (model == "gpt-6.2-sol" and mode == "ok"):
+        return {"kind": "unknown", "reason": "The brief gives no timing for a second scan."}
+    if model == "claude-fable-5":
+        answer = {
+            "explanation": "The first scan may read cold filesystem metadata that later scans reuse.",
+            "prediction": "A first scan of a tree that was just listed should be faster.",
+            "weakened_by": "The first scan stays slow after the same tree was listed.",
+        }
+    else:
+        answer = {
+            "explanation": "The first scan may pay a one-time initialization cost.",
+            "prediction": "A second scan in the same process should be faster.",
+            "weakened_by": "The same slowdown recurs on every scan in that process.",
+        }
+    return {"kind": "hypothesis", "citations": [citation], **answer}
+
+
+def perspective(request, model, mode):
+    """Astra suspects polling. Fable suspects construction. Sol abstains."""
+    assert set(request) == {"version", "role", "instructions", "question", "brief", "excerpts"}
+    if not request["excerpts"]:
+        return quote_brief(request, model, mode)
+    if mode == "unknown" or model == "gpt-6.2-sol":
+        return {"kind": "unknown", "reason": "No per-thread samples were supplied, so the CPU cannot be assigned."}
+    files = {Path(x["source"]["path"]).name: x for x in request["excerpts"]}
+    tsv = files["summary.tsv"]
+    pairs = {
+        "source_id": tsv["source"]["id"], "first": 1, "last": 41,
+        "quote": "wall_s\tuser_s\tsystem_s",
+        "claim": f"Archived pairs show {archive(tsv['text'])}. They do not say where the time went.",
+    }
+    if model == "gpt-6.3-astra":
+        answer = {
+            "explanation": "Coordinator polling may dominate. The loop polls for up to 50 µs while listings are pending.",
+            "prediction": "Coordinator samples during idle waits hold most of the extra user CPU on tree.",
+            "weakened_by": "One matched tree profile with few coordinator samples during idle waits.",
+            "citations": [
+                cite(files["coordinator.rs"], "Duration::from_micros(50)", "The source snapshot caps a poll at 50 µs."),
+                pairs,
+            ],
+        }
+    else:
+        answer = {
+            "explanation": "Tree construction may dominate. Sweep builds a browsable tree while gdu keeps totals.",
+            "prediction": "Allocation and build frames hold most of the extra user CPU on tree.",
+            "weakened_by": "One matched tree profile with little time in allocation and build frames.",
+            "citations": [
+                cite(files["issue.md"], "Sweep builds a browsable tree", "The issue notes that only Sweep keeps a tree."),
+                pairs,
+            ],
+        }
+    if mode == "fabricated":
+        answer["citations"][0]["quote"] = "missing quotation"
+    if mode in ("brief-quote", "brief-and-source"):
+        quote = {"claim": "The researcher asks about CPU.", "field": "question",
+                 "quote": tomllib.loads(request["brief"])["question"]}
+        answer["citations"] = [quote] + answer["citations"][:mode == "brief-and-source"]
+    return {"kind": "hypothesis", **answer}
 
 
 def emit(kind, **fields):
     print(json.dumps({"type": kind, **fields}), flush=True)
 
 
-def main():
-    home = Path(os.environ["CODEX_HOME"])
-    raw = sys.stdin.buffer.read()
-    request = json.loads(raw)
+def response(request, mode, model):
     role = request["role"]
-    n = len(list(home.glob("*.stdin"))) + 1
-    mode = (home / "mode").read_text().strip()
-    (home / f"{n}.stdin").write_bytes(raw)
-    assert Path.cwd().samefile(os.environ["HOME"])
-    assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
-    schema = Path("response.schema.json").read_bytes()
-    (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
-    args = sys.argv[1:]
-    assert args[:3] == ["exec", "--sandbox", "read-only"]
-    assert "--ephemeral" in args and "--ignore-user-config" in args
-    assert "--ignore-rules" in args and "--no-subagents" in args
-    assert 'web_search="disabled"' in args and "project_doc_max_bytes=0" in args
-    for feature in ("shell_tool", "unified_exec", "hooks", "plugins", "apps"):
-        assert args[args.index(feature) - 1] == "--disable"
-    assert args[-6:] == ["--model", MODEL, "--json", "--output-schema", "response.schema.json", "-"]
-    assert request["version"] == 1 and tomllib.loads(request["brief"])["kind"] == "question"
-    assert ("inventory" in request) == (role == "select")
-    assert role != "select" or "excerpts" not in request
-    observed = "other-model" if mode == "different-model" else MODEL
-    emit("thread.started", thread_id="offline", model=observed)
-    emit("turn.started")
-    if mode == f"block-{role}":
-        until = time.monotonic() + 30
-        while not (home / "release").exists():
-            assert time.monotonic() < until
-            time.sleep(0.01)
-    if mode == "oversized":
-        print("x" * 70000, flush=True)
-        return
-    if mode == "bad-stream":
-        print("invalid event PRIVATE_DIAGNOSTIC")
-        return
     if role == "select":
         result = select(request)
         if mode == "tool-request":
@@ -291,6 +423,10 @@ def main():
             ))
         if mode == "bad-id":
             result["ids"] = ["../outside.txt"]
+    elif role == "methodology":
+        result = {"version": 1, "answer": assess(request, mode)}
+    elif role == "perspective":
+        result = {"version": 1, "answer": perspective(request, model, mode)}
     elif role in ("ask", "change"):
         answer = review(request, mode)
         if mode == "fabricated":
@@ -298,17 +434,67 @@ def main():
             refs[0]["quote"] = "missing quotation"
         result = {"version": 1, "answer": answer}
     else:
-        result = propose(request)
+        result = propose(request, mode)
         if mode == "tool-request":
             result["answer"]["tool"] = {"name": "read", "path": "../outside.txt"}
         if mode == "bad-citation":
             result["answer"]["observations"][0]["source_id"] = "s999"
         if mode == "bad-quote":
             result["answer"]["observations"][0]["quote"] = "missing quotation"
+    return result
+
+
+def main():
+    home = Path(os.environ["CODEX_HOME"])
+    raw = sys.stdin.buffer.read()
+    request = json.loads(raw)
+    role = request["role"]
+    args = sys.argv[1:]
+    model = args[args.index("--model") + 1]
+    n = claim(home, "call")
+    mode = behavior(home, model)
+    publish(home / f"{n}.stdin", raw)
+    assert Path.cwd().samefile(os.environ["HOME"])
+    assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
+    schema = Path("response.schema.json").read_bytes()
+    (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
+    assert args[:3] == ["exec", "--sandbox", "read-only"]
+    assert "--ephemeral" in args and "--ignore-user-config" in args
+    assert "--ignore-rules" in args and "--no-subagents" in args
+    assert 'web_search="disabled"' in args and "project_doc_max_bytes=0" in args
+    for feature in ("shell_tool", "unified_exec", "hooks", "plugins", "apps"):
+        assert args[args.index(feature) - 1] == "--disable"
+    assert model in (MODEL, "gpt-6.2-sol", "gpt-6.3-astra")
+    assert "CLAUDE_CONFIG_DIR" not in os.environ
+    assert [v for v in args if v.startswith("model_reasoning_effort=")] == (
+        ['model_reasoning_effort="high"'] if model == "gpt-6.3-astra" else []
+    )
+    (home / f"{n}.recipient").write_text(json.dumps(["codex", model]))
+    assert args[-6:] == ["--model", model, "--json", "--output-schema", "response.schema.json", "-"]
+    assert request["version"] == (2 if role == "change" else 1)
+    assert tomllib.loads(request["brief"])["kind"] == "question"
+    publish(home / f"{n}.process", json.dumps([os.getpid(), str(Path.cwd())]).encode())
+    assert ("inventory" in request) == (role == "select")
+    assert role != "select" or "excerpts" not in request
+    if mode == f"fail-{role}":
+        print("PRIVATE_DIAGNOSTIC", file=sys.stderr)
+        sys.exit(3)
+    observed = "other-model" if mode == "different-model" else model
+    emit("thread.started", thread_id="offline", model=observed)
+    emit("turn.started")
+    if mode == f"block-{role}":
+        wait(home, model)
+    if mode == "oversized":
+        print("x" * 70000, flush=True)
+        return
+    if mode == "bad-stream":
+        print("invalid event PRIVATE_DIAGNOSTIC")
+        return
+    result = response(request, mode, model)
     text = json.dumps(result, ensure_ascii=False)
     if mode == "malformed":
         text = "{PRIVATE_INVALID_REPLY"
-    if mode == "long-message":
+    if mode == "long-message" or (role == "methodology" and mode == "method-oversize"):
         text = "x" * 33000
     emit("item.completed", item={"id": "item", "type": "agent_message", "text": text})
     emit("turn.completed", usage={"input_tokens": 23, "output_tokens": 11})
@@ -317,12 +503,15 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if Path(sys.argv[0]).name == "claude":
+            claude_main()
+        else:
+            main()
     except Exception as error:
         import traceback
 
         line = traceback.extract_tb(error.__traceback__)[-1].lineno
-        Path(os.environ["CODEX_HOME"], "double-error").write_text(
+        Path(os.environ.get("CODEX_HOME") or os.environ["CLAUDE_CONFIG_DIR"], "double-error").write_text(
             f"{type(error).__name__} on double line {line - 1}"
         )
         raise

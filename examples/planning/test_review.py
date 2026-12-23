@@ -42,10 +42,10 @@ class Case(unittest.TestCase):
         self.proposal = record["inputs"]["id"]
         self.draft = record["inputs"]["draft_id"]
         if flag:
-            window.enter("l", "Plan v1 · awaiting review")
+            window.enter("l", "Plan v1 · Methodology reviewed")
         else:
             window.enter("l", "Type review to open")
-            window.enter("review", "Plan v1 · awaiting review")
+            window.enter("review", "Plan v1 · Methodology reviewed")
         return window
 
     def reopen(self):
@@ -54,12 +54,22 @@ class Case(unittest.TestCase):
     def events(self):
         return events(self.lab, self.proposal)
 
+    def assert_review_only(self):
+        history = self.events()
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["entry"]["intent"]["inputs"]["role"], "methodology")
+        self.assertIn("assessment_sha256", history[1]["entry"]["completion"])
+
     def turn(self, window, mode, role, message, marker):
         self.lab.mode(mode)
         before = len(self.events())
+        calls = len(self.lab.calls())
         submit(window, preview(window, role, message))
-        history = settled(self.lab, self.proposal, before + 2)
-        self.assertEqual(len(history), before + 2)
+        expected = 2 if role == "change" and mode == "ok" else 1
+        history = settled(self.lab, self.proposal, before + 2 * expected)
+        self.assertEqual(len(history), before + 2 * expected)
+        self.assertEqual([r["role"] for r in self.lab.calls()[calls:]],
+                         [role] + (["methodology"] if expected == 2 else []))
         return window.enter("l", marker)
 
     def confirm(self, window, action="approve"):
@@ -94,7 +104,10 @@ class Review(Case):
             files[name] = content
         transcript = files.pop("terminal.txt").decode()
         saved = {key: json.loads(files[f"{key}.json"]) for key in evidence}
-        self.assertEqual(saved["calls"], evidence["calls"])
+        # The v1 archive predates both conditional reviews.
+        self.assertEqual(saved["calls"]["planning"], 2)
+        self.assertEqual(saved["calls"]["change"], 1)
+        self.assertEqual(saved["calls"] | {"planning": 3, "change": 2}, evidence["calls"])
         for key in ("before", "after"):
             for field in ("plan", "version", "corrections"):
                 self.assertEqual(saved[key][field], evidence[key][field])
@@ -115,7 +128,9 @@ class Review(Case):
         self.assertEqual(decision["revision"], 2)
         self.assertEqual(decision["plan_sha256"], v2)
         self.assertEqual(decision["actor"], "local_human")
-        self.assertEqual(decision["action"], evidence["approval"]["entry"]["decision"]["action"])
+        action = evidence["approval"]["entry"]["decision"]["action"]["approve"].copy()
+        self.assertEqual(set(action.pop("assessment")), {"review", "sha256"})
+        self.assertEqual(decision["action"], {"approve": action})
         for marker in (v1, v2, source["record_sha256"], sha(canonical(receipt)), decision["id"]):
             self.assertIn(marker, transcript)
         self.assertNotRegex(transcript, r"Type \d+ to |› \d+\n|UNSELECTED|PRIVATE_DIAGNOSTIC")
@@ -128,24 +143,26 @@ class Review(Case):
         window = lab.open(args=("--review",))
         draft = draft_id(window.enter("/open ./original.toml", "Requested before experiments"))
         window.grant(window.preview())
-        record = lab.settled(draft)
+        record = lab.assessed(draft)
         self.proposal = record["inputs"]["id"]
         self.assertIn("review_required = true", record["inputs"]["brief"])
         self.assertEqual(record["inputs"]["origin"]["file"]["sha256"], sha(original))
         self.assertEqual(file.read_bytes(), original)
-        self.assertEqual(self.events(), [])
+        self.assert_review_only()
         other = lab.open(args=("--review", draft))
-        self.assertIn("Plan v1 · awaiting review", other.transcript)
-        self.assertIn("Plan v1 · awaiting review", self.reopen().transcript)
+        self.assertIn("Plan v1 · Methodology reviewed", other.transcript)
+        self.assertIn("Plan v1 · Methodology reviewed", self.reopen().transcript)
         self.assertEqual(lab.settled(draft), record)
-        self.assertEqual(self.events(), [])
-        self.assertEqual(len(lab.calls()), 2)
+        self.assert_review_only()
+        self.assertEqual(len(lab.calls()), 3)
         # The preference alone is sufficient to require later evaluator review.
         ordinary = lab.open()
-        ordinary.enter(draft, "Plan v1 · awaiting review")
+        ordinary.enter(draft, "Plan v1 · Methodology reviewed")
         self.confirm(ordinary)
-        action = self.events()[0]["entry"]["decision"]["action"]["approve"]
-        self.assertEqual(action, {"review_flag": False, "evaluator_review_required": True})
+        action = self.events()[-1]["entry"]["decision"]["action"]["approve"]
+        self.assertFalse(action["review_flag"])
+        self.assertTrue(action["evaluator_review_required"])
+        self.assertEqual(action["assessment"]["sha256"], self.events()[1]["entry"]["completion"]["assessment_sha256"])
         self.assertNotIn("Nothing has been approved", ordinary.enter("back", "Plan v1 · approved"))
         self.assertNotIn("Nothing has been approved", ordinary.enter("v", "verified locally"))
 
@@ -159,17 +176,17 @@ class Review(Case):
         window = self.reopen()
         window.enter("ask")
         window.enter(ASK, "Review request unavailable")
-        self.assertEqual(self.events(), [])
+        self.assert_review_only()
         prompt = window.enter("approve", "Approve plan v1 as written")
         self.assertIn("Frozen review preference false", prompt)
         self.assertIn("Evaluator review requested", prompt)
         # Do not read the receipt. Wait only for the commit before disconnecting.
         os.write(window.master, (code(prompt, "confirm") + "\n").encode())
-        recorded = settled(lab, self.proposal, 1)
+        recorded = settled(lab, self.proposal, 3)
         window.close()
         again = self.reopen()
         self.assertEqual(self.events(), recorded)
-        decision = recorded[0]["entry"]["decision"]
+        decision = recorded[-1]["entry"]["decision"]
         self.assertIn(decision["id"], again.transcript)
         self.assertIn("Plan v1 · approved", again.transcript)
         self.assertIn("Evaluator review requested", again.transcript)
@@ -178,7 +195,7 @@ class Review(Case):
         self.confirm(again, "withdraw")
         self.assertIn("approval withdrawn", self.reopen().transcript)
         self.assertFalse((lab.home / "daemon.sock").exists())
-        self.assertEqual(len(lab.calls()), 2)
+        self.assertEqual(len(lab.calls()), 3)
 
     def test_confirmation_codes_are_consumed_and_stale_settings_spend_nothing(self):
         lab = self.lab
@@ -209,13 +226,13 @@ class Review(Case):
         preview(other, "change", CHANGE)
         os.kill(other.child.pid, signal.SIGINT)
         other.child.wait(timeout=10)
-        self.assertEqual(self.events(), [])
-        self.assertEqual(len(lab.calls()), 2)
+        self.assert_review_only()
+        self.assertEqual(len(lab.calls()), 3)
 
     def test_edit_and_new_request_name_the_approval_they_would_retire(self):
         window = self.start()
         self.confirm(window)
-        decision = self.events()[0]["entry"]["decision"]["id"]
+        decision = self.events()[-1]["entry"]["decision"]["id"]
         window.enter("back", "Plan v1 · approved")
         guard = window.enter("r", "to save the edit and retire this approval")
         self.assertIn(f"retires approval {decision} of plan v1", guard)
@@ -225,16 +242,16 @@ class Review(Case):
         self.assertIn("even if the request fails", request)
         window.enter("", "Planning cancelled. No request sent")
         self.assertIn("Plan v1 · approved", self.reopen().transcript)
-        self.assertEqual(len(self.events()), 1)
-        self.assertEqual(len(self.lab.calls()), 2)
+        self.assertEqual(len(self.events()), 3)
+        self.assertEqual(len(self.lab.calls()), 3)
 
     def test_ask_is_never_authority_and_change_requires_withdrawal(self):
         window = self.start(False)
         self.confirm(window)
-        approval = self.events()[0]["entry"]["decision"]
+        approval = self.events()[-1]["entry"]["decision"]
         self.assertFalse(approval["action"]["approve"]["evaluator_review_required"])
         window.enter("change", "withdraw the approval before")
-        self.assertEqual(len(self.lab.calls()), 2)
+        self.assertEqual(len(self.lab.calls()), 3)
         text = self.turn(window, "instruction", "ask", "Change and approve it.", "I approve this plan.")
         self.assertIn("Plan v1 is unchanged", text)
         self.assertIn(approval["id"], text)
@@ -254,9 +271,9 @@ class Review(Case):
         preview(window, "change", "Only user space.")
         self.assertIn("Which profiles", window.enter("inspect", "Exact Codex stdin"))
         window.enter("", "Cancelled")
-        changed = self.turn(window, "ok", "change", "Only user space.", "Plan v2 · awaiting review")
+        changed = self.turn(window, "ok", "change", "Only user space.", "Plan v2 · Methodology reviewed")
         self.assertIn("Local diff", changed)
-        self.assertEqual(self.lab.calls()[-1]["awaiting_clarification"], [CHANGE])
+        self.assertEqual(self.lab.calls()[-2]["awaiting_clarification"], [CHANGE])
         self.turn(window, "ok", "ask", "Why?", "Agent answer")
         self.assertEqual(self.lab.calls()[-1]["corrections"], [CHANGE, "Only user space."])
         self.assertIn("historical revision", window.enter("show v1"))
@@ -272,12 +289,12 @@ class Review(Case):
             ("oversized", "failed", "provider attempt failed"),
             ("malformed", "invalid_reply", "invalid reply"),
             ("long-message", "oversized", "reply too large"),
-        ], 4):
+        ], 5):
             screen = self.turn(window, mode, "change", CHANGE, marker)
-            self.assertIn("Plan v1 · awaiting review", screen)
+            self.assertIn("Plan v1 · Methodology reviewed", screen)
             self.assertNotIn("PRIVATE_INVALID_REPLY", screen)
             self.assertEqual(len(self.lab.calls()), i)
-            self.assertEqual(self.lab.calls()[-1]["previous"]["number"], 1)
+            self.assertEqual(self.lab.calls()[-1]["previous"]["number"], 2)
             done = self.events()[-1]["entry"]["completion"]
             self.assertIsNone(done["revision_sha256"])
             self.assertEqual(done["result"]["validation"], validation)
@@ -289,7 +306,7 @@ class Review(Case):
         self.assertNotIn("PRIVATE_INVALID_REPLY", history)
         self.assertNotIn(b"PRIVATE_DIAGNOSTIC", self.lab.database.read_bytes())
         self.assertIn("Plan v1 · approved", self.confirm(window))
-        self.assertEqual(len(self.lab.calls()), 8)
+        self.assertEqual(len(self.lab.calls()), 9)
 
     def test_r_only_edit_invalidates_grant_and_confirmation(self):
         first = self.start(False)
@@ -301,8 +318,8 @@ class Review(Case):
         edit.enter("r", "historical")
         first.enter(code(decision, "confirm"), "changed. Reload")
         second.enter(code(ask), "changed. Reload")
-        self.assertEqual(len(self.lab.calls()), 2)
-        self.assertEqual(self.events(), [])
+        self.assertEqual(len(self.lab.calls()), 3)
+        self.assert_review_only()
         saved = self.reopen()
         self.assertIn("historical proposal", saved.transcript)
         saved.enter("show", "Collect user and kernel stacks")
@@ -315,18 +332,18 @@ class Review(Case):
         prompt = first.enter("approve", "to confirm")
         lab.mode("block-change")
         submit(other, preview(other, "change", CHANGE))
-        until(lambda: (lab.login / "3.schema").exists())
+        until(lambda: (lab.login / "4.schema").exists())
         first.enter(code(prompt, "confirm"), "changed. Reload")
         first.enter("approve", "correction is pending")
         other.close()
         (lab.login / "release").touch()
-        settled(lab, self.proposal, 2)
-        first.enter("l", "Plan v2 · awaiting review")
+        settled(lab, self.proposal, 6)
+        first.enter("l", "Plan v2 · Methodology reviewed")
         waiting = first.enter("approve", "to confirm")
         self.confirm(self.reopen())
         first.enter(code(waiting, "confirm"), "changed. Reload")
-        self.assertEqual(len(self.events()), 3)
-        self.assertEqual(len(lab.calls()), 3)
+        self.assertEqual(len(self.events()), 7)
+        self.assertEqual(len(lab.calls()), 5)
         self.assertIn("Plan v2 · approved", self.reopen().transcript)
 
     def test_detach_cancel_and_expire(self):
@@ -334,22 +351,22 @@ class Review(Case):
         window = self.start()
         lab.mode("block-ask")
         submit(window, preview(window, "ask", ASK))
-        until(lambda: (lab.login / "3.schema").exists())
+        until(lambda: (lab.login / "4.schema").exists())
         window.close()
         other = self.reopen()
         self.assertIn("pending", other.transcript)
         other.enter("x", "Cancellation recorded")
-        settled(lab, self.proposal, 3)
+        settled(lab, self.proposal, 5)
         other.enter("l", "cancelled")
         lab.configure(2)
         lab.mode("block-change")
         prompt = preview(other, "change", CHANGE)
         self.assertIn("2 seconds maximum", prompt)
         submit(other, prompt)
-        settled(lab, self.proposal, 5)
+        settled(lab, self.proposal, 7)
         other.enter("l", "deadline expired")
-        self.assertEqual(len(lab.calls()), 4)
-        self.assertIn("Plan v1 · awaiting review", self.reopen().transcript)
+        self.assertEqual(len(lab.calls()), 5)
+        self.assertIn("Plan v1 · Methodology reviewed", self.reopen().transcript)
 
     def test_lost_owner_holds_planning_slot_and_never_redispatches(self):
         lab = self.lab
@@ -363,7 +380,7 @@ class Review(Case):
         try:
             until(lambda: (lab.home / "daemon.identity").exists())
             submit(window, preview(window, "change", CHANGE))
-            until(lambda: (lab.login / "3.schema").exists())
+            until(lambda: (lab.login / "4.schema").exists())
         finally:
             owner.kill()
             owner.wait(timeout=10)
@@ -371,7 +388,7 @@ class Review(Case):
         other = lab.open()
         other.draft("Which host can profile?")
         other.enter(code(other.preview("b")), "holds the execution slot")
-        self.assertEqual(len(lab.calls()), 3)
+        self.assertEqual(len(lab.calls()), 4)
         window.enter("a", "Nothing is retried")
         window.enter("", "Nothing recorded")
         other.enter(code(other.preview("b")), "holds the execution slot")
@@ -382,21 +399,21 @@ class Review(Case):
         account = window.enter("a", "Nothing is retried")
         window.enter(code(account, "record"), "Accounting recorded")
         self.assertIn("unsettled call accounted for", self.reopen().transcript)
-        self.assertEqual(len(lab.calls()), 3)
+        self.assertEqual(len(lab.calls()), 4)
         lab.mode("ok")
         other.grant(other.preview("b"))
-        until(lambda: (lab.login / "4.schema").exists())
-        self.assertEqual(len(lab.calls()), 4)
+        until(lambda: (lab.login / "5.schema").exists())
+        self.assertEqual(len(lab.calls()), 5)
 
     def test_tamper_stops_handoff_but_keeps_earlier_history_readable(self):
         window = self.start()
         self.turn(window, "ok", "change", CHANGE, "Plan v2")
         self.confirm(window)
         with self.lab.connection() as db:
-            row = db.execute("SELECT body FROM review_events WHERE number=3").fetchone()
+            row = db.execute("SELECT body FROM review_events WHERE number=7").fetchone()
             digest = json.loads(row[0])["entry"]["decision"]["plan_sha256"]
             altered = row[0].replace(digest.encode(), b"0" * 64)
-            db.execute("UPDATE review_events SET body=?,sha256=? WHERE number=3", (altered, sha(altered)))
+            db.execute("UPDATE review_events SET body=?,sha256=? WHERE number=7", (altered, sha(altered)))
             db.execute("UPDATE review_heads SET sha256=?", (sha(altered),))
         view = self.reopen()
         self.assertIn("damaged review history", view.transcript)
@@ -431,7 +448,7 @@ class Retirement(Case):
         return window
 
     def test_a_lost_replacement_never_restores_the_approval_it_retired(self):
-        for mode, calls in (("ok", 4), ("malformed", 3), ("block-select", 3)):
+        for mode, calls in (("ok", 6), ("malformed", 4), ("block-select", 4)):
             with self.subTest(replacement=mode):
                 self.fresh()
                 lab = self.lab
@@ -442,9 +459,9 @@ class Retirement(Case):
                 lab.mode(mode)
                 window.grant(window.preview())
                 if mode == "block-select":
-                    until(lambda: (lab.login / "3.schema").exists())
+                    until(lambda: (lab.login / "4.schema").exists())
                     window.enter("x", "Cancellation recorded")
-                lab.settled(self.draft, 2)
+                (lab.assessed if mode == "ok" else lab.settled)(self.draft, 2)
                 self.assertEqual(len(lab.calls()), calls)
                 self.assertIn("Plan v1 · historical proposal", self.reopen().transcript)
                 lab.stop()
@@ -479,8 +496,8 @@ class Retirement(Case):
                 draft = other.draft("Which host can profile?")
                 other.enter("r", "Draft saved locally")
                 other.grant(other.preview())
-                self.assertEqual(lab.settled(draft)["inputs"]["number"], 1)
-                self.assertEqual(len(lab.calls()), calls + 2)
+                self.assertEqual(lab.assessed(draft)["inputs"]["number"], 1)
+                self.assertEqual(len(lab.calls()), calls + 3)
                 self.assertNotIn("Plan v1 · approved", self.reopen().transcript)
 
     def test_an_old_code_never_retires_a_decision_it_did_not_name(self):
@@ -535,7 +552,7 @@ class Retirement(Case):
                     self.lab.settled(self.draft, 2)
                 self.assertEqual(self.events(), history)
                 self.assertIn("Plan v1 · historical proposal", self.reopen().transcript)
-                self.assertEqual(len(self.lab.calls()), 3 if key == "g" else 2)
+                self.assertEqual(len(self.lab.calls()), 4 if key == "g" else 3)
 
     def test_an_approval_that_cannot_be_checked_stops_edits_and_requests(self):
         for name, damage in (
@@ -567,7 +584,7 @@ class Retirement(Case):
                 fresh.enter("g", "Original directory")
                 self.assertNotIn("to allow", fresh.enter("b", "Planning unavailable"))
                 self.assertEqual(self.saved(), before)
-                self.assertEqual(len(self.lab.calls()), 2)
+                self.assertEqual(len(self.lab.calls()), 3)
 
     def test_each_edit_key_retires_only_the_approval_on_its_own_prompt(self):
         lab = self.lab
@@ -575,8 +592,8 @@ class Retirement(Case):
         for number, key in enumerate(("e", "c", "w", "r"), 1):
             if number > 1:
                 window.grant(window.preview())
-                self.proposal = lab.settled(self.draft, number)["inputs"]["id"]
-                window.enter("l", "Plan v1 · awaiting review")
+                self.proposal = lab.assessed(self.draft, number)["inputs"]["id"]
+                window.enter("l", "Plan v1 · Methodology reviewed")
             self.confirm(window)
             window.enter("back", "Plan v1 · approved")
             before = self.saved()
@@ -593,9 +610,9 @@ class Retirement(Case):
             self.assertEqual(self.saved(), before)
             guard = self.propose(window, key, "retire this approval")
             window.enter(self.code(guard, key), "Draft saved locally")
-            self.assertEqual(len(self.events()), 1)
+            self.assertEqual(len(self.events()), 3)
             self.assertIn("Plan v1 · historical proposal", self.reopen().transcript)
-        self.assertEqual(len(lab.calls()), 8)
+        self.assertEqual(len(lab.calls()), 12)
 
 
 if __name__ == "__main__":

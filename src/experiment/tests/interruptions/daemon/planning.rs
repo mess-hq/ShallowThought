@@ -1,6 +1,9 @@
 //! Stop the real service path at deterministic boundaries. The pause points
 //! only exist in the test executable. The client talks through a PTY.
 
+mod methodology;
+mod perspectives;
+
 use super::*;
 use crate::experiment::{
     planning::{
@@ -13,11 +16,13 @@ use crate::experiment::{
 const OPERATOR: &str = r#"
 version = 1
 worker = "codex"
-[codex]
+[providers.codex]
 executable = "planner"
 cli_version = "0.179.0"
-model = "test-model"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "test-model"
 "#;
 
 fn setup() -> Fixture {
@@ -289,7 +294,7 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
 fn losing_the_owner_before_the_admission_commit_keeps_the_previous_approval() {
     let f = setup();
     let home = f.root.path().join(".tho");
-    let (draft, proposal) = fixture::original(&home);
+    let (draft, proposal) = fixture::reviewed(&home);
     decide(&home, &proposal, Choice::Approve);
     let decision = approval(&home, &proposal).unwrap();
     let mut owner = f.serve("planning-admission");
@@ -330,7 +335,7 @@ fn losing_the_owner_before_the_admission_commit_keeps_the_previous_approval() {
 fn an_edit_that_needed_no_code_cannot_retire_an_approval_recorded_meanwhile() {
     let f = setup();
     let home = f.root.path().join(".tho");
-    let (draft, proposal) = fixture::original(&home);
+    let (draft, proposal) = fixture::reviewed(&home);
     let saved = || Drafts::new(home.clone()).load(&draft).unwrap();
     let before = saved();
     let (mut master, mut client) = session_pausing(&f, "edit-verified");

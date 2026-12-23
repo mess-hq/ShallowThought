@@ -10,13 +10,27 @@ use super::{
     Brief, CARET, Draft, EARLY, Leave, Origin, Runs, Session, Source, Step, diagnostic, displayed,
     invalid, problem,
 };
+use crate::experiment::{
+    Error,
+    definition::agents::{Selection, Stored},
+};
 
 const PRIVATE: &str = "No copy was made. Your private draft is unchanged.";
+
+pub(super) struct Imported {
+    pub brief: Brief,
+    pub origin: Origin,
+    pub selected: Option<Selection>,
+}
 
 enum CopyOutcome {
     Saved(String),
     Retry(String),
     Reload(String),
+}
+
+fn refused(error: &Error) -> CopyOutcome {
+    CopyOutcome::Retry(problem(PRIVATE.trim_end_matches('.'), error))
 }
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
@@ -76,10 +90,27 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
     }
 
+    fn export_settings(&self, draft: &Draft) -> Result<Stored, Error> {
+        let db = self
+            .drafts
+            .history()?
+            .ok_or_else(|| invalid("missing draft history"))?;
+        let mut stored = Stored::read(&db, &draft.id)?;
+
+        stored.selection = Selection::initial(&self.library.home, stored.selection.as_ref());
+
+        Ok(stored)
+    }
+
     fn copy(&mut self, draft: &Draft, shelf: Shelf) -> Step<CopyOutcome> {
-        let definition = match draft.brief.definition() {
+        let settings = match self.export_settings(draft) {
+            Ok(settings) => settings,
+            Err(error) => return Ok(refused(&error)),
+        };
+
+        let definition = match draft.brief.portable(settings.selection.as_ref()) {
             Ok(definition) => definition,
-            Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
+            Err(error) => return Ok(refused(&error)),
         };
 
         let mut prompt = format!(
@@ -121,6 +152,12 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 return Ok(CopyOutcome::Reload(reason));
             }
 
+            if self.export_settings(draft).as_ref().ok() != Some(&settings) {
+                return Ok(CopyOutcome::Retry(
+                    "Agent settings changed. Preview again. No copy was made.".into(),
+                ));
+            }
+
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(Leave::Quit);
             }
@@ -132,7 +169,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     )));
                 }
                 Ok(Export::Taken) => prompt = taken,
-                Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
+                Err(error) => return Ok(refused(&error)),
             }
         }
     }
@@ -186,19 +223,20 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
     /// Reads a reusable question and notes which file it was. `None` leaves
     /// a notice for the front prompt unless the person simply went back.
-    pub(super) fn reopen(&mut self, argument: &str) -> Step<Option<(Brief, Origin)>> {
+    pub(super) fn reopen(&mut self, argument: &str) -> Step<Option<Imported>> {
         let Some(path) = self.choose(argument)? else {
             return Ok(None);
         };
 
-        match Brief::read(&path) {
-            Ok((brief, sha256)) => Ok(Some((
+        match Brief::open(&path) {
+            Ok((brief, sha256, selected)) => Ok(Some(Imported {
                 brief,
-                Origin::File {
+                selected,
+                origin: Origin::File {
                     path: path.to_str().map(str::to_owned),
                     sha256,
                 },
-            ))),
+            })),
             Err(error) => {
                 self.report("Cannot open", &error);
                 Ok(None)

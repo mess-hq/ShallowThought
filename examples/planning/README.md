@@ -6,10 +6,21 @@ worker proposes profiling the unchanged builds before changing a polling
 cap. The result is an unapproved proposal. No scanner, profiler, benchmark,
 login check or live model runs.
 
-To question the plan, correct it and approve one specific revision,
-follow the [offline review walkthrough](review-92/). It starts from a
-current proposal. The original session below intentionally edits the
-draft so its proposal remains historical.
+To see a causal claim blocked, correct it in one sentence and approve a
+feasibility check after reopening, follow the [methodology walkthrough](methodology-92/).
+It pairs a scripted Codex planner with a scripted Claude Code reviewer
+using [these private defaults](agents.toml). The [profile tests](test_profiles.py)
+reverse the roles and exercise local edits, exports, restart and replacement.
+
+To see two agents disagree about the cause without seeing each other,
+follow the [perspectives walkthrough](perspectives-92/).
+The [earlier review session](review-92/) also includes a question about
+the synthetic results. Its archived call counts predate methodology review.
+
+The session below intentionally edits the draft while planning. Today's
+preview allows three calls with inventory, or two with only a brief.
+The edit makes the candidate historical before review. Only selection
+and proposal run here, preserving the original two-call evidence.
 
 ## Reproduce the session
 
@@ -22,6 +33,7 @@ cargo build --locked --release --offline
 python3 -B examples/planning/walkthrough.py target/release/tho target/planning-92
 cmp examples/planning/proposal.json target/planning-92/proposal.json
 python3 -B examples/planning/test_workflow.py target/release/tho
+python3 -B examples/planning/test_profiles.py target/release/tho
 ```
 
 Read `target/planning-92/terminal.txt` for the actual terminal conversation.
@@ -45,7 +57,7 @@ verification. The public JSON cannot be supplied to `tho run` or `tho verify`.
 
 [The terminal driver](terminal.py) gives the release binary a controlling
 pseudo-terminal, a private home, a disposable login directory and a PATH
-containing just [the double](double.py). It checks actual stdin bytes and
+containing only the scripted [Codex](double.py) and [Claude Code](claude_double.py) clients. It checks actual stdin bytes and
 schema files against the owner's recorded digests. The double checks the
 Codex invocation and working directory. It returns native JSONL events
 through the production supervisor and decoder.

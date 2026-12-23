@@ -149,11 +149,13 @@ fn setup(cli: Cli, go: bool) -> Fixture {
         root.join("codex.toml"),
         r#"version = 1
 worker = "codex"
-[codex]
+[providers.codex]
 executable = "fixture-cli"
 cli_version = "0.179.0"
-model = "test-model"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "test-model"
 "#,
     )
     .unwrap();
@@ -161,9 +163,11 @@ sandbox = "read-only"
         root.join("claude.toml"),
         r#"version = 1
 worker = "claude"
-[claude]
+[providers.claude]
 executable = "fixture-cli"
 cli_version = "2.1.353"
+[agents.claude]
+provider = "claude"
 model = "claude-sonnet-4-6"
 "#,
     )
@@ -667,7 +671,7 @@ fn a_third_protocol_inherits_generation_consent_review_recovery_and_replay() {
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(
         root.join("echo.toml"),
-        "version=1\nworker='echo'\n[echo]\nmodel='fixture'\n",
+        "version=1\nworker='echo'\n[providers.echo]\nexecutable='fixture-echo'\ncli_version='1.0.0'\n[agents.echo]\nprovider='echo'\nmodel='fixture'\n",
     )
     .unwrap();
     let cmd = SUBMIT.replace("codex.toml", "echo.toml");

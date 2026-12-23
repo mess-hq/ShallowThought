@@ -1,0 +1,51 @@
+//! Name what holds the one execution slot, for every kind of call.
+
+pub(super) const REVIEW: &str = "review";
+pub(super) const ROUND: &str = "perspectives";
+
+/// Every ID names its kind of call. Only one can hold the slot.
+pub(in crate::experiment) fn kind(id: &str) -> &'static str {
+    match id.split_once('-') {
+        Some(("review", _)) => REVIEW,
+        Some(("round", _)) => ROUND,
+        _ => "planning",
+    }
+}
+
+/// Why the owner cannot hand out the execution slot. A person resolves it
+/// from the named draft, so every refusal says which one.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::experiment) enum Hold {
+    Unsettled {
+        draft: String,
+        proposal: String,
+    },
+    Unreadable {
+        draft: Option<String>,
+        reason: String,
+    },
+}
+
+impl std::fmt::Display for Hold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsettled { draft, proposal } => {
+                let kind = kind(proposal);
+
+                write!(
+                    f,
+                    "an unsettled {kind} call for {draft} holds the execution slot. Reopen that draft to inspect it and record the accounting"
+                )
+            }
+            Self::Unreadable { draft, reason } => {
+                let subject = draft
+                    .as_ref()
+                    .map_or(String::new(), |d| format!(" for {d}"));
+                write!(
+                    f,
+                    "cannot check planning history{subject} ({reason}). The execution slot stays blocked"
+                )
+            }
+        }
+    }
+}

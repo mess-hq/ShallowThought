@@ -49,6 +49,12 @@ fn review_help_and_redirected_input_leave_no_private_state() {
     for flag in ["-h", "--help"] {
         let help = inspect(root, &["--review", flag]);
         assert!(help.contains("Usage: tho --review"));
+        assert!(help.contains("methodology review before approval"));
+        assert!(help.contains("up to 3 read-only calls"));
+        assert!(help.contains("Codex or Claude Code"));
+        assert!(help.contains("agents at G, ask, change or request"));
+        assert!(help.contains("Saving preferences grants no calls"));
+        assert!(help.contains("request for one missing review"));
         assert!(help.contains("Approval never authorizes execution"));
     }
 
@@ -853,12 +859,13 @@ output = "candidate.go"
         "worker = 'automatic'",
         "command = 'touch executed'",
         "worker = 'scripted-ordered'\nnetwork = true",
-        "worker = 'scripted-ordered'\n[claude]\nmodel='hidden'",
-        "worker = 'scripted-sorted'\n[codex]\nargs=['hidden']",
-        "worker = 'claude'\n[claude]\nmodel='sonnet'",
-        "worker = 'claude'\n[codex]",
-        "worker = 'claude'\n[claude]\nexecutable='fixture'\nmodel='claude-sonnet-4-6'\ncli_version='2.1.353'\n[codex]",
-        "worker = 'claude'\n[claude]\nexecutable='fixture'\nmodel='claude-sonnet-4-6'\ncli_version='2.1.353'\nargs=['--tools','default']",
+        "worker = 'scripted-ordered'\n[providers.claude]\nmodel='hidden'",
+        "worker = 'scripted-sorted'\n[providers.codex]\nargs=['hidden']",
+        "worker = 'claude'\n[claude]\nexecutable='fixture'\nmodel='claude-sonnet-4-6'\ncli_version='2.1.353'",
+        "worker = 'missing'\n[providers.claude]\nexecutable='fixture'\ncli_version='2.1.353'",
+        "worker = 'one'\n[agents.one]\nprovider='claude'\nmodel='claude-opus-4-6'",
+        "worker = 'one'\n[providers.claude]\nexecutable='fixture'\ncli_version='2.1.353'\n[agents.one]\nprovider='claude'\nmodel='sonnet'",
+        "worker = 'one'\n[providers.claude]\nexecutable='fixture'\ncli_version='2.1.353'\n[agents.one]\nprovider='claude'\nmodel='claude-sonnet-4-6'\nargs=['--tools','default']",
     ] {
         fs::write(&env, format!("version = 1\n{setting}")).unwrap();
         denied(&selected, "operator.toml");
@@ -937,9 +944,11 @@ fn preflight_checks_only_the_selected_login_and_never_prints_native_output() {
         root.join("operator.toml"),
         r#"version=1
 worker="claude"
-[claude]
+[providers.claude]
 executable="fixture"
 cli_version="2.1.353"
+[agents.claude]
+provider = "claude"
 model="claude-sonnet-4-6"
 "#,
     )

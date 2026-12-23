@@ -4,7 +4,7 @@
 mod detail;
 
 use super::{
-    Draft, GRANT, History, Preview,
+    Draft, GRANT, History, Need, Preview,
     contract::{Answer, Validation},
     head::Position,
     inventory::{Excerpt, MAX_SELECTED},
@@ -21,29 +21,29 @@ impl Preview {
     pub fn summary(&self) -> String {
         let input = &self.inputs;
 
-        let scope = if input.calls == 1 {
-            "Share only the brief, with no project filenames or text.".to_owned()
+        let scope = if input.inventory.entries.is_empty() {
+            "The planner gets the brief alone, with no project filenames or text.".to_owned()
         } else {
             format!(
-                "Share the brief and {} eligible names with line ranges, then the brief and up to {MAX_SELECTED} selected excerpts.",
+                "The planner gets the brief and {} eligible names with line ranges, then the brief and up to {MAX_SELECTED} selected excerpts.",
                 input.inventory.entries.len()
             )
         };
 
         let mut lines = vec![
             format!(
-                "Codex · {} · up to {} {} · {} seconds total",
-                input.model(),
+                "{}\nup to {} calls · {} seconds total",
+                input.settings().disclosure(Need::Both, &self.costs),
                 input.calls,
-                if input.calls == 1 { "call" } else { "calls" },
                 input.seconds
             ),
             format!(
-                "Planning only · {GRANT} · revision {} · request {}",
+                "Planning and methodology review · {GRANT} · revision {} · request {}",
                 input.revision, input.number
             ),
             scope,
-            "Usage may be billed. Source and filenames can contain secrets.".into(),
+            "Includes one fresh read-only methodology review only if a plan is saved.\nThe reviewer gets the frozen brief, plan and selected excerpts, if any.".into(),
+            "Usage may be billed. Cost unknown. Source and filenames can contain secrets.".into(),
             "Read-only CLI controls cannot guarantee isolation. No tool use is authorized.".into(),
             format!("Brief SHA-256 {}", input.brief_sha256),
             quote(&input.brief),
@@ -56,6 +56,8 @@ impl Preview {
             ));
             lines.push(format!("Inventory SHA-256 {}", input.snapshot_sha256));
         }
+
+        lines.push("Type agents to change assignments before confirming.".into());
 
         if !self.excerpts.is_empty() {
             lines.push("[I] Inspect exact eligible files and text   [Enter] Cancel".into());
@@ -171,9 +173,14 @@ impl History {
             ));
         }
 
+        if !i.profile.is_empty() {
+            lines.push(i.settings().assignments(Need::Both));
+        }
+
         if let Some(runtime) = i.runtime.live() {
             lines.push(format!(
-                "Codex CLI {} (declared) · requested {} · {} s · {} call(s) maximum",
+                "{} CLI {} (declared) · requested {} · {} s · {} call(s) maximum",
+                runtime.provider.info().label,
                 diagnostic(runtime.cli_version, 128),
                 diagnostic(runtime.model, 128),
                 i.seconds,

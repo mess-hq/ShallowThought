@@ -53,15 +53,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 10 sends the approval
-// that a planning preview named. Run formats are unchanged.
+// of a Request, Reply or Snapshot changes. Version 12 adds a
+// round of concurrent research agents. Run formats are unchanged.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
 
-    10
+    12
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

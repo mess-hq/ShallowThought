@@ -231,14 +231,9 @@ impl Owner {
         }
 
         if let Some(job) = &self.planning {
-            let kind = if job.id.starts_with("review-") {
-                "review"
-            } else {
-                "planning"
-            };
-
             return Err(invalid(format!(
-                "{kind} for {} holds the execution slot. Reopen it to check or cancel",
+                "{} for {} holds the execution slot. Reopen it to check or cancel",
+                planning::kind(&job.id),
                 job.draft
             )));
         }
@@ -565,9 +560,8 @@ impl Owner {
                 let active = self
                     .planning
                     .as_ref()
-                    .filter(|a| a.id == id)
                     .ok_or_else(|| invalid("planning no longer active. Reopen the draft"))?;
-                active.cancel()?;
+                active.cancel(&id)?;
                 Ok(Reply::Planning(id))
             }
             Request::SettlePlanning(id) => self.settle_planning(id),

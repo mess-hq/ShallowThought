@@ -1,10 +1,9 @@
-//! One read-only Codex turn for planning, research or synthesis. The provider
-//! receives a fresh working directory containing only the response schema.
+//! One read-only turn in a fresh workspace. Provider adapters own the
+//! command, any private login check and the native response envelope.
 
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Seek, Write};
-use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -12,7 +11,8 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::{
-    Capture, Error, Launch, Local, Observation, Status, Store, codex, live::ProtocolError, recovery,
+    Capture, Error, Launch, Local, Observation, Status, Store, live::ProtocolError,
+    provider::Invocation, recovery,
 };
 use crate::experiment::{
     investigation::{
@@ -30,7 +30,7 @@ pub(in crate::experiment) struct Workspace<'a> {
     local: Local<'a>,
     scratch: TempDir,
     input: File,
-    command: Command,
+    invocation: Invocation,
 }
 
 impl<'a> Workspace<'a> {
@@ -44,27 +44,42 @@ impl<'a> Workspace<'a> {
         let local = Local::new(cancel, deadline)?;
         let scratch = private_dir(local.home())?;
         let input = tempfile::tempfile_in(local.home())?;
-        let command = launch.research(scratch.path(), path, schema)?;
+        let invocation = launch.read_only(scratch.path(), path, schema)?;
         Ok(Self {
             local,
             scratch,
             input,
-            command,
+            invocation,
         })
     }
 
-    pub fn start(
-        mut self,
-        request: &impl serde::Serialize,
-    ) -> Result<(Local<'a>, Running), Status> {
+    pub fn start(mut self, request: &impl serde::Serialize) -> Result<Pending<'a>, Status> {
         let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
         self.input.write_all(&bytes)?;
         self.input.rewind()?;
-        let running = self
-            .local
-            .launch_private(&mut self.command, self.scratch, self.input)?;
+
+        if let Some(check) = &mut self.invocation.preflight {
+            let child = check.start(&self.local)?;
+            return Ok(Pending::Checking(Box::new(self), child));
+        }
+
+        self.send()
+            .map(|(local, child)| Pending::Sent(local, child))
+    }
+
+    fn send(mut self) -> Result<(Local<'a>, Running), Status> {
+        let running =
+            self.local
+                .launch_private(&mut self.invocation.generate, self.scratch, self.input)?;
         Ok((self.local, running))
     }
+}
+
+/// Both phases use one durable intent. Wait outside the dispatch lock so
+/// cancellation and the original deadline also apply during authentication.
+pub(in crate::experiment) enum Pending<'a> {
+    Checking(Box<Workspace<'a>>, Running),
+    Sent(Local<'a>, Running),
 }
 
 pub(in crate::experiment) struct ReadOnlyWorker<'a> {
@@ -119,7 +134,7 @@ impl ReadOnlyWorker<'_> {
 
         drop(guard);
 
-        let reply = Reply::collect(child, &model)?;
+        let reply = Reply::collect(child, &model, self.launch, || Ok(()))?;
         let disposition = reply.message.map_or_else(Disposition::Failed, |text| {
             Disposition::check(text, &attempt.request)
         });
@@ -173,7 +188,7 @@ impl ReadOnlyWorker<'_> {
         };
 
         drop(guard);
-        let reply = Reply::collect(child, &attempt.requested_model)?;
+        let reply = Reply::collect(child, &attempt.requested_model, self.launch, || Ok(()))?;
         let disposition = reply
             .message
             .map_or_else(synthesis::Disposition::Failed, |text| {
@@ -198,45 +213,85 @@ impl ReadOnlyWorker<'_> {
 pub(in crate::experiment) struct Reply {
     pub status: Status,
     pub observation: Observation,
+    pub preflight_confirmed: Option<bool>,
     pub message: Result<String, FailureKind>,
 }
 
 impl Reply {
-    pub fn collect(
-        child: Result<(Local<'_>, Running), Status>,
+    pub fn collect<G>(
+        child: Result<Pending<'_>, Status>,
         model: &str,
+        launch: &Launch,
+        before_send: impl FnOnce() -> Result<G, Status>,
     ) -> Result<Self, Error> {
         let mut observation = Observation::default();
+
+        let (child, preflight_confirmed) = match child {
+            Ok(Pending::Checking(mut workspace, running)) => {
+                let check = workspace
+                    .invocation
+                    .preflight
+                    .take()
+                    .ok_or_else(|| Error::Invalid("missing provider login check".into()))?;
+
+                if let Some(status) = check.rejection(&mut workspace.local, running)? {
+                    return Ok(Self {
+                        status: sanitized(status),
+                        observation,
+                        preflight_confirmed: Some(false),
+                        message: Err(FailureKind::Unauthenticated),
+                    });
+                }
+
+                // Hold the owner's guard across spawn, never across a wait.
+                (
+                    before_send().and_then(|_guard| workspace.send()),
+                    Some(true),
+                )
+            }
+            Ok(Pending::Sent(local, running)) => (Ok((local, running)), None),
+            Err(status) => (Err(status), None),
+        };
 
         let (status, message) = match child {
             Ok((mut local, running)) => {
                 let capture = local.finish(running)?;
-                let message = decode(&capture, model, &mut observation);
+                let message = decode(launch, &capture, model, &mut observation);
                 (capture.status, message)
             }
             Err(status) => (status, Err(FailureKind::Launch)),
         };
 
-        let status = match status {
-            Status::Io(_) => Status::Io("worker I/O failed".into()),
-            status => status,
-        };
-
         Ok(Self {
-            status,
+            status: sanitized(status),
             observation,
+            preflight_confirmed,
             message,
         })
     }
 }
 
+fn sanitized(status: Status) -> Status {
+    match status {
+        Status::Io(_) => Status::Io("worker I/O failed".into()),
+        status => status,
+    }
+}
+
 fn decode(
+    launch: &Launch,
     capture: &Capture,
     model: &str,
     observation: &mut Observation,
 ) -> Result<String, FailureKind> {
     let success = capture.status == Status::Exit(0);
-    let answer = codex::research_message(&capture.stdout, &capture.stderr, success, observation);
+    let answer = launch.read_only_message(
+        model,
+        &capture.stdout,
+        &capture.stderr,
+        success,
+        observation,
+    );
 
     // Decode available usage even when a nonzero exit, truncated stream
     // or late cancellation overrides a seemingly valid final message.

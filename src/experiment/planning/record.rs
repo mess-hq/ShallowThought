@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Error, Grant, Inputs, Submission,
+    Error, GRANT, Grant, Inputs, ORIGINAL_GRANT, Submission, author_calls,
     contract::{self, Answer, Request, Role, Validation},
     digest, hash, invalid,
     inventory::Excerpt,
@@ -12,7 +12,7 @@ use super::{
 use crate::experiment::{
     investigation::research::FailureKind,
     process::{LIMIT, Status},
-    worker::{Observation, ReadOnlyReply},
+    worker::{Observation, ReadOnlyReply, Runtime},
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub(super) struct Record {
 impl Record {
     pub fn new(job: &Submission, owner: &str, build: &str, now: u64) -> Self {
         Self {
-            version: 1,
+            version: 2,
             inputs: job.inputs.clone(),
             grant: job.grant.clone(),
             owner: owner.into(),
@@ -97,7 +97,7 @@ impl Record {
         }
 
         match self.attempts.last() {
-            None if self.inputs.calls == 2 => Some(Role::Select),
+            None if !self.inputs.inventory.entries.is_empty() => Some(Role::Select),
             None => Some(Role::Propose),
             Some(turn) if turn.selected().is_some() => Some(Role::Propose),
             _ => None,
@@ -175,6 +175,7 @@ impl Record {
             settled_ms,
             status: reply.status,
             observation: reply.observation,
+            preflight_confirmed: reply.preflight_confirmed,
             message: reply.message,
             validation,
         };
@@ -190,20 +191,24 @@ impl Record {
     /// Rebuild both requests from versioned, retained data. A checksum
     /// travelling with the record provides integrity, never authenticity.
     pub fn verify(&self) -> Result<(), Error> {
-        if self.version != 1 {
-            return Err(unsupported());
-        }
+        let grant = match self.version {
+            1 => ORIGINAL_GRANT,
+            2 if self.inputs.profile.is_empty() => return Err(super::settings::unbound()),
+            2 => GRANT,
+            _ => return Err(unsupported()),
+        };
 
         let inputs = &self.inputs;
 
         // Integrity and order only. Admission policy applied once, when the
         // owner accepted the request, and may have changed since.
         if !inputs.consistent()
+            || self.grant.name != grant
             || !self.grant.check(inputs)
             || self.owner.is_empty()
             || self.build.is_empty()
             || self.deadline_ms.checked_sub(self.accepted_ms) != inputs.seconds.checked_mul(1000)
-            || self.attempts.len() > inputs.calls
+            || self.attempts.len() > author_calls(&inputs.inventory)
             || (self.stop == Some(Stop::Interrupted)
                 && self.attempts.last().is_some_and(|t| t.selected().is_none()))
             || (matches!(self.stop, Some(Stop::Uncertain | Stop::Accounted)) && !self.outstanding())
@@ -214,7 +219,7 @@ impl Record {
 
         self.check_selected()?;
 
-        let mut role = if inputs.calls == 1 {
+        let mut role = if inputs.inventory.entries.is_empty() {
             Role::Propose
         } else {
             Role::Select
@@ -234,7 +239,7 @@ impl Record {
             }
 
             if let Some(done) = &turn.completion {
-                done.check(&turn.request, inputs.model())?;
+                done.check(&turn.request, &inputs.runtime)?;
 
                 if done.late(turn.started_ms, self.deadline_ms)
                     && (i + 1 != self.attempts.len()
@@ -312,18 +317,20 @@ pub(super) struct Completion<V = Validation> {
     pub settled_ms: u64,
     pub status: Status,
     pub observation: Observation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preflight_confirmed: Option<bool>,
     pub message: Result<String, FailureKind>,
     pub validation: V,
 }
 
 impl Completion {
-    fn check(&self, request: &Request, model: &str) -> Result<(), Error> {
+    fn check(&self, request: &Request, runtime: &Runtime) -> Result<(), Error> {
         let expected = self
             .message
             .as_ref()
             .map_or(Validation::Failed, |s| request.validate(s));
 
-        if expected != self.validation || !self.consistent(model) {
+        if expected != self.validation || !self.consistent(runtime) {
             return Err(damaged());
         }
 
@@ -340,23 +347,41 @@ impl<V> Completion<V> {
             || self.elapsed_ms >= deadline.saturating_sub(started)
     }
 
-    pub(super) fn consistent(&self, model: &str) -> bool {
+    pub(super) fn consistent(&self, runtime: &Runtime) -> bool {
+        let Some(live) = runtime.live() else {
+            return false;
+        };
+        let model = live.model;
         let obs = &self.observation;
+
+        let required = live.provider.info().login_check.is_some();
+
+        let preflight = match self.preflight_confirmed {
+            None => !required || matches!(self.message, Err(FailureKind::Launch)),
+            Some(true) => required,
+            Some(false) => {
+                required
+                    && matches!(self.message, Err(FailureKind::Unauthenticated))
+                    && obs.is_empty()
+            }
+        };
+
         let different = obs.observed_model.as_deref().is_some_and(|s| s != model);
 
         let valid = match &self.message {
             Ok(text) => self.status == Status::Exit(0) && !different && text.len() <= LIMIT,
-            Err(reason) => {
-                reason.consistent(&self.status, obs, different)
-                    || (*reason == FailureKind::Launch
-                        && matches!(self.status, Status::Cancelled | Status::Timeout)
-                        && obs.usage.is_none()
-                        && obs.observed_model.is_none())
+            Err(FailureKind::Launch) => {
+                matches!(
+                    self.status,
+                    Status::Io(_) | Status::Cancelled | Status::Timeout
+                ) && obs.is_empty()
             }
+            Err(reason) => reason.consistent(&self.status, obs, different),
         };
 
         valid
-            && obs.valid_codex()
+            && preflight
+            && obs.valid_for(runtime)
             && !matches!(&self.status, Status::Io(s) if s != "worker I/O failed")
     }
 }

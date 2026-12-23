@@ -1,11 +1,19 @@
 //! What a person asked, independent of how they entered it. Planning takes
 //! this value. Identity, history and presentation stay with the session.
 
+use crate::experiment::{
+    definition::agents::{Pool, Roles, Selection},
+    worker::Profile,
+};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::{Error, definition};
+use super::super::{
+    Error,
+    definition::{self, DEFINITION_LIMIT},
+};
 use super::invalid;
 
 /// Bytes allowed in the question and, separately, in the context.
@@ -107,6 +115,11 @@ impl Brief {
     /// Reads a reusable definition without changing it. The SHA-256 is of
     /// the bytes this brief was read from.
     pub fn read(path: &Path) -> Result<(Self, String), Error> {
+        let (brief, hash, _) = Self::open(path)?;
+        Ok((brief, hash))
+    }
+
+    pub fn open(path: &Path) -> Result<(Self, String, Option<Selection>), Error> {
         let (file, sha256) = definition::definition::<Definition>(path)?;
         definition::version(path, file.version)?;
 
@@ -120,7 +133,17 @@ impl Brief {
             file.review_required,
         )
         .map_err(|e| definition::invalid(path, "question", e))?;
-        Ok((brief, sha256))
+        let selected = Selection {
+            agents: file.agents,
+            roles: file.roles.unwrap_or_default(),
+            pools: file.pools,
+        };
+        selected.validate()?;
+        Ok((
+            brief,
+            sha256,
+            (!selected.agents.is_empty()).then_some(selected),
+        ))
     }
 
     /// A frozen v1 brief must round-trip byte for byte, including defaults.
@@ -141,14 +164,39 @@ impl Brief {
         Ok(brief)
     }
 
-    /// Exactly what a reusable definition contains.
+    /// The provider-facing question never includes profile preferences.
     pub fn definition(&self) -> Result<String, Error> {
+        self.export(None)
+    }
+
+    /// One reusable copy. Refuse a file that `/open` would not read back.
+    pub fn portable(&self, selected: Option<&Selection>) -> Result<String, Error> {
+        let text = self.export(selected)?;
+
+        if text.len() > DEFINITION_LIMIT {
+            return Err(invalid(format!(
+                "this copy would be {} bytes and a saved question can hold {DEFINITION_LIMIT}. Shorten the question or context, or choose a smaller research pool with agents",
+                text.len()
+            )));
+        }
+
+        Ok(text)
+    }
+
+    pub fn export(&self, selected: Option<&Selection>) -> Result<String, Error> {
+        if let Some(agents) = selected {
+            agents.validate()?;
+        }
+
         toml::to_string(&Definition {
             version: 1,
             kind: KIND.into(),
             question: self.question.clone(),
             context: self.context.clone(),
             review_required: self.review_required,
+            agents: selected.map(|s| s.agents.clone()).unwrap_or_default(),
+            roles: selected.map(|s| s.roles.clone()),
+            pools: selected.map(|s| s.pools.clone()).unwrap_or_default(),
         })
         .map_err(|_| invalid("cannot write this question as TOML"))
     }
@@ -165,6 +213,12 @@ struct Definition {
     context: Option<String>,
     #[serde(default)]
     review_required: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agents: BTreeMap<String, Profile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roles: Option<Roles>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pools: BTreeMap<String, Pool>,
 }
 
 // Name the field and never quote it. A question can be sensitive.

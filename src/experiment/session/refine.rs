@@ -70,6 +70,16 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     };
                     continue;
                 }
+                "agents" if !outcome.stale => {
+                    self.agents(
+                        &draft.id,
+                        Some(crate::experiment::definition::agents::Need::Both),
+                        true,
+                        "Settings unavailable",
+                    )?;
+                    outcome.headline = "Back to draft".into();
+                    continue;
+                }
                 "g" if !outcome.stale => {
                     outcome = self.request(&draft)?;
                     continue;
@@ -309,7 +319,7 @@ impl Outcome {
         let more: Vec<_> = [
             (brief.context().is_some(), "[W] Rewrite context"),
             (self.stale, "[L] Load newer version"),
-            (!self.stale, "[G] Generate proposal"),
+            (!self.stale, "[G] Generate proposal   agents"),
         ]
         .into_iter()
         .filter_map(|(applies, key)| applies.then_some(key))

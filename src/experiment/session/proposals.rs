@@ -4,6 +4,7 @@ use std::io::Write;
 use std::sync::atomic::Ordering;
 
 use super::super::{
+    definition::agents::Need,
     planning::{History, Preview, Task, review::Review},
     service,
 };
@@ -14,7 +15,7 @@ use super::{
 const CANCELLED: &str = "Planning cancelled. No request sent";
 const UNRECORDED: &str = "Nothing recorded. The call stays unsettled";
 const ACCOUNT: &str = "\
-This call has no recorded result. It may have reached Codex and may have been billed.
+This call has no recorded result. It may have reached the provider and may have been billed.
 Record this only after you have checked for a surviving process and accept that
 its disclosure and cost stay unknown. Nothing is retried. The call stays unsettled
 in this draft's history, and the execution slot is released.";
@@ -144,14 +145,9 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             _ => return Ok(Outcome::new(CANCELLED)),
         };
 
-        let preview = match Preview::prepare(draft, &self.library.home, inspect) {
-            Ok(preview) => preview,
-            Err(e) => return Ok(Outcome::new(&problem("Planning unavailable", &e))),
-        };
-
-        if !self.allow(&preview)? {
+        let Some(preview) = self.allow(draft, inspect)? else {
             return Ok(Outcome::new(CANCELLED));
-        }
+        };
 
         if self.cancel.load(Ordering::Relaxed) {
             return Err(Leave::Quit);
@@ -175,22 +171,42 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         )
     }
 
-    fn allow(&mut self, preview: &Preview) -> Step<bool> {
-        loop {
-            self.present(&preview.summary(), EARLY)?;
-            let code = self.fresh_code();
-            self.show(&format!(
-                "Type {code} to allow this Codex planning request.\n{CARET}"
-            ))?;
+    fn allow(&mut self, draft: &Draft, inspect: bool) -> Step<Option<Preview>> {
+        let mut edit = false;
 
-            match self.line()? {
-                Ok(line) if line.trim().eq_ignore_ascii_case("i") => {
-                    self.show(&format!("{}\n", preview.inspect()))?
+        loop {
+            if !self.agents(&draft.id, Some(Need::Both), edit, "Planning unavailable")? {
+                return Ok(None);
+            }
+
+            let preview = match Preview::prepare(draft, &self.library.home, inspect) {
+                Ok(preview) => preview,
+                Err(e) => {
+                    self.show(&format!("{}\n", problem("Planning unavailable", &e)))?;
+                    return Ok(None);
                 }
-                Ok(line) => return Ok(line.trim() == code),
-                Err(reason) => {
-                    self.show(&format!("{reason}\n"))?;
-                    return Ok(false);
+            };
+
+            loop {
+                self.present(&preview.summary(), EARLY)?;
+                let code = self.fresh_code();
+                self.show(&format!(
+                    "Type {code} to allow this planning request.\n{CARET}"
+                ))?;
+
+                match self.line()? {
+                    Ok(line) if line.trim().eq_ignore_ascii_case("i") => {
+                        self.show(&format!("{}\n", preview.inspect()))?
+                    }
+                    Ok(line) if line.trim().eq_ignore_ascii_case("agents") => {
+                        edit = true;
+                        break;
+                    }
+                    Ok(line) => return Ok((line.trim() == code).then_some(preview)),
+                    Err(reason) => {
+                        self.show(&format!("{reason}\n"))?;
+                        return Ok(None);
+                    }
                 }
             }
         }

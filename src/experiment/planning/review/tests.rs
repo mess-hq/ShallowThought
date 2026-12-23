@@ -3,6 +3,7 @@
 
 mod compat;
 mod integrity;
+pub(super) mod methodology;
 mod recovery;
 mod standing;
 mod supersession;
@@ -26,19 +27,21 @@ const OPERATOR: &str = r#"
 version = 1
 worker = "codex"
 max_elapsed_seconds = 12
-[codex]
+[providers.codex]
 executable = "offline"
 cli_version = "0.179.0"
-model = "offline"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "offline"
 "#;
 const CORRECTION: &str = "  Keep both. Preserve the order of the second list.  ";
 
-struct Lab {
+pub(super) struct Lab {
     _root: tempfile::TempDir,
-    home: PathBuf,
-    proposal: String,
-    draft: String,
+    pub home: PathBuf,
+    pub proposal: String,
+    pub draft: String,
 }
 
 impl Lab {
@@ -47,6 +50,7 @@ impl Lab {
         let home = root.path().join("state");
         let (draft, proposal) = fixture::original(&home);
         fs::write(home.join("environment.toml"), OPERATOR).unwrap();
+        fixture::program(&home);
         Self {
             _root: root,
             home,
@@ -55,8 +59,20 @@ impl Lab {
         }
     }
 
-    fn db(&self) -> Connection {
+    pub fn db(&self) -> Connection {
         planning::open(&self.home).unwrap()
+    }
+
+    pub fn reviewed() -> Self {
+        let lab = Self::new();
+        lab.assess();
+        lab
+    }
+
+    fn assess(&self) -> Review {
+        let assessed = self.send(Role::Methodology, "", methodology::supported(&self.read()));
+        assert!(assessed.eligible().is_some(), "{}", assessed.history());
+        assessed
     }
 
     fn version(&self) -> i64 {
@@ -65,11 +81,11 @@ impl Lab {
             .unwrap()
     }
 
-    fn read(&self) -> Review {
+    pub fn read(&self) -> Review {
         Review::load(&self.home, &self.proposal).unwrap()
     }
 
-    fn decide(&self, choice: Choice) -> String {
+    pub fn decide(&self, choice: Choice) -> String {
         self.read()
             .confirm(choice, false)
             .unwrap()
@@ -80,7 +96,7 @@ impl Lab {
     fn launch(&self) -> Box<Launch> {
         serde_json::from_value(json!({
             "grant":"codex","operator":{"codex":{
-                "executable":"offline","cli_version":"0.179.0","model":"offline","sandbox":"read-only"
+                "executable":self.home.join("offline"),"cli_version":"0.179.0","model":"offline","sandbox":"read-only"
             }},"ceiling":12,"login":{"home":self.home,"config":null}
         })).unwrap()
     }
@@ -91,7 +107,7 @@ impl Lab {
             &self.home,
             role,
             message,
-            self.launch(),
+            crate::experiment::planning::Launches::fixture(self.launch(), role.need()),
             self.home.clone().into(),
         )
     }
@@ -104,7 +120,7 @@ impl Lab {
         Job::admit(&self.home, submission, "test-owner", "test-build").map(|(job, _, _)| job)
     }
 
-    fn send(&self, role: Role, message: &str, response: Value) -> Review {
+    pub fn send(&self, role: Role, message: &str, response: Value) -> Review {
         let job = self.admit(self.preview(role, message).unwrap()).unwrap();
         finish(&job, response).unwrap();
         self.read()
@@ -115,7 +131,7 @@ impl Lab {
     }
 
     /// Any write upgrades an idle home. This one leaves the reviewed draft alone.
-    fn elsewhere(&self) -> Draft {
+    pub fn elsewhere(&self) -> Draft {
         let local = Local {
             directory: None,
             greeting: "hello",
@@ -129,7 +145,7 @@ impl Lab {
             .unwrap()
     }
 
-    fn edit_preference(&self) {
+    pub fn edit_preference(&self) {
         let db = Drafts::new(self.home.clone());
         let draft = self.draft();
         let local = Local {
@@ -149,6 +165,7 @@ impl Lab {
 
 fn response(answer: Value) -> ReadOnlyReply {
     ReadOnlyReply {
+        preflight_confirmed: None,
         status: Status::Exit(0),
         observation: Observation::default(),
         message: Ok(json!({"version":1,"answer":answer}).to_string()),
@@ -156,7 +173,8 @@ fn response(answer: Value) -> ReadOnlyReply {
 }
 
 fn finish(job: &Job, answer: Value) -> Result<(), Error> {
-    job.finish(response(answer), 2, job.deadline_ms - 1)
+    job.finish(response(answer), 2, job.deadline_ms - 1, false)
+        .map(|_| ())
 }
 
 fn answer() -> Value {
@@ -174,15 +192,18 @@ fn replacement(review: &Review) -> Value {
 }
 
 #[test]
-fn approval_upgrades_only_on_write_and_replay_needs_no_provider() {
+fn review_upgrades_only_on_write_and_approval_and_replay_need_no_provider() {
     let lab = Lab::new();
+    assert!(lab.read().confirm(Choice::Approve, true).is_err());
+    assert_eq!(lab.version(), 2);
+    lab.assess();
     fs::remove_file(lab.home.join("environment.toml")).unwrap();
     let view = lab.read();
     let preview = view.confirm(Choice::Approve, true).unwrap();
-    assert_eq!(lab.version(), 2);
+    assert_eq!(lab.version(), 6);
     assert!(view.handoff().is_err());
     let id = preview.commit(&lab.home).unwrap();
-    assert_eq!(lab.version(), 4);
+    assert_eq!(lab.version(), 6);
     let saved = lab.read();
     let ready = saved.handoff().unwrap();
     assert_eq!(ready.decision.actor, decision::Actor::LocalHuman);
@@ -219,7 +240,7 @@ fn approval_upgrades_only_on_write_and_replay_needs_no_provider() {
 
 #[test]
 fn questions_cannot_change_an_approval_or_authorize_a_correction() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     let id = lab.decide(Choice::Approve);
     let approved = lab.read();
     let before = approved.handoff().unwrap();
@@ -257,7 +278,7 @@ fn questions_cannot_change_an_approval_or_authorize_a_correction() {
 
 #[test]
 fn only_changed_content_creates_a_revision_and_a_local_structural_diff() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     let first = lab.read();
     let noop =
         json!({"kind":"revision","summary":"Trust me, I changed it.","plan":first.latest().plan});
@@ -307,6 +328,8 @@ fn only_changed_content_creates_a_revision_and_a_local_structural_diff() {
     assert!(later.diff(None).contains("− plan.hypotheses[3]"));
     assert_eq!(later.diff(Some(2)), diff);
     assert!(later.handoff().is_err());
+    assert!(later.confirm(Choice::Approve, false).is_err());
+    lab.assess();
     lab.decide(Choice::Approve);
     assert_eq!(
         lab.read().handoff().unwrap().revision.sha256,

@@ -1,6 +1,7 @@
-//! A grant names one exact turn. Only a request digest crosses the socket
+//! A grant names one operation. Only a request digest crosses the socket
 //! alongside the new message. The owner rebuilds the context locally.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -9,8 +10,8 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::{CONFIGURE, Grant, Settings, digest, hash, hex, inventory::MAX_SELECTED, sha256},
-    Brief, Error, Excerpt, Review, Role, Stamp,
+    super::{Grant, Launches, Settings, digest, hash, hex, settings::Binding},
+    Continuation, Error, Review, Role, Stamp,
     contract::{self, Request},
     invalid,
     journal::{self, Entry},
@@ -18,13 +19,14 @@ use super::{
     turns::{Completion, Mark},
 };
 use crate::experiment::{
-    definition, process, store,
-    worker::{Launch, ReadOnlyReply, Runtime, reviewable},
+    definition::agents::{Cost, DraftSettings},
+    process, store,
+    worker::{ReadOnlyReply, reviewable},
 };
 
 // A disclosure limit at admission, never a reason to truncate a constraint
 // or refuse an old record written under a different limit.
-const MAX_INPUT: usize = 192 * 1024;
+pub(super) const MAX_INPUT: usize = 192 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,11 +40,27 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
+    pub(super) fn new(
+        db: &Connection,
+        request: &Request,
+        message: &str,
+        settings: Settings,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            id: format!("review-{}", store::random_id(db)?),
+            role: request.role,
+            message: message.into(),
+            stdin_sha256: hash(request)?,
+            schema_sha256: digest(request.role.schema().as_bytes()),
+            settings,
+        })
+    }
+
     pub fn model(&self) -> &str {
         self.settings.runtime.live().map_or("unknown", |r| r.model)
     }
 
-    fn grant(&self, stamp: &Stamp) -> Result<Grant, Error> {
+    pub(super) fn grant(&self, stamp: &Stamp) -> Result<Grant, Error> {
         Ok(Grant {
             name: self.role.grant().into(),
             inputs_sha256: hash(&(stamp, self))?,
@@ -54,14 +72,15 @@ pub(in crate::experiment) struct Preview {
     pub(super) stamp: Stamp,
     pub(super) inputs: Inputs,
     pub(super) request: Request,
-    launch: Box<Launch>,
+    pub(super) costs: BTreeMap<String, Cost>,
+    launch: Launches,
     path: Vec<u8>,
 }
 
 impl Preview {
     pub fn prepare(review: &Review, home: &Path, role: Role, message: &str) -> Result<Self, Error> {
         review.check_turn(role)?;
-        let launch = definition::planning_launch(home).map_err(|_| invalid(CONFIGURE))?;
+        let launch = Launches::prepare(home, review.draft(), role.need())?;
         Self::freeze(review, home, role, message, launch, process::search_path())
     }
 
@@ -70,24 +89,21 @@ impl Preview {
         home: &Path,
         role: Role,
         message: &str,
-        launch: Box<Launch>,
+        launch: Launches,
         path: OsString,
     ) -> Result<Self, Error> {
         review.check_turn(role)?;
-        let settings = Settings::check(home, &launch, &path)?;
+        let need = role.need();
+        let assigned =
+            DraftSettings::preview(home, &planning::open(home)?, review.draft(), need, &path)?;
+        let settings = Settings::bind(&assigned, need, &launch, &path)?;
         let request = bounded(review, role, message)?;
-        let inputs = Inputs {
-            id: format!("review-{}", store::random_id(&planning::open(home)?)?),
-            role,
-            message: message.into(),
-            stdin_sha256: hash(&request)?,
-            schema_sha256: digest(role.schema().as_bytes()),
-            settings,
-        };
+        let inputs = Inputs::new(&planning::open(home)?, &request, message, settings)?;
         Ok(Self {
             stamp: review.stamp(),
             request,
             inputs,
+            costs: assigned.preferences.costs(),
             launch,
             path: path.into_vec(),
         })
@@ -110,13 +126,22 @@ pub(crate) struct Submission {
     stamp: Stamp,
     inputs: Inputs,
     grant: Grant,
-    pub(in crate::experiment::planning) launch: Box<Launch>,
+    pub(in crate::experiment::planning) launch: Launches,
     pub(in crate::experiment::planning) path: Vec<u8>,
 }
 
 impl Submission {
     pub(in crate::experiment::planning) fn id(&self) -> &str {
         &self.inputs.id
+    }
+
+    pub(in crate::experiment::planning) fn binding(&self, home: &Path) -> Binding {
+        Binding {
+            home: home.into(),
+            draft: self.stamp.source.draft.clone(),
+            need: self.inputs.role.need(),
+            approved: self.inputs.settings.clone(),
+        }
     }
 
     fn check(&self, home: &Path, db: &Connection, review: &Review) -> Result<Request, Error> {
@@ -127,19 +152,33 @@ impl Submission {
         let inputs = &self.inputs;
         review.check_turn(inputs.role)?;
 
-        if planning::fetch(db, None, None)?.is_some() || journal::active(db)?.is_some() {
-            return Err(invalid("another request holds the execution slot"));
-        }
-
+        super::slot_free(db)?;
         let request = bounded(review, inputs.role, &inputs.message)?;
-        let settings = Settings::check(home, &self.launch, OsStr::from_bytes(&self.path))?;
+        let preview = DraftSettings::confirmed(
+            home,
+            db,
+            review.draft(),
+            inputs.role.need(),
+            &inputs.settings.profile,
+        )?;
+        let settings = Settings::bind(
+            &preview,
+            inputs.role.need(),
+            &self.launch,
+            OsStr::from_bytes(&self.path),
+        )?;
 
-        if settings != inputs.settings || inputs.stdin_sha256 != hash(&request)? {
+        if settings != inputs.settings
+            || inputs.schema_sha256 != digest(inputs.role.schema().as_bytes())
+            || inputs.stdin_sha256 != hash(&request)?
+            || self.grant != inputs.grant(&self.stamp)?
+        {
             return Err(invalid(
                 "review settings or preview changed. Reload and try again",
             ));
         }
 
+        preview.pin(db)?;
         Ok(request)
     }
 }
@@ -153,29 +192,62 @@ pub(super) struct Intent {
     pub build: String,
     pub accepted_ms: u64,
     pub deadline_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer_stdin: Option<String>,
 }
 
 impl Intent {
-    pub(super) fn consistent(&self, review: &Review) -> Result<bool, Error> {
+    pub(super) fn consistent(&self, review: &Review, legacy: bool) -> Result<bool, Error> {
         let i = &self.inputs;
         let s = &i.settings;
-        let grant = i.grant(&review.stamp())?;
+        let request = Request::build(review, i.role, &i.message, legacy);
+
+        let message = if i.role == Role::Methodology {
+            !legacy
+                && i.message.is_empty()
+                && self.reviewer_stdin.as_deref() == Some(&serde_json::to_string(&request)?)
+        } else {
+            self.reviewer_stdin.is_none() && !i.message.trim().is_empty() && reviewable(&i.message)
+        };
+
         Ok(i.id.strip_prefix("review-").is_some_and(|id| hex(id, 32))
             && !self.owner.is_empty()
             && !self.build.is_empty()
-            && self.grant.name == grant.name
-            && self.grant.inputs_sha256 == grant.inputs_sha256
-            && matches!(s.runtime, Runtime::Codex { .. })
-            && sha256(&s.launch_sha256)
-            && sha256(&s.environment_sha256)
-            && s.seconds > 0
-            && s.seconds
-                .checked_mul(1000)
-                .is_some_and(|ms| self.deadline_ms.checked_sub(self.accepted_ms) == Some(ms))
-            && !i.message.trim().is_empty()
-            && reviewable(&i.message)
-            && i.stdin_sha256 == hash(&Request::new(review, i.role, &i.message))?
+            && self.authorized(review, legacy)?
+            && s.consistent(i.role.need(), legacy)
+            && message
+            && i.stdin_sha256 == hash(&request)?
             && i.schema_sha256 == digest(i.role.schema().as_bytes()))
+    }
+
+    fn authorized(&self, review: &Review, legacy: bool) -> Result<bool, Error> {
+        if let Some(parent) = &self.parent {
+            return Ok(!legacy
+                && review
+                    .permit
+                    .as_ref()
+                    .is_some_and(|p| p.allows(self, parent)));
+        }
+
+        let mut grant = self.inputs.grant(&review.stamp())?;
+
+        if legacy {
+            grant.name = match self.inputs.role {
+                Role::Change => "codex-review-change-v1".into(),
+                Role::Ask => "codex-review-ask-v1".into(),
+                Role::Methodology => return Ok(false),
+            };
+        }
+
+        Ok(self.grant == grant
+            && self
+                .inputs
+                .settings
+                .seconds
+                .checked_mul(1000)
+                .is_some_and(|ms| self.deadline_ms.checked_sub(self.accepted_ms) == Some(ms)))
     }
 }
 
@@ -183,10 +255,9 @@ pub(in crate::experiment::planning) struct Job {
     home: PathBuf,
     proposal: String,
     pub id: String,
-    pub draft: String,
     pub deadline_ms: u64,
-    pub seconds: u64,
     pub model: String,
+    pub conditional: bool,
     pub request: Option<Request>,
 }
 
@@ -198,7 +269,7 @@ impl Job {
         job: Submission,
         owner: &str,
         build: &str,
-    ) -> Result<(Self, Box<Launch>, Vec<u8>), Error> {
+    ) -> Result<(Self, Launches, Vec<u8>), Error> {
         let proposal = job.stamp.source.proposal.clone();
         journal::append(home, &proposal, |review, db| {
             let request = job.check(home, db, review)?;
@@ -206,16 +277,6 @@ impl Job {
             let seconds = inputs.settings.seconds;
             let now = store::now_ms()?;
             let deadline_ms = now + seconds * 1000;
-            let next = Self {
-                home: home.into(),
-                proposal: proposal.clone(),
-                id: inputs.id.clone(),
-                draft: review.draft().into(),
-                deadline_ms,
-                seconds,
-                model: inputs.model().to_owned(),
-                request: Some(request),
-            };
             let intent = Intent {
                 inputs,
                 grant: job.grant,
@@ -223,12 +284,27 @@ impl Job {
                 build: build.into(),
                 accepted_ms: now,
                 deadline_ms,
+                parent: None,
+                reviewer_stdin: reviewer_stdin(&request)?,
             };
+            let next = Self::new(home, review, &intent, request);
             Ok((
                 Entry::Intent(Box::new(intent)),
                 (next, job.launch, job.path),
             ))
         })
+    }
+
+    pub(super) fn new(home: &Path, review: &Review, intent: &Intent, request: Request) -> Self {
+        Self {
+            home: home.into(),
+            proposal: review.id().into(),
+            id: intent.inputs.id.clone(),
+            deadline_ms: intent.deadline_ms,
+            model: intent.inputs.model().to_owned(),
+            conditional: intent.parent.is_some(),
+            request: Some(request),
+        }
     }
 
     /// The saved review decides, inside the write transaction.
@@ -249,30 +325,46 @@ impl Job {
         reply: ReadOnlyReply,
         elapsed_ms: u64,
         settled_ms: u64,
-    ) -> Result<(), Error> {
+        operation_expired: bool,
+    ) -> Result<Option<Continuation>, Error> {
         journal::append(&self.home, &self.proposal, |review, _| {
-            let done = Completion::new(review, &self.id, reply, elapsed_ms, settled_ms)?;
-            Ok((Entry::Completion(Box::new(done)), ()))
+            let done = Completion::new(
+                review,
+                &self.id,
+                reply,
+                elapsed_ms,
+                settled_ms,
+                operation_expired,
+            )?;
+            let next = done
+                .revision_sha256
+                .as_ref()
+                .map(|sha| Continuation::new(&self.home, &self.proposal, &self.id, sha));
+            Ok((Entry::Completion(Box::new(done)), next))
         })
     }
 }
 
+pub(super) fn reviewer_stdin(request: &Request) -> Result<Option<String>, Error> {
+    if request.role == Role::Methodology {
+        return Ok(Some(serde_json::to_string(request)?));
+    }
+
+    Ok(None)
+}
+
 pub(super) fn bounded(review: &Review, role: Role, message: &str) -> Result<Request, Error> {
-    if !contract::prose(message) {
+    if role == Role::Methodology && !message.is_empty() {
+        return Err(invalid("methodology review takes no message"));
+    }
+
+    if role != Role::Methodology && !contract::prose(message) {
         return Err(invalid(
             "use a nonempty review message of at most 4096 bytes without hidden controls",
         ));
     }
 
-    if Brief::frozen(&review.brief).is_err()
-        || review.selected.len() > MAX_SELECTED
-        || !review.selected.iter().all(Excerpt::admissible)
-    {
-        return Err(invalid(
-            "the frozen material no longer meets disclosure limits. Review locally or request a fresh proposal",
-        ));
-    }
-
+    review.disclosable()?;
     let request = Request::new(review, role, message);
 
     if serde_json::to_vec(&request)?.len() > MAX_INPUT {

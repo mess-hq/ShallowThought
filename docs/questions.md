@@ -6,7 +6,8 @@ the details. Capturing, editing, copying, reopening or inspecting a question
 works locally without a provider or a running service. The same is true
 of inspecting a plan, comparing revisions, approving and withdrawing.
 Provider work requires a separate [planning grant](#ask-for-a-proposal)
-or a grant for **one** question or correction.
+or a grant for **one** question, correction or round of
+[separate perspectives](#ask-for-separate-perspectives).
 A link stays text. Nothing in this workflow runs the project.
 
 ## At the first prompt
@@ -89,26 +90,89 @@ has changed, press **L** to load it, then finish and confirm a fresh preview.
 This also applies if only the review request changed. Enter keeps the draft
 private. If the draft cannot be checked, no copy is made.
 
+## Choose agents
+
+Start with your question. You can capture, inspect and save it with no
+providers configured. For a real request, define [private CLI settings
+and named profiles](../README.md#set-your-operator-defaults-once).
+Check the executable, CLI version, model and approved login yourself.
+The offline [Sweep #92 rehearsal](../examples/planning/methodology-92/)
+uses disposable homes and scripted CLIs.
+
+| Request | Planner | Methodology reviewer |
+| --- | --- | --- |
+| **G** | Select sources if present, then propose | Review a new plan |
+| `ask` | Answer one question | No call |
+| `change` | See your correction and any saved critique, then respond | Review only a changed plan |
+| `request` | No call | Supply a missing assessment |
+
+The planner defaults to `roles.planner`, then to the named `worker`.
+A single eligible choice needs no menu. The preview and export use the
+same rules. Eligibility checks the configured executable and login
+directory settings locally. It spends no calls and cannot establish
+whether the CLI is signed in. If several profiles qualify without a
+default, choose one by name or number. An explicit unavailable choice
+requires a replacement or cancellation. There is no automatic fallback.
+Omitting `methodology_reviewer` means **Same as planner**. Naming a profile
+pins it even when both agents currently use that profile. A review always
+gets a fresh process.
+
+Type `agents` in the draft or at the confirmation prompt for any of the
+four requests. Pick a role and a replacement. Check both assignments,
+including any model options. On a new investigation choose **1** to apply
+and remember them as defaults, **2** to keep them with this draft only,
+or **3** to cancel. The worker and unrelated profiles stay as they were.
+Draft choices survive a restart. A settings change alone cannot replace
+an assessment, retire an approval or authorize any work. At a request
+preview, read the revised disclosure and use only its new code.
+
+**Rate and describe your profiles.** A profile can carry an optional
+`cost` of `low`, `medium`, `high` or `unknown` and a short `description`.
+Every preview shows the rating beside the model. An omitted rating reads
+`unknown`, which never means free. A rating is your own label. `tho` does
+not derive it from a model name, and it sets no spending limit. Ratings
+and descriptions stay in your private file. They change neither who can
+run nor what a worker sees, and no copy of a question includes them.
+
+**Name a research pool.** A pool lists agents you may ask for
+[separate perspectives](#ask-for-separate-perspectives).
+
+```toml
+[pools.research]
+agents = ["codex-sol", "codex-astra", "claude-fable"]
+max_parallel = 2
+```
+
+Each member must be a different assignment under `[agents]`. Two names for
+the same provider, model and options are refused. An omitted `max_parallel`
+runs one agent at a time. A single pool needs no further setting. With
+several, name one as `research_pool` under `[roles]` or choose it under
+`agents`, with the same choice between your defaults and this draft.
+
+A plan or a saved copy keeps its pool, order and models. Later edits to
+your defaults cannot redirect it. Your current ratings apply only while
+the name, provider, model and options all match, and read `unknown`
+otherwise. The lower of the saved limit and your limit for the same pool
+applies. A saved pool you have not configured runs one agent at a time.
+
 ## Ask for a proposal
 
-Try the [offline walkthrough](../examples/planning/README.md) without a
-login first. For a real request, **G** uses only the private
-[`environment.toml` Codex selection](../README.md#set-your-operator-defaults-once)
-with the read-only sandbox. You are responsible for the executable, CLI
-version, approved login and model. With no usable selection you can still
-edit and save the draft. There is no automatic login check, alternate model
-or fallback provider.
+Try the [offline walkthrough](../examples/planning/README.md) first.
+Both Codex and Claude Code can plan or review. No provider starts while
+you browse, choose, inspect or save. Before each authorized Claude Code
+call, a separate private subscription check receives no prompt. A failed
+check stops that call.
 
 1. Press **G** and check the original directory. Choose **D** to build a
    local inventory there, **B** to use only the brief or Enter to cancel.
    Reopening elsewhere never substitutes the new directory. A moved,
    inaccessible or replaced checkout can leave only the brief available.
-2. Read the recipient, model, time, maximum calls and brief. **I** shows
+2. Read each recipient, model, deadline, maximum calls and brief. **I** shows
    every eligible relative name, range, SHA-256 and excerpt before you
    share anything. Control characters are escaped for display. The preview
    reports omissions, shortened excerpts and limits. Check the text for
    secrets and untrusted instructions. You can always cancel and choose **B**.
-3. Type the fresh code to allow `codex-planning-v1` for this request.
+3. Type the fresh code to allow `planning-v2` for this request.
    Inspecting the files generates a new code. Enter alone, a delayed `y`,
    a wrong code, a rejected line or an interruption at this prompt cancels
    the request. The code is separate from every export confirmation.
@@ -120,15 +184,17 @@ or fallback provider.
    requests cancellation of the displayed job. Check its final status.
    Closing the terminal after granting permission does not cancel a job.
 
-**Disclosure and cost.** Both calls may be billed. One deadline runs from
+**Disclosure and cost.** Up to three calls may be billed. One deadline runs from
 acceptance for at most 300 seconds, or the operator's lower
 `max_elapsed_seconds`. This limits elapsed time, with cleanup still required.
 It sets no dollar or token cap. When there are eligible files, the first
 call sees the brief and a list of IDs, names and line ranges. It can choose
 up to eight unique IDs. A fresh second call sees the same brief and exactly
 those frozen excerpts. It receives no other bodies and cannot request a new
-path. With no inventory, only the proposal call runs. Both calls receive
-their own instructions and versioned response schema. The private owner
+path. A valid current plan triggers one fresh methodology review of the
+brief, saved plan and selected excerpts. A clarification or failed proposal
+ends the request. With no inventory, selection is skipped and the maximum
+is two calls. Each role has its own instructions and response schema. The private owner
 receives the frozen inventory and text on the local socket. It discards
 unselected bodies after selection. The journal keeps the manifest with
 names, lengths and digests. Neither editing files nor replacing them with
@@ -148,8 +214,8 @@ A missing item in the preview says nothing about its presence elsewhere.
 These filters cannot find all secrets, including secrets in a brief,
 ordinary source, filenames or measurements. Only inspect a trusted local
 tree you may disclose. The worker starts in a fresh temporary directory
-with the schema and a private input stream. The [Codex controls](providers.md#planning-from-a-draft)
-disable tools, project instructions, web search and hooks. Text from
+with the schema and a private input stream. The [provider controls](providers.md#planning-from-a-draft)
+restrict tools, project instructions and hooks. Text from
 imports, the project and replies is treated as data. CLI controls rely on
 the selected executable and the local account. They cannot guarantee
 host or network isolation or prevent a model from misreading the input.
@@ -188,43 +254,65 @@ Reopen the draft or press **L** after planning. With **R** set or
 read the short summary and type `review`. To go straight to one record,
 run `tho --review proposal-…` or `tho --review draft-…` with the complete
 ID in the same private home. Existing drafts keep their original text,
-preference and revision. A clarification, failed request or lost call
-has no plan to approve. Use **V N** to find an earlier proposal ID.
+preference and revision. Use **V N** to find an earlier proposal ID.
 
-The [offline Sweep #92 session](../examples/planning/review-92/) follows
-one question from the archived CPU gap to an approved design. It also
-works to approve v1 directly with zero additional model calls.
+**Can the observations settle this decision?** Every new or changed
+plan needs an independent methodology review before approval, with
+either value of **R**. A fresh process using the configured model
+considers the frozen design, question, selected evidence and applied
+corrections. It receives no earlier verdicts or discussion. The two
+processes can share biases. Check the reasoning yourself.
+
+| What you see | What to do |
+| --- | --- |
+| Ready for your decision | Read the limits. You can approve the full design even if collecting evidence still needs permission or a budget. |
+| Revision needed | Inspect the blocker and smallest proposed repair. Use `change` to alter the claim or method, or stop. |
+| Clarification needed | Answer the focused question with `change`. Edit the draft for a new objective or different sources. |
+| Pending or incomplete | Read `method` for the reason. Reload an outstanding call, account for a lost one, or use `request` when available. A failed assessment leaves the plan intact. |
+
+The [offline Sweep #92 session](../examples/planning/methodology-92/)
+holds the evidence fixed. One matched pair can tell you whether a
+sampler distinguishes two activities. It cannot establish a repeatable
+cause of excess CPU. Only a new or changed plan gets another verdict
+once a valid assessment is saved.
 
 | Type | Effect |
 | --- | --- |
 | `show` or `show v1` | Read the complete current plan or a specific version, including the frozen question, corrections, permissions, source IDs and digests. |
+| `method` or `method v1` | Read the saved critique of this revision, its conclusions, limits, checked references and assessment digest. No call. |
+| `request` | **Potentially billed.** Preview one read-only review of a current revision with no usable assessment. The planner stays out of this request. |
 | `sources` | Read the archived lines. Check whether each cited passage supports the agent's inference. |
 | `history` | Inspect revisions, prior decisions, questions, answers and attempt accounting. |
 | `diff` or `diff v2` | Compare the selected plan with its parent locally. Minus lines are old values and plus lines are new. Array indices start at one. |
 | `ask` | **Potentially billed.** Ask one question. A grounded answer or explicit unknown leaves both the plan and any approval unchanged. |
-| `change` | **Potentially billed.** Say what to correct. A valid replacement with changed plan content creates the next unapproved version. |
+| `change` | **Potentially billed.** One correction and, only for changed plan content, one fresh review. The replacement starts unapproved. |
+| `perspectives` | **Potentially billed.** Ask several agents one question [separately](#ask-for-separate-perspectives). One call each. The plan and any approval stay unchanged. |
+| `perspectives 1` | Read a saved round with its predictions, checked quotes and accounting. No call. |
 | `approve` or `withdraw` | Preview a local decision and confirm with its own code. |
 | **L**, **X**, **A** | Reload this proposal, cancel a pending call or [account for a lost call](#account-for-a-lost-call). |
 | `help`, `back`, `q` | List controls, return to the draft or quit. |
 
 **Question the reasoning.** Type `ask`, then “Why not just try the 25 µs
 poll first?” Read the recipient, requested model, time limit and material.
-**I** shows the exact JSON and schema, then replaces the code. Every turn
+**I** shows the exact JSON and schema, then replaces the code. A question or correction
 includes the frozen brief, plan, selected excerpts, applicable corrections
 and your message. The preview identifies the latest usable exchange by
 number, action and revision when one is included. Check `history` before
 referring to an older answer. No new project files or URLs are read.
 
-Only the current code grants one read-only Codex call. It may be billed
-even on failure. The time limit is 300 seconds or the operator's lower
-limit. Cost is unknown. Stale inputs, settings or review state stop
+Only the current code grants the displayed operation. A question
+takes one call and leaves the plan and critique unchanged. Calls may
+be billed even on failure. All calls in one operation share 300 seconds
+or the operator's lower limit. Cost is unknown. Stale inputs, settings or review state stop
 admission. Press **L** to see the outcome, or quit and return. Queued
 input is discarded before confirmation. A blank line, `y`, a wrong or
 old code, Ctrl-D or interruption grants nothing. A grant for planning
 never carries over. There is no automatic retry or fallback.
 
-**Correct the design.** Type `change`, then “I can only collect user-space
-profiles. Keep all filesystem checks.” If the worker asks for clarification,
+**Correct the design.** Type `change`, then “Make this a feasibility check
+only. Keep all filesystem checks.” The planner receives the saved critique
+when one exists, so “Apply the suggested correction” also works. Check the
+actual changes. If the planner asks for clarification,
 answer with another `change`. The unresolved requests travel with the
 next turn. A clarification, refusal, identical plan or invalid reply
 leaves the revision alone. A replacement retains the applicable researcher
@@ -234,8 +322,97 @@ correctness checks, costs, stop conditions and outstanding permissions.
 Use `back` and edit the draft for a different objective or source set,
 then request a fresh proposal. Oversized inputs are refused in full.
 
+### Ask for separate perspectives
+
+Type `perspectives` on a settled plan for a second explanation. The
+[offline Sweep #92 session](../examples/planning/perspectives-92/) asks two
+agents what could explain the CPU gap. One suspects polling, the other tree
+construction, and the cause stays unresolved.
+
+1. Type one question. The pool then appears with each model, cost rating
+   and your notes. Nobody is selected for you. Type numbers, names or `all`.
+   One agent is enough. If an agent you name cannot start, `tho` says why
+   and asks again. It never drops or replaces one. If the pool, a model, a
+   rating or your settings file changed while you were choosing, `tho` lists
+   what changed, discards your answer and shows the current pool. Nothing is
+   sent. Choose again, even if the name or number looks the same.
+2. Read who receives the material, the maximum calls by rating, how many
+   run at once and the shared deadline. **I** shows the exact input. The
+   billed amount is unknown.
+3. Type the fresh code. It authorizes exactly the agents marked `[x]`, as
+   shown. A change to the plan, pool, models, ratings, limits or settings
+   file first needs a new preview.
+
+Every agent gets the same question, saved brief and any selected excerpts in a
+fresh process and workspace. Nobody receives the plan, corrections, critique,
+earlier replies, your ratings and notes or the other names. A third agent
+waits for a free place under the original deadline.
+
+Answers appear together once the round settles, in the order of the pool.
+Each gives an explanation, checked quotes, a prediction and the smallest
+observation that would weaken it, or says `unknown`. `tho` prints the replies
+side by side and makes no call to summarize them.
+
+**Ask about your own account.** You can share only the brief with **B**, or
+the planner can select no sources. The agents then reason from what you
+wrote. A hypothesis must quote your original question or context word for
+word, and `tho` labels each quote `researcher-provided`. A quote shows what
+you wrote. It does not show that it is true. With one or more excerpts, only
+checked source quotes count and a quote from the brief is refused.
+
+```text
+› What could explain the difference?
+3 independent responses requested · up to 3 model calls
+Each agent gets the same question and saved brief in its own workspace.
+Basis · researcher-provided brief. No excerpts were selected, so a hypothesis must quote your original question or context.
+A checked quote shows what you wrote. It does not show that it is true.
+› perspectives 1
+codex-sol · unknown
+  │ The brief gives no timing for a second scan.
+codex-astra · proposed explanation
+  │ The first scan may pay a one-time initialization cost.
+codex-astra · prediction
+  │ A second scan in the same process should be faster.
+codex-astra · smallest observation that would weaken it
+  │ The same slowdown recurs on every scan in that process.
+codex-astra · claim from the brief's context
+  │ The researcher ties the delay to the first scan.
+Checked quote · researcher-provided context
+  │ only on the first scan
+3 of 3 replies · 1 answered unknown · cause unresolved · plan v1 unchanged
+```
+
+These replies are scripted. The context was `The slowdown appears only on
+the first scan.` Nobody has timed a scan, so the cause stays open.
+
+**Weigh the answers yourself.** They are hypotheses. Agreement supplies no
+independent measurement. A round cannot change the plan, clear a blocker,
+approve or start anything, and no reply travels to another agent. Use
+`change` to request a correction in your own words.
+
+**Read an incomplete round.** Valid answers stay visible when another agent
+fails. A missing or invalid reply never counts, and the round reads
+`incomplete coverage`. **X** cancels the whole round, including agents still
+waiting. Accounting separates calls that may have been billed from those
+stopped before the prompt was sent and those never started. Nothing is
+retried or handed to someone else. After a lost owner,
+[account for it](#account-for-a-lost-call) once for the round. Answers that
+had already arrived are kept.
+
+### Recover, decide and withdraw
+
+**Recover an incomplete review.** A plan is saved before the reviewer
+starts. If the service stops between phases, reopening shows the plan
+without spending the unused call. Invalid references, contradictory
+findings, oversized replies, provider errors, cancellation and timeout
+cannot authorize approval. For a lost call, [account for it first](#account-for-a-lost-call).
+Use `request` and check the preview to spend one new call without
+regenerating the plan. Current disclosure rules still apply. Approval
+requires a usable assessment of the current revision.
+
 **Approve one revision.** Return to the latest plan with **L**. Type
-`approve` and check the full design, SHA-256 and evaluator review choice.
+`approve` and check the full design, critique, plan and assessment SHA-256
+digests and evaluator review choice.
 Any still-unapplied request is excluded. Type the new code only if that
 exact version is acceptable. A pending correction blocks approval. If
 another terminal changes the draft, proposal, plan or decision, reload
@@ -254,8 +431,8 @@ that asked for no code is held to the same check when it is saved, so it
 cannot retire an approval recorded a moment earlier. If the approval
 cannot be verified, `tho` refuses the edit or request and says why.
 
-The receipt names the local human decision, time, plan and proposal
-digests. Evaluator review is required if the frozen brief requested it
+The receipt names the local human decision, time, reviewer call and
+assessment, plan and proposal digests. Evaluator review is required if the frozen brief requested it
 **or** you approved in a `--review` session. Reopening without the flag
 keeps that decision. If the terminal closes before you see the receipt,
 reopen by proposal ID and read `history` before acting. This works
@@ -263,7 +440,10 @@ without the checkout, operator file, provider or service.
 
 **Withdraw before correcting an approved design.** Confirm `withdraw`
 locally. The old receipt remains withdrawn even if the next request
-fails or changes nothing. Fresh approval needs a new decision.
+fails or changes nothing. Fresh approval needs a new decision. A valid
+critique stays with that exact plan. An older receipt without a critique
+remains readable and protects against unconfirmed edits. Withdraw it,
+use `request`, then approve again if supported before any later handoff.
 Design approval spends nothing. It cannot authorize code generation,
 experiments, adoption of a result or `tho run --approve-plan`.
 
@@ -271,6 +451,12 @@ experiments, adoption of a result or `tho run --approve-plan`.
 
 Choose **P** or **M** at the end and give the copy a name. Check the
 contents and destination in the preview. Press Enter alone to cancel.
+
+A copy can hold 65,536 bytes, the most that `/open` reads. A large research
+pool or a longer context can exceed that, even if the file you opened was
+smaller. `tho` then says how large the copy would be before it asks for a
+name. Nothing is written and your private draft keeps everything. Shorten
+the question or context, or choose a smaller pool under `agents`.
 
 For a **project** copy, type the code shown below the preview and press
 Enter. A delayed `y` cannot share the file. A wrong code or rejected line
@@ -289,10 +475,12 @@ Names use 1–64 lowercase letters, digits, `_` or `-` and start with a letter.
 If a name is taken, choose another. Both files stay as they were. `tho` will
 not write through a `research` or `investigations` symlink.
 
-**Read the preview before you share it.** `tho` adds no path, ID, account
-or setting to the file, but your own words can still be private. The draft
-stays private whether or not you make a copy, and later edits to one do not
-change the other.
+**Read the preview before you share it.** A copy includes your question,
+context, review preference and any resolved role names, referenced profiles,
+model IDs and supported options, plus the chosen research pool. Your words
+and profile names can be private. `tho` omits unreferenced profiles, cost ratings,
+descriptions, CLI settings, login context, operator limits, draft IDs, proposals, critiques and decisions. A copy
+with no profiles remains a usable question.
 
 ## File format
 
@@ -304,6 +492,14 @@ context = """
 Keep the public API.
 Focus on large result sets."""
 review_required = true
+
+[agents]
+sol = { provider = "codex", model = "gpt-6.2-sol" }
+fable = { provider = "claude", model = "claude-fable-5" }
+
+[roles]
+planner = "sol"
+methodology_reviewer = "fable"
 ```
 
 | Field | Rule |
@@ -313,6 +509,9 @@ review_required = true
 | `question` | Required. At most 4,096 bytes after trimming spaces at each end. |
 | `context` | Optional. The same limit. Blank means none. |
 | `review_required` | Optional. The default is `false`. |
+| `agents` | Optional. Only referenced named profiles with a registered provider, requested model and supported options. |
+| `roles` | Optional. Each named profile must be in this file. An omitted reviewer follows the saved planner. `research_pool` names the saved pool. |
+| `pools` | Optional. Only the pool named by `research_pool`, with its `agents` in order and `max_parallel`. |
 
 Unknown or repeated fields are errors. The file can be at most 64 KiB. It is
 not a campaign, so `tho plan` and `tho run` do not accept it yet.
@@ -334,6 +533,24 @@ Each time, you get a **new draft**. Editing it never changes the file. The
 draft shows the file as its **Source** with a SHA-256, which you can compare
 with `shasum -a 256 FILE`.
 
+Saved names resolve within the copy even if your global profiles disappear
+or those names now refer to different models. Only your private file may
+supply commands and limits. A missing role is resolved before a grant.
+For example, a copy with only a reviewer uses the usual planner defaults.
+If the default planner's name means a different profile in that copy,
+choose the planner explicitly. Confirming the request saves the resolved
+pair with the private draft. Cancelling the preview leaves it unchanged.
+
+In `agents`, choose **1** after editing to keep changes local, **2** to
+also update your defaults or **3** to cancel. If a name conflicts with
+a global definition, compare both and type `replace` only if you want
+to replace it for every user of that name. Enter cancels both edits.
+
+From the role menu, **Restore from my defaults** copies the current pair
+once after confirmation. It creates no ongoing link. Concurrent edits to
+the draft settings or operator file require another preview. To share an
+edit, save an explicit new copy.
+
 ## Where drafts live
 
 Drafts are in `drafts.sqlite3` in your [private home](../README.md#set-your-operator-defaults-once),
@@ -353,12 +570,13 @@ Only the latest editable text is kept. The same private database stores
 separate planning records, including the frozen briefs, selected source
 bytes, exact requests, bounded replies or failure classifications and
 accounting. Separate review events keep your messages, agent responses,
-call records and local decisions. A separate reference names the latest
+call records and local decisions. Perspectives rounds have records of
+their own with one attempt per agent. A separate reference names the latest
 request of each draft. Keep that database private. A write upgrades older
-storage to version 4 in a transaction, preserving the original planning
+storage to version 6 in a transaction, preserving the original planning
 and review bytes. While an earlier owner still has a call in the slot, you
 can save drafts and the upgrade waits until that call settles or you
-account for it. Saving reviews in version 2 waits as well. Reading alone
+account for it. New review grants and decisions wait for that upgrade. Reading alone
 requires no upgrade.
 
 If the latest request of a draft disappears, the one before it stays
@@ -384,12 +602,15 @@ stop the owner, close all clients and preserve the evidence. Follow the
 ## Account for a lost call
 
 If the owner dies while a call is running, or cannot save its result, the
-request reads `Do not retry`. The call may have reached Codex and may have
+request reads `Do not retry`. A lost perspectives round marks each such
+agent `owner lost`. The call may have reached the provider and may have
 been billed, and its worker may still be running. Until someone accounts
-for it, the execution slot refuses every new planning request, review call and run, and
+for it, the execution slot refuses every new planning request, review call,
+round and run, and
 each refusal names the draft.
 
-1. Reopen that draft and read **V** for planning or `history` for review. The lost call shows no settlement,
+1. Reopen that draft and read **V** for planning, `history` for review or
+   `perspectives N` for a round. The lost call shows no settlement,
    usage or observed model.
 2. Check for a surviving worker yourself. Neither a PID, lock release nor
    an elapsed deadline proves it stopped. Never signal a remembered PID.
@@ -408,7 +629,7 @@ still has no release.
 
 | Message | What to do |
 | --- | --- |
-| `Planning unavailable` | Check the private Codex settings, absolute PATH entries and original directory. Try **B** when project access is unavailable. |
+| `Planning unavailable` | Check the selected profiles, private provider settings, absolute PATH entries and original directory. Try **B** when project access is unavailable. |
 | `receipt unconfirmed` | Reopen the draft and check the saved request before considering any further action. |
 | `interrupted before dispatch` | Inspect the settled calls with **V**. A successor records the interruption and never launches the next call. A new request needs a fresh grant. |
 | `Do not retry` | A call lacks confirmed settlement. Preserve the private home and account for any process, disclosure and cost independently. Never signal a remembered PID. The slot stays blocked until you [record that with **A**](#account-for-a-lost-call). |
@@ -416,6 +637,8 @@ still has no release.
 | `cannot check planning history` | The reason follows. Preserve `drafts.sqlite3`, fix the storage problem or use the build that wrote it, then restart the owner. Nothing runs while the history is unreadable. |
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
 | `damaged planning record` | Preserve the database and try an intact request by number. |
+| `used earlier citation rules` | An earlier development build saved this round about a brief without excerpts. Read it with that build. The plan and its approval still work. If its call was lost, **A** still records that you accounted for it. Request a fresh proposal to ask again. |
+| `Perspectives unavailable` | Check the reason. Fix the pool or profile in your private settings, or type `agents`. The plan is unchanged. |
 | `Review request unavailable` | Check the reason. The plan remains local. You can still inspect or approve a verified current revision without a provider. |
 | `The approval changed in another terminal` | The decision you were shown is no longer the one on record. Nothing was saved or started. Press **L**, read the plan and decide again. |
 | `cannot verify the approval of this draft` | The reason follows. An edit or new request could retire a decision that `tho` cannot show you, so neither is accepted. Preserve the database. Intact history stays readable. Continue in a new draft. |

@@ -1,0 +1,136 @@
+//! Crash on either side of the conditional reviewer's durable intent.
+
+use serde_json::{Value, json};
+
+use super::*;
+
+// A brief-only request gets a valid design on the first call. Reuse the
+// pinned proposal shape without claiming any project observations.
+fn candidate() -> Fixture {
+    let f = setup();
+    let root = f.root.path();
+    fs::remove_file(root.join("project/question.md")).unwrap();
+    let record: Value = serde_json::from_str(fixture::PROPOSAL).unwrap();
+    let raw = record["attempts"].as_array().unwrap().last().unwrap()["completion"]["message"]["Ok"]
+        .as_str()
+        .unwrap();
+    let mut plan: Value = serde_json::from_str(raw).unwrap();
+    plan["answer"]["observations"] = json!([]);
+    let reply = json!({
+        "type": "item.completed",
+        "item": {"id":"one","type":"agent_message","text":plan.to_string()}
+    });
+    assert!(!reply.to_string().contains('\''));
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+printf 'called\n' >> "$PATH/calls"
+printf '%s\n' '{{"type":"thread.started","thread_id":"offline"}}' '{{"type":"turn.started"}}'
+printf '%s\n' '{reply}'
+printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":11,"output_tokens":7}}}}'
+"#
+    );
+    fs::write(root.join("planner"), script).unwrap();
+    f
+}
+
+#[test]
+fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
+    for (point, held) in [
+        ("methodology-candidate", false),
+        ("methodology-intent", true),
+    ] {
+        let f = candidate();
+        let mut owner = f.serve(point);
+        submit(&f, "Planning started");
+        owner.checkpoint(point);
+        owner.crash();
+        let home = f.root.path().join(".tho");
+        let draft = latest(&f);
+
+        let check = || {
+            let history = History::load(&home, &draft, None).unwrap().unwrap();
+            let review = history.review.unwrap();
+            assert!(review.confirm(Choice::Approve, false).is_err());
+            assert!(review.handoff().is_err());
+            assert!(review.show_plan(None).contains("Should we reorder?"));
+            assert_eq!(review.unsettled().is_some(), held);
+            assert_eq!(review.method(None).contains("Do not retry"), held);
+            f.calls(&["called"]);
+        };
+
+        check();
+        let mut successor = f.serve("");
+        check();
+
+        if held {
+            account(&f, &draft, true, "Accounting recorded");
+        }
+
+        assert!(history(&f).contains("Use request"));
+        successor.stop(&f);
+        f.calls(&["called"]);
+    }
+}
+
+#[test]
+fn an_independent_registered_adapter_reviews_without_a_planning_branch() {
+    let f = candidate();
+    let root = f.root.path();
+    f.configure(&format!(
+        r#"{OPERATOR}
+[providers.echo]
+executable = "fixture-echo"
+cli_version = "1.0.0"
+[agents.third]
+provider = "echo"
+model = "fixture"
+[roles]
+methodology_reviewer = "third"
+"#
+    ));
+    let echo = root.join("fixture-echo");
+    let assessment = json!({"version":1, "answer":{
+        "kind":"assessment", "outcome":"supported", "decision":"Should we reorder?",
+        "conclusion":"Compare orders.", "limits":"One group of readers.",
+        "alternative":"Prior familiarity.", "decision_test":"No difference in order.",
+        "question":"", "findings":[]
+    }});
+    let command = format!(
+        r#"#!/bin/sh
+set -eu
+IFS= read -r request || test -n "$request"
+case "$request" in
+    *'"role":"methodology"'*) ;;
+    *) exit 2 ;;
+esac
+printf 'third\n' >> "$PATH/calls"
+printf '%s' '{assessment}'
+"#
+    );
+    fs::write(&echo, command).unwrap();
+    fs::set_permissions(&echo, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut owner = f.serve("");
+    submit(&f, "Planning started");
+    let home = root.join(".tho");
+    let draft = latest(&f);
+    let until = Instant::now() + Duration::from_secs(10);
+
+    loop {
+        let history = History::load(&home, &draft, None).unwrap().unwrap();
+
+        if let Some(review) = history.review
+            && review.confirm(Choice::Approve, false).is_ok()
+        {
+            assert!(review.history().contains("third · Echo · fixture"));
+            assert!(review.handoff().is_err());
+            break;
+        }
+
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    owner.stop(&f);
+    f.calls(&["called", "third"]);
+}

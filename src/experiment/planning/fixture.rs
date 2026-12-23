@@ -1,6 +1,8 @@
 //! An intact ST.2h home around the pinned v1 proposal. Its first review
 //! write takes the same upgrade path as a researcher's older storage.
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -9,6 +11,20 @@ use super::{Brief, Drafts, Origin, digest, record::Record};
 use crate::experiment::session::drafts::Local;
 
 pub(in crate::experiment) const PROPOSAL: &str = include_str!("tests/v1/proposal.json");
+
+/// A file identity for admission and replay tests. Nothing launches it.
+pub(super) fn program(home: &Path) {
+    let path = home.join("offline");
+    fs::write(&path, []).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// An eligible plan for terminal and interruption tests. No provider is used.
+pub(in crate::experiment) fn reviewed(home: &Path) -> (String, String) {
+    let (draft, proposal) = original(home);
+    super::review::seed(home, &proposal);
+    (draft, proposal)
+}
 
 /// Returns the draft ID and the proposal ID.
 pub(in crate::experiment) fn original(home: &Path) -> (String, String) {
@@ -20,7 +36,12 @@ pub(in crate::experiment) fn original(home: &Path) -> (String, String) {
     };
     let drafts = Drafts::new(home.into());
     drafts
-        .create(&Brief::frozen(&i.brief).unwrap(), &Origin::Typed, &local)
+        .create_with(
+            &Brief::frozen(&i.brief).unwrap(),
+            &Origin::Typed,
+            &local,
+            None,
+        )
         .unwrap();
     let db = drafts.history().unwrap().unwrap();
     db.execute(

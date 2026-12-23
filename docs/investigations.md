@@ -942,28 +942,41 @@ results="$lab/results"
 cd "$lab/research" || exit 1
 cat > ../claude.toml <<'TOML'
 version = 1
-worker = "claude"
+worker = "sonnet"
 
-[claude]
+[providers.claude]
 executable = "claude"
 cli_version = "2.1.353"
+
+[agents.sonnet]
+provider = "claude"
 model = "claude-sonnet-4-6"
 TOML
 cat > ../codex.toml <<'TOML'
 version = 1
-worker = "codex"
+worker = "sol"
 
-[codex]
+[providers.codex]
 executable = "codex"
 cli_version = "0.179.0"
-model = "gpt-6.2-sol"
 sandbox = "read-only"
+
+[agents.sol]
+provider = "codex"
+model = "gpt-6.2-sol"
 TOML
 for provider in claude codex; do
     "$tho" validate --environment "../$provider.toml" || exit 1
     "$tho" plan propose --environment "../$provider.toml" --json || exit 1
 done
 ```
+
+These separate files demonstrate two choices for `worker`. One private
+file can also define [both providers and multiple profiles](../README.md#set-your-operator-defaults-once).
+The `planner` and `methodology_reviewer` roles apply only to question drafts.
+Campaigns still use the selected worker and require their own provider grant.
+Scripted controls keep the reserved worker names `scripted-ordered` and
+`scripted-sorted`.
 
 Compare the identical input hashes, question, revision, evaluator and
 output name. The provider and effective settings change the plan ID.

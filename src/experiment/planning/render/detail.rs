@@ -5,10 +5,26 @@ use super::field;
 use crate::experiment::{
     planning::{
         contract::{Proposal, Validation},
-        record::Record,
+        record::{Completion, Record},
     },
     worker::Usage,
 };
+
+impl<V> Completion<V> {
+    pub(in crate::experiment::planning) fn provider_details(&self, lines: &mut Vec<String>) {
+        match self.preflight_confirmed {
+            Some(true) => lines.push("  Private login check confirmed.".into()),
+            Some(false) => lines.push("  Private login check unconfirmed. No prompt sent.".into()),
+            None => {}
+        }
+
+        if let Some(estimate) = &self.observation.estimated_cost_usd {
+            lines.push(format!(
+                "  Provider estimate USD {estimate} · billed cost unknown"
+            ));
+        }
+    }
+}
 
 pub(super) fn calls(record: &Record, lines: &mut Vec<String>) {
     lines.push(format!(
@@ -33,6 +49,8 @@ pub(super) fn calls(record: &Record, lines: &mut Vec<String>) {
                 obs.observed_model.as_deref().unwrap_or("unknown"),
                 Usage::describe(obs.usage)
             ));
+
+            done.provider_details(lines);
 
             if let Err(reason) = done.message {
                 lines.push(format!("  {reason}"));

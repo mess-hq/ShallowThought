@@ -1,0 +1,23 @@
+# Offline example. Only use with the disposable PATH in terminal.py.
+version = 1
+max_elapsed_seconds = 300
+worker = "codex-sol"
+
+[providers.codex]
+executable = "codex"
+cli_version = "0.179.0"
+sandbox = "read-only"
+
+[providers.claude]
+executable = "claude"
+cli_version = "2.1.353"
+
+[agents]
+codex-sol = { provider = "codex", model = "gpt-6.2-sol" }
+codex-astra = { provider = "codex", model = "gpt-6.3-astra", options = { reasoning_effort = "high" } }
+claude-opus = { provider = "claude", model = "claude-opus-4-6" }
+claude-fable = { provider = "claude", model = "claude-fable-5" }
+
+[roles]
+planner = "codex-sol"
+methodology_reviewer = "claude-fable"

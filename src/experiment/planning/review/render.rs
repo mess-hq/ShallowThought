@@ -2,6 +2,7 @@
 
 mod diff;
 mod discussion;
+mod method;
 
 use super::{
     super::render::{field, proposal, quote, short, source},
@@ -16,16 +17,21 @@ This grants no authority to generate code, run tests, adopt a result or use tho 
 impl Review {
     pub fn summary(&self) -> String {
         let p = &self.latest().plan;
-        let mut lines = vec![
-            self.heading(),
-            short("Decision", &p.decision),
+        let mut lines = vec![self.heading()];
+        lines.extend(self.insight(self.number()));
+
+        if self
+            .assessment(self.number())
+            .is_none_or(|a| a.assessment.primary().is_none())
+        {
+            lines.push(short("Decision", &p.decision));
+        }
+
+        lines.extend([
             short("First test", &p.first_test),
-            short("Why", &p.rationale),
-            short("Tradeoff / stop", &p.stop),
-            short("Unknown", &p.unknowns),
             short("Cost estimate", &p.resources),
-            short("Open permissions", &p.permissions),
-        ];
+            short("Before running", &p.permissions),
+        ]);
 
         if let Some(reason) = &self.problem {
             lines.push(diagnostic(reason, 512));
@@ -35,7 +41,9 @@ impl Review {
             lines.push(diagnostic(reason, 512));
         }
 
-        if let Some(turn) = self.turns.last() {
+        if let Some(turn) = self.turns.last()
+            && turn.intent.inputs.role != Role::Methodology
+        {
             lines.push(turn.status(self.offline));
         }
 
@@ -71,28 +79,49 @@ impl Review {
                 "Approved constraints",
                 &receipt.revision.plan.constraints,
             ));
+            lines.push(format!(
+                "{} · assessment SHA-256 {}",
+                receipt.assessment.review, receipt.assessment.sha256
+            ));
             lines.push(BOUNDARY.into());
+        } else if let Ok((decision, link)) = self.receipt() {
+            lines.push(format!("Legacy approval {} · decision SHA-256 {}\nNo methodology review. Withdraw, request review and approve again before handoff.", decision.id, link.sha256));
         }
 
-        if let Some(index) = self.turns.len().checked_sub(1) {
-            // The receipt stays visible after approval. Past corrections
-            // and their local diffs remain available via history and diff.
-            if approved.is_ok() && self.turns[index].intent.inputs.role == Role::Change {
-                return lines.join("\n");
-            }
-
-            lines.push(self.exchange(index));
-
-            if self.turns[index]
-                .completion
-                .as_ref()
-                .is_some_and(|c| c.revision_sha256.is_some())
-            {
-                lines.push(self.diff(None));
-            }
-        }
-
+        lines.extend(self.latest_exchange(approved.is_ok()));
+        lines.extend(self.latest_round());
         lines.join("\n")
+    }
+
+    // The receipt stays visible after approval. Past corrections and their
+    // local diffs remain available via history and diff.
+    fn latest_exchange(&self, approved: bool) -> Option<String> {
+        let index = self
+            .turns
+            .iter()
+            .rposition(|t| t.intent.inputs.role != Role::Methodology)?;
+        let turn = &self.turns[index];
+
+        if approved && turn.intent.inputs.role == Role::Change {
+            return None;
+        }
+
+        let revised = turn
+            .completion
+            .as_ref()
+            .is_some_and(|c| c.revision_sha256.is_some());
+
+        // A complete diff may fill many screens. Keep the new critique in
+        // view and the comparison one command away.
+        Some(if revised {
+            format!(
+                "Local diff · v{} → v{} · Type diff to check every change.",
+                turn.revision,
+                self.number()
+            )
+        } else {
+            self.exchange(index)
+        })
     }
 
     pub fn show_plan(&self, number: Option<usize>) -> String {
@@ -108,8 +137,9 @@ impl Review {
             format!("Plan v{n} · historical revision")
         };
 
-        let mut lines = vec![
-            heading,
+        let mut lines = vec![heading];
+        lines.extend(self.insight(n));
+        lines.extend([
             format!("Plan SHA-256 {}", revision.sha256),
             format!("{} · record SHA-256 {}", s.proposal, s.record_sha256),
             format!(
@@ -121,7 +151,7 @@ impl Review {
                 s.inventory_sha256, s.selected_sha256
             ),
             field("Frozen research brief", &self.brief),
-        ];
+        ]);
 
         if let Some(parent) = self.revision(n - 1) {
             lines.push(format!("Parent v{} · SHA-256 {}", n - 1, parent.sha256));
@@ -181,9 +211,11 @@ impl Review {
             Action::Approve {
                 evaluator_review_required,
                 review_flag,
+                ..
             } => format!(
-                "{}\n{}\nFrozen review preference {} · --review used {}\n{}\n\
+                "{}\n{}\n{}\nFrozen review preference {} · --review used {}\n{}\n\
                 Approve plan v{n} as written? Approval spends nothing.",
+                self.method(None),
                 self.show_plan(None),
                 requirement(*evaluator_review_required),
                 self.source.review_required,
@@ -205,7 +237,13 @@ impl Review {
     fn heading(&self) -> String {
         let label = match self.handoff() {
             Ok(_) => "approved".into(),
-            Err(Unavailable::Unapproved) => "awaiting review".into(),
+            Err(Unavailable::Unapproved) if self.eligible().is_some() => {
+                "Methodology reviewed · Ready for your decision".into()
+            }
+            Err(Unavailable::Unapproved) => self
+                .assessment(self.number())
+                .map_or("awaiting review", |a| a.assessment.label())
+                .into(),
             Err(Unavailable::Unverified(_)) => "review history could not be verified".into(),
             Err(Unavailable::Unknown(_)) => "latest proposal unknown".into(),
             Err(reason) => reason.to_string(),
@@ -219,40 +257,66 @@ impl Preview {
     pub fn summary(&self) -> String {
         let i = &self.inputs;
 
-        let role = match i.role {
-            Role::Ask => "one question about",
-            Role::Change => "one correction to",
+        let (role, calls) = match i.role {
+            Role::Ask => ("one question about", "one read-only call"),
+            Role::Change => ("one correction to", "up to 2 read-only calls"),
+            Role::Methodology => ("methodology review of", "one read-only call"),
         };
 
-        let previous = self.request.previous.as_ref().map_or_else(
-            || "No prior exchange included.".to_string(),
-            |e| {
-                format!(
-                    "Includes exchange {} · {:?} about v{} · inspect for the exact text.",
+        let mut disclosure =
+            "Shares the frozen brief, plan, selected excerpts and applicable corrections."
+                .to_owned();
+
+        if let Some(discussion) = &self.request.discussion {
+            disclosure.push_str("\nShares this message and any unanswered requests.");
+
+            if let Some(e) = &discussion.previous {
+                disclosure.push_str(&format!(
+                    " Includes exchange {} · {:?} about v{}.",
                     e.number, e.role, e.revision
-                )
-            },
-        );
+                ));
+            }
+
+            if discussion.methodology.is_some() {
+                disclosure
+                    .push_str("\nThe planner also receives the current methodology critique.");
+            }
+
+            disclosure.push_str(&format!("\n{}", field("Researcher message", &i.message)));
+        }
+
+        if i.role == Role::Change {
+            disclosure.push_str("\nOnly if the plan changes, a fresh process reviews the replacement, frozen brief, selected excerpts and applicable corrections. Both calls share the deadline.");
+        }
+
+        if i.role == Role::Methodology {
+            disclosure
+                .push_str("\nA fresh process reviews this exact revision without regenerating it.");
+        }
+
         format!(
-            "Codex · {} · {role} v{} · one read-only call · {} seconds maximum\n\
+            "{}\n{role} v{} · {calls} · {} seconds maximum in total\n\
             {} · plan SHA-256 {}\n\
-            Shares the frozen brief, current plan, selected excerpts, applicable corrections and this message.\n\
-            {previous}\n{}\n\
+            {disclosure}\n\
             Usage may be billed. Cost unknown. No tools authorized. CLI isolation is not guaranteed.\n\
-            [I] Inspect exact inputs   [Enter] Cancel",
-            diagnostic(i.model(), 128),
+            [I] Inspect exact inputs   agents · change assignments   [Enter] Cancel",
+            i.settings.disclosure(i.role.need(), &self.costs),
             self.stamp.revision,
             i.settings.seconds,
             i.role.grant(),
             self.stamp.plan_sha256,
-            field("Researcher message", &i.message),
         )
     }
 
     pub fn inspect(&self) -> Result<String, Error> {
         let request = serde_json::to_string(&self.request)?;
         Ok(format!(
-            "Exact Codex stdin · SHA-256 {}\n{}\nResponse schema · SHA-256 {}\n{}",
+            "Exact {} stdin · SHA-256 {}\n{}\nResponse schema · SHA-256 {}\n{}",
+            self.inputs
+                .settings
+                .runtime
+                .read_only()
+                .map_or("provider", |p| p.label),
             self.inputs.stdin_sha256,
             quote(&request),
             self.inputs.schema_sha256,

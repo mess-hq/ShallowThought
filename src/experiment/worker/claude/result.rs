@@ -11,12 +11,12 @@ use crate::experiment::evaluate::Object;
 use crate::experiment::worker::{Observation, Proposal, Usage, live::ProtocolError};
 
 #[derive(Deserialize)]
-struct ResultMessage {
+struct ResultMessage<T> {
     #[serde(rename = "type")]
     kind: String,
     subtype: String,
     is_error: bool,
-    structured_output: Option<Object<Proposal>>,
+    structured_output: Option<T>,
     result: Option<String>,
     stop_reason: Option<String>,
     num_turns: Option<u64>,
@@ -101,20 +101,6 @@ struct ServerTools {
     web_fetch_requests: Option<u64>,
 }
 
-fn malformed() -> ProtocolError {
-    ProtocolError::Invalid("malformed, incomplete or conflicting Claude result")
-}
-
-fn agree<T: Eq>(left: Option<T>, right: Option<T>) -> Result<Option<T>, ProtocolError> {
-    if let (Some(a), Some(b)) = (&left, &right)
-        && a != b
-    {
-        return Err(malformed());
-    }
-
-    Ok(left.or(right))
-}
-
 impl Counts {
     fn used_tools(&self) -> bool {
         self.web_search_requests.unwrap_or(0) > 0
@@ -153,6 +139,20 @@ impl Counts {
         };
         Ok((usage != Usage::default()).then_some(usage))
     }
+}
+
+fn malformed() -> ProtocolError {
+    ProtocolError::Invalid("malformed, incomplete or conflicting Claude result")
+}
+
+fn agree<T: Eq>(left: Option<T>, right: Option<T>) -> Result<Option<T>, ProtocolError> {
+    if let (Some(a), Some(b)) = (&left, &right)
+        && a != b
+    {
+        return Err(malformed());
+    }
+
+    Ok(left.or(right))
 }
 
 fn classify(text: &str) -> Option<ProtocolError> {
@@ -234,13 +234,13 @@ fn observe(report: Report, requested: &str, obs: &mut Observation) -> Result<boo
     Ok(used_tools)
 }
 
-pub(in crate::experiment::worker) fn decode(
+fn terminal<T: de::DeserializeOwned>(
     requested: &str,
     stdout: &[u8],
     stderr: &[u8],
     success: bool,
     obs: &mut Observation,
-) -> Result<Proposal, ProtocolError> {
+) -> Result<(T, Option<String>), ProtocolError> {
     let stderr_reason = || {
         if success {
             None
@@ -256,7 +256,7 @@ pub(in crate::experiment::worker) fn decode(
         _ => None,
     };
 
-    let Object(result) = serde_json::from_slice::<Object<ResultMessage>>(stdout)
+    let Object(result) = serde_json::from_slice::<Object<ResultMessage<T>>>(stdout)
         .map_err(|_| stderr_reason().unwrap_or_else(malformed))?;
 
     if result.kind != "result" {
@@ -306,11 +306,42 @@ pub(in crate::experiment::worker) fn decode(
         return Err(malformed());
     }
 
-    let Object(proposal) = result
+    let output = result
         .structured_output
-        .ok_or(ProtocolError::Invalid("missing structured Claude proposal"))?;
+        .ok_or(ProtocolError::Invalid("missing structured Claude output"))?;
+    Ok((output, result.result.filter(|s| !s.trim().is_empty())))
+}
 
-    if let Some(text) = result.result.filter(|text| !text.trim().is_empty()) {
+/// Keep the exact inner bytes. Round-tripping through Value here would
+/// silently collapse duplicate keys before the role's strict validator.
+pub(in crate::experiment::worker) fn read_only_message(
+    requested: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    success: bool,
+    obs: &mut Observation,
+) -> Result<String, ProtocolError> {
+    let (raw, repeated) =
+        terminal::<Box<serde_json::value::RawValue>>(requested, stdout, stderr, success, obs)?;
+
+    if !raw.get().starts_with('{') || repeated.is_some_and(|s| s.trim() != raw.get()) {
+        return Err(malformed());
+    }
+
+    Ok(raw.get().to_owned())
+}
+
+pub(in crate::experiment::worker) fn decode(
+    requested: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    success: bool,
+    obs: &mut Observation,
+) -> Result<Proposal, ProtocolError> {
+    let (Object(proposal), repeated) =
+        terminal::<Object<Proposal>>(requested, stdout, stderr, success, obs)?;
+
+    if let Some(text) = repeated {
         // Some builds repeat the answer as a JSON string. A second answer
         // must agree exactly. Never extract a proposal from arbitrary prose.
         let Object(repeated) =
