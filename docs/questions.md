@@ -398,6 +398,7 @@ still has no release.
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
 | `damaged planning record` | Preserve the database and try an intact request by number. |
 | `Review request unavailable` | Check the reason. The plan remains local. You can still inspect or approve a verified current revision without a provider. |
+| `review call already settled` or `cancellation already recorded` | **X** arrived after the reply was saved, or twice. Nothing was written and the history is intact. Press **L** to read the outcome. |
 | `damaged review history` | Preserve the database. You can inspect the readable prefix. No decision or handoff is available for this record. |
 | `unsupported review history version` | Use the build that wrote it. Earlier readable revisions remain available here. |
 | `unsupported planning record version` | A different `tho` wrote that request. Read it with that build. Other requests still open here. |

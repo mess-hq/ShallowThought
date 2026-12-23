@@ -119,13 +119,34 @@ summaries, timing and local decisions stay outside the plan identity.
 
 The [local decision](../src/experiment/planning/review/decision.rs)
 rechecks the displayed draft, proposal, review head, revision, digest
-and decision state in one write transaction. For ST.2j use
-`Review::load(home, proposal_id)` followed immediately by `handoff()`
-on that fresh snapshot, as terminal status does. It returns the exact
-plan with constraints and outstanding permissions, source, decision and
-evaluator review requirement, or why it is unavailable. Never cache a
-receipt as authorization. Approval settles only the design. There is
-no evaluator generation, campaign approval or execution in this path.
+and decision state in one write transaction.
+`Review::load(home, proposal_id)` followed by `handoff()` is a status
+lookup, as the terminal uses it. It returns the exact plan with
+constraints and outstanding permissions, source, decision and evaluator
+review requirement, or why it is unavailable. Approval settles only the
+design. There is no evaluator generation, campaign approval or
+execution in this path.
+
+**A consumer such as ST.2j must not act on that lookup alone.** A
+withdrawal, a draft edit or a newer request can land between the lookup
+and the consumer's own commit. Whatever admits later work must:
+
+1. Derive the review again inside the immediate transaction on
+   `drafts.sqlite3` that records its own intent.
+2. Refuse unless `handoff()` still returns the decision ID and decision
+   SHA-256 that the person saw in the preview.
+3. Record that decision ID, decision SHA-256, plan SHA-256 and source
+   in the intent.
+
+Question, correction and decision admission already work this way in
+[`Submission::check`](../src/experiment/planning/review/calls.rs) and
+`Confirmation::commit`. The recorded link is evidence as well as a
+guard. An approval stops being current when the draft or proposal rows
+change. No review event marks that moment, so only the consumer's
+intent can show that the approval stood at admission. A consumer that
+cannot share that transaction needs a consumption event in the review
+journal under a new event version. Never cache a receipt as
+authorization.
 
 ## Where decisions live
 

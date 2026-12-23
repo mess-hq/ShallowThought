@@ -75,8 +75,12 @@ impl Confirmation {
 }
 
 /// A snapshot of the verified head, including its exact constraints,
-/// outstanding permissions, source and local decision. Never cache it
-/// across a user interaction. A later consumer must read a fresh snapshot.
+/// outstanding permissions, source and local decision. It reports status
+/// and authorizes nothing by itself. A consumer that commits later work
+/// derives the review again inside the transaction that records its own
+/// intent, compares this decision ID and SHA-256 and stores them there.
+/// A draft edit or newer request retires an approval without an event,
+/// so that stored link is the only evidence it stood at admission.
 pub(in crate::experiment) struct Approved<'a> {
     pub source: &'a Source,
     pub revision: &'a Revision,
@@ -102,7 +106,9 @@ pub(in crate::experiment) enum Unavailable<'a> {
 
 impl Review {
     /// This is the only approval lookup, shared with terminal status.
-    /// Use on a fresh `Review::load(home, proposal)` at the point of use.
+    /// On a fresh `Review::load(home, proposal)` it answers a status
+    /// question. Admission of later work calls it again on a review
+    /// derived under its own write transaction, as `commit` does above.
     pub fn handoff(&self) -> Result<Approved<'_>, Unavailable<'_>> {
         if let Some(problem) = &self.problem {
             return Err(Unavailable::Unverified(problem));

@@ -191,11 +191,13 @@ Two initial calls, one question and one correction lead to a locally
 verified approval. No evaluator was prepared. Live conversational
 quality, cost and research value remain unmeasured.
 
-The next steps start from a fresh [verified design lookup](src/experiment/planning/review/decision.rs).
+The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
+That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
+says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. |
+| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and records the decision ID, decision SHA-256 and plan SHA-256. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 
