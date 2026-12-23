@@ -3,7 +3,6 @@
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::path::Path;
 use std::sync::{
     Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
@@ -16,19 +15,21 @@ use super::{
 };
 use crate::experiment::{
     process::Status,
+    service::HomeLock,
     store::now_ms,
     worker::{Launch, ReadOnlyReply, ReadOnlyWorkspace},
 };
 
 pub(in crate::experiment) struct Active {
     pub id: String,
+    pub draft: String,
     job: Arc<Job>,
     handle: JoinHandle<Result<(), Error>>,
 }
 
 impl Active {
     pub fn start(
-        home: &Path,
+        lock: &HomeLock,
         submission: Submission,
         owner: &str,
         build: &str,
@@ -36,9 +37,10 @@ impl Active {
         // Bind both clocks. A wall-clock correction during admission
         // cannot extend a short operator ceiling to the system maximum.
         let start = Instant::now();
-        let journal = Journal::admit(home, &submission, owner, build)?;
+        let journal = Journal::admit(lock.dir(), &submission, owner, build)?;
         let deadline = start + Duration::from_secs(journal.record.inputs.seconds);
         let id = submission.inputs.id.clone();
+        let draft = submission.inputs.draft_id.clone();
         let job = Arc::new(Job {
             journal: Mutex::new(journal),
             cancel: AtomicBool::new(false),
@@ -50,7 +52,12 @@ impl Active {
         let handle = thread::Builder::new()
             .name("planning".into())
             .spawn(move || worker.run(submission.excerpts))?;
-        Ok(Self { id, job, handle })
+        Ok(Self {
+            id,
+            draft,
+            job,
+            handle,
+        })
     }
 
     pub fn cancel(&self) -> Result<(), Error> {

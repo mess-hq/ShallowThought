@@ -516,7 +516,9 @@ process tree and any effects independently. Neither lock release, a PID,
 nor deadline expiry establishes that it stopped. Never signal a remembered
 PID. There is no force release. Only after accounting for all work and
 preserving the evidence should you retire that environment and authorize
-a new experiment in a fresh one.
+a new experiment in a fresh one. A lost planning call is the one exception.
+No later step uses its output, so you can [record your accounting](docs/questions.md#account-for-a-lost-call)
+from its draft and keep the home.
 
 For normal cleanup, check every mapped run and copy any bundles you want
 to keep. Once all work is accounted for, stop the daemon. Copy

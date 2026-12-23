@@ -1,5 +1,7 @@
 //! Admission and replay with injected paths. No ambient settings or tools.
 
+mod compat;
+mod recovery;
 mod responses;
 
 use std::fs;
@@ -14,7 +16,8 @@ use super::{
 };
 use crate::experiment::{
     process::Status,
-    session::drafts::{self, Local},
+    service::HomeLock,
+    session::drafts::Local,
     worker::{Observation, ReadOnlyReply},
 };
 
@@ -83,6 +86,11 @@ impl Lab {
 
     fn admit(&self, submission: &Submission) -> Result<Journal, Error> {
         Journal::admit(&self.home, submission, "test-owner", "test-build")
+    }
+
+    // Hold the owner's lock only for the call. Readers probe it afterwards.
+    fn reconcile(&self) -> Option<Hold> {
+        reconcile(&HomeLock::held(&self.home))
     }
 
     fn history(&self) -> Result<Option<History>, Error> {
@@ -161,17 +169,11 @@ fn authorization_covers_the_job_scope_operator_transport_and_budget() {
         assert!(lab.history().unwrap().is_none());
     }
 
-    assert_eq!(
-        drafts::format(&journal::open(&lab.home).unwrap()).unwrap(),
-        1
-    );
+    assert!(!journal::exists(&journal::open(&lab.home).unwrap()).unwrap());
     lab.admit(&job).unwrap();
-    assert_eq!(
-        drafts::format(&journal::open(&lab.home).unwrap()).unwrap(),
-        2
-    );
+    assert!(journal::exists(&journal::open(&lab.home).unwrap()).unwrap());
     assert!(lab.admit(&job).is_err());
-    assert!(!reconcile(&lab.home).unwrap());
+    assert_eq!(lab.reconcile(), None);
     assert!(lab.admit(&job).is_err());
     assert_eq!(
         lab.history().unwrap().unwrap().record.stop,
@@ -252,7 +254,15 @@ fn owner_loss_fences_the_old_writer_even_if_a_late_answer_is_valid() {
         .unwrap();
     writer.save().unwrap();
     let id = writer.record.attempts[0].id.clone();
-    assert!(reconcile(&lab.home).unwrap());
+    let hold = lab.reconcile().unwrap();
+    assert_eq!(
+        hold,
+        Hold::Unsettled {
+            draft: lab.draft.id.clone(),
+            proposal: job.inputs.id.clone(),
+        }
+    );
+    assert!(hold.to_string().contains(&lab.draft.id), "{hold}");
     writer
         .record
         .complete(

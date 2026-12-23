@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 
 use super::super::service::{self, HomeAccess};
-use super::super::store;
+use super::super::{planning, store};
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
@@ -247,7 +247,7 @@ fn connect(home: &Path, extra: OpenFlags) -> Result<Connection, Error> {
 }
 
 // Zero is a file whose first commit never happened.
-pub(in crate::experiment) fn format(db: &Connection) -> Result<i64, Error> {
+fn format(db: &Connection) -> Result<i64, Error> {
     let format = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
     if !(0..=FORMAT).contains(&format) {
@@ -290,16 +290,10 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
     }
 
     if format(db)? == 1 {
-        db.execute_batch(
-            "ALTER TABLE drafts ADD COLUMN directory_id TEXT;
-            CREATE TABLE proposals(
-                id TEXT PRIMARY KEY, draft TEXT NOT NULL, number INTEGER NOT NULL,
-                held INTEGER NOT NULL CHECK(held IN (0,1)), sha256 TEXT NOT NULL,
-                body BLOB NOT NULL, UNIQUE(draft,number)
-            ) STRICT;
-            CREATE UNIQUE INDEX planning_slot ON proposals(held) WHERE held=1;
-            PRAGMA user_version=2;",
-        )?;
+        // The proposal journal owns its tables. Both arrive with format 2.
+        db.execute_batch("ALTER TABLE drafts ADD COLUMN directory_id TEXT;")?;
+        planning::migrate(db)?;
+        db.execute_batch("PRAGMA user_version=2;")?;
     }
 
     Ok(())

@@ -1,7 +1,7 @@
 //! Discovery never launches. Managed requests may start or cooperatively
 //! replace an owner, but the startup handshake contains no experiment action.
 
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::lock::unowned;
 use super::transport::{Failure, Identity, UNKNOWN, call};
 use super::{
     Error, HomeAccess, Ready, Reply, Request, SOCKET, TIMEOUT, executable, home, invalid, protocol,
@@ -149,12 +150,8 @@ enum State {
 }
 
 fn probe(dir: &Path, until: Instant) -> Result<State, Error> {
-    let lock = File::open(dir)?;
-
-    match lock.try_lock_shared() {
-        Ok(()) => return Ok(State::Offline(lock)),
-        Err(TryLockError::WouldBlock) => {}
-        Err(TryLockError::Error(e)) => return Err(e.into()),
+    if let Some(lock) = unowned(dir)? {
+        return Ok(State::Offline(lock));
     }
 
     let Ok(identity) = Identity::read(dir) else {

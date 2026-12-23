@@ -38,6 +38,7 @@ ID. If the runs cannot be listed, the session says so and you can still write.
 | **V** or **V N** | Read the latest request or request number N and its sources. |
 | **L** | Reload the saved draft and planning status. |
 | **X** | Ask the owner to cancel the active request shown on this draft. |
+| **A** | Record that you accounted for a call whose result was lost. Shown only for such a call. |
 | **Enter** | Finish and choose whether to make a reusable copy. |
 
 A review request is a preference for later planning. Withdrawing it, or
@@ -256,9 +257,34 @@ device and inode when available. Older drafts have only a path, so check
 the checkout and preview carefully. Prefer **B** if unsure.
 
 There is no individual delete command. Deleting `drafts.sqlite3` loses all
-drafts, proposals and any outstanding planning intent. Before retiring a
-private home, account for every attempt, stop the owner, close all clients
-and preserve the evidence. Follow the [cleanup guidance](../README.md#troubleshooting-managed-experiments).
+drafts and proposals. It is never needed to release the slot. A lost call
+travels with the database and is [closed from its draft](#account-for-a-lost-call)
+in any home. Before retiring a private home, account for every attempt,
+stop the owner, close all clients and preserve the evidence. Follow the
+[cleanup guidance](../README.md#troubleshooting-managed-experiments).
+
+## Account for a lost call
+
+If the owner dies while a call is running, or cannot save its result, the
+request reads `Do not retry`. The call may have reached Codex and may have
+been billed, and its worker may still be running. Until someone accounts
+for it, the execution slot refuses every new planning request and run, and
+each refusal names the draft.
+
+1. Reopen that draft and read **V**. The lost call shows no settlement,
+   usage or observed model.
+2. Check for a surviving worker yourself. Neither a PID, lock release nor
+   an elapsed deadline proves it stopped. Never signal a remembered PID.
+   Review what the request could disclose and check the provider's usage
+   for that period.
+3. Press **A**, read the statement and type the fresh code. Enter alone
+   records nothing.
+
+The record says only that you accounted for the call. The call keeps no
+result, its usage and cost stay unknown, and nothing is retried. The slot
+is released. A new proposal needs its own preview and grant. This applies
+to planning calls alone. A run with an [unconfirmed launch](../README.md#troubleshooting-managed-experiments)
+still has no release.
 
 ## If something goes wrong
 
@@ -267,9 +293,12 @@ and preserve the evidence. Follow the [cleanup guidance](../README.md#troublesho
 | `Planning unavailable` | Check the private Codex settings, absolute PATH entries and original directory. Try **B** when project access is unavailable. |
 | `receipt unconfirmed` | Reopen the draft and check the saved request before considering any further action. |
 | `interrupted before dispatch` | Inspect the settled calls with **V**. A successor records the interruption and never launches the next call. A new request needs a fresh grant. |
-| `Do not retry` | An intent lacks confirmed settlement. Preserve the private home and account for any process, disclosure and cost independently. The slot stays blocked. Never signal a remembered PID. |
+| `Do not retry` | A call lacks confirmed settlement. Preserve the private home and account for any process, disclosure and cost independently. Never signal a remembered PID. The slot stays blocked until you [record that with **A**](#account-for-a-lost-call). |
+| `holds the execution slot` | Reopen the draft the message names. Wait or cancel with **X** if planning is active, or account for a lost call with **A**. |
+| `cannot check planning history` | The reason follows. Preserve `drafts.sqlite3`, fix the storage problem or use the build that wrote it, then restart the owner. Nothing runs while the history is unreadable. |
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
-| `damaged planning record` or an unsupported version | Preserve the database and try an intact request by number with the original build. |
+| `damaged planning record` | Preserve the database and try an intact request by number. |
+| `unsupported planning record version` | A different `tho` wrote that request. Read it with that build. Other requests still open here. |
 | `Not saved` | The reason follows. Nothing changed on disk. Fix it and enter the text again. |
 | `Recent drafts unavailable` | Check the private home. It must be your own directory with mode 0700, not a symlink. If the database is damaged, preserve it and account for active work before moving anything. |
 | `a newer tho wrote these drafts` | Use that version. An older one leaves the file alone. |

@@ -2,6 +2,7 @@
 //! new submission or explicit trusted control can authorize execution.
 
 mod client;
+mod lock;
 mod owner;
 mod registry;
 mod server;
@@ -22,6 +23,7 @@ use super::{Error, Source, planning, process, store};
 use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
+pub(super) use lock::{HomeLock, owner_absent};
 pub(crate) use server::serve;
 pub(crate) use terminal::{attach, run};
 pub(super) use terminal::{check, emit, foreground, input, observe, recent};
@@ -91,6 +93,7 @@ pub(crate) enum Request {
     Retire,
     Planning(Box<planning::Submission>),
     CancelPlanning(String),
+    SettlePlanning(String),
     Submit {
         submission: Source,
         out: PathBuf,
@@ -126,7 +129,7 @@ impl Request {
     /// For idempotent reads there is no submission to reconcile.
     fn lost_receipt(&self, repeated: bool) -> Result<bool, Error> {
         match self {
-            Self::Planning(_) | Self::CancelPlanning(_) => Err(invalid(
+            Self::Planning(_) | Self::CancelPlanning(_) | Self::SettlePlanning(_) => Err(invalid(
                 "planning receipt unconfirmed. Reopen the draft and check its history before any new request",
             )),
             Self::Control { id, .. } => Err(invalid(format!(
@@ -298,6 +301,13 @@ pub(super) fn cancel_planning(id: &str) -> Result<(), Error> {
     match client::managed(&Request::CancelPlanning(id.into()))? {
         Reply::Planning(saved) if saved == id => Ok(()),
         _ => Err(invalid("cancellation unconfirmed. Reopen the draft")),
+    }
+}
+
+pub(super) fn settle_planning(id: &str) -> Result<(), Error> {
+    match client::managed(&Request::SettlePlanning(id.into()))? {
+        Reply::Planning(saved) if saved == id => Ok(()),
+        _ => Err(invalid("record unconfirmed. Reopen the draft")),
     }
 }
 

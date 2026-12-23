@@ -104,8 +104,8 @@ class Window:
             self.child.wait(timeout=10)
 
 
-def code(text):
-    return re.search(r"Type (\d+) to allow", text).group(1)
+def code(text, purpose="allow"):
+    return re.search(rf"Type (\d+) to {purpose}", text).group(1)
 
 
 def draft_id(text):

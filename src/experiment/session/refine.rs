@@ -21,8 +21,8 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let mut outcome = Outcome::new(opening);
 
         loop {
-            let (history, cancel_id) = self.history(&draft);
-            let text = outcome.render(&draft, self.place.directory.as_deref(), &history);
+            let planning = self.history(&draft);
+            let text = outcome.render(&draft, self.place.directory.as_deref(), &planning.text);
             let key = self.ask(&text, CARET)?;
 
             let edited = match key.trim().to_ascii_lowercase().as_str() {
@@ -58,10 +58,14 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     continue;
                 }
                 "x" => {
-                    outcome.headline = match &cancel_id {
+                    outcome.headline = match &planning.cancel {
                         Some(id) => self.cancel_proposal(id),
                         None => "No active planning request to cancel".into(),
                     };
+                    continue;
+                }
+                "a" => {
+                    outcome.headline = self.account_proposal(planning.unsettled.as_deref())?;
                     continue;
                 }
                 key if key == "v" || key.starts_with("v ") => {

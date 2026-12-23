@@ -1,18 +1,20 @@
 //! Bounded one-request connections. Read and write only what fits now.
 //! An observer never holds the execution guard while waiting for a pipe.
 
-use std::fs::{self, File, TryLockError};
+use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use super::{
-    Error, MAX_FRAME, MAX_RESPONSE, Message, Ready, Reply, Request, SOCKET, TIMEOUT, invalid,
+    Error, HomeLock, MAX_FRAME, MAX_RESPONSE, Message, Ready, Reply, Request, SOCKET, TIMEOUT,
+    invalid,
     owner::Owner,
     private_home, protocol,
     transport::{self, Identity, UNKNOWN},
@@ -44,19 +46,15 @@ struct Endpoint {
     listener: UnixListener,
     path: PathBuf,
     identity: Identity,
-    _lock: File,
+    // Declared last. The owner's copy goes first and this one after the socket.
+    lock: Arc<HomeLock>,
 }
 
 impl Endpoint {
     fn bind(dir: &Path) -> Result<Option<Self>, Error> {
-        let lock = File::open(dir)?;
-
-        match lock.try_lock() {
-            Ok(()) => {}
-            // Another candidate won or an offline reader still holds a snapshot.
-            Err(TryLockError::WouldBlock) => return Ok(None),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
-        }
+        let Some(lock) = HomeLock::acquire(dir)? else {
+            return Ok(None);
+        };
 
         let path = dir.join(SOCKET);
 
@@ -87,8 +85,16 @@ impl Endpoint {
             listener,
             path,
             identity,
-            _lock: lock,
+            lock: Arc::new(lock),
         }))
+    }
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        if self.identity.matches(&self.path) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -106,14 +112,6 @@ fn failed_bind_leaves_a_replacement_socket_alone() {
     let _replacement = UnixListener::bind(&path).unwrap();
     drop(guard);
     UnixStream::connect(&path).unwrap();
-}
-
-impl Drop for Endpoint {
-    fn drop(&mut self) {
-        if self.identity.matches(&self.path) {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
 }
 
 const IDLE: Duration = Duration::from_secs(600);
@@ -254,7 +252,7 @@ pub(crate) fn serve(build: &str, stop: &AtomicBool) -> Result<(), Error> {
         instance: endpoint.identity.instance.clone(),
     };
     let mut service = Service {
-        owner: Owner::open(&dir, build, &ready.instance)?,
+        owner: Owner::open(Arc::clone(&endpoint.lock), build, &ready.instance)?,
         ready,
         idle_since: Instant::now(),
         observer_until: Instant::now(),

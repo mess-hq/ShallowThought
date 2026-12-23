@@ -1,5 +1,9 @@
 //! A planning turn has no tool, evaluator, spending or approval vocabulary.
 //! Preserve the exact final message and rederive its disposition on read.
+//!
+//! Every saved v1 reply is judged again by these rules, so they are frozen
+//! along with the instructions, both schemas, `worker::reviewable` and
+//! `evaluate::Object`. A different rule needs a new contract version.
 
 use serde::{Deserialize, Serialize};
 

@@ -22,6 +22,9 @@ pub(super) enum Stop {
     Expired,
     Interrupted,
     Uncertain,
+    /// A person recorded that they accounted for an unsettled call. Its
+    /// result, usage and cost stay unknown, and it releases the slot.
+    Accounted,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -83,7 +86,18 @@ impl Record {
     }
 
     pub fn held(&self) -> bool {
-        self.outstanding() || self.next().is_some()
+        self.stop != Some(Stop::Accounted) && (self.outstanding() || self.next().is_some())
+    }
+
+    /// The only way out of an unsettled call. The attempt keeps no
+    /// completion, so nothing recorded here can pass for a result.
+    pub fn account(&mut self) -> Result<(), Error> {
+        if self.stop != Some(Stop::Uncertain) || !self.outstanding() {
+            return Err(unsettled());
+        }
+
+        self.stop = Some(Stop::Accounted);
+        Ok(())
     }
 
     pub fn begin(&mut self, role: Role, started_ms: u64) -> Result<(), Error> {
@@ -117,7 +131,7 @@ impl Record {
             .filter(|a| a.id == id && a.completion.is_none())
             .ok_or_else(damaged)?;
 
-        if self.stop == Some(Stop::Uncertain) {
+        if matches!(self.stop, Some(Stop::Uncertain | Stop::Accounted)) {
             return Err(damaged());
         }
 
@@ -158,20 +172,22 @@ impl Record {
     /// travelling with the record provides integrity, never authenticity.
     pub fn verify(&self) -> Result<(), Error> {
         if self.version != 1 {
-            return Err(invalid("unsupported planning record version"));
+            return Err(unsupported());
         }
 
         let inputs = &self.inputs;
 
-        if !inputs.valid()
+        // Integrity and order only. Admission policy applied once, when the
+        // owner accepted the request, and may have changed since.
+        if !inputs.consistent()
             || !self.grant.check(inputs)
             || self.owner.is_empty()
             || self.build.is_empty()
-            || self.deadline_ms.checked_sub(self.accepted_ms) != Some(inputs.seconds * 1000)
+            || self.deadline_ms.checked_sub(self.accepted_ms) != inputs.seconds.checked_mul(1000)
             || self.attempts.len() > inputs.calls
             || (self.stop == Some(Stop::Interrupted)
                 && self.attempts.last().is_some_and(|t| t.selected().is_none()))
-            || (self.stop == Some(Stop::Uncertain) && !self.outstanding())
+            || (matches!(self.stop, Some(Stop::Uncertain | Stop::Accounted)) && !self.outstanding())
             || (self.outstanding() && matches!(self.stop, Some(Stop::Expired | Stop::Interrupted)))
         {
             return Err(damaged());
@@ -320,6 +336,14 @@ impl Completion {
 
         Ok(())
     }
+}
+
+pub(super) fn unsettled() -> Error {
+    invalid("no unsettled planning call to account for. Reopen the draft")
+}
+
+pub(super) fn unsupported() -> Error {
+    invalid("unsupported planning record version. Use the tho build that wrote it")
 }
 
 pub(super) fn damaged() -> Error {
