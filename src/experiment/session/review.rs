@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::sync::atomic::Ordering;
 
-use super::{CARET, EARLY, Leave, Runs, Session, Source, Step, problem, service};
+use super::{CARET, Draft, EARLY, Leave, Runs, Session, Source, Step, problem, service};
 use crate::experiment::planning::{
     History, Task,
     review::{Choice, Preview, Review, Role},
@@ -157,6 +157,28 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             Ok(id) => format!("Approval recorded · {id}"),
             Err(error) => problem("Decision not confirmed. Check the saved history", &error),
         })
+    }
+
+    /// The approval that saving this draft again, or planning from it,
+    /// would retire. Read it now, because another terminal may have
+    /// approved since the menu was drawn. This catches a slip and is no
+    /// lock. A deliberate edit still retires an approval recorded later.
+    pub(super) fn standing_approval(&self, draft: &Draft) -> Option<String> {
+        History::load(&self.library.home, &draft.id, None)
+            .ok()
+            .flatten()?
+            .review?
+            .standing()
+    }
+
+    /// False keeps the approval and leaves the draft as it was saved.
+    pub(super) fn retire(&mut self, approval: &str) -> Step<bool> {
+        let prompt = format!(
+            "Saving this edit retires {approval}\n\
+            The plan stays readable. A new approval needs a new proposal."
+        );
+        let reply = self.review_code(&prompt, "save the edit and retire this approval")?;
+        Ok(reply == Response::Confirm)
     }
 
     /// A consumed or refused line always ends this preview. Inspection

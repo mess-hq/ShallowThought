@@ -110,3 +110,44 @@ fn bad_proposal_ids_return_to_the_prompt_without_creating_another_question() {
     assert!(text.contains("Back to draft"));
     assert_eq!(lab.only().brief.question(), "Why?");
 }
+
+#[test]
+fn an_edit_names_the_approval_and_retires_it_only_with_its_own_code() {
+    let lab = Lab::new();
+    let id = original(&lab);
+    let view = || Review::load(&lab.path("home"), &id).unwrap();
+    lab.type_in(&[&id, "approve", "4824821", "q"]);
+    let decision = view().handoff().unwrap().decision.id.clone();
+    let saved = lab.only();
+
+    let kept = lab.type_in(&[&id, "back", "r", "", "q"]);
+    assert!(kept.contains(&format!("retires approval {decision} of plan v1")));
+    assert!(kept.contains("Type 4824821 to save the edit and retire this approval"));
+    assert!(kept.contains("Nothing changed. Approval kept"));
+    assert_eq!(lab.only(), saved);
+
+    // New words are discarded with a wrong reply, an old code or a yes.
+    for reply in ["y", "4824820", "4824822"] {
+        let text = lab.type_in(&[&id, "back", "e", "Why now?", reply, "q"]);
+        assert!(text.contains("Nothing changed. Approval kept"), "{reply}");
+        assert_eq!(lab.only(), saved, "{reply}");
+    }
+
+    assert_eq!(view().handoff().unwrap().decision.id, decision);
+
+    let retired = lab.type_in(&[&id, "back", "r", "4824821", "q"]);
+    assert!(retired.contains("Draft saved locally"));
+    assert_eq!(lab.only().revision, saved.revision + 1);
+    assert!(!view().current() && view().handoff().is_err());
+    assert!(lab.runs.calls.borrow().is_empty());
+}
+
+#[test]
+fn an_edit_without_an_approval_saves_without_a_second_prompt() {
+    let lab = Lab::new();
+    let id = original(&lab);
+    let text = lab.type_in(&[&id, "back", "r", "q"]);
+    assert!(!text.contains("retires approval"));
+    assert!(!text.contains("to save the edit"));
+    assert_eq!(lab.only().revision, 2);
+}

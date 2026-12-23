@@ -9,6 +9,7 @@ use super::{
 
 const UNCHANGED: &str = "Nothing changed";
 const SAVED: &str = "Draft saved locally";
+const KEPT: &str = "Nothing changed. Approval kept";
 const SUPERSEDED: &str = "\
 Not saved. This draft was changed in another terminal, and that newer version is intact.
 Type L to load it, then make your change again.";
@@ -101,12 +102,29 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             };
 
             outcome = match edited {
+                Ok(brief) if self.keeps_approval(&draft, &brief)? => Outcome {
+                    headline: KEPT.into(),
+                    ..outcome
+                },
                 Ok(brief) => self.commit(&mut draft, &brief, outcome.stale),
                 Err(error) => Outcome {
                     headline: problem(UNCHANGED, &error),
                     ..outcome
                 },
             };
+        }
+    }
+
+    // Every edit bumps the revision, which makes the current proposal
+    // historical for good. Ask before an approval goes with it.
+    fn keeps_approval(&mut self, draft: &Draft, brief: &Brief) -> Step<bool> {
+        if *brief == draft.brief {
+            return Ok(false);
+        }
+
+        match self.standing_approval(draft) {
+            Some(approval) => Ok(!self.retire(&approval)?),
+            None => Ok(false),
         }
     }
 

@@ -51,9 +51,13 @@ ID. If the runs cannot be listed, the session says so and you can still write.
 | **A** | Record that you accounted for a call whose result was lost. Shown only for such a call. |
 | **Enter** | Finish and choose whether to make a reusable copy. |
 
-**R** edits the draft preference. An edit retires any earlier approval.
-Neither setting approves anything. To revoke a decision while keeping
-the same brief and sources, use `withdraw` in [plan review](#review-a-plan).
+**R** edits the draft preference. An edit with **E**, **C**, **W** or
+**R** retires any earlier approval for good, even if you undo the edit.
+When the current plan is approved, the edit first names that decision
+and waits for a new code. Enter keeps the approval and discards the
+edit. Neither setting approves anything. To revoke a decision while
+keeping the same brief and sources, use `withdraw` in
+[plan review](#review-a-plan).
 
 `tho` confirms a change only after it is on disk. If the terminal
 closes or the machine stops, the last confirmed version reopens. In normal
@@ -236,8 +240,12 @@ Any still-unapplied request is excluded. Type the new code only if that
 exact version is acceptable. A pending correction blocks approval. If
 another terminal changes the draft, proposal, plan or decision, reload
 and inspect again. A new proposal request retires the previous one, even
-if the new attempt later fails. Older versions and decisions stay in
-history. A receipt never transfers to a different draft or plan.
+if the new attempt later fails. The **G** preview names an approval it
+would retire directly above its code. A draft edit asks for a code of
+its own. Both read the saved decision when you press the key. They
+catch a slip and lock nothing, so check a second terminal yourself.
+Older versions and decisions stay in history. A receipt never transfers
+to a different draft or plan.
 
 The receipt names the local human decision, time, plan and proposal
 digests. Evaluator review is required if the frozen brief requested it

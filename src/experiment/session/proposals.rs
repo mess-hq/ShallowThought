@@ -147,7 +147,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             Err(e) => return Ok(problem("Planning unavailable", &e)),
         };
 
-        if !self.allow(&preview)? {
+        if !self.allow(&preview, draft)? {
             return Ok(CANCELLED.into());
         }
 
@@ -167,9 +167,23 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
     }
 
-    fn allow(&mut self, preview: &Preview) -> Step<bool> {
+    // A newer request makes the current proposal historical as soon as it
+    // is admitted. The planning code is the only confirmation.
+    fn disclosure(&self, preview: &Preview, draft: &Draft) -> String {
+        let summary = preview.summary();
+
+        match self.standing_approval(draft) {
+            Some(approval) => format!(
+                "{summary}\nGranting this request retires {approval}, even if the request fails."
+            ),
+            None => summary,
+        }
+    }
+
+    fn allow(&mut self, preview: &Preview, draft: &Draft) -> Step<bool> {
         loop {
-            self.present(&preview.summary(), EARLY)?;
+            let summary = self.disclosure(preview, draft);
+            self.present(&summary, EARLY)?;
             let code = self.fresh_code();
             self.show(&format!(
                 "Type {code} to allow this Codex planning request.\n{CARET}"

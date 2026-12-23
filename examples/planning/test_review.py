@@ -185,6 +185,22 @@ class Review(unittest.TestCase):
         self.assertEqual(self.events(), [])
         self.assertEqual(len(lab.calls()), 2)
 
+    def test_edit_and_new_request_name_the_approval_they_would_retire(self):
+        window = self.start()
+        self.confirm(window)
+        decision = self.events()[0]["entry"]["decision"]["id"]
+        window.enter("back", "Plan v1 · approved")
+        guard = window.enter("r", "to save the edit and retire this approval")
+        self.assertIn(f"retires approval {decision} of plan v1", guard)
+        window.enter("", "Nothing changed. Approval kept")
+        request = window.preview("b")
+        self.assertIn(f"retires approval {decision} of plan v1", request)
+        self.assertIn("even if the request fails", request)
+        window.enter("", "Planning cancelled. No request sent")
+        self.assertIn("Plan v1 · approved", self.reopen().transcript)
+        self.assertEqual(len(self.events()), 1)
+        self.assertEqual(len(self.lab.calls()), 2)
+
     def test_ask_is_never_authority_and_change_requires_withdrawal(self):
         window = self.start(False)
         self.confirm(window)

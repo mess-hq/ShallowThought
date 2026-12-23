@@ -113,7 +113,9 @@ ID. Opening a saved draft leaves its review preference alone.
 The receipt settles the design only. Later evaluator review is required
 if the frozen question requested it or you used `--review` to approve.
 Code generation and experimental execution still need separate permission.
-Use `back` to return to the draft, or `q` to leave.
+Use `back` to return to the draft, or `q` to leave. Editing that draft or
+requesting a new proposal retires the approval for good. `tho` names the
+decision first, and an edit needs its own code.
 
 **Enter** finishes and offers a reusable copy. Keeping the question private
 is the default. Choose **P** for a project copy or **M** for a personal
