@@ -16,6 +16,13 @@ const CANCELLED: &str = "Cancelled. No request sent.";
 const UNAVAILABLE: &str = "Perspectives unavailable";
 const NO_POOL: &str = "No research pool chosen. Add [pools.NAME] to private environment.toml, or type agents to choose one. The plan is unchanged.";
 
+enum Choice {
+    Agents(Vec<String>),
+    /// The pool moved. Show the current one and wait for a new answer.
+    Again,
+    Nobody(String),
+}
+
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     pub(super) fn perspectives(&mut self, review: &Review) -> Step<String> {
         if let Err(error) = review.check_round() {
@@ -39,8 +46,10 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 Err(error) => return Ok(problem(UNAVAILABLE, &error)),
             };
 
-            let Some(names) = self.recipients(&roster)? else {
-                return Ok(CANCELLED.into());
+            let names = match self.recipients(&roster)? {
+                Choice::Agents(names) => names,
+                Choice::Again => continue,
+                Choice::Nobody(reason) => return Ok(reason),
             };
 
             let preview =
@@ -59,18 +68,28 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
     }
 
-    /// Refuse an answer that cannot be met in full and let the person
-    /// choose again. Never ask fewer agents than they named.
-    fn recipients(&mut self, roster: &Roster) -> Step<Option<Vec<String>>> {
+    /// An answer refers to the pool on screen. Check that it still holds
+    /// before reading a name or number, and never carry one into another
+    /// pool. Then meet the whole answer or ask again.
+    fn recipients(&mut self, roster: &Roster) -> Step<Choice> {
         loop {
             let answer = self.ask(&roster.prompt(), CARET)?;
 
             if answer.trim().is_empty() {
-                return Ok(None);
+                return Ok(Choice::Nobody(CANCELLED.into()));
+            }
+
+            match roster.moved(&self.library.home) {
+                Ok(None) => {}
+                Ok(Some(changes)) => {
+                    self.show(&format!("{changes}\n"))?;
+                    return Ok(Choice::Again);
+                }
+                Err(error) => return Ok(Choice::Nobody(problem(UNAVAILABLE, &error))),
             }
 
             match roster.choose(&answer) {
-                Ok(names) => return Ok(Some(names)),
+                Ok(names) => return Ok(Choice::Agents(names)),
                 Err(error) => self.show(&format!("{}\n", problem("Not chosen", &error)))?,
             }
         }

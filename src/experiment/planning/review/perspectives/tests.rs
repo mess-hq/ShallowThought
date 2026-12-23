@@ -1,5 +1,6 @@
 //! Settle rounds with injected replies in any order. No process starts.
 
+mod choice;
 mod recovery;
 
 use std::fs;
@@ -80,11 +81,15 @@ fn launch(lab: &Lab, name: &str) -> Launch {
 
 fn preview(lab: &Lab, answer: &str) -> Result<Preview, Error> {
     let review = lab.read();
-    let path = lab.home.clone().into_os_string();
-    let roster = Roster::read(&lab.home, review.draft(), &path)?.unwrap();
+    let roster = roster(lab);
     let names = roster.choose(answer)?;
     let launches = names.iter().map(|name| launch(lab, name)).collect();
-    Preview::freeze(&review, &lab.home, QUESTION, roster, &names, launches, path)
+    Preview::freeze(&review, &lab.home, QUESTION, roster, &names, launches)
+}
+
+fn roster(lab: &Lab) -> Roster {
+    let path = lab.home.clone().into_os_string();
+    Roster::read(&lab.home, &lab.draft, path).unwrap().unwrap()
 }
 
 fn admit(lab: &Lab, job: &Submission) -> Result<(Journal, Request), Error> {
@@ -217,8 +222,7 @@ fn every_agent_gets_one_input_without_peers_plan_critique_or_notes() {
 #[test]
 fn a_group_is_chosen_whole_or_not_at_all() {
     let lab = pooled();
-    let path = lab.home.clone().into_os_string();
-    let mut roster = Roster::read(&lab.home, &lab.draft, &path).unwrap().unwrap();
+    let mut roster = roster(&lab);
     assert_eq!(roster.choose("third, 1").unwrap(), ["first", "third"]);
     assert_eq!(roster.choose("2").unwrap(), ["second"]);
 

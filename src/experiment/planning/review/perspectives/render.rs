@@ -5,6 +5,7 @@ mod results;
 use super::{
     Preview, Roster,
     contract::{GRANT, SCHEMA},
+    roster::Candidate,
 };
 use crate::experiment::{
     Error,
@@ -39,21 +40,96 @@ impl Roster {
     }
 
     fn row(&self, index: usize) -> String {
-        let width = self.agents.iter().map(|a| a.name.len()).max().unwrap_or(0);
         let agent = &self.agents[index];
-        format!(
-            "{:<width$}  {} · cost {}",
-            agent.name,
-            agent.assignment,
-            agent.cost.name()
-        )
+        self.aligned(&agent.name, &agent.terms())
+    }
+
+    fn aligned(&self, name: &str, terms: &str) -> String {
+        let width = self.agents.iter().map(|a| a.name.len()).max().unwrap_or(0);
+        format!("{name:<width$}  {terms}")
+    }
+
+    /// Name each difference, so a person need not compare two lists.
+    pub(super) fn changes(&self, now: Option<&Self>) -> String {
+        let mut lines = vec![
+            "The pool changed while you were choosing. Your answer was not used. No request sent."
+                .to_owned(),
+        ];
+
+        let Some(now) = now else {
+            lines.push("No research pool is chosen now.".into());
+            return lines.join("\n");
+        };
+
+        let find = |roster: &'_ Self, name: &str| {
+            let agent = roster.agents.iter().find(|a| a.name == name)?;
+            let blocked = agent.problem.as_ref().map_or("", |_| " · unavailable");
+            Some(format!("{}{blocked}", agent.terms()))
+        };
+
+        if self.pool != now.pool {
+            lines.push(format!("  pool · {} → {}", self.pool, now.pool));
+        }
+
+        for Candidate { name, .. } in &self.agents {
+            match (find(self, name), find(now, name)) {
+                (Some(old), Some(new)) if old != new => {
+                    lines.push(format!("  {name} · {old} → {new}"));
+                }
+                (_, None) => lines.push(format!("  {name} · removed")),
+                _ => {}
+            }
+        }
+
+        for Candidate { name, .. } in &now.agents {
+            if let (None, Some(new)) = (find(self, name), find(now, name)) {
+                lines.push(format!("  {name} · added · {new}"));
+            }
+        }
+
+        let (before, after) = (self.shared(now), now.shared(self));
+
+        if before != after {
+            lines.push(format!(
+                "  order · {} → {}",
+                before.join(", "),
+                after.join(", ")
+            ));
+        }
+
+        if self.limit != now.limit {
+            lines.push(format!("  up to {} at once → {}", self.limit, now.limit));
+        }
+
+        if lines.len() == 1 {
+            lines.push(
+                "The listed agents look the same. Other private settings or this draft's agent choices changed."
+                    .into(),
+            );
+        }
+
+        lines.join("\n")
+    }
+
+    fn shared(&self, other: &Self) -> Vec<&str> {
+        self.agents
+            .iter()
+            .map(|a| a.name.as_str())
+            .filter(|name| other.agents.iter().any(|b| b.name == *name))
+            .collect()
+    }
+}
+
+impl Candidate {
+    fn terms(&self) -> String {
+        format!("{} · cost {}", self.assignment, self.cost.name())
     }
 }
 
 impl Preview {
+    /// Every selected row comes from the assignments the grant binds.
     pub fn summary(&self) -> String {
         let terms = &self.inputs.terms;
-        let names = terms.names();
         let n = terms.calls;
         let mut lines = vec![
             format!(
@@ -65,13 +141,22 @@ impl Preview {
         ];
 
         for (index, agent) in self.roster.agents.iter().enumerate() {
-            let mark = if names.contains(&agent.name.as_str()) {
-                'x'
-            } else {
-                ' '
-            };
+            let bound = terms
+                .assignments
+                .iter()
+                .find(|a| a.recipient.profile == agent.name);
 
-            lines.push(format!("  [{mark}] {}", self.roster.row(index)));
+            lines.push(match bound {
+                Some(chosen) => {
+                    let shown = format!(
+                        "{} · cost {}",
+                        chosen.recipient.runtime.description(),
+                        chosen.cost.name()
+                    );
+                    format!("  [x] {}", self.roster.aligned(&agent.name, &shown))
+                }
+                None => format!("  [ ] {}", self.roster.row(index)),
+            });
         }
 
         lines.extend([

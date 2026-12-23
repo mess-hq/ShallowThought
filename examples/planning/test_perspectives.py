@@ -12,8 +12,38 @@ from perspectives import (
     exercise, finished, rounds, start,
 )
 from review import CHANGE, assessment, events, planned, preview, settled, submit
-from terminal import HERE, Lab, code, draft_id, until
+from terminal import CONTEXT, HERE, Lab, code, draft_id, until
+from terminal import QUESTION as SWEEP
 from test_methodology import confirm, owner
+
+
+OPUS = "claude-opus-4-6"
+SHARED = f"""version = 1
+kind = "question"
+question = "{SWEEP}"
+context = "{CONTEXT}"
+
+[agents]
+codex-sol = {{ provider = "codex", model = "{SOL}" }}
+critic = {{ provider = "claude", model = "{OPUS}" }}
+
+[roles]
+planner = "codex-sol"
+methodology_reviewer = "codex-sol"
+research_pool = "research"
+
+[pools.research]
+agents = ["critic", "codex-sol"]
+max_parallel = 2
+"""
+
+
+def unrated(text):
+    """The operator's own critic is Fable. No profile has a rating."""
+    text = text.replace("claude-fable", "critic").replace('model = "critic-5"', f'model = "{FABLE}"')
+    text = text.replace('["codex-sol", "codex-astra", "critic"]', '["critic", "codex-sol"]')
+    text = text.replace('methodology_reviewer = "critic"', 'methodology_reviewer = "codex-sol"')
+    return re.sub(r'cost = .*\n|description = .*\n', "", text)
 
 
 class Perspectives(unittest.TestCase):
@@ -198,6 +228,103 @@ class Perspectives(unittest.TestCase):
         prompt = ask(window, "2")
         window.enter("", "No request sent")
         return prompt
+
+    def shared(self):
+        """One imported draft with a settled plan, open in two terminals."""
+        lab = self.lab
+        lab.pooled(unrated)
+        (lab.project / "shared.toml").write_text(SHARED)
+        first = lab.open()
+        draft = draft_id(first.enter("/open ./shared.toml", "New draft saved"))
+        first.grant(first.preview())
+        self.proposal = lab.assessed(draft)["inputs"]["id"]
+        self.offset, self.checks = len(lab.calls()), len(lab.checks())
+        self.history = events(lab, self.proposal)
+        window_at(first)
+        second = lab.open(lab.empty)
+        second.enter(draft, "Draft")
+        return first, second
+
+    def pick(self, window):
+        window.enter("perspectives", "Enter alone cancels")
+        self.assertIn(OPUS, window.enter(QUESTION, "Research pool"))
+
+    def restore(self, window):
+        window.enter("agents", "Change research pool")
+        window.enter("restore", "Copy these defaults")
+        window.enter("1", "Back to draft")
+
+    def nothing_ran(self):
+        self.assertEqual(self.spent(), (0, 0))
+        self.assertEqual(rounds(self.lab, self.proposal), [])
+        self.assertEqual(events(self.lab, self.proposal), self.history)
+
+    def test_a_restore_while_choosing_never_authorizes_another_model(self):
+        lab = self.lab
+        first, second = self.shared()
+        self.pick(first)
+        # The other terminal commits before this answer. Every rating is
+        # unknown, so no total can reveal that the model moved.
+        self.restore(second)
+        shown = first.enter("critic", "Research pool")
+        self.assertIn("Your answer was not used. No request sent.", shown)
+        self.assertIn(f"  critic · Claude Code · {OPUS} · cost unknown → "
+                      f"Claude Code · {FABLE} · cost unknown", shown)
+        self.assertNotIn("to authorize", shown)
+        self.nothing_ran()
+
+        # The slot is free, and only a new choice and code start one call.
+        prompt = first.enter("critic", "1 independent response requested")
+        self.assertIn(f"  [x] critic     Claude Code · {FABLE} · cost unknown", prompt)
+        self.assertNotIn(OPUS, prompt)
+        self.nothing_ran()
+        inspected = first.enter("i", "Exact stdin for every selected agent")
+        self.assertIn(f"  critic · Claude Code · {FABLE}", inspected)
+        start(first, inspected)
+        record = finished(lab, self.proposal)
+        self.assertEqual((self.asked(), self.spent()), ([FABLE], (1, 1)))
+        self.assertEqual(len(record["attempts"]), 1)
+        self.assertEqual(events(lab, self.proposal), self.history)
+        first.enter("l", "1 of 1 reply · cause unresolved · plan v1 unchanged")
+
+    def test_a_number_or_all_never_carries_into_a_reordered_or_larger_pool(self):
+        first, second = self.shared()
+        mine = lambda text: unrated(text).replace(FABLE, OPUS)
+        for answer, pool, change in (
+            ("1", '["codex-sol", "critic"]', "  order · critic, codex-sol → codex-sol, critic"),
+            ("all", '["codex-sol", "critic", "codex-astra"]',
+             f"  codex-astra · added · Codex · {ASTRA} · reasoning effort high · cost unknown"),
+        ):
+            with self.subTest(answer=answer):
+                # Only the draft moves once the picker is on screen.
+                self.lab.pooled(lambda text: mine(text).replace('["critic", "codex-sol"]', pool))
+                self.pick(first)
+                self.restore(second)
+                shown = first.enter(answer, "Your answer was not used")
+                self.assertIn(change, shown)
+                self.assertNotIn("to authorize", shown)
+                first.enter("", "No request sent")
+        self.nothing_ran()
+
+    def test_a_rating_or_limit_never_moves_under_an_answer(self):
+        window = self.settle()
+        for old, new, change in (
+            ('cost = "low"', 'cost = "high"',
+             f"  codex-sol · Codex · {SOL} · cost low → Codex · {SOL} · cost high"),
+            ("max_parallel = 2", "max_parallel = 1", "  up to 2 at once → 1"),
+            ("max_elapsed_seconds = 300", "max_elapsed_seconds = 299", "The listed agents look the same"),
+        ):
+            with self.subTest(changed=new):
+                self.lab.pooled()
+                window.enter("perspectives", "Enter alone cancels")
+                window.enter(QUESTION, "Research pool")
+                self.edit(old, new)
+                shown = window.enter("codex-sol", "Your answer was not used")
+                self.assertIn(change, shown)
+                self.assertIn("Type numbers or names, or all.", shown)
+                self.assertNotIn("to authorize", shown)
+                window.enter("", "No request sent")
+        self.nothing_ran()
 
     def test_a_stale_window_cannot_reuse_or_enlarge_a_round(self):
         lab = self.lab

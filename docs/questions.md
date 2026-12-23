@@ -332,12 +332,16 @@ construction, and the cause stays unresolved.
 1. Type one question. The pool then appears with each model, cost rating
    and your notes. Nobody is selected for you. Type numbers, names or `all`.
    One agent is enough. If an agent you name cannot start, `tho` says why
-   and asks again. It never drops or replaces one.
+   and asks again. It never drops or replaces one. If the pool, a model, a
+   rating or your settings file changed while you were choosing, `tho` lists
+   what changed, discards your answer and shows the current pool. Nothing is
+   sent. Choose again, even if the name or number looks the same.
 2. Read who receives the material, the maximum calls by rating, how many
    run at once and the shared deadline. **I** shows the exact input. The
    billed amount is unknown.
-3. Type the fresh code. A change to the plan, pool, models, ratings, limits
-   or settings file first needs a new preview.
+3. Type the fresh code. It authorizes exactly the agents marked `[x]`, as
+   shown. A change to the plan, pool, models, ratings, limits or settings
+   file first needs a new preview.
 
 Every agent gets the same question, saved brief and selected excerpts in a
 fresh process and workspace. Nobody receives the plan, corrections, critique,

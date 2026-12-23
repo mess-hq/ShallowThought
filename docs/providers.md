@@ -290,9 +290,14 @@ exchanges and other agents have no field in it.
 **One grant.** `perspectives-v1` binds the plan revision and digest, the
 question, both digests, the ordered [recipients](../src/experiment/planning/review/perspectives/terms.rs)
 with their models, options and displayed ratings, the call count, the
-concurrency, the deadline and the operator file digest. The owner derives
-all of it again inside the admission transaction and before each launch.
-The roster is the hard limit on model calls started by `tho`.
+concurrency, the deadline and the operator file digest. The
+[pool on screen](../src/experiment/planning/review/perspectives/roster.rs)
+keeps the draft settings revision and file digest it was read from. The rows,
+inspection, totals and grant all come from that one reading. An answer to a
+pool that has moved is discarded before any code appears. No lock or
+transaction is held while a person decides. The owner derives all of it
+again inside the admission transaction and before each launch. The roster is
+the hard limit on model calls started by `tho`.
 
 **One attempt each.** The [scheduler](../src/experiment/planning/review/perspectives/dispatch.rs)
 runs at most `max_parallel` agents, each in its own process and read-only

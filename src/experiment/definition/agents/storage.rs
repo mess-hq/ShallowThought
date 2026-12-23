@@ -79,7 +79,7 @@ pub(in crate::experiment) enum Scope {
 }
 
 pub(in crate::experiment) struct DraftSettings {
-    draft: String,
+    pub draft: String,
     stored: Stored,
     pub preferences: Preferences,
 }
@@ -135,6 +135,14 @@ impl DraftSettings {
         }
 
         Ok(current)
+    }
+
+    /// Whether both reads saw one draft revision and one private file. An
+    /// edit that was undone still changed what a person was reading.
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.draft == other.draft
+            && self.stored == other.stored
+            && self.preferences.digest() == other.preferences.digest()
     }
 
     fn needs_pin(&self) -> bool {

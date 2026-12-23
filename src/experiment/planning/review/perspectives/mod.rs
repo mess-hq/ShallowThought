@@ -10,19 +10,13 @@ mod render;
 mod roster;
 mod terms;
 
-use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::{Error, Review, Role, Stamp, planning};
-use crate::experiment::{
-    definition::agents::{DraftSettings, Seat},
-    planning::Grant,
-    process, store,
-    worker::Launch,
-};
+use crate::experiment::{definition::agents::Seat, planning::Grant, store, worker::Launch};
 use contract::Request;
 use record::Inputs;
 use terms::Terms;
@@ -60,15 +54,18 @@ impl Preview {
         roster: Roster,
         names: &[String],
     ) -> Result<Self, Error> {
-        let path = process::search_path();
-        let settings = DraftSettings::research(home, &planning::open(home)?, review.draft())?;
         let launches = names
             .iter()
-            .map(|name| settings.preferences.launch(Seat::Research(name), &path))
+            .map(|name| {
+                let preferences = &roster.settings.preferences;
+                preferences.launch(Seat::Research(name), &roster.path)
+            })
             .collect::<Result<Vec<_>, _>>()?;
-        Self::freeze(review, home, question, roster, names, launches, path)
+        Self::freeze(review, home, question, roster, names, launches)
     }
 
+    /// Bind the settings the person chose from. The owner compares them
+    /// with the current ones before it admits the round.
     fn freeze(
         review: &Review,
         home: &Path,
@@ -76,13 +73,11 @@ impl Preview {
         roster: Roster,
         names: &[String],
         launches: Vec<Launch>,
-        path: OsString,
     ) -> Result<Self, Error> {
         review.check_round()?;
         let db = planning::open(home)?;
         let names: Vec<_> = names.iter().map(String::as_str).collect();
-        let settings = DraftSettings::research(home, &db, review.draft())?;
-        let terms = Terms::bind(&settings, &names, &launches, &path)?;
+        let terms = Terms::bind(&roster.settings, &names, &launches, &roster.path)?;
         let request = Request::admissible(review, question)?;
         let inputs = Inputs::new(
             format!("round-{}", store::random_id(&db)?),
@@ -95,9 +90,9 @@ impl Preview {
             stamp: review.stamp(),
             inputs,
             request,
+            path: roster.path.clone().into_vec(),
             roster,
             launches,
-            path: path.into_vec(),
         })
     }
 
