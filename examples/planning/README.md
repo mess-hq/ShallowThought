@@ -102,6 +102,36 @@ totals. If construction dominates while polling is negligible, defer the
 poll change. If samples cannot separate them, request per-thread counters.
 Keep syscall cost separate and report the unexplained remainder.
 
+## From an empty home
+
+The [setup suite](test_setup.py) starts without a private home and with one
+scripted CLI on PATH. It counts what a person types between a saved question
+and the normal planning preview.
+
+| Path | Typed after **G** and **B** | Provider processes |
+| --- | --- | --- |
+| First question | **1**, CLI version, model ID, **Y** | 0 |
+| One rejected answer | The rejected answer again, nothing else | 0 |
+| Leave at any prompt, then return | The four answers above. The question is not retyped. | 0 |
+| Second question | Nothing | 0 |
+
+From there only a separate scripted code sends anything. With an inventory
+the Sweep question uses all three calls and holds tuning. From the brief
+alone the planner may use two calls. It uses one to ask for the issue text,
+since a URL holds no measurements.
+
+The suite also races two first saves and a save against remembered
+defaults, edits the question during setup, removes the chosen CLI and pauses
+a plan before its reviewer starts. An unchanged save lets that review run.
+A private note stops it and keeps the plan.
+
+```sh
+python3 -B examples/planning/test_setup.py target/release/tho
+```
+
+These are counts of prompts, not of time. No live CLI, login or model is
+involved.
+
 ## What else the checks cover
 
 - Move the coordinator source, remove the archive and add an unrelated

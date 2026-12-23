@@ -217,7 +217,7 @@ approval. Reversing the roles, using two Codex models and repeating one
 profile preserve the same decision rule. The third adapter is test-only.
 These checks measure neither live model quality nor billing.
 
-**Ask for separate explanations (ST.2i.3.1).** [Name a research pool](docs/questions.md#choose-agents)
+**Ask for separate explanations (ST.2i.3.1).** [Name a research pool](docs/questions.md#rate-describe-and-pool-profiles)
 and type `perspectives` to put one frozen question to several agents at the
 same time. The preview counts the calls by your own cost ratings, including
 unknown ones. Answers stay separate hypotheses and change neither the plan
@@ -237,13 +237,23 @@ first. A plan without sources can support hypotheses that
 labelled as yours. A reusable copy is offered only if `/open` can read it
 back. Each correction has an offline regression test.
 
+**Set up an agent without losing the question (ST.2i.4).** [`tho setup`](docs/questions.md#set-up-an-agent)
+adds a planning agent to the private settings, and **G** offers the same
+steps when none is ready. It finds installed CLIs without running them and
+asks for a version and one model. The saved question then continues to its
+usual disclosure. Saving defaults never authorizes a call.
+
+The [offline rehearsal](examples/planning/README.md#from-an-empty-home)
+starts from an empty home, cancels midway, resumes the same draft and races
+two terminals. The next question needs no setup. Whether this saves active
+human time is unmeasured, and no live login or model was checked.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2i.4 | Reuse the [settings editor](src/experiment/definition/agents.rs) in `tho setup` for CLI discovery, profile creation, pools, cost ratings and guided configuration. |
 | ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |

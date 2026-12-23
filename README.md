@@ -82,6 +82,7 @@ tho --review "Why does Sweep use more CPU than gdu on Linux tree summaries?"
 ```
 
 **G** previews a request using your [agent profiles](#set-your-operator-defaults-once).
+The first time, it offers to set one up. Your question is already saved.
 Choose **D** to inspect the original directory or **B** for the brief alone.
 Use **I** to read every eligible excerpt. Names and ordinary source may
 contain secrets. Type `agents` to [choose a planner and a methodology
@@ -209,9 +210,41 @@ edit and replay test. Existing JSON paths still work as shown below.
 
 ## Set your operator defaults once
 
-Keep limits, CLI settings, named profiles and role defaults in
-`$THO_HOME/environment.toml` or `~/.tho/environment.toml`. Create the file
-yourself. The directory must be yours alone. For the default location run
+Limits, CLI settings, named profiles and role defaults live in one private
+file, `$THO_HOME/environment.toml` or `~/.tho/environment.toml`. Set up a
+planning agent there with
+
+```sh
+tho setup
+```
+
+Setup finds `codex` and `claude` on your PATH without running them. It asks
+for the CLI version and one exact model ID, shows what it would save and
+writes only after **Y**. The same steps are offered from **G** when nobody
+can plan yet, and end at the usual preview.
+
+```text
+Found Codex at /opt/example/bin/codex
+Run it with --version in another terminal to check. Enter the number alone, such as 0.179.0.
+CLI version › 0.179.0
+Enter one exact model ID that your account offers. In codex, /model lists them.
+Model ID › gpt-6.2-sol
+
+Planner       codex-sol · Codex · gpt-6.2-sol · cost unknown
+Reviewer      Follows planner in a fresh process
+Limit         300 seconds shared
+Save to       /home/you/.tho/environment.toml
+Not checked   CLI version, sign-in, model access and billing
+[A] More options   [Y] Save defaults   [Enter] Cancel
+```
+
+**Saving sends nothing and permits nothing.** Every request still needs its
+own code. **A** covers other profiles, a pinned reviewer, a shorter limit,
+private ratings and notes, research pools and the choice of CLI. Setup
+leaves the campaign `worker` alone, so name one yourself if a campaign
+needs it. See [what setup checks and keeps](docs/questions.md#set-up-an-agent).
+
+You can also write the file by hand. The directory must be yours alone.
 
 ```sh
 mkdir -p -m 700 ~/.tho

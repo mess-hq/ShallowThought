@@ -45,7 +45,7 @@ def controlling_terminal():
 
 
 class Window:
-    def __init__(self, lab, cwd, args):
+    def __init__(self, lab, cwd, args, prompts=True):
         self.lab = lab
         self.master, slave = pty.openpty()
         self.transcript = ""
@@ -61,7 +61,8 @@ class Window:
             )
         finally:
             os.close(slave)
-        self.read()
+        if prompts:
+            self.read()
 
     def read(self, marker=""):
         data = bytearray()
@@ -86,6 +87,26 @@ class Window:
 
     def send(self, line):
         os.write(self.master, (line + "\n").encode())
+
+    def finish(self, line=None):
+        """Read to the end of a program that exits without another prompt."""
+        if line is not None:
+            self.send(line)
+        data = bytearray()
+        end = time.monotonic() + 25
+        while time.monotonic() < end:
+            if not select.select([self.master], [], [], 0.25)[0]:
+                continue
+            try:
+                chunk = os.read(self.master, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            data.extend(chunk)
+        text = data.decode().replace("\r\n", "\n")
+        self.transcript += text
+        return text, self.child.wait(timeout=10)
 
     def enter(self, line, marker=""):
         self.send(line)
@@ -165,6 +186,13 @@ class Lab:
         self.windows = []
         self.configure()
         self.mode("ok")
+
+    def clean(self, clients=("codex", "claude")):
+        """A first use. The private home is absent, and PATH holds these CLIs."""
+        shutil.rmtree(self.home)
+        for path in self.bin.iterdir():
+            if path.name not in clients:
+                path.unlink()
 
     def configure(self, seconds=300):
         assert self.provider in ("codex", "claude")
