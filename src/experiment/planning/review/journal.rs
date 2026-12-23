@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Decision, Error, Intent, Review, Stamp, damaged, invalid, planning, stale,
+    Decision, Error, Intent, Review, Stamp, damaged, invalid, planning, position, stale,
     turns::{Completion, Mark},
 };
 use crate::experiment::{bundle::digest, session::drafts, store::now_ms};
@@ -84,6 +84,20 @@ pub(in crate::experiment::planning) fn has_history(
             "SELECT EXISTS(SELECT 1 FROM review_heads WHERE draft=?1) OR
                     EXISTS(SELECT 1 FROM review_events r JOIN proposals p ON r.proposal=p.id
                            WHERE p.draft=?1)",
+            [draft],
+            |r| r.get(0),
+        )?)
+}
+
+/// A review whose request is gone proves that a request was lost.
+pub(in crate::experiment::planning) fn orphaned(
+    db: &Connection,
+    draft: &str,
+) -> Result<bool, Error> {
+    Ok(installed(db)?
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM review_heads h WHERE h.draft=?
+                 AND NOT EXISTS(SELECT 1 FROM proposals p WHERE p.id=h.proposal))",
             [draft],
             |r| r.get(0),
         )?)
@@ -177,8 +191,8 @@ fn mark(home: &Path, proposal: &str, id: &str, kind: Mark) -> Result<(), Error> 
 
 fn load(db: &Connection, id: &str) -> Result<Review, Error> {
     let (record, sha256) = planning::find(db, id)?;
-    let current = planning::current(db, &record)?;
-    let review = Review::read(db, &record, &sha256, current)?.ok_or_else(stale)?;
+    let position = position(db, &record)?;
+    let review = Review::read(db, &record, &sha256, position)?.ok_or_else(stale)?;
     review.intact()?;
     Ok(review)
 }

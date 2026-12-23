@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use super::{
     Brief, Error, History,
     contract::{Answer, Proposal},
-    hash, invalid,
+    hash,
+    head::{Position, position},
+    invalid,
     inventory::Excerpt,
     journal as planning,
     record::Record,
@@ -33,7 +35,7 @@ pub(crate) use calls::Submission;
 pub(in crate::experiment) use contract::Role;
 pub(in crate::experiment) use decision::Choice;
 pub(in crate::experiment) use journal::migrate;
-pub(super) use journal::{active, has_history, reconcile, settle};
+pub(super) use journal::{active, has_history, orphaned, reconcile, settle};
 
 /// Resolves the exact original record, including the validated reply.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -110,7 +112,7 @@ pub(in crate::experiment) struct Review {
     turns: Vec<Turn>,
     decisions: Vec<(Decision, Link)>,
     tip: Option<Link>,
-    current: bool,
+    position: Position,
     offline: bool,
     /// A later damaged or unsupported event leaves a readable prefix,
     /// never an eligible approval or a place to append.
@@ -133,7 +135,7 @@ impl Review {
     }
 
     pub fn current(&self) -> bool {
-        self.current
+        self.position == Position::Current
     }
 
     pub fn cancellable(&self) -> Option<&str> {
@@ -152,7 +154,7 @@ impl Review {
         db: &Connection,
         record: &Record,
         sha256: &str,
-        current: bool,
+        position: Position,
     ) -> Result<Option<Self>, Error> {
         let Some(Answer::Proposal(plan)) = record.answer() else {
             return Ok(None);
@@ -175,7 +177,7 @@ impl Review {
             source,
             brief: i.brief.clone(),
             selected: record.selected.clone(),
-            current,
+            position,
             changes: Vec::new(),
             turns: Vec::new(),
             clarifications: Vec::new(),
@@ -238,11 +240,11 @@ impl Review {
     fn writable(&self) -> Result<(), Error> {
         self.intact()?;
 
-        if !self.current {
-            return Err(invalid("historical proposal. Reload the current draft"));
+        match &self.position {
+            Position::Current => Ok(()),
+            Position::Historical => Err(invalid("historical proposal. Reload the current draft")),
+            Position::Unknown(reason) => Err(invalid(reason)),
         }
-
-        Ok(())
     }
 }
 

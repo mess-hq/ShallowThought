@@ -2,6 +2,7 @@
 //! reader for the old one. Use the unchanged ST.2h proposal fixture.
 
 use super::*;
+use crate::experiment::planning::head::Head;
 
 #[test]
 fn v1_identity_requests_and_schemas_are_pinned() {
@@ -49,7 +50,7 @@ fn review_schemas_use_the_original_proposal_and_citation_shapes() {
 }
 
 #[test]
-fn a_busy_protocol_8_writer_can_finish_before_format_3_is_installed() {
+fn a_busy_protocol_8_writer_can_finish_before_the_upgrade() {
     let lab = Lab::new();
     let mut record: Record = serde_json::from_str(ORIGINAL).unwrap();
     record.inputs.draft_id = format!("draft-{}", "c".repeat(32));
@@ -65,33 +66,8 @@ fn a_busy_protocol_8_writer_can_finish_before_format_3_is_installed() {
     record.verify().unwrap();
     let pending = serde_json::to_vec(&record).unwrap();
     let db = lab.db();
-    db.execute(
-        "INSERT INTO proposals(id,draft,number,held,sha256,body) VALUES(?,?,1,1,?,?)",
-        (
-            &record.inputs.id,
-            &record.inputs.draft_id,
-            digest(&pending),
-            pending,
-        ),
-    )
-    .unwrap();
-
-    let version = || {
-        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap()
-    };
-
-    let local = Local {
-        directory: None,
-        greeting: "hello",
-    };
-    Drafts::new(lab.home.clone())
-        .create(
-            &Brief::new("What else?", None, true).unwrap(),
-            &Origin::Typed,
-            &local,
-        )
-        .unwrap();
+    fixture::insert(&db, &pending);
+    lab.elsewhere();
     let decision = lab.read().confirm(Choice::Approve, true).unwrap();
     assert!(
         decision
@@ -100,7 +76,7 @@ fn a_busy_protocol_8_writer_can_finish_before_format_3_is_installed() {
             .to_string()
             .contains("format 2")
     );
-    assert_eq!(version(), 2);
+    assert_eq!(lab.version(), 2);
     assert!(lab.read().tip.is_none());
 
     db.execute(
@@ -109,7 +85,7 @@ fn a_busy_protocol_8_writer_can_finish_before_format_3_is_installed() {
     )
     .unwrap();
     lab.decide(Choice::Approve);
-    assert_eq!(version(), 3);
+    assert_eq!(lab.version(), 4);
     assert!(lab.read().handoff().is_ok());
     assert!(Review::load(&lab.home, &record.inputs.id).is_ok());
 }
@@ -123,8 +99,102 @@ fn accounted_planning_record_cannot_supply_a_review() {
     let record: Record = serde_json::from_slice(raw).unwrap();
     record.verify().unwrap();
     assert!(
-        Review::read(&lab.db(), &record, &digest(raw), true)
+        Review::read(&lab.db(), &record, &digest(raw), Position::Current)
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn an_intact_format_3_approval_survives_reading_and_the_upgrade() {
+    let lab = Lab::new();
+    let id = lab.decide(Choice::Approve);
+    fixture::format_3(&lab.db());
+    let before = lab.read().open_plan();
+    assert_eq!(lab.read().handoff().unwrap().decision.id, id);
+    assert_eq!(lab.version(), 3);
+    lab.elsewhere();
+    assert_eq!(lab.version(), 4);
+    assert_eq!(lab.read().open_plan(), before);
+    assert_eq!(
+        Head::read(&lab.db(), &lab.draft).unwrap(),
+        Some(Head {
+            proposal: lab.proposal.clone(),
+            number: 1
+        })
+    );
+}
+
+#[test]
+fn a_busy_protocol_9_owner_can_finish_either_call_before_format_4_is_installed() {
+    let lab = Lab::new();
+    let approval = lab.decide(Choice::Approve);
+    let review = lab.admit(lab.preview(Role::Ask, "Why?").unwrap()).unwrap();
+    fixture::format_3(&lab.db());
+    lab.elsewhere();
+    assert_eq!(lab.version(), 3);
+    finish(&review, answer()).unwrap();
+    // That reply came from the owner that was still in format 3.
+    assert_eq!(lab.version(), 3);
+    assert_eq!(lab.read().handoff().unwrap().decision.id, approval);
+
+    let mut record: Record = serde_json::from_str(ORIGINAL).unwrap();
+    record.inputs.draft_id = format!("draft-{}", "c".repeat(32));
+    record.inputs.id = format!("proposal-{}", "d".repeat(32));
+    record.grant.inputs_sha256 = hash(&record.inputs).unwrap();
+    record.attempts.clear();
+    record.selected.clear();
+    fixture::insert(&lab.db(), &serde_json::to_vec(&record).unwrap());
+    lab.elsewhere();
+    assert_eq!(lab.version(), 3);
+    assert_eq!(lab.read().handoff().unwrap().decision.id, approval);
+
+    // An idle home upgrades with the next write and tracks both drafts.
+    assert_eq!(planning::reconcile(&HomeLock::held(&lab.home)), None);
+    lab.elsewhere();
+    assert_eq!(lab.version(), 4);
+    assert_eq!(lab.read().handoff().unwrap().decision.id, approval);
+    assert!(
+        Head::read(&lab.db(), &record.inputs.draft_id)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn an_older_home_that_lost_a_reviewed_request_stays_unverified() {
+    let lab = Lab::new();
+    lab.decide(Choice::Approve);
+    let mut next: Record = serde_json::from_str(ORIGINAL).unwrap();
+    next.inputs.id = format!("proposal-{}", "b".repeat(32));
+    next.inputs.number = 2;
+    next.grant.inputs_sha256 = hash(&next.inputs).unwrap();
+
+    for (i, attempt) in next.attempts.iter_mut().enumerate() {
+        attempt.id = format!("{}-call-{}", next.inputs.id, i + 1);
+    }
+
+    fixture::format_3(&lab.db());
+    fixture::insert(&lab.db(), &serde_json::to_vec(&next).unwrap());
+    let current = Review::load(&lab.home, &next.inputs.id).unwrap();
+    current
+        .confirm(Choice::Approve, false)
+        .unwrap()
+        .commit(&lab.home)
+        .unwrap();
+    fixture::format_3(&lab.db());
+    lab.db()
+        .execute("DELETE FROM proposals WHERE number=2", [])
+        .unwrap();
+
+    // Its review still names it. The upgrade records the doubt as well.
+    for version in [3, 4] {
+        assert_eq!(lab.version(), version);
+        assert!(matches!(
+            lab.read().handoff(),
+            Err(decision::Unavailable::Unknown(_))
+        ));
+        assert!(lab.request(&lab.draft()).is_err());
+        lab.elsewhere();
+    }
 }

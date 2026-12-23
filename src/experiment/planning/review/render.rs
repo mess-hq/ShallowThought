@@ -5,7 +5,7 @@ mod discussion;
 
 use super::{
     super::render::{field, proposal, quote, short, source},
-    Error, Preview, Review, Role,
+    Error, Position, Preview, Review, Role,
     decision::{Action, Confirmation, Unavailable},
 };
 use crate::experiment::escape::{diagnostic, displayed};
@@ -28,6 +28,10 @@ impl Review {
         ];
 
         if let Some(reason) = &self.problem {
+            lines.push(diagnostic(reason, 512));
+        }
+
+        if let Position::Unknown(reason) = &self.position {
             lines.push(diagnostic(reason, 512));
         }
 
@@ -216,6 +220,7 @@ impl Review {
             Ok(_) => "approved".into(),
             Err(Unavailable::Unapproved) => "awaiting review".into(),
             Err(Unavailable::Unverified(_)) => "review history could not be verified".into(),
+            Err(Unavailable::Unknown(_)) => "latest proposal unknown".into(),
             Err(reason) => reason.to_string(),
         };
 

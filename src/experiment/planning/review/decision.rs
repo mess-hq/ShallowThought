@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Error, Link, Review, Revision, Role, Source, Stamp, damaged, invalid,
+    Error, Link, Position, Review, Revision, Role, Source, Stamp, damaged, invalid,
     journal::{self, Entry},
     stale,
 };
@@ -56,7 +56,7 @@ pub(in crate::experiment) struct Confirmation {
 impl Confirmation {
     pub fn commit(self, home: &Path) -> Result<String, Error> {
         journal::append(home, &self.stamp.source.proposal, |review, db| {
-            if !review.current || self.stamp != review.stamp() || !review.permits(&self.action) {
+            if !review.current() || self.stamp != review.stamp() || !review.permits(&self.action) {
                 return Err(stale());
             }
 
@@ -94,6 +94,8 @@ pub(in crate::experiment) struct Approved<'a> {
 pub(in crate::experiment) enum Unavailable<'a> {
     #[error("review history could not be verified ({0})")]
     Unverified(&'a str),
+    #[error("latest proposal unknown ({0})")]
+    Unknown(&'a str),
     #[error("historical proposal")]
     Historical,
     #[error("correction pending")]
@@ -114,8 +116,10 @@ impl Review {
             return Err(Unavailable::Unverified(problem));
         }
 
-        if !self.current {
-            return Err(Unavailable::Historical);
+        match &self.position {
+            Position::Current => {}
+            Position::Historical => return Err(Unavailable::Historical),
+            Position::Unknown(reason) => return Err(Unavailable::Unknown(reason)),
         }
 
         if self.revising() {

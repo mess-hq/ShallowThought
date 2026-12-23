@@ -15,20 +15,15 @@ fn store(lab: &Lab, body: &[u8], held: bool) -> (String, String) {
     let seen: serde_json::Value = serde_json::from_slice(body).unwrap();
     let inputs = &seen["inputs"];
     let draft = inputs["draft_id"].as_str().unwrap().to_owned();
-    journal::open(&lab.home)
-        .unwrap()
-        .execute(
-            "INSERT INTO proposals(id,draft,number,held,sha256,body) VALUES(?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                inputs["id"].as_str().unwrap(),
-                draft,
-                inputs["number"].as_i64().unwrap(),
-                held,
-                digest(body),
-                body
-            ],
-        )
-        .unwrap();
+    let id = inputs["id"].as_str().unwrap();
+    let number = inputs["number"].as_i64().unwrap();
+    let db = journal::open(&lab.home).unwrap();
+    db.execute(
+        "INSERT INTO proposals(id,draft,number,held,sha256,body) VALUES(?1,?2,?3,?4,?5,?6)",
+        rusqlite::params![id, draft, number, held, digest(body), body],
+    )
+    .unwrap();
+    head::Head::advance(&db, &draft, id, number).unwrap();
     (draft, digest(body))
 }
 

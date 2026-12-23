@@ -98,9 +98,12 @@ rules. Only different validated plan content creates a new revision.
 Matching text alone cannot verify the agent's interpretation. The
 reviewer checks the actual field changes against the original evidence.
 
-**Storage and handoff.** The first write with no outstanding format 2
-planning request upgrades draft format 2 to 3. Deferring that upgrade
-lets a busy protocol 8 owner finish writing its reply.
+**Storage and handoff.** Draft format 3 added the review journal. Format 4
+adds a reference to each draft's latest admitted request. The first write
+to an idle home upgrades older storage. Format 2 waits for a planning
+call to settle and format 3 for a call of either kind, so a busy
+protocol 8 or 9 owner can finish writing its reply. An older build refuses
+format 4, because it would admit a request without moving the reference.
 The [review journal](../src/experiment/planning/review/journal.rs) links
 events per proposal with a sequence number and SHA-256 of the previous
 event. A separate head checks the tail and outstanding slot. Local replay
@@ -108,6 +111,18 @@ reconstructs the requests, validates bounded replies against retained
 lines and derives revisions and decisions again. A damaged or unsupported
 suffix prevents handoff and further writes to that review. Hashes detect
 damage on a trusted host. They cannot authenticate the database writer.
+
+The [latest request](../src/experiment/planning/head.rs) is recorded apart
+from the requests, by proposal ID and number, in the transaction that
+admits it. A proposal is current only while that reference, the newest
+saved request and the draft revision agree. If the reference and the
+requests disagree, `handoff()` reports the latest proposal as unknown.
+Nothing falls back to the largest number that remains, reuses a missing
+number or plans again from that draft. A review call already running can
+still settle, and its reply stays an observation. The upgrade to format 4
+takes the newest saved request as the latest. It leaves a draft unverified
+if a review names a missing request. The loss of a request without a
+review before that upgrade leaves no trace to detect.
 
 [Plan identity v1](../src/experiment/planning/review/mod.rs) hashes
 compact UTF-8 JSON in declared field order. It contains the version,
@@ -141,8 +156,8 @@ and the consumer's own commit. Whatever admits later work must:
 Question, correction and decision admission already work this way in
 [`Submission::check`](../src/experiment/planning/review/calls.rs) and
 `Confirmation::commit`. The recorded link is evidence as well as a
-guard. An approval stops being current when the draft or proposal rows
-change. No review event marks that moment, so only the consumer's
+guard. An approval stops being current when the draft changes or a newer
+request is admitted. No review event marks that moment, so only the consumer's
 intent can show that the approval stood at admission. A consumer that
 cannot share that transaction needs a consumption event in the review
 journal under a new event version. Never cache a receipt as

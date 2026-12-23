@@ -46,7 +46,7 @@ impl Completion {
                 message: reply.message,
                 validation: Validation::Failed,
             },
-            superseded: !review.current,
+            superseded: !review.current(),
             revision_sha256: None,
         };
         let effect = done.evaluate(review)?;

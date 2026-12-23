@@ -16,15 +16,22 @@ BINARY = Path("target/debug/tho")
 EXAMPLE = Path(__file__).resolve().parent / "review-92"
 
 
-class Review(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
+        self.labs = []
+        self.fresh()
+
+    def fresh(self):
+        """Give each subtest its own home, so one failure cannot hide the next."""
         self.lab = Lab(BINARY)
+        self.labs.append(self.lab)
         self.addCleanup(self.lab.close)
 
     def tearDown(self):
-        failure = self.lab.login / "double-error"
-        if failure.exists():
-            self.fail(failure.read_text())
+        for lab in self.labs:
+            failure = lab.login / "double-error"
+            if failure.exists():
+                self.fail(failure.read_text())
 
     def start(self, flag=True):
         window, record = planned(self.lab, flag)
@@ -56,6 +63,22 @@ class Review(unittest.TestCase):
         return window.enter(code(prompt, "confirm"), "Approval recorded" if action == "approve"
                             else "Approval withdrawn")
 
+    def decision(self):
+        return self.events()[-1]["entry"]["decision"]["id"]
+
+    def saved(self):
+        """Every table byte for byte, the storage format and the calls so far."""
+        with self.lab.connection() as db:
+            names = [name for name, in db.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name"
+            )]
+            tables = {n: db.execute(f'SELECT * FROM "{n}" ORDER BY rowid').fetchall()
+                      for n in names}
+            version = db.execute("PRAGMA user_version").fetchone()
+        return tables, version, len(self.lab.calls())
+
+
+class Review(Case):
     def test_sweep_92(self):
         evidence = exercise(self.lab)
         files = {}
@@ -376,6 +399,62 @@ class Review(unittest.TestCase):
         self.assertNotIn("Plan v2 · approved", view.transcript)
         view.enter("approve", "Decision unavailable")
         view.enter("show v1", "Collect user and kernel stacks")
+
+
+class Retirement(Case):
+    """An approval that ended once stays ended."""
+
+    def test_a_lost_replacement_never_restores_the_approval_it_retired(self):
+        for mode, calls in (("ok", 4), ("malformed", 3), ("block-select", 3)):
+            with self.subTest(replacement=mode):
+                self.fresh()
+                lab = self.lab
+                window = self.start()
+                self.confirm(window)
+                approval = self.decision()
+                window.enter("back", "Plan v1 · approved")
+                lab.mode(mode)
+                window.grant(window.preview())
+                if mode == "block-select":
+                    until(lambda: (lab.login / "3.schema").exists())
+                    window.enter("x", "Cancellation recorded")
+                lab.settled(self.draft, 2)
+                self.assertEqual(len(lab.calls()), calls)
+                self.assertIn("Plan v1 · historical proposal", self.reopen().transcript)
+                lab.stop()
+                with lab.connection() as db:
+                    lost = db.execute(
+                        "DELETE FROM proposals WHERE draft=? AND number=2", (self.draft,)
+                    )
+                    self.assertEqual(lost.rowcount, 1)
+                before = self.saved()
+
+                by_id = self.reopen()
+                self.assertNotIn("Plan v1 · approved", by_id.transcript)
+                self.assertIn("request 2", by_id.transcript)
+                by_id.enter("show", "Collect user and kernel stacks")
+                by_id.enter("history", approval)
+                by_id.enter("approve", "Decision unavailable")
+                by_id.enter("withdraw", "Decision unavailable")
+                by_id.enter("ask", "Review request unavailable")
+                by_draft = lab.open(lab.empty)
+                shown = by_draft.enter(self.draft, "Proposal 1")
+                self.assertNotIn("Plan v1 · approved", shown)
+                self.assertIn("request 2", shown)
+                by_draft.enter("v 1", "Original agent proposal")
+                by_draft.enter("v 2", "Cannot verify proposal")
+                by_draft.enter("g", "Original directory")
+                self.assertNotIn("to allow", by_draft.enter("b", "Planning unavailable"))
+                self.assertEqual(self.saved(), before)
+
+                lab.mode("ok")
+                other = lab.open()
+                draft = other.draft("Which host can profile?")
+                other.enter("r", "Draft saved locally")
+                other.grant(other.preview())
+                self.assertEqual(lab.settled(draft)["inputs"]["number"], 1)
+                self.assertEqual(len(lab.calls()), calls + 2)
+                self.assertNotIn("Plan v1 · approved", self.reopen().transcript)
 
 
 if __name__ == "__main__":

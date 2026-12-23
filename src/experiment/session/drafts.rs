@@ -12,7 +12,7 @@ use super::super::{planning, store};
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 3;
+const FORMAT: i64 = 4;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -302,6 +302,14 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
     if format(db)? == 2 && !planning::held(db)? {
         planning::review::migrate(db)?;
         db.execute_batch("PRAGMA user_version=3;")?;
+    }
+
+    // Protocol 9 admits requests without naming the latest, so format 4 has
+    // to refuse it. Its busy owner still settles in format 3, whichever kind
+    // of call it holds. Nobody can admit another request until then.
+    if format(db)? == 3 && planning::idle(db)? {
+        planning::track(db)?;
+        db.execute_batch("PRAGMA user_version=4;")?;
     }
 
     Ok(())

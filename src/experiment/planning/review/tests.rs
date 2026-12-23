@@ -4,6 +4,7 @@
 mod compat;
 mod integrity;
 mod recovery;
+mod supersession;
 
 use std::fs;
 use std::path::PathBuf;
@@ -13,13 +14,13 @@ use serde_json::{Value, json};
 use super::*;
 use crate::experiment::{
     bundle::digest,
+    planning::fixture::{self, PROPOSAL as ORIGINAL},
     process::Status,
     service::HomeLock,
-    session::{Drafts, Origin, drafts::Local},
-    worker::{Observation, ReadOnlyReply},
+    session::{Draft, Drafts, Origin, drafts::Local},
+    worker::{Launch, Observation, ReadOnlyReply},
 };
 
-const ORIGINAL: &str = include_str!("../tests/v1/proposal.json");
 const OPERATOR: &str = r#"
 version = 1
 worker = "codex"
@@ -43,43 +44,24 @@ impl Lab {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("state");
-        let raw = ORIGINAL.trim_end().as_bytes();
-        let record: Record = serde_json::from_slice(raw).unwrap();
-        let i = record.inputs;
-        let brief = Brief::frozen(&i.brief).unwrap();
-        let local = Local {
-            directory: None,
-            greeting: "hi",
-        };
-        Drafts::new(home.clone())
-            .create(&brief, &Origin::Typed, &local)
-            .unwrap();
-        let db = planning::open(&home).unwrap();
-        db.execute_batch(
-            "DROP TABLE review_heads; DROP TABLE review_events; PRAGMA user_version=2;",
-        )
-        .unwrap();
-        db.execute(
-            "UPDATE drafts SET id=?,directory=?,directory_id=?",
-            (&i.draft_id, &i.directory, &i.directory_id),
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO proposals(id,draft,number,held,sha256,body) VALUES(?,?,1,0,?,?)",
-            (&i.id, &i.draft_id, digest(raw), raw),
-        )
-        .unwrap();
+        let (draft, proposal) = fixture::original(&home);
         fs::write(home.join("environment.toml"), OPERATOR).unwrap();
         Self {
             _root: root,
             home,
-            proposal: i.id,
-            draft: i.draft_id,
+            proposal,
+            draft,
         }
     }
 
     fn db(&self) -> Connection {
         planning::open(&self.home).unwrap()
+    }
+
+    fn version(&self) -> i64 {
+        self.db()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap()
     }
 
     fn read(&self) -> Review {
@@ -94,18 +76,21 @@ impl Lab {
             .unwrap()
     }
 
-    fn preview(&self, role: Role, message: &str) -> Result<Preview, Error> {
-        let launch = serde_json::from_value(json!({
+    fn launch(&self) -> Box<Launch> {
+        serde_json::from_value(json!({
             "grant":"codex","operator":{"codex":{
                 "executable":"offline","cli_version":"0.179.0","model":"offline","sandbox":"read-only"
             }},"ceiling":12,"login":{"home":self.home,"config":null}
-        })).unwrap();
+        })).unwrap()
+    }
+
+    fn preview(&self, role: Role, message: &str) -> Result<Preview, Error> {
         Preview::freeze(
             &self.read(),
             &self.home,
             role,
             message,
-            launch,
+            self.launch(),
             self.home.clone().into(),
         )
     }
@@ -124,9 +109,28 @@ impl Lab {
         self.read()
     }
 
+    fn draft(&self) -> Draft {
+        Drafts::new(self.home.clone()).load(&self.draft).unwrap()
+    }
+
+    /// Any write upgrades an idle home. This one leaves the reviewed draft alone.
+    fn elsewhere(&self) -> Draft {
+        let local = Local {
+            directory: None,
+            greeting: "hello",
+        };
+        Drafts::new(self.home.clone())
+            .create(
+                &Brief::new("What else?", None, false).unwrap(),
+                &Origin::Typed,
+                &local,
+            )
+            .unwrap()
+    }
+
     fn edit_preference(&self) {
         let db = Drafts::new(self.home.clone());
-        let draft = db.load(&self.draft).unwrap();
+        let draft = self.draft();
         let local = Local {
             directory: None,
             greeting: "hi",
@@ -172,18 +176,11 @@ fn approval_upgrades_only_on_write_and_replay_needs_no_provider() {
     let lab = Lab::new();
     fs::remove_file(lab.home.join("environment.toml")).unwrap();
     let view = lab.read();
-
-    let version = || {
-        lab.db()
-            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap()
-    };
-
     let preview = view.confirm(Choice::Approve, true).unwrap();
-    assert_eq!(version(), 2);
+    assert_eq!(lab.version(), 2);
     assert!(view.handoff().is_err());
     let id = preview.commit(&lab.home).unwrap();
-    assert_eq!(version(), 3);
+    assert_eq!(lab.version(), 4);
     let saved = lab.read();
     let ready = saved.handoff().unwrap();
     assert_eq!(ready.decision.actor, decision::Actor::LocalHuman);

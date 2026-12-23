@@ -6,6 +6,7 @@ mod detail;
 use super::{
     Draft, GRANT, History, Preview,
     contract::{Answer, Validation},
+    head::Position,
     inventory::{Excerpt, MAX_SELECTED},
     record::Stop,
 };
@@ -80,18 +81,24 @@ impl History {
         let r = &self.record;
         let i = &r.inputs;
 
-        let current = if self.current {
-            "current"
-        } else {
-            "historical"
+        let position = match self.position {
+            Position::Current => "current",
+            Position::Historical => "historical",
+            Position::Unknown(_) => "latest request unknown",
         };
 
         let mut lines = vec![format!(
-            "Proposal {} · draft revision {} · {current} · {}",
+            "Proposal {} · draft revision {} · {position} · {}",
             i.number,
             i.revision,
             self.status()
         )];
+
+        if let Position::Unknown(reason) = &self.position
+            && self.review.is_none()
+        {
+            lines.push(diagnostic(reason, 512));
+        }
 
         if draft.revision != i.revision {
             lines.push(format!("Draft on screen · revision {}", draft.revision));

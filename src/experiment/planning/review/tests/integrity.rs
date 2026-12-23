@@ -2,7 +2,10 @@
 //! outer checksum so the inner checks, too, have to catch the change.
 
 use super::*;
-use crate::experiment::planning::review::contract::{Validation, validate};
+use crate::experiment::planning::{
+    head::Head,
+    review::contract::{Validation, validate},
+};
 
 fn alter(lab: &Lab, index: i64, from: &str, to: &str) {
     let db = lab.db();
@@ -243,13 +246,8 @@ fn a_new_proposal_cannot_adopt_or_reactivate_the_previous_approval() {
         attempt.id = format!("{}-call-{}", next.inputs.id, i + 1);
     }
 
-    let raw = serde_json::to_vec(&next).unwrap();
-    lab.db()
-        .execute(
-            "INSERT INTO proposals(id,draft,number,held,sha256,body) VALUES(?,?,2,0,?,?)",
-            (&next.inputs.id, &lab.draft, digest(&raw), raw),
-        )
-        .unwrap();
+    fixture::insert(&lab.db(), &serde_json::to_vec(&next).unwrap());
+    Head::advance(&lab.db(), &lab.draft, &next.inputs.id, 2).unwrap();
     let old = lab.read();
     assert!(matches!(
         old.handoff(),

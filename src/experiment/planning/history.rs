@@ -7,7 +7,8 @@ use rusqlite::Connection;
 
 use super::{
     Error,
-    journal::{current, exists, fetch, find, open},
+    head::{Head, Position, position},
+    journal::{exists, fetch, find, open},
     record::{Record, Stop},
     review,
 };
@@ -20,7 +21,7 @@ pub(in crate::experiment) struct History {
     pub(super) record: Record,
     pub(super) sha256: String,
     pub(super) offline: bool,
-    pub(super) current: bool,
+    pub(super) position: Position,
 }
 
 impl History {
@@ -33,6 +34,8 @@ impl History {
         }
 
         let Some((record, sha256)) = fetch(&db, Some(draft), number)? else {
+            // Say that a request was lost rather than that none was made.
+            Head::read(&db, draft)?;
             return Ok(None);
         };
         Self::read(&db, home, record, sha256).map(Some)
@@ -50,8 +53,8 @@ impl History {
     }
 
     fn read(db: &Connection, home: &Path, record: Record, sha256: String) -> Result<Self, Error> {
-        let current = current(db, &record)?;
-        let mut review = review::Review::read(db, &record, &sha256, current)?;
+        let position = position(db, &record)?;
+        let mut review = review::Review::read(db, &record, &sha256, position.clone())?;
 
         if let Some(review) = &mut review {
             review.check_owner(home)?;
@@ -64,7 +67,7 @@ impl History {
             review,
             sha256,
             offline,
-            current,
+            position,
         })
     }
 

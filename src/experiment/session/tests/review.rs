@@ -2,35 +2,10 @@
 //! queued. A PTY alone cannot reliably force this point in the exchange.
 
 use super::*;
-use crate::experiment::{bundle::digest, planning::review::Review};
+use crate::experiment::planning::{fixture, review::Review};
 
 fn original(lab: &Lab) -> String {
-    let raw = include_bytes!("../../planning/tests/v1/proposal.json").trim_ascii_end();
-    let record: serde_json::Value = serde_json::from_slice(raw).unwrap();
-    let i = &record["inputs"];
-    let brief = Brief::recorded(i["brief"].as_str().unwrap()).unwrap();
-    let local = Local {
-        directory: None,
-        greeting: "hello",
-    };
-    lab.drafts().create(&brief, &Origin::Typed, &local).unwrap();
-    let db = lab.drafts().history().unwrap().unwrap();
-    db.execute(
-        "UPDATE drafts SET id=?,directory=?,directory_id=?",
-        rusqlite::params![
-            i["draft_id"].as_str(),
-            i["directory"].as_str(),
-            i["directory_id"].as_str()
-        ],
-    )
-    .unwrap();
-    let id = i["id"].as_str().unwrap();
-    db.execute(
-        "INSERT INTO proposals(id,draft,number,held,sha256,body) VALUES(?,?,1,0,?,?)",
-        (id, i["draft_id"].as_str(), digest(raw), raw),
-    )
-    .unwrap();
-    id.into()
+    fixture::original(&lab.path("home")).1
 }
 
 #[test]

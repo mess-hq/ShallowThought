@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
-    Drafts, Error, Submission, digest, invalid,
+    Drafts, Error, Submission, digest,
+    head::{self, Head},
+    invalid,
     record::{Record, Stop, damaged, unsettled, unsupported},
     review,
 };
@@ -46,7 +48,7 @@ impl Journal {
             ));
         }
 
-        if inputs.number != next(&tx, &inputs.draft_id)? {
+        if inputs.number != head::next(&tx, &inputs.draft_id)? {
             return Err(invalid(
                 "another request was saved. Inspect it before planning again",
             ));
@@ -72,6 +74,15 @@ impl Journal {
             "INSERT INTO proposals(id,draft,number,held,sha256,body) VALUES(?,?,?,1,?,?)",
             (&inputs.id, &inputs.draft_id, inputs.number, &sha256, bytes),
         )?;
+        // From this commit on, the request before it is history for good.
+        Head::advance(&tx, &inputs.draft_id, &inputs.id, inputs.number)?;
+
+        #[cfg(test)]
+        {
+            tx.cache_flush()?;
+            crate::experiment::tests::checkpoint("planning-admission");
+        }
+
         tx.commit()?;
         Ok(Self {
             record,
@@ -295,22 +306,16 @@ pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
     )?)
 }
 
+/// Neither kind of call holds the slot. A slot that cannot be checked counts
+/// as busy, because its owner may still have a reply to save.
+pub(in crate::experiment) fn idle(db: &Connection) -> Result<bool, Error> {
+    Ok(!held(db)? && matches!(review::active(db), Ok(None)))
+}
+
 pub(super) fn open(home: &Path) -> Result<Connection, Error> {
     Drafts::new(home.into())
         .history()?
         .ok_or_else(|| invalid("missing draft history"))
-}
-
-pub(super) fn next(db: &Connection, draft: &str) -> Result<i64, Error> {
-    if !exists(db)? {
-        return Ok(1);
-    }
-
-    Ok(db.query_row(
-        "SELECT coalesce(max(number),0)+1 FROM proposals WHERE draft=?",
-        [draft],
-        |row| row.get(0),
-    )?)
 }
 
 fn encode(record: &Record) -> Result<(Vec<u8>, String), Error> {
@@ -339,14 +344,6 @@ pub(super) fn find(db: &Connection, id: &str) -> Result<(Record, String), Error>
     )
     .optional()?
     .ok_or_else(missing)?
-}
-
-pub(super) fn current(db: &Connection, record: &Record) -> Result<bool, Error> {
-    let i = &record.inputs;
-    Ok(
-        drafts::read(db, &i.draft_id)?.is_some_and(|d| i.matches(&d))
-            && i.number == next(db, &i.draft_id)? - 1,
-    )
 }
 
 pub(super) fn fetch(

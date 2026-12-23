@@ -120,7 +120,7 @@ impl Submission {
     }
 
     fn check(&self, home: &Path, db: &Connection, review: &Review) -> Result<Request, Error> {
-        if !review.current || self.stamp != review.stamp() {
+        if !review.current() || self.stamp != review.stamp() {
             return Err(stale());
         }
 

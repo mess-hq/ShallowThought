@@ -346,11 +346,23 @@ Only the latest editable text is kept. The same private database stores
 separate planning records, including the frozen briefs, selected source
 bytes, exact requests, bounded replies or failure classifications and
 accounting. Separate review events keep your messages, agent responses,
-call records and local decisions. Keep that database private. A write
-upgrades version 2 to version 3 in a transaction, preserving the original
-planning bytes. While a format 2 request holds the slot, you can still
-save drafts. The upgrade and saving reviews wait until the earlier owner
-settles or you account for a lost call. Reading alone requires no upgrade.
+call records and local decisions. A separate reference names the latest
+request of each draft. Keep that database private. A write upgrades older
+storage to version 4 in a transaction, preserving the original planning
+and review bytes. While an earlier owner still has a call in the slot, you
+can save drafts and the upgrade waits until that call settles or you
+account for it. Saving reviews in version 2 waits as well. Reading alone
+requires no upgrade.
+
+If the latest request of a draft disappears, the one before it stays
+history and its approval stays retired. You can read what remains with
+**V N** or by proposal ID. That draft accepts no approval or new request,
+and its missing request number is never used again. Start a new draft to
+continue. Before version 4 only the saved requests themselves showed
+which was latest. The upgrade takes the newest one it finds, unless a
+review names a request that is gone. It cannot detect the loss of a
+request without a review if that happened before the upgrade.
+
 New drafts record the directory's
 device and inode when available. Older drafts have only a path, so check
 the checkout and preview carefully. Prefer **B** if unsure.
@@ -400,6 +412,7 @@ still has no release.
 | `Review request unavailable` | Check the reason. The plan remains local. You can still inspect or approve a verified current revision without a provider. |
 | `review call already settled` or `cancellation already recorded` | **X** arrived after the reply was saved, or twice. Nothing was written and the history is intact. Press **L** to read the outcome. |
 | `damaged review history` | Preserve the database. You can inspect the readable prefix. No decision or handoff is available for this record. |
+| `latest proposal unknown` | The latest request of this draft is missing, or its saved reference is. Preserve the database. Intact requests stay readable with **V N** or by proposal ID. None of them can be approved or handed off. Continue in a new draft. |
 | `unsupported review history version` | Use the build that wrote it. Earlier readable revisions remain available here. |
 | `unsupported planning record version` | A different `tho` wrote that request. Read it with that build. Other requests still open here. |
 | `Not saved` | The reason follows. Nothing changed on disk. Fix it and enter the text again. |

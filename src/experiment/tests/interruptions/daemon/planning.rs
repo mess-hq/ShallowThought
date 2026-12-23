@@ -2,7 +2,13 @@
 //! only exist in the test executable. The client talks through a PTY.
 
 use super::*;
-use crate::experiment::{planning::History, session::Drafts};
+use crate::experiment::{
+    planning::{
+        History, fixture,
+        review::{Choice, Review},
+    },
+    session::Drafts,
+};
 
 const OPERATOR: &str = r#"
 version = 1
@@ -103,6 +109,33 @@ fn submit(f: &Fixture, message: &str) {
     assert!(client.wait().unwrap().success());
 }
 
+// Reopen a draft and stop at the consent for its next brief-only request.
+fn reopen(f: &Fixture, draft: &str) -> (File, std::process::Child, String) {
+    let (mut master, client) = session(f);
+
+    for line in [draft, "g", "b"] {
+        prompt(&mut master);
+        writeln!(master, "{line}").unwrap();
+    }
+
+    let preview = prompt(&mut master);
+    (master, client, preview)
+}
+
+fn decide(home: &Path, proposal: &str, choice: Choice) {
+    Review::load(home, proposal)
+        .unwrap()
+        .confirm(choice, false)
+        .unwrap()
+        .commit(home)
+        .unwrap();
+}
+
+fn approval(home: &Path, proposal: &str) -> Option<String> {
+    let review = Review::load(home, proposal).unwrap();
+    review.handoff().ok().map(|a| a.decision.id.clone())
+}
+
 // Reopen the draft and answer the accounting prompt. Enter declines.
 fn account(f: &Fixture, draft: &str, accept: bool, message: &str) {
     let (mut master, mut client) = session(f);
@@ -133,6 +166,16 @@ fn history(f: &Fixture) -> String {
         .unwrap()
         .unwrap()
         .details(&draft)
+}
+
+// The planner's fixed reply selects sources, so it never becomes a plan.
+fn settle(f: &Fixture) {
+    let until = Instant::now() + Duration::from_secs(20);
+
+    while !history(f).contains("invalid reply") {
+        assert!(Instant::now() < until, "{}", history(f));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -227,13 +270,49 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
     assert!(reason.contains("no executable go on PATH"), "{reason}");
     f.calls(&[]);
     submit(&f, "Planning started");
-    let until = Instant::now() + Duration::from_secs(20);
-
-    while !history(&f).contains("invalid reply") {
-        assert!(Instant::now() < until, "{}", history(&f));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    settle(&f);
 
     next.stop(&f);
     f.calls(&["called", "called"]);
+}
+
+#[test]
+fn losing_the_owner_before_the_admission_commit_keeps_the_previous_approval() {
+    let f = setup();
+    let home = f.root.path().join(".tho");
+    let (draft, proposal) = fixture::original(&home);
+    decide(&home, &proposal, Choice::Approve);
+    let decision = approval(&home, &proposal).unwrap();
+    let mut owner = f.serve("planning-admission");
+    let (mut master, mut client, preview) = reopen(&f, &draft);
+    assert!(preview.contains(&format!("retires approval {decision}")));
+    writeln!(master, "{}", code(&preview)).unwrap();
+    owner.checkpoint("planning-admission");
+    // Both writes are in the file by now. Only the rollback journal can
+    // tell the next reader that neither was committed.
+    let journal = home.join("drafts.sqlite3-journal");
+    assert!(journal.metadata().unwrap().len() > 0);
+    owner.crash();
+    let refused = prompt(&mut master);
+    assert!(refused.contains("Plan v1 · approved"), "{refused}");
+    writeln!(master, "q").unwrap();
+    assert!(client.wait().unwrap().success());
+
+    assert_eq!(approval(&home, &proposal), Some(decision));
+    assert!(History::load(&home, &draft, Some(2)).unwrap().is_none());
+    f.calls(&[]);
+
+    // The number was never taken, so a deliberate retry uses it.
+    let mut next = f.serve("");
+    let (mut master, mut client, preview) = reopen(&f, &draft);
+    assert!(preview.contains("request 2"), "{preview}");
+    writeln!(master, "{}", code(&preview)).unwrap();
+    let receipt = prompt(&mut master);
+    assert!(receipt.contains("Planning started"), "{receipt}");
+    writeln!(master, "q").unwrap();
+    assert!(client.wait().unwrap().success());
+    assert_eq!(approval(&home, &proposal), None);
+    settle(&f);
+    next.stop(&f);
+    f.calls(&["called"]);
 }

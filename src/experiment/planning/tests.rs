@@ -141,9 +141,13 @@ fn the_canonical_v1_brief_is_independent_of_import_or_session_identity() {
 fn authorization_covers_the_job_scope_operator_transport_and_budget() {
     let mut lab = Lab::new();
     // Recreate the ST.2g schema. Reading and denied requests never upgrade it.
-    journal::open(&lab.home).unwrap().execute_batch(
-        "DROP TABLE proposals; ALTER TABLE drafts DROP COLUMN directory_id; PRAGMA user_version=1;",
-    ).unwrap();
+    journal::open(&lab.home)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE proposal_heads; DROP TABLE proposals;
+        ALTER TABLE drafts DROP COLUMN directory_id; PRAGMA user_version=1;",
+        )
+        .unwrap();
     lab.draft = Drafts::new(lab.home.clone()).load(&lab.draft.id).unwrap();
     assert!(lab.draft.directory_id.is_none());
     let job = lab.request();

@@ -3,6 +3,9 @@
 
 mod contract;
 mod dispatch;
+#[cfg(test)]
+pub(super) mod fixture;
+mod head;
 mod history;
 mod inventory;
 mod journal;
@@ -28,8 +31,9 @@ use inventory::{Excerpt, Frozen, Inventory};
 
 pub(super) use dispatch::Active;
 pub(crate) use dispatch::Task;
+pub(super) use head::track;
 pub(super) use history::History;
-pub(super) use journal::{Hold, held, migrate, reconcile, settle};
+pub(super) use journal::{Hold, held, idle, migrate, reconcile, settle};
 
 const GRANT: &str = "codex-planning-v1";
 const CONFIGURE: &str = "For planning, select worker = \"codex\" and a [codex] table with executable, cli_version, model and sandbox = \"read-only\" in private environment.toml. The draft is safe";
@@ -186,7 +190,7 @@ impl Preview {
         let brief = draft.brief.definition()?;
         let inputs = Inputs {
             id: format!("proposal-{}", store::random_id(&db)?),
-            number: journal::next(&db, &draft.id)?,
+            number: head::next(&db, &draft.id)?,
             draft_id: draft.id.clone(),
             revision: draft.revision,
             directory: draft.directory.clone(),
