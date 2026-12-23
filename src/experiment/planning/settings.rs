@@ -1,6 +1,7 @@
 //! A grant names each recipient. Login directories and the search path
 //! travel only in the transient submission. Replay uses the saved bindings.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, hash, invalid, journal, sha256};
 use crate::experiment::{
-    definition::agents::{DraftSettings, Need, Role, profile_name},
+    definition::agents::{Cost, DraftSettings, Need, Role, Seat, profile_name},
     escape::diagnostic,
     process,
     worker::{Launch, Runtime},
@@ -68,13 +69,13 @@ pub(super) struct Recipient {
 }
 
 impl Recipient {
-    fn bind(
-        preview: &DraftSettings,
-        role: Role,
+    pub fn bind<'a>(
+        preview: &'a DraftSettings,
+        seat: impl Into<Seat<'a>>,
         launch: &Launch,
         path: &OsStr,
     ) -> Result<Self, Error> {
-        let (name, op, executable) = preview.preferences.operator(role, path)?;
+        let (name, op, executable) = preview.preferences.operator(seat, path)?;
         let runtime = op.runtime().map_err(invalid)?;
 
         if runtime.read_only().is_none() || !launch.matches(&runtime, preview.preferences.seconds())
@@ -95,7 +96,7 @@ impl Recipient {
         })
     }
 
-    fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         profile_name(&self.profile)
             && self.runtime.read_only().is_some()
             && self.runtime.valid()
@@ -191,21 +192,38 @@ impl Settings {
             return diagnostic(&self.runtime.description(), 160);
         }
 
-        let mut lines = vec![describe(need.first(), &self.profile, &self.runtime)];
+        self.recipients(need)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn recipients(&self, need: Need) -> Vec<(&str, String)> {
+        let first = describe(need.first(), &self.profile, &self.runtime);
+        let mut lines = vec![(self.profile.as_str(), first)];
 
         if let Some(reviewer) = &self.reviewer {
-            lines.push(describe(
-                Role::Reviewer,
+            lines.push((
                 &reviewer.profile,
-                &reviewer.runtime,
+                describe(Role::Reviewer, &reviewer.profile, &reviewer.runtime),
             ));
         }
 
-        lines.join("\n")
+        lines
     }
 
-    pub fn disclosure(&self, need: Need) -> String {
-        let mut lines = vec![self.assignments(need)];
+    /// A preview adds the operator's own rating. The record never holds
+    /// it, so a later reading cannot present it as an observation.
+    pub fn disclosure(&self, need: Need, costs: &BTreeMap<String, Cost>) -> String {
+        let mut lines: Vec<_> = self
+            .recipients(need)
+            .into_iter()
+            .map(|(name, line)| {
+                let cost = costs.get(name).copied().unwrap_or_default();
+                format!("{line} · cost rating {}", cost.name())
+            })
+            .collect();
         let checks = std::iter::once(&self.runtime)
             .chain(self.reviewer.iter().map(|r| &r.runtime))
             .filter_map(Runtime::read_only)

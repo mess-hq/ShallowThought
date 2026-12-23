@@ -12,7 +12,7 @@ use super::{
     Error, Intent, Job, Record, Role, Turn,
     calls::{Inputs, bounded, reviewer_stdin},
     journal::{self, Entry},
-    planning, stale,
+    perspectives, planning, stale,
 };
 use crate::experiment::{definition::agents, store, worker::Launch};
 
@@ -142,7 +142,10 @@ impl Continuation {
                 .filter(|p| p.parent == self.parent && p.candidate == self.candidate)
                 .ok_or_else(stale)?;
 
-            if planning::fetch(db, None, None)?.is_some() || journal::active(db)?.is_some() {
+            if planning::fetch(db, None, None)?.is_some()
+                || journal::active(db)?.is_some()
+                || perspectives::held(db)?
+            {
                 return Err(stale());
             }
 

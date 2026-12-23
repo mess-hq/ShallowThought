@@ -20,7 +20,7 @@ use crate::experiment::{
     process::{self, BUDGET, Local, Running, Status},
 };
 
-pub(in crate::experiment) use profile::{Effort, Installation, Profile};
+pub(in crate::experiment) use profile::{Effort, Installation, Options, Profile};
 pub(in crate::experiment) use runtime::Runtime;
 
 pub(in crate::experiment) struct Info {

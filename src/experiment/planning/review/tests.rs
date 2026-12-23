@@ -37,11 +37,11 @@ model = "offline"
 "#;
 const CORRECTION: &str = "  Keep both. Preserve the order of the second list.  ";
 
-struct Lab {
+pub(super) struct Lab {
     _root: tempfile::TempDir,
-    home: PathBuf,
-    proposal: String,
-    draft: String,
+    pub home: PathBuf,
+    pub proposal: String,
+    pub draft: String,
 }
 
 impl Lab {
@@ -59,11 +59,11 @@ impl Lab {
         }
     }
 
-    fn db(&self) -> Connection {
+    pub fn db(&self) -> Connection {
         planning::open(&self.home).unwrap()
     }
 
-    fn reviewed() -> Self {
+    pub fn reviewed() -> Self {
         let lab = Self::new();
         lab.assess();
         lab
@@ -81,11 +81,11 @@ impl Lab {
             .unwrap()
     }
 
-    fn read(&self) -> Review {
+    pub fn read(&self) -> Review {
         Review::load(&self.home, &self.proposal).unwrap()
     }
 
-    fn decide(&self, choice: Choice) -> String {
+    pub fn decide(&self, choice: Choice) -> String {
         self.read()
             .confirm(choice, false)
             .unwrap()
@@ -120,7 +120,7 @@ impl Lab {
         Job::admit(&self.home, submission, "test-owner", "test-build").map(|(job, _, _)| job)
     }
 
-    fn send(&self, role: Role, message: &str, response: Value) -> Review {
+    pub fn send(&self, role: Role, message: &str, response: Value) -> Review {
         let job = self.admit(self.preview(role, message).unwrap()).unwrap();
         finish(&job, response).unwrap();
         self.read()
@@ -131,7 +131,7 @@ impl Lab {
     }
 
     /// Any write upgrades an idle home. This one leaves the reviewed draft alone.
-    fn elsewhere(&self) -> Draft {
+    pub fn elsewhere(&self) -> Draft {
         let local = Local {
             directory: None,
             greeting: "hello",
@@ -145,7 +145,7 @@ impl Lab {
             .unwrap()
     }
 
-    fn edit_preference(&self) {
+    pub fn edit_preference(&self) {
         let db = Drafts::new(self.home.clone());
         let draft = self.draft();
         let local = Local {
@@ -200,10 +200,10 @@ fn review_upgrades_only_on_write_and_approval_and_replay_need_no_provider() {
     fs::remove_file(lab.home.join("environment.toml")).unwrap();
     let view = lab.read();
     let preview = view.confirm(Choice::Approve, true).unwrap();
-    assert_eq!(lab.version(), 5);
+    assert_eq!(lab.version(), 6);
     assert!(view.handoff().is_err());
     let id = preview.commit(&lab.home).unwrap();
-    assert_eq!(lab.version(), 5);
+    assert_eq!(lab.version(), 6);
     let saved = lab.read();
     let ready = saved.handoff().unwrap();
     assert_eq!(ready.decision.actor, decision::Actor::LocalHuman);

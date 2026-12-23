@@ -18,7 +18,7 @@ use super::{
     inventory::Excerpt,
     journal::Journal,
     record::{self, Stop},
-    review,
+    review::{self, perspectives},
     settings::Binding,
 };
 use crate::experiment::{
@@ -33,6 +33,7 @@ use crate::experiment::{
 pub(crate) enum Task {
     Propose(Box<Submission>),
     Review(Box<review::Submission>),
+    Perspectives(Box<perspectives::Submission>),
 }
 
 impl Task {
@@ -40,6 +41,7 @@ impl Task {
         match self {
             Self::Propose(job) => job.id(),
             Self::Review(job) => job.id(),
+            Self::Perspectives(job) => job.id(),
         }
     }
 }
@@ -47,7 +49,7 @@ impl Task {
 pub(in crate::experiment) struct Active {
     pub id: String,
     pub draft: String,
-    job: Arc<Job>,
+    operation: Operation,
     handle: JoinHandle<Result<(), Error>>,
 }
 
@@ -74,6 +76,10 @@ impl Active {
                     submission.path,
                     deadline,
                 )
+            }
+            Task::Perspectives(submission) => {
+                let job = perspectives::Job::admit(lock, *submission, owner, build, start)?;
+                return Self::round(id, job);
             }
             Task::Review(submission) => {
                 let binding = submission.binding(home);
@@ -104,18 +110,40 @@ impl Active {
         Ok(Self {
             id,
             draft,
-            job,
+            operation: Operation::Turns(job),
+            handle,
+        })
+    }
+
+    fn round(id: String, job: perspectives::Job) -> Result<Self, Error> {
+        let job = Arc::new(job);
+        let owner = Arc::clone(&job);
+        let handle = thread::Builder::new()
+            .name("perspectives".into())
+            .spawn(move || owner.run())?;
+        Ok(Self {
+            id,
+            draft: job.draft.clone(),
+            operation: Operation::Round(job),
             handle,
         })
     }
 
     pub fn cancel(&self, id: &str) -> Result<(), Error> {
-        let mut work = self.job.lock()?;
+        let inactive = || invalid("planning no longer active. Reopen the draft");
+
+        let job = match &self.operation {
+            Operation::Turns(job) => job,
+            Operation::Round(round) if self.id == id => return round.cancel(),
+            Operation::Round(_) => return Err(inactive()),
+        };
+
+        let mut work = job.lock()?;
 
         // A reopened terminal sees the review turn ID. A terminal that
         // never detached may still be cancelling the whole operation.
-        if self.id != id && !matches!(&*work, Work::Review(job) if job.id == id) {
-            return Err(invalid("planning no longer active. Reopen the draft"));
+        if self.id != id && !matches!(&*work, Work::Review(turn) if turn.id == id) {
+            return Err(inactive());
         }
 
         match &mut *work {
@@ -127,11 +155,11 @@ impl Active {
                 journal.record.stop = Some(Stop::Cancelled);
                 journal.save()?;
             }
-            Work::Review(job) => job.cancel()?,
+            Work::Review(turn) => turn.cancel()?,
             Work::Between(_) => {}
         }
 
-        self.job.cancel.store(true, Ordering::Release);
+        job.cancel.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -144,6 +172,12 @@ impl Active {
             .join()
             .map_err(|_| invalid("planning was interrupted"))?
     }
+}
+
+/// A chain of dependent calls, or independent agents side by side.
+enum Operation {
+    Turns(Arc<Job>),
+    Round(Arc<perspectives::Job>),
 }
 
 enum Work {

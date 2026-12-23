@@ -33,7 +33,7 @@ impl Preview {
         let mut lines = vec![
             format!(
                 "{}\nup to {} calls · {} seconds total",
-                input.settings().disclosure(Need::Both),
+                input.settings().disclosure(Need::Both, &self.costs),
                 input.calls,
                 input.seconds
             ),

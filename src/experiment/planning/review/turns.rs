@@ -174,6 +174,12 @@ impl Review {
             ));
         }
 
+        if self.rounds.open() {
+            return Err(invalid(
+                "a perspectives round is pending. Reload to check settlement",
+            ));
+        }
+
         if role == Role::Change && self.approved() {
             return Err(invalid(
                 "withdraw the approval before requesting a correction",

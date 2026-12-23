@@ -2,6 +2,7 @@
 //! terminal. The real binary and pseudo-terminals are in tests/session.rs.
 
 mod export;
+mod perspectives;
 mod review;
 
 use std::cell::RefCell;

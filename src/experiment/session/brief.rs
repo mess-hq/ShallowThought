@@ -2,7 +2,7 @@
 //! this value. Identity, history and presentation stay with the session.
 
 use crate::experiment::{
-    definition::agents::{Roles, Selection},
+    definition::agents::{Pool, Roles, Selection},
     worker::Profile,
 };
 use std::collections::BTreeMap;
@@ -133,6 +133,7 @@ impl Brief {
         let selected = Selection {
             agents: file.agents,
             roles: file.roles.unwrap_or_default(),
+            pools: file.pools,
         };
         selected.validate()?;
         Ok((
@@ -178,6 +179,7 @@ impl Brief {
             review_required: self.review_required,
             agents: selected.map(|s| s.agents.clone()).unwrap_or_default(),
             roles: selected.map(|s| s.roles.clone()),
+            pools: selected.map(|s| s.pools.clone()).unwrap_or_default(),
         })
         .map_err(|_| invalid("cannot write this question as TOML"))
     }
@@ -198,6 +200,8 @@ struct Definition {
     agents: BTreeMap<String, Profile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     roles: Option<Roles>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pools: BTreeMap<String, Pool>,
 }
 
 // Name the field and never quote it. A question can be sensitive.

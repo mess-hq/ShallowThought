@@ -73,7 +73,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 "agents" if !outcome.stale => {
                     self.agents(
                         &draft.id,
-                        crate::experiment::definition::agents::Need::Both,
+                        Some(crate::experiment::definition::agents::Need::Both),
                         true,
                         "Settings unavailable",
                     )?;

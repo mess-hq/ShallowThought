@@ -16,7 +16,7 @@ use super::super::{
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 5;
+const FORMAT: i64 = 6;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -342,6 +342,13 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
     // review. Keep its busy home readable until the first idle write.
     if format(db)? == 4 && planning::idle(db)? {
         db.execute_batch("PRAGMA user_version=5;")?;
+    }
+
+    // Protocol 11 would not see an outstanding round in the shared slot.
+    // Its busy home stays readable until the first idle write.
+    if format(db)? == 5 && planning::idle(db)? {
+        planning::review::perspectives::migrate(db)?;
+        db.execute_batch("PRAGMA user_version=6;")?;
     }
 
     Ok(())

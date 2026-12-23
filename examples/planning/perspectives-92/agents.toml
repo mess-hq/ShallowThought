@@ -1,0 +1,41 @@
+# Offline example. Only use with the disposable PATH in terminal.py.
+# Model IDs and ratings are illustrative. They say nothing about real prices.
+version = 1
+max_elapsed_seconds = 300
+worker = "codex-sol"
+
+[providers.codex]
+executable = "codex"
+cli_version = "0.179.0"
+sandbox = "read-only"
+
+[providers.claude]
+executable = "claude"
+cli_version = "2.1.353"
+
+[agents.codex-sol]
+provider = "codex"
+model = "gpt-6.2-sol"
+cost = "low"
+description = "Routine exploration and quick checks."
+
+[agents.codex-astra]
+provider = "codex"
+model = "gpt-6.3-astra"
+options = { reasoning_effort = "high" }
+cost = "high"
+description = "Reason through concurrency and scheduling."
+
+[agents.claude-fable]
+provider = "claude"
+model = "claude-fable-5"
+cost = "high"
+description = "Look for competing explanations and hidden assumptions."
+
+[pools.research]
+agents = ["codex-sol", "codex-astra", "claude-fable"]
+max_parallel = 2
+
+[roles]
+planner = "codex-sol"
+methodology_reviewer = "claude-fable"

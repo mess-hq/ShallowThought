@@ -22,15 +22,22 @@ pub(in crate::experiment) enum Conflicts {
 
 impl Preferences {
     pub fn conflicts(&self) -> Vec<String> {
-        self.selected
-            .agents
-            .iter()
-            .filter_map(|(name, selected)| {
-                let existing = self.env.agents.get(name)?;
-                (existing != selected)
-                    .then(|| format!("{name} · {} → {}", existing.describe(), selected.describe()))
+        let agents = self.selected.agents.iter().filter_map(|(name, selected)| {
+            let existing = self.env.profile(name)?;
+            (existing != selected)
+                .then(|| format!("{name} · {} → {}", existing.describe(), selected.describe()))
+        });
+        let pools = self.selected.pools.iter().filter_map(|(name, selected)| {
+            let existing = self.env.pools.get(name)?;
+            (existing != selected).then(|| {
+                format!(
+                    "pool {name} · {} → {}",
+                    existing.describe(),
+                    selected.describe()
+                )
             })
-            .collect()
+        });
+        agents.chain(pools).collect()
     }
 
     pub(super) fn unchanged(&self) -> Result<String, Error> {
@@ -78,18 +85,32 @@ impl Preferences {
         let mut expected = self.env.clone();
         expected.roles = selected.roles.clone();
 
-        for (name, profile) in &selected.agents {
-            if expected.agents.get(name) == Some(profile) {
-                continue;
-            }
-
-            let entry = toml::to_string(profile)
-                .map_err(|_| cannot_edit())?
-                .parse::<DocumentMut>()
-                .map_err(|_| cannot_edit())?;
-            table(&mut doc, "agents")?.insert(name, value(entry.into_table().into_inline_table()));
-            expected.agents.insert(name.clone(), profile.clone());
+        // An unstated default stays unstated. A draft without a pool says
+        // nothing about which one the operator prefers.
+        if selected.roles.research_pool.is_none()
+            || selected.roles.research_pool.as_deref() == self.env.research_pool()
+        {
+            expected.roles.research_pool = self.env.roles.research_pool.clone();
         }
+
+        // A rating and note describe the assignment they were written for.
+        // A replacement starts unrated.
+        for (name, profile) in &selected.agents {
+            if expected.profile(name) != Some(profile) {
+                insert(&mut doc, "agents", name, profile)?;
+                expected.agents.insert(name.clone(), profile.clone().into());
+            }
+        }
+
+        for (name, pool) in &selected.pools {
+            if expected.pools.get(name) != Some(pool) {
+                insert(&mut doc, "pools", name, pool)?;
+                expected.pools.insert(name.clone(), pool.clone());
+            }
+        }
+
+        // Replacing a profile can also change a pool that was not chosen.
+        expected.check(&self.file)?;
 
         let roles = table(&mut doc, "roles")?;
         assign(roles, "planner", selected.roles.planner.as_deref());
@@ -97,6 +118,11 @@ impl Preferences {
             roles,
             "methodology_reviewer",
             selected.roles.methodology_reviewer.as_deref(),
+        );
+        assign(
+            roles,
+            "research_pool",
+            expected.roles.research_pool.as_deref(),
         );
 
         let text = doc.to_string();
@@ -109,6 +135,20 @@ impl Preferences {
 
         Ok(text)
     }
+}
+
+fn insert(
+    doc: &mut DocumentMut,
+    key: &str,
+    name: &str,
+    entry: &impl serde::Serialize,
+) -> Result<(), Error> {
+    let entry = toml::to_string(entry)
+        .map_err(|_| cannot_edit())?
+        .parse::<DocumentMut>()
+        .map_err(|_| cannot_edit())?;
+    table(doc, key)?.insert(name, value(entry.into_table().into_inline_table()));
+    Ok(())
 }
 
 fn assign(roles: &mut dyn TableLike, key: &str, name: Option<&str>) {

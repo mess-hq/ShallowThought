@@ -4,7 +4,7 @@
 //! that receives one may look for a default, so a running service cannot
 //! substitute its own settings for those the caller reviewed.
 
-use super::agents::{Roles, Selection, profile_name};
+use super::agents::{Listed, Pool, Roles, Selection, profile_name};
 use super::*;
 use crate::experiment::process::BUDGET;
 use crate::experiment::service;
@@ -91,7 +91,9 @@ pub(super) struct Environment {
     #[serde(default)]
     pub providers: BTreeMap<Provider, Installation>,
     #[serde(default)]
-    pub agents: BTreeMap<String, Profile>,
+    pub agents: BTreeMap<String, Listed>,
+    #[serde(default)]
+    pub pools: BTreeMap<String, Pool>,
     #[serde(default)]
     pub roles: Roles,
 }
@@ -99,9 +101,15 @@ pub(super) struct Environment {
 impl Environment {
     pub fn read(file: &Path) -> Result<(Self, String), Error> {
         let (env, hash) = definition::<Self>(file)?;
-        version(file, env.version)?;
+        env.check(file)?;
+        Ok((env, hash))
+    }
 
-        if env
+    /// An edit applies the same rules before it publishes a file.
+    pub fn check(&self, file: &Path) -> Result<(), Error> {
+        version(file, self.version)?;
+
+        if self
             .max_elapsed_seconds
             .is_some_and(|s| !(1..=BUDGET.as_secs()).contains(&s))
         {
@@ -112,21 +120,42 @@ impl Environment {
             ));
         }
 
-        if !env.roles.valid() || env.worker.as_deref().is_some_and(|n| !valid_name(n)) {
+        if !self.roles.valid() || self.worker.as_deref().is_some_and(|n| !valid_name(n)) {
             return Err(invalid(file, "roles", "use lowercase profile names"));
         }
 
-        for (name, profile) in &env.agents {
-            if !profile_name(name) || !profile.valid() {
+        for (name, listed) in &self.agents {
+            if !profile_name(name) || !listed.valid() {
                 return Err(invalid(
                     file,
                     "agents",
-                    "check profile names, models and supported options",
+                    "check profile names, models, supported options and short one-line descriptions",
                 ));
             }
         }
 
-        for (&provider, cli) in &env.providers {
+        let profiles = self.profiles();
+
+        for (name, pool) in &self.pools {
+            if !profile_name(name) {
+                return Err(invalid(file, "pools", "use lowercase pool names"));
+            }
+
+            pool.check(&profiles)
+                .map_err(|why| invalid(file, &format!("pools.{name}"), why))?;
+        }
+
+        if let Some(name) = &self.roles.research_pool
+            && !self.pools.contains_key(name)
+        {
+            return Err(invalid(
+                file,
+                "roles.research_pool",
+                "choose a named pool from [pools]",
+            ));
+        }
+
+        for (&provider, cli) in &self.providers {
             if !cli.valid(provider) {
                 return Err(invalid(
                     file,
@@ -136,7 +165,29 @@ impl Environment {
             }
         }
 
-        Ok((env, hash))
+        Ok(())
+    }
+
+    pub fn profile(&self, name: &str) -> Option<&Profile> {
+        self.agents.get(name).map(|listed| &listed.profile)
+    }
+
+    pub fn profiles(&self) -> BTreeMap<String, Profile> {
+        self.agents
+            .iter()
+            .map(|(name, listed)| (name.clone(), listed.profile.clone()))
+            .collect()
+    }
+
+    /// A sole pool needs no setting. Several need a choice.
+    pub fn research_pool(&self) -> Option<&str> {
+        self.roles.research_pool.as_deref().or_else(|| {
+            let mut names = self.pools.keys();
+            names
+                .next()
+                .filter(|_| names.next().is_none())
+                .map(String::as_str)
+        })
     }
 
     pub fn planner(&self) -> Option<&str> {
@@ -149,7 +200,16 @@ impl Environment {
     pub fn defaults(&self) -> Selection {
         let mut roles = self.roles.clone();
         roles.planner = self.planner().map(str::to_owned);
-        Selection::referenced(roles, &self.agents)
+        roles.research_pool = self.research_pool().map(str::to_owned);
+        let mut pools = self.pools.clone();
+        pools.retain(|name, _| roles.research_pool.as_ref() == Some(name));
+        let mut selected = Selection {
+            roles,
+            agents: self.profiles(),
+            pools,
+        };
+        selected.prune();
+        selected
     }
 
     pub fn installation(&self, profile: &Profile) -> Result<&Installation, &'static str> {
@@ -172,8 +232,7 @@ impl Environment {
         }
 
         let profile = self
-            .agents
-            .get(name)
+            .profile(name)
             .ok_or_else(|| invalid(file, "worker", "choose a named profile from [agents]"))?;
         self.bind(profile)
             .map(Some)

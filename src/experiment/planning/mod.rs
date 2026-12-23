@@ -7,6 +7,7 @@ mod dispatch;
 pub(super) mod fixture;
 mod head;
 mod history;
+mod hold;
 mod inventory;
 mod journal;
 mod record;
@@ -14,6 +15,7 @@ mod render;
 pub(super) mod review;
 mod settings;
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
@@ -23,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Error,
     bundle::digest,
-    definition::agents::{DraftSettings, Need},
+    definition::agents::{Cost, DraftSettings, Need},
     process,
     session::{Brief, Draft, Drafts, Origin, drafts::draft_id},
     store,
@@ -37,7 +39,8 @@ pub(super) use dispatch::Active;
 pub(crate) use dispatch::Task;
 pub(super) use head::track;
 pub(super) use history::History;
-pub(super) use journal::{Hold, held, idle, migrate, reconcile, settle};
+pub(super) use hold::{Hold, kind};
+pub(super) use journal::{held, idle, migrate, reconcile, settle};
 
 const GRANT: &str = "planning-v2";
 const ORIGINAL_GRANT: &str = "codex-planning-v1";
@@ -141,6 +144,7 @@ pub(super) struct Preview {
     launch: Launches,
     path: Vec<u8>,
     excerpts: Vec<Excerpt>,
+    costs: BTreeMap<String, Cost>,
 }
 
 impl Preview {
@@ -156,12 +160,9 @@ impl Preview {
         launch: Launches,
         path: OsString,
     ) -> Result<Self, Error> {
-        let settings = Settings::bind(
-            &DraftSettings::preview(home, &journal::open(home)?, &draft.id, Need::Both, &path)?,
-            Need::Both,
-            &launch,
-            &path,
-        )?;
+        let assigned =
+            DraftSettings::preview(home, &journal::open(home)?, &draft.id, Need::Both, &path)?;
+        let settings = Settings::bind(&assigned, Need::Both, &launch, &path)?;
 
         let frozen = if inspect {
             let directory = draft
@@ -209,6 +210,7 @@ impl Preview {
             launch,
             path: path.into_vec(),
             excerpts: frozen.excerpts,
+            costs: assigned.preferences.costs(),
         })
     }
 

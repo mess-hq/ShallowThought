@@ -18,8 +18,8 @@ codes and omits them here, along with identifiers and plan details.
 ```text
 › g
 › d
-Planner               codex-sol · Codex · gpt-6.2-sol
-Methodology reviewer  claude-fable · Claude Code · claude-fable-5
+Planner               codex-sol · Codex · gpt-6.2-sol · cost rating unknown
+Methodology reviewer  claude-fable · Claude Code · claude-fable-5 · cost rating unknown
 up to 3 calls · 300 seconds total
 › l
 Plan v1 · Methodology review · Revision needed
@@ -30,8 +30,8 @@ Smallest change · Check whether profiles separate polling from construction. Ke
 Decision unavailable. Methodology review blocks approval. Use method to inspect or change to correct the plan.
 › change
 › Make this a feasibility check only. Keep all filesystem checks.
-Planner               codex-sol · Codex · gpt-6.2-sol
-Methodology reviewer  claude-fable · Claude Code · claude-fable-5
+Planner               codex-sol · Codex · gpt-6.2-sol · cost rating unknown
+Methodology reviewer  claude-fable · Claude Code · claude-fable-5 · cost rating unknown
 one correction to v1 · up to 2 read-only calls · 300 seconds maximum in total
 ```
 

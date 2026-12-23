@@ -175,7 +175,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let mut edit = false;
 
         loop {
-            if !self.agents(&draft.id, Need::Both, edit, "Planning unavailable")? {
+            if !self.agents(&draft.id, Some(Need::Both), edit, "Planning unavailable")? {
                 return Ok(None);
             }
 

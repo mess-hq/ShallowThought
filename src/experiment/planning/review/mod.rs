@@ -8,6 +8,7 @@ mod contract;
 pub(in crate::experiment) mod decision;
 mod journal;
 mod method;
+pub(in crate::experiment) mod perspectives;
 mod render;
 mod standing;
 mod turns;
@@ -23,7 +24,7 @@ use super::{
     hash,
     head::{Position, position},
     invalid,
-    inventory::Excerpt,
+    inventory::{Excerpt, MAX_SELECTED},
     journal as planning,
     record::Record,
 };
@@ -31,6 +32,7 @@ use calls::Intent;
 use continuation::Permit;
 use decision::Decision;
 use journal::Link;
+use perspectives::Rounds;
 use turns::{Mark, Turn};
 
 pub(in crate::experiment::planning) use calls::Job;
@@ -125,6 +127,7 @@ pub(in crate::experiment) struct Review {
     skipped: Option<continuation::Reason>,
     position: Position,
     offline: bool,
+    rounds: Rounds,
     /// A later damaged or unsupported event leaves a readable prefix,
     /// never an eligible approval or a place to append.
     problem: Option<String>,
@@ -153,12 +156,14 @@ impl Review {
         self.pending()
             .filter(|t| !self.offline && t.mark.is_none())
             .map(Turn::id)
+            .or_else(|| self.rounds.cancellable(self.offline))
     }
 
     pub fn unsettled(&self) -> Option<&str> {
         self.pending()
             .filter(|t| self.offline || t.mark == Some(Mark::Lost))
             .map(Turn::id)
+            .or_else(|| self.rounds.unsettled(self.offline))
     }
 
     pub(super) fn read(
@@ -197,6 +202,7 @@ impl Review {
             requires_v2: record.version >= 2,
             permit: Permit::proposal(record, sha256),
             skipped: None,
+            rounds: Rounds::default(),
             offline: false,
             problem: None,
         };
@@ -205,11 +211,15 @@ impl Review {
             review.problem = Some(error.to_string());
         }
 
+        // A round can name only a revision that the events above produced.
+        let rounds = Rounds::read(db, &review);
+        review.rounds = rounds;
         Ok(Some(review))
     }
 
     pub(super) fn check_owner(&mut self, home: &Path) -> Result<(), Error> {
-        self.offline = self.pending().is_some() && crate::experiment::service::owner_absent(home)?;
+        self.offline = (self.pending().is_some() || self.rounds.open())
+            && crate::experiment::service::owner_absent(home)?;
         Ok(())
     }
 
@@ -244,6 +254,20 @@ impl Review {
         }
     }
 
+    /// Today's limits apply to new disclosures and never to old records.
+    fn disclosable(&self) -> Result<(), Error> {
+        if Brief::frozen(&self.brief).is_err()
+            || self.selected.len() > MAX_SELECTED
+            || !self.selected.iter().all(Excerpt::admissible)
+        {
+            return Err(invalid(
+                "the frozen material no longer meets disclosure limits. Review locally or request a fresh proposal",
+            ));
+        }
+
+        Ok(())
+    }
+
     fn intact(&self) -> Result<(), Error> {
         match &self.problem {
             Some(reason) => Err(invalid(reason)),
@@ -260,6 +284,19 @@ impl Review {
             Position::Unknown(reason) => Err(invalid(reason)),
         }
     }
+}
+
+/// One slot serves every kind of call. Check all three inside the write
+/// transaction that admits the next one.
+fn slot_free(db: &Connection) -> Result<(), Error> {
+    if planning::fetch(db, None, None)?.is_some()
+        || active(db)?.is_some()
+        || perspectives::held(db)?
+    {
+        return Err(invalid("another request holds the execution slot"));
+    }
+
+    Ok(())
 }
 
 pub(super) fn damaged() -> Error {

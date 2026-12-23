@@ -1,5 +1,7 @@
 //! The same preferences editor works without a session or a history database.
 
+mod pools;
+
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
@@ -154,11 +156,11 @@ fn importing_a_conflict_requires_an_explicit_decision_and_preserves_other_profil
     let home = home(EXAMPLE);
     let mut editor = Preferences::load(home.path()).unwrap();
     let mut imported = editor.env.agents["codex-astra"].clone();
-    imported.model = "another-model".into();
+    imported.profile.model = "another-model".into();
     editor
         .selected
         .agents
-        .insert("codex-sol".into(), imported.clone());
+        .insert("codex-sol".into(), imported.profile.clone());
     assert_eq!(editor.conflicts().len(), 1);
     assert!(editor.conflicts()[0].contains("gpt-6.2-sol"));
     assert!(editor.conflicts()[0].contains("another-model"));

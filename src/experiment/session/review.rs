@@ -26,11 +26,13 @@ q          Quit. A granted call stays with its owner
 ask        Request a grounded answer. The plan and its approval stay unchanged
 change     Request a correction and review only a changed plan (up to two calls)
 request    Request a missing methodology review without regenerating the plan
-Only ask, change and request can send text to agents. Use agents at their previews. Each request needs consent.";
+perspectives Ask several agents one question separately (one call each)
+perspectives N  Read a saved round locally, including accounting
+Only ask, change, request and perspectives can send text to agents. Use agents at their previews. Each request needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 
 #[derive(PartialEq, Eq)]
-enum Response {
+pub(super) enum Response {
     Confirm,
     Inspect,
     Agents,
@@ -81,6 +83,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 "ask" if !historical => self.review_turn(&review, Role::Ask)?,
                 "change" if !historical => self.review_turn(&review, Role::Change)?,
                 "request" if !historical => self.review_turn(&review, Role::Methodology)?,
+                "perspectives" if !historical => self.perspectives(&review)?,
                 "approve" if !historical => self.decision(&review, Choice::Approve)?,
                 "withdraw" if !historical => self.decision(&review, Choice::Withdraw)?,
                 _ => {
@@ -132,7 +135,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let preview = 'settings: loop {
             if !self.agents(
                 review.draft(),
-                role.need(),
+                Some(role.need()),
                 edit,
                 "Review request unavailable",
             )? {
@@ -194,7 +197,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     }
 
     /// Inspection keeps the frozen inputs but always rotates the code.
-    fn review_code(&mut self, prompt: &str, purpose: &str) -> Step<Response> {
+    pub(super) fn review_code(&mut self, prompt: &str, purpose: &str) -> Step<Response> {
         self.present(prompt, EARLY)?;
         let code = format!("{:03}{}", (self.code_draw)() % 1000, self.fresh_code());
         self.show(&format!(
@@ -231,7 +234,7 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
             prompt.push_str("   withdraw");
         }
 
-        let actions = [
+        let mut actions = [
             (Role::Ask, "ask"),
             (Role::Change, "change"),
             (Role::Methodology, "request"),
@@ -239,6 +242,10 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
         .into_iter()
         .filter_map(|(role, label)| review.check_turn(role).is_ok().then_some(label))
         .collect::<Vec<_>>();
+
+        if review.check_round().is_ok() {
+            actions.push("perspectives");
+        }
 
         if !actions.is_empty() {
             prompt.push_str(&format!(
@@ -271,7 +278,7 @@ fn inspect(review: &Review, key: &str, historical: &mut bool) -> String {
     } else if let Ok(n @ 1..) = argument.trim().trim_start_matches('v').parse::<usize>() {
         Some(n)
     } else {
-        return "Use show, method or diff with an optional revision such as v1.".into();
+        return "Use show, method or diff with an optional revision such as v1, or perspectives with a round number.".into();
     };
 
     match verb {
@@ -284,6 +291,10 @@ fn inspect(review: &Review, key: &str, historical: &mut bool) -> String {
                 _ => review.diff(number),
             }
         }
+        "perspectives" => match number {
+            Some(n) => review.perspectives(n),
+            None => "Type L to return to the current plan first.".into(),
+        },
         "sources" => review.sources(),
         "history" => review.history(),
         "help" | "?" => HELP.into(),

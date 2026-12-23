@@ -88,35 +88,40 @@ impl Review {
             lines.push(format!("Legacy approval {} · decision SHA-256 {}\nNo methodology review. Withdraw, request review and approve again before handoff.", decision.id, link.sha256));
         }
 
-        if let Some(index) = self
+        lines.extend(self.latest_exchange(approved.is_ok()));
+        lines.extend(self.latest_round());
+        lines.join("\n")
+    }
+
+    // The receipt stays visible after approval. Past corrections and their
+    // local diffs remain available via history and diff.
+    fn latest_exchange(&self, approved: bool) -> Option<String> {
+        let index = self
             .turns
             .iter()
-            .rposition(|t| t.intent.inputs.role != Role::Methodology)
-        {
-            // The receipt stays visible after approval. Past corrections
-            // and their local diffs remain available via history and diff.
-            if approved.is_ok() && self.turns[index].intent.inputs.role == Role::Change {
-                return lines.join("\n");
-            }
+            .rposition(|t| t.intent.inputs.role != Role::Methodology)?;
+        let turn = &self.turns[index];
 
-            if self.turns[index]
-                .completion
-                .as_ref()
-                .is_some_and(|c| c.revision_sha256.is_some())
-            {
-                // A complete diff may fill many screens. Keep the new
-                // critique in view and the comparison one command away.
-                lines.push(format!(
-                    "Local diff · v{} → v{} · Type diff to check every change.",
-                    self.turns[index].revision,
-                    self.number()
-                ));
-            } else {
-                lines.push(self.exchange(index));
-            }
+        if approved && turn.intent.inputs.role == Role::Change {
+            return None;
         }
 
-        lines.join("\n")
+        let revised = turn
+            .completion
+            .as_ref()
+            .is_some_and(|c| c.revision_sha256.is_some());
+
+        // A complete diff may fill many screens. Keep the new critique in
+        // view and the comparison one command away.
+        Some(if revised {
+            format!(
+                "Local diff · v{} → v{} · Type diff to check every change.",
+                turn.revision,
+                self.number()
+            )
+        } else {
+            self.exchange(index)
+        })
     }
 
     pub fn show_plan(&self, number: Option<usize>) -> String {
@@ -295,7 +300,7 @@ impl Preview {
             {disclosure}\n\
             Usage may be billed. Cost unknown. No tools authorized. CLI isolation is not guaranteed.\n\
             [I] Inspect exact inputs   agents · change assignments   [Enter] Cancel",
-            i.settings.disclosure(i.role.need()),
+            i.settings.disclosure(i.role.need(), &self.costs),
             self.stamp.revision,
             i.settings.seconds,
             i.role.grant(),

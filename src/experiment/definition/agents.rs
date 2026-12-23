@@ -1,24 +1,26 @@
-//! Role selection without terminal or launch side effects. The private
+//! Agent selection without terminal or launch side effects. The private
 //! environment owns the CLI. A draft owns only its selected profiles.
 
 mod edit;
+mod pools;
+mod selection;
 mod storage;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use super::{Environment, environment::FILE, valid_name};
 use crate::experiment::{
     Error,
-    process::{self, BUDGET},
+    process::BUDGET,
     service::{self, HomeAccess},
     worker::{Launch, Operator, Profile},
 };
 
 pub(in crate::experiment) use edit::Conflicts;
+pub(in crate::experiment) use pools::{Cost, Listed, Pool};
+pub(in crate::experiment) use selection::{Roles, Selection};
 pub(in crate::experiment) use storage::{DraftSettings, Scope, Stored};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,6 +35,28 @@ impl Role {
             Self::Planner => "Planner",
             Self::Reviewer => "Methodology reviewer",
         }
+    }
+}
+
+/// Who receives a request. A research agent is named by the chosen pool.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::experiment) enum Seat<'a> {
+    Role(Role),
+    Research(&'a str),
+}
+
+impl Seat<'_> {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Role(role) => role.label(),
+            Self::Research(_) => "Research agent",
+        }
+    }
+}
+
+impl From<Role> for Seat<'_> {
+    fn from(role: Role) -> Self {
+        Self::Role(role)
     }
 }
 
@@ -57,116 +81,6 @@ impl Need {
             Self::Planner => &[Role::Planner],
             Self::Reviewer => &[Role::Reviewer],
         }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(in crate::experiment) struct Roles {
-    pub planner: Option<String>,
-    /// Absence is a relationship, distinct from an explicit identical name.
-    pub methodology_reviewer: Option<String>,
-}
-
-impl Roles {
-    pub(super) fn valid(&self) -> bool {
-        self.planner.as_deref().is_none_or(profile_name)
-            && self
-                .methodology_reviewer
-                .as_deref()
-                .is_none_or(profile_name)
-    }
-
-    fn name(&self, role: Role) -> Option<&str> {
-        let planner = self.planner.as_deref();
-        match role {
-            Role::Planner => planner,
-            Role::Reviewer => self.methodology_reviewer.as_deref().or(planner),
-        }
-    }
-
-    fn refers(&self, name: &str) -> bool {
-        self.planner.as_deref() == Some(name) || self.methodology_reviewer.as_deref() == Some(name)
-    }
-}
-
-/// The complete portable part of a draft. Nothing here can select a command,
-/// a login, a sandbox, a timeout or an arbitrary command-line argument.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(in crate::experiment) struct Selection {
-    pub roles: Roles,
-    pub agents: BTreeMap<String, Profile>,
-}
-
-impl Selection {
-    pub(super) fn referenced(roles: Roles, catalog: &BTreeMap<String, Profile>) -> Self {
-        let agents = catalog
-            .iter()
-            .filter(|(name, _)| roles.refers(name))
-            .map(|(name, profile)| (name.clone(), profile.clone()))
-            .collect();
-        Self { roles, agents }
-    }
-
-    pub fn validate(&self) -> Result<(), Error> {
-        if !self.roles.valid()
-            || self
-                .agents
-                .iter()
-                .any(|(name, p)| !self.roles.refers(name) || !p.valid())
-            || self
-                .roles
-                .planner
-                .iter()
-                .chain(&self.roles.methodology_reviewer)
-                .any(|n| !self.agents.contains_key(n))
-        {
-            return Err(invalid(
-                "save only named, referenced agent profiles with supported models and options",
-            ));
-        }
-
-        Ok(())
-    }
-
-    pub fn describe(&self, role: Role) -> String {
-        let follows = role == Role::Reviewer && self.roles.methodology_reviewer.is_none();
-
-        let target = match self.roles.name(role) {
-            Some(name) => match self.agents.get(name) {
-                Some(p) => format!("{name} · {}", p.describe()),
-                None => format!("{name} · unavailable"),
-            },
-            None => "not selected".into(),
-        };
-
-        let relation = if follows { " (same as planner)" } else { "" };
-        format!("{:<21} {target}{relation}", role.label())
-    }
-
-    /// Capture and export share the request preview's choice. Unavailable
-    /// operator settings must never prevent a question or a saved copy.
-    pub fn initial(home: &Path, saved: Option<&Self>) -> Option<Self> {
-        if saved.is_some_and(|s| s.roles.planner.is_some()) {
-            return saved.cloned();
-        }
-
-        let Ok(mut preview) = Preferences::load(home) else {
-            return saved.cloned();
-        };
-        preview.use_saved(saved);
-
-        if preview
-            .resolve_single(Need::Both, &process::search_path())
-            .is_err()
-            || preview.selected.validate().is_err()
-            || preview.selected.agents.is_empty()
-        {
-            return saved.cloned();
-        }
-
-        Some(preview.selected)
     }
 }
 
@@ -207,7 +121,7 @@ impl Preferences {
         let Some(name) = self.env.planner() else {
             return;
         };
-        let profile = self.env.agents.get(name);
+        let profile = self.env.profile(name);
 
         if self
             .selected
@@ -244,12 +158,34 @@ impl Preferences {
         Ok((name, profile))
     }
 
-    pub fn operator(&self, role: Role, path: &OsStr) -> Result<(&str, Operator, String), Error> {
-        let (name, profile) = self.profile(role)?;
+    fn seated<'a>(&'a self, seat: Seat<'a>) -> Result<(&'a str, &'a Profile), Error> {
+        let name = match seat {
+            Seat::Role(role) => return self.profile(role),
+            Seat::Research(name) => name,
+        };
+
+        let listed = self
+            .selected
+            .pool()
+            .is_some_and(|(_, pool)| pool.agents.iter().any(|n| n == name));
+        let profile = self.selected.agents.get(name).filter(|_| listed);
+        Ok((
+            name,
+            profile.ok_or_else(|| invalid(format!("{name} is not in the chosen pool")))?,
+        ))
+    }
+
+    pub fn operator<'a>(
+        &'a self,
+        seat: impl Into<Seat<'a>>,
+        path: &OsStr,
+    ) -> Result<(&'a str, Operator, String), Error> {
+        let seat = seat.into();
+        let (name, profile) = self.seated(seat)?;
         let (operator, identity) = self.resolve(profile, path).map_err(|why| {
             invalid(format!(
                 "{} {name} · {} · {why}",
-                role.label(),
+                seat.label(),
                 profile.provider.info().label
             ))
         })?;
@@ -258,15 +194,16 @@ impl Preferences {
 
     /// Capture login context only on the client. The owner checks the
     /// submitted launch against operator() without consulting its own HOME.
-    pub fn launch(&self, role: Role, path: &OsStr) -> Result<Launch, Error> {
-        let (name, profile) = self.profile(role)?;
-        let (_, op, _) = self.operator(role, path)?;
+    pub fn launch<'a>(&'a self, seat: impl Into<Seat<'a>>, path: &OsStr) -> Result<Launch, Error> {
+        let seat = seat.into();
+        let (name, profile) = self.seated(seat)?;
+        let (_, op, _) = self.operator(seat, path)?;
         Launch::new(profile.provider, op, Some(self.seconds()))
-            .map_err(|e| invalid(format!("{} {name} · {e}", role.label())))
+            .map_err(|e| invalid(format!("{} {name} · {e}", seat.label())))
     }
 
-    pub fn ready(&self, role: Role, path: &OsStr) -> Result<(), Error> {
-        self.launch(role, path).map(|_| ())
+    pub fn ready<'a>(&'a self, seat: impl Into<Seat<'a>>, path: &OsStr) -> Result<(), Error> {
+        self.launch(seat, path).map(|_| ())
     }
 
     fn needs_planner(&self, need: Need) -> bool {
@@ -308,10 +245,15 @@ impl Preferences {
         Ok((profile.bind(&cli)?, identity))
     }
 
+    // The saved meaning of a name wins, even if it has become unavailable.
+    fn known(&self) -> BTreeMap<String, Profile> {
+        let mut known = self.env.profiles();
+        known.extend(self.selected.agents.clone());
+        known
+    }
+
     fn available(&self) -> BTreeMap<String, Profile> {
-        let mut available = self.env.agents.clone();
-        // The saved meaning of a name wins, even if it has become unavailable.
-        available.extend(self.selected.agents.clone());
+        let mut available = self.known();
         available.retain(|_, profile| self.env.bind(profile).is_ok());
         available
     }
@@ -330,9 +272,7 @@ impl Preferences {
         }
 
         self.selected.agents.extend(available);
-        self.selected
-            .agents
-            .retain(|n, _| self.selected.roles.refers(n));
+        self.selected.prune();
         Ok(())
     }
 

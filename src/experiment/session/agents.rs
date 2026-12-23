@@ -15,14 +15,17 @@ const CANCELLED: &str = "Agent settings unchanged. No work authorized.\n";
 enum Action {
     Resolve,
     Change(Role),
+    Pool,
     Restore,
 }
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
+    /// A request needs one or both roles. Without a need, it asks only
+    /// that a research pool is chosen.
     pub(super) fn agents(
         &mut self,
         id: &str,
-        need: Need,
+        need: Option<Need>,
         edit: bool,
         unavailable: &str,
     ) -> Step<bool> {
@@ -31,7 +34,14 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         };
         let path = crate::experiment::process::search_path();
 
-        let mut draft = match DraftSettings::preview(&self.library.home, &db, id, need, &path) {
+        let home = &self.library.home;
+
+        let settings = match need {
+            Some(need) => DraftSettings::preview(home, &db, id, need, &path),
+            None => DraftSettings::research(home, &db, id),
+        };
+
+        let mut draft = match settings {
             Ok(p) => p,
             Err(e) => {
                 self.show(&format!("{}\n", problem(unavailable, &e)))?;
@@ -40,10 +50,9 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         };
 
         let preview = &mut draft.preferences;
-        let ready = need
-            .roles()
-            .iter()
-            .all(|&role| preview.ready(role, &path).is_ok());
+        let roles = need.map_or(&[][..], Need::roles);
+        let ready = roles.iter().all(|&role| preview.ready(role, &path).is_ok())
+            && (need.is_some() || preview.selected.pool().is_some());
 
         if ready && !edit {
             return Ok(true);
@@ -53,17 +62,20 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
         let action = if edit {
             self.agent_action(preview, imported)?
-        } else {
+        } else if need.is_some() {
             Some(Action::Resolve)
+        } else {
+            Some(Action::Pool)
         };
 
         let proceed = match action {
             Some(Action::Resolve) => true,
             Some(Action::Restore) => {
                 preview.restore();
-                preview.resolve_single(need, &path)?;
+                need.map_or(Ok(()), |need| preview.resolve_single(need, &path))?;
                 true
             }
+            Some(Action::Pool) => self.choose_pool(preview)?,
             Some(Action::Change(role)) => self.choose_profile(preview, role, &path)?,
             None => false,
         };
@@ -73,7 +85,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             return Ok(ready);
         }
 
-        for &role in need.roles() {
+        for &role in roles {
             let Err(error) = preview.ready(role, &path) else {
                 continue;
             };
@@ -112,25 +124,70 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             "{}\n[1] Change planner\n[2] Change methodology reviewer",
             assignments(preview)
         );
+        let pools = !preview.pools().is_empty();
+
+        // Restore keeps its earlier number when there is no pool to offer.
+        let restore = if pools { "4" } else { "3" };
+
+        if pools {
+            prompt.push_str("\n[3] Change research pool");
+        }
 
         if imported {
-            prompt.push_str("\n[3] Restore from my defaults (copy once)");
+            prompt.push_str(&format!(
+                "\n[{restore}] Restore from my defaults (copy once)"
+            ));
         }
 
         prompt.push_str("\n[Enter] Cancel");
-        Ok(
-            match self
-                .ask(&prompt, CARET)?
-                .trim()
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "1" | "planner" => Some(Action::Change(Role::Planner)),
-                "2" | "reviewer" => Some(Action::Change(Role::Reviewer)),
-                "3" | "restore" if imported => Some(Action::Restore),
-                _ => None,
-            },
-        )
+        let answer = self.ask(&prompt, CARET)?.trim().to_ascii_lowercase();
+        Ok(match answer.as_str() {
+            "1" | "planner" => Some(Action::Change(Role::Planner)),
+            "2" | "reviewer" => Some(Action::Change(Role::Reviewer)),
+            "3" | "pool" if pools => Some(Action::Pool),
+            key if imported && (key == restore || key == "restore") => Some(Action::Restore),
+            _ => None,
+        })
+    }
+
+    // Name every member and its model. Two options on one model stay
+    // recognizable, and a saved meaning never hides behind a name.
+    fn choose_pool(&mut self, preview: &mut Preferences) -> Step<bool> {
+        let pools: Vec<_> = preview.pools().into_iter().collect();
+
+        if pools.is_empty() {
+            self.show("No research pools. Add [pools.NAME] to private environment.toml. The draft is safe.\n")?;
+            return Ok(false);
+        }
+
+        let mut prompt = "Choose a research pool".to_owned();
+
+        for (index, (name, pool)) in pools.iter().enumerate() {
+            prompt.push_str(&format!("\n[{}] {name} · {}", index + 1, pool.describe()));
+
+            for agent in &pool.agents {
+                prompt.push_str(&format!("\n    {}", preview.introduce(agent)));
+            }
+        }
+
+        prompt.push_str("\n[Enter] Cancel");
+        let answer = self.ask(&prompt, CARET)?;
+        let answer = answer.trim();
+        let by_number = answer
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| pools.get(n.checked_sub(1)?));
+        let Some((name, _)) = by_number.or_else(|| pools.iter().find(|(name, _)| name == answer))
+        else {
+            return Ok(false);
+        };
+
+        if let Err(error) = preview.choose_pool(name) {
+            self.show(&format!("{}\n", problem("Pool unavailable", &error)))?;
+            return Ok(false);
+        }
+
+        Ok(true)
     }
 
     fn choose_profile(
@@ -147,11 +204,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             prompt.push_str("\n[1] Same as planner");
         }
 
-        for (name, profile) in preview.choices(path) {
+        for name in preview.choices(path).into_keys() {
             prompt.push_str(&format!(
-                "\n[{}] {name} · {}",
+                "\n[{}] {}",
                 names.len() + 1,
-                profile.describe()
+                preview.introduce(&name)
             ));
             names.push(Some(name));
         }
@@ -229,9 +286,15 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 }
 
 fn assignments(preview: &Preferences) -> String {
-    format!(
-        "{}\n{}",
+    let mut lines = vec![
         preview.selected.describe(Role::Planner),
-        preview.selected.describe(Role::Reviewer)
-    )
+        preview.selected.describe(Role::Reviewer),
+    ];
+
+    // A person who never set up a pool sees the same two assignments.
+    if !preview.pools().is_empty() {
+        lines.push(preview.selected.describe_pool());
+    }
+
+    lines.join("\n")
 }

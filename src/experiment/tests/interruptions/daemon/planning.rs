@@ -2,6 +2,7 @@
 //! only exist in the test executable. The client talks through a PTY.
 
 mod methodology;
+mod perspectives;
 
 use super::*;
 use crate::experiment::{

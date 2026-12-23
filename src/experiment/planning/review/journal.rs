@@ -12,7 +12,7 @@ use super::{
     damaged, invalid, planning, position, stale,
     turns::{Completion, Mark},
 };
-use crate::experiment::{bundle::digest, session::drafts, store::now_ms};
+use crate::experiment::{bundle::digest, planning::Hold, session::drafts, store::now_ms};
 
 const MAX_EVENT: usize = 512 * 1024;
 
@@ -150,7 +150,7 @@ pub(in crate::experiment::planning) fn active(db: &Connection) -> Result<Option<
 pub(in crate::experiment::planning) fn reconcile(
     db: &Connection,
     home: &Path,
-) -> Result<Option<planning::Hold>, Error> {
+) -> Result<Option<Hold>, Error> {
     let Some(held) = active(db)? else {
         return Ok(None);
     };
@@ -164,7 +164,7 @@ pub(in crate::experiment::planning) fn reconcile(
         mark(home, &held.proposal, &held.id, Mark::Lost)?;
     }
 
-    Ok(Some(planning::Hold::Unsettled {
+    Ok(Some(Hold::Unsettled {
         draft: held.draft,
         proposal: held.id,
     }))
@@ -192,7 +192,7 @@ fn mark(home: &Path, proposal: &str, id: &str, kind: Mark) -> Result<(), Error> 
     })
 }
 
-fn load(db: &Connection, id: &str) -> Result<Review, Error> {
+pub(super) fn load(db: &Connection, id: &str) -> Result<Review, Error> {
     let (record, sha256) = planning::find(db, id)?;
     let position = position(db, &record)?;
     let review = Review::read(db, &record, &sha256, position)?.ok_or_else(stale)?;
@@ -217,7 +217,7 @@ pub(super) fn append<T>(
     // A busy older writer must be able to read its own settlement. No
     // new grant or decision can be written under the old rules.
     let version = match format {
-        5 => 2,
+        5 | 6 => 2,
         3 | 4 if matches!(entry, Entry::Mark { .. } | Entry::Completion(_)) => 1,
         _ => {
             return Err(invalid(&format!(

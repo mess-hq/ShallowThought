@@ -108,6 +108,14 @@ impl DraftSettings {
         Ok(current)
     }
 
+    /// The pool for one research round. Client and owner resolve it alike,
+    /// so an adopted default is what the person saw.
+    pub fn research(home: &Path, db: &Connection, draft: &str) -> Result<Self, Error> {
+        let mut current = Self::load(home, db, draft)?;
+        current.preferences.adopt_pool();
+        Ok(current)
+    }
+
     /// Only the client knows which login directories it can use. If no
     /// assignment exists, bind the disclosed name from the current catalog.
     /// The owner then checks the complete settings and launch digests.

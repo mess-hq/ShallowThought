@@ -12,6 +12,7 @@ pub(super) mod drafts;
 mod entry;
 mod greeting;
 mod library;
+mod perspectives;
 mod proposals;
 mod refine;
 mod review;

@@ -10,7 +10,7 @@ mod scripted;
 
 use live::Proposal;
 pub(super) use live::{Observation, Usage};
-pub(super) use provider::{Installation, Operator, Profile, Runtime, authorize};
+pub(super) use provider::{Installation, Operator, Options, Profile, Runtime, authorize};
 pub(crate) use provider::{Launch, Provider};
 pub(super) use research::{ReadOnlyWorker, Reply as ReadOnlyReply, Workspace as ReadOnlyWorkspace};
 pub(crate) use scripted::scripted_worker;

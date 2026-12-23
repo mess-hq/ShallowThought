@@ -215,7 +215,7 @@ fn a_reference_that_disagrees_is_reported_and_never_rebuilt() {
         ("DELETE FROM proposal_heads", "nothing on record confirms"),
         ("DROP TABLE proposal_heads", "no such table"),
         (
-            "DROP TABLE proposal_heads; PRAGMA user_version=6",
+            "DROP TABLE proposal_heads; PRAGMA user_version=7",
             "newer tho",
         ),
         (

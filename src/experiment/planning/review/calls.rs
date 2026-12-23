@@ -1,6 +1,7 @@
 //! A grant names one operation. Only a request digest crosses the socket
 //! alongside the new message. The owner rebuilds the context locally.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -9,10 +10,8 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::{
-        Grant, Launches, Settings, digest, hash, hex, inventory::MAX_SELECTED, settings::Binding,
-    },
-    Brief, Continuation, Error, Excerpt, Review, Role, Stamp,
+    super::{Grant, Launches, Settings, digest, hash, hex, settings::Binding},
+    Continuation, Error, Review, Role, Stamp,
     contract::{self, Request},
     invalid,
     journal::{self, Entry},
@@ -20,14 +19,14 @@ use super::{
     turns::{Completion, Mark},
 };
 use crate::experiment::{
-    definition::agents::DraftSettings,
+    definition::agents::{Cost, DraftSettings},
     process, store,
     worker::{ReadOnlyReply, reviewable},
 };
 
 // A disclosure limit at admission, never a reason to truncate a constraint
 // or refuse an old record written under a different limit.
-const MAX_INPUT: usize = 192 * 1024;
+pub(super) const MAX_INPUT: usize = 192 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +72,7 @@ pub(in crate::experiment) struct Preview {
     pub(super) stamp: Stamp,
     pub(super) inputs: Inputs,
     pub(super) request: Request,
+    pub(super) costs: BTreeMap<String, Cost>,
     launch: Launches,
     path: Vec<u8>,
 }
@@ -93,24 +93,17 @@ impl Preview {
         path: OsString,
     ) -> Result<Self, Error> {
         review.check_turn(role)?;
-        let settings = Settings::bind(
-            &DraftSettings::preview(
-                home,
-                &planning::open(home)?,
-                review.draft(),
-                role.need(),
-                &path,
-            )?,
-            role.need(),
-            &launch,
-            &path,
-        )?;
+        let need = role.need();
+        let assigned =
+            DraftSettings::preview(home, &planning::open(home)?, review.draft(), need, &path)?;
+        let settings = Settings::bind(&assigned, need, &launch, &path)?;
         let request = bounded(review, role, message)?;
         let inputs = Inputs::new(&planning::open(home)?, &request, message, settings)?;
         Ok(Self {
             stamp: review.stamp(),
             request,
             inputs,
+            costs: assigned.preferences.costs(),
             launch,
             path: path.into_vec(),
         })
@@ -159,10 +152,7 @@ impl Submission {
         let inputs = &self.inputs;
         review.check_turn(inputs.role)?;
 
-        if planning::fetch(db, None, None)?.is_some() || journal::active(db)?.is_some() {
-            return Err(invalid("another request holds the execution slot"));
-        }
-
+        super::slot_free(db)?;
         let request = bounded(review, inputs.role, &inputs.message)?;
         let preview = DraftSettings::confirmed(
             home,
@@ -374,15 +364,7 @@ pub(super) fn bounded(review: &Review, role: Role, message: &str) -> Result<Requ
         ));
     }
 
-    if Brief::frozen(&review.brief).is_err()
-        || review.selected.len() > MAX_SELECTED
-        || !review.selected.iter().all(Excerpt::admissible)
-    {
-        return Err(invalid(
-            "the frozen material no longer meets disclosure limits. Review locally or request a fresh proposal",
-        ));
-    }
-
+    review.disclosable()?;
     let request = Request::new(review, role, message);
 
     if serde_json::to_vec(&request)?.len() > MAX_INPUT {

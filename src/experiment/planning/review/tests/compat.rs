@@ -89,7 +89,7 @@ fn a_busy_protocol_8_writer_can_finish_before_the_upgrade() {
     .unwrap();
     lab.assess();
     lab.decide(Choice::Approve);
-    assert_eq!(lab.version(), 5);
+    assert_eq!(lab.version(), 6);
     assert!(lab.read().handoff().is_ok());
     assert!(Review::load(&lab.home, &record.inputs.id).is_ok());
 }
@@ -168,7 +168,7 @@ fn legacy_approvals_still_guard_edits_but_require_a_new_review_and_decision() {
         assert!(json!(preview)["standing"]["approved"]["decision"] == *id);
         assert_eq!(lab.saved(), before);
         lab.elsewhere();
-        assert_eq!(lab.version(), 5);
+        assert_eq!(lab.version(), 6);
         assert_eq!(lab.read().open_plan(), review.open_plan());
         assert_eq!(
             Head::read(&lab.db(), &lab.draft).unwrap(),
@@ -218,7 +218,7 @@ fn busy_protocol_9_and_10_owners_can_finish_before_an_idle_write_upgrades() {
         ));
         assert_eq!(planning::reconcile(&HomeLock::held(&lab.home)), None);
         lab.elsewhere();
-        assert_eq!(lab.version(), 5);
+        assert_eq!(lab.version(), 6);
         assert!(lab.read().receipt().is_ok());
         assert!(
             Head::read(&lab.db(), &record.inputs.draft_id)
@@ -240,7 +240,7 @@ fn a_lost_legacy_call_is_accounted_for_before_upgrade() {
     assert!(lab.read().receipt().is_ok());
     assert!(lab.read().history().contains("accounted for"));
     lab.elsewhere();
-    assert_eq!(lab.version(), 5);
+    assert_eq!(lab.version(), 6);
     lab.decide(Choice::Withdraw);
 }
 
@@ -271,7 +271,7 @@ fn an_older_home_that_lost_a_reviewed_request_stays_unverified() {
         .unwrap();
 
     // Its review still names it. The upgrade records the doubt as well.
-    for version in [3, 5] {
+    for version in [3, 6] {
         assert_eq!(lab.version(), version);
         assert!(matches!(
             lab.read().handoff(),
