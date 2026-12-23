@@ -62,9 +62,10 @@ impl Preferences {
         staged.write_all(bytes.as_bytes())?;
         staged.as_file().sync_all()?;
 
-        // The directory survives atomic replacement of the settings file.
-        // A later writer must compare against the newly published bytes.
-        let lock = File::open(dir)?;
+        // An owner locks the directory for its whole life, so waiting for
+        // that would never end. A writer that waited on a replaced file
+        // reads the new bytes at this path and refuses.
+        let lock = File::open(&self.file)?;
         lock.lock()?;
         self.unchanged()?;
         staged.persist(&self.file).map_err(|e| e.error)?;

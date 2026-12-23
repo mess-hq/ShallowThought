@@ -137,6 +137,19 @@ fn simultaneous_writers_publish_exactly_one_preview() {
 }
 
 #[test]
+fn a_running_owner_never_blocks_saving_defaults() {
+    let home = home(EXAMPLE);
+    let _owner = crate::experiment::service::HomeLock::held(home.path());
+    let mut editor = Preferences::load(home.path()).unwrap();
+    editor.choose(Role::Reviewer, None).unwrap();
+    editor.save_defaults(Conflicts::Refuse).unwrap();
+    assert_eq!(
+        Preferences::load(home.path()).unwrap().selected,
+        editor.selected
+    );
+}
+
+#[test]
 fn importing_a_conflict_requires_an_explicit_decision_and_preserves_other_profiles() {
     let home = home(EXAMPLE);
     let mut editor = Preferences::load(home.path()).unwrap();
