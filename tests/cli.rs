@@ -49,6 +49,9 @@ fn review_help_and_redirected_input_leave_no_private_state() {
     for flag in ["-h", "--help"] {
         let help = inspect(root, &["--review", flag]);
         assert!(help.contains("Usage: tho --review"));
+        assert!(help.contains("methodology review before approval"));
+        assert!(help.contains("up to 3 read-only Codex calls"));
+        assert!(help.contains("request for one missing review"));
         assert!(help.contains("Approval never authorizes execution"));
     }
 

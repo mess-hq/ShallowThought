@@ -5,7 +5,7 @@ use crate::experiment::planning::{Hold, reconcile, settle};
 
 #[test]
 fn an_r_edit_even_when_undone_invalidates_both_kinds_of_preview() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     let plan = lab.read();
     let decision = plan.confirm(Choice::Approve, false).unwrap();
     let question = lab.preview(Role::Ask, "Why?").unwrap();
@@ -19,12 +19,12 @@ fn an_r_edit_even_when_undone_invalidates_both_kinds_of_preview() {
         Err(decision::Unavailable::Historical)
     ));
     assert!(historical.show_plan(None).contains("Compare orders."));
-    assert!(historical.tip.is_none());
+    assert_eq!(historical.tip, plan.tip);
 }
 
 #[test]
 fn a_pending_change_and_a_competing_decision_invalidate_old_confirmations() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     let plan = lab.read();
     let approve = plan.confirm(Choice::Approve, true).unwrap();
     let a = lab.preview(Role::Change, CORRECTION).unwrap();
@@ -34,7 +34,8 @@ fn a_pending_change_and_a_competing_decision_invalidate_old_confirmations() {
     assert!(approve.commit(&lab.home).is_err());
     assert!(lab.admit(b).is_err());
     finish(&writer, replacement(&plan)).unwrap();
-    let second = lab.read();
+    assert!(lab.read().confirm(Choice::Approve, false).is_err());
+    let second = lab.assess();
     assert_eq!(second.number(), 2);
     let race = second.confirm(Choice::Approve, false).unwrap();
     let stale_change = lab.preview(Role::Change, "Change again.").unwrap();
@@ -56,7 +57,7 @@ fn a_pending_change_and_a_competing_decision_invalidate_old_confirmations() {
 
 #[test]
 fn losing_the_acknowledgement_cannot_repeat_the_decision_even_under_contention() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     let view = lab.read();
     let one = view.confirm(Choice::Approve, false).unwrap();
     let two = view.confirm(Choice::Approve, true).unwrap();
@@ -78,7 +79,7 @@ fn losing_the_acknowledgement_cannot_repeat_the_decision_even_under_contention()
 
 #[test]
 fn a_question_already_in_flight_cannot_restore_a_withdrawn_decision() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     lab.decide(Choice::Approve);
     let job = lab.admit(lab.preview(Role::Ask, "Why?").unwrap()).unwrap();
     assert!(lab.read().handoff().is_ok());
@@ -174,7 +175,7 @@ fn cancellation_timeout_and_draft_changes_keep_the_answer_as_evidence_only() {
         }
 
         writer
-            .finish(response(replacement(&before)), elapsed, end)
+            .finish(response(replacement(&before)), elapsed, end, false)
             .unwrap();
         let saved = lab.read();
         assert_eq!(saved.number(), 1, "{case}");

@@ -7,7 +7,7 @@ use super::{
     super::record,
     Intent, Review, Revision, Role,
     contract::{self, Reply, Validation},
-    damaged, invalid,
+    damaged, hash, invalid,
 };
 use crate::experiment::{Error, worker::ReadOnlyReply};
 
@@ -25,7 +25,13 @@ pub(super) struct Completion {
     pub id: String,
     pub result: record::Completion<Validation>,
     pub superseded: bool,
+    // Per-call timing cannot reconstruct the original monotonic deadline
+    // after a wall-clock step between the author and the reviewer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operation_expired: bool,
     pub revision_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment_sha256: Option<String>,
 }
 
 impl Completion {
@@ -35,6 +41,7 @@ impl Completion {
         reply: ReadOnlyReply,
         elapsed_ms: u64,
         settled_ms: u64,
+        operation_expired: bool,
     ) -> Result<Self, Error> {
         let mut done = Self {
             id: id.into(),
@@ -47,12 +54,38 @@ impl Completion {
                 validation: Validation::Failed,
             },
             superseded: !review.current(),
+            operation_expired,
             revision_sha256: None,
+            assessment_sha256: None,
         };
         let effect = done.evaluate(review)?;
         done.result.validation = effect.validation;
         done.revision_sha256 = effect.revision.map(|r| r.sha256);
+        done.assessment_sha256 = done.assessment_hash(review, effect.reply.as_ref())?;
         Ok(done)
+    }
+
+    // Bind the exact request, provenance and raw observation as well as
+    // the verified outcome. A swap between identical-looking plans fails.
+    fn assessment_hash(
+        &self,
+        review: &Review,
+        reply: Option<&Reply>,
+    ) -> Result<Option<String>, Error> {
+        if !matches!(reply, Some(Reply::Assessment(_))) {
+            return Ok(None);
+        }
+
+        let turn = review.pending().ok_or_else(damaged)?;
+        hash(&(
+            1,
+            &review.source,
+            turn.revision,
+            &review.latest().sha256,
+            &turn.intent,
+            &self.result,
+        ))
+        .map(Some)
     }
 
     fn evaluate(&self, review: &Review) -> Result<Effect, Error> {
@@ -123,8 +156,10 @@ impl Turn {
     }
 
     pub fn expired(&self, done: &Completion) -> bool {
-        done.result
-            .late(self.intent.accepted_ms, self.intent.deadline_ms)
+        done.operation_expired
+            || done
+                .result
+                .late(self.intent.accepted_ms, self.intent.deadline_ms)
     }
 }
 
@@ -142,6 +177,20 @@ impl Review {
             return Err(invalid(
                 "withdraw the approval before requesting a correction",
             ));
+        }
+
+        if role == Role::Methodology {
+            if self.approved() {
+                return Err(invalid(
+                    "withdraw the approval before requesting methodology review",
+                ));
+            }
+
+            if self.assessment(self.number()).is_some() {
+                return Err(invalid(
+                    "this revision already has a methodology review. Use method to read it or change to revise the design",
+                ));
+            }
         }
 
         Ok(())
@@ -166,13 +215,18 @@ impl Review {
         }
     }
 
-    pub(super) fn begin(&mut self, intent: Intent) -> Result<(), Error> {
+    pub(super) fn begin(&mut self, intent: Intent, legacy: bool) -> Result<(), Error> {
         if self.pending().is_some()
-            || (intent.inputs.role == Role::Change && self.approved())
+            || (intent.inputs.role != Role::Ask && self.approved())
+            || (intent.inputs.role == Role::Methodology && self.assessment(self.number()).is_some())
             || self.turns.iter().any(|t| t.id() == intent.inputs.id)
-            || !intent.consistent(self)?
+            || !intent.consistent(self, legacy)?
         {
             return Err(damaged());
+        }
+
+        if intent.inputs.role == Role::Methodology {
+            self.skipped = None;
         }
 
         self.turns.push(Turn {
@@ -207,6 +261,7 @@ impl Review {
 
         if effect.validation != done.result.validation
             || effect.revision.as_ref().map(|r| &r.sha256) != done.revision_sha256.as_ref()
+            || done.assessment_hash(self, effect.reply.as_ref())? != done.assessment_sha256
         {
             return Err(damaged());
         }
@@ -223,6 +278,7 @@ impl Review {
 
         if let Some(revision) = effect.revision {
             self.changes.push(revision);
+            self.skipped = None;
         }
 
         turn.reply = effect.reply;

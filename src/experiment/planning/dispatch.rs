@@ -1,5 +1,6 @@
 //! One execution slot, cancellation path and read-only workspace for both
-//! proposal generation and review. A grant never crosses between them.
+//! proposal generation and review. The conditional reviewer runs on the
+//! same owner thread and the remainder of the original operation deadline.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
@@ -55,31 +56,33 @@ impl Active {
         let id = task.id().to_owned();
         let home = lock.dir();
 
-        let (work, launch, path) = match task {
+        let (work, launch, path, draft, seconds, until) = match task {
             Task::Propose(submission) => {
                 let journal = Journal::admit(home, &submission, owner, build)?;
+                let deadline = journal.record.deadline_ms;
                 (
                     Work::Propose(Box::new(journal), submission.excerpts),
                     submission.launch,
                     submission.path,
+                    submission.inputs.draft_id,
+                    submission.inputs.seconds,
+                    deadline,
                 )
             }
             Task::Review(submission) => {
                 let (job, launch, path) = review::Job::admit(home, *submission, owner, build)?;
-                (Work::Review(Box::new(job)), launch, path)
-            }
-        };
-
-        let (draft, seconds, until) = match &work {
-            Work::Propose(journal, _) => {
-                let record = &journal.record;
+                let draft = job.draft.clone();
+                let seconds = job.seconds;
+                let until = job.deadline_ms;
                 (
-                    record.inputs.draft_id.clone(),
-                    record.inputs.seconds,
-                    record.deadline_ms,
+                    Work::Review(Box::new(job)),
+                    launch,
+                    path,
+                    draft,
+                    seconds,
+                    until,
                 )
             }
-            Work::Review(job) => (job.draft.clone(), job.seconds, job.deadline_ms),
         };
 
         // Neither a wall-clock adjustment nor admission time can extend
@@ -87,7 +90,6 @@ impl Active {
         let job = Arc::new(Job {
             work: Mutex::new(work),
             cancel: AtomicBool::new(false),
-            start,
             deadline: start + Duration::from_secs(seconds),
             until,
             launch,
@@ -105,8 +107,14 @@ impl Active {
         })
     }
 
-    pub fn cancel(&self) -> Result<(), Error> {
+    pub fn cancel(&self, id: &str) -> Result<(), Error> {
         let mut work = self.job.lock()?;
+
+        // A reopened terminal sees the review turn ID. A terminal that
+        // never detached may still be cancelling the whole operation.
+        if self.id != id && !matches!(&*work, Work::Review(job) if job.id == id) {
+            return Err(invalid("planning no longer active. Reopen the draft"));
+        }
 
         match &mut *work {
             Work::Propose(journal, _) => {
@@ -118,6 +126,7 @@ impl Active {
                 journal.save()?;
             }
             Work::Review(job) => job.cancel()?,
+            Work::Between(_) => {}
         }
 
         self.job.cancel.store(true, Ordering::Release);
@@ -138,12 +147,12 @@ impl Active {
 enum Work {
     Propose(Box<Journal>, Vec<Excerpt>),
     Review(Box<review::Job>),
+    Between(review::Continuation),
 }
 
 struct Job {
     work: Mutex<Work>,
     cancel: AtomicBool,
-    start: Instant,
     deadline: Instant,
     until: u64,
     launch: Box<Launch>,
@@ -185,12 +194,31 @@ impl Job {
                     (attempt.id.clone(), model, started, child)
                 }
                 Work::Review(job) => {
-                    // The one intent was committed with admission.
                     let request = job.request.take().ok_or_else(review::damaged)?;
+                    let started = Instant::now();
+
+                    #[cfg(test)]
+                    if request.role == review::Role::Methodology {
+                        crate::experiment::tests::checkpoint("methodology-intent");
+                    }
+
                     let child = self
                         .workspace(request.role.schema())
                         .and_then(|w| w.start(&request));
-                    (job.id.clone(), job.model.clone(), self.start, child)
+                    (job.id.clone(), job.model.clone(), started, child)
+                }
+                Work::Between(next) => {
+                    let Some(job) = next.admit(
+                        &self.launch,
+                        &self.path,
+                        self.cancel.load(Ordering::Acquire),
+                        self.expired()?,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    *work = Work::Review(Box::new(job));
+                    continue;
                 }
             };
 
@@ -201,29 +229,61 @@ impl Job {
             let mut work = self.lock()?;
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
-            match &mut *work {
-                Work::Review(job) => return job.finish(reply, elapsed, now_ms()?),
-                Work::Propose(journal, eligible) => {
-                    if journal.record.stop.is_none() && self.expired()? {
-                        journal.record.stop = Some(Stop::Expired);
-                    }
-
-                    journal
-                        .record
-                        .complete(&id, reply, elapsed, now_ms()?, eligible)?;
-                    journal.save()?;
-                }
-            }
+            self.settle(&mut work, &id, reply, elapsed)?;
 
             #[cfg(test)]
             let selected = matches!(&*work, Work::Propose(journal, _) if journal.record.attempts.last().is_some_and(|a| a.request.role == super::contract::Role::Select));
+            #[cfg(test)]
+            let between = matches!(&*work, Work::Between(_));
+            let settled = matches!(&*work, Work::Review(_));
             drop(work);
+
+            if settled {
+                return Ok(());
+            }
 
             #[cfg(test)]
             if selected {
                 crate::experiment::tests::checkpoint("planning-selected");
             }
+
+            #[cfg(test)]
+            if between {
+                crate::experiment::tests::checkpoint("methodology-candidate");
+            }
         }
+    }
+
+    fn settle(
+        &self,
+        work: &mut Work,
+        id: &str,
+        reply: ReadOnlyReply,
+        elapsed: u64,
+    ) -> Result<(), Error> {
+        let next = match work {
+            Work::Review(job) => {
+                job.finish(reply, elapsed, now_ms()?, Instant::now() >= self.deadline)?
+            }
+            Work::Propose(journal, eligible) => {
+                if journal.record.stop.is_none() && self.expired()? {
+                    journal.record.stop = Some(Stop::Expired);
+                }
+
+                journal
+                    .record
+                    .complete(id, reply, elapsed, now_ms()?, eligible)?;
+                journal.save()?;
+                journal.continuation()
+            }
+            Work::Between(_) => return Err(review::damaged()),
+        };
+
+        if let Some(next) = next {
+            *work = Work::Between(next);
+        }
+
+        Ok(())
     }
 
     fn workspace(&self, schema: &str) -> Result<ReadOnlyWorkspace<'_>, Status> {

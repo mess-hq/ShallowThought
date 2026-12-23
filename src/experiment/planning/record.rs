@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Error, Grant, Inputs, Submission,
+    Error, GRANT, Grant, Inputs, ORIGINAL_GRANT, Submission, author_calls,
     contract::{self, Answer, Request, Role, Validation},
     digest, hash, invalid,
     inventory::Excerpt,
@@ -45,7 +45,7 @@ pub(super) struct Record {
 impl Record {
     pub fn new(job: &Submission, owner: &str, build: &str, now: u64) -> Self {
         Self {
-            version: 1,
+            version: 2,
             inputs: job.inputs.clone(),
             grant: job.grant.clone(),
             owner: owner.into(),
@@ -97,7 +97,7 @@ impl Record {
         }
 
         match self.attempts.last() {
-            None if self.inputs.calls == 2 => Some(Role::Select),
+            None if !self.inputs.inventory.entries.is_empty() => Some(Role::Select),
             None => Some(Role::Propose),
             Some(turn) if turn.selected().is_some() => Some(Role::Propose),
             _ => None,
@@ -190,20 +190,23 @@ impl Record {
     /// Rebuild both requests from versioned, retained data. A checksum
     /// travelling with the record provides integrity, never authenticity.
     pub fn verify(&self) -> Result<(), Error> {
-        if self.version != 1 {
-            return Err(unsupported());
-        }
+        let grant = match self.version {
+            1 => ORIGINAL_GRANT,
+            2 => GRANT,
+            _ => return Err(unsupported()),
+        };
 
         let inputs = &self.inputs;
 
         // Integrity and order only. Admission policy applied once, when the
         // owner accepted the request, and may have changed since.
         if !inputs.consistent()
+            || self.grant.name != grant
             || !self.grant.check(inputs)
             || self.owner.is_empty()
             || self.build.is_empty()
             || self.deadline_ms.checked_sub(self.accepted_ms) != inputs.seconds.checked_mul(1000)
-            || self.attempts.len() > inputs.calls
+            || self.attempts.len() > author_calls(&inputs.inventory)
             || (self.stop == Some(Stop::Interrupted)
                 && self.attempts.last().is_some_and(|t| t.selected().is_none()))
             || (matches!(self.stop, Some(Stop::Uncertain | Stop::Accounted)) && !self.outstanding())
@@ -214,7 +217,7 @@ impl Record {
 
         self.check_selected()?;
 
-        let mut role = if inputs.calls == 1 {
+        let mut role = if inputs.inventory.entries.is_empty() {
             Role::Propose
         } else {
             Role::Select

@@ -19,7 +19,7 @@ def exercise(lab):
     first = lab.open(lab.empty)
     first.enter(draft, "Draft reopened")
     preview = first.preview()
-    assert "up to 2" in preview and "300 seconds total" in preview
+    assert "up to 3" in preview and "300 seconds total" in preview
     inspect = first.enter("i", "UNSELECTED_README_BODY")
     assert code(inspect) != code(preview)
     assert not lab.calls()
@@ -37,6 +37,7 @@ def exercise(lab):
     (lab.login / "release").touch()
     record = lab.settled(draft)
     lab.check_wire(record)
+    # Editing made the candidate historical before a reviewer could start.
     assert len(lab.calls()) == 2
     select, propose = lab.calls()
     assert select["role"] == "select" and propose["role"] == "propose"

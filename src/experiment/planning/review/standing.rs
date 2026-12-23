@@ -75,13 +75,13 @@ impl Standing {
             return Ok(Self::Absent);
         };
 
-        match review.handoff() {
-            Ok(approved) => Ok(Self::Approved(Receipt {
-                proposal: approved.source.proposal.clone(),
+        match review.receipt() {
+            Ok((decision, link)) => Ok(Self::Approved(Receipt {
+                proposal: review.id().into(),
                 revision: review.number(),
-                plan_sha256: approved.revision.sha256.clone(),
-                decision: approved.decision.id.clone(),
-                decision_sha256: approved.decision_sha256.into(),
+                plan_sha256: review.latest().sha256.clone(),
+                decision: decision.id.clone(),
+                decision_sha256: link.sha256.clone(),
             })),
             // Unapproved work becomes historical too, like any proposal
             // after an edit, and needs no warning of its own.
@@ -91,9 +91,7 @@ impl Standing {
                 | Unavailable::Unapproved
                 | Unavailable::Withdrawn,
             ) => Ok(Self::Absent),
-            Err(Unavailable::Unverified(reason) | Unavailable::Unknown(reason)) => {
-                Err(invalid(reason))
-            }
+            Err(reason) => Err(invalid(&reason.to_string())),
         }
     }
 }

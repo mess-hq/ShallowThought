@@ -21,8 +21,8 @@ impl Preview {
     pub fn summary(&self) -> String {
         let input = &self.inputs;
 
-        let scope = if input.calls == 1 {
-            "Share only the brief, with no project filenames or text.".to_owned()
+        let scope = if input.inventory.entries.is_empty() {
+            "Plan from the brief alone, with no project filenames or text.".to_owned()
         } else {
             format!(
                 "Share the brief and {} eligible names with line ranges, then the brief and up to {MAX_SELECTED} selected excerpts.",
@@ -32,18 +32,18 @@ impl Preview {
 
         let mut lines = vec![
             format!(
-                "Codex · {} · up to {} {} · {} seconds total",
+                "Codex · {} · up to {} calls · {} seconds total",
                 input.model(),
                 input.calls,
-                if input.calls == 1 { "call" } else { "calls" },
                 input.seconds
             ),
             format!(
-                "Planning only · {GRANT} · revision {} · request {}",
+                "Planning and methodology review · {GRANT} · revision {} · request {}",
                 input.revision, input.number
             ),
             scope,
-            "Usage may be billed. Source and filenames can contain secrets.".into(),
+            "Includes one fresh read-only Codex methodology review only if a plan is saved.\nThe reviewer gets the frozen brief, plan and selected excerpts, if any.".into(),
+            "Usage may be billed. Cost unknown. Source and filenames can contain secrets.".into(),
             "Read-only CLI controls cannot guarantee isolation. No tool use is authorized.".into(),
             format!("Brief SHA-256 {}", input.brief_sha256),
             quote(&input.brief),

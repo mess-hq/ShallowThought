@@ -12,7 +12,7 @@ ASK = "Why not just try the 25 µs poll first?"
 CHANGE = "I can only collect user-space profiles. Keep all filesystem checks."
 
 
-def events(lab, proposal):
+def events(lab, proposal, legacy=0):
     with lab.connection() as db:
         rows = db.execute(
             "SELECT number,sha256,body FROM review_events WHERE proposal=? ORDER BY number",
@@ -22,14 +22,14 @@ def events(lab, proposal):
     history = []
     for index, (number, digest, body) in enumerate(rows, 1):
         event = json.loads(body)
-        assert event["version"] == 1 and event["stamp"]["previous"] == previous
+        assert event["version"] == (1 if index <= legacy else 2) and event["stamp"]["previous"] == previous
         assert number == index and sha(body) == digest
         previous = {"number": number, "sha256": digest}
         history.append(event)
     return history
 
 
-def settled(lab, proposal, minimum):
+def settled(lab, proposal, minimum, legacy=0):
     def finished():
         with lab.connection() as db:
             head = db.execute(
@@ -38,25 +38,29 @@ def settled(lab, proposal, minimum):
             ).fetchone()
         return head and head[0] >= minimum
     until(finished)
-    return events(lab, proposal)
+    return events(lab, proposal, legacy)
 
 
-def planned(lab, flag=True):
+def planned(lab, flag=True, context=CONTEXT):
+    offset = len(lab.calls())
     window = lab.open(args=("--review", QUESTION) if flag else (QUESTION,))
     draft = draft_id(window.transcript)
     window.enter("c", "Add context")
-    window.enter(CONTEXT, "Draft saved locally")
-    window.grant(window.preview())
-    record = lab.settled(draft)
-    lab.check_wire(record)
+    window.enter(context, "Draft saved locally")
+    prompt = window.preview()
+    for marker in ("up to 3 calls", "methodology review", "Cost unknown", "300 seconds total"):
+        assert marker in prompt
+    window.grant(prompt)
+    record = lab.assessed(draft)
+    lab.check_wire(record, offset)
     assert record["inputs"]["revision"] == 2
-    assert len(lab.calls()) == 2
+    assert [r["role"] for r in lab.calls()[offset:]] == ["select", "propose", "methodology"]
     return window, record
 
 
 def preview(window, role, message):
     window.enter(role, "Enter alone cancels")
-    return window.enter(message, "to allow this Codex call")
+    return window.enter(message, "to allow this Codex request")
 
 
 def submit(window, prompt):
@@ -93,10 +97,39 @@ def check_wire(lab, event, index, record):
     assert request["excerpts"] == record["selected"]
     assert request["brief"] == record["inputs"]["brief"]
     assert request["role"] == inputs["role"]
-    assert request["message"] == inputs["message"]
+    if request["role"] == "methodology":
+        assert inputs["message"] == ""
+        assert event["entry"]["intent"]["reviewer_stdin"].encode() == raw
+    else:
+        assert request["message"] == inputs["message"]
     assert b"UNSELECTED" not in raw and str(lab.base).encode() not in raw
     assert "inventory" not in request
     return request
+
+
+def assessment(events, index, parent, outcome):
+    """Derive the assessment identity from the exact inputs and raw observation."""
+    event = events[index]
+    stamp = event["stamp"]
+    intent = event["entry"]["intent"]
+    assert intent["inputs"]["role"] == "methodology"
+    if parent is not None:
+        assert intent["parent"] == parent["inputs"]["id"]
+        for key in ("deadline_ms", "owner", "build", "grant"):
+            assert intent[key] == parent[key]
+    else:
+        assert "parent" not in intent and intent["grant"]["name"] == "codex-methodology-v1"
+    done = events[index + 1]["entry"]["completion"]
+    assert done["id"] == intent["inputs"]["id"]
+    result = done["result"]
+    assert result["validation"] == {"assessment": outcome}
+    assert result["observation"]["observed_model"] == MODEL
+    assert result["observation"]["usage"]["output_tokens"] == 11
+    digest = sha(canonical([
+        1, stamp["source"], stamp["revision"], stamp["plan_sha256"], intent, result
+    ]))
+    assert done["assessment_sha256"] == digest
+    return {"review": done["id"], "sha256": digest}
 
 
 def exercise(lab):
@@ -108,40 +141,46 @@ def exercise(lab):
 
     first, record = planned(lab)
     first.close()
-    count("planning", 2)
+    count("planning", 3)
     draft = record["inputs"]["draft_id"]
     proposal = record["inputs"]["id"]
     # No turn may depend on another read of the original checkout.
     shutil.rmtree(lab.project)
     window = lab.open(lab.empty, ("--review",))
-    original = window.enter(draft, "Plan v1 · awaiting review")
+    original = window.enter(draft, "Plan v1 · Methodology reviewed")
     assert "Hold tuning" in original and "Cost estimate" in original
     window.enter("show", "Collect user and kernel stacks")
     window.enter("sources", "10 and 25 µs cap results are synthetic")
     count("open_and_inspect", 0)
 
     submit(window, preview(window, "ask", ASK))
-    history = settled(lab, proposal, 2)
+    history = settled(lab, proposal, 4)
     answer = window.enter("l", "Plan v1 is unchanged")
     for marker in ("Checked quote", "s005", "s004", "tree +102.30 ms", "wide -31.55 ms"):
         assert marker in answer
-    ask = check_wire(lab, history[0], 3, record)
+    first_review = check_wire(lab, history[0], 3, record)
+    assessment(history, 0, record, "supported")
+    ask = check_wire(lab, history[2], 4, record)
+    assert first_review["plan"] == ask["plan"] and "methodology" not in ask
     assert ask["previous"] is None and ask["message"] == ASK
     count("ask", 1)
 
     prompt = preview(window, "change", CHANGE)
-    assert "Includes exchange 1" in prompt
+    assert "Includes exchange 2" in prompt and "up to 2 read-only calls" in prompt
     submit(window, prompt)
-    history = settled(lab, proposal, 4)
-    changed = window.enter("l", "Plan v2 · awaiting review")
-    correction = check_wire(lab, history[2], 4, record)
+    history = settled(lab, proposal, 8)
+    changed = window.enter("l", "Plan v2 · Methodology reviewed")
+    correction = check_wire(lab, history[4], 5, record)
+    assert correction["methodology"]["outcome"] == "supported"
+    second_review = check_wire(lab, history[6], 6, record)
+    critique = assessment(history, 6, history[4]["entry"]["intent"], "supported")
     assert correction["previous"]["message"] == ASK and correction["message"] == CHANGE
-    answer_raw = history[1]["entry"]["completion"]["result"]["message"]["Ok"]
+    answer_raw = history[3]["entry"]["completion"]["result"]["message"]["Ok"]
     assert correction["previous"]["reply"] == answer_raw
     assert ask["plan"] == correction["plan"] == plan_from(record)
-    for i, role in ((0, "ask"), (2, "change")):
+    for i, grant in ((2, "codex-review-ask-v1"), (4, "codex-review-change-v2")):
         intent = history[i]["entry"]["intent"]
-        assert intent["grant"]["name"] == f"codex-review-{role}-v1"
+        assert intent["grant"]["name"] == grant
         assert intent["deadline_ms"] - intent["accepted_ms"] == 300_000
         turn = history[i + 1]["entry"]["completion"]
         assert intent["inputs"]["id"] == turn["id"]
@@ -150,7 +189,7 @@ def exercise(lab):
         assert observation["usage"]["input_tokens"] == 23
         assert observation["usage"]["output_tokens"] == 11
     assert b"PRIVATE_DIAGNOSTIC" not in lab.database.read_bytes()
-    count("change", 1)
+    count("change", 2)
     diff = window.enter("diff", "Local diff · v1 → v2")
     assert "Local diff · v1 → v2" in changed
     for field in ("constraints", "permissions", "comparisons[1].predictions[3]", "resources"):
@@ -170,15 +209,17 @@ def exercise(lab):
     before = identity(source, ask["plan"], [])
     v1 = sha(canonical(before))
     assert v1 in original and v1 in answer
-    assert all(event["stamp"]["plan_sha256"] == v1 for event in history)
-    completed = history[3]["entry"]["completion"]
+    assert all(event["stamp"]["plan_sha256"] == v1 for event in history[:6])
+    completed = history[5]["entry"]["completion"]
     proposal2 = json.loads(completed["result"]["message"]["Ok"])["answer"]["plan"]
     after = identity(source, proposal2, [CHANGE], v1)
     v2 = sha(canonical(after))
+    assert second_review["plan"] == proposal2 and second_review["corrections"] == [CHANGE]
+    assert all(event["stamp"]["plan_sha256"] == v2 for event in history[6:])
     assert completed["revision_sha256"] == v2 and v2 in changed and v2 != v1
 
     prompt = window.enter("approve", "Approve plan v2 as written?")
-    assert v2 in prompt and "Evaluator review requested" in prompt
+    assert v2 in prompt and critique["sha256"] in prompt and "Evaluator review requested" in prompt
     assert "No experiment has run" in prompt and CHANGE in prompt
     receipt = window.enter(code(prompt, "confirm"), "Plan v2 · approved")
     assert "No evaluator has been created" in receipt
@@ -192,12 +233,14 @@ def exercise(lab):
     assert "Nothing has been approved" not in offline.transcript
     assert v2 in offline.transcript
     decisions = events(lab, proposal)
-    assert len(decisions) == 5
+    assert len(decisions) == 9
     approval = decisions[-1]
     decision = approval["entry"]["decision"]
     assert decision["actor"] == "local_human"
     assert decision["plan_sha256"] == v2 and decision["revision"] == 2
-    assert decision["action"]["approve"] == {"review_flag": True, "evaluator_review_required": True}
+    assert decision["action"]["approve"] == {
+        "review_flag": True, "evaluator_review_required": True, "assessment": critique
+    }
     assert decision["id"] in receipt and decision["id"] in offline.transcript
     assert sha(canonical(approval)) in offline.transcript
     assert record == lab.settled(draft)

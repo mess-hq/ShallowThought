@@ -7,7 +7,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Decision, Error, Intent, Review, Stamp, damaged, invalid, planning, position, stale,
+    Decision, Error, Intent, Permit, Review, Stamp,
+    continuation::Reason,
+    damaged, invalid, planning, position, stale,
     turns::{Completion, Mark},
 };
 use crate::experiment::{bundle::digest, session::drafts, store::now_ms};
@@ -36,6 +38,7 @@ pub(super) enum Entry {
     Completion(Box<Completion>),
     Mark { id: String, kind: Mark, at_ms: u64 },
     Decision(Decision),
+    Skipped(Reason),
 }
 
 #[derive(Deserialize)]
@@ -208,8 +211,23 @@ pub(super) fn append<T>(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut review = load(&tx, proposal)?;
     let (entry, result) = prepare(&review, &tx)?;
+    drafts::prepare(&tx)?;
+    let format = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
+
+    // A busy older writer must be able to read its own settlement. No
+    // new grant or decision can be written under the old rules.
+    let version = match format {
+        5 => 2,
+        3 | 4 if matches!(entry, Entry::Mark { .. } | Entry::Completion(_)) => 1,
+        _ => {
+            return Err(invalid(&format!(
+                "a format {format} request still holds the slot. Wait for settlement or account for the call before saving a review"
+            )));
+        }
+    };
+
     let event = Event {
-        version: 1,
+        version,
         stamp: review.stamp(),
         entry,
     };
@@ -224,13 +242,6 @@ pub(super) fn append<T>(
         sha256: digest(&bytes),
     };
     apply(&mut review, event, &link)?;
-    drafts::prepare(&tx)?;
-
-    if !installed(&tx)? {
-        return Err(invalid(
-            "a format 2 planning request still holds the slot. Wait for settlement or account for the call before saving a review",
-        ));
-    }
 
     let active = review.pending().map(super::Turn::id);
     tx.execute(
@@ -317,7 +328,7 @@ fn next(review: &Review) -> i64 {
 fn decode(bytes: &[u8]) -> Result<Event, Error> {
     let header: Version = serde_json::from_slice(bytes).map_err(|_| damaged())?;
 
-    if header.version != 1 {
+    if !matches!(header.version, 1 | 2) {
         return Err(invalid(
             "unsupported review history version. Use the tho build that wrote it",
         ));
@@ -333,17 +344,39 @@ fn decode(bytes: &[u8]) -> Result<Event, Error> {
 }
 
 fn apply(review: &mut Review, event: Event, link: &Link) -> Result<(), Error> {
-    if event.stamp != review.stamp() {
+    let legacy = event.version == 1;
+
+    // Only an idle journal can cross the version boundary. A v1 intent
+    // must settle under its own grant, even during owner recovery.
+    if event.stamp != review.stamp()
+        || (legacy && review.requires_v2)
+        || (!legacy && !review.requires_v2 && review.pending().is_some())
+    {
         return Err(damaged());
     }
 
+    let mut next = None;
+
     match event.entry {
-        Entry::Intent(intent) => review.begin(*intent)?,
-        Entry::Completion(done) => review.complete(*done)?,
+        Entry::Intent(intent) => review.begin(*intent, legacy)?,
+        Entry::Completion(done) if legacy && done.operation_expired => return Err(damaged()),
+        Entry::Completion(done) => {
+            review.complete(*done)?;
+
+            if !legacy {
+                next = review.turns.last().and_then(Permit::correction);
+            }
+        }
         Entry::Mark { id, kind, .. } => review.mark(&id, kind)?,
-        Entry::Decision(decision) => review.record(decision, link)?,
+        Entry::Decision(decision) => review.record(decision, link, legacy)?,
+        Entry::Skipped(reason) if !legacy && review.permit.is_some() => {
+            review.skipped = Some(reason)
+        }
+        Entry::Skipped(_) => return Err(damaged()),
     }
 
+    review.permit = next;
+    review.requires_v2 = !legacy;
     review.tip = Some(link.clone());
     Ok(())
 }

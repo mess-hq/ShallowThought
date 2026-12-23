@@ -166,12 +166,41 @@ def handbook(file):
     }
 
 
-def propose(request):
+def userspace(plan):
+    plan.update(
+        constraints="Collect user-space samples only. Keep all identity and automount checks.",
+        user_statements="The researcher reports user-space access only. Kernel stacks are unavailable.",
+        first_test="Profile user-space CPU on matched Linux tree summaries, then wide.",
+        rationale="Separate polling from construction before tuning. Kernel time cannot be attributed.",
+        unknowns="Kernel attribution, any unexplained CPU and transfer beyond this VM remain open.",
+        stop="Hold tuning if samples cannot separate polling from construction or totals differ. Report unexplained CPU.",
+        evaluator_work="Pair by workload and round, check totals and classify user-space stacks only.",
+        resources="One Linux host, user-space sampler and one pair per workload. Budget still needed.",
+        permissions="Obtain separate approval and a budget before collecting user-space profiles.",
+        assumptions="The researcher reports user-space sampling is available. Verify it before relying on it.",
+    )
+    plan["comparisons"][0].update(
+        measure="Measure paired user and system CPU and wall time. Sample user-space stacks only. Report residual CPU.",
+        predictions=[
+            "Polling frames account for the excess on tree.",
+            "Allocation and construction dominate user-space samples. Defer poll changes.",
+            "Residual system CPU may be large. Its origin stays unknown without kernel stacks.",
+        ],
+    )
+
+
+def propose(request, mode):
     files = {Path(x["source"]["path"]).name: x for x in request.get("excerpts", [])}
     if "handbook.md" in files:
         answer = handbook(files["handbook.md"])
     elif {"issue.md", "coordinator.rs", "synthetic.md"} <= files.keys():
         answer = sweep(files)
+        if mode == "causal":
+            userspace(answer)
+            answer.update(decision=CAUSAL, stop="Attribute the repeatable gap to polling if its frames dominate on tree.")
+    elif "reversing a list" in request["brief"]:
+        assert not files
+        answer = reversal()
     else:
         answer = {
             "kind": "clarification",
@@ -183,7 +212,8 @@ def propose(request):
 
 def review(request, mode):
     """The only review answers used by this example. No live fallback."""
-    assert set(request) == {
+    extra = {"methodology"} if request["role"] == "change" and "methodology" in request else set()
+    assert set(request) == extra | {
         "version", "role", "instructions", "brief", "revision", "plan",
         "excerpts", "corrections", "awaiting_clarification", "previous", "message",
     }
@@ -217,27 +247,25 @@ def review(request, mode):
     if mode == "decline":
         return {"kind": "unchanged", "reason": "Edit the draft for a new objective."}
     plan = request["plan"]
-    if mode != "no-op":
+    if mode == "no-op":
+        pass
+    elif plan["decision"] == CAUSAL:
+        assert request["methodology"]["outcome"] == "revision_needed"
+        assert request["message"] and request["methodology"]["findings"][0]["repair"]
         plan.update(
-            constraints="Collect user-space samples only. Keep all identity and automount checks.",
-            user_statements="The researcher reports user-space access only. Kernel stacks are unavailable.",
-            first_test="Profile user-space CPU on matched Linux tree summaries, then wide.",
-            rationale="Separate polling from construction before tuning. Kernel time cannot be attributed.",
-            unknowns="Kernel attribution, any unexplained CPU and transfer beyond this VM remain open.",
-            stop="Hold tuning if samples cannot separate polling from construction or totals differ. Report unexplained CPU.",
-            evaluator_work="Pair by workload and round, check totals and classify user-space stacks only.",
-            resources="One Linux host, user-space sampler and one pair per workload. Budget still needed.",
-            permissions="Obtain separate approval and a budget before collecting user-space profiles.",
-            assumptions="The researcher reports user-space sampling is available. Verify it before relying on it.",
+            decision="Check only whether user-space samples distinguish polling from construction.",
+            stop="Stop if totals differ or checks fail. Report whether frames are distinguishable and leave residual CPU unattributed. Hold tuning.",
         )
-        plan["comparisons"][0].update(
-            measure="Measure paired user and system CPU and wall time. Sample user-space stacks only. Report residual CPU.",
-            predictions=[
-                "Polling frames account for the excess on tree.",
-                "Allocation and construction dominate user-space samples. Defer poll changes.",
-                "Residual system CPU may be large. Its origin stays unknown without kernel stacks.",
-            ],
+        return {"kind": "revision", "summary": "Author-only summary of the correction.", "plan": plan}
+    elif plan["decision"] == UNIVERSAL:
+        assert request["methodology"]["outcome"] == "revision_needed"
+        plan.update(
+            decision="Look for a counterexample to first-item preservation.",
+            first_test="Reverse [1, 2] and compare the first item before and after.",
+            stop="One mismatch disproves the claim. Otherwise leave it open.",
         )
+    else:
+        userspace(plan)
     # Deliberately omit the changed predictions and permissions from this summary.
     return {"kind": "revision", "summary": "Use user-space profiles only.", "plan": plan}
 
@@ -266,7 +294,9 @@ def main():
     for feature in ("shell_tool", "unified_exec", "hooks", "plugins", "apps"):
         assert args[args.index(feature) - 1] == "--disable"
     assert args[-6:] == ["--model", MODEL, "--json", "--output-schema", "response.schema.json", "-"]
-    assert request["version"] == 1 and tomllib.loads(request["brief"])["kind"] == "question"
+    assert request["version"] == (2 if role == "change" else 1)
+    assert tomllib.loads(request["brief"])["kind"] == "question"
+    (home / f"{n}.process").write_text(json.dumps([os.getpid(), str(Path.cwd())]))
     assert ("inventory" in request) == (role == "select")
     assert role != "select" or "excerpts" not in request
     observed = "other-model" if mode == "different-model" else MODEL
@@ -291,6 +321,8 @@ def main():
             ))
         if mode == "bad-id":
             result["ids"] = ["../outside.txt"]
+    elif role == "methodology":
+        result = {"version": 1, "answer": assess(request, mode)}
     elif role in ("ask", "change"):
         answer = review(request, mode)
         if mode == "fabricated":
@@ -298,7 +330,7 @@ def main():
             refs[0]["quote"] = "missing quotation"
         result = {"version": 1, "answer": answer}
     else:
-        result = propose(request)
+        result = propose(request, mode)
         if mode == "tool-request":
             result["answer"]["tool"] = {"name": "read", "path": "../outside.txt"}
         if mode == "bad-citation":
@@ -308,7 +340,7 @@ def main():
     text = json.dumps(result, ensure_ascii=False)
     if mode == "malformed":
         text = "{PRIVATE_INVALID_REPLY"
-    if mode == "long-message":
+    if mode == "long-message" or (role == "methodology" and mode == "method-oversize"):
         text = "x" * 33000
     emit("item.completed", item={"id": "item", "type": "agent_message", "text": text})
     emit("turn.completed", usage={"input_tokens": 23, "output_tokens": 11})

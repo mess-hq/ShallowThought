@@ -31,6 +31,10 @@ pub(super) struct Journal {
 }
 
 impl Journal {
+    pub fn continuation(&self) -> Option<review::Continuation> {
+        review::Continuation::proposal(&self.home, &self.record, &self.sha256)
+    }
+
     pub fn admit(
         home: &Path,
         submission: &Submission,
@@ -372,7 +376,7 @@ fn decode(row: &rusqlite::Row<'_>) -> Result<(Record, String), Error> {
 
     let seen: Versioned = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
 
-    if seen.version != 1 {
+    if !matches!(seen.version, 1 | 2) {
         return Err(unsupported());
     }
 

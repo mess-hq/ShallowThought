@@ -155,7 +155,7 @@ fn losing_a_replacement_cannot_restore_the_approval_it_retired() {
         "interrupted",
         "accounted",
     ] {
-        let lab = Lab::new();
+        let lab = Lab::reviewed();
         let decision = lab.decide(Choice::Approve);
         let body = lab.saved();
         let (id, mut journal) = lab.replace();
@@ -214,7 +214,7 @@ fn a_reference_that_disagrees_is_reported_and_never_rebuilt() {
         ("DELETE FROM proposal_heads", "nothing on record confirms"),
         ("DROP TABLE proposal_heads", "no such table"),
         (
-            "DROP TABLE proposal_heads; PRAGMA user_version=5",
+            "DROP TABLE proposal_heads; PRAGMA user_version=6",
             "newer tho",
         ),
         (
@@ -226,7 +226,7 @@ fn a_reference_that_disagrees_is_reported_and_never_rebuilt() {
             "request 1 was the latest",
         ),
     ] {
-        let lab = Lab::new();
+        let lab = Lab::reviewed();
         let decision = lab.decide(Choice::Approve);
         assert!(lab.read().handoff().is_ok());
         let db = lab.db();
@@ -244,7 +244,7 @@ fn a_reference_that_disagrees_is_reported_and_never_rebuilt() {
 
 #[test]
 fn a_draft_that_lost_its_only_request_is_not_a_draft_without_one() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     let id = lab.proposal.clone();
     lab.decide(Choice::Approve);
     lose(&lab, &id);
@@ -265,7 +265,7 @@ fn a_draft_that_lost_its_only_request_is_not_a_draft_without_one() {
 #[test]
 fn an_aborted_admission_leaves_the_previous_approval_current() {
     for table in ["proposals", "proposal_heads"] {
-        let lab = Lab::new();
+        let lab = Lab::reviewed();
         let decision = lab.decide(Choice::Approve);
         let submission = lab.request(&lab.draft()).unwrap();
         // Fail the first write, then the second. Neither may survive alone.

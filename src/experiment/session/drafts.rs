@@ -15,7 +15,7 @@ use super::super::{
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 4;
+const FORMAT: i64 = 5;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -315,6 +315,12 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
     if format(db)? == 3 && planning::idle(db)? {
         planning::track(db)?;
         db.execute_batch("PRAGMA user_version=4;")?;
+    }
+
+    // Protocol 10 can settle its own intent, but cannot enforce methodology
+    // review. Keep its busy home readable until the first idle write.
+    if format(db)? == 4 && planning::idle(db)? {
+        db.execute_batch("PRAGMA user_version=5;")?;
     }
 
     Ok(())

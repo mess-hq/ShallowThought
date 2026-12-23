@@ -6,10 +6,15 @@ worker proposes profiling the unchanged builds before changing a polling
 cap. The result is an unapproved proposal. No scanner, profiler, benchmark,
 login check or live model runs.
 
-To question the plan, correct it and approve one specific revision,
-follow the [offline review walkthrough](review-92/). It starts from a
-current proposal. The original session below intentionally edits the
-draft so its proposal remains historical.
+To see a causal claim blocked, correct it in one sentence and approve a
+feasibility check after reopening, follow the [methodology walkthrough](methodology-92/).
+The [earlier review session](review-92/) also includes a question about
+the synthetic results. Its archived call counts predate methodology review.
+
+The session below intentionally edits the draft while planning. Today's
+preview allows three calls with inventory, or two with only a brief.
+The edit makes the candidate historical before review. Only selection
+and proposal run here, preserving the original two-call evidence.
 
 ## Reproduce the session
 

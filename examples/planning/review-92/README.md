@@ -28,6 +28,12 @@ from construction. Collecting profiles still needs a budget and permission.
 
 ## Reproduce
 
+The table and checksummed files preserve the original ST.2i session.
+The current driver uses **three** calls for planning and **two** for the
+correction because each resulting plan gets a fresh methodology review.
+The question still takes one call. Reopening and approving remain local.
+See the [current blocked and corrected example](../methodology-92/).
+
 Use Python 3.11+ and the pinned Rust toolchain on Linux or macOS. Start
 at the repository root with the locked dependencies cached. Choose an
 output directory that does not exist.
@@ -42,7 +48,7 @@ python3 -B examples/planning/test_review.py target/release/tho
 The [driver](../review.py) checks the actual stdin and response schemas,
 compares the original record before and after review, verifies every
 event link, independently reconstructs the identities and checks the
-[call counts](calls.json). It never imports a public plan into the
+[original call counts](calls.json) against the two additional reviews. It never imports a public plan into the
 database. The [suite](../test_review.py) checks the committed example
 and a fresh run, including an approval of unchanged v1 with no provider.
 

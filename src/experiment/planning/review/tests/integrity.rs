@@ -49,6 +49,7 @@ fn wrong_parent_source_quote_grant_or_decision_never_supplies_a_handoff() {
         let lab = Lab::new();
         let v1 = lab.read();
         let v2 = lab.send(Role::Change, CORRECTION, replacement(&v1));
+        lab.assess();
         let id = lab.decide(Choice::Approve);
         assert_eq!(lab.read().handoff().unwrap().decision.id, id);
         let other = "a".repeat(64);
@@ -65,7 +66,7 @@ fn wrong_parent_source_quote_grant_or_decision_never_supplies_a_handoff() {
             "action" => alter(&lab, 1, Role::Change.grant(), Role::Ask.grant()),
             "approval" => alter(
                 &lab,
-                3,
+                5,
                 &format!(
                     r#""revision":2,"plan_sha256":"{}","action""#,
                     v2.latest().sha256
@@ -74,15 +75,15 @@ fn wrong_parent_source_quote_grant_or_decision_never_supplies_a_handoff() {
             ),
             "requirement" => alter(
                 &lab,
-                3,
+                5,
                 r#""evaluator_review_required":false"#,
                 r#""evaluator_review_required":true"#,
             ),
-            "future" => alter(&lab, 3, r#""version":1"#, r#""version":22,"extra":0"#),
+            "future" => alter(&lab, 5, r#""version":2"#, r#""version":22,"extra":0"#),
             _ => {
                 lab.decide(Choice::Withdraw);
                 lab.db()
-                    .execute("DELETE FROM review_events WHERE number=4", [])
+                    .execute("DELETE FROM review_events WHERE number=6", [])
                     .unwrap();
             }
         }
@@ -235,7 +236,7 @@ fn an_admission_limit_cannot_silently_discard_a_constraint() {
 
 #[test]
 fn a_new_proposal_cannot_adopt_or_reactivate_the_previous_approval() {
-    let lab = Lab::new();
+    let lab = Lab::reviewed();
     lab.decide(Choice::Approve);
     let mut next: Record = serde_json::from_str(ORIGINAL).unwrap();
     next.inputs.id = format!("proposal-{}", "b".repeat(32));
@@ -261,10 +262,64 @@ fn a_new_proposal_cannot_adopt_or_reactivate_the_previous_approval() {
         Err(decision::Unavailable::Unapproved)
     ));
     assert_ne!(current.latest().sha256, old.latest().sha256);
-    current
+    assert!(current.confirm(Choice::Approve, false).is_err());
+    seed(&lab.home, &next.inputs.id);
+    Review::load(&lab.home, &next.inputs.id)
+        .unwrap()
         .confirm(Choice::Approve, false)
         .unwrap()
         .commit(&lab.home)
         .unwrap();
     assert!(lab.read().handoff().is_err());
+}
+
+#[test]
+fn a_conditional_review_cannot_change_its_parent_budget_or_disclosure() {
+    for case in ["parent", "grant", "deadline", "owner", "stdin", "version"] {
+        let lab = Lab::new();
+        let before = lab.read();
+        let author = lab
+            .admit(lab.preview(Role::Change, CORRECTION).unwrap())
+            .unwrap();
+        let next = author
+            .finish(
+                response(replacement(&before)),
+                1,
+                crate::experiment::store::now_ms().unwrap(),
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let candidate = lab.read();
+        assert!(candidate.confirm(Choice::Approve, true).is_err());
+        let launch = lab.launch();
+        let dispatch = || next.admit(&launch, lab.home.as_os_str(), false, false);
+        let reviewer = dispatch().unwrap().unwrap();
+        assert_eq!(reviewer.deadline_ms, author.deadline_ms);
+        assert!(dispatch().is_err());
+        let pending = lab.read();
+        let intent = &pending.pending().unwrap().intent;
+        assert_eq!(intent.parent.as_ref(), Some(&author.id));
+        assert_eq!(intent.grant, pending.turns[0].intent.grant);
+
+        match case {
+            "parent" => alter(&lab, 3, &author.id, &reviewer.id),
+            "grant" => alter(&lab, 3, Role::Change.grant(), Role::Methodology.grant()),
+            "deadline" => alter(
+                &lab,
+                3,
+                &format!(r#""deadline_ms":{}"#, author.deadline_ms),
+                &format!(r#""deadline_ms":{}"#, author.deadline_ms + 1),
+            ),
+            "owner" => alter(&lab, 3, "test-owner", "different-owner"),
+            "stdin" => alter(&lab, 3, "Independently challenge", "Silently accept"),
+            _ => alter(&lab, 3, r#""version":2"#, r#""version":1"#),
+        }
+
+        let damaged = lab.read();
+        assert!(damaged.summary().contains("damaged review"), "{case}");
+        assert_eq!(damaged.latest().sha256, candidate.latest().sha256);
+        assert!(damaged.confirm(Choice::Approve, false).is_err());
+        assert!(finish(&reviewer, methodology::supported(&candidate)).is_err());
+    }
 }

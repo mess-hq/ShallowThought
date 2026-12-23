@@ -36,7 +36,8 @@ pub(super) use head::track;
 pub(super) use history::History;
 pub(super) use journal::{Hold, held, idle, migrate, reconcile, settle};
 
-const GRANT: &str = "codex-planning-v1";
+const GRANT: &str = "codex-planning-v2";
+const ORIGINAL_GRANT: &str = "codex-planning-v1";
 const CONFIGURE: &str = "For planning, select worker = \"codex\" and a [codex] table with executable, cli_version, model and sandbox = \"read-only\" in private environment.toml. The draft is safe";
 
 /// The client and the owner check the same immutable identity. Paths for
@@ -102,7 +103,7 @@ impl Inputs {
             && sha256(&self.environment_sha256)
             && sha256(&self.launch_sha256)
             && self.seconds >= 1
-            && self.calls == calls(&self.inventory)
+            && (author_calls(&self.inventory)..=calls(&self.inventory)).contains(&self.calls)
     }
 
     /// Today's policy for a new request. The owner applies it once, before
@@ -121,7 +122,7 @@ impl Inputs {
 
 /// Same private selection and ceiling for planning and review. Resolve it
 /// independently at preview and admission, never during historical replay.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     runtime: Runtime,
@@ -240,7 +241,7 @@ impl Preview {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Grant {
     name: String,
@@ -249,7 +250,13 @@ struct Grant {
 
 impl Grant {
     fn check(&self, inputs: &Inputs) -> bool {
-        self.name == GRANT && hash(inputs).is_ok_and(|h| self.inputs_sha256 == h)
+        let expected = match self.name.as_str() {
+            ORIGINAL_GRANT => author_calls(&inputs.inventory),
+            GRANT => calls(&inputs.inventory),
+            _ => return false,
+        };
+
+        inputs.calls == expected && hash(inputs).is_ok_and(|h| self.inputs_sha256 == h)
     }
 }
 
@@ -276,6 +283,7 @@ impl Submission {
 
         if !input.consistent()
             || !input.admissible()
+            || self.grant.name != GRANT
             || !self.grant.check(input)
             || input.environment_sha256 != settings.environment_sha256
             || input.runtime != settings.runtime
@@ -293,6 +301,10 @@ impl Submission {
 }
 
 fn calls(inventory: &Inventory) -> usize {
+    author_calls(inventory) + 1
+}
+
+fn author_calls(inventory: &Inventory) -> usize {
     if inventory.entries.is_empty() { 1 } else { 2 }
 }
 

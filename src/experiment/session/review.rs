@@ -10,23 +10,23 @@ use crate::experiment::planning::{
     review::{Choice, Preview, Receipt, Review, Role},
 };
 
-const MENU: &str = "\
-Local · show   diff   sources   history   approve   withdraw   L reload   back   q
-May be billed · ask   change   (one confirmation per call)   help";
+const MENU: &str = "Local · show   method   diff   sources   history   L reload   back   q   help";
 const HELP: &str = "\
 show [vN]  Full plan and identity, latest by default
+method [vN] Read the saved methodology critique locally, including limits
 diff [vN]  Compare with the parent locally, including constraints and removals
 sources    Read the frozen excerpts and check the quoted lines
 history    Read exchanges, decisions and call accounting
-approve    Confirm one exact design locally. No code or execution
+approve    Confirm one supported design and its exact critique locally
 withdraw   Revoke an approval locally before requesting a correction
 L          Reload this proposal and check for a reply
 X / A      Cancel a pending call / account for a lost call
 back       Return to the draft. Edit it for new sources or a different objective
 q          Quit. A granted call stays with its owner
 ask        Request a grounded answer. The plan and its approval stay unchanged
-change     Request a complete replacement. Only a valid change creates a revision
-Only ask and change can send text to Codex and incur a charge.";
+change     Request a correction and review only a changed plan (up to two calls)
+request    Request a missing methodology review without regenerating the plan
+Only ask, change and request can send text to Codex here. Each needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 
 #[derive(PartialEq, Eq)]
@@ -79,6 +79,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 "a" => self.account_proposal(review.unsettled())?,
                 "ask" if !historical => self.review_turn(&review, Role::Ask)?,
                 "change" if !historical => self.review_turn(&review, Role::Change)?,
+                "request" if !historical => self.review_turn(&review, Role::Methodology)?,
                 "approve" if !historical => self.decision(&review, Choice::Approve)?,
                 "withdraw" if !historical => self.decision(&review, Choice::Withdraw)?,
                 _ => {
@@ -109,14 +110,19 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             return Ok(problem("Review request unavailable", &error));
         }
 
-        let prompt = match role {
-            Role::Ask => "Ask one question about this plan. Enter alone cancels.",
-            Role::Change => "Describe the correction in your own words. Enter alone cancels.",
+        let message = match role {
+            Role::Ask => self.ask(
+                "Ask one question about this plan. Enter alone cancels.",
+                CARET,
+            )?,
+            Role::Change => self.ask(
+                "Describe the correction in your own words. Enter alone cancels.",
+                CARET,
+            )?,
+            Role::Methodology => String::new(),
         };
 
-        let message = self.ask(prompt, CARET)?;
-
-        if message.trim().is_empty() {
+        if role != Role::Methodology && message.trim().is_empty() {
             return Ok(CANCELLED.into());
         }
 
@@ -126,7 +132,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         };
 
         loop {
-            match self.review_code(&preview.summary(), "allow this Codex call")? {
+            match self.review_code(&preview.summary(), "allow this Codex request")? {
                 Response::Confirm => break,
                 Response::Inspect => self.show(&format!("{}\n", preview.inspect()?))?,
                 Response::Cancel => return Ok(CANCELLED.into()),
@@ -200,6 +206,30 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 fn menu(screen: &str, review: &Review, historical: bool) -> String {
     let mut prompt = format!("\n{screen}\n\n{MENU}");
 
+    if !historical {
+        if review.confirm(Choice::Approve, false).is_ok() {
+            prompt.push_str("   approve");
+        } else if review.confirm(Choice::Withdraw, false).is_ok() {
+            prompt.push_str("   withdraw");
+        }
+
+        let actions = [
+            (Role::Ask, "ask"),
+            (Role::Change, "change"),
+            (Role::Methodology, "request"),
+        ]
+        .into_iter()
+        .filter_map(|(role, label)| review.check_turn(role).is_ok().then_some(label))
+        .collect::<Vec<_>>();
+
+        if !actions.is_empty() {
+            prompt.push_str(&format!(
+                "\nMay be billed · {}   (one confirmation per request)",
+                actions.join("   ")
+            ));
+        }
+    }
+
     if review.cancellable().is_some() {
         prompt.push_str("\n[X] Cancel call   [L] Check reply");
     }
@@ -223,17 +253,17 @@ fn inspect(review: &Review, key: &str, historical: &mut bool) -> String {
     } else if let Ok(n @ 1..) = argument.trim().trim_start_matches('v').parse::<usize>() {
         Some(n)
     } else {
-        return "Use show or diff with an optional revision such as v1.".into();
+        return "Use show, method or diff with an optional revision such as v1.".into();
     };
 
     match verb {
-        "show" | "diff" => {
+        "show" | "diff" | "method" => {
             *historical = number.is_some_and(|n| n != review.number());
 
-            if verb == "show" {
-                review.show_plan(number)
-            } else {
-                review.diff(number)
+            match verb {
+                "show" => review.show_plan(number),
+                "method" => review.method(number),
+                _ => review.diff(number),
             }
         }
         "sources" => review.sources(),

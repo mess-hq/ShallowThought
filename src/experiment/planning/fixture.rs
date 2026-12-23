@@ -10,6 +10,13 @@ use crate::experiment::session::drafts::Local;
 
 pub(in crate::experiment) const PROPOSAL: &str = include_str!("tests/v1/proposal.json");
 
+/// An eligible plan for terminal and interruption tests. No provider is used.
+pub(in crate::experiment) fn reviewed(home: &Path) -> (String, String) {
+    let (draft, proposal) = original(home);
+    super::review::seed(home, &proposal);
+    (draft, proposal)
+}
+
 /// Returns the draft ID and the proposal ID.
 pub(in crate::experiment) fn original(home: &Path) -> (String, String) {
     let record: Record = serde_json::from_str(PROPOSAL).unwrap();

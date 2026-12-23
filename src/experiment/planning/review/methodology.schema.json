@@ -1,0 +1,141 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "answer"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "outcome",
+        "decision",
+        "conclusion",
+        "limits",
+        "alternative",
+        "decision_test",
+        "question",
+        "findings"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "assessment"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "supported",
+            "revision_needed",
+            "clarification"
+          ]
+        },
+        "decision": {
+          "type": "string"
+        },
+        "conclusion": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "string"
+        },
+        "alternative": {
+          "type": "string"
+        },
+        "decision_test": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "severity",
+              "target",
+              "constraint",
+              "consequence",
+              "repair",
+              "basis",
+              "citations"
+            ],
+            "properties": {
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "limitation",
+                  "blocker",
+                  "missing_decision"
+                ]
+              },
+              "target": {
+                "type": "string"
+              },
+              "constraint": {
+                "type": "string"
+              },
+              "consequence": {
+                "type": "string"
+              },
+              "repair": {
+                "type": "string"
+              },
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "design",
+                  "source"
+                ]
+              },
+              "citations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "claim",
+                    "source_id",
+                    "first",
+                    "last",
+                    "quote"
+                  ],
+                  "properties": {
+                    "claim": {
+                      "type": "string"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "first": {
+                      "type": "integer"
+                    },
+                    "last": {
+                      "type": "integer"
+                    },
+                    "quote": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

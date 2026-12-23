@@ -83,6 +83,7 @@ python3 -B examples/cache-challenge/test_double.py
 cargo build --locked --release
 python3 -B examples/planning/test_workflow.py target/release/tho
 python3 -B examples/planning/test_review.py target/release/tho
+python3 -B examples/planning/test_methodology.py target/release/tho
 cargo deny check
 ```
 

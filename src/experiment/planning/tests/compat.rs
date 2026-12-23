@@ -150,7 +150,7 @@ fn today_s_limits_and_filters_apply_at_admission_and_never_to_a_saved_record() {
 fn another_record_version_is_unsupported_rather_than_damaged() {
     for (version, expected) in [
         (
-            json!(2),
+            json!(3),
             "unsupported planning record version. Use the tho build that wrote it",
         ),
         (json!(0), "unsupported planning record version"),

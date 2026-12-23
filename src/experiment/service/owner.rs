@@ -565,9 +565,8 @@ impl Owner {
                 let active = self
                     .planning
                     .as_ref()
-                    .filter(|a| a.id == id)
                     .ok_or_else(|| invalid("planning no longer active. Reopen the draft"))?;
-                active.cancel()?;
+                active.cancel(&id)?;
                 Ok(Reply::Planning(id))
             }
             Request::SettlePlanning(id) => self.settle_planning(id),

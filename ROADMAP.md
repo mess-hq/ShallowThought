@@ -164,8 +164,8 @@ questions this way saves anyone time is unmeasured.
 **Propose an investigation (ST.2h).** From a [saved question](docs/questions.md#ask-for-a-proposal),
 let a Codex worker choose from frozen local filenames and ranges, then
 propose the cheapest useful comparison or ask for one missing fact.
-One explicit planning grant covers at most two calls in a shared five
-minutes or less. A private owner preserves the original brief, selected
+The original grant covered at most two author calls in five minutes
+or less. Current grants also cover a conditional review (ST.2i.2). A private owner preserves the original brief, selected
 excerpts, replies and accounting across disconnects and later edits. A
 proposal starts unapproved.
 
@@ -184,12 +184,25 @@ receipt binds the design, evidence and evaluator review requirement.
 Withdrawal is required before further corrections. A newer proposal or
 draft edit retires that approval. Questions leave it intact.
 
-In the [scripted Sweep #92 review](examples/planning/review-92/) the
+In the [archived ST.2i Sweep #92 review](examples/planning/review-92/) the
 researcher can collect user-space profiles only. The revised design keeps
 both workloads and filesystem checks and leaves kernel attribution open.
 Two initial calls, one question and one correction lead to a locally
 verified approval. No evaluator was prepared. Live conversational
 quality, cost and research value remain unmeasured.
+
+**Check what the design can establish (ST.2i.2).** A fresh read-only
+Codex process challenges each saved proposal and changed revision.
+`method` shows the critique locally. Approval requires a supported
+decision and binds the plan and the exact assessment. A missing review
+needs its own grant. A valid blocker calls for a design change.
+
+In the [offline Sweep #92 comparison](examples/planning/methodology-92/),
+one pair per workload cannot show a repeatable cause. The same observations
+can check whether user-space profiles distinguish polling from construction.
+The rehearsal spends three scripted calls to plan and review, two to narrow
+the claim and review again, and zero to reopen and approve. Kernel attribution
+remains unresolved. Hold tuning. Live reviewer quality remains unmeasured.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
@@ -197,7 +210,7 @@ says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and records the decision ID, decision SHA-256 and plan SHA-256. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
+| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 

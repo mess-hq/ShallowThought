@@ -145,7 +145,9 @@ class Lab:
         }
         self.executable = self.bin / "codex"
         self.executable.write_bytes(
-            f"#!{sys.executable} -I\n".encode() + (HERE / "double.py").read_bytes()
+            f"#!{sys.executable} -I\n".encode()
+            + (HERE / "methodology_double.py").read_bytes()
+            + (HERE / "double.py").read_bytes()
         )
         self.executable.chmod(0o700)
         self.config = self.home / "environment.toml"
@@ -211,6 +213,21 @@ class Lab:
                 assert sha(row[0]) == row[1]
                 return json.loads(row[0])
         return until(check)
+
+    def assessed(self, draft, number=1):
+        """The proposal is durable before the conditional reviewer starts."""
+        record = self.settled(draft, number)
+        proposal = record["inputs"]["id"]
+
+        def finished():
+            with self.connection() as db:
+                return db.execute(
+                    "SELECT number FROM review_heads WHERE proposal=? AND active IS NULL AND number>=2",
+                    (proposal,),
+                ).fetchone()
+
+        until(finished)
+        return record
 
     def check_wire(self, record, offset=0):
         for index, attempt in enumerate(record["attempts"], offset + 1):

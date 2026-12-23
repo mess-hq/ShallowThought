@@ -1,11 +1,13 @@
 //! The frozen proposal is v1. Review is a separate sequence of local
-//! decisions and individually granted turns. A read verifies the source
+//! decisions and turns under explicit grants. A read verifies the source
 //! and replays that sequence without a checkout, service or operator file.
 
 mod calls;
+mod continuation;
 mod contract;
 pub(in crate::experiment) mod decision;
 mod journal;
+mod method;
 mod render;
 mod standing;
 mod turns;
@@ -26,6 +28,7 @@ use super::{
     record::Record,
 };
 use calls::Intent;
+use continuation::Permit;
 use decision::Decision;
 use journal::Link;
 use turns::{Mark, Turn};
@@ -33,11 +36,14 @@ use turns::{Mark, Turn};
 pub(in crate::experiment::planning) use calls::Job;
 pub(in crate::experiment) use calls::Preview;
 pub(crate) use calls::Submission;
+pub(in crate::experiment::planning) use continuation::Continuation;
 pub(in crate::experiment) use contract::Role;
 pub(in crate::experiment) use decision::Choice;
 pub(in crate::experiment) use journal::migrate;
 pub(super) use journal::{active, has_history, orphaned, reconcile, settle};
 pub(in crate::experiment) use standing::{Receipt, Standing};
+#[cfg(test)]
+pub(in crate::experiment) use tests::methodology::seed;
 
 /// Resolves the exact original record, including the validated reply.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -114,6 +120,9 @@ pub(in crate::experiment) struct Review {
     turns: Vec<Turn>,
     decisions: Vec<(Decision, Link)>,
     tip: Option<Link>,
+    requires_v2: bool,
+    permit: Option<Permit>,
+    skipped: Option<continuation::Reason>,
     position: Position,
     offline: bool,
     /// A later damaged or unsupported event leaves a readable prefix,
@@ -185,6 +194,9 @@ impl Review {
             clarifications: Vec::new(),
             decisions: Vec::new(),
             tip: None,
+            requires_v2: record.version >= 2,
+            permit: Permit::proposal(record, sha256),
+            skipped: None,
             offline: false,
             problem: None,
         };

@@ -77,8 +77,8 @@ class Workflow(unittest.TestCase):
         self.assertNotEqual(lab.daemon("stop").returncode, 0)
         self.assertEqual(len(lab.calls()), 1)
         (lab.login / "release").touch()
-        lab.settled(draft)
-        self.assertEqual(len(lab.calls()), 2)
+        lab.assessed(draft)
+        self.assertEqual(len(lab.calls()), 3)
 
     def test_selection_follows_the_new_inventory_and_uses_previewed_bytes(self):
         lab = self.lab
@@ -108,9 +108,11 @@ class Workflow(unittest.TestCase):
         source.unlink()
         source.symlink_to(outside)
         window.grant(inspect)
-        record = lab.settled(draft)
+        record = lab.assessed(draft)
         lab.check_wire(record)
-        first, second = lab.calls()
+        first, second, reviewer = lab.calls()
+        self.assertEqual(reviewer["role"], "methodology")
+        self.assertEqual(reviewer["excerpts"], second["excerpts"])
         self.assertIn(QUESTION, first["brief"])
         self.assertIn(CONTEXT, first["brief"])
         self.assertNotIn("OUTSIDE_DO_NOT_SHARE", str(lab.calls()))
@@ -174,7 +176,7 @@ class Workflow(unittest.TestCase):
         window = lab.open()
         draft = window.draft("Where should the library publish winter hours?")
         window.grant(window.preview())
-        record = lab.settled(draft)
+        record = lab.assessed(draft)
         lab.check_wire(record)
         self.assertEqual([s["source"]["path"] for s in record["selected"]], ["handbook.md"])
         text = window.enter("v", "Observe one lookup on each route")
@@ -339,11 +341,11 @@ class Workflow(unittest.TestCase):
         # Only a separate grant starts new work. The lost call stays as it was.
         lab.mode("ok")
         window.grant(window.preview())
-        second = lab.settled(draft, 2)
+        second = lab.assessed(draft, 2)
         self.assertEqual(second["attempts"][-1]["completion"]["validation"], "proposal")
         self.assertEqual(lab.settled(draft), record)
         lab.check_wire(second, 1)
-        self.assertEqual(len(lab.calls()), 3)
+        self.assertEqual(len(lab.calls()), 4)
 
     def test_timeout_respects_the_operator_ceiling(self):
         lab = self.lab
@@ -366,8 +368,8 @@ class Workflow(unittest.TestCase):
         window = lab.open()
         draft = window.draft()
         window.grant(window.preview())
-        first = lab.settled(draft)
-        count = 2
+        first = lab.assessed(draft)
+        count = 3
         for number, (mode, expected, calls) in enumerate([
             ("bad-id", "invalid_selection", 1),
             ("malformed", "invalid_reply", 1),

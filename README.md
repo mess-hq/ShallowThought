@@ -7,8 +7,9 @@ when you [come back](#start-with-a-question). Recording a question needs no
 project, evaluator or provider. With a separate planning grant, Codex can
 select relevant project excerpts and [propose a first test](docs/questions.md#ask-for-a-proposal).
 You can [question the plan, correct it and approve one exact revision](docs/questions.md#review-a-plan).
-Try the [offline Sweep #92 review](examples/planning/review-92/) with a
-scripted worker, including a restart without the checkout or provider.
+Try the [offline Sweep #92 methodology review](examples/planning/methodology-92/).
+The same two scans can show whether profiling works while leaving the
+cause of a repeatable CPU gap unresolved.
 
 Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
@@ -84,8 +85,10 @@ tho --review "Why does Sweep use more CPU than gdu on Linux tree summaries?"
 settings](#set-your-operator-defaults-once). Choose **D** to inspect the
 original directory or **B** for the brief alone. Use **I** to read every
 eligible excerpt. Names and ordinary source may contain secrets. Press
-Enter to cancel. Typing the fresh code allows only this request, with up
-to two potentially billed calls sharing at most five minutes.
+Enter to cancel. The code grants up to three potentially billed Codex
+calls sharing at most five minutes. Selection runs only with an inventory.
+A proposal can lead to one fresh, read-only methodology review. With
+the brief alone the maximum is two calls.
 
 After `Planning started`, you can leave. Reopen the draft to see the first
 test, why it matters and what is still unknown, or a question about a
@@ -99,16 +102,22 @@ reopening a draft leads with its current plan. Otherwise type `review`
 from the draft. You can also run `tho --review proposal-…` with the full
 ID. Opening a saved draft leaves its review preference alone.
 
-1. Type `ask`, then “Why not just try the 25 µs poll first?” A checked
-   quote can locate the simulation. A question leaves the plan unchanged.
-2. Type `change`, then “I can only collect user-space profiles. Keep all
-   filesystem checks.” Each of these two turns needs its own code for
-   one potentially billed Codex call. Press **L** to check the reply.
-3. Use `diff` to see the actual changes and `sources` to inspect the
-   retained lines. Read `show v1` for the original, then **L** to return.
-4. Type `approve`, read the full plan, permissions and SHA-256, then
-   confirm with the new code. You can approve v1 directly, offline.
-   Use `withdraw` before correcting an approved plan.
+1. Read what the observations could establish and what could mislead you.
+   `method` opens the complete critique locally. Both review preferences
+   keep this check in place. A blocker or a missing researcher decision
+   prevents approval. If the review failed, `request` previews a single
+   new attempt on the same plan. Each operation needs its own code.
+2. Use `ask` for one potentially billed question. Type `change` to narrow
+   the decision or clarify the method. For example, “Make this a feasibility
+   check only. Keep all filesystem checks.” The planner gets your words
+   and the critique. Only a changed plan spends a second call on review.
+3. Press **L** or reopen. Use `diff` to see what changed and `sources` to
+   check the evidence. `show v1` and `method v1` open the original plan and
+   critique. Press **L** to return.
+4. When the review supports the stated decision, use `approve` to check
+   the whole plan, limits, permissions and both SHA-256 digests. Confirm
+   locally with the new code. Use `withdraw` before correcting approved
+   work. You can reuse the critique for the identical revision.
 
 The receipt settles the design only. Later evaluator review is required
 if the frozen question requested it or you used `--review` to approve.
@@ -147,10 +156,10 @@ two terminals and recovery.
 | | What it is | What it allows |
 | --- | --- | --- |
 | Question | Your words, context and whether you want to review the plan | Nothing. Leaving out the review request approves nothing either. |
-| Planning grant | The code for one preview of a saved draft | Disclose that brief, eligible filenames and any selected excerpts to Codex within the displayed limits. |
+| Planning grant | The code for one preview of a saved draft | Share the brief, eligible filenames and selected excerpts for planning. A fresh reviewer gets the brief, selected excerpts and saved plan. |
 | Proposal | An agent suggestion with a `proposal-` ID and frozen sources | Local review. It starts unapproved. |
-| Question or correction grant | A code for the displayed message, revision, context, model and deadline | One read-only Codex call. |
-| Design approval | A local human receipt for one plan SHA-256 | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
+| Question, correction or missing review | A code for the displayed operation, revision, context, model and deadline | One read-only Codex call plus a conditional reviewer only for a correction that changes the plan. |
+| Design approval | A local human receipt for the plan and methodology assessment digests | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
 | Campaign plan approval | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
 | Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
 

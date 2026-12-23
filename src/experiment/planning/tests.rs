@@ -309,7 +309,9 @@ fn replay_rejects_inconsistent_bytes_even_with_a_recomputed_outer_digest() {
     let db = journal::open(&lab.home).unwrap();
 
     for modify in [
-        |r: &mut record::Record| r.version = 2,
+        |r: &mut record::Record| r.version = 3,
+        |r: &mut record::Record| r.version = 1,
+        |r: &mut record::Record| r.grant.name = ORIGINAL_GRANT.into(),
         |r: &mut record::Record| r.deadline_ms += 1,
         |r: &mut record::Record| r.inputs.brief.push(' '),
         |r: &mut record::Record| r.owner.clear(),

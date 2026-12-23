@@ -13,7 +13,7 @@ Type /open for a saved question or q then Enter to quit.";
 pub(super) const HELP: &str = "\
 Type a question and press Enter. It becomes a private draft. Nothing runs.
 draft-…      return to a draft
-proposal-…   review an exact proposal locally. Only ask and change can use Codex
+proposal-…   inspect a plan and its methodology review locally
 run-…        attach to a managed run
 /open        choose a reusable question, or use /open NAME or /open FILE
 Enter alone  refresh the lists

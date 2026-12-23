@@ -108,7 +108,7 @@ or fallback provider.
    share anything. Control characters are escaped for display. The preview
    reports omissions, shortened excerpts and limits. Check the text for
    secrets and untrusted instructions. You can always cancel and choose **B**.
-3. Type the fresh code to allow `codex-planning-v1` for this request.
+3. Type the fresh code to allow `codex-planning-v2` for this request.
    Inspecting the files generates a new code. Enter alone, a delayed `y`,
    a wrong code, a rejected line or an interruption at this prompt cancels
    the request. The code is separate from every export confirmation.
@@ -120,15 +120,17 @@ or fallback provider.
    requests cancellation of the displayed job. Check its final status.
    Closing the terminal after granting permission does not cancel a job.
 
-**Disclosure and cost.** Both calls may be billed. One deadline runs from
+**Disclosure and cost.** Up to three calls may be billed. One deadline runs from
 acceptance for at most 300 seconds, or the operator's lower
 `max_elapsed_seconds`. This limits elapsed time, with cleanup still required.
 It sets no dollar or token cap. When there are eligible files, the first
 call sees the brief and a list of IDs, names and line ranges. It can choose
 up to eight unique IDs. A fresh second call sees the same brief and exactly
 those frozen excerpts. It receives no other bodies and cannot request a new
-path. With no inventory, only the proposal call runs. Both calls receive
-their own instructions and versioned response schema. The private owner
+path. A valid current plan triggers one fresh methodology review of the
+brief, saved plan and selected excerpts. A clarification or failed proposal
+ends the request. With no inventory, selection is skipped and the maximum
+is two calls. Each role has its own instructions and response schema. The private owner
 receives the frozen inventory and text on the local socket. It discards
 unselected bodies after selection. The journal keeps the manifest with
 names, lengths and digests. Neither editing files nor replacing them with
@@ -188,43 +190,63 @@ Reopen the draft or press **L** after planning. With **R** set or
 read the short summary and type `review`. To go straight to one record,
 run `tho --review proposal-…` or `tho --review draft-…` with the complete
 ID in the same private home. Existing drafts keep their original text,
-preference and revision. A clarification, failed request or lost call
-has no plan to approve. Use **V N** to find an earlier proposal ID.
+preference and revision. Use **V N** to find an earlier proposal ID.
 
-The [offline Sweep #92 session](../examples/planning/review-92/) follows
-one question from the archived CPU gap to an approved design. It also
-works to approve v1 directly with zero additional model calls.
+**Can the observations settle this decision?** Every new or changed
+plan needs an independent methodology review before approval, with
+either value of **R**. A fresh process using the configured model
+considers the frozen design, question, selected evidence and applied
+corrections. It receives no earlier verdicts or discussion. The two
+processes can share biases. Check the reasoning yourself.
+
+| What you see | What to do |
+| --- | --- |
+| Ready for your decision | Read the limits. You can approve the full design even if collecting evidence still needs permission or a budget. |
+| Revision needed | Inspect the blocker and smallest proposed repair. Use `change` to alter the claim or method, or stop. |
+| Clarification needed | Answer the focused question with `change`. Edit the draft for a new objective or different sources. |
+| Pending or incomplete | Read `method` for the reason. Reload an outstanding call, account for a lost one, or use `request` when available. A failed assessment leaves the plan intact. |
+
+The [offline Sweep #92 session](../examples/planning/methodology-92/)
+holds the evidence fixed. One matched pair can tell you whether a
+sampler distinguishes two activities. It cannot establish a repeatable
+cause of excess CPU. Only a new or changed plan gets another verdict
+once a valid assessment is saved.
 
 | Type | Effect |
 | --- | --- |
 | `show` or `show v1` | Read the complete current plan or a specific version, including the frozen question, corrections, permissions, source IDs and digests. |
+| `method` or `method v1` | Read the saved critique of this revision, its conclusions, limits, checked references and assessment digest. No call. |
+| `request` | **Potentially billed.** Preview one read-only review of a current revision with no usable assessment. The planner stays out of this request. |
 | `sources` | Read the archived lines. Check whether each cited passage supports the agent's inference. |
 | `history` | Inspect revisions, prior decisions, questions, answers and attempt accounting. |
 | `diff` or `diff v2` | Compare the selected plan with its parent locally. Minus lines are old values and plus lines are new. Array indices start at one. |
 | `ask` | **Potentially billed.** Ask one question. A grounded answer or explicit unknown leaves both the plan and any approval unchanged. |
-| `change` | **Potentially billed.** Say what to correct. A valid replacement with changed plan content creates the next unapproved version. |
+| `change` | **Potentially billed.** One correction and, only for changed plan content, one fresh review. The replacement starts unapproved. |
 | `approve` or `withdraw` | Preview a local decision and confirm with its own code. |
 | **L**, **X**, **A** | Reload this proposal, cancel a pending call or [account for a lost call](#account-for-a-lost-call). |
 | `help`, `back`, `q` | List controls, return to the draft or quit. |
 
 **Question the reasoning.** Type `ask`, then “Why not just try the 25 µs
 poll first?” Read the recipient, requested model, time limit and material.
-**I** shows the exact JSON and schema, then replaces the code. Every turn
+**I** shows the exact JSON and schema, then replaces the code. A question or correction
 includes the frozen brief, plan, selected excerpts, applicable corrections
 and your message. The preview identifies the latest usable exchange by
 number, action and revision when one is included. Check `history` before
 referring to an older answer. No new project files or URLs are read.
 
-Only the current code grants one read-only Codex call. It may be billed
-even on failure. The time limit is 300 seconds or the operator's lower
-limit. Cost is unknown. Stale inputs, settings or review state stop
+Only the current code grants the displayed operation. A question
+takes one call and leaves the plan and critique unchanged. Calls may
+be billed even on failure. All calls in one operation share 300 seconds
+or the operator's lower limit. Cost is unknown. Stale inputs, settings or review state stop
 admission. Press **L** to see the outcome, or quit and return. Queued
 input is discarded before confirmation. A blank line, `y`, a wrong or
 old code, Ctrl-D or interruption grants nothing. A grant for planning
 never carries over. There is no automatic retry or fallback.
 
-**Correct the design.** Type `change`, then “I can only collect user-space
-profiles. Keep all filesystem checks.” If the worker asks for clarification,
+**Correct the design.** Type `change`, then “Make this a feasibility check
+only. Keep all filesystem checks.” The planner receives the saved critique
+when one exists, so “Apply the suggested correction” also works. Check the
+actual changes. If the planner asks for clarification,
 answer with another `change`. The unresolved requests travel with the
 next turn. A clarification, refusal, identical plan or invalid reply
 leaves the revision alone. A replacement retains the applicable researcher
@@ -234,8 +256,18 @@ correctness checks, costs, stop conditions and outstanding permissions.
 Use `back` and edit the draft for a different objective or source set,
 then request a fresh proposal. Oversized inputs are refused in full.
 
+**Recover an incomplete review.** A plan is saved before the reviewer
+starts. If the service stops between phases, reopening shows the plan
+without spending the unused call. Invalid references, contradictory
+findings, oversized replies, provider errors, cancellation and timeout
+cannot authorize approval. For a lost call, [account for it first](#account-for-a-lost-call).
+Use `request` and check the preview to spend one new call without
+regenerating the plan. Current disclosure rules still apply. Approval
+requires a usable assessment of the current revision.
+
 **Approve one revision.** Return to the latest plan with **L**. Type
-`approve` and check the full design, SHA-256 and evaluator review choice.
+`approve` and check the full design, critique, plan and assessment SHA-256
+digests and evaluator review choice.
 Any still-unapplied request is excluded. Type the new code only if that
 exact version is acceptable. A pending correction blocks approval. If
 another terminal changes the draft, proposal, plan or decision, reload
@@ -254,8 +286,8 @@ that asked for no code is held to the same check when it is saved, so it
 cannot retire an approval recorded a moment earlier. If the approval
 cannot be verified, `tho` refuses the edit or request and says why.
 
-The receipt names the local human decision, time, plan and proposal
-digests. Evaluator review is required if the frozen brief requested it
+The receipt names the local human decision, time, reviewer call and
+assessment, plan and proposal digests. Evaluator review is required if the frozen brief requested it
 **or** you approved in a `--review` session. Reopening without the flag
 keeps that decision. If the terminal closes before you see the receipt,
 reopen by proposal ID and read `history` before acting. This works
@@ -263,7 +295,10 @@ without the checkout, operator file, provider or service.
 
 **Withdraw before correcting an approved design.** Confirm `withdraw`
 locally. The old receipt remains withdrawn even if the next request
-fails or changes nothing. Fresh approval needs a new decision.
+fails or changes nothing. Fresh approval needs a new decision. A valid
+critique stays with that exact plan. An older receipt without a critique
+remains readable and protects against unconfirmed edits. Withdraw it,
+use `request`, then approve again if supported before any later handoff.
 Design approval spends nothing. It cannot authorize code generation,
 experiments, adoption of a result or `tho run --approve-plan`.
 
@@ -355,10 +390,10 @@ bytes, exact requests, bounded replies or failure classifications and
 accounting. Separate review events keep your messages, agent responses,
 call records and local decisions. A separate reference names the latest
 request of each draft. Keep that database private. A write upgrades older
-storage to version 4 in a transaction, preserving the original planning
+storage to version 5 in a transaction, preserving the original planning
 and review bytes. While an earlier owner still has a call in the slot, you
 can save drafts and the upgrade waits until that call settles or you
-account for it. Saving reviews in version 2 waits as well. Reading alone
+account for it. New review grants and decisions wait for that upgrade. Reading alone
 requires no upgrade.
 
 If the latest request of a draft disappears, the one before it stays

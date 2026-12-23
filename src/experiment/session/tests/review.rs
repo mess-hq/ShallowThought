@@ -5,7 +5,7 @@ use super::*;
 use crate::experiment::planning::{fixture, review::Review};
 
 fn original(lab: &Lab) -> String {
-    fixture::original(&lab.path("home")).1
+    fixture::reviewed(&lab.path("home")).1
 }
 
 #[test]
@@ -22,7 +22,7 @@ fn a_queued_correct_code_a_late_yes_and_a_reused_code_approve_nothing() {
         "4824821",
         "q",
     ]);
-    assert!(text.contains("Only ask and change can send text"));
+    assert!(text.contains("Only ask, change and request can send text"));
     assert!(text.contains(EARLY));
     assert!(text.contains("Type 4824821 to confirm"));
     assert!(text.contains("Type 4824822 to confirm"));
@@ -81,7 +81,7 @@ fn bad_proposal_ids_return_to_the_prompt_without_creating_another_question() {
     let text = lab.type_in(&["proposal-abc", &missing, &id, "back", "q"]);
     assert!(text.contains("not a complete ID"));
     assert!(text.contains("Cannot open proposal"));
-    assert!(text.contains("Plan v1 · awaiting review"));
+    assert!(text.contains("Plan v1 · Methodology reviewed"));
     assert!(text.contains("Back to draft"));
     assert_eq!(lab.only().brief.question(), "Why?");
 }
