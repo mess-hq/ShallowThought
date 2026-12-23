@@ -75,7 +75,7 @@ pub enum Error {
 #[command(
     name = "tho",
     about = "The second greatest computer of all time.",
-    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.",
+    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.\nUse tho --review [\"question\" | draft-ID | proposal-ID] to review a plan. Only explicit confirmation approves a revision.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -358,8 +358,18 @@ where
 {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
 
-    let result = if interactive && let Some(question) = opening(&args) {
-        session::open(question, out, cancel).map_err(Error::from)
+    let result = if matches!(args.as_slice(), [_, flag, help] if flag == "--review" && (help == "--help" || help == "-h"))
+    {
+        writeln!(
+            out,
+            "Usage: tho --review [\"question\" | draft-ID | proposal-ID]\n\n\
+            Open an interactive design review. New drafts request later evaluator review.\n\
+            Inspect, approve or withdraw locally. Only ask and change can contact Codex,\n\
+            each with its own confirmation. Approval never authorizes execution."
+        )
+        .map_err(Error::from)
+    } else if interactive && let Some((question, review)) = opening(&args) {
+        session::open(question, review, out, cancel).map_err(Error::from)
     } else {
         let cli = match Cli::try_parse_from(args) {
             Ok(cli) => cli,
@@ -391,13 +401,18 @@ where
 
 /// Recognizes arguments that open a session, with the question if one was
 /// supplied. A single word may be a mistyped command, so clap reports it.
-fn opening(args: &[OsString]) -> Option<Option<&str>> {
+fn opening(args: &[OsString]) -> Option<(Option<&str>, bool)> {
     match args {
-        [_] => Some(None),
+        [_] => Some((None, false)),
+        [_, flag] if flag == "--review" => Some((None, true)),
+        [_, flag, text] if flag == "--review" => text
+            .to_str()
+            .filter(|s| !s.starts_with('-') && !s.trim().is_empty())
+            .map(|s| (Some(s), true)),
         [_, text] => text
             .to_str()
             .filter(|text| !text.starts_with('-') && text.split_whitespace().nth(1).is_some())
-            .map(Some),
+            .map(|s| (Some(s), false)),
         _ => None,
     }
 }

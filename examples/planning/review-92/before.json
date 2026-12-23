@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "source": {
+    "proposal": "proposal-ebff3df182573c82b9cfd4c2dd8a8e26",
+    "number": 1,
+    "record_sha256": "ab3d00e52680557efceb6c5623aad242da8bf3d5c2bb5c6dbc11c26cb6ce1de3",
+    "draft": "draft-c2c57f4d7642212671ad2b4384a91831",
+    "draft_revision": 2,
+    "brief_sha256": "896e037dbd11b3a53a85296435a32cd6d6424171478d58594806717a9cae690b",
+    "review_required": true,
+    "inventory_sha256": "adac0aad0f07de5c384733f0527f135690113ab1bb7b87f073d294bf392f869e",
+    "selected_sha256": "190cf37e2d5279c5a321ef837cf14a60e28571d755157bccb028e29d87f77f61"
+  },
+  "parent_sha256": null,
+  "corrections": [],
+  "plan": {
+    "decision": "Hold tuning. Decide whether a poll change warrants investigation.",
+    "constraints": "Keep identity and automount checks. Explain the gap before tuning.",
+    "user_statements": "The researcher asks about Linux summary CPU relative to gdu.",
+    "observations": [
+      {
+        "claim": "The issue estimates about 23 ms on tree for required filesystem checks. This is not a measured decomposition.",
+        "source_id": "s002",
+        "first": 7,
+        "last": 7,
+        "quote": "about 23 ms"
+      },
+      {
+        "claim": "The source snapshot caps a poll at 50 µs. It does not measure total spinning.",
+        "source_id": "s003",
+        "first": 2,
+        "last": 2,
+        "quote": "Duration::from_micros(50)"
+      },
+      {
+        "claim": "The two shorter caps provide no measured savings. Snapshot and measured build differ.",
+        "source_id": "s005",
+        "first": 1,
+        "last": 1,
+        "quote": "10 and 25 µs cap results are synthetic"
+      },
+      {
+        "claim": "Paired median process CPU, Sweep minus gdu, tree +102.30 ms and wide -31.55 ms. Allocated totals match within each trial pair.",
+        "source_id": "s004",
+        "first": 1,
+        "last": 41,
+        "quote": "wall_s\tuser_s\tsystem_s"
+      }
+    ],
+    "hypotheses": [
+      "Coordinator polling consumes the extra CPU.",
+      "Constructing the browsable tree dominates the difference.",
+      "Required filesystem calls explain a material share."
+    ],
+    "unknowns": "Polling share, unexplained CPU, access to Linux profiles and transfer beyond one VM.",
+    "first_test": "Profile matched Linux tree summaries, then compare with wide.",
+    "rationale": "Paired CPU changes sign (tree +102.30 ms and wide -31.55 ms). Profiles can separate spinning from construction before tuning.",
+    "comparisons": [
+      {
+        "vary": "Compare Sweep with gdu on tree, then repeat on wide as a contrast.",
+        "hold_fixed": "Pin both builds, worker count, host, permissions, filesystem, data, cache state and summary scope. Alternate order.",
+        "measure": "Measure paired user plus system CPU and wall time. Collect user and kernel stacks. Separate coordinator spin, tree allocation and filesystem calls. Report residual CPU as unexplained.",
+        "correctness": "Require equal allocated bytes and successful scans. Verify identity and automount checks remain enabled.",
+        "predictions": [
+          "The coordinator spends the excess in the poll loop, especially on tree.",
+          "Allocation and construction dominate while polling is negligible. Defer poll changes.",
+          "The kernel stacks and call counts explain much of the excess. Retain all checks."
+        ]
+      }
+    ],
+    "stop": "Hold if totals differ or attribution is uncertain. If samples cannot separate spin and construction, request per-thread counters. Keep all unassigned CPU unexplained.",
+    "reuse": "Reuse the two fixture definitions and archived summary pairs as context only.",
+    "evaluator_work": "Pair by workload and round, check totals and map stacks without double counting.",
+    "resources": "One Linux host and one matched profile pair per workload as a feasibility check. Budget still needed.",
+    "assumptions": "Fixture contents and comparable builds can be reconstructed.",
+    "permissions": "Can the Linux host collect user and kernel profiles? Obtain approval before any run.",
+    "suggested_thresholds": "No numeric adoption threshold. Defer tuning until costs can be separated."
+  }
+}

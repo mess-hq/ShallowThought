@@ -6,6 +6,11 @@ worker proposes profiling the unchanged builds before changing a polling
 cap. The result is an unapproved proposal. No scanner, profiler, benchmark,
 login check or live model runs.
 
+To question the plan, correct it and approve one specific revision,
+follow the [offline review walkthrough](review-92/). It starts from a
+current proposal. The original session below intentionally edits the
+draft so its proposal remains historical.
+
 ## Reproduce the session
 
 Use Linux or macOS with a terminal, Python 3.11+ and the pinned Rust
@@ -111,4 +116,4 @@ The workflow demonstrates consent, scope, accounting, validation and
 recovery. The double supplies the strategy and prose. Live selection
 quality, usefulness, latency, cost and actual isolation remain unmeasured.
 See the [question guide](../../docs/questions.md#ask-for-a-proposal) for
-limits and the [roadmap](../../ROADMAP.md) for the ST.2i review handoff.
+limits and the [roadmap](../../ROADMAP.md) for the ST.2j evaluator handoff.

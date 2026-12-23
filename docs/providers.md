@@ -55,8 +55,77 @@ structure, hashes and order, so a later change of those rules leaves
 earlier requests readable. The reply rules are part of the v1 contract and
 do apply on every read. [Two pinned v1 records](../src/experiment/planning/tests/v1)
 guard both. A record with another version reads as unsupported. Use the
-build that wrote it.
-Planning has no campaign, probe, evaluator, bundle or approval transition.
+build that wrote it. A planning call cannot approve its proposal.
+
+## Review a frozen proposal
+
+[Plan review](questions.md#review-a-plan) starts at a verified, settled
+proposal. The original private v1 record is immutable. A
+[`codex-review-ask-v1` grant](../src/experiment/planning/review/ask.schema.json)
+allows one question. A
+[`codex-review-change-v1` grant](../src/experiment/planning/review/change.schema.json)
+allows one correction. Neither grant is interchangeable with the other
+or with planning. Service protocol **9** replaces protocol 8's proposal
+payload with a tagged planning or review request. The same owner, slot,
+read-only workspace, decoder, process supervisor and cancellation path
+handle both. Run and replay formats are unchanged.
+
+The [v1 review request](../src/experiment/planning/review/contract.rs)
+includes the frozen brief, current structured plan, selected excerpts,
+verbatim corrections, unresolved clarification requests and new message.
+It includes at most one prior exchange, the last valid, timely reply
+with its original message, role, number and revision. A failed or
+cancelled response cannot supply context. Treat all this text as data.
+No inventory, new checkout access, tools, URL retrieval, automatic retry
+or alternate model is available. A new message may use 4,096 bytes.
+New disclosures recheck the retained selection against current filters
+and refuse the whole request above 192 KiB of serialized input.
+
+The [owner](../src/experiment/planning/review/calls.rs) reconstructs the
+displayed revision and exact input, verifies the one-use grant, schema,
+model and private launch settings and commits intent before dispatch.
+One call gets at most 300 seconds or the operator's lower ceiling. The
+same 64 KiB stream and 32 KiB decoded reply bounds apply. Persisted
+evidence includes the requested runtime, build, owner, deadline, elapsed
+time, outcome and available model and usage observations. The CLI may
+omit usage. The charge remains unknown. Terminal loss leaves the owner
+responsible. Lost intent settlement requires [human accounting](questions.md#account-for-a-lost-call).
+
+An answer needs one to eight checked citations or an explicit unknown.
+A change may ask for clarification, explain why nothing changed or
+return a complete proposal under the original structural and citation
+rules. Only different validated plan content creates a new revision.
+Matching text alone cannot verify the agent's interpretation. The
+reviewer checks the actual field changes against the original evidence.
+
+**Storage and handoff.** The first write with no outstanding format 2
+planning request upgrades draft format 2 to 3. Deferring that upgrade
+lets a busy protocol 8 owner finish writing its reply.
+The [review journal](../src/experiment/planning/review/journal.rs) links
+events per proposal with a sequence number and SHA-256 of the previous
+event. A separate head checks the tail and outstanding slot. Local replay
+reconstructs the requests, validates bounded replies against retained
+lines and derives revisions and decisions again. A damaged or unsupported
+suffix prevents handoff and further writes to that review. Hashes detect
+damage on a trusted host. They cannot authenticate the database writer.
+
+[Plan identity v1](../src/experiment/planning/review/mod.rs) hashes
+compact UTF-8 JSON in declared field order. It contains the version,
+source reference, parent SHA-256 (null on v1), applicable corrections in
+order and complete structured plan. The source names the proposal and
+record digest, draft and revision, canonical brief digest, frozen review
+preference, inventory and selection digests. Review discussion, agent
+summaries, timing and local decisions stay outside the plan identity.
+
+The [local decision](../src/experiment/planning/review/decision.rs)
+rechecks the displayed draft, proposal, review head, revision, digest
+and decision state in one write transaction. For ST.2j use
+`Review::load(home, proposal_id)` followed immediately by `handoff()`
+on that fresh snapshot, as terminal status does. It returns the exact
+plan with constraints and outstanding permissions, source, decision and
+evaluator review requirement, or why it is unavailable. Never cache a
+receipt as authorization. Approval settles only the design. There is
+no evaluator generation, campaign approval or execution in this path.
 
 ## Where decisions live
 

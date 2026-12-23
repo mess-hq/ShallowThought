@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "stamp": {
+    "source": {
+      "proposal": "proposal-ebff3df182573c82b9cfd4c2dd8a8e26",
+      "number": 1,
+      "record_sha256": "ab3d00e52680557efceb6c5623aad242da8bf3d5c2bb5c6dbc11c26cb6ce1de3",
+      "draft": "draft-c2c57f4d7642212671ad2b4384a91831",
+      "draft_revision": 2,
+      "brief_sha256": "896e037dbd11b3a53a85296435a32cd6d6424171478d58594806717a9cae690b",
+      "review_required": true,
+      "inventory_sha256": "adac0aad0f07de5c384733f0527f135690113ab1bb7b87f073d294bf392f869e",
+      "selected_sha256": "190cf37e2d5279c5a321ef837cf14a60e28571d755157bccb028e29d87f77f61"
+    },
+    "revision": 2,
+    "plan_sha256": "9566353970b1d257f6b311aba787fb54534713cb71f867e8aac0a6f89472aebc",
+    "previous": {
+      "number": 4,
+      "sha256": "aa21319caeaf1171663afe839e315be1b6205d39ed6ab8c5fad563e136010c44"
+    }
+  },
+  "entry": {
+    "decision": {
+      "actor": "local_human",
+      "id": "decision-3559ab9e23ea7db3bd1ca2c514fa98e4",
+      "decided_ms": 1797993070142,
+      "revision": 2,
+      "plan_sha256": "9566353970b1d257f6b311aba787fb54534713cb71f867e8aac0a6f89472aebc",
+      "action": {
+        "approve": {
+          "review_flag": true,
+          "evaluator_review_required": true
+        }
+      }
+    }
+  }
+}

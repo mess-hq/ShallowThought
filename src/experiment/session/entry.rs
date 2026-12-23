@@ -1,9 +1,10 @@
 //! What a line at the front prompt means. Only an exact form is a command, so
 //! that a mistyped one is never saved as a question or the other way round.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::super::service;
+use super::super::{definition, service};
+use super::diagnostic;
 use super::drafts::draft_id;
 
 pub(super) const HINTS: &str = "\
@@ -12,6 +13,7 @@ Type /open for a saved question or q then Enter to quit.";
 pub(super) const HELP: &str = "\
 Type a question and press Enter. It becomes a private draft. Nothing runs.
 draft-…      return to a draft
+proposal-…   review an exact proposal locally. Only ask and change can use Codex
 run-…        attach to a managed run
 /open        choose a reusable question, or use /open NAME or /open FILE
 Enter alone  refresh the lists
@@ -25,6 +27,7 @@ pub(super) enum Entry<'a> {
     Help,
     Run(String),
     Draft(&'a str),
+    Proposal(&'a str),
     Open(&'a str),
     Question(&'a str),
     Unclear(&'static str),
@@ -46,6 +49,15 @@ impl<'a> Entry<'a> {
             return Self::Draft(id);
         }
 
+        if text.strip_prefix("proposal-").is_some_and(|id| {
+            id.len() == 32
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        }) {
+            return Self::Proposal(text);
+        }
+
         if text.is_empty() {
             return Self::Refresh;
         }
@@ -57,9 +69,13 @@ impl<'a> Entry<'a> {
         match word {
             "/open" => Self::Open(rest),
             "/help" if rest.is_empty() => Self::Help,
-            _ if rest.is_empty() && (word.starts_with("run-") || word.starts_with("draft-")) => {
+            _ if rest.is_empty()
+                && (word.starts_with("run-")
+                    || word.starts_with("draft-")
+                    || word.starts_with("proposal-")) =>
+            {
                 Self::Unclear(
-                    "That is not a complete ID. Copy all of it, including run- or draft- and the 32 characters after it. Nothing was saved.",
+                    "That is not a complete ID. Copy all of it, including run-, draft- or proposal- and the 32 characters after it. Nothing was saved.",
                 )
             }
             _ if word
@@ -72,6 +88,58 @@ impl<'a> Entry<'a> {
             }
             _ => Self::Question(text),
         }
+    }
+}
+
+/// The working directory as local context. Only planning can inventory it.
+pub(super) struct Place {
+    pub directory: Option<PathBuf>,
+    project: Option<(String, PathBuf)>,
+}
+
+impl Place {
+    pub fn opening(review: bool, question: Option<&str>) -> Self {
+        let directory = std::env::current_dir().ok();
+
+        if review
+            && question
+                .is_some_and(|q| matches!(Entry::read(q), Entry::Draft(_) | Entry::Proposal(_)))
+        {
+            // Resolve project exports only if the person asks for one.
+            return Self {
+                directory,
+                project: None,
+            };
+        }
+
+        Self::at(directory)
+    }
+
+    pub fn at(directory: Option<PathBuf>) -> Self {
+        Self {
+            project: directory.as_deref().and_then(definition::nearest),
+            directory,
+        }
+    }
+
+    // A project copy goes beside its tho.toml, or here if there is none.
+    pub fn root(&self) -> Option<PathBuf> {
+        self.project
+            .as_ref()
+            .map(|(_, root)| root.clone())
+            .or_else(|| self.directory.clone())
+    }
+
+    pub fn label(&self) -> Option<String> {
+        let directory = self.directory.as_ref()?;
+        let name = directory.file_name().unwrap_or(directory.as_os_str());
+        let mut label = format!("Working in {}", diagnostic(&name.to_string_lossy(), 48));
+
+        if let Some((project, _)) = &self.project {
+            label.push_str(&format!(" · project {project}"));
+        }
+
+        Some(label)
     }
 }
 

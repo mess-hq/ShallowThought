@@ -12,7 +12,7 @@ use super::super::{planning, store};
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 2;
+const FORMAT: i64 = 3;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -296,6 +296,14 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
         db.execute_batch("PRAGMA user_version=2;")?;
     }
 
+    // A protocol 8 owner may still be writing a planning reply. Its
+    // recovery path cannot open format 3. Ordinary draft writes already
+    // fit format 2, so defer the upgrade until the held request settles.
+    if format(db)? == 2 && !planning::held(db)? {
+        planning::review::migrate(db)?;
+        db.execute_batch("PRAGMA user_version=3;")?;
+    }
+
     Ok(())
 }
 
@@ -327,7 +335,7 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
     Ok(Draft {
         id: row.get(0)?,
         revision: row.get(1)?,
-        brief: Brief::new(&row.get::<_, String>(2)?, context.as_deref(), row.get(4)?)?,
+        brief: Brief::stored(row.get(2)?, context, row.get(4)?)?,
         directory: row.get(5)?,
         directory_id: row.get(9)?,
         origin: Origin::read(row)?,

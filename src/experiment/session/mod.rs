@@ -13,6 +13,7 @@ mod greeting;
 mod library;
 mod proposals;
 mod refine;
+mod review;
 mod runs;
 mod share;
 #[cfg(test)]
@@ -29,11 +30,11 @@ use super::service::{
     self,
     input::{Event, Input, Source},
 };
-use super::{Error, definition};
+use super::{Error, planning::History};
 pub(super) use brief::Brief;
 use drafts::Local;
 pub(super) use drafts::{Draft, Drafts, Origin};
-use entry::{Entry, HELP, HINTS};
+use entry::{Entry, HELP, HINTS, Place};
 use library::Library;
 use runs::{Managed, Runs};
 
@@ -44,75 +45,12 @@ const REFRESH: Duration = Duration::from_millis(500);
 const PASTED: &str = "Only the first line was used. The lines after it were ignored.\n\n";
 const EARLY: &str = "What arrived before this question was ignored.\n";
 
-/// Starts a session on the real terminal, optionally with its first question.
-pub(crate) fn open(
-    question: Option<&str>,
-    out: &mut impl Write,
-    cancel: &AtomicBool,
-) -> Result<(), Error> {
-    let setting = Setting {
-        home: service::home_path()?,
-        place: Place::here(),
-        draw: draw(),
-        code_draw: draw,
-    };
-    Session::new(Input::stdin(), out, Managed, setting, cancel).run(question)
-}
-
-// The greeting and each project prompt get independent draws.
-fn draw() -> u64 {
-    RandomState::new().hash_one(())
-}
-
-fn invalid(reason: impl Into<String>) -> Error {
-    Error::Invalid(reason.into())
-}
-
 /// Everything about the surroundings that a test needs to choose.
 struct Setting {
     home: PathBuf,
     place: Place,
     draw: u64,
     code_draw: fn() -> u64,
-}
-
-/// The working directory as local context. Only planning can inventory it.
-struct Place {
-    directory: Option<PathBuf>,
-    project: Option<(String, PathBuf)>,
-}
-
-impl Place {
-    fn here() -> Self {
-        Self::at(std::env::current_dir().ok())
-    }
-
-    fn at(directory: Option<PathBuf>) -> Self {
-        Self {
-            project: directory.as_deref().and_then(definition::nearest),
-            directory,
-        }
-    }
-
-    // A project copy goes beside its tho.toml, or here if there is none.
-    fn root(&self) -> Option<PathBuf> {
-        self.project
-            .as_ref()
-            .map(|(_, root)| root.clone())
-            .or_else(|| self.directory.clone())
-    }
-
-    fn label(&self) -> Option<String> {
-        let directory = self.directory.as_ref()?;
-        let name = directory.file_name().unwrap_or(directory.as_os_str());
-        let mut label = format!("Working in {}", diagnostic(&name.to_string_lossy(), 48));
-
-        if let Some((project, _)) = &self.project {
-            label.push_str(&format!(" · project {project}"));
-        }
-
-        Some(label)
-    }
 }
 
 /// Why a conversation ended before its natural finish.
@@ -148,6 +86,7 @@ struct Session<'a, S, W, R> {
     greeting: &'static str,
     code_draw: fn() -> u64,
     project_previews: u64,
+    review_flag: bool,
     /// Shown above the next prompt at the front of the session.
     notice: Option<String>,
     /// The draft to name when the session ends.
@@ -183,6 +122,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             greeting: greeting::choose(setting.draw, previous.as_deref()),
             code_draw: setting.code_draw,
             project_previews: 0,
+            review_flag: false,
             notice: None,
             current: None,
             disclosure_possible: false,
@@ -217,6 +157,19 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
         self.masthead()?;
 
         if let Some(question) = question {
+            if self.review_flag {
+                match Entry::read(question) {
+                    Entry::Proposal(id) => {
+                        return self.review_history(History::by_id(&self.library.home, id)?);
+                    }
+                    Entry::Draft(id) => {
+                        return self.refine(self.drafts.load(id)?, "Draft reopened");
+                    }
+                    Entry::Unclear(reason) => return Err(invalid(reason).into()),
+                    _ => {}
+                }
+            }
+
             let opening = format!("{}\n\n{CARET}{}\n", self.greeting, displayed(question));
             self.show(&opening)?;
 
@@ -249,6 +202,10 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
                         )?);
                     }
                     Err(error) => self.report("Cannot attach", &error),
+                },
+                Entry::Proposal(id) => match History::by_id(&self.library.home, id) {
+                    Ok(history) => return self.review_history(history),
+                    Err(error) => self.report("Cannot open proposal", &error),
                 },
                 Entry::Draft(id) => match self.drafts.load(id) {
                     Ok(draft) => return self.refine(draft, "Draft reopened"),
@@ -315,6 +272,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
     // The receipt follows the commit. Without one there is only a reason.
     fn begin(&mut self, brief: Result<Brief, Error>, origin: &Origin) -> Option<Draft> {
         let created = brief.and_then(|brief| {
+            let brief = brief.reviewed(self.review_flag || brief.review_required());
             self.drafts.create(
                 &brief,
                 origin,
@@ -384,6 +342,33 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
 
         Ok(())
     }
+}
+
+/// Starts a session on the real terminal, optionally with its first question.
+pub(crate) fn open(
+    question: Option<&str>,
+    review: bool,
+    out: &mut impl Write,
+    cancel: &AtomicBool,
+) -> Result<(), Error> {
+    let setting = Setting {
+        home: service::home_path()?,
+        place: Place::opening(review, question),
+        draw: draw(),
+        code_draw: draw,
+    };
+    let mut session = Session::new(Input::stdin(), out, Managed, setting, cancel);
+    session.review_flag = review;
+    session.run(question)
+}
+
+// The greeting and each project prompt get independent draws.
+fn draw() -> u64 {
+    RandomState::new().hash_one(())
+}
+
+fn invalid(reason: impl Into<String>) -> Error {
+    Error::Invalid(reason.into())
 }
 
 fn problem(what: &str, error: &Error) -> String {

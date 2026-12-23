@@ -1,0 +1,9 @@
+{
+  "planning": 2,
+  "open_and_inspect": 0,
+  "ask": 1,
+  "change": 1,
+  "diff_and_show": 0,
+  "approval": 0,
+  "offline_reopen": 0
+}

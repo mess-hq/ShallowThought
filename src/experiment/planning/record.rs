@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Error, Grant, Inputs, Submission,
-    contract::{Request, Role, Validation},
+    contract::{self, Answer, Request, Role, Validation},
     digest, hash, invalid,
     inventory::Excerpt,
 };
@@ -56,6 +56,25 @@ impl Record {
             selected: Vec::new(),
             stop: None,
         }
+    }
+
+    /// Only a settled, successful response can supply a plan. The same
+    /// gate controls the original view and the first review revision.
+    pub fn answer(&self) -> Option<Answer> {
+        if self.stop.is_some() {
+            return None;
+        }
+
+        let done = self.attempts.last()?.completion.as_ref()?;
+
+        if !matches!(
+            done.validation,
+            Validation::Proposal | Validation::Clarification
+        ) {
+            return None;
+        }
+
+        contract::answer(done.message.as_ref().ok()?)
     }
 
     pub fn outstanding(&self) -> bool {
@@ -288,53 +307,57 @@ impl Attempt {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Completion {
+pub(super) struct Completion<V = Validation> {
     pub elapsed_ms: u64,
     pub settled_ms: u64,
     pub status: Status,
     pub observation: Observation,
     pub message: Result<String, FailureKind>,
-    pub validation: Validation,
+    pub validation: V,
 }
 
 impl Completion {
+    fn check(&self, request: &Request, model: &str) -> Result<(), Error> {
+        let expected = self
+            .message
+            .as_ref()
+            .map_or(Validation::Failed, |s| request.validate(s));
+
+        if expected != self.validation || !self.consistent(model) {
+            return Err(damaged());
+        }
+
+        Ok(())
+    }
+}
+
+impl<V> Completion<V> {
     // Neither a clock step nor a plausible final event can extend the grant.
-    fn late(&self, started: u64, deadline: u64) -> bool {
+    pub(super) fn late(&self, started: u64, deadline: u64) -> bool {
         self.status == Status::Timeout
             || self.settled_ms < started
             || self.settled_ms >= deadline
             || self.elapsed_ms >= deadline.saturating_sub(started)
     }
 
-    fn check(&self, request: &Request, model: &str) -> Result<(), Error> {
+    pub(super) fn consistent(&self, model: &str) -> bool {
         let obs = &self.observation;
         let different = obs.observed_model.as_deref().is_some_and(|s| s != model);
 
         let valid = match &self.message {
-            Ok(text) => {
-                self.status == Status::Exit(0)
-                    && !different
-                    && text.len() <= LIMIT
-                    && request.validate(text) == self.validation
-            }
+            Ok(text) => self.status == Status::Exit(0) && !different && text.len() <= LIMIT,
             Err(reason) => {
-                self.validation == Validation::Failed
-                    && (reason.consistent(&self.status, obs, different)
-                        || (*reason == FailureKind::Launch
-                            && matches!(self.status, Status::Cancelled | Status::Timeout)
-                            && obs.usage.is_none()
-                            && obs.observed_model.is_none()))
+                reason.consistent(&self.status, obs, different)
+                    || (*reason == FailureKind::Launch
+                        && matches!(self.status, Status::Cancelled | Status::Timeout)
+                        && obs.usage.is_none()
+                        && obs.observed_model.is_none())
             }
         };
 
-        if !valid
-            || !obs.valid_codex()
-            || matches!(&self.status, Status::Io(s) if s != "worker I/O failed")
-        {
-            return Err(damaged());
-        }
-
-        Ok(())
+        valid
+            && obs.valid_codex()
+            && !matches!(&self.status, Status::Io(s) if s != "worker I/O failed")
     }
 }
 

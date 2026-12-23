@@ -3,10 +3,12 @@
 
 mod contract;
 mod dispatch;
+mod history;
 mod inventory;
 mod journal;
 mod record;
 mod render;
+pub(super) mod review;
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -25,7 +27,9 @@ use super::{
 use inventory::{Excerpt, Frozen, Inventory};
 
 pub(super) use dispatch::Active;
-pub(super) use journal::{History, Hold, migrate, reconcile, settle};
+pub(crate) use dispatch::Task;
+pub(super) use history::History;
+pub(super) use journal::{Hold, held, migrate, reconcile, settle};
 
 const GRANT: &str = "codex-planning-v1";
 const CONFIGURE: &str = "For planning, select worker = \"codex\" and a [codex] table with executable, cli_version, model and sandbox = \"read-only\" in private environment.toml. The draft is safe";
@@ -110,6 +114,37 @@ impl Inputs {
     }
 }
 
+/// Same private selection and ceiling for planning and review. Resolve it
+/// independently at preview and admission, never during historical replay.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    runtime: Runtime,
+    seconds: u64,
+    environment_sha256: String,
+    launch_sha256: String,
+}
+
+impl Settings {
+    fn check(home: &Path, launch: &Launch, path: &OsStr) -> Result<Self, Error> {
+        let (runtime, seconds, environment_sha256) =
+            definition::planning_settings(home).map_err(|_| invalid(CONFIGURE))?;
+
+        if !launch.matches(&runtime, seconds) || process::search_dirs(path).is_err() {
+            return Err(invalid(
+                "settings or preview changed. Request a fresh preview",
+            ));
+        }
+
+        Ok(Self {
+            runtime,
+            seconds,
+            environment_sha256,
+            launch_sha256: hash(&(launch, path.as_bytes()))?,
+        })
+    }
+}
+
 /// Exists only until consent. Never stage unselected content on disk.
 pub(super) struct Preview {
     inputs: Inputs,
@@ -131,12 +166,7 @@ impl Preview {
         launch: Box<Launch>,
         path: OsString,
     ) -> Result<Self, Error> {
-        let (runtime, seconds, environment_sha256) =
-            definition::planning_settings(home).map_err(|_| invalid(CONFIGURE))?;
-
-        if !launch.matches(&runtime, seconds) || process::search_dirs(&path).is_err() {
-            return Err(invalid(CONFIGURE));
-        }
+        let settings = Settings::check(home, &launch, &path)?;
 
         let frozen = if inspect {
             let directory = draft
@@ -167,10 +197,10 @@ impl Preview {
             snapshot_sha256: hash(&frozen.inventory)?,
             calls: calls(&frozen.inventory),
             inventory: frozen.inventory,
-            runtime,
-            environment_sha256,
-            launch_sha256: hash(&(&launch, path.as_bytes()))?,
-            seconds,
+            runtime: settings.runtime,
+            environment_sha256: settings.environment_sha256,
+            launch_sha256: settings.launch_sha256,
+            seconds: settings.seconds,
         };
         Ok(Self {
             inputs,
@@ -224,18 +254,15 @@ impl Submission {
 
     fn check(&self, home: &Path) -> Result<(), Error> {
         let input = &self.inputs;
-        let (runtime, ceiling, fingerprint) =
-            definition::planning_settings(home).map_err(|_| invalid(CONFIGURE))?;
+        let settings = Settings::check(home, &self.launch, OsStr::from_bytes(&self.path))?;
 
         if !input.consistent()
             || !input.admissible()
             || !self.grant.check(input)
-            || input.environment_sha256 != fingerprint
-            || input.runtime != runtime
-            || input.seconds != ceiling
-            || !self.launch.matches(&runtime, ceiling)
-            || input.launch_sha256 != hash(&(&self.launch, &self.path))?
-            || process::search_dirs(OsStr::from_bytes(&self.path)).is_err()
+            || input.environment_sha256 != settings.environment_sha256
+            || input.runtime != settings.runtime
+            || input.seconds != settings.seconds
+            || input.launch_sha256 != settings.launch_sha256
             || !input.inventory.check(&self.excerpts)
         {
             return Err(invalid(

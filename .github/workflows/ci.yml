@@ -59,6 +59,8 @@ jobs:
         run: cargo build --locked --release
       - name: Planning from saved questions (offline PTYs and scripted Codex)
         run: python3 -B examples/planning/test_workflow.py target/release/tho
+      - name: Review and approve one design (offline PTYs and scripted Codex)
+        run: python3 -B examples/planning/test_review.py target/release/tho
       - name: CLI smoke
         shell: bash
         run: |

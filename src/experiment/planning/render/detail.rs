@@ -45,9 +45,7 @@ pub(super) fn calls(record: &Record, lines: &mut Vec<String>) {
     }
 }
 
-pub(super) fn proposal(p: &Proposal, lines: &mut Vec<String>) {
-    lines.push("Agent proposal · unapproved".into());
-
+pub(in crate::experiment::planning) fn proposal(p: &Proposal, lines: &mut Vec<String>) {
     for (label, text) in [
         ("Decision", &p.decision),
         ("Constraints", &p.constraints),

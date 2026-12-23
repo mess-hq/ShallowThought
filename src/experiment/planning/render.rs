@@ -5,12 +5,13 @@ mod detail;
 
 use super::{
     Draft, GRANT, History, Preview,
-    contract::{self, Answer, Validation},
+    contract::{Answer, Validation},
     inventory::{Excerpt, MAX_SELECTED},
     record::Stop,
 };
 use crate::experiment::escape::{diagnostic, displayed};
-use detail::{calls, proposal};
+use detail::calls;
+pub(super) use detail::proposal;
 
 const BOUNDARY: &str = "No experiment has run. Nothing has been approved.";
 
@@ -79,7 +80,7 @@ impl History {
         let r = &self.record;
         let i = &r.inputs;
 
-        let current = if self.current && i.matches(draft) {
+        let current = if self.current {
             "current"
         } else {
             "historical"
@@ -96,13 +97,12 @@ impl History {
             lines.push(format!("Draft on screen · revision {}", draft.revision));
         }
 
-        match self.answer() {
-            Some(Answer::Proposal(p)) => {
-                lines.push(short("Decision", &p.decision));
-                lines.push(short("First test", &p.first_test));
-                lines.push(short("Why", &p.rationale));
-                lines.push(short("Unknown", &p.unknowns));
-                lines.push(short("Permission needed", &p.permissions));
+        match self.record.answer() {
+            Some(Answer::Proposal(_)) => {
+                if let Some(review) = &self.review {
+                    lines.push(review.summary());
+                    lines.push(format!("Type review to open the plan · {}", i.id));
+                }
             }
             Some(Answer::Clarification { question, why }) => {
                 lines.push(short("Missing fact", &question));
@@ -115,7 +115,7 @@ impl History {
             _ => {}
         }
 
-        lines.push(BOUNDARY.into());
+        lines.push(self.boundary().into());
         lines.push("[V] View proposal and sources   [V N] View request N".into());
 
         if self.cancellable().is_some() {
@@ -188,8 +188,11 @@ impl History {
 
         calls(r, &mut lines);
 
-        match self.answer() {
-            Some(Answer::Proposal(p)) => proposal(&p, &mut lines),
+        match self.record.answer() {
+            Some(Answer::Proposal(p)) => {
+                lines.push("Original agent proposal · v1".into());
+                proposal(&p, &mut lines);
+            }
             Some(Answer::Clarification { question, why }) => {
                 lines.push(field("Agent question", &question));
                 lines.push(field("Why it matters", &why));
@@ -204,25 +207,16 @@ impl History {
             lines.extend(r.selected.iter().map(source));
         }
 
-        lines.push(BOUNDARY.into());
+        lines.push(self.boundary().into());
         lines.join("\n")
     }
 
-    fn answer(&self) -> Option<Answer> {
-        if self.record.stop.is_some() {
-            return None;
+    fn boundary(&self) -> &'static str {
+        if self.has_reviews {
+            "Review grants no authority to generate code or run experiments."
+        } else {
+            BOUNDARY
         }
-
-        let done = self.record.attempts.last()?.completion.as_ref()?;
-
-        if !matches!(
-            done.validation,
-            Validation::Proposal | Validation::Clarification
-        ) {
-            return None;
-        }
-
-        contract::answer(done.message.as_ref().ok()?)
     }
 
     fn status(&self) -> &'static str {
@@ -252,6 +246,7 @@ impl History {
             .and_then(|a| a.completion.as_ref())
             .map(|c| &c.validation)
         {
+            Some(Validation::Proposal) if self.has_reviews => "see plan status below",
             Some(Validation::Proposal) => "awaiting review",
             Some(Validation::Clarification) => "clarification requested",
             Some(Validation::InvalidSelection) => "invalid selection",
@@ -263,7 +258,7 @@ impl History {
     }
 }
 
-fn source(excerpt: &Excerpt) -> String {
+pub(super) fn source(excerpt: &Excerpt) -> String {
     let s = &excerpt.source;
     let text = &excerpt.text;
     let mut rendered = format!(
@@ -289,14 +284,14 @@ fn source(excerpt: &Excerpt) -> String {
     rendered
 }
 
-fn field(label: &str, text: &str) -> String {
+pub(super) fn field(label: &str, text: &str) -> String {
     format!("{label}\n{}", quote(text))
 }
 
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
     format!("  │ {}", displayed(text).replace('\n', "\n  │ "))
 }
 
-fn short(label: &str, text: &str) -> String {
+pub(super) fn short(label: &str, text: &str) -> String {
     format!("{label} · {}", diagnostic(text, 180))
 }

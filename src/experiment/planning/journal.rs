@@ -8,65 +8,18 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use super::{
     Drafts, Error, Submission, digest, invalid,
     record::{Record, Stop, damaged, unsettled, unsupported},
+    review,
 };
-use crate::experiment::{
-    service::{self, HomeLock},
-    session::drafts,
-    store::now_ms,
-};
+use crate::experiment::{service::HomeLock, session::drafts, store::now_ms};
 
 const LIMIT: usize = 1024 * 1024;
 const COLUMNS: &str = "id, draft, number, held, sha256, length(body), substr(body,1,1048576)";
 
-/// A reader keeps working without the service, operator or checkout.
-pub(in crate::experiment) struct History {
-    pub(super) record: Record,
-    pub(super) sha256: String,
-    pub(super) offline: bool,
-    pub(super) current: bool,
-}
-
-impl History {
-    pub fn load(home: &Path, draft: &str, number: Option<i64>) -> Result<Option<Self>, Error> {
-        let db = open(home)?;
-
-        if !exists(&db)? {
-            return Ok(None);
-        }
-
-        let Some((record, sha256)) = fetch(&db, Some(draft), number)? else {
-            return Ok(None);
-        };
-        // The draft on a long-lived terminal can itself be out of date.
-        let current = drafts::read(&db, draft)?.is_some_and(|d| record.inputs.matches(&d));
-        let offline = record.held() && service::owner_absent(home)?;
-        Ok(Some(Self {
-            record,
-            sha256,
-            offline,
-            current,
-        }))
-    }
-
-    pub fn cancellable(&self) -> Option<&str> {
-        (self.record.held() && !self.offline && self.record.stop.is_none())
-            .then_some(&self.record.inputs.id)
-    }
-
-    /// Without an owner, show an open request as the next owner will
-    /// record it. That read never changes the saved bytes.
-    pub(super) fn stop(&self) -> Option<Stop> {
-        if self.offline {
-            Some(self.record.interrupted())
-        } else {
-            self.record.stop
-        }
-    }
-
-    /// The request whose lost call a person may account for.
-    pub fn unsettled(&self) -> Option<&str> {
-        (self.stop() == Some(Stop::Uncertain)).then_some(&self.record.inputs.id)
-    }
+// Another version has its own fields and rules. Read this one field
+// first, so that such a record is unsupported here rather than damaged.
+#[derive(serde::Deserialize)]
+struct Versioned {
+    version: u32,
 }
 
 pub(super) struct Journal {
@@ -101,6 +54,10 @@ impl Journal {
 
         submission.check(home)?;
         drafts::prepare(&tx)?;
+
+        if review::active(&tx)?.is_some() {
+            return Err(invalid("a review call holds the execution slot"));
+        }
 
         if let Some((held, _)) = fetch(&tx, None, None)? {
             return Err(invalid(&format!(
@@ -178,10 +135,18 @@ pub(in crate::experiment) enum Hold {
 impl std::fmt::Display for Hold {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unsettled { draft, .. } => write!(
-                f,
-                "an unsettled planning call for {draft} holds the execution slot. Reopen that draft to inspect it and record the accounting"
-            ),
+            Self::Unsettled { draft, proposal } => {
+                let kind = if proposal.starts_with("review-") {
+                    "review"
+                } else {
+                    "planning"
+                };
+
+                write!(
+                    f,
+                    "an unsettled {kind} call for {draft} holds the execution slot. Reopen that draft to inspect it and record the accounting"
+                )
+            }
             Self::Unreadable { draft, reason } => {
                 let subject = draft
                     .as_ref()
@@ -210,6 +175,10 @@ pub(in crate::experiment) fn reconcile(owner: &HomeLock) -> Option<Hold> {
 /// Record a person's accounting for the one unsettled call. Compare the
 /// previous bytes, so neither a late writer nor a repeat changes the record.
 pub(in crate::experiment) fn settle(owner: &HomeLock, id: &str) -> Result<(), Error> {
+    if id.starts_with("review-") {
+        return review::settle(owner.dir(), id);
+    }
+
     let mut db = open(owner.dir())?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
@@ -247,11 +216,11 @@ fn interrupted(home: &Path) -> Result<Option<Hold>, Error> {
     };
 
     if !exists(&db)? {
-        return Ok(None);
+        return review::reconcile(&db, home);
     }
 
     let Some((record, sha256)) = fetch(&db, None, None)? else {
-        return Ok(None);
+        return review::reconcile(&db, home);
     };
 
     let mut journal = Journal {
@@ -283,7 +252,15 @@ fn held_draft(home: &Path) -> Option<String> {
         .query_row("SELECT draft FROM proposals WHERE held=1", [], |row| {
             row.get(0)
         })
-        .ok()?;
+        .ok()
+        .or_else(|| {
+            db.query_row(
+                "SELECT draft FROM review_heads WHERE active IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .ok()
+        })?;
     drafts::draft_id(&draft).is_some().then_some(draft)
 }
 
@@ -305,6 +282,14 @@ pub(in crate::experiment) fn migrate(db: &Connection) -> Result<(), Error> {
 pub(super) fn exists(db: &Connection) -> Result<bool, Error> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='proposals')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE held=1)",
         [],
         |row| row.get(0),
     )?)
@@ -340,7 +325,31 @@ fn encode(record: &Record) -> Result<(Vec<u8>, String), Error> {
     Ok((bytes, sha256))
 }
 
-fn fetch(
+pub(super) fn find(db: &Connection, id: &str) -> Result<(Record, String), Error> {
+    let missing = || invalid("no such proposal in this private home");
+
+    if !exists(db)? {
+        return Err(missing());
+    }
+
+    db.query_row(
+        &format!("SELECT {COLUMNS} FROM proposals WHERE id=?"),
+        [id],
+        |row| Ok(decode(row)),
+    )
+    .optional()?
+    .ok_or_else(missing)?
+}
+
+pub(super) fn current(db: &Connection, record: &Record) -> Result<bool, Error> {
+    let i = &record.inputs;
+    Ok(
+        drafts::read(db, &i.draft_id)?.is_some_and(|d| i.matches(&d))
+            && i.number == next(db, &i.draft_id)? - 1,
+    )
+}
+
+pub(super) fn fetch(
     db: &Connection,
     draft: Option<&str>,
     number: Option<i64>,
@@ -353,13 +362,6 @@ fn fetch(
     db.query_row(&query, (draft, number), |row| Ok(decode(row)))
         .optional()?
         .transpose()
-}
-
-// Another version has its own fields and rules. Read this one field
-// first, so that such a record is unsupported here rather than damaged.
-#[derive(serde::Deserialize)]
-struct Versioned {
-    version: u32,
 }
 
 fn decode(row: &rusqlite::Row<'_>) -> Result<(Record, String), Error> {

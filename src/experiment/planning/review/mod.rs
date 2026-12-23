@@ -1,0 +1,260 @@
+//! The frozen proposal is v1. Review is a separate sequence of local
+//! decisions and individually granted turns. A read verifies the source
+//! and replays that sequence without a checkout, service or operator file.
+
+mod calls;
+mod contract;
+pub(in crate::experiment) mod decision;
+mod journal;
+mod render;
+mod turns;
+
+use std::path::Path;
+
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Brief, Error, History,
+    contract::{Answer, Proposal},
+    hash, invalid,
+    inventory::Excerpt,
+    journal as planning,
+    record::Record,
+};
+use calls::Intent;
+use decision::Decision;
+use journal::Link;
+use turns::{Mark, Turn};
+
+pub(in crate::experiment::planning) use calls::Job;
+pub(in crate::experiment) use calls::Preview;
+pub(crate) use calls::Submission;
+pub(in crate::experiment) use contract::Role;
+pub(in crate::experiment) use decision::Choice;
+pub(in crate::experiment) use journal::migrate;
+pub(super) use journal::{active, has_history, reconcile, settle};
+
+/// Resolves the exact original record, including the validated reply.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(in crate::experiment) struct Source {
+    pub proposal: String,
+    pub number: i64,
+    pub record_sha256: String,
+    pub draft: String,
+    pub draft_revision: i64,
+    pub brief_sha256: String,
+    pub review_required: bool,
+    pub inventory_sha256: String,
+    pub selected_sha256: String,
+}
+
+/// No time, discussion, summary or human decision participates in this
+/// identity. The serialized field order is part of plan identity v1.
+#[derive(Serialize)]
+struct Identity<'a> {
+    version: u32,
+    source: &'a Source,
+    parent_sha256: Option<&'a str>,
+    corrections: &'a [String],
+    plan: &'a Proposal,
+}
+
+pub(in crate::experiment) struct Revision {
+    pub plan: Proposal,
+    pub corrections: Vec<String>,
+    pub sha256: String,
+}
+
+impl Revision {
+    fn new(
+        source: &Source,
+        parent: Option<&Self>,
+        corrections: Vec<String>,
+        plan: Proposal,
+    ) -> Result<Self, Error> {
+        let sha256 = hash(&Identity {
+            version: 1,
+            source,
+            parent_sha256: parent.map(|p| p.sha256.as_str()),
+            corrections: &corrections,
+            plan: &plan,
+        })?;
+        Ok(Self {
+            plan,
+            corrections,
+            sha256,
+        })
+    }
+}
+
+/// A confirmation also binds the last event. Withdrawing and reapproving
+/// the very same plan must invalidate every outstanding preview.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Stamp {
+    source: Source,
+    revision: usize,
+    plan_sha256: String,
+    previous: Option<Link>,
+}
+
+pub(in crate::experiment) struct Review {
+    source: Source,
+    brief: String,
+    selected: Vec<Excerpt>,
+    original: Revision,
+    changes: Vec<Revision>,
+    clarifications: Vec<String>,
+    turns: Vec<Turn>,
+    decisions: Vec<(Decision, Link)>,
+    tip: Option<Link>,
+    current: bool,
+    offline: bool,
+    /// A later damaged or unsupported event leaves a readable prefix,
+    /// never an eligible approval or a place to append.
+    problem: Option<String>,
+}
+
+impl Review {
+    pub fn load(home: &Path, id: &str) -> Result<Self, Error> {
+        History::by_id(home, id)?
+            .review
+            .ok_or_else(|| invalid("this request produced no plan"))
+    }
+
+    pub fn id(&self) -> &str {
+        &self.source.proposal
+    }
+
+    pub fn draft(&self) -> &str {
+        &self.source.draft
+    }
+
+    pub fn current(&self) -> bool {
+        self.current
+    }
+
+    pub fn cancellable(&self) -> Option<&str> {
+        self.pending()
+            .filter(|t| !self.offline && t.mark.is_none())
+            .map(Turn::id)
+    }
+
+    pub fn unsettled(&self) -> Option<&str> {
+        self.pending()
+            .filter(|t| self.offline || t.mark == Some(Mark::Lost))
+            .map(Turn::id)
+    }
+
+    pub(super) fn read(
+        db: &Connection,
+        record: &Record,
+        sha256: &str,
+        current: bool,
+    ) -> Result<Option<Self>, Error> {
+        let Some(Answer::Proposal(plan)) = record.answer() else {
+            return Ok(None);
+        };
+        let i = &record.inputs;
+        let brief = Brief::recorded(&i.brief)?;
+        let source = Source {
+            proposal: i.id.clone(),
+            number: i.number,
+            record_sha256: sha256.to_owned(),
+            draft: i.draft_id.clone(),
+            draft_revision: i.revision,
+            brief_sha256: i.brief_sha256.clone(),
+            review_required: brief.review_required(),
+            inventory_sha256: i.snapshot_sha256.clone(),
+            selected_sha256: hash(&record.selected)?,
+        };
+        let mut review = Self {
+            original: Revision::new(&source, None, Vec::new(), *plan)?,
+            source,
+            brief: i.brief.clone(),
+            selected: record.selected.clone(),
+            current,
+            changes: Vec::new(),
+            turns: Vec::new(),
+            clarifications: Vec::new(),
+            decisions: Vec::new(),
+            tip: None,
+            offline: false,
+            problem: None,
+        };
+
+        if let Err(error) = journal::replay(db, &mut review) {
+            review.problem = Some(error.to_string());
+        }
+
+        Ok(Some(review))
+    }
+
+    pub(super) fn check_owner(&mut self, home: &Path) -> Result<(), Error> {
+        self.offline = self.pending().is_some() && crate::experiment::service::owner_absent(home)?;
+        Ok(())
+    }
+
+    pub fn number(&self) -> usize {
+        1 + self.changes.len()
+    }
+
+    fn latest(&self) -> &Revision {
+        self.changes.last().unwrap_or(&self.original)
+    }
+
+    fn revision(&self, number: usize) -> Option<&Revision> {
+        if number == 1 {
+            return Some(&self.original);
+        }
+
+        self.changes.get(number.checked_sub(2)?)
+    }
+
+    fn pending(&self) -> Option<&Turn> {
+        self.turns
+            .last()
+            .filter(|t| self.problem.is_none() && t.held())
+    }
+
+    fn stamp(&self) -> Stamp {
+        Stamp {
+            source: self.source.clone(),
+            revision: self.number(),
+            plan_sha256: self.latest().sha256.clone(),
+            previous: self.tip.clone(),
+        }
+    }
+
+    fn intact(&self) -> Result<(), Error> {
+        match &self.problem {
+            Some(reason) => Err(invalid(reason)),
+            None => Ok(()),
+        }
+    }
+
+    fn writable(&self) -> Result<(), Error> {
+        self.intact()?;
+
+        if !self.current {
+            return Err(invalid("historical proposal. Reload the current draft"));
+        }
+
+        Ok(())
+    }
+}
+
+pub(super) fn damaged() -> Error {
+    invalid(
+        "damaged review history. Preserve the private records. Only the verified prefix is shown",
+    )
+}
+
+fn stale() -> Error {
+    invalid("draft, proposal, plan or review decision changed. Reload before confirming again")
+}
+
+#[cfg(test)]
+mod tests;
