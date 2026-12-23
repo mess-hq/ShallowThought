@@ -17,6 +17,22 @@ FABLE, OPUS = "claude-fable", "claude-opus"
 REVERSAL = "Does reversing a list always preserve its first item?"
 
 
+LIMIT = 64 * 1024
+CROWD = 583
+
+
+def crowded(count):
+    """A compact question whose reusable copy is much longer than the file."""
+    names = [f"a{n:04}" for n in reversed(range(count))]
+    return (
+        f"version=1\nkind='question'\nquestion='{REVERSAL}'\n"
+        "[roles]\nplanner='a0000'\nmethodology_reviewer='a0001'\nresearch_pool='many'\n"
+        f"[pools]\nmany={{agents={names},max_parallel=3}}\n[agents]\n"
+        + "".join(f"{n}={{provider='codex',model='m{n}',options={{reasoning_effort='high'}}}}\n"
+                  for n in names)
+    )
+
+
 def choose(window, role, profile):
     window.enter("agents", "Change planner")
     window.enter(role, "Choose a profile")
@@ -268,6 +284,61 @@ class Profiles(unittest.TestCase):
         self.assertEqual(copy["roles"], dict(methodology_reviewer=FABLE))
         self.assertEqual(copy["agents"], {FABLE: self.catalog[FABLE]})
         return path
+
+    def test_a_copy_that_could_not_reopen_is_never_offered(self):
+        lab = self.lab
+        source = lab.project / "crowded.toml"
+        # Measure one real copy. It leaves room for a short context.
+        source.write_text(crowded(CROWD))
+        first = lab.open()
+        first.enter("/open ./crowded.toml", "New draft saved")
+        whole, before = save(first, "m", "whole")
+        room = LIMIT - len(whole.read_bytes()) - len('context = ""\n')
+        self.assertLess(len(source.read_bytes()), LIMIT)
+        self.assertTrue(200 < room < 900, room)
+        context = "é" * (room // 2) + "x" * (room % 2)
+
+        def files():
+            return {str(path): path.read_bytes() for root in (lab.project, lab.home / "investigations")
+                    for path in root.rglob("*") if path.is_file()}
+
+        kept = files()
+        window = lab.open()
+        draft = draft_id(window.enter("/open whole", "New draft saved"))
+        window.enter("c", "Add context")
+        window.enter(context + "y", "Draft saved locally")
+        window.enter("", "Save a reusable copy")
+        for shelf in ("p", "m"):
+            shown = window.enter(shelf, "Save a reusable copy")
+            self.assertIn(f"this copy would be {LIMIT + 1} bytes and a saved question can hold {LIMIT}", shown)
+            self.assertIn("Your private draft is unchanged", shown)
+            for absent in ("Name the", "will contain", "to confirm", "[y/N]", "Saved "):
+                self.assertNotIn(absent, shown)
+        # No file, folder or staged copy was left behind.
+        self.assertEqual(files(), kept)
+        self.assertFalse((lab.project / "research").exists())
+        window.close()
+
+        # One byte less fits, saves to both places and opens again unchanged.
+        for shelf in ("p", "m"):
+            window = lab.open()
+            window.enter("/open whole", "New draft saved")
+            window.enter("c", "Add context")
+            window.enter(context, "Draft saved locally")
+            path, data = save(window, shelf, "full")
+            self.assertEqual(len(path.read_bytes()), LIMIT)
+            self.assertEqual(data, {**before, "context": context})
+            again = lab.open()
+            again.enter(f"/open {path}", "New draft saved")
+            _, copied = save(again, "m", f"again-{shelf}")
+            self.assertEqual(copied, data)
+        self.assertEqual(data["pools"]["many"]["agents"], [f"a{n:04}" for n in reversed(range(CROWD))])
+        self.assertEqual(data["pools"]["many"]["max_parallel"], 3)
+        self.assertEqual(files()[str(whole)], kept[str(whole)])
+        self.assertEqual(lab.calls(), [])
+        with lab.connection() as db:
+            row = db.execute("SELECT context FROM drafts WHERE id=?", (draft,)).fetchone()
+        self.assertEqual(row, (context + "y",))
 
     def test_reviewer_only_copy_resolves_the_worker_and_pins_it_at_admission(self):
         lab = self.lab

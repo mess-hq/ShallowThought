@@ -230,6 +230,13 @@ them, the cause stays unresolved and tuning stays on hold. Checks cover
 overlap, isolation, partial results and owner loss. Live answer quality
 and real cost remain unmeasured.
 
+**Trust what the screen says (ST.2i.3.2).** The confirmation now authorizes
+exactly the models and ratings it shows, even if another terminal edits them
+first. A plan without sources can support hypotheses that
+[quote your own account](docs/questions.md#ask-for-separate-perspectives),
+labelled as yours. A reusable copy is offered only if `/open` can read it
+back. Each correction has an offline regression test.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.

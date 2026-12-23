@@ -10,7 +10,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::{Error, definition};
+use super::super::{
+    Error,
+    definition::{self, DEFINITION_LIMIT},
+};
 use super::invalid;
 
 /// Bytes allowed in the question and, separately, in the context.
@@ -164,6 +167,20 @@ impl Brief {
     /// The provider-facing question never includes profile preferences.
     pub fn definition(&self) -> Result<String, Error> {
         self.export(None)
+    }
+
+    /// One reusable copy. Refuse a file that `/open` would not read back.
+    pub fn portable(&self, selected: Option<&Selection>) -> Result<String, Error> {
+        let text = self.export(selected)?;
+
+        if text.len() > DEFINITION_LIMIT {
+            return Err(invalid(format!(
+                "this copy would be {} bytes and a saved question can hold {DEFINITION_LIMIT}. Shorten the question or context, or choose a smaller research pool with agents",
+                text.len()
+            )));
+        }
+
+        Ok(text)
     }
 
     pub fn export(&self, selected: Option<&Selection>) -> Result<String, Error> {

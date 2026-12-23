@@ -1,6 +1,7 @@
 //! Whole conversations with scripted input, a disposable home and no
 //! terminal. The real binary and pseudo-terminals are in tests/session.rs.
 
+mod capacity;
 mod export;
 mod perspectives;
 mod review;

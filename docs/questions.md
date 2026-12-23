@@ -452,6 +452,12 @@ experiments, adoption of a result or `tho run --approve-plan`.
 Choose **P** or **M** at the end and give the copy a name. Check the
 contents and destination in the preview. Press Enter alone to cancel.
 
+A copy can hold 65,536 bytes, the most that `/open` reads. A large research
+pool or a longer context can exceed that, even if the file you opened was
+smaller. `tho` then says how large the copy would be before it asks for a
+name. Nothing is written and your private draft keeps everything. Shorten
+the question or context, or choose a smaller pool under `agents`.
+
 For a **project** copy, type the code shown below the preview and press
 Enter. A delayed `y` cannot share the file. A wrong code or rejected line
 cancels that attempt. Each new preview has a fresh code, even if you only

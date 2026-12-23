@@ -29,6 +29,10 @@ enum CopyOutcome {
     Reload(String),
 }
 
+fn refused(error: &Error) -> CopyOutcome {
+    CopyOutcome::Retry(problem(PRIVATE.trim_end_matches('.'), error))
+}
+
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     /// Offers one reusable copy. Return a reason to reload if the draft
     /// can no longer be confirmed as the version on screen.
@@ -101,12 +105,12 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     fn copy(&mut self, draft: &Draft, shelf: Shelf) -> Step<CopyOutcome> {
         let settings = match self.export_settings(draft) {
             Ok(settings) => settings,
-            Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
+            Err(error) => return Ok(refused(&error)),
         };
 
-        let definition = match draft.brief.export(settings.selection.as_ref()) {
+        let definition = match draft.brief.portable(settings.selection.as_ref()) {
             Ok(definition) => definition,
-            Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
+            Err(error) => return Ok(refused(&error)),
         };
 
         let mut prompt = format!(
@@ -165,7 +169,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     )));
                 }
                 Ok(Export::Taken) => prompt = taken,
-                Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
+                Err(error) => return Ok(refused(&error)),
             }
         }
     }
