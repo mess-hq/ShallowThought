@@ -18,18 +18,47 @@ work. The generation rules below still apply to assignments that ask for code.
 
 ## Planning from a draft
 
-[Planning](questions.md#ask-for-a-proposal) uses the same read-only Codex
-command, fresh workspace, JSONL decoder, bounded streams and process
-supervisor as research. The CLI receives the caller's private login
-directory, an isolated working directory, a restricted environment and
-an explicit model. It runs ephemeral, ignores user config, rules and
-project instructions, and disables shell, hooks, subagents, plugins, apps
-and web search. These are CLI controls on a trusted host. They depend on
-the selected executable and operator-declared version.
+[Planning](questions.md#choose-agents) and review use the same
+[read-only workspace](../src/experiment/worker/research.rs). Each role
+supplies a request and schema. The registered adapter constructs a native
+invocation and decodes the bounded final message. The role validates that
+message independently. Each turn starts fresh, even for identical profiles.
 
-A `codex-planning-v2` grant binds exactly one preview, including the draft
-revision, brief, snapshot, settings, transient launch context, maximum
-call count and total deadline. With an inventory it covers selection,
+- **Codex** uses ephemeral read-only exec and JSONL. It ignores user
+  config, rules and project instructions, and disables shell, hooks,
+  subagents, plugins, apps and web search. A profile may specify
+  `options.reasoning_effort` as `low`, `medium` or `high`.
+- **Claude Code** uses restricted print mode, disabled tools and hooks,
+  a full model ID, a structured JSON result and no session persistence.
+  Its [subscription check](../src/experiment/worker/claude/auth.rs) runs
+  before each Claude model call, with no prompt. The owner waits outside
+  the cancellation lock and checks the grant again before sending stdin.
+  Only the outcome of the check enters planning history. No login output
+  is retained. Checks consume the same deadline and count separately
+  from model calls. A failed check, timeout or cancellation ends the attempt.
+
+Both adapters use a fresh working directory, restricted environment and
+private input stream. The CLI controls depend on the executable, declared
+version and trusted host. They provide no independent host or network
+isolation. The offline rehearsals use doubles for both CLIs.
+
+The [settings editor](../src/experiment/definition/agents.rs) reads one
+strict operator file, resolves names, checks options and previews changes
+without a terminal or database. [Private updates](../src/experiment/definition/agents/edit.rs)
+preserve unrelated tables and comments, compare the previewed file under a
+writer lock and atomically publish the staged bytes. [Draft settings](../src/experiment/definition/agents/storage.rs)
+have their own revision and a short write transaction. A draft can pin
+profiles independently of defaults. Saving preferences never changes a
+plan, assessment or receipt. If a crash interrupts an update to both
+stores, inspect each before repeating it. The file and SQLite transaction
+have separate commit points.
+
+A `planning-v2` grant binds exactly one preview, including the draft
+revision, brief, snapshot, each [recipient](../src/experiment/planning/settings.rs),
+operator file digest, transient launch context, maximum call count and
+total deadline. The owner checks the submitted launches against the
+exact selected names, providers, models, options and draft settings at
+admission and again before dispatch. A change never redirects a call. With an inventory it covers selection,
 proposal and one conditional methodology review. From the brief alone
 it covers the last two. No reviewer runs for a failed proposal, a request
 for clarification or an already superseded plan. The grant never
@@ -46,8 +75,8 @@ The v1 [selection](../src/experiment/planning/select.schema.json) and
 [separate requests and validation](../src/experiment/planning/contract.rs).
 Each stream is capped at 64 KiB and the decoded final message at 32 KiB for
 acceptance. The journal saves a bounded decoded reply or a classified
-failure, the requested model, any observed model and usage, and hashes of
-the stdin and schema. It keeps native diagnostics out of the record.
+failure, the requested profile, provider, model, any observed model,
+usage and cost estimate, and hashes of stdin and schema. It keeps native diagnostics out of the record.
 [Offline verification](../src/experiment/planning/record.rs) reconstructs
 the exact v1 requests and rechecks the retained reply against the original
 excerpts. Keep those bytes stable when adding a new contract version.
@@ -70,10 +99,10 @@ whichever is shorter. Every call is read-only and may be billed.
 
 | Grant | Maximum calls | Material and result |
 | --- | ---: | --- |
-| `codex-planning-v2` | 3 with inventory, 2 otherwise | Select if applicable, propose, then review a new current plan. Selection and proposal stdin and responses stay v1. |
-| [`codex-review-ask-v1`](../src/experiment/planning/review/ask.schema.json) | 1 | Answer a question with one to eight checked citations or an explicit unknown. No design or assessment change. |
-| [`codex-review-change-v2`](../src/experiment/planning/review/change.schema.json) | 2 | Correct the design, then review only a different validated replacement. The correction response stays v1. |
-| [`codex-methodology-v1`](../src/experiment/planning/review/methodology.schema.json) | 1 | Explicitly request a missing assessment without revising the plan. |
+| `planning-v2` | 3 with inventory, 2 otherwise | Select if applicable, propose, then review a new current plan. Selection and proposal stdin and responses stay v1. |
+| [`review-ask-v1`](../src/experiment/planning/review/ask.schema.json) | 1 | Answer a question with one to eight checked citations or an explicit unknown. No design or assessment change. |
+| [`review-change-v2`](../src/experiment/planning/review/change.schema.json) | 2 | Correct the design, then review only a different validated replacement. The correction response stays v1. |
+| [`methodology-v1`](../src/experiment/planning/review/methodology.schema.json) | 1 | Explicitly request a missing assessment without revising the plan. |
 | Local inspection and decisions | 0 | Reopen, inspect, compare, approve or withdraw without a provider. |
 
 **Disclosure.** [Question and correction requests](../src/experiment/planning/review/contract.rs)
@@ -88,7 +117,7 @@ the revision and critique alone. Only an explicit correction can replace
 a plan. It must satisfy the original proposal and citation rules.
 
 The [methodology reviewer](../src/experiment/planning/review/method.rs)
-runs in a fresh process and workspace, using the same configured model
+runs in a fresh process and workspace with the selected reviewer profile
 and a dedicated schema. Its v1 input contains only version, role,
 instructions, frozen brief, revision number, plan, selected excerpts and
 applied corrections. It sees no discussion, previous assessment, planner
@@ -130,8 +159,9 @@ and available model and usage observations. Billed cost stays unknown.
 A [conditional review](../src/experiment/planning/review/continuation.rs)
 uses the live owner's original execution slot, cancellation path and
 remaining wall-clock and monotonic deadline. Its intent names the parent
-operation and inherits the grant. Replay checks that it immediately follows
-the matching saved plan or correction. No client must stay connected.
+operation and inherits only the review portion of the grant. Replay
+checks that the profile, runtime, launch binding, owner, build and deadline
+match and that it immediately follows the saved plan or correction. No client must stay connected.
 A stop before intent leaves a provisional plan. After intent a lost
 settlement requires [human accounting](questions.md#account-for-a-lost-call).
 A failed, late, cancelled or superseded response never supplies a decision.
@@ -244,7 +274,10 @@ authorization.
 protocol. Its fixed fixture executable returns a bare JSON object. It
 has no login, model observation or usage report. The test goes through
 real grant parsing, owner death, paused recovery, independent evaluation,
-v5 publication and replay after removing the executable.
+v5 publication and replay after removing the executable. A separate
+[planning test](../src/experiment/tests/interruptions/daemon/planning/methodology.rs)
+pairs a Codex planner with Echo as reviewer through the ordinary owner,
+review grant and approval checks.
 
 1. Add `src/experiment/worker/<name>.rs` and declare it in
    [worker.rs](../src/experiment/worker.rs). Define a strict operator
@@ -257,7 +290,10 @@ v5 publication and replay after removing the executable.
    the name and metadata in `Provider`, the v5 `provider` settings in
    `Runtime` (`live`, `valid`, `name`) and the typed table in `Operator`
    (`runtime`). Route login capture, command creation and decoding through
-   `Launch`. The CLI value list and operator table follow the enum tags.
+   `Launch`. Register supported options and [profile binding](../src/experiment/worker/provider/profile.rs).
+   For planning supply the read-only invocation, native decoder, login
+   check disclosure and private directories. Keep planning independent of
+   provider names. The CLI value list and operator table follow the enum tags.
    The compiler checks the explicit matches. Echo lives under `provider/`
    to keep its module declaration and registrations behind `cfg(test)`.
 3. Extend the [conformance suite](../src/experiment/tests/interruptions/daemon/generated/live.rs)
@@ -274,8 +310,24 @@ also provides a `Preflight` command and a predicate over its private
 stdout. The manual check and the managed owner use that same code. The
 owner records one intent before starting either child, supervises each
 group separately and rechecks controls before dispatching the prompt.
-No login result is cached or copied into evidence. Codex and Echo have
+No native login response is cached or copied into evidence. Codex and Echo have
 no preflight. Tool sessions and multiple files need a separate design.
+
+## Development history
+
+ST.2i.3 changes the pre-release operator and planning formats in place.
+Version 1 operator files now use `[providers]` and `[agents]`. A bare
+`[codex]` or `[claude]` table is invalid. New v2 planning and review grants
+require named recipients. Earlier development v2 grants without those
+bindings and decisions depending on them cannot be verified by this build.
+It does not infer missing authority from today's settings. Original pinned
+v1 history still uses the v1 rules described above.
+
+Preserve the original private home. Use the build that wrote it to inspect
+or settle outstanding work before switching builds. Keep owners separate
+and use a fresh `THO_HOME` for a new rehearsal. Stop the earlier idle
+daemon first if reusing its home. There is no automatic conversion or
+deletion of stored decisions.
 
 ## Compatibility
 

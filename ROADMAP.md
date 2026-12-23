@@ -192,7 +192,7 @@ verified approval. No evaluator was prepared. Live conversational
 quality, cost and research value remain unmeasured.
 
 **Check what the design can establish (ST.2i.2).** A fresh read-only
-Codex process challenges each saved proposal and changed revision.
+reviewer challenges each saved proposal and changed revision.
 `method` shows the critique locally. Approval requires a supported
 decision and binds the plan and the exact assessment. A missing review
 needs its own grant. A valid blocker calls for a design change.
@@ -204,13 +204,26 @@ The rehearsal spends three scripted calls to plan and review, two to narrow
 the claim and review again, and zero to reopen and approve. Kernel attribution
 remains unresolved. Hold tuning. Live reviewer quality remains unmeasured.
 
+**Choose who plans and reviews (ST.2i.3).** [Name profiles](README.md#set-your-operator-defaults-once)
+for Codex or Claude Code and assign either to each role. `agents` can
+remember defaults, keep this investigation local or copy defaults once.
+An explicit save carries the referenced profiles independently of later
+edits. A new assignment cannot replace a verdict or a decision.
+
+The [mixed-provider rehearsal](examples/planning/methodology-92/) checks
+the actual inputs and fresh processes for Sol planning and Fable reviewing.
+Five scripted model calls and two separate login checks precede offline
+approval. Reversing the roles, using two Codex models and repeating one
+profile preserve the same decision rule. The third adapter is test-only.
+These checks measure neither live model quality nor billing.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
+| ST.2i.4 | Reuse the [settings editor](src/experiment/definition/agents.rs) in `tho setup` for CLI discovery, profile creation and guided configuration. |\n| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 

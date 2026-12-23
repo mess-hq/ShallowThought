@@ -4,7 +4,7 @@ The second greatest computer of all time.
 
 Run `tho`, type a question and close the terminal. Your exact words are there
 when you [come back](#start-with-a-question). Recording a question needs no
-project, evaluator or provider. With a separate planning grant, Codex can
+project, evaluator or provider. With a separate grant, Codex or Claude Code can
 select relevant project excerpts and [propose a first test](docs/questions.md#ask-for-a-proposal).
 You can [question the plan, correct it and approve one exact revision](docs/questions.md#review-a-plan).
 Try the [offline Sweep #92 methodology review](examples/planning/methodology-92/).
@@ -81,14 +81,17 @@ tho "How can I improve memory consumption in Ferret scripts?"
 tho --review "Why does Sweep use more CPU than gdu on Linux tree summaries?"
 ```
 
-**G** previews an optional planning request using the [private Codex
-settings](#set-your-operator-defaults-once). Choose **D** to inspect the
-original directory or **B** for the brief alone. Use **I** to read every
-eligible excerpt. Names and ordinary source may contain secrets. Press
-Enter to cancel. The code grants up to three potentially billed Codex
-calls sharing at most five minutes. Selection runs only with an inventory.
-A proposal can lead to one fresh, read-only methodology review. With
-the brief alone the maximum is two calls.
+**G** previews a request using your [agent profiles](#set-your-operator-defaults-once).
+Choose **D** to inspect the original directory or **B** for the brief alone.
+Use **I** to read every eligible excerpt. Names and ordinary source may
+contain secrets. Type `agents` to [choose a planner and a methodology
+reviewer](docs/questions.md#choose-agents). Check each profile, provider,
+model, allowed material and deadline before typing the fresh code. Enter cancels.
+
+Selection, proposal and a fresh review of a new plan share up to five
+minutes and three potentially billed calls. Without an inventory the
+maximum is two. Claude Code also checks the subscription before each
+Claude call. Saving preferences spends no calls.
 
 After `Planning started`, you can leave. Reopen the draft to see the first
 test, why it matters and what is still unknown, or a question about a
@@ -158,7 +161,7 @@ two terminals and recovery.
 | Question | Your words, context and whether you want to review the plan | Nothing. Leaving out the review request approves nothing either. |
 | Planning grant | The code for one preview of a saved draft | Share the brief, eligible filenames and selected excerpts for planning. A fresh reviewer gets the brief, selected excerpts and saved plan. |
 | Proposal | An agent suggestion with a `proposal-` ID and frozen sources | Local review. It starts unapproved. |
-| Question, correction or missing review | A code for the displayed operation, revision, context, model and deadline | One read-only Codex call plus a conditional reviewer only for a correction that changes the plan. |
+| Question, correction or missing review | A code for the displayed operation, revision, context, recipients and deadline | One read-only call plus a conditional reviewer only for a correction that changes the plan. |
 | Design approval | A local human receipt for the plan and methodology assessment digests | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
 | Campaign plan approval | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
 | Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
@@ -206,9 +209,9 @@ edit and replay test. Existing JSON paths still work as shown below.
 
 ## Set your operator defaults once
 
-Keep your limits and preferred worker in `~/.tho/environment.toml`. Every
-project then uses them without `--environment`. Nothing creates this file
-for you. The directory must be yours alone.
+Keep limits, CLI settings, named profiles and role defaults in
+`$THO_HOME/environment.toml` or `~/.tho/environment.toml`. Create the file
+yourself. The directory must be yours alone. For the default location run
 
 ```sh
 mkdir -p -m 700 ~/.tho
@@ -218,16 +221,43 @@ $EDITOR ~/.tho/environment.toml
 ```toml
 version = 1
 max_elapsed_seconds = 300
-worker = "codex"
+worker = "codex-sol"
 
-[codex]
+[providers.codex]
 executable = "codex"
 cli_version = "0.179.0"
-model = "gpt-6.2-sol"
 sandbox = "read-only"
+
+[providers.claude]
+executable = "claude"
+cli_version = "2.1.353"
+
+[agents]
+codex-sol = { provider = "codex", model = "gpt-6.2-sol" }
+codex-astra = { provider = "codex", model = "gpt-6.3-astra", options = { reasoning_effort = "high" } }
+claude-opus = { provider = "claude", model = "claude-opus-4-6" }
+claude-fable = { provider = "claude", model = "claude-fable-5" }
+
+[roles]
+planner = "codex-sol"
+methodology_reviewer = "claude-fable"
 ```
 
-`tho` uses exactly one source and never merges them.
+These are [illustrative offline identifiers](examples/planning/agents.toml).
+Use only installed CLIs, approved logins and models you have checked.
+Give each profile its own lowercase name, even if models coincide.
+Codex accepts optional `reasoning_effort` of `low`, `medium` or `high`.
+Claude Code takes a full versioned model ID and no extra options.
+Omit `methodology_reviewer` for a fresh process following the planner.
+Omit `planner` to use the named `worker` or resolve it at the preview.
+A saved question carries just its selected profiles and assignments.
+
+**Development format change.** Version 1 now separates CLI settings under
+`[providers.NAME]` from model choices under `[agents]`. Earlier `[codex]`
+or `[claude]` tables are refused. Keep the original file and history intact.
+See [which earlier decisions can be verified](docs/providers.md#development-history).
+
+For campaigns, `tho` uses exactly one source and never merges them.
 
 | Order | Source | Shown by `tho plan` |
 | --- | --- | --- |

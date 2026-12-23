@@ -1,0 +1,586 @@
+"""Offline acceptance of profile selection, consent, exports and mixed dispatch."""
+
+import json
+import os
+import sys
+import tomllib
+import unittest
+from pathlib import Path
+
+from methodology import exercise
+from review import ASK, CHANGE, assessment, events, planned, preview, settled, submit
+from terminal import Lab, code, draft_id, until
+
+SOL, ASTRA = "codex-sol", "codex-astra"
+FABLE, OPUS = "claude-fable", "claude-opus"
+
+
+def choose(window, role, profile):
+    window.enter("agents", "Change planner")
+    window.enter(role, "Choose a profile")
+    return window.enter(profile, "Preferences only")
+
+
+def save(window, shelf, name):
+    """Exercise the export preview and read back the actual destination."""
+    lab = window.lab
+    project = shelf == "p"
+    root = lab.project / "research" if project else lab.home / "investigations"
+    window.enter("", "Save a reusable copy")
+    window.enter(shelf, "Name the")
+    prompt = window.enter(name, "will contain")
+    answer = code(prompt, "confirm") if project else "y"
+    os.write(window.master, (answer + "\n").encode())
+    assert window.child.wait(timeout=10) == 0
+    path = root / f"{name}.toml"
+    text = path.read_text()
+    assert all("  " + line in prompt for line in text.splitlines())
+    assert not any(field in text for field in (
+        "cli_version", "executable", "sandbox", "max_elapsed_seconds", "providers",
+        "worker =", "login", str(lab.base),
+    ))
+    return path, tomllib.loads(text)
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        self.fresh()
+
+    def fresh(self):
+        self.lab = Lab(BINARY)
+        self.addCleanup(self.lab.close)
+        self.addCleanup(self.check_double, self.lab)
+        self.catalog = self.lab.profiles()
+
+    def check_double(self, lab):
+        failure = lab.login / "double-error"
+        if failure.exists():
+            self.fail(failure.read_text())
+
+    def preferences(self, draft):
+        with self.lab.connection() as db:
+            row = db.execute("SELECT revision, settings FROM draft_agents WHERE draft=?",
+                             (draft,)).fetchone()
+        return (row[0], json.loads(row[1])) if row else None
+
+    def test_same_decision_with_reversed_roles_two_models_and_one_profile(self):
+        for planner, reviewer, checks in [
+            (FABLE, ASTRA, 3), (SOL, ASTRA, 0), (SOL, "same", 0), (OPUS, "same", 5)
+        ]:
+            with self.subTest(planner=planner, reviewer=reviewer):
+                self.fresh()
+                lab = self.lab
+                lab.profiles(planner, reviewer)
+                evidence = exercise(lab)
+                target = planner if reviewer == "same" else reviewer
+                expected = [planner, planner, target, planner, target]
+                self.assertEqual([c["profile"] for c in evidence["wire"]], expected)
+                self.assertEqual(lab.recipients(), [
+                    [self.catalog[n]["provider"], self.catalog[n]["model"]] for n in expected
+                ])
+                self.assertEqual(evidence["login_checks"], checks)
+
+    def test_remember_defaults_without_authorizing_and_keep_local_choices(self):
+        lab = self.lab
+        settings = lab.config.read_text()
+        first = lab.open()
+        original = first.draft()
+        old = first.preview()
+        self.assertIn(FABLE, old)
+        options = choose(first, "reviewer", ASTRA)
+        self.assertIn("[1] Apply and remember", options)
+        current = first.enter("1", "to allow this planning request")
+        self.assertNotEqual(code(current), code(old))
+        self.assertIn(ASTRA, current)
+        self.assertNotIn(FABLE, current)
+        self.assertIn("reasoning effort high", current)
+        first.enter(code(old), "Planning cancelled")
+        self.assertEqual(lab.config.read_text(), settings.replace(
+            'methodology_reviewer = "claude-fable"', 'methodology_reviewer = "codex-astra"'))
+        before = lab.config.read_bytes()
+        choose(first, "planner", OPUS)
+        first.enter("2", "Back to draft")
+        first.close()
+        returning = lab.open()
+        returning.enter(original, "Draft reopened")
+        request = returning.preview()
+        self.assertIn(OPUS, request)
+        self.assertIn(ASTRA, request)
+        returning.enter("")
+        saved, data = save(returning, "p", "paired")
+        self.assertTrue(saved.is_file())
+        self.assertEqual(data["roles"], dict(planner=OPUS, methodology_reviewer=ASTRA))
+        self.assertEqual(data["agents"], {n: self.catalog[n] for n in [OPUS, ASTRA]})
+        self.assertEqual(lab.config.read_bytes(), before)
+        new = lab.open()
+        new.draft("A new question")
+        request = new.preview("b")
+        self.assertIn(SOL, request)
+        self.assertIn(ASTRA, request)
+        self.assertNotIn(OPUS, request)
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+        self.assertFalse((lab.home / "daemon.sock").exists())
+
+    def test_saved_profiles_survive_deleted_names_local_edits_restore_and_collisions(self):
+        lab = self.lab
+        first = lab.open()
+        first.draft()
+        path, data = save(first, "m", "paired")
+        original = path.read_bytes()
+        self.assertEqual(data["agents"], {n: self.catalog[n] for n in [SOL, FABLE]})
+        lab.profiles(ASTRA, OPUS)
+        settings = lab.config.read_text().replace("gpt-6.2-sol", "different-model")
+        settings = "\n".join(line for line in settings.splitlines()
+                             if not line.startswith(FABLE + " =")) + "\n"
+        lab.config.write_text(settings)
+        second = lab.open()
+        draft = draft_id(second.enter("/open paired", "New draft saved"))
+        shown = second.preview("b")
+        self.assertIn("gpt-6.2-sol", shown)
+        self.assertIn(FABLE, shown)
+        self.assertNotIn("different-model", shown)
+        second.enter("")
+        before = self.preferences(draft)
+        self.assertIn("[1] Use for this investigation only", choose(second, "reviewer", OPUS))
+        conflict = second.enter("2", "Profile name conflict")
+        self.assertIn("different-model", conflict)
+        self.assertIn("gpt-6.2-sol", conflict)
+        second.enter("", "unchanged")
+        self.assertEqual(before, self.preferences(draft))
+        self.assertEqual(lab.config.read_text(), settings)
+        choose(second, "reviewer", "1")
+        second.enter("1", "Back to draft")
+        choose(second, "planner", OPUS)
+        second.enter("1", "Back to draft")
+        self.assertEqual(lab.config.read_text(), settings)
+        followed = second.preview("b")
+        self.assertEqual(followed.count("claude-opus-4-6"), 2)
+        second.enter("")
+        second.enter("agents")
+        second.enter("restore", "Copy these defaults")
+        second.enter("1", "Back to draft")
+        lab.profiles()
+        second.close()
+        third = lab.open()
+        third.enter(draft)
+        shown = third.preview()
+        self.assertIn(ASTRA, shown)
+        self.assertIn(OPUS, shown)
+        self.assertNotIn(FABLE, shown)
+        third.enter("")
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
+    def test_saved_following_survives_restart_and_can_be_explicitly_published(self):
+        lab = self.lab
+        lab.profiles(ASTRA, "same")
+        window = lab.open()
+        window.draft()
+        path, data = save(window, "m", "follow")
+        self.assertEqual(data["roles"], dict(planner=ASTRA))
+        self.assertEqual(data["agents"], {ASTRA: self.catalog[ASTRA]})
+        original = path.read_bytes()
+        lab.profiles()
+        lab.config.write_text(lab.config.read_text().replace("gpt-6.3-astra", "other-model"))
+        window = lab.open()
+        window.enter("/open follow")
+        self.assertIn("same as planner", window.enter("agents"))
+        window.enter("reviewer")
+        window.enter(FABLE)
+        window.enter("2", "Profile name conflict")
+        window.enter("replace", "settings saved")
+        new = tomllib.loads(lab.config.read_text())
+        self.assertEqual(new["agents"], self.catalog)
+        self.assertEqual(new["roles"], dict(planner=ASTRA, methodology_reviewer=FABLE))
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
+    def test_unresolved_and_unavailable_are_never_silently_redirected(self):
+        lab = self.lab
+        header = lab.config.read_text().split("[roles]")[0].replace('worker = "codex-sol"', '')
+        lab.config.write_text(header)
+        window = lab.open()
+        window.draft()
+        window.enter("g")
+        options = window.enter("b", "Choose a profile for Planner")
+        self.assertNotIn("to allow", options)
+        window.enter(SOL, "Apply and remember")
+        shown = window.enter("2", "to allow this planning request")
+        self.assertEqual(shown.count("gpt-6.2-sol"), 2)
+        window.enter("")
+        self.assertEqual(lab.config.read_text(), header)
+        lab.config.write_text(header + '[roles]\nplanner = "missing"\n')
+        missing = lab.open()
+        missing.draft()
+        missing.enter("g")
+        options = missing.enter("b", "Planner missing is not in [agents]")
+        self.assertNotIn("to allow", options)
+        missing.enter("", "cancelled")
+        lab.config.write_text(header.split("[agents]")[0]
+                              + '[agents.one]\nprovider = "codex"\nmodel = "gpt-6.2-sol"\n')
+        only = lab.open()
+        only.draft()
+        self.assertEqual(only.preview().count("gpt-6.2-sol"), 2)
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
+    def test_a_saved_pair_runs_with_no_global_names_or_worker(self):
+        lab = self.lab
+        first = lab.open()
+        first.draft("Does reversing a list always preserve its first item?")
+        path, data = save(first, "p", "independent")
+        original = path.read_bytes()
+        providers = lab.config.read_text().split("[agents]")[0]
+        lab.config.write_text(providers.replace('worker = "codex-sol"', ""))
+        window = lab.open()
+        draft = draft_id(window.enter("/open independent", "New draft saved"))
+        grant = window.preview("b")
+        self.assertIn("up to 2 calls", grant)
+        self.assertIn(SOL, grant)
+        self.assertIn(FABLE, grant)
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+        window.grant(grant)
+        record = lab.assessed(draft)
+        self.assertEqual([c["role"] for c in lab.calls()], ["propose", "methodology"])
+        self.assertEqual(lab.recipients(), [["codex", "gpt-6.2-sol"], ["claude", "claude-fable-5"]])
+        self.assertEqual(len(lab.checks()), 1)
+        self.assertEqual(record["inputs"]["profile"], SOL)
+        self.assertEqual(record["inputs"]["reviewer"]["profile"], FABLE)
+        window.close()
+        lab.stop()
+        lab.config.unlink()
+        back = lab.open()
+        back.enter(draft)
+        _, retained = save(back, "m", "copied")
+        self.assertEqual(retained, data)
+        self.assertEqual(original, path.read_bytes())
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
+
+    def test_a_question_without_profiles_acquires_them_only_on_admission(self):
+        lab = self.lab
+        lab.config.unlink()
+        start = lab.open()
+        start.draft()
+        path, contents = save(start, "m", "bare")
+        self.assertNotIn("agents", contents)
+        self.assertNotIn("roles", contents)
+        before = path.read_bytes()
+        window = lab.open()
+        draft = draft_id(window.enter("/open bare"))
+        lab.profiles()
+        window.preview()
+        window.enter("")
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+        lab.profiles(ASTRA, FABLE)
+        prompt = window.preview()
+        self.assertIn(ASTRA, prompt)
+        window.grant(prompt)
+        lab.assessed(draft)
+        lab.profiles(SOL, OPUS)
+        window.close()
+        back = lab.open()
+        back.enter(draft)
+        current = back.preview("b")
+        self.assertIn(ASTRA, current)
+        self.assertIn(FABLE, current)
+        self.assertNotIn(OPUS, current)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (3, 1))
+
+    def test_inspection_keeps_the_original_inputs_when_settings_change(self):
+        lab = self.lab
+        first, second = lab.open(), lab.open()
+        draft = first.draft()
+        second.enter(draft)
+        frozen = first.preview()
+        choose(second, "planner", ASTRA)
+        second.enter("2", "settings saved")
+        inspected = first.enter("i", "Inspect exact eligible")
+        self.assertIn(SOL, inspected)
+        self.assertNotIn(ASTRA, inspected)
+        self.assertNotEqual(code(frozen), code(inspected))
+        first.enter(code(inspected), "settings or preview changed")
+        self.assertIn(ASTRA, first.preview())
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
+    def test_concurrent_settings_edits_block_apply_export_and_grant(self):
+        lab = self.lab
+        first, second = lab.open(), lab.open()
+        draft = first.draft()
+        second.enter(draft)
+        before = self.preferences(draft)
+        choose(first, "planner", ASTRA)
+        text = lab.config.read_text() + "# another writer\n"
+        lab.config.write_text(text)
+        first.enter("1", "environment.toml changed")
+        self.assertEqual(self.preferences(draft), before)
+        self.assertEqual(lab.config.read_text(), text)
+        choose(first, "planner", ASTRA)
+        choose(second, "reviewer", OPUS)
+        second.enter("2", "settings saved")
+        first.enter("1", "draft agent settings changed")
+        self.assertEqual(lab.config.read_text(), text)
+        stale = first.preview()
+        choose(second, "reviewer", FABLE)
+        second.enter("2")
+        first.enter(code(stale), "settings or preview changed")
+        first.enter("")
+        first.enter("m")
+        first.enter("old")
+        choose(second, "planner", ASTRA)
+        second.enter("2")
+        first.enter("y", "Agent settings changed")
+        self.assertFalse((lab.home / "investigations/old.toml").exists())
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
+
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        self.lab = Lab(BINARY)
+        self.addCleanup(self.lab.close)
+        self.lab.profiles()
+
+    def tearDown(self):
+        error = self.lab.login / "double-error"
+        if error.exists():
+            self.fail(error.read_text())
+
+    def test_ask_and_no_op_change_use_one_call_and_do_not_resample_a_blocker(self):
+        lab = self.lab
+        lab.mode("causal")
+        first, record = planned(lab)
+        proposal = record["inputs"]["id"]
+        original = events(lab, proposal)
+        first.enter("l", "Revision needed")
+        old = preview(first, "ask", ASK)
+        self.assertIn(SOL, old)
+        self.assertNotIn(FABLE, old)
+        choose(first, "planner", ASTRA)
+        changed = first.enter("2", "to allow this request")
+        self.assertNotEqual(code(changed), code(old))
+        self.assertNotIn(FABLE, changed)
+        self.assertIn(ASTRA, changed)
+        first.enter(code(old), "Cancelled")
+        self.assertEqual(len(lab.calls()), 3)
+        submit(first, preview(first, "ask", ASK))
+        settled(lab, proposal, 4)
+        first.enter("l", "Revision needed")
+        first.enter("request", "already has a methodology review")
+        lab.mode("no-op")
+        initial = preview(first, "change", CHANGE)
+        self.assertIn(FABLE, initial)
+        choose(first, "reviewer", OPUS)
+        confirmation = first.enter("2", "to allow this request")
+        self.assertIn(OPUS, confirmation)
+        self.assertNotEqual(code(confirmation), code(initial))
+        submit(first, confirmation)
+        history = settled(lab, proposal, 6)
+        self.assertEqual(original, history[:2])
+        self.assertIsNone(history[-1]["entry"]["completion"]["revision_sha256"])
+        first.enter("l", "Revision needed")
+        first.enter("approve", "blocks approval")
+        first.enter("request", "already has a methodology review")
+        self.assertEqual([c["role"] for c in lab.calls()],
+                         ["select", "propose", "methodology", "ask", "change"])
+        self.assertEqual(lab.recipients()[-2:], [["codex", "gpt-6.3-astra"]] * 2)
+        self.assertEqual(len(lab.checks()), 1)
+        self.assertNotIn("methodology", lab.calls()[-2])
+        self.assertEqual(lab.calls()[-1]["methodology"]["outcome"], "revision_needed")
+
+    def test_approval_survives_reassignment_and_missing_unused_provider(self):
+        lab = self.lab
+        first, record = planned(lab)
+        proposal = record["inputs"]["id"]
+        first.enter("l", "Ready for your decision")
+        prompt = first.enter("approve", "to confirm")
+        first.enter(code(prompt, "confirm"), "Approval recorded")
+        receipt = events(lab, proposal)[-1]["entry"]["decision"]
+        first.enter("back")
+        choose(first, "planner", ASTRA)
+        first.enter("2", "settings saved")
+        lab.configure()
+        first.enter("review", receipt["id"])
+        first.enter("request", "withdraw the approval")
+        question = preview(first, "ask", ASK)
+        self.assertIn(ASTRA, question)
+        self.assertNotIn("Claude", question)
+        submit(first, question)
+        saved = settled(lab, proposal, 5)
+        self.assertEqual(saved[2]["entry"]["decision"], receipt)
+        first.enter("l", receipt["id"])
+        first.enter("change", "withdraw")
+        self.assertEqual(lab.recipients()[-1], ["codex", "gpt-6.3-astra"])
+        self.assertEqual(len(lab.checks()), 1)
+
+    def test_login_failure_leaves_a_plan_and_recovery_needs_only_the_reviewer(self):
+        lab = self.lab
+        lab.mode("deny-check-1")
+        first = lab.open()
+        draft = first.draft()
+        first.grant(first.preview())
+        record = lab.assessed(draft)
+        proposal = record["inputs"]["id"]
+        before = events(lab, proposal)
+        result = before[-1]["entry"]["completion"]["result"]
+        self.assertFalse(result["preflight_confirmed"])
+        self.assertEqual(result["message"], {"Err": "unauthenticated"})
+        self.assertEqual(len(lab.calls()), 2)
+        self.assertEqual(len(lab.checks()), 1)
+        first.close()
+        lab.stop()
+        lab.mode("ok")
+        text = lab.config.read_text()
+        lab.config.write_text(text[:text.index("[providers.codex]")] +
+                              text[text.index("[providers.claude]"):])
+        back = lab.open(lab.empty, ("--review", proposal))
+        back.enter("show", "Collect user and kernel stacks")
+        back.enter("approve", "Methodology review incomplete")
+        back.enter("history", "Private login check unconfirmed")
+        recovery = back.enter("request", "one read-only call")
+        self.assertIn(FABLE, recovery)
+        self.assertNotIn(SOL, recovery)
+        choose(back, "reviewer", OPUS)
+        new = back.enter("2", "one read-only call")
+        self.assertIn(OPUS, new)
+        self.assertNotEqual(code(new), code(recovery))
+        back.enter(code(recovery), "Cancelled")
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
+        submit(back, back.enter("request", "one read-only call"))
+        history = settled(lab, proposal, 4)
+        self.assertEqual(before, history[:2])
+        assessment(history, 2, None, "supported")
+        self.assertEqual(lab.calls()[2]["role"], "methodology")
+        self.assertEqual(lab.recipients()[2], ["claude", "claude-opus-4-6"])
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (3, 2))
+        back.enter("l", "Ready for your decision")
+        back.enter("request", "already has a methodology review")
+        self.assertNotIn(b"PRIVATE_ACCOUNT", lab.database.read_bytes())
+
+    def test_changed_assignment_after_selection_stops_before_proposal(self):
+        lab = self.lab
+        lab.mode("block-select")
+        window = lab.open()
+        draft = window.draft()
+        window.grant(window.preview())
+        until(lambda: (lab.login / "1.process").exists())
+        other = lab.open()
+        other.enter(draft)
+        choose(other, "planner", ASTRA)
+        other.enter("2", "settings saved")
+        (lab.login / "release").touch()
+        record = lab.settled(draft)
+        self.assertEqual(record["inputs"]["profile"], SOL)
+        self.assertEqual(record["attempts"][-1]["completion"]["message"], {"Err": "launch"})
+        self.assertEqual([c["role"] for c in lab.calls()], ["select"])
+        self.assertEqual(lab.checks(), [])
+
+    def test_changed_settings_during_login_never_release_the_prompt(self):
+        lab = self.lab
+        lab.mode("block-check-1")
+        window = lab.open()
+        draft = window.draft()
+        window.grant(window.preview())
+        until(lambda: (lab.login / "1.auth").exists())
+        lab.profiles(ASTRA, OPUS)
+        (lab.login / "release").touch()
+        proposal = lab.assessed(draft)["inputs"]["id"]
+        result = events(lab, proposal)[1]["entry"]["completion"]["result"]
+        self.assertTrue(result["preflight_confirmed"])
+        self.assertEqual(result["message"], {"Err": "launch"})
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
+        view = lab.open(lab.empty, ("--review", proposal))
+        view.enter("approve", "Methodology review incomplete")
+        self.assertIn(FABLE, view.enter("request", "one read-only call"))
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
+
+    def test_cancel_during_subscription_check_after_client_detach(self):
+        lab = self.lab
+        lab.mode("block-check-1")
+        window = lab.open()
+        draft = window.draft()
+        window.grant(window.preview())
+        proposal = lab.settled(draft)["inputs"]["id"]
+        until(lambda: (lab.login / "1.auth").exists())
+        window.close()
+        back = lab.open(lab.empty, ("--review", proposal))
+        back.enter("x", "Cancellation recorded")
+        history = settled(lab, proposal, 3)
+        result = history[-1]["entry"]["completion"]["result"]
+        self.assertEqual(result["status"], "cancelled")
+        self.assertFalse(result["preflight_confirmed"])
+        back.enter("l", "cancelled")
+        back.enter("approve", "Methodology review incomplete")
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
+
+    def test_losing_reviewer_never_redirects_or_runs_the_planner_again(self):
+        lab = self.lab
+        lab.mode("block-propose")
+        first = lab.open()
+        draft = first.draft()
+        first.grant(first.preview())
+        until(lambda: (lab.login / "2.process").exists())
+        (lab.bin / "claude").unlink()
+        (lab.login / "release").touch()
+        proposal = lab.assessed(draft)["inputs"]["id"]
+        result = events(lab, proposal)[1]["entry"]["completion"]["result"]
+        self.assertEqual(result["message"], {"Err": "launch"})
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 0))
+        back = lab.open(lab.empty, ("--review", proposal))
+        back.enter("show", "Collect user and kernel stacks")
+        back.enter("approve", "Methodology review incomplete")
+        options = back.enter("request", "configured executable unavailable")
+        self.assertNotIn(OPUS, options)
+        self.assertIn(FABLE, options)
+        self.assertNotIn("to allow", options)
+        back.enter("", "Cancelled")
+        lab.configure()
+        options = back.enter("request", "provider is not configured")
+        self.assertIn(FABLE, options)
+        self.assertNotIn("to allow", options)
+        back.enter("1", "Use for this investigation")
+        prompt = back.enter("2", "one read-only call")
+        self.assertIn(SOL, prompt)
+        self.assertEqual(len(lab.calls()), 2)
+        submit(back, prompt)
+        history = settled(lab, proposal, 4)
+        assessment(history, 2, None, "supported")
+        self.assertEqual([c["role"] for c in lab.calls()], ["select", "propose", "methodology"])
+        self.assertEqual(lab.recipients()[2], ["codex", "gpt-6.2-sol"])
+
+    def test_claude_bad_results_and_changed_login_workspace_never_support_approval(self):
+        lab = self.lab
+        lab.mode("dirty-check-1")
+        first = lab.open()
+        draft = first.draft()
+        first.grant(first.preview())
+        proposal = lab.assessed(draft)["inputs"]["id"]
+        self.assertEqual(len(lab.calls()), 2)
+        view = lab.open(lab.empty, ("--review", proposal))
+        for index, mode in enumerate(["wrong-model", "two-results", "conflicting", "web-tool"], 2):
+            with self.subTest(mode=mode):
+                lab.mode(mode)
+                submit(view, view.enter("request", "one read-only call"))
+                history = settled(lab, proposal, index * 2)
+                done = history[-1]["entry"]["completion"]
+                self.assertNotIn("assessment_sha256", done)
+                self.assertEqual(done["result"]["validation"], "failed")
+                self.assertTrue(done["result"]["preflight_confirmed"])
+                self.assertEqual(done["result"]["observation"]["usage"]["output_tokens"], 11)
+                view.enter("l")
+                view.enter("approve", "Methodology review incomplete")
+        lab.mode("duplicate-answer-key")
+        submit(view, view.enter("request", "one read-only call"))
+        final = settled(lab, proposal, 12)[-1]["entry"]["completion"]
+        self.assertNotIn("assessment_sha256", final)
+        self.assertEqual(final["result"]["validation"], "invalid_reply")
+        self.assertIn('"version": 1, "version": 1', final["result"]["message"]["Ok"])
+        view.enter("l")
+        view.enter("approve", "Methodology review incomplete")
+        self.assertEqual(len(lab.checks()), 6)
+        self.assertEqual(len(lab.calls()), 7)
+        for private in [b"PRIVATE_CONTEXT", b"PRIVATE_ACCOUNT", b"PRIVATE_RESULT", b"PRIVATE_DIAGNOSTIC"]:
+            self.assertNotIn(private, lab.database.read_bytes())
+
+
+if __name__ == "__main__":
+    BINARY = Path(sys.argv.pop(1)).resolve(strict=True)
+    unittest.main(verbosity=2)

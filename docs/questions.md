@@ -89,26 +89,57 @@ has changed, press **L** to load it, then finish and confirm a fresh preview.
 This also applies if only the review request changed. Enter keeps the draft
 private. If the draft cannot be checked, no copy is made.
 
+## Choose agents
+
+Start with your question. You can capture, inspect and save it with no
+providers configured. For a real request, define [private CLI settings
+and named profiles](../README.md#set-your-operator-defaults-once).
+Check the executable, CLI version, model and approved login yourself.
+The offline [Sweep #92 rehearsal](../examples/planning/methodology-92/)
+uses disposable homes and scripted CLIs.
+
+| Request | Planner | Methodology reviewer |
+| --- | --- | --- |
+| **G** | Select sources if present, then propose | Review a new plan |
+| `ask` | Answer one question | No call |
+| `change` | See your correction and any saved critique, then respond | Review only a changed plan |
+| `request` | No call | Supply a missing assessment |
+
+The planner defaults to `roles.planner`, then to the named `worker`.
+A single eligible choice needs no menu. If several qualify without a
+default, choose one by name or number. An explicit unavailable choice
+requires a replacement or cancellation. There is no automatic fallback.
+Omitting `methodology_reviewer` means **Same as planner**. Naming a profile
+pins it even when both agents currently use that profile. A review always
+gets a fresh process.
+
+Type `agents` in the draft or at the confirmation prompt for any of the
+four requests. Pick a role and a replacement. Check both assignments,
+including any model options. On a new investigation choose **1** to apply
+and remember them as defaults, **2** to keep them with this draft only,
+or **3** to cancel. The worker and unrelated profiles stay as they were.
+Draft choices survive a restart. A settings change alone cannot replace
+an assessment, retire an approval or authorize any work. At a request
+preview, read the revised disclosure and use only its new code.
+
 ## Ask for a proposal
 
-Try the [offline walkthrough](../examples/planning/README.md) without a
-login first. For a real request, **G** uses only the private
-[`environment.toml` Codex selection](../README.md#set-your-operator-defaults-once)
-with the read-only sandbox. You are responsible for the executable, CLI
-version, approved login and model. With no usable selection you can still
-edit and save the draft. There is no automatic login check, alternate model
-or fallback provider.
+Try the [offline walkthrough](../examples/planning/README.md) first.
+Both Codex and Claude Code can plan or review. No provider starts while
+you browse, choose, inspect or save. Before each authorized Claude Code
+call, a separate private subscription check receives no prompt. A failed
+check stops that call.
 
 1. Press **G** and check the original directory. Choose **D** to build a
    local inventory there, **B** to use only the brief or Enter to cancel.
    Reopening elsewhere never substitutes the new directory. A moved,
    inaccessible or replaced checkout can leave only the brief available.
-2. Read the recipient, model, time, maximum calls and brief. **I** shows
+2. Read each recipient, model, deadline, maximum calls and brief. **I** shows
    every eligible relative name, range, SHA-256 and excerpt before you
    share anything. Control characters are escaped for display. The preview
    reports omissions, shortened excerpts and limits. Check the text for
    secrets and untrusted instructions. You can always cancel and choose **B**.
-3. Type the fresh code to allow `codex-planning-v2` for this request.
+3. Type the fresh code to allow `planning-v2` for this request.
    Inspecting the files generates a new code. Enter alone, a delayed `y`,
    a wrong code, a rejected line or an interruption at this prompt cancels
    the request. The code is separate from every export confirmation.
@@ -150,8 +181,8 @@ A missing item in the preview says nothing about its presence elsewhere.
 These filters cannot find all secrets, including secrets in a brief,
 ordinary source, filenames or measurements. Only inspect a trusted local
 tree you may disclose. The worker starts in a fresh temporary directory
-with the schema and a private input stream. The [Codex controls](providers.md#planning-from-a-draft)
-disable tools, project instructions, web search and hooks. Text from
+with the schema and a private input stream. The [provider controls](providers.md#planning-from-a-draft)
+restrict tools, project instructions and hooks. Text from
 imports, the project and replies is treated as data. CLI controls rely on
 the selected executable and the local account. They cannot guarantee
 host or network isolation or prevent a model from misreading the input.
@@ -324,10 +355,12 @@ Names use 1–64 lowercase letters, digits, `_` or `-` and start with a letter.
 If a name is taken, choose another. Both files stay as they were. `tho` will
 not write through a `research` or `investigations` symlink.
 
-**Read the preview before you share it.** `tho` adds no path, ID, account
-or setting to the file, but your own words can still be private. The draft
-stays private whether or not you make a copy, and later edits to one do not
-change the other.
+**Read the preview before you share it.** A copy includes your question,
+context, review preference and any resolved role names, referenced profiles,
+model IDs and supported options. Your words and profile names can be
+private. `tho` omits unreferenced profiles, CLI settings, login context,
+operator limits, draft IDs, proposals, critiques and decisions. A copy
+with no profiles remains a usable question.
 
 ## File format
 
@@ -339,6 +372,14 @@ context = """
 Keep the public API.
 Focus on large result sets."""
 review_required = true
+
+[agents]
+sol = { provider = "codex", model = "gpt-6.2-sol" }
+fable = { provider = "claude", model = "claude-fable-5" }
+
+[roles]
+planner = "sol"
+methodology_reviewer = "fable"
 ```
 
 | Field | Rule |
@@ -348,6 +389,8 @@ review_required = true
 | `question` | Required. At most 4,096 bytes after trimming spaces at each end. |
 | `context` | Optional. The same limit. Blank means none. |
 | `review_required` | Optional. The default is `false`. |
+| `agents` | Optional. Only referenced named profiles with a registered provider, requested model and supported options. |
+| `roles` | Optional. Each named profile must be in this file. An omitted reviewer follows the saved planner. |
 
 Unknown or repeated fields are errors. The file can be at most 64 KiB. It is
 not a campaign, so `tho plan` and `tho run` do not accept it yet.
@@ -368,6 +411,19 @@ in those two directories only and lists up to 100 files from each.
 Each time, you get a **new draft**. Editing it never changes the file. The
 draft shows the file as its **Source** with a SHA-256, which you can compare
 with `shasum -a 256 FILE`.
+
+Saved names resolve within the copy even if your global profiles disappear
+or those names now refer to different models. Only your private file may
+supply commands and limits. A missing role is resolved before a grant.
+In `agents`, choose **1** after editing to keep changes local, **2** to
+also update your defaults or **3** to cancel. If a name conflicts with
+a global definition, compare both and type `replace` only if you want
+to replace it for every user of that name. Enter cancels both edits.
+
+From the role menu, **Restore from my defaults** copies the current pair
+once after confirmation. It creates no ongoing link. Concurrent edits to
+the draft settings or operator file require another preview. To share an
+edit, save an explicit new copy.
 
 ## Where drafts live
 
@@ -419,7 +475,7 @@ stop the owner, close all clients and preserve the evidence. Follow the
 ## Account for a lost call
 
 If the owner dies while a call is running, or cannot save its result, the
-request reads `Do not retry`. The call may have reached Codex and may have
+request reads `Do not retry`. The call may have reached the provider and may have
 been billed, and its worker may still be running. Until someone accounts
 for it, the execution slot refuses every new planning request, review call and run, and
 each refusal names the draft.
@@ -443,7 +499,7 @@ still has no release.
 
 | Message | What to do |
 | --- | --- |
-| `Planning unavailable` | Check the private Codex settings, absolute PATH entries and original directory. Try **B** when project access is unavailable. |
+| `Planning unavailable` | Check the selected profiles, private provider settings, absolute PATH entries and original directory. Try **B** when project access is unavailable. |
 | `receipt unconfirmed` | Reopen the draft and check the saved request before considering any further action. |
 | `interrupted before dispatch` | Inspect the settled calls with **V**. A successor records the interruption and never launches the next call. A new request needs a fresh grant. |
 | `Do not retry` | A call lacks confirmed settlement. Preserve the private home and account for any process, disclosure and cost independently. Never signal a remembered PID. The slot stays blocked until you [record that with **A**](#account-for-a-lost-call). |

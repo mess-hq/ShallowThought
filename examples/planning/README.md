@@ -8,6 +8,9 @@ login check or live model runs.
 
 To see a causal claim blocked, correct it in one sentence and approve a
 feasibility check after reopening, follow the [methodology walkthrough](methodology-92/).
+It pairs a scripted Codex planner with a scripted Claude Code reviewer
+using [these private defaults](agents.toml). The [profile tests](test_profiles.py)
+reverse the roles and exercise local edits, exports, restart and replacement.
 The [earlier review session](review-92/) also includes a question about
 the synthetic results. Its archived call counts predate methodology review.
 
@@ -26,7 +29,7 @@ cached, choose an output directory that does not exist.
 cargo build --locked --release --offline
 python3 -B examples/planning/walkthrough.py target/release/tho target/planning-92
 cmp examples/planning/proposal.json target/planning-92/proposal.json
-python3 -B examples/planning/test_workflow.py target/release/tho
+python3 -B examples/planning/test_workflow.py target/release/tho\npython3 -B examples/planning/test_profiles.py target/release/tho
 ```
 
 Read `target/planning-92/terminal.txt` for the actual terminal conversation.
@@ -50,7 +53,7 @@ verification. The public JSON cannot be supplied to `tho run` or `tho verify`.
 
 [The terminal driver](terminal.py) gives the release binary a controlling
 pseudo-terminal, a private home, a disposable login directory and a PATH
-containing just [the double](double.py). It checks actual stdin bytes and
+containing only the scripted [Codex](double.py) and [Claude Code](claude_double.py) clients. It checks actual stdin bytes and
 schema files against the owner's recorded digests. The double checks the
 Codex invocation and working directory. It returns native JSONL events
 through the production supervisor and decoder.
