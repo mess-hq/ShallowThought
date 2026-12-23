@@ -27,6 +27,8 @@ pub(super) const INFO: Info = Info {
     login: "approved Claude subscription login with no extra charges and a private subscription check before generation",
     // This description is included verbatim in historical v5 reports.
     controls: "restricted, safe mode, no built-in tools or configured MCP, MCP tools denied, managed policy may still apply",
+    version_help: "Enter the number alone. Use 2.1.353 or a later 2.1 release.",
+    model_help: "Enter a full model ID with its version, such as claude-fable-5. An alias such as opus is refused.",
 };
 pub(super) const REQUIREMENTS: &str = "select a Claude profile with [providers.claude] executable, cli_version and a full versioned model ID";
 const POLICY: &str = "restricted-print-v2";

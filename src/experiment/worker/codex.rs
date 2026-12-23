@@ -22,6 +22,8 @@ pub(super) const INFO: Info = Info {
     grant: "--allow-provider codex (or --allow-codex)",
     login: "approved ChatGPT login",
     controls: "read-only",
+    version_help: "Enter the number alone, such as 0.179.0.",
+    model_help: "Enter one exact model ID that your account offers. In codex, /model lists them.",
 };
 pub(super) const REQUIREMENTS: &str = "select a Codex profile with [providers.codex] executable, cli_version and sandbox = \"read-only\"";
 

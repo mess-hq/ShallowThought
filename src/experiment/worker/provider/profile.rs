@@ -1,9 +1,10 @@
 //! The portable half of an agent and the operator-only half of its CLI.
 //! Binding them is the only way a named profile can yield a launch.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{Access, AtFlags, CWD, accessat};
 use serde::{Deserialize, Serialize};
@@ -20,24 +21,39 @@ pub(in crate::experiment) struct Installation {
 }
 
 impl Installation {
+    /// What a person declares about a CLI. The enforced settings follow
+    /// from its adapter, so nobody has to know or type them.
+    pub fn declared(provider: Provider, executable: &str, cli_version: &str) -> Self {
+        Self {
+            executable: executable.into(),
+            cli_version: cli_version.into(),
+            sandbox: (provider == Provider::Codex).then(|| "read-only".into()),
+        }
+    }
+
+    /// Every installation of a CLI on PATH, in search order. Two links to
+    /// one file count once. This reads metadata and executes nothing.
+    pub fn candidates(name: &str, path: &OsStr) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        matches(name, path)
+            .filter(|file| {
+                file.metadata()
+                    .is_ok_and(|m| seen.insert((m.dev(), m.ino())))
+            })
+            .filter_map(|file| file.to_str().map(str::to_owned))
+            .collect()
+    }
+
     /// Give the CLI an absolute command so losing the first PATH entry
     /// cannot run another installation. Bind changes to the file itself
     /// to the preview as well. Neither check executes the program.
     pub fn resolve(&self, path: &OsStr) -> Option<(Self, String)> {
-        let runnable = |file: &Path| {
-            file.is_file() && accessat(CWD, file, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
-        };
-
         let file = Path::new(&self.executable);
 
         let program = if file.is_absolute() {
             runnable(file).then(|| file.to_owned())?
         } else {
-            process::search_dirs(path)
-                .ok()?
-                .into_iter()
-                .map(|dir| dir.join(file))
-                .find(|candidate| runnable(candidate))?
+            matches(&self.executable, path).next()?
         };
 
         let m = program.metadata().ok()?;
@@ -70,6 +86,18 @@ impl Installation {
                 }
             }
     }
+}
+
+fn runnable(file: &Path) -> bool {
+    file.is_file() && accessat(CWD, file, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
+}
+
+fn matches(name: &str, path: &OsStr) -> impl Iterator<Item = PathBuf> {
+    process::search_dirs(path)
+        .unwrap_or_default()
+        .into_iter()
+        .map(move |dir| dir.join(name))
+        .filter(|file| runnable(file))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

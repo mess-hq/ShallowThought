@@ -1,6 +1,7 @@
 //! The same preferences editor works without a session or a history database.
 
 mod pools;
+mod setup;
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
