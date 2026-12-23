@@ -51,7 +51,7 @@ impl Review {
                  Owner {} · build {} · stdin SHA-256 {}\n{}",
                 turn.id(),
                 turn.intent.grant.name,
-                diagnostic(input.model(), 128),
+                input.settings.assignments(input.role.need()),
                 input.settings.seconds,
                 turn.intent.deadline_ms,
                 diagnostic(&turn.intent.owner, 128),
@@ -72,6 +72,8 @@ impl Review {
                     ),
                     Usage::describe(r.observation.usage)
                 ));
+
+                r.provider_details(&mut lines);
 
                 if let Err(reason) = r.message {
                     lines.push(format!("  {reason}"));

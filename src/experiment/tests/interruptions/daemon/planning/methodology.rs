@@ -72,3 +72,65 @@ fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
         f.calls(&["called"]);
     }
 }
+
+#[test]
+fn an_independent_registered_adapter_reviews_without_a_planning_branch() {
+    let f = candidate();
+    let root = f.root.path();
+    f.configure(&format!(
+        r#"{OPERATOR}
+[providers.echo]
+executable = "fixture-echo"
+cli_version = "1.0.0"
+[agents.third]
+provider = "echo"
+model = "fixture"
+[roles]
+methodology_reviewer = "third"
+"#
+    ));
+    let echo = root.join("fixture-echo");
+    let assessment = json!({"version":1, "answer":{
+        "kind":"assessment", "outcome":"supported", "decision":"Should we reorder?",
+        "conclusion":"Compare orders.", "limits":"One group of readers.",
+        "alternative":"Prior familiarity.", "decision_test":"No difference in order.",
+        "question":"", "findings":[]
+    }});
+    let command = format!(
+        r#"#!/bin/sh
+set -eu
+IFS= read -r request || test -n "$request"
+case "$request" in
+    *'"role":"methodology"'*) ;;
+    *) exit 2 ;;
+esac
+printf 'third\n' >> "$PATH/calls"
+printf '%s' '{assessment}'
+"#
+    );
+    fs::write(&echo, command).unwrap();
+    fs::set_permissions(&echo, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut owner = f.serve("");
+    submit(&f, "Planning started");
+    let home = root.join(".tho");
+    let draft = latest(&f);
+    let until = Instant::now() + Duration::from_secs(10);
+
+    loop {
+        let history = History::load(&home, &draft, None).unwrap().unwrap();
+
+        if let Some(review) = history.review
+            && review.confirm(Choice::Approve, false).is_ok()
+        {
+            assert!(review.history().contains("third · Echo · fixture"));
+            assert!(review.handoff().is_err());
+            break;
+        }
+
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    owner.stop(&f);
+    f.calls(&["called", "third"]);
+}

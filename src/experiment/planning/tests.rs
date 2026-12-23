@@ -25,11 +25,13 @@ const OPERATOR: &str = r#"
 version = 1
 worker = "codex"
 max_elapsed_seconds = 12
-[codex]
+[providers.codex]
 executable = "offline"
 cli_version = "0.179.0"
-model = "offline"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "offline"
 "#;
 const CHOICE: &str = r#"{"version":1,"ids":["s002"]}"#;
 const QUESTION: &str = r#"{"version":1,"answer":{"kind":"clarification","question":"Which host?","why":"Profiling requires access."}}"#;
@@ -76,7 +78,7 @@ impl Lab {
             &self.draft,
             &self.home,
             true,
-            launch,
+            Launches::fixture(launch, Need::Both),
             self.home.clone().into_os_string(),
         )
         .unwrap()
@@ -100,6 +102,7 @@ impl Lab {
 
 fn reply(text: &str) -> ReadOnlyReply {
     ReadOnlyReply {
+        preflight_confirmed: None,
         status: Status::Exit(0),
         observation: Observation::default(),
         message: Ok(text.to_owned()),
@@ -183,6 +186,33 @@ fn authorization_covers_the_job_scope_operator_transport_and_budget() {
         lab.history().unwrap().unwrap().record.stop,
         Some(record::Stop::Interrupted)
     );
+}
+
+#[test]
+fn a_rehashed_assignment_still_has_to_match_the_operator_and_named_roles() {
+    let lab = Lab::new();
+    let text = format!("{OPERATOR}\n[agents.alias]\nprovider='codex'\nmodel='offline'\n");
+    fs::write(lab.home.join("environment.toml"), text).unwrap();
+
+    for modify in [
+        |j: &mut Submission| j.inputs.profile = "alias".into(),
+        |j: &mut Submission| j.inputs.reviewer.as_mut().unwrap().profile = "alias".into(),
+        |j: &mut Submission| j.inputs.reviewer.as_mut().unwrap().launch_sha256 = "1".repeat(64),
+        |j: &mut Submission| j.inputs.reviewer = None,
+        |j: &mut Submission| j.inputs.profile.clear(),
+        |j: &mut Submission| j.launch.reviewer = None,
+    ] {
+        let mut changed = lab.request();
+        modify(&mut changed);
+        changed.grant.inputs_sha256 = hash(&changed.inputs).unwrap();
+        assert!(lab.admit(&changed).is_err());
+        assert!(lab.history().unwrap().is_none());
+    }
+
+    lab.admit(&lab.request()).unwrap();
+    let saved = lab.history().unwrap().unwrap().record;
+    assert_eq!(saved.inputs.profile, "codex");
+    assert_eq!(saved.inputs.reviewer.unwrap().profile, "codex");
 }
 
 #[test]

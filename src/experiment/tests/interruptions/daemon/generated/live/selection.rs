@@ -270,7 +270,7 @@ fn claude_preview_is_offline_and_only_the_operator_can_select_a_worker() {
         selected.replace("2.1.353", "2.1.200"),
         selected.replace("2.1.353", "unknown"),
         selected.replace("fixture-cli", "claude -p"),
-        selected.replace("[claude]", "[codex]"),
+        selected.replace("[providers.claude]", "[providers.codex]"),
         selected.replace("\"claude\"", "\"codex\""),
         format!("{selected}\nargs=['--tools','default']"),
         format!("{selected}\n[codex]\nmodel='other'"),

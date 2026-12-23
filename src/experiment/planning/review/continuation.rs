@@ -14,7 +14,7 @@ use super::{
     journal::{self, Entry},
     planning, stale,
 };
-use crate::experiment::{store, worker::Launch};
+use crate::experiment::{definition::agents, store, worker::Launch};
 
 /// Valid only at the journal boundary immediately after a new plan.
 pub(super) struct Permit {
@@ -39,12 +39,7 @@ impl Permit {
             parent: i.id.clone(),
             candidate: sha256.into(),
             grant: record.grant.clone(),
-            settings: Settings {
-                runtime: i.runtime.clone(),
-                seconds: i.seconds,
-                environment_sha256: i.environment_sha256.clone(),
-                launch_sha256: i.launch_sha256.clone(),
-            },
+            settings: i.settings().review_only()?,
             owner: record.owner.clone(),
             build: record.build.clone(),
             settled_ms: record.attempts.last()?.completion.as_ref()?.settled_ms,
@@ -64,7 +59,7 @@ impl Permit {
             parent: turn.id().into(),
             candidate: done.revision_sha256.clone()?,
             grant: intent.grant.clone(),
-            settings: intent.inputs.settings.clone(),
+            settings: intent.inputs.settings.review_only()?,
             owner: intent.owner.clone(),
             build: intent.build.clone(),
             settled_ms: done.result.settled_ms,
@@ -159,7 +154,10 @@ impl Continuation {
                 return Ok((Entry::Skipped(Reason::Deadline), None));
             }
 
-            if Settings::check(&self.home, launch, path).as_ref().ok() != Some(&permit.settings) {
+            let current = agents::DraftSettings::load(&self.home, db, review.draft(), path)
+                .and_then(|p| Settings::single(&p, agents::Role::Reviewer, launch, path));
+
+            if current.as_ref().ok() != Some(&permit.settings) {
                 return Ok((Entry::Skipped(Reason::Settings), None));
             }
 

@@ -5,6 +5,7 @@ use crate::experiment::evaluate::Object;
 
 pub(super) const INFO: Info = Info {
     name: "echo",
+    login_check: None,
     label: "Echo",
     grant: "--allow-provider echo",
     login: "approved fixture",
@@ -40,4 +41,10 @@ pub(super) fn decode(stdout: &[u8]) -> Result<Proposal, ProtocolError> {
     serde_json::from_slice(stdout)
         .map(|Object(proposal)| proposal)
         .map_err(|_| ProtocolError::Invalid("invalid Echo proposal"))
+}
+
+pub(super) fn message(stdout: &[u8]) -> Result<String, ProtocolError> {
+    std::str::from_utf8(stdout)
+        .map(str::to_owned)
+        .map_err(|_| ProtocolError::Invalid("invalid Echo message"))
 }

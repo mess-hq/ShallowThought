@@ -24,6 +24,8 @@ pub(in crate::experiment) fn seed(home: &Path, proposal: &str) {
     let i = original.inputs;
     let settings = Settings {
         runtime: i.runtime,
+        profile: "fixture".into(),
+        reviewer: None,
         seconds: 30,
         environment_sha256: i.environment_sha256,
         launch_sha256: i.launch_sha256,

@@ -43,11 +43,20 @@ pub(in crate::experiment) enum Role {
 }
 
 impl Role {
+    pub(in crate::experiment) fn need(self) -> crate::experiment::definition::agents::Need {
+        use crate::experiment::definition::agents::Need;
+        match self {
+            Self::Ask => Need::Planner,
+            Self::Change => Need::Both,
+            Self::Methodology => Need::Reviewer,
+        }
+    }
+
     pub(super) fn grant(self) -> &'static str {
         match self {
-            Self::Ask => "codex-review-ask-v1",
-            Self::Change => "codex-review-change-v2",
-            Self::Methodology => "codex-methodology-v1",
+            Self::Ask => "review-ask-v1",
+            Self::Change => "review-change-v2",
+            Self::Methodology => "methodology-v1",
         }
     }
 

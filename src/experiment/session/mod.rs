@@ -6,6 +6,7 @@
 //! alone. [`Origin`] says whether the first revision was typed here or read
 //! from a file that someone else may have written.
 
+mod agents;
 mod brief;
 pub(super) mod drafts;
 mod entry;
@@ -173,7 +174,8 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             let opening = format!("{}\n\n{CARET}{}\n", self.greeting, displayed(question));
             self.show(&opening)?;
 
-            if let Some(draft) = self.begin(Brief::new(question, None, false), &Origin::Typed) {
+            if let Some(draft) = self.begin(Brief::new(question, None, false), &Origin::Typed, None)
+            {
                 return self.refine(draft, "Draft saved locally");
             }
         }
@@ -212,14 +214,17 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
                     Err(error) => self.report("Cannot open", &error),
                 },
                 Entry::Open(argument) => {
-                    if let Some((brief, origin)) = self.reopen(argument)?
-                        && let Some(draft) = self.begin(Ok(brief), &origin)
+                    if let Some(import) = self.reopen(argument)?
+                        && let Some(draft) =
+                            self.begin(Ok(import.brief), &import.origin, import.selected.as_ref())
                     {
                         return self.refine(draft, "New draft saved locally from that file");
                     }
                 }
                 Entry::Question(text) => {
-                    if let Some(draft) = self.begin(Brief::new(text, None, false), &Origin::Typed) {
+                    if let Some(draft) =
+                        self.begin(Brief::new(text, None, false), &Origin::Typed, None)
+                    {
                         return self.refine(draft, "Draft saved locally");
                     }
                 }
@@ -270,17 +275,22 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
     }
 
     // The receipt follows the commit. Without one there is only a reason.
-    fn begin(&mut self, brief: Result<Brief, Error>, origin: &Origin) -> Option<Draft> {
+    fn begin(
+        &mut self,
+        brief: Result<Brief, Error>,
+        origin: &Origin,
+        selected: Option<&super::definition::agents::Selection>,
+    ) -> Option<Draft> {
         let created = brief.and_then(|brief| {
             let brief = brief.reviewed(self.review_flag || brief.review_required());
-            self.drafts.create(
-                &brief,
-                origin,
-                &Local {
-                    directory: self.place.directory.as_deref(),
-                    greeting: self.greeting,
-                },
-            )
+            let local = Local {
+                directory: self.place.directory.as_deref(),
+                greeting: self.greeting,
+            };
+            match selected {
+                Some(_) => self.drafts.create_with(&brief, origin, &local, selected),
+                None => self.drafts.create(&brief, origin, &local),
+            }
         });
         created
             .map_err(|error| self.report("Not saved", &error))

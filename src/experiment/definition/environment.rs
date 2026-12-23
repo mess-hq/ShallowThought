@@ -4,12 +4,13 @@
 //! that receives one may look for a default, so a running service cannot
 //! substitute its own settings for those the caller reviewed.
 
+use super::agents::{Roles, Selection, profile_name};
 use super::*;
 use crate::experiment::process::BUDGET;
 use crate::experiment::service;
-use crate::experiment::worker::Operator;
+use crate::experiment::worker::{Installation, Operator, Profile};
 
-const FILE: &str = "environment.toml";
+pub(super) const FILE: &str = "environment.toml";
 
 /// Where the settings came from. Sources are never merged.
 #[derive(Debug)]
@@ -81,13 +82,18 @@ impl Selected {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Environment {
     version: u32,
     pub max_elapsed_seconds: Option<u64>,
     worker: Option<String>,
-    #[serde(flatten, deserialize_with = "provider_table")]
-    provider: Option<Operator>,
+    #[serde(default)]
+    pub providers: BTreeMap<Provider, Installation>,
+    #[serde(default)]
+    pub agents: BTreeMap<String, Profile>,
+    #[serde(default)]
+    pub roles: Roles,
 }
 
 impl Environment {
@@ -106,88 +112,90 @@ impl Environment {
             ));
         }
 
+        if !env.roles.valid() || env.worker.as_deref().is_some_and(|n| !valid_name(n)) {
+            return Err(invalid(file, "roles", "use lowercase profile names"));
+        }
+
+        for (name, profile) in &env.agents {
+            if !profile_name(name) || !profile.valid() {
+                return Err(invalid(
+                    file,
+                    "agents",
+                    "check profile names, models and supported options",
+                ));
+            }
+        }
+
+        for (&provider, cli) in &env.providers {
+            if !cli.valid(provider) {
+                return Err(invalid(
+                    file,
+                    provider.info().name,
+                    "check executable, cli_version and enforced CLI settings",
+                ));
+            }
+        }
+
         Ok((env, hash))
     }
 
-    pub fn runtime(&self, file: &Path) -> Result<Option<Runtime>, Error> {
-        let mismatch = || {
-            invalid(
-                file,
-                "worker",
-                "select one worker and its matching settings table",
-            )
+    pub fn defaults(&self) -> Selection {
+        let mut roles = self.roles.clone();
+
+        if roles.planner.is_none() {
+            roles.planner = self.worker.clone().filter(|n| profile_name(n));
+        }
+
+        if roles.planner.is_none() {
+            let mut available = self.agents.iter().filter(|(_, p)| self.bind(p).is_ok());
+
+            if let Some((name, _)) = available.next()
+                && available.next().is_none()
+            {
+                roles.planner = Some(name.clone());
+            }
+        }
+
+        Selection::referenced(roles, &self.agents)
+    }
+
+    pub fn bind(&self, profile: &Profile) -> Result<Operator, &'static str> {
+        let cli = self
+            .providers
+            .get(&profile.provider)
+            .ok_or("provider is not configured in private environment.toml")?;
+        profile.bind(cli)
+    }
+
+    fn worker(&self, file: &Path) -> Result<Option<Operator>, Error> {
+        let Some(name) = &self.worker else {
+            return Ok(None);
         };
 
-        match (self.worker.as_deref(), &self.provider) {
-            (None, None) => Ok(None),
-            (Some("scripted-ordered"), None) => Ok(Some(Runtime::ScriptedOrdered {})),
-            (Some("scripted-sorted"), None) => Ok(Some(Runtime::ScriptedSorted {})),
-            (Some(name), Some(config)) => {
-                let runtime = config
-                    .runtime()
-                    .map_err(|reason| invalid(file, "worker", reason))?;
+        if !profile_name(name) {
+            return Ok(None);
+        }
 
-                if runtime.name() != name {
-                    return Err(mismatch());
-                }
+        let profile = self
+            .agents
+            .get(name)
+            .ok_or_else(|| invalid(file, "worker", "choose a named profile from [agents]"))?;
+        self.bind(profile)
+            .map(Some)
+            .map_err(|e| invalid(file, "worker", e))
+    }
 
-                Ok(Some(runtime))
-            }
-            _ => Err(mismatch()),
+    pub fn runtime(&self, file: &Path) -> Result<Option<Runtime>, Error> {
+        match self.worker.as_deref() {
+            None => Ok(None),
+            Some("scripted-ordered") => Ok(Some(Runtime::ScriptedOrdered {})),
+            Some("scripted-sorted") => Ok(Some(Runtime::ScriptedSorted {})),
+            Some(_) => self
+                .worker(file)?
+                .map(|op| op.runtime().map_err(|e| invalid(file, "worker", e)))
+                .transpose(),
         }
     }
-}
-
-/// Resolve only the session's private default. A client captures its own
-/// login and search path, even when a different terminal started the owner.
-pub(in crate::experiment) fn planning_launch(home: &Path) -> Result<Box<Launch>, Error> {
-    let dir =
-        service::home_at(home, service::HomeAccess::Settings)?.ok_or(Error::EnvironmentRequired)?;
-    launch(&Selected::Home(dir.join(FILE)), Provider::Codex)
-}
-
-/// Re-read that same file in the owner without substituting its login or PATH.
-pub(in crate::experiment) fn planning_settings(
-    home: &Path,
-) -> Result<(Runtime, u64, String), Error> {
-    let file = home.join(FILE);
-    let (env, hash) = Environment::read(&file)?;
-    let runtime = env.runtime(&file)?.ok_or(Error::EnvironmentRequired)?;
-
-    if !matches!(runtime, Runtime::Codex { .. }) {
-        return Err(Error::EnvironmentRequired);
-    }
-
-    Ok((
-        runtime,
-        env.max_elapsed_seconds.unwrap_or(BUDGET.as_secs()),
-        hash,
-    ))
-}
-
-// Flattening Option<Operator> directly would treat a malformed provider
-// table as absent, which could silently admit a scripted worker instead.
-fn provider_table<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Operator>, D::Error> {
-    use serde::de::Error as _;
-    let fields = toml::Table::deserialize(de)?;
-    let Some(key) = fields.keys().next() else {
-        return Ok(None);
-    };
-
-    if fields.len() != 1 {
-        return Err(D::Error::custom("expected at most one provider table"));
-    }
-
-    let label = if valid_name(key) {
-        key.as_str()
-    } else {
-        "provider"
-    }
-    .to_owned();
-    toml::Value::Table(fields)
-        .try_into()
-        .map(Some)
-        .map_err(|_| D::Error::custom(format!("unknown field or invalid settings for {label}")))
 }
 
 // Only explicit preflight or generation requests capture the caller's CLI
@@ -217,7 +225,7 @@ pub(crate) fn launch(selected: &Selected, grant: Provider) -> Result<Box<Launch>
         return Err(mismatch());
     }
 
-    let config = env.provider.ok_or_else(mismatch)?;
+    let config = env.worker(file)?.ok_or_else(mismatch)?;
     Ok(Box::new(Launch::new(
         grant,
         config,

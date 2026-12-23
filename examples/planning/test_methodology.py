@@ -30,7 +30,7 @@ def owner(lab):
 
 
 def request(window):
-    prompt = window.enter("request", "to allow this Codex request")
+    prompt = window.enter("request", "to allow this request")
     for marker in ("one read-only call", "without regenerating", "Cost unknown", "seconds maximum"):
         assert marker in prompt
     return prompt
@@ -82,6 +82,7 @@ class Methodology(unittest.TestCase):
         return ref
 
     def test_sweep_cause_then_feasibility(self):
+        self.lab.profiles()
         exercise(self.lab)
         # Keep the published excerpts in order and verbatim even when
         # timestamps, confirmation codes and private identities vary.
@@ -328,6 +329,32 @@ class Methodology(unittest.TestCase):
         back.enter("history", "Settlement, usage and cost unknown")
         self.assertEqual(len(lab.calls()), 3)
         self.recover(back, proposal)
+
+    def test_lost_owner_cannot_resume_or_reuse_a_claude_login_check(self):
+        lab = self.lab
+        lab.profiles()
+        lab.mode("block-check-1")
+        with owner(lab):
+            window = lab.open()
+            draft = window.draft()
+            window.grant(window.preview())
+            proposal = lab.settled(draft)["inputs"]["id"]
+            until(lambda: (lab.login / "1.auth").exists())
+            window.close()
+        back = self.open(proposal)
+        self.assertIn("Do not retry", back.transcript)
+        back.enter("request", "pending")
+        back.enter("approve", "Methodology review incomplete")
+        (lab.login / "release").touch()
+        orphan = lab.login / "double-error"
+        until(lambda: orphan.exists() and "BrokenPipeError" in orphan.read_text())
+        orphan.unlink()
+        prompt = back.enter("a", "Nothing is retried")
+        back.enter(code(prompt, "record"), "Accounting recorded")
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
+        self.recover(back, proposal)
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (3, 2))
+        self.assertEqual(lab.recipients()[-1], ["claude", "claude-fable-5"])
 
     def test_format_four_receipt_needs_withdrawal_review_and_a_fresh_decision(self):
         lab = self.lab

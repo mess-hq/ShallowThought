@@ -14,11 +14,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Error, Submission, invalid,
+    Error, Launches, Need, Submission, invalid,
     inventory::Excerpt,
     journal::Journal,
     record::{self, Stop},
     review,
+    settings::Binding,
 };
 use crate::experiment::{
     process::Status,
@@ -56,34 +57,34 @@ impl Active {
         let id = task.id().to_owned();
         let home = lock.dir();
 
-        let (work, launch, path, draft, seconds, until) = match task {
+        let (work, binding, launch, path, until) = match task {
             Task::Propose(submission) => {
                 let journal = Journal::admit(home, &submission, owner, build)?;
                 let deadline = journal.record.deadline_ms;
+                let binding = Binding {
+                    home: home.into(),
+                    draft: submission.inputs.draft_id.clone(),
+                    need: Need::Both,
+                    approved: submission.inputs.settings(),
+                };
                 (
                     Work::Propose(Box::new(journal), submission.excerpts),
+                    binding,
                     submission.launch,
                     submission.path,
-                    submission.inputs.draft_id,
-                    submission.inputs.seconds,
                     deadline,
                 )
             }
             Task::Review(submission) => {
+                let binding = submission.binding(home);
                 let (job, launch, path) = review::Job::admit(home, *submission, owner, build)?;
-                let draft = job.draft.clone();
-                let seconds = job.seconds;
                 let until = job.deadline_ms;
-                (
-                    Work::Review(Box::new(job)),
-                    launch,
-                    path,
-                    draft,
-                    seconds,
-                    until,
-                )
+                (Work::Review(Box::new(job)), binding, launch, path, until)
             }
         };
+
+        let draft = binding.draft.clone();
+        let seconds = binding.approved.seconds;
 
         // Neither a wall-clock adjustment nor admission time can extend
         // the operator's ceiling.
@@ -92,6 +93,7 @@ impl Active {
             cancel: AtomicBool::new(false),
             deadline: start + Duration::from_secs(seconds),
             until,
+            binding,
             launch,
             path: OsString::from_vec(path),
         });
@@ -150,12 +152,32 @@ enum Work {
     Between(review::Continuation),
 }
 
+#[cfg(test)]
+impl Work {
+    fn checkpoint(&self) -> Option<&'static str> {
+        match self {
+            Self::Propose(journal, _)
+                if journal
+                    .record
+                    .attempts
+                    .last()
+                    .is_some_and(|a| a.request.role == super::contract::Role::Select) =>
+            {
+                Some("planning-selected")
+            }
+            Self::Between(_) => Some("methodology-candidate"),
+            _ => None,
+        }
+    }
+}
+
 struct Job {
     work: Mutex<Work>,
     cancel: AtomicBool,
     deadline: Instant,
     until: u64,
-    launch: Box<Launch>,
+    binding: Binding,
+    launch: Launches,
     path: OsString,
 }
 
@@ -170,7 +192,7 @@ impl Job {
         loop {
             let mut work = self.lock()?;
 
-            let (id, model, started, child) = match &mut *work {
+            let (id, model, started, child, launch) = match &mut *work {
                 Work::Propose(journal, _) => {
                     let Some(role) = journal.record.next() else {
                         return Ok(());
@@ -188,10 +210,11 @@ impl Job {
                     let attempt = journal.record.attempts.last().ok_or_else(record::damaged)?;
                     let model = journal.record.inputs.model().to_owned();
                     let started = Instant::now();
+                    let launch = self.launch.primary.as_ref();
                     let child = self
-                        .workspace(role.schema())
+                        .workspace(launch, role.schema())
                         .and_then(|w| w.start(&attempt.request));
-                    (attempt.id.clone(), model, started, child)
+                    (attempt.id.clone(), model, started, child, launch)
                 }
                 Work::Review(job) => {
                     let request = job.request.take().ok_or_else(review::damaged)?;
@@ -202,14 +225,20 @@ impl Job {
                         crate::experiment::tests::checkpoint("methodology-intent");
                     }
 
+                    let launch = if job.conditional {
+                        self.launch.reviewer()?
+                    } else {
+                        self.launch.primary.as_ref()
+                    };
+
                     let child = self
-                        .workspace(request.role.schema())
+                        .workspace(launch, request.role.schema())
                         .and_then(|w| w.start(&request));
-                    (job.id.clone(), job.model.clone(), started, child)
+                    (job.id.clone(), job.model.clone(), started, child, launch)
                 }
                 Work::Between(next) => {
                     let Some(job) = next.admit(
-                        &self.launch,
+                        self.launch.reviewer()?,
                         &self.path,
                         self.cancel.load(Ordering::Acquire),
                         self.expired()?,
@@ -225,16 +254,20 @@ impl Job {
             drop(work);
             // A collection error leaves the intent outstanding. Neither the
             // original owner nor a successor may repeat it speculatively.
-            let reply = ReadOnlyReply::collect(child, &model)?;
+            let reply = ReadOnlyReply::collect(child, &model, launch, || {
+                // A login check can outlive the terminal. Serialize the actual
+                // send with cancellation and recheck before giving up stdin.
+                let guard = self.lock().map_err(unavailable)?;
+                self.ready()?;
+                Ok(guard)
+            })?;
             let mut work = self.lock()?;
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
             self.settle(&mut work, &id, reply, elapsed)?;
 
             #[cfg(test)]
-            let selected = matches!(&*work, Work::Propose(journal, _) if journal.record.attempts.last().is_some_and(|a| a.request.role == super::contract::Role::Select));
-            #[cfg(test)]
-            let between = matches!(&*work, Work::Between(_));
+            let checkpoint = work.checkpoint();
             let settled = matches!(&*work, Work::Review(_));
             drop(work);
 
@@ -243,13 +276,8 @@ impl Job {
             }
 
             #[cfg(test)]
-            if selected {
-                crate::experiment::tests::checkpoint("planning-selected");
-            }
-
-            #[cfg(test)]
-            if between {
-                crate::experiment::tests::checkpoint("methodology-candidate");
+            if let Some(name) = checkpoint {
+                crate::experiment::tests::checkpoint(name);
             }
         }
     }
@@ -286,23 +314,32 @@ impl Job {
         Ok(())
     }
 
-    fn workspace(&self, schema: &str) -> Result<ReadOnlyWorkspace<'_>, Status> {
+    fn ready(&self) -> Result<(), Status> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(Status::Cancelled);
+        }
+
+        self.binding
+            .recheck(&self.launch, &self.path)
+            .map_err(unavailable)?;
+
+        if self.expired().map_err(unavailable)? {
+            return Err(Status::Timeout);
+        }
+
+        Ok(())
+    }
+
+    fn workspace(&self, launch: &Launch, schema: &str) -> Result<ReadOnlyWorkspace<'_>, Status> {
+        self.ready()?;
         let now = now_ms().map_err(|_| Status::Timeout)?;
         let left = Duration::from_millis(self.until.saturating_sub(now));
         let end = self
             .deadline
             .min(Instant::now() + left.min(super::process::BUDGET));
 
-        if self.cancel.load(Ordering::Acquire) {
-            return Err(Status::Cancelled);
-        }
-
-        if Instant::now() >= end {
-            return Err(Status::Timeout);
-        }
-
         Ok(ReadOnlyWorkspace::prepare(
-            &self.launch,
+            launch,
             &self.path,
             &self.cancel,
             end,
@@ -313,4 +350,8 @@ impl Job {
     fn expired(&self) -> Result<bool, Error> {
         Ok(Instant::now() >= self.deadline || now_ms()? >= self.until)
     }
+}
+
+fn unavailable(_: Error) -> Status {
+    Status::Io("worker I/O failed".into())
 }

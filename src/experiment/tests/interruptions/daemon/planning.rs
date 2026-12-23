@@ -15,11 +15,13 @@ use crate::experiment::{
 const OPERATOR: &str = r#"
 version = 1
 worker = "codex"
-[codex]
+[providers.codex]
 executable = "planner"
 cli_version = "0.179.0"
-model = "test-model"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "test-model"
 "#;
 
 fn setup() -> Fixture {

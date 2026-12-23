@@ -27,11 +27,13 @@ const OPERATOR: &str = r#"
 version = 1
 worker = "codex"
 max_elapsed_seconds = 12
-[codex]
+[providers.codex]
 executable = "offline"
 cli_version = "0.179.0"
-model = "offline"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "offline"
 "#;
 const CORRECTION: &str = "  Keep both. Preserve the order of the second list.  ";
 
@@ -104,7 +106,7 @@ impl Lab {
             &self.home,
             role,
             message,
-            self.launch(),
+            crate::experiment::planning::Launches::fixture(self.launch(), role.need()),
             self.home.clone().into(),
         )
     }
@@ -162,6 +164,7 @@ impl Lab {
 
 fn response(answer: Value) -> ReadOnlyReply {
     ReadOnlyReply {
+        preflight_confirmed: None,
         status: Status::Exit(0),
         observation: Observation::default(),
         message: Ok(json!({"version":1,"answer":answer}).to_string()),

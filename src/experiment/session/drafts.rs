@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 
+use super::super::definition::agents::{Selection, Stored};
 use super::super::service::{self, HomeAccess};
 use super::super::{
     planning::{self, review::Standing},
@@ -128,6 +129,21 @@ impl Drafts {
         origin: &Origin,
         local: &Local<'_>,
     ) -> Result<Draft, Error> {
+        self.create_with(
+            brief,
+            origin,
+            local,
+            Selection::initial(&self.home).as_ref(),
+        )
+    }
+
+    pub fn create_with(
+        &self,
+        brief: &Brief,
+        origin: &Origin,
+        local: &Local<'_>,
+        selected: Option<&Selection>,
+    ) -> Result<Draft, Error> {
         let mut db = self.writable()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prepare(&tx)?;
@@ -156,6 +172,11 @@ impl Drafts {
                 root,
             ),
         )?;
+
+        if let Some(selected) = selected {
+            Stored::write(&tx, &id, selected)?;
+        }
+
         remember(&tx, local.greeting)?;
         let saved = read(&tx, &id)?.ok_or_else(|| invalid("the draft was not stored"))?;
         tx.commit()?;

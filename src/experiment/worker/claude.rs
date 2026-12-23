@@ -3,6 +3,8 @@
 mod auth;
 mod result;
 
+pub(super) use result::read_only_message;
+
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,18 +12,23 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use super::provider::{Info, Invocation, Login, Preflight, executable, selector_digest};
+use super::provider::{
+    Info, Installation, Invocation, Login, Preflight, Profile, executable, selector_digest,
+};
 use super::{Error, Observation, Proposal, digest, live::ProtocolError, live::SCHEMA};
 
 pub(super) const INFO: Info = Info {
     name: "claude",
+    login_check: Some(
+        "Before each Claude Code call, a private subscription check runs without the prompt. No API key or fallback model is allowed.",
+    ),
     label: "Claude Code",
     grant: "--allow-provider claude",
     login: "approved Claude subscription login with no extra charges and a private subscription check before generation",
     // This description is included verbatim in historical v5 reports.
     controls: "restricted, safe mode, no built-in tools or configured MCP, MCP tools denied, managed policy may still apply",
 };
-pub(super) const REQUIREMENTS: &str = "select worker = \"claude\" with [claude] executable, cli_version and a full versioned model ID";
+pub(super) const REQUIREMENTS: &str = "select a Claude profile with [providers.claude] executable, cli_version and a full versioned model ID";
 const POLICY: &str = "restricted-print-v2";
 const CLI_SETTINGS: &str =
     r#"{"disableAllHooks":true,"forceLoginMethod":"claudeai","fallbackModel":[]}"#;
@@ -35,6 +42,14 @@ pub(in crate::experiment) struct Operator {
 }
 
 impl Operator {
+    pub(super) fn new(cli: &Installation, profile: &Profile) -> Self {
+        Self {
+            executable: cli.executable.clone(),
+            cli_version: cli.cli_version.clone(),
+            model: profile.model.clone(),
+        }
+    }
+
     pub fn valid(&self) -> bool {
         executable(&self.executable) && self.settings().valid()
     }
@@ -59,13 +74,12 @@ pub(in crate::experiment) struct Settings {
 }
 
 impl Settings {
+    pub(super) fn checked(&self) -> bool {
+        self.policy == POLICY
+    }
+
     pub fn valid(&self) -> bool {
-        // 2.1.353 makes earlier background answers visible in JSON.
-        self.cli_version.strip_prefix("2.1.").is_some_and(|patch| {
-            !patch.starts_with('0')
-                && patch.bytes().all(|b| b.is_ascii_digit())
-                && patch.parse::<u32>().is_ok_and(|n| n >= 353)
-        }) && model_id(&self.model)
+        version(&self.cli_version) && model_id(&self.model)
             && selector_digest(&self.executable_sha256)
             // Old v5 evidence remains readable. Operator::settings only
             // emits the checked policy, so an old selection cannot launch.
@@ -73,9 +87,18 @@ impl Settings {
     }
 }
 
+// 2.1.353 makes earlier background answers visible in JSON.
+pub(super) fn version(s: &str) -> bool {
+    s.strip_prefix("2.1.").is_some_and(|patch| {
+        !patch.starts_with('0')
+            && patch.bytes().all(|b| b.is_ascii_digit())
+            && patch.parse::<u32>().is_ok_and(|n| n >= 353)
+    })
+}
+
 // Short aliases can change resolution between preview and launch. Keep
 // the operator's explicit version, including any date suffix, verbatim.
-fn model_id(model: &str) -> bool {
+pub(super) fn model_id(model: &str) -> bool {
     let mut parts = model.split('-');
     let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     model.len() <= 96
@@ -109,6 +132,41 @@ pub(super) fn prepare(
     dir: &Path,
     path: &OsStr,
 ) -> io::Result<Invocation> {
+    invocation(
+        config,
+        login,
+        dir,
+        path,
+        SCHEMA,
+        "Return the requested structured proposal using only the supplied assignment. Do not access files or run commands.",
+    )
+}
+
+pub(super) fn read_only(
+    config: &Operator,
+    login: &Login,
+    dir: &Path,
+    path: &OsStr,
+    schema: &str,
+) -> io::Result<Invocation> {
+    invocation(
+        config,
+        login,
+        dir,
+        path,
+        schema,
+        "Follow the role and instructions in the supplied JSON only. Return the requested structured response. Never use tools, access files, fetch or execute.",
+    )
+}
+
+fn invocation(
+    config: &Operator,
+    login: &Login,
+    dir: &Path,
+    path: &OsStr,
+    schema: &str,
+    prompt: &str,
+) -> io::Result<Invocation> {
     // Resolve once for both processes. Neither the operator nor a warm
     // daemon's environment is authoritative for the Keychain account.
     let mut status = environment(config, login, dir, path);
@@ -133,15 +191,37 @@ pub(super) fn prepare(
     ]);
 
     generate.args([
-        "-p", "--restricted", "--safe-mode", "--tools", "", "--strict-mcp-config",
-        "--disallowedTools", "mcp__*",
-        "--settings", CLI_SETTINGS,
-        "--disable-slash-commands", "--no-chrome",
-        "--permission-mode", "dontAsk", "--permission-prompts", "none",
-        "--no-session-persistence", "--system-prompt-snapshot", "off",
-        "--prompt-suggestions", "false", "--max-turns", "1",
-        "--system-prompt", "Return the requested structured proposal using only the supplied assignment. Do not access files or run commands.",
-        "--model", &config.model, "--output-format", "json", "--json-schema", SCHEMA,
+        "-p",
+        "--restricted",
+        "--safe-mode",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--disallowedTools",
+        "mcp__*",
+        "--settings",
+        CLI_SETTINGS,
+        "--disable-slash-commands",
+        "--no-chrome",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--no-session-persistence",
+        "--system-prompt-snapshot",
+        "off",
+        "--prompt-suggestions",
+        "false",
+        "--max-turns",
+        "1",
+        "--system-prompt",
+        prompt,
+        "--model",
+        &config.model,
+        "--output-format",
+        "json",
+        "--json-schema",
+        schema,
     ]);
     Ok(Invocation {
         generate,

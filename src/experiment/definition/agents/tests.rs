@@ -1,0 +1,258 @@
+//! The same preferences editor works without a session or a history database.
+
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+use super::*;
+use crate::experiment::session::Brief;
+
+const EXAMPLE: &str = include_str!("../../../../examples/planning/agents.toml");
+
+fn home(text: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(dir.path().join(FILE), text).unwrap();
+    dir
+}
+
+#[test]
+fn defaults_can_be_previewed_and_edited_without_a_terminal_or_database() {
+    let home = home(EXAMPLE);
+    let path = home.path().join(FILE);
+    let mut edit = Preferences::load(home.path()).unwrap();
+    let old = fs::File::open(&path).unwrap();
+    let first = edit.selected.clone();
+    assert_eq!(first.agents.len(), 2);
+    assert!(first.describe(Role::Reviewer).contains("claude-fable"));
+
+    edit.choose(Role::Planner, Some("codex-astra".into()))
+        .unwrap();
+    assert_eq!(edit.operator(Role::Reviewer).unwrap().0, "claude-fable");
+    edit.choose(Role::Reviewer, None).unwrap();
+    assert_eq!(edit.operator(Role::Reviewer).unwrap().0, "codex-astra");
+    assert!(
+        edit.selected
+            .describe(Role::Reviewer)
+            .contains("same as planner")
+    );
+    assert!(
+        edit.selected
+            .describe(Role::Planner)
+            .contains("reasoning effort high")
+    );
+    assert_eq!(edit.selected.agents.len(), 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), EXAMPLE);
+    edit.save_defaults(Conflicts::Refuse).unwrap();
+
+    let next = Preferences::load(home.path()).unwrap();
+    assert_eq!(next.selected, edit.selected);
+    assert_ne!(next.digest(), edit.digest());
+    assert_eq!(next.seconds(), 300);
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        saved.split("[roles]").next(),
+        EXAMPLE.split("[roles]").next()
+    );
+    assert!(!saved.contains("methodology_reviewer"));
+    assert_ne!(
+        fs::metadata(&path).unwrap().ino(),
+        old.metadata().unwrap().ino()
+    );
+    assert_eq!(fs::metadata(path).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn inline_roles_and_operator_comments_survive_a_change() {
+    let start = EXAMPLE.split("[roles]").next().unwrap();
+    for text in [
+        format!("{start}[roles]\nplanner = 'codex-sol' # keep my comment\n"),
+        format!("roles = {{ planner = 'codex-sol' }} # keep my comment\n{start}"),
+    ] {
+        let home = home(&text);
+        let mut editor = Preferences::load(home.path()).unwrap();
+        editor
+            .choose(Role::Planner, Some("codex-astra".into()))
+            .unwrap();
+        editor
+            .choose(Role::Reviewer, Some("claude-fable".into()))
+            .unwrap();
+        editor.save_defaults(Conflicts::Refuse).unwrap();
+        let saved = fs::read_to_string(home.path().join(FILE)).unwrap();
+        assert!(saved.contains("# keep my comment"));
+        assert_eq!(
+            Preferences::load(home.path()).unwrap().selected,
+            editor.selected
+        );
+    }
+}
+
+#[test]
+fn stale_or_replaced_files_are_never_overwritten() {
+    let home = home(EXAMPLE);
+    let file = home.path().join(FILE);
+    let mut stale = Preferences::load(home.path()).unwrap();
+    let mut writer = Preferences::load(home.path()).unwrap();
+    writer.choose(Role::Reviewer, None).unwrap();
+    writer.save_defaults(Conflicts::Refuse).unwrap();
+    let retained = fs::read(&file).unwrap();
+    stale
+        .choose(Role::Planner, Some("claude-opus".into()))
+        .unwrap();
+    assert!(stale.save_defaults(Conflicts::Replace).is_err());
+    assert_eq!(fs::read(&file).unwrap(), retained);
+
+    let target = home.path().join("elsewhere.toml");
+    fs::rename(&file, &target).unwrap();
+    symlink(&target, &file).unwrap();
+    assert!(writer.save_defaults(Conflicts::Replace).is_err());
+    assert!(Preferences::load(home.path()).is_err());
+    assert!(file.is_symlink());
+    assert_eq!(fs::read(target).unwrap(), retained);
+}
+
+#[test]
+fn simultaneous_writers_publish_exactly_one_preview() {
+    let home = home(EXAMPLE);
+    let start = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|scope| {
+        ["codex-sol", "claude-opus"]
+            .map(|name| {
+                scope.spawn(|| {
+                    let mut editor = Preferences::load(home.path()).unwrap();
+                    editor.choose(Role::Reviewer, Some(name.into())).unwrap();
+                    start.wait();
+                    editor
+                        .save_defaults(Conflicts::Refuse)
+                        .map(|_| editor.selected)
+                })
+            })
+            .map(|job| job.join().unwrap())
+    });
+    let mut saved = results.into_iter().filter_map(Result::ok);
+    let actual = Preferences::load(home.path()).unwrap().selected;
+    assert_eq!(saved.next(), Some(actual));
+    assert!(saved.next().is_none());
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn importing_a_conflict_requires_an_explicit_decision_and_preserves_other_profiles() {
+    let home = home(EXAMPLE);
+    let mut editor = Preferences::load(home.path()).unwrap();
+    let mut imported = editor.env.agents["codex-astra"].clone();
+    imported.model = "another-model".into();
+    editor
+        .selected
+        .agents
+        .insert("codex-sol".into(), imported.clone());
+    assert_eq!(editor.conflicts().len(), 1);
+    assert!(editor.conflicts()[0].contains("gpt-6.2-sol"));
+    assert!(editor.conflicts()[0].contains("another-model"));
+    assert!(editor.save_defaults(Conflicts::Refuse).is_err());
+    assert_eq!(fs::read_to_string(home.path().join(FILE)).unwrap(), EXAMPLE);
+    editor.save_defaults(Conflicts::Replace).unwrap();
+    let reloaded = Preferences::load(home.path()).unwrap();
+    assert_eq!(reloaded.env.agents.len(), 4);
+    assert_eq!(reloaded.env.agents["codex-sol"], imported);
+    assert_eq!(
+        reloaded.env.agents["codex-astra"],
+        editor.env.agents["codex-astra"]
+    );
+}
+
+#[test]
+fn roles_distinguish_an_identical_pinned_profile_from_following_the_planner() {
+    let same = EXAMPLE.replace("claude-fable-5", "claude-opus-4-6");
+    let home = home(&same);
+    let mut p = Preferences::load(home.path()).unwrap();
+    p.choose(Role::Planner, Some("claude-opus".into())).unwrap();
+    assert_eq!(p.selected.agents.len(), 2);
+    assert_eq!(
+        p.selected.agents["claude-opus"],
+        p.selected.agents["claude-fable"]
+    );
+    assert_eq!(p.operator(Role::Reviewer).unwrap().0, "claude-fable");
+    p.choose(Role::Reviewer, Some("claude-opus".into()))
+        .unwrap();
+    p.choose(Role::Planner, Some("codex-sol".into())).unwrap();
+    assert_eq!(p.operator(Role::Reviewer).unwrap().0, "claude-opus");
+    p.restore();
+    assert_eq!(p.operator(Role::Reviewer).unwrap().0, "claude-fable");
+    assert_eq!(p.operator(Role::Planner).unwrap().0, "codex-sol");
+}
+
+#[test]
+fn private_settings_reject_unregistered_or_misplaced_capabilities() {
+    for (old, invalid) in [
+        ("[providers.codex]", "[codex]"),
+        ("[providers.claude]", "[providers.other]"),
+        ("[providers.codex]", "[providers.codex]\nmodel = 'other'"),
+        (
+            "[providers.claude]",
+            "[providers.claude]\nsandbox = 'read-only'",
+        ),
+        ("2.1.353", "2.1.352"),
+        ("read-only", "write"),
+        ("gpt-6.2-sol", "--flag"),
+        ("claude-fable-5", "latest"),
+        (
+            "claude-fable-5\"",
+            "claude-fable-5\", options = { reasoning_effort = 'high' }",
+        ),
+        ("reasoning_effort", "args"),
+        ("high", "unknown"),
+        ("codex-astra", "scripted-ordered"),
+        ("codex-astra", "Not a profile"),
+        ("[roles]", "[roles]\nworker = 'codex-sol'"),
+        ("max_elapsed_seconds = 300", "max_elapsed_seconds = 301"),
+    ] {
+        let text = EXAMPLE.replace(old, invalid);
+        let home = home(&text);
+        assert!(Preferences::load(home.path()).is_err(), "{invalid}");
+        assert!(Selection::initial(home.path()).is_none());
+        assert_eq!(fs::read_to_string(home.path().join(FILE)).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_saved_profile_can_select_a_model_but_cannot_supply_machine_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("question.toml");
+    let brief = Brief::new("Why?", None, false).unwrap();
+    let plain = brief.definition().unwrap();
+    let portable = "[roles]\nplanner='one'\n[agents.one]\nprovider='codex'\nmodel='offline'\n";
+    std::fs::write(&path, format!("{plain}{portable}")).unwrap();
+    let (opened, _, selected) = Brief::open(&path).unwrap();
+    assert_eq!(opened, brief);
+    assert_eq!(opened.definition().unwrap(), plain);
+    let shared = opened.export(selected.as_ref()).unwrap();
+    assert!(shared.contains("[agents.one]"));
+    assert!(!shared.contains("methodology_reviewer"));
+    assert!(Brief::frozen(&shared).is_err());
+
+    for tail in [
+        "executable = 'other'",
+        "cli_version = '0.179.0'",
+        "sandbox = 'read-only'",
+        "login = 'elsewhere'",
+        "options = { args = ['--flag'] }",
+        "options = { reasoning_effort = 'unrecognized' }",
+        "[providers.codex]\nexecutable = 'other'",
+        "[agents.unused]\nprovider = 'codex'\nmodel = 'offline'",
+        "[limits]\nmax_elapsed_seconds = 1",
+    ] {
+        std::fs::write(&path, format!("{plain}{portable}{tail}\n")).unwrap();
+        assert!(Brief::open(&path).is_err(), "{tail}");
+    }
+
+    for extra in [
+        "[roles]\nplanner='absent'",
+        "worker='one'",
+        "max_elapsed_seconds=30",
+        "[roles]\nplanner='one'\n[agents.one]\nprovider='unknown'\nmodel='offline'",
+    ] {
+        std::fs::write(&path, format!("{plain}{extra}\n")).unwrap();
+        assert!(Brief::open(&path).is_err(), "{extra}");
+    }
+}

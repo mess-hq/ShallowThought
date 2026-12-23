@@ -1,4 +1,4 @@
-"""Run only the supplied tho binary and a disposable Codex double."""
+"""Run only the supplied tho binary and disposable CLI doubles."""
 
 import fcntl
 import hashlib
@@ -14,6 +14,7 @@ import sys
 import tempfile
 import termios
 import time
+import tomllib
 from contextlib import closing
 from pathlib import Path
 
@@ -45,6 +46,7 @@ def controlling_terminal():
 
 class Window:
     def __init__(self, lab, cwd, args):
+        self.lab = lab
         self.master, slave = pty.openpty()
         self.transcript = ""
         try:
@@ -92,7 +94,7 @@ class Window:
 
     def preview(self, scope="d"):
         self.enter("g", "Original directory")
-        return self.enter(scope, "to allow this Codex planning request")
+        return self.enter(scope, "to allow this planning request")
 
     def grant(self, preview):
         return self.enter(code(preview), "Planning started")
@@ -125,7 +127,7 @@ def fixture(directory):
 
 
 class Lab:
-    def __init__(self, binary):
+    def __init__(self, binary, provider="codex"):
         self.root = tempfile.TemporaryDirectory(prefix="tho-plan-", dir="/tmp")
         self.base = Path(self.root.name).resolve()
         self.home = self.base / "state"
@@ -141,15 +143,20 @@ class Lab:
             "HOME": str(self.base),
             "THO_HOME": str(self.home),
             "CODEX_HOME": str(self.login),
+            "CLAUDE_CONFIG_DIR": str(self.login),
             "PATH": str(self.bin),
         }
-        self.executable = self.bin / "codex"
-        self.executable.write_bytes(
+        client = (
             f"#!{sys.executable} -I\n".encode()
             + (HERE / "methodology_double.py").read_bytes()
+            + (HERE / "claude_double.py").read_bytes()
             + (HERE / "double.py").read_bytes()
         )
-        self.executable.chmod(0o700)
+        for name in ("codex", "claude"):
+            path = self.bin / name
+            path.write_bytes(client)
+            path.chmod(0o700)
+        self.provider = provider
         self.config = self.home / "environment.toml"
         self.database = self.home / "drafts.sqlite3"
         self.windows = []
@@ -157,11 +164,35 @@ class Lab:
         self.mode("ok")
 
     def configure(self, seconds=300):
+        assert self.provider in ("codex", "claude")
+        codex = self.provider == "codex"
+        self.executable = self.bin / self.provider
+        self.model = MODEL if codex else "claude-sonnet-4-6"
+        version = "0.179.0" if codex else "2.1.353"
         self.config.write_text(
-            f'version = 1\nmax_elapsed_seconds = {seconds}\nworker = "codex"\n'
-            f'[codex]\nexecutable = "{self.executable}"\ncli_version = "0.179.0"\n'
-            f'model = "{MODEL}"\nsandbox = "read-only"\n'
+            f'version = 1\nmax_elapsed_seconds = {seconds}\nworker = "{self.provider}"\n'
+            f'[providers.{self.provider}]\nexecutable = "{self.executable}"\ncli_version = "{version}"\n'
+            + ('sandbox = "read-only"\n' if codex else "")
+            + f'[agents.{self.provider}]\nprovider = "{self.provider}"\nmodel = "{self.model}"\n'
         )
+
+    def profiles(self, planner="codex-sol", reviewer="claude-fable"):
+        header = (HERE / "agents.toml").read_text().split("[roles]")[0]
+        roles = f'[roles]\nplanner = "{planner}"\n'
+        if reviewer != "same":
+            roles += f'methodology_reviewer = "{reviewer}"\n'
+        self.config.write_text(header + roles)
+        return tomllib.loads(header)["agents"]
+
+    def recipients(self):
+        return [json.loads(p.read_bytes()) for p in sorted(
+            self.login.glob("*.recipient"), key=lambda p: int(p.stem)
+        )]
+
+    def checks(self):
+        return [json.loads(p.read_bytes()) for p in sorted(
+            self.login.glob("*.auth"), key=lambda p: int(p.stem)
+        )]
 
     def mode(self, name):
         (self.login / "mode").write_text(name)

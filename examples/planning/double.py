@@ -1,4 +1,4 @@
-"""Offline Codex executable. Its only project inputs come from stdin."""
+"""Scripted read-only clients. Their only project inputs come from stdin."""
 
 import csv
 import hashlib
@@ -274,45 +274,8 @@ def emit(kind, **fields):
     print(json.dumps({"type": kind, **fields}), flush=True)
 
 
-def main():
-    home = Path(os.environ["CODEX_HOME"])
-    raw = sys.stdin.buffer.read()
-    request = json.loads(raw)
+def response(request, mode):
     role = request["role"]
-    n = len(list(home.glob("*.stdin"))) + 1
-    mode = (home / "mode").read_text().strip()
-    (home / f"{n}.stdin").write_bytes(raw)
-    assert Path.cwd().samefile(os.environ["HOME"])
-    assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
-    schema = Path("response.schema.json").read_bytes()
-    (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
-    args = sys.argv[1:]
-    assert args[:3] == ["exec", "--sandbox", "read-only"]
-    assert "--ephemeral" in args and "--ignore-user-config" in args
-    assert "--ignore-rules" in args and "--no-subagents" in args
-    assert 'web_search="disabled"' in args and "project_doc_max_bytes=0" in args
-    for feature in ("shell_tool", "unified_exec", "hooks", "plugins", "apps"):
-        assert args[args.index(feature) - 1] == "--disable"
-    assert args[-6:] == ["--model", MODEL, "--json", "--output-schema", "response.schema.json", "-"]
-    assert request["version"] == (2 if role == "change" else 1)
-    assert tomllib.loads(request["brief"])["kind"] == "question"
-    (home / f"{n}.process").write_text(json.dumps([os.getpid(), str(Path.cwd())]))
-    assert ("inventory" in request) == (role == "select")
-    assert role != "select" or "excerpts" not in request
-    observed = "other-model" if mode == "different-model" else MODEL
-    emit("thread.started", thread_id="offline", model=observed)
-    emit("turn.started")
-    if mode == f"block-{role}":
-        until = time.monotonic() + 30
-        while not (home / "release").exists():
-            assert time.monotonic() < until
-            time.sleep(0.01)
-    if mode == "oversized":
-        print("x" * 70000, flush=True)
-        return
-    if mode == "bad-stream":
-        print("invalid event PRIVATE_DIAGNOSTIC")
-        return
     if role == "select":
         result = select(request)
         if mode == "tool-request":
@@ -337,6 +300,56 @@ def main():
             result["answer"]["observations"][0]["source_id"] = "s999"
         if mode == "bad-quote":
             result["answer"]["observations"][0]["quote"] = "missing quotation"
+    return result
+
+
+def main():
+    home = Path(os.environ["CODEX_HOME"])
+    raw = sys.stdin.buffer.read()
+    request = json.loads(raw)
+    role = request["role"]
+    n = len(list(home.glob("*.stdin"))) + 1
+    mode = (home / "mode").read_text().strip()
+    (home / f"{n}.stdin").write_bytes(raw)
+    assert Path.cwd().samefile(os.environ["HOME"])
+    assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
+    schema = Path("response.schema.json").read_bytes()
+    (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
+    args = sys.argv[1:]
+    assert args[:3] == ["exec", "--sandbox", "read-only"]
+    assert "--ephemeral" in args and "--ignore-user-config" in args
+    assert "--ignore-rules" in args and "--no-subagents" in args
+    assert 'web_search="disabled"' in args and "project_doc_max_bytes=0" in args
+    for feature in ("shell_tool", "unified_exec", "hooks", "plugins", "apps"):
+        assert args[args.index(feature) - 1] == "--disable"
+    model = args[args.index("--model") + 1]
+    assert model in (MODEL, "gpt-6.2-sol", "gpt-6.3-astra")
+    assert "CLAUDE_CONFIG_DIR" not in os.environ
+    assert [v for v in args if v.startswith("model_reasoning_effort=")] == (
+        ['model_reasoning_effort="high"'] if model == "gpt-6.3-astra" else []
+    )
+    (home / f"{n}.recipient").write_text(json.dumps(["codex", model]))
+    assert args[-6:] == ["--model", model, "--json", "--output-schema", "response.schema.json", "-"]
+    assert request["version"] == (2 if role == "change" else 1)
+    assert tomllib.loads(request["brief"])["kind"] == "question"
+    (home / f"{n}.process").write_text(json.dumps([os.getpid(), str(Path.cwd())]))
+    assert ("inventory" in request) == (role == "select")
+    assert role != "select" or "excerpts" not in request
+    observed = "other-model" if mode == "different-model" else model
+    emit("thread.started", thread_id="offline", model=observed)
+    emit("turn.started")
+    if mode == f"block-{role}":
+        until = time.monotonic() + 30
+        while not (home / "release").exists():
+            assert time.monotonic() < until
+            time.sleep(0.01)
+    if mode == "oversized":
+        print("x" * 70000, flush=True)
+        return
+    if mode == "bad-stream":
+        print("invalid event PRIVATE_DIAGNOSTIC")
+        return
+    result = response(request, mode)
     text = json.dumps(result, ensure_ascii=False)
     if mode == "malformed":
         text = "{PRIVATE_INVALID_REPLY"
@@ -349,12 +362,15 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if Path(sys.argv[0]).name == "claude":
+            claude_main()
+        else:
+            main()
     except Exception as error:
         import traceback
 
         line = traceback.extract_tb(error.__traceback__)[-1].lineno
-        Path(os.environ["CODEX_HOME"], "double-error").write_text(
+        Path(os.environ.get("CODEX_HOME") or os.environ["CLAUDE_CONFIG_DIR"], "double-error").write_text(
             f"{type(error).__name__} on double line {line - 1}"
         )
         raise

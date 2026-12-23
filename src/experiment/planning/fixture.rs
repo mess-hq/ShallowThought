@@ -27,7 +27,12 @@ pub(in crate::experiment) fn original(home: &Path) -> (String, String) {
     };
     let drafts = Drafts::new(home.into());
     drafts
-        .create(&Brief::frozen(&i.brief).unwrap(), &Origin::Typed, &local)
+        .create_with(
+            &Brief::frozen(&i.brief).unwrap(),
+            &Origin::Typed,
+            &local,
+            None,
+        )
         .unwrap();
     let db = drafts.history().unwrap().unwrap();
     db.execute(

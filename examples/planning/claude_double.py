@@ -1,0 +1,81 @@
+"""Restricted Claude Code fixture. Check auth and print as separate processes."""
+
+
+def claude_main():
+    home = Path(os.environ["CLAUDE_CONFIG_DIR"])
+    mode = (home / "mode").read_text().strip()
+    args = sys.argv[1:]
+    assert "CODEX_HOME" not in os.environ
+    assert "ANTHROPIC_API_KEY" not in os.environ
+    assert "ANTHROPIC_BASE_URL" not in os.environ
+    assert Path.cwd().samefile(os.environ["TMPDIR"])
+    assert not list(Path.cwd().iterdir())
+    assert {"--restricted", "--safe-mode", "--strict-mcp-config"} <= set(args)
+    settings = json.loads(args[args.index("--settings") + 1])
+    assert settings == {"disableAllHooks": True, "forceLoginMethod": "claudeai", "fallbackModel": []}
+    assert os.environ["CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"] == "1"
+    for key in ("CLAUDE_MDS", "FILE_MENTIONS", "GIT_INSTRUCTIONS", "MODEL_ACCESS_FALLBACK"):
+        assert os.environ["CLAUDE_CODE_DISABLE_" + key] == "1"
+    assert os.environ["CLAUDE_CODE_MAX_RETRIES"] == "0"
+    assert os.environ["MAX_STRUCTURED_OUTPUT_RETRIES"] == "1"
+    raw = sys.stdin.buffer.read()
+    if args[-3:] == ["auth", "status", "--json"]:
+        assert raw == b"" and "--json-schema" not in args
+        n = len(list(home.glob("*.auth"))) + 1
+        (home / f"{n}.auth").write_text(json.dumps([os.getpid(), str(Path.cwd()), len(list(home.glob("*.stdin"))) + 1]))
+        if mode == f"block-check-{n}":
+            end = time.monotonic() + 30
+            while not (home / "release").exists():
+                assert time.monotonic() < end
+                time.sleep(0.01)
+        if mode == f"dirty-check-{n}":
+            Path("context.md").write_text("PRIVATE_CONTEXT")
+        print(json.dumps({
+            "loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+            "subscriptionType": "unknown" if mode == f"deny-check-{n}" else "pro",
+            "account": "PRIVATE_ACCOUNT",
+        }), flush=True)
+        return
+
+    assert args[0] == "-p"
+    model = args[args.index("--model") + 1]
+    assert model in ("claude-sonnet-4-6", "claude-fable-5", "claude-opus-4-6")
+    for name, value in (
+        ("--tools", ""), ("--disallowedTools", "mcp__*"),
+        ("--output-format", "json"), ("--max-turns", "1"), ("--permission-mode", "dontAsk"),
+        ("--permission-prompts", "none"), ("--system-prompt-snapshot", "off"),
+    ):
+        assert args[args.index(name) + 1] == value
+    assert {"--no-session-persistence", "--no-chrome", "--disable-slash-commands"} <= set(args)
+    assert "Never use tools" in args[args.index("--system-prompt") + 1]
+    assert args[-2] == "--json-schema"
+    assert not any("Sweep" in s for s in args)
+    request = json.loads(raw)
+    assert request["version"] == (2 if request["role"] == "change" else 1)
+    n = len(list(home.glob("*.stdin"))) + 1
+    (home / f"{n}.recipient").write_text(json.dumps(["claude", model]))
+    (home / f"{n}.stdin").write_bytes(raw)
+    (home / f"{n}.schema").write_text(hashlib.sha256(args[-1].encode()).hexdigest())
+    (home / f"{n}.process").write_text(json.dumps([os.getpid(), str(Path.cwd())]))
+    payload = {
+        "type": "result", "subtype": "success", "is_error": False, "num_turns": 1,
+        "model": model, "total_cost_usd": 0.017,
+        "usage": {"input_tokens": 19, "cache_read_input_tokens": 3,
+                  "cache_creation_input_tokens": 1, "output_tokens": 11},
+        "structured_output": response(request, mode),
+    }
+    if request["role"] == "methodology":
+        if mode == "wrong-model":
+            payload["model"] = "claude-haiku-4-5"
+        if mode == "two-results":
+            payload["earlier_results"] = [{"result": "PRIVATE_RESULT"}]
+        if mode == "conflicting":
+            payload["result"] = "{}"
+        if mode == "web-tool":
+            payload["usage"]["server_tool_use"] = {"web_search_requests": 1}
+    encoded = json.dumps(payload, ensure_ascii=False)
+    if mode == "duplicate-answer-key" and request["role"] == "methodology":
+        # Preserve both copies through the native decoder to the role validator.
+        encoded = encoded.replace('"version": 1', '"version": 1, "version": 1', 1)
+    print(encoded, flush=True)
+    print("PRIVATE_DIAGNOSTIC", file=sys.stderr)

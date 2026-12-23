@@ -12,13 +12,15 @@ The scripted reviewer draws no causal conclusion from either.
 ## Short terminal transcript
 
 These excerpts follow the release binary in a disposable home. The
-researcher, author and reviewer are scripted. The driver enters fresh
+researcher, Codex planner and Claude Code reviewer are scripted. The driver enters fresh
 codes and omits them here, along with identifiers and plan details.
 
 ```text
 › g
 › d
-Codex · offline-planner · up to 3 calls · 300 seconds total
+Planner               codex-sol · Codex · gpt-6.2-sol
+Methodology reviewer  claude-fable · Claude Code · claude-fable-5
+up to 3 calls · 300 seconds total
 › l
 Plan v1 · Methodology review · Revision needed
 Claim at risk · Decide whether polling explains the repeatable CPU gap.
@@ -28,11 +30,13 @@ Smallest change · Check whether profiles separate polling from construction. Ke
 Decision unavailable. Methodology review blocks approval. Use method to inspect or change to correct the plan.
 › change
 › Make this a feasibility check only. Keep all filesystem checks.
-Codex · offline-planner · one correction to v1 · up to 2 read-only calls · 300 seconds maximum in total
+Planner               codex-sol · Codex · gpt-6.2-sol
+Methodology reviewer  claude-fable · Claude Code · claude-fable-5
+one correction to v1 · up to 2 read-only calls · 300 seconds maximum in total
 ```
 
 The client closes after consent. The owner finishes, then stops. The
-driver removes the checkout, provider and operator file before reopening
+driver removes the checkout, both executables and the operator file before reopening
 by proposal ID. A second assessment supports the narrower decision.
 
 ```text
@@ -61,9 +65,23 @@ python3 -B examples/planning/methodology.py target/release/tho target/methodolog
 python3 -B examples/planning/test_methodology.py target/release/tho
 ```
 
-The [driver](../methodology.py) checks five fresh processes and separate
-working directories. `wire.json` captures exactly what the double receives
-in order, including each request and its stdin and schema digests.
+The [driver](../methodology.py) checks five fresh model processes in
+separate working directories. Each of the two Claude Code calls also runs
+a separate, prompt-free subscription check. The [private example](../agents.toml)
+names illustrative models and resolves both executables on the disposable
+fixture PATH. The driver checks the actual CLI, requested model and
+observed usage against the saved grant for every call. `wire.json` captures exactly what the double receives
+in order, including each request, recipient, observation and stdin and
+schema digests. The login checks receive no model input.
+
+Repeat the same decision with the roles reversed, two Codex models,
+or one profile in separate processes.
+
+```sh
+python3 -B examples/planning/methodology.py target/release/tho target/reverse-92 --planner claude-fable --reviewer codex-sol
+python3 -B examples/planning/methodology.py target/release/tho target/astra-92 --reviewer codex-astra
+python3 -B examples/planning/methodology.py target/release/tho target/same-92 --reviewer same
+```
 
 | Operation | Processes | Calls |
 | --- | --- | ---: |

@@ -9,7 +9,9 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::{CONFIGURE, Grant, Settings, digest, hash, hex, inventory::MAX_SELECTED, sha256},
+    super::{
+        Grant, Launches, Settings, digest, hash, hex, inventory::MAX_SELECTED, settings::Binding,
+    },
     Brief, Continuation, Error, Excerpt, Review, Role, Stamp,
     contract::{self, Request},
     invalid,
@@ -18,8 +20,9 @@ use super::{
     turns::{Completion, Mark},
 };
 use crate::experiment::{
-    definition, process, store,
-    worker::{Launch, ReadOnlyReply, Runtime, reviewable},
+    definition::agents::DraftSettings,
+    process, store,
+    worker::{ReadOnlyReply, reviewable},
 };
 
 // A disclosure limit at admission, never a reason to truncate a constraint
@@ -70,14 +73,14 @@ pub(in crate::experiment) struct Preview {
     pub(super) stamp: Stamp,
     pub(super) inputs: Inputs,
     pub(super) request: Request,
-    launch: Box<Launch>,
+    launch: Launches,
     path: Vec<u8>,
 }
 
 impl Preview {
     pub fn prepare(review: &Review, home: &Path, role: Role, message: &str) -> Result<Self, Error> {
         review.check_turn(role)?;
-        let launch = definition::planning_launch(home).map_err(|_| invalid(CONFIGURE))?;
+        let launch = Launches::prepare(home, review.draft(), role.need())?;
         Self::freeze(review, home, role, message, launch, process::search_path())
     }
 
@@ -86,11 +89,16 @@ impl Preview {
         home: &Path,
         role: Role,
         message: &str,
-        launch: Box<Launch>,
+        launch: Launches,
         path: OsString,
     ) -> Result<Self, Error> {
         review.check_turn(role)?;
-        let settings = Settings::check(home, &launch, &path)?;
+        let settings = Settings::bind(
+            &DraftSettings::load(home, &planning::open(home)?, review.draft(), &path)?,
+            role.need(),
+            &launch,
+            &path,
+        )?;
         let request = bounded(review, role, message)?;
         let inputs = Inputs::new(&planning::open(home)?, &request, message, settings)?;
         Ok(Self {
@@ -119,13 +127,22 @@ pub(crate) struct Submission {
     stamp: Stamp,
     inputs: Inputs,
     grant: Grant,
-    pub(in crate::experiment::planning) launch: Box<Launch>,
+    pub(in crate::experiment::planning) launch: Launches,
     pub(in crate::experiment::planning) path: Vec<u8>,
 }
 
 impl Submission {
     pub(in crate::experiment::planning) fn id(&self) -> &str {
         &self.inputs.id
+    }
+
+    pub(in crate::experiment::planning) fn binding(&self, home: &Path) -> Binding {
+        Binding {
+            home: home.into(),
+            draft: self.stamp.source.draft.clone(),
+            need: self.inputs.role.need(),
+            approved: self.inputs.settings.clone(),
+        }
     }
 
     fn check(&self, home: &Path, db: &Connection, review: &Review) -> Result<Request, Error> {
@@ -141,9 +158,16 @@ impl Submission {
         }
 
         let request = bounded(review, inputs.role, &inputs.message)?;
-        let settings = Settings::check(home, &self.launch, OsStr::from_bytes(&self.path))?;
+        let preview = DraftSettings::load(home, db, review.draft(), OsStr::from_bytes(&self.path))?;
+        let settings = Settings::bind(
+            &preview,
+            inputs.role.need(),
+            &self.launch,
+            OsStr::from_bytes(&self.path),
+        )?;
 
         if settings != inputs.settings
+            || inputs.schema_sha256 != digest(inputs.role.schema().as_bytes())
             || inputs.stdin_sha256 != hash(&request)?
             || self.grant != inputs.grant(&self.stamp)?
         {
@@ -152,6 +176,7 @@ impl Submission {
             ));
         }
 
+        preview.pin(db)?;
         Ok(request)
     }
 }
@@ -189,10 +214,7 @@ impl Intent {
             && !self.owner.is_empty()
             && !self.build.is_empty()
             && self.authorized(review, legacy)?
-            && matches!(s.runtime, Runtime::Codex { .. })
-            && sha256(&s.launch_sha256)
-            && sha256(&s.environment_sha256)
-            && s.seconds > 0
+            && s.consistent(i.role.need(), legacy)
             && message
             && i.stdin_sha256 == hash(&request)?
             && i.schema_sha256 == digest(i.role.schema().as_bytes()))
@@ -209,8 +231,12 @@ impl Intent {
 
         let mut grant = self.inputs.grant(&review.stamp())?;
 
-        if legacy && self.inputs.role == Role::Change {
-            grant.name = "codex-review-change-v1".into();
+        if legacy {
+            grant.name = match self.inputs.role {
+                Role::Change => "codex-review-change-v1".into(),
+                Role::Ask => "codex-review-ask-v1".into(),
+                Role::Methodology => return Ok(false),
+            };
         }
 
         Ok(self.grant == grant
@@ -227,10 +253,9 @@ pub(in crate::experiment::planning) struct Job {
     home: PathBuf,
     proposal: String,
     pub id: String,
-    pub draft: String,
     pub deadline_ms: u64,
-    pub seconds: u64,
     pub model: String,
+    pub conditional: bool,
     pub request: Option<Request>,
 }
 
@@ -242,7 +267,7 @@ impl Job {
         job: Submission,
         owner: &str,
         build: &str,
-    ) -> Result<(Self, Box<Launch>, Vec<u8>), Error> {
+    ) -> Result<(Self, Launches, Vec<u8>), Error> {
         let proposal = job.stamp.source.proposal.clone();
         journal::append(home, &proposal, |review, db| {
             let request = job.check(home, db, review)?;
@@ -273,10 +298,9 @@ impl Job {
             home: home.into(),
             proposal: review.id().into(),
             id: intent.inputs.id.clone(),
-            draft: review.draft().into(),
             deadline_ms: intent.deadline_ms,
-            seconds: intent.inputs.settings.seconds,
             model: intent.inputs.model().to_owned(),
+            conditional: intent.parent.is_some(),
             request: Some(request),
         }
     }

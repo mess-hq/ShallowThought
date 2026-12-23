@@ -28,11 +28,13 @@ framing = "One unsigned byte."
 const OPERATOR: &str = r#"
 version = 1
 worker = "codex"
-[codex]
+[providers.codex]
 executable = "research-double"
 cli_version = "0.179.0"
-model = "test-model"
 sandbox = "read-only"
+[agents.codex]
+provider = "codex"
+model = "test-model"
 "#;
 
 const DOUBLE_SETUP: &str = r#"#!/bin/sh

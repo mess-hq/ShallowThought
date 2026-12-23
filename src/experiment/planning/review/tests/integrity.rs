@@ -188,6 +188,16 @@ fn preview_binds_every_input_and_rejects_reused_planning_authority() {
         ("/grant/name", json!("codex-planning-v1")),
         ("/grant/inputs_sha256", json!("1".repeat(64))),
         ("/inputs/settings/seconds", json!(11)),
+        ("/inputs/settings/profile", json!("alias")),
+        ("/inputs/settings/reviewer/profile", json!("alias")),
+        (
+            "/inputs/settings/reviewer/launch_sha256",
+            json!("4".repeat(64)),
+        ),
+        ("/launch/reviewer/operator/codex/model", json!("another")),
+        ("/launch/primary/operator/codex/model", json!("another")),
+        ("/launch/reviewer/login/home", json!("/fixture")),
+        ("/launch/reviewer", json!(null)),
         ("/inputs/settings/environment_sha256", json!("2".repeat(64))),
         ("/inputs/settings/launch_sha256", json!("3".repeat(64))),
         ("/inputs/message", json!("Instead remove the checks.")),
@@ -275,7 +285,9 @@ fn a_new_proposal_cannot_adopt_or_reactivate_the_previous_approval() {
 
 #[test]
 fn a_conditional_review_cannot_change_its_parent_budget_or_disclosure() {
-    for case in ["parent", "grant", "deadline", "owner", "stdin", "version"] {
+    for case in [
+        "parent", "grant", "deadline", "owner", "profile", "launch", "stdin", "version",
+    ] {
         let lab = Lab::new();
         let before = lab.read();
         let author = lab
@@ -312,6 +324,13 @@ fn a_conditional_review_cannot_change_its_parent_budget_or_disclosure() {
                 &format!(r#""deadline_ms":{}"#, author.deadline_ms + 1),
             ),
             "owner" => alter(&lab, 3, "test-owner", "different-owner"),
+            "profile" => alter(&lab, 3, r#""profile":"codex""#, r#""profile":"alias""#),
+            "launch" => alter(
+                &lab,
+                3,
+                &intent.inputs.settings.launch_sha256,
+                &"9".repeat(64),
+            ),
             "stdin" => alter(&lab, 3, "Independently challenge", "Silently accept"),
             _ => alter(&lab, 3, r#""version":2"#, r#""version":1"#),
         }

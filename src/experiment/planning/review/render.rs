@@ -281,22 +281,21 @@ impl Preview {
         }
 
         if i.role == Role::Change {
-            disclosure.push_str("\nOnly if the plan changes, a fresh Codex process reviews the replacement, frozen brief, selected excerpts and applicable corrections. Both calls share the deadline.");
+            disclosure.push_str("\nOnly if the plan changes, a fresh process reviews the replacement, frozen brief, selected excerpts and applicable corrections. Both calls share the deadline.");
         }
 
         if i.role == Role::Methodology {
-            disclosure.push_str(
-                "\nA fresh Codex process reviews this exact revision without regenerating it.",
-            );
+            disclosure
+                .push_str("\nA fresh process reviews this exact revision without regenerating it.");
         }
 
         format!(
-            "Codex · {} · {role} v{} · {calls} · {} seconds maximum in total\n\
+            "{}\n{role} v{} · {calls} · {} seconds maximum in total\n\
             {} · plan SHA-256 {}\n\
             {disclosure}\n\
             Usage may be billed. Cost unknown. No tools authorized. CLI isolation is not guaranteed.\n\
-            [I] Inspect exact inputs   [Enter] Cancel",
-            diagnostic(i.model(), 128),
+            [I] Inspect exact inputs   agents · change assignments   [Enter] Cancel",
+            i.settings.disclosure(i.role.need()),
             self.stamp.revision,
             i.settings.seconds,
             i.role.grant(),
@@ -307,7 +306,12 @@ impl Preview {
     pub fn inspect(&self) -> Result<String, Error> {
         let request = serde_json::to_string(&self.request)?;
         Ok(format!(
-            "Exact Codex stdin · SHA-256 {}\n{}\nResponse schema · SHA-256 {}\n{}",
+            "Exact {} stdin · SHA-256 {}\n{}\nResponse schema · SHA-256 {}\n{}",
+            self.inputs
+                .settings
+                .runtime
+                .read_only()
+                .map_or("provider", |p| p.label),
             self.inputs.stdin_sha256,
             quote(&request),
             self.inputs.schema_sha256,

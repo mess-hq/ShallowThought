@@ -26,13 +26,14 @@ q          Quit. A granted call stays with its owner
 ask        Request a grounded answer. The plan and its approval stay unchanged
 change     Request a correction and review only a changed plan (up to two calls)
 request    Request a missing methodology review without regenerating the plan
-Only ask, change and request can send text to Codex here. Each needs consent.";
+Only ask, change and request can send text to agents. Use agents at their previews. Each request needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 
 #[derive(PartialEq, Eq)]
 enum Response {
     Confirm,
     Inspect,
+    Agents,
     Cancel,
 }
 
@@ -126,18 +127,35 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             return Ok(CANCELLED.into());
         }
 
-        let preview = match Preview::prepare(review, &self.library.home, role, &message) {
-            Ok(p) => p,
-            Err(error) => return Ok(problem("Review request unavailable", &error)),
-        };
+        let mut edit = false;
 
-        loop {
-            match self.review_code(&preview.summary(), "allow this Codex request")? {
-                Response::Confirm => break,
-                Response::Inspect => self.show(&format!("{}\n", preview.inspect()?))?,
-                Response::Cancel => return Ok(CANCELLED.into()),
+        let preview = 'settings: loop {
+            if !self.agents(
+                review.draft(),
+                role.need(),
+                edit,
+                "Review request unavailable",
+            )? {
+                return Ok(CANCELLED.into());
             }
-        }
+
+            let preview = match Preview::prepare(review, &self.library.home, role, &message) {
+                Ok(p) => p,
+                Err(error) => return Ok(problem("Review request unavailable", &error)),
+            };
+
+            loop {
+                match self.review_code(&preview.summary(), "allow this request")? {
+                    Response::Confirm => break 'settings preview,
+                    Response::Agents => {
+                        edit = true;
+                        break;
+                    }
+                    Response::Inspect => self.show(&format!("{}\n", preview.inspect()?))?,
+                    Response::Cancel => return Ok(CANCELLED.into()),
+                }
+            }
+        };
 
         let request = Task::Review(Box::new(preview.grant()?));
         Ok(match service::plan(request, self.cancel) {
@@ -175,8 +193,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         Ok(reply == Response::Confirm)
     }
 
-    /// A consumed or refused line always ends this preview. Inspection
-    /// returns to a new preview with a different code.
+    /// Inspection keeps the frozen inputs but always rotates the code.
     fn review_code(&mut self, prompt: &str, purpose: &str) -> Step<Response> {
         self.present(prompt, EARLY)?;
         let code = format!("{:03}{}", (self.code_draw)() % 1000, self.fresh_code());
@@ -191,6 +208,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
         Ok(match line {
             Ok(s) if s.trim() == code => Response::Confirm,
+            Ok(s) if s.trim().eq_ignore_ascii_case("agents") => Response::Agents,
             Ok(s) if matches!(s.trim().to_ascii_lowercase().as_str(), "i" | "inspect") => {
                 Response::Inspect
             }

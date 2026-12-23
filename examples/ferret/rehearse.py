@@ -74,8 +74,9 @@ def pin(root):
     entry.write_bytes(checked((HERE / "medium.sh").read_bytes(), PIN["medium.sh"]))
     entry.chmod(0o700)
     (root / "operator.toml").write_text(
-        'version = 1\nworker = "codex"\n[codex]\nexecutable = "ferret-medium"\n'
-        'cli_version = "0.179.0"\nmodel = "gpt-6.2-sol"\nsandbox = "read-only"\n'
+        'version = 1\nworker = "codex"\n[providers.codex]\nexecutable = "ferret-medium"\n'
+        'cli_version = "0.179.0"\nsandbox = "read-only"\n'
+        '[agents.codex]\nprovider = "codex"\nmodel = "gpt-6.2-sol"\n'
     )
 
 

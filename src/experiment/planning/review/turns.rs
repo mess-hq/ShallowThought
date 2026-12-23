@@ -50,6 +50,7 @@ impl Completion {
                 settled_ms,
                 status: reply.status,
                 observation: reply.observation,
+                preflight_confirmed: reply.preflight_confirmed,
                 message: reply.message,
                 validation: Validation::Failed,
             },
@@ -95,7 +96,7 @@ impl Completion {
             .ok_or_else(damaged)?;
         let inputs = &turn.intent.inputs;
 
-        if !self.result.consistent(inputs.model()) {
+        if !self.result.consistent(&inputs.settings.runtime) {
             return Err(damaged());
         }
 
@@ -216,6 +217,10 @@ impl Review {
     }
 
     pub(super) fn begin(&mut self, intent: Intent, legacy: bool) -> Result<(), Error> {
+        if !legacy && intent.inputs.settings.profile.is_empty() {
+            return Err(super::super::settings::unbound());
+        }
+
         if self.pending().is_some()
             || (intent.inputs.role != Role::Ask && self.approved())
             || (intent.inputs.role == Role::Methodology && self.assessment(self.number()).is_some())

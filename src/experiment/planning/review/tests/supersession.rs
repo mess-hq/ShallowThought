@@ -21,7 +21,7 @@ impl Lab {
             draft,
             &self.home,
             false,
-            self.launch(),
+            proposals::Launches::fixture(self.launch(), proposals::Need::Both),
             self.home.clone().into(),
         )?
         .grant()
@@ -125,6 +125,7 @@ fn settled(journal: &mut Journal, outcome: &str) {
     answer["answer"]["observations"] = json!([]);
 
     let reply = ReadOnlyReply {
+        preflight_confirmed: None,
         status: Status::Exit(0),
         observation: Observation::default(),
         message: Ok(match outcome {

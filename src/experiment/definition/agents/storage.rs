@@ -1,0 +1,138 @@
+//! Draft preferences have their own revision. Updating one never edits a
+//! brief, retires an approval or supplies a new methodology assessment.
+
+use std::ffi::OsStr;
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+
+use super::{Conflicts, Error, Preferences, Selection, invalid};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::experiment) struct Stored {
+    pub(super) revision: i64,
+    pub selection: Option<Selection>,
+}
+
+impl Stored {
+    pub fn read(db: &Connection, draft: &str) -> Result<Self, Error> {
+        let exists = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='draft_agents')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
+
+        if !exists {
+            return Ok(Self::default());
+        }
+
+        let row = db
+            .query_row(
+                "SELECT revision,settings FROM draft_agents WHERE draft=?",
+                [draft],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((revision, text)) = row else {
+            return Ok(Self::default());
+        };
+        let selected: Selection = serde_json::from_str(&text)
+            .map_err(|_| invalid("this draft has unreadable agent settings"))?;
+        selected.validate()?;
+
+        if revision < 1 || selected.agents.is_empty() || serde_json::to_string(&selected)? != text {
+            return Err(invalid("this draft has inconsistent agent settings"));
+        }
+
+        Ok(Self {
+            revision,
+            selection: Some(selected),
+        })
+    }
+
+    /// Called only from the immediate transaction creating or updating a draft.
+    pub fn write(db: &Connection, draft: &str, selected: &Selection) -> Result<(), Error> {
+        selected.validate()?;
+
+        if selected.agents.is_empty() {
+            return Err(invalid("select a profile first"));
+        }
+
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS draft_agents(
+                draft TEXT PRIMARY KEY REFERENCES drafts(id),
+                revision INTEGER NOT NULL, settings TEXT NOT NULL
+            ) STRICT;",
+        )?;
+        db.execute(
+            "INSERT INTO draft_agents VALUES (?,1,?)
+             ON CONFLICT(draft) DO UPDATE SET revision=revision+1,settings=excluded.settings",
+            (draft, serde_json::to_string(selected)?),
+        )?;
+        Ok(())
+    }
+}
+
+pub(in crate::experiment) enum Scope {
+    Investigation,
+    Remember(Conflicts),
+}
+
+pub(in crate::experiment) struct DraftSettings {
+    draft: String,
+    stored: Stored,
+    pub preferences: Preferences,
+}
+
+impl DraftSettings {
+    pub fn load(home: &Path, db: &Connection, draft: &str, path: &OsStr) -> Result<Self, Error> {
+        let mut preferences = Preferences::load(home)?;
+        let stored = Stored::read(db, draft)?;
+
+        if let Some(selection) = &stored.selection {
+            preferences.selected = selection.clone();
+        }
+
+        preferences.resolve_single(path)?;
+        Ok(Self {
+            draft: draft.into(),
+            stored,
+            preferences,
+        })
+    }
+
+    /// A draft created without profiles first acquires its defaults on
+    /// admission. The grant and its conditional review see the same revision.
+    pub fn revision(&self) -> i64 {
+        self.stored.revision.max(1)
+    }
+
+    pub fn pin(&self, db: &Connection) -> Result<(), Error> {
+        if self.stored.selection.is_none() && self.preferences.selected.validate().is_ok() {
+            Stored::write(db, &self.draft, &self.preferences.selected)?;
+        }
+
+        Ok(())
+    }
+
+    /// Serialize competing terminals before the last comparison. No prompt
+    /// is shown while a database transaction or file lock is held.
+    pub fn save(&self, db: &mut Connection, scope: Scope) -> Result<(), Error> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        if Stored::read(&tx, &self.draft)? != self.stored {
+            return Err(invalid("draft agent settings changed. Preview again"));
+        }
+
+        Stored::write(&tx, &self.draft, &self.preferences.selected)?;
+
+        match scope {
+            Scope::Investigation => {
+                self.preferences.unchanged()?;
+            }
+            Scope::Remember(conflicts) => self.preferences.save_defaults(conflicts)?,
+        }
+
+        tx.commit().map_err(|_| invalid("could not confirm the settings commit. Inspect the draft and private defaults before retrying"))
+    }
+}

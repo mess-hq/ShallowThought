@@ -79,7 +79,7 @@ impl Lab {
         fs::write(&double, script).unwrap();
         fs::set_permissions(&double, fs::Permissions::from_mode(0o700)).unwrap();
         format!(
-            "version = 1\nmax_elapsed_seconds = 300\nworker = 'codex'\n[codex]\nexecutable = '{}'\ncli_version = '0.179.0'\nmodel = 'offline-double'\nsandbox = 'read-only'\n",
+            "version = 1\nmax_elapsed_seconds = 300\nworker = 'codex'\n[providers.codex]\nexecutable = '{}'\ncli_version = '0.179.0'\nsandbox = 'read-only'\n[agents.codex]\nprovider = 'codex'\nmodel = 'offline-double'\n",
             double.display()
         )
     }

@@ -12,6 +12,7 @@ mod journal;
 mod record;
 mod render;
 pub(super) mod review;
+mod settings;
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -22,13 +23,15 @@ use serde::{Deserialize, Serialize};
 use super::{
     Error,
     bundle::digest,
-    definition, process,
+    definition::agents::{DraftSettings, Need},
+    process,
     session::{Brief, Draft, Drafts, Origin, drafts::draft_id},
     store,
-    worker::{Launch, Runtime},
+    worker::Runtime,
 };
 use inventory::{Excerpt, Frozen, Inventory};
 use review::Standing;
+use settings::{Launches, Recipient, Settings};
 
 pub(super) use dispatch::Active;
 pub(crate) use dispatch::Task;
@@ -36,9 +39,8 @@ pub(super) use head::track;
 pub(super) use history::History;
 pub(super) use journal::{Hold, held, idle, migrate, reconcile, settle};
 
-const GRANT: &str = "codex-planning-v2";
+const GRANT: &str = "planning-v2";
 const ORIGINAL_GRANT: &str = "codex-planning-v1";
-const CONFIGURE: &str = "For planning, select worker = \"codex\" and a [codex] table with executable, cli_version, model and sandbox = \"read-only\" in private environment.toml. The draft is safe";
 
 /// The client and the owner check the same immutable identity. Paths for
 /// the provider, its login and the search list stay out of the journal.
@@ -61,6 +63,10 @@ struct Inputs {
     launch_sha256: String,
     seconds: u64,
     calls: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewer: Option<Recipient>,
 }
 
 impl Inputs {
@@ -99,10 +105,7 @@ impl Inputs {
             && digest(self.brief.as_bytes()) == self.brief_sha256
             && self.inventory.consistent()
             && hash(&self.inventory).is_ok_and(|h| h == self.snapshot_sha256)
-            && matches!(self.runtime, Runtime::Codex { .. })
-            && sha256(&self.environment_sha256)
-            && sha256(&self.launch_sha256)
-            && self.seconds >= 1
+            && self.seconds > 0
             && (author_calls(&self.inventory)..=calls(&self.inventory)).contains(&self.calls)
     }
 
@@ -115,39 +118,19 @@ impl Inputs {
             && self.seconds <= process::BUDGET.as_secs()
     }
 
+    fn settings(&self) -> Settings {
+        Settings {
+            runtime: self.runtime.clone(),
+            seconds: self.seconds,
+            environment_sha256: self.environment_sha256.clone(),
+            launch_sha256: self.launch_sha256.clone(),
+            profile: self.profile.clone(),
+            reviewer: self.reviewer.clone(),
+        }
+    }
+
     fn model(&self) -> &str {
         self.runtime.live().map_or("unknown", |r| r.model)
-    }
-}
-
-/// Same private selection and ceiling for planning and review. Resolve it
-/// independently at preview and admission, never during historical replay.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Settings {
-    runtime: Runtime,
-    seconds: u64,
-    environment_sha256: String,
-    launch_sha256: String,
-}
-
-impl Settings {
-    fn check(home: &Path, launch: &Launch, path: &OsStr) -> Result<Self, Error> {
-        let (runtime, seconds, environment_sha256) =
-            definition::planning_settings(home).map_err(|_| invalid(CONFIGURE))?;
-
-        if !launch.matches(&runtime, seconds) || process::search_dirs(path).is_err() {
-            return Err(invalid(
-                "settings or preview changed. Request a fresh preview",
-            ));
-        }
-
-        Ok(Self {
-            runtime,
-            seconds,
-            environment_sha256,
-            launch_sha256: hash(&(launch, path.as_bytes()))?,
-        })
     }
 }
 
@@ -155,14 +138,14 @@ impl Settings {
 pub(super) struct Preview {
     inputs: Inputs,
     standing: Standing,
-    launch: Box<Launch>,
+    launch: Launches,
     path: Vec<u8>,
     excerpts: Vec<Excerpt>,
 }
 
 impl Preview {
     pub fn prepare(draft: &Draft, home: &Path, inspect: bool) -> Result<Self, Error> {
-        let launch = definition::planning_launch(home).map_err(|_| invalid(CONFIGURE))?;
+        let launch = Launches::prepare(home, &draft.id, Need::Both)?;
         Self::freeze(draft, home, inspect, launch, process::search_path())
     }
 
@@ -170,20 +153,26 @@ impl Preview {
         draft: &Draft,
         home: &Path,
         inspect: bool,
-        launch: Box<Launch>,
+        launch: Launches,
         path: OsString,
     ) -> Result<Self, Error> {
-        let settings = Settings::check(home, &launch, &path)?;
+        let settings = Settings::bind(
+            &DraftSettings::load(home, &journal::open(home)?, &draft.id, &path)?,
+            Need::Both,
+            &launch,
+            &path,
+        )?;
 
         let frozen = if inspect {
             let directory = draft
                 .directory
                 .as_deref()
                 .ok_or_else(|| invalid("no original directory"))?;
+            let dirs = launch.private_dirs(home);
             Frozen::read(
                 Path::new(directory),
                 draft.directory_id.as_deref(),
-                &[home, launch.login_home()],
+                &dirs.iter().map(|p| p.as_path()).collect::<Vec<_>>(),
             )?
         } else {
             Frozen::default()
@@ -208,6 +197,8 @@ impl Preview {
             calls: calls(&frozen.inventory),
             inventory: frozen.inventory,
             runtime: settings.runtime,
+            profile: settings.profile,
+            reviewer: settings.reviewer,
             environment_sha256: settings.environment_sha256,
             launch_sha256: settings.launch_sha256,
             seconds: settings.seconds,
@@ -256,7 +247,11 @@ impl Grant {
             _ => return false,
         };
 
-        inputs.calls == expected && hash(inputs).is_ok_and(|h| self.inputs_sha256 == h)
+        inputs
+            .settings()
+            .consistent(Need::Both, self.name == ORIGINAL_GRANT)
+            && inputs.calls == expected
+            && hash(inputs).is_ok_and(|h| self.inputs_sha256 == h)
     }
 }
 
@@ -266,7 +261,7 @@ pub(crate) struct Submission {
     inputs: Inputs,
     /// Checked once at admission. The v1 record and its grant leave it out.
     standing: Standing,
-    launch: Box<Launch>,
+    launch: Launches,
     path: Vec<u8>,
     excerpts: Vec<Excerpt>,
     grant: Grant,
@@ -277,18 +272,22 @@ impl Submission {
         &self.inputs.id
     }
 
-    fn check(&self, home: &Path) -> Result<(), Error> {
+    fn check(&self, home: &Path, db: &rusqlite::Connection) -> Result<(), Error> {
         let input = &self.inputs;
-        let settings = Settings::check(home, &self.launch, OsStr::from_bytes(&self.path))?;
+        let preview =
+            DraftSettings::load(home, db, &input.draft_id, OsStr::from_bytes(&self.path))?;
+        let settings = Settings::bind(
+            &preview,
+            Need::Both,
+            &self.launch,
+            OsStr::from_bytes(&self.path),
+        )?;
 
         if !input.consistent()
             || !input.admissible()
             || self.grant.name != GRANT
             || !self.grant.check(input)
-            || input.environment_sha256 != settings.environment_sha256
-            || input.runtime != settings.runtime
-            || input.seconds != settings.seconds
-            || input.launch_sha256 != settings.launch_sha256
+            || input.settings() != settings
             || !input.inventory.check(&self.excerpts)
         {
             return Err(invalid(
@@ -296,7 +295,7 @@ impl Submission {
             ));
         }
 
-        Ok(())
+        preview.pin(db)
     }
 }
 

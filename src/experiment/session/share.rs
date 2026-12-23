@@ -10,8 +10,18 @@ use super::{
     Brief, CARET, Draft, EARLY, Leave, Origin, Runs, Session, Source, Step, diagnostic, displayed,
     invalid, problem,
 };
+use crate::experiment::{
+    Error,
+    definition::agents::{Selection, Stored},
+};
 
 const PRIVATE: &str = "No copy was made. Your private draft is unchanged.";
+
+pub(super) struct Imported {
+    pub brief: Brief,
+    pub origin: Origin,
+    pub selected: Option<Selection>,
+}
 
 enum CopyOutcome {
     Saved(String),
@@ -76,8 +86,27 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
     }
 
+    fn export_settings(&self, draft: &Draft) -> Result<Stored, Error> {
+        let db = self
+            .drafts
+            .history()?
+            .ok_or_else(|| invalid("missing draft history"))?;
+        let mut stored = Stored::read(&db, &draft.id)?;
+
+        if stored.selection.is_none() {
+            stored.selection = Selection::initial(&self.library.home);
+        }
+
+        Ok(stored)
+    }
+
     fn copy(&mut self, draft: &Draft, shelf: Shelf) -> Step<CopyOutcome> {
-        let definition = match draft.brief.definition() {
+        let settings = match self.export_settings(draft) {
+            Ok(settings) => settings,
+            Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
+        };
+
+        let definition = match draft.brief.export(settings.selection.as_ref()) {
             Ok(definition) => definition,
             Err(error) => return Ok(CopyOutcome::Retry(problem(PRIVATE, &error))),
         };
@@ -119,6 +148,12 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             // Check again before even a temporary file can become visible.
             if let Some(reason) = self.reload_reason(draft) {
                 return Ok(CopyOutcome::Reload(reason));
+            }
+
+            if self.export_settings(draft).as_ref().ok() != Some(&settings) {
+                return Ok(CopyOutcome::Retry(
+                    "Agent settings changed. Preview again. No copy was made.".into(),
+                ));
             }
 
             if self.cancel.load(Ordering::Relaxed) {
@@ -186,19 +221,20 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
     /// Reads a reusable question and notes which file it was. `None` leaves
     /// a notice for the front prompt unless the person simply went back.
-    pub(super) fn reopen(&mut self, argument: &str) -> Step<Option<(Brief, Origin)>> {
+    pub(super) fn reopen(&mut self, argument: &str) -> Step<Option<Imported>> {
         let Some(path) = self.choose(argument)? else {
             return Ok(None);
         };
 
-        match Brief::read(&path) {
-            Ok((brief, sha256)) => Ok(Some((
+        match Brief::open(&path) {
+            Ok((brief, sha256, selected)) => Ok(Some(Imported {
                 brief,
-                Origin::File {
+                selected,
+                origin: Origin::File {
                     path: path.to_str().map(str::to_owned),
                     sha256,
                 },
-            ))),
+            })),
             Err(error) => {
                 self.report("Cannot open", &error);
                 Ok(None)

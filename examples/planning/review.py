@@ -1,4 +1,4 @@
-"""Exercise the real review path with public Sweep #92 data and a scripted Codex."""
+"""Exercise the real review path with public Sweep #92 data and a scripted CLI."""
 
 import argparse
 import json
@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-from terminal import CONTEXT, MODEL, QUESTION, Lab, code, draft_id, sha, until
+from terminal import CONTEXT, QUESTION, Lab, code, draft_id, sha, until
 
 ASK = "Why not just try the 25 µs poll first?"
 CHANGE = "I can only collect user-space profiles. Keep all filesystem checks."
@@ -60,7 +60,7 @@ def planned(lab, flag=True, context=CONTEXT):
 
 def preview(window, role, message):
     window.enter(role, "Enter alone cancels")
-    return window.enter(message, "to allow this Codex request")
+    return window.enter(message, "to allow this request")
 
 
 def submit(window, prompt):
@@ -113,17 +113,18 @@ def assessment(events, index, parent, outcome):
     stamp = event["stamp"]
     intent = event["entry"]["intent"]
     assert intent["inputs"]["role"] == "methodology"
+    runtime = intent["inputs"]["settings"]["runtime"]
     if parent is not None:
         assert intent["parent"] == parent["inputs"]["id"]
         for key in ("deadline_ms", "owner", "build", "grant"):
             assert intent[key] == parent[key]
     else:
-        assert "parent" not in intent and intent["grant"]["name"] == "codex-methodology-v1"
+        assert "parent" not in intent and intent["grant"]["name"] == "methodology-v1"
     done = events[index + 1]["entry"]["completion"]
     assert done["id"] == intent["inputs"]["id"]
     result = done["result"]
     assert result["validation"] == {"assessment": outcome}
-    assert result["observation"]["observed_model"] == MODEL
+    assert result["observation"]["observed_model"] == runtime.get("codex", runtime.get("provider"))["model"]
     assert result["observation"]["usage"]["output_tokens"] == 11
     digest = sha(canonical([
         1, stamp["source"], stamp["revision"], stamp["plan_sha256"], intent, result
@@ -178,14 +179,14 @@ def exercise(lab):
     answer_raw = history[3]["entry"]["completion"]["result"]["message"]["Ok"]
     assert correction["previous"]["reply"] == answer_raw
     assert ask["plan"] == correction["plan"] == plan_from(record)
-    for i, grant in ((2, "codex-review-ask-v1"), (4, "codex-review-change-v2")):
+    for i, grant in ((2, "review-ask-v1"), (4, "review-change-v2")):
         intent = history[i]["entry"]["intent"]
         assert intent["grant"]["name"] == grant
         assert intent["deadline_ms"] - intent["accepted_ms"] == 300_000
         turn = history[i + 1]["entry"]["completion"]
         assert intent["inputs"]["id"] == turn["id"]
         observation = turn["result"]["observation"]
-        assert observation["observed_model"] == MODEL
+        assert observation["observed_model"] == lab.model
         assert observation["usage"]["input_tokens"] == 23
         assert observation["usage"]["output_tokens"] == 11
     assert b"PRIVATE_DIAGNOSTIC" not in lab.database.read_bytes()

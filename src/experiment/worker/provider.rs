@@ -1,6 +1,11 @@
 //! Built-in registrations. The portable runtime contains only effective
 //! settings. The launch is a transient request from the authorizing client.
 
+#[cfg(test)]
+mod echo;
+mod profile;
+mod runtime;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -9,16 +14,27 @@ use std::{ffi::OsStr, io};
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(test)]
-mod echo;
-
-use super::{Error, MAX_ATTEMPTS, Observation, Proposal, claude, codex, live::ProtocolError};
+use super::{Error, Observation, Proposal, claude, codex, live::ProtocolError};
 use crate::experiment::{
     plan::Plan,
     process::{self, BUDGET, Local, Running, Status},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+pub(in crate::experiment) use profile::{Effort, Installation, Profile};
+pub(in crate::experiment) use runtime::Runtime;
+
+pub(in crate::experiment) struct Info {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub grant: &'static str,
+    pub login: &'static str,
+    pub login_check: Option<&'static str>,
+    pub controls: &'static str,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, clap::ValueEnum,
+)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Provider {
     Codex,
@@ -27,108 +43,23 @@ pub(crate) enum Provider {
     Echo,
 }
 
-pub(in crate::experiment) struct Info {
-    pub name: &'static str,
-    pub label: &'static str,
-    pub grant: &'static str,
-    pub login: &'static str,
-    pub controls: &'static str,
-}
-
 impl Provider {
+    fn describe(self, model: &str, effort: Option<Effort>) -> String {
+        let mut text = format!("{} · {model}", self.info().label);
+
+        if let Some(effort) = effort {
+            text.push_str(&format!(" · reasoning effort {}", effort.name()));
+        }
+
+        text
+    }
+
     pub(in crate::experiment) fn info(self) -> &'static Info {
         match self {
             Self::Codex => &codex::INFO,
             Self::Claude => &claude::INFO,
             #[cfg(test)]
             Self::Echo => &echo::INFO,
-        }
-    }
-}
-
-// The tag and order of fields participate in the assignment ID. The v3
-// fixtures and v4 Codex use their original keys. New live runtimes share
-// the v5 "provider" field. Empty struct variants reject unexpected keys.
-#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
-#[serde(tag = "runtime", rename_all = "kebab-case", deny_unknown_fields)]
-pub(in crate::experiment) enum Runtime {
-    ScriptedOrdered {},
-    ScriptedSorted {},
-    Codex {
-        codex: codex::Settings,
-    },
-    Claude {
-        provider: claude::Settings,
-    },
-    #[cfg(test)]
-    Echo {
-        provider: echo::Settings,
-    },
-}
-
-pub(in crate::experiment) struct Live<'a> {
-    pub provider: Provider,
-    pub cli_version: &'a str,
-    pub model: &'a str,
-}
-
-impl Runtime {
-    pub fn live(&self) -> Option<Live<'_>> {
-        Some(match self {
-            Self::ScriptedOrdered {} | Self::ScriptedSorted {} => return None,
-            Self::Codex { codex: s } => Live {
-                provider: Provider::Codex,
-                cli_version: &s.cli_version,
-                model: &s.model,
-            },
-            Self::Claude { provider: s } => Live {
-                provider: Provider::Claude,
-                cli_version: &s.cli_version,
-                model: &s.model,
-            },
-            #[cfg(test)]
-            Self::Echo { provider: s } => Live {
-                provider: Provider::Echo,
-                cli_version: "1.0.0",
-                model: &s.model,
-            },
-        })
-    }
-
-    pub fn valid(&self) -> bool {
-        match self {
-            Self::ScriptedOrdered {} | Self::ScriptedSorted {} => true,
-            Self::Codex { codex } => codex.valid(),
-            Self::Claude { provider } => provider.valid(),
-            #[cfg(test)]
-            Self::Echo { provider } => provider.valid(),
-        }
-    }
-
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::ScriptedOrdered {} => "scripted-ordered",
-            Self::ScriptedSorted {} => "scripted-sorted",
-            Self::Codex { .. } => Provider::Codex.info().name,
-            Self::Claude { .. } => Provider::Claude.info().name,
-            #[cfg(test)]
-            Self::Echo { .. } => Provider::Echo.info().name,
-        }
-    }
-
-    pub fn attempts(&self) -> usize {
-        if self.live().is_some() {
-            1
-        } else {
-            MAX_ATTEMPTS
-        }
-    }
-
-    pub fn evidence_version(&self) -> u32 {
-        match self {
-            Self::ScriptedOrdered {} | Self::ScriptedSorted {} => 3,
-            Self::Codex { .. } => 4,
-            _ => 5,
         }
     }
 }
@@ -204,7 +135,9 @@ impl Preflight {
             && capture.stderr.iter().all(u8::is_ascii_whitespace)
             // Never pass a context file left by the status process to
             // the generation process in the same private directory.
-            && std::fs::read_dir(local.home()).is_ok_and(|mut entries| entries.next().is_none())
+            && self.command.get_current_dir().is_some_and(|dir| {
+                std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+            })
             && (self.confirmed)(&capture.stdout);
         Ok((!confirmed).then_some(capture.status))
     }
@@ -239,8 +172,19 @@ impl Launch {
         })
     }
 
-    pub(in crate::experiment) fn login_home(&self) -> &Path {
-        &self.login.home
+    /// Claude needs HOME for login. Excluding the whole directory would
+    /// hide ordinary project checkouts as well as its private settings.
+    pub(in crate::experiment) fn private_dirs(&self) -> Vec<PathBuf> {
+        match &self.operator {
+            Operator::Codex(_) => vec![self.login.home.clone()],
+            Operator::Claude(_) => {
+                let mut dirs = vec![self.login.home.join(".claude")];
+                dirs.extend(self.login.config.iter().cloned());
+                dirs
+            }
+            #[cfg(test)]
+            Operator::Echo(_) => vec![],
+        }
     }
 
     pub(in crate::experiment) fn matches(&self, runtime: &Runtime, ceiling: u64) -> bool {
@@ -252,11 +196,42 @@ impl Launch {
             && self.operator.runtime().as_ref() == Ok(runtime)
     }
 
-    pub(super) fn research(&self, dir: &Path, path: &OsStr, schema: &str) -> io::Result<Command> {
-        let Operator::Codex(config) = &self.operator else {
-            return Err(io::Error::other("expected Codex research worker"));
-        };
-        codex::command(config, &self.login, dir, path, schema)
+    pub(super) fn read_only(
+        &self,
+        dir: &Path,
+        path: &OsStr,
+        schema: &str,
+    ) -> io::Result<Invocation> {
+        match &self.operator {
+            Operator::Codex(config) => Ok(Invocation {
+                generate: codex::command(config, &self.login, dir, path, schema)?,
+                preflight: None,
+            }),
+            Operator::Claude(config) => claude::read_only(config, &self.login, dir, path, schema),
+            #[cfg(test)]
+            Operator::Echo(_) => Ok(Invocation {
+                generate: echo::command(dir, path),
+                preflight: None,
+            }),
+        }
+    }
+
+    pub(super) fn read_only_message(
+        &self,
+        requested: &str,
+        stdout: &[u8],
+        stderr: &[u8],
+        success: bool,
+        obs: &mut Observation,
+    ) -> Result<String, ProtocolError> {
+        match &self.operator {
+            Operator::Codex(_) => codex::research_message(stdout, stderr, success, obs),
+            Operator::Claude(_) => {
+                claude::read_only_message(requested, stdout, stderr, success, obs)
+            }
+            #[cfg(test)]
+            Operator::Echo(_) => echo::message(stdout),
+        }
     }
 
     pub(super) fn prepare(&self, dir: &Path, path: &OsStr) -> io::Result<Invocation> {

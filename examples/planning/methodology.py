@@ -3,6 +3,7 @@
 import argparse
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
 from review import (
@@ -14,13 +15,28 @@ from terminal import CONTEXT, HERE, Lab, code, sha
 CORRECTION = "Make this a feasibility check only. Keep all filesystem checks."
 
 
-def materials(lab):
+def materials(lab, record, history):
     """A public projection of the wire. Keep paths and process IDs private."""
     calls = lab.calls()
     assert [c["role"] for c in calls] == [
         "select", "propose", "methodology", "change", "methodology",
     ]
     recorded = []
+    recipients = lab.recipients()
+    checks = lab.checks()
+    assert [n for _, _, n in checks] == [
+        n for n, (provider, _) in enumerate(recipients, 1) if provider == "claude"
+    ]
+    settings = [record["inputs"]] * 2 + [
+        history[i]["entry"]["intent"]["inputs"]["settings"] for i in (0, 2, 4)
+    ]
+    results = [a["completion"] for a in record["attempts"]] + [
+        history[i]["entry"]["completion"]["result"] for i in (1, 3, 5)
+    ]
+    for parent, child in [(0, 2), (3, 4)]:
+        for key in ("runtime", "profile", "launch_sha256"):
+            assert settings[parent]["reviewer"][key] == settings[child][key]
+    assert len(calls) == len(recipients) == len(settings) == len(results)
     processes, workspaces = set(), set()
     for n, request in enumerate(calls, 1):
         pid, path = json.loads((lab.login / f"{n}.process").read_text())
@@ -28,13 +44,24 @@ def materials(lab):
         workspaces.add(path)
         raw = (lab.login / f"{n}.stdin").read_bytes()
         assert canonical(request) == raw
+        assert not {"agents", "roles", "providers"} & set(tomllib.loads(request["brief"]))
+        provider, model = recipients[n - 1]
+        selected, result = settings[n - 1], results[n - 1]
+        runtime, observation = selected["runtime"], result["observation"]
+        assert provider == runtime["runtime"]
+        assert model == runtime.get("codex", runtime.get("provider"))["model"]
+        assert observation["observed_model"] == model
+        assert observation["usage"]["output_tokens"] == 11
+        assert result.get("preflight_confirmed") == (True if provider == "claude" else None)
         recorded.append({
-            "call": n,
+            "call": n, "profile": selected["profile"], "provider": provider,
+            "model": model, "observation": observation,
             "stdin_sha256": sha(raw),
             "schema_sha256": (lab.login / f"{n}.schema").read_text(),
             "request": request,
         })
     assert len(processes) == len(workspaces) == len(calls)
+    assert len(processes | {pid for pid, _, _ in checks}) == len(calls) + len(checks)
     assert len({r["schema_sha256"] for r in recorded}) == 4
     assert recorded[2]["schema_sha256"] == recorded[4]["schema_sha256"]
     assert calls[2]["instructions"] == calls[4]["instructions"] != calls[1]["instructions"]
@@ -104,12 +131,14 @@ def exercise(lab):
     check_review(check_wire(lab, history[4], 5, record), 2, plan, [CORRECTION])
     supported = assessment(history, 4, history[2]["entry"]["intent"], "supported")
     assert rejected["sha256"] != supported["sha256"]
-    wire = materials(lab)
+    wire = materials(lab, record, history)
+    checks = lab.checks()
 
     # The local reader and the approval transaction need no provider or working tree.
     lab.stop()
     lab.config.unlink()
-    lab.executable.unlink()
+    for cli in ("codex", "claude"):
+        (lab.bin / cli).unlink()
     back = lab.open(lab.empty, ("--review", proposal))
     assert "Plan v2 · Methodology reviewed · Ready for your decision" in back.transcript
     assert "Repeatability, kernel attribution" in back.transcript
@@ -138,13 +167,16 @@ def exercise(lab):
     for marker in (decision["id"], v2, supported["sha256"], "No evaluator has been created"):
         assert marker in offline.transcript
     assert not (lab.home / "daemon.sock").exists() and len(lab.calls()) == 5
-    assert b"PRIVATE_DIAGNOSTIC" not in lab.database.read_bytes()
+    assert lab.checks() == checks
+    assert all(private not in lab.database.read_bytes() for private in
+               [b"PRIVATE_DIAGNOSTIC", b"PRIVATE_ACCOUNT", b"PRIVATE_RESULT"])
     return {
         "before": before, "after": after, "approval": receipt, "wire": wire,
         "assessments": [
             {"identity": ref, "result": history[i]["entry"]["completion"]["result"]}
             for i, ref in ((1, rejected), (5, supported))
         ],
+        "login_checks": len(checks),
         "calls": {"planning": 3, "correction": 2, "offline_reopen_and_approve": 0},
     }
 
@@ -153,15 +185,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--planner", default="codex-sol")
+    parser.add_argument("--reviewer", default="claude-fable", help="profile or same")
     args = parser.parse_args()
     lab = Lab(args.binary)
     try:
+        lab.profiles(args.planner, args.reviewer)
         evidence = exercise(lab)
         save(args.output, lab, evidence)
         print("Scripted Sweep #92. Blocked v1. Approved v2 for feasibility only.")
         print("Plan", evidence["approval"]["stamp"]["plan_sha256"])
         print("Assessment", evidence["assessments"][1]["identity"]["sha256"])
-        print(evidence["calls"])
+        for call in evidence["wire"]:
+            print(call["call"], call["request"]["role"], call["profile"], call["provider"], call["model"])
+        print(evidence["calls"], "login checks", evidence["login_checks"])
     finally:
         lab.close()
 

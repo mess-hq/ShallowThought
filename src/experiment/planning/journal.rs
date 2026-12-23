@@ -59,7 +59,7 @@ impl Journal {
         }
 
         submission.standing.check(&tx, &inputs.draft_id)?;
-        submission.check(home)?;
+        submission.check(home, &tx)?;
         drafts::prepare(&tx)?;
 
         if review::active(&tx)?.is_some() {
