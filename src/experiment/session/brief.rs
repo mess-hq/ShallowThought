@@ -256,7 +256,10 @@ review_required = true
     #[test]
     fn a_damaged_or_unrelated_definition_is_refused_without_its_values() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("question.toml");
+        // Both a rejected value and an expected field can occur in the
+        // path. Check the diagnostic independently of that known prefix.
+        let file = dir.path().join("private-question.toml");
+        let location = format!("{}: ", file.display());
 
         for (text, expected) in [
             ("not toml", "line 1"),
@@ -279,8 +282,9 @@ review_required = true
         ] {
             std::fs::write(&file, text).unwrap();
             let error = Brief::read(&file).unwrap_err().to_string();
-            assert!(error.contains(expected), "{expected}: {error}");
-            assert!(!error.contains("private"), "{error}");
+            let message = error.strip_prefix(&location).unwrap_or(&error);
+            assert!(message.contains(expected), "{expected}: {error}");
+            assert!(!message.contains("private"), "{error}");
         }
     }
 }
