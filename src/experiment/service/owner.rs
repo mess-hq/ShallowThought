@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -22,7 +22,7 @@ use super::super::{
 };
 use super::registry::{Entry, Registry};
 use super::view::{self, Snapshot};
-use super::{Control, Reply, Request, Source, invalid};
+use super::{Control, HomeLock, Reply, Request, Source, invalid};
 
 struct Worker {
     id: String,
@@ -79,7 +79,7 @@ pub(super) struct Owner {
     build: String,
     instance: String,
     index: Registry,
-    home: PathBuf,
+    lock: Arc<HomeLock>,
     planning: Option<planning::Active>,
     planning_uncertain: bool,
     worker: Option<Worker>,
@@ -104,16 +104,16 @@ impl Drop for Owner {
 }
 
 impl Owner {
-    pub fn open(home: &Path, build: &str, instance: &str) -> Result<Self, Error> {
+    pub fn open(lock: Arc<HomeLock>, build: &str, instance: &str) -> Result<Self, Error> {
         let mut owner = Self {
             build: build.to_owned(),
             instance: instance.into(),
-            index: Registry::open(home)?,
-            home: home.into(),
+            index: Registry::open(lock.dir())?,
             planning: None,
             // Leave inspection available. If a held row cannot be checked,
             // the owner cannot safely assign the slot to another process.
-            planning_uncertain: planning::reconcile(home).unwrap_or(true),
+            planning_uncertain: planning::reconcile(&lock).unwrap_or(true),
+            lock,
             worker: None,
             expires: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -178,7 +178,7 @@ impl Owner {
             && let Some(job) = self.planning.take()
             && job.join().is_err()
         {
-            self.planning_uncertain = planning::reconcile(&self.home).unwrap_or(true);
+            self.planning_uncertain = planning::reconcile(&self.lock).unwrap_or(true);
         }
 
         if self.worker.as_ref().is_some_and(|w| w.handle.is_finished())
@@ -286,9 +286,9 @@ impl Owner {
     fn plan(&mut self, job: planning::Submission) -> Result<Reply, Error> {
         self.available(None)?;
         let id = job.id().to_owned();
-        let active = planning::Active::start(&self.home, job, &self.instance, &self.build)
+        let active = planning::Active::start(&self.lock, job, &self.instance, &self.build)
             .inspect_err(|_| {
-                self.planning_uncertain = planning::reconcile(&self.home).unwrap_or(true);
+                self.planning_uncertain = planning::reconcile(&self.lock).unwrap_or(true);
             })?;
         self.planning = Some(active);
         Ok(Reply::Planning(id))

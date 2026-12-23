@@ -1,7 +1,6 @@
 //! A short transaction on the draft database linearizes admission with
 //! edits. No SQLite transaction spans provider execution or user input.
 
-use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
@@ -10,7 +9,11 @@ use super::{
     Drafts, Error, Submission, digest, invalid,
     record::{Record, Stop, damaged},
 };
-use crate::experiment::{session::drafts, store::now_ms};
+use crate::experiment::{
+    service::{self, HomeLock},
+    session::drafts,
+    store::now_ms,
+};
 
 const LIMIT: usize = 1024 * 1024;
 const COLUMNS: &str = "id, draft, number, held, sha256, length(body), substr(body,1,1048576)";
@@ -36,7 +39,7 @@ impl History {
         };
         // The draft on a long-lived terminal can itself be out of date.
         let current = drafts::read(&db, draft)?.is_some_and(|d| record.inputs.matches(&d));
-        let offline = record.held() && owner_absent(home)?;
+        let offline = record.held() && service::owner_absent(home)?;
         Ok(Some(Self {
             record,
             sha256,
@@ -48,14 +51,6 @@ impl History {
     pub fn cancellable(&self) -> Option<&str> {
         (self.record.held() && !self.offline && self.record.stop.is_none())
             .then_some(&self.record.inputs.id)
-    }
-}
-
-fn owner_absent(home: &Path) -> Result<bool, Error> {
-    match File::open(home)?.try_lock_shared() {
-        Ok(()) => Ok(true),
-        Err(TryLockError::WouldBlock) => Ok(false),
-        Err(TryLockError::Error(err)) => Err(err.into()),
     }
 }
 
@@ -150,9 +145,10 @@ impl Journal {
     }
 }
 
-/// Called only under the exclusive home lock, with no planning thread.
-/// Losing an intent is different from stopping between two settled calls.
-pub(in crate::experiment) fn reconcile(home: &Path) -> Result<bool, Error> {
+/// Only the owner can call this, between planning threads. Losing an
+/// intent is different from stopping between two settled calls.
+pub(in crate::experiment) fn reconcile(owner: &HomeLock) -> Result<bool, Error> {
+    let home = owner.dir();
     let Some(db) = Drafts::new(home.into()).history()? else {
         return Ok(false);
     };

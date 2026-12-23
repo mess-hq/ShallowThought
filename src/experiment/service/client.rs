@@ -148,13 +148,26 @@ enum State {
     Changing,
 }
 
-fn probe(dir: &Path, until: Instant) -> Result<State, Error> {
+// An owner holds the home exclusively for its whole life. A free shared
+// lock therefore means there is none, and keeping it holds a snapshot.
+fn unowned(dir: &Path) -> Result<Option<File>, Error> {
     let lock = File::open(dir)?;
 
     match lock.try_lock_shared() {
-        Ok(()) => return Ok(State::Offline(lock)),
-        Err(TryLockError::WouldBlock) => {}
-        Err(TryLockError::Error(e)) => return Err(e.into()),
+        Ok(()) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+/// Whether no owner holds this private home right now.
+pub(in crate::experiment) fn owner_absent(dir: &Path) -> Result<bool, Error> {
+    Ok(unowned(dir)?.is_some())
+}
+
+fn probe(dir: &Path, until: Instant) -> Result<State, Error> {
+    if let Some(lock) = unowned(dir)? {
+        return Ok(State::Offline(lock));
     }
 
     let Ok(identity) = Identity::read(dir) else {

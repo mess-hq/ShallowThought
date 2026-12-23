@@ -14,6 +14,7 @@ use super::{
 };
 use crate::experiment::{
     process::Status,
+    service::HomeLock,
     session::drafts::Local,
     worker::{Observation, ReadOnlyReply},
 };
@@ -83,6 +84,11 @@ impl Lab {
 
     fn admit(&self, submission: &Submission) -> Result<Journal, Error> {
         Journal::admit(&self.home, submission, "test-owner", "test-build")
+    }
+
+    // Hold the owner's lock only for the call. Readers probe it afterwards.
+    fn reconcile(&self) -> Result<bool, Error> {
+        reconcile(&HomeLock::held(&self.home))
     }
 
     fn history(&self) -> Result<Option<History>, Error> {
@@ -165,7 +171,7 @@ fn authorization_covers_the_job_scope_operator_transport_and_budget() {
     lab.admit(&job).unwrap();
     assert!(journal::exists(&journal::open(&lab.home).unwrap()).unwrap());
     assert!(lab.admit(&job).is_err());
-    assert!(!reconcile(&lab.home).unwrap());
+    assert!(!lab.reconcile().unwrap());
     assert!(lab.admit(&job).is_err());
     assert_eq!(
         lab.history().unwrap().unwrap().record.stop,
@@ -246,7 +252,7 @@ fn owner_loss_fences_the_old_writer_even_if_a_late_answer_is_valid() {
         .unwrap();
     writer.save().unwrap();
     let id = writer.record.attempts[0].id.clone();
-    assert!(reconcile(&lab.home).unwrap());
+    assert!(lab.reconcile().unwrap());
     writer
         .record
         .complete(
