@@ -3,8 +3,10 @@
 
 def claude_main():
     home = Path(os.environ["CLAUDE_CONFIG_DIR"])
-    mode = (home / "mode").read_text().strip()
     args = sys.argv[1:]
+    checking = args[-3:] == ["auth", "status", "--json"]
+    model = "claude" if checking else args[args.index("--model") + 1]
+    mode = behavior(home, model)
     assert "CODEX_HOME" not in os.environ
     assert "ANTHROPIC_API_KEY" not in os.environ
     assert "ANTHROPIC_BASE_URL" not in os.environ
@@ -19,15 +21,13 @@ def claude_main():
     assert os.environ["CLAUDE_CODE_MAX_RETRIES"] == "0"
     assert os.environ["MAX_STRUCTURED_OUTPUT_RETRIES"] == "1"
     raw = sys.stdin.buffer.read()
-    if args[-3:] == ["auth", "status", "--json"]:
+    if checking:
         assert raw == b"" and "--json-schema" not in args
-        n = len(list(home.glob("*.auth"))) + 1
-        (home / f"{n}.auth").write_text(json.dumps([os.getpid(), str(Path.cwd()), len(list(home.glob("*.stdin"))) + 1]))
+        n = claim(home, "check")
+        next_call = len(list(home.glob("*.stdin"))) + 1
+        publish(home / f"{n}.auth", json.dumps([os.getpid(), str(Path.cwd()), next_call]).encode())
         if mode == f"block-check-{n}":
-            end = time.monotonic() + 30
-            while not (home / "release").exists():
-                assert time.monotonic() < end
-                time.sleep(0.01)
+            wait(home, model)
         if mode == f"dirty-check-{n}":
             Path("context.md").write_text("PRIVATE_CONTEXT")
         print(json.dumps({
@@ -38,7 +38,6 @@ def claude_main():
         return
 
     assert args[0] == "-p"
-    model = args[args.index("--model") + 1]
     assert model in ("claude-sonnet-4-6", "claude-fable-5", "claude-opus-4-6")
     for name, value in (
         ("--tools", ""), ("--disallowedTools", "mcp__*"),
@@ -52,17 +51,22 @@ def claude_main():
     assert not any("Sweep" in s for s in args)
     request = json.loads(raw)
     assert request["version"] == (2 if request["role"] == "change" else 1)
-    n = len(list(home.glob("*.stdin"))) + 1
+    n = claim(home, "call")
     (home / f"{n}.recipient").write_text(json.dumps(["claude", model]))
-    (home / f"{n}.stdin").write_bytes(raw)
+    publish(home / f"{n}.stdin", raw)
     (home / f"{n}.schema").write_text(hashlib.sha256(args[-1].encode()).hexdigest())
-    (home / f"{n}.process").write_text(json.dumps([os.getpid(), str(Path.cwd())]))
+    publish(home / f"{n}.process", json.dumps([os.getpid(), str(Path.cwd())]).encode())
+    if mode == f"block-{request['role']}":
+        wait(home, model)
+    if mode == f"fail-{request['role']}":
+        print("PRIVATE_DIAGNOSTIC", file=sys.stderr)
+        sys.exit(3)
     payload = {
         "type": "result", "subtype": "success", "is_error": False, "num_turns": 1,
         "model": model, "total_cost_usd": 0.017,
         "usage": {"input_tokens": 19, "cache_read_input_tokens": 3,
                   "cache_creation_input_tokens": 1, "output_tokens": 11},
-        "structured_output": response(request, mode),
+        "structured_output": response(request, mode, model),
     }
     if request["role"] == "methodology":
         if mode == "wrong-model":

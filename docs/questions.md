@@ -6,7 +6,8 @@ the details. Capturing, editing, copying, reopening or inspecting a question
 works locally without a provider or a running service. The same is true
 of inspecting a plan, comparing revisions, approving and withdrawing.
 Provider work requires a separate [planning grant](#ask-for-a-proposal)
-or a grant for **one** question or correction.
+or a grant for **one** question, correction or round of
+[separate perspectives](#ask-for-separate-perspectives).
 A link stays text. Nothing in this workflow runs the project.
 
 ## At the first prompt
@@ -124,6 +125,35 @@ or **3** to cancel. The worker and unrelated profiles stay as they were.
 Draft choices survive a restart. A settings change alone cannot replace
 an assessment, retire an approval or authorize any work. At a request
 preview, read the revised disclosure and use only its new code.
+
+**Rate and describe your profiles.** A profile can carry an optional
+`cost` of `low`, `medium`, `high` or `unknown` and a short `description`.
+Every preview shows the rating beside the model. An omitted rating reads
+`unknown`, which never means free. A rating is your own label. `tho` does
+not derive it from a model name, and it sets no spending limit. Ratings
+and descriptions stay in your private file. They change neither who can
+run nor what a worker sees, and no copy of a question includes them.
+
+**Name a research pool.** A pool lists agents you may ask for
+[separate perspectives](#ask-for-separate-perspectives).
+
+```toml
+[pools.research]
+agents = ["codex-sol", "codex-astra", "claude-fable"]
+max_parallel = 2
+```
+
+Each member must be a different assignment under `[agents]`. Two names for
+the same provider, model and options are refused. An omitted `max_parallel`
+runs one agent at a time. A single pool needs no further setting. With
+several, name one as `research_pool` under `[roles]` or choose it under
+`agents`, with the same choice between your defaults and this draft.
+
+A plan or a saved copy keeps its pool, order and models. Later edits to
+your defaults cannot redirect it. Your current ratings apply only while
+the name, provider, model and options all match, and read `unknown`
+otherwise. The lower of the saved limit and your limit for the same pool
+applies. A saved pool you have not configured runs one agent at a time.
 
 ## Ask for a proposal
 
@@ -256,6 +286,8 @@ once a valid assessment is saved.
 | `diff` or `diff v2` | Compare the selected plan with its parent locally. Minus lines are old values and plus lines are new. Array indices start at one. |
 | `ask` | **Potentially billed.** Ask one question. A grounded answer or explicit unknown leaves both the plan and any approval unchanged. |
 | `change` | **Potentially billed.** One correction and, only for changed plan content, one fresh review. The replacement starts unapproved. |
+| `perspectives` | **Potentially billed.** Ask several agents one question [separately](#ask-for-separate-perspectives). One call each. The plan and any approval stay unchanged. |
+| `perspectives 1` | Read a saved round with its predictions, checked quotes and accounting. No call. |
 | `approve` or `withdraw` | Preview a local decision and confirm with its own code. |
 | **L**, **X**, **A** | Reload this proposal, cancel a pending call or [account for a lost call](#account-for-a-lost-call). |
 | `help`, `back`, `q` | List controls, return to the draft or quit. |
@@ -289,6 +321,49 @@ Check the local diff even if the summary looks right. Compare predictions,
 correctness checks, costs, stop conditions and outstanding permissions.
 Use `back` and edit the draft for a different objective or source set,
 then request a fresh proposal. Oversized inputs are refused in full.
+
+### Ask for separate perspectives
+
+Type `perspectives` on a settled plan for a second explanation. The
+[offline Sweep #92 session](../examples/planning/perspectives-92/) asks two
+agents what could explain the CPU gap. One suspects polling, the other tree
+construction, and the cause stays unresolved.
+
+1. Type one question. The pool then appears with each model, cost rating
+   and your notes. Nobody is selected for you. Type numbers, names or `all`.
+   One agent is enough. If an agent you name cannot start, `tho` says why
+   and asks again. It never drops or replaces one.
+2. Read who receives the material, the maximum calls by rating, how many
+   run at once and the shared deadline. **I** shows the exact input. The
+   billed amount is unknown.
+3. Type the fresh code. A change to the plan, pool, models, ratings, limits
+   or settings file first needs a new preview.
+
+Every agent gets the same question, saved brief and selected excerpts in a
+fresh process and workspace. Nobody receives the plan, corrections, critique,
+earlier replies, your ratings and notes or the other names. A third agent
+waits for a free place under the original deadline.
+
+Answers appear together once the round settles, in the order of the pool.
+Each gives an explanation, checked quotes, a prediction and the smallest
+observation that would weaken it, or says `unknown`. `tho` prints the replies
+side by side and makes no call to summarize them.
+
+**Weigh the answers yourself.** They are hypotheses. Agreement supplies no
+independent measurement. A round cannot change the plan, clear a blocker,
+approve or start anything, and no reply travels to another agent. Use
+`change` to request a correction in your own words.
+
+**Read an incomplete round.** Valid answers stay visible when another agent
+fails. A missing or invalid reply never counts, and the round reads
+`incomplete coverage`. **X** cancels the whole round, including agents still
+waiting. Accounting separates calls that may have been billed from those
+stopped before the prompt was sent and those never started. Nothing is
+retried or handed to someone else. After a lost owner,
+[account for it](#account-for-a-lost-call) once for the round. Answers that
+had already arrived are kept.
+
+### Recover, decide and withdraw
 
 **Recover an incomplete review.** A plan is saved before the reviewer
 starts. If the service stops between phases, reopening shows the plan
@@ -360,9 +435,9 @@ not write through a `research` or `investigations` symlink.
 
 **Read the preview before you share it.** A copy includes your question,
 context, review preference and any resolved role names, referenced profiles,
-model IDs and supported options. Your words and profile names can be
-private. `tho` omits unreferenced profiles, CLI settings, login context,
-operator limits, draft IDs, proposals, critiques and decisions. A copy
+model IDs and supported options, plus the chosen research pool. Your words
+and profile names can be private. `tho` omits unreferenced profiles, cost ratings,
+descriptions, CLI settings, login context, operator limits, draft IDs, proposals, critiques and decisions. A copy
 with no profiles remains a usable question.
 
 ## File format
@@ -393,7 +468,8 @@ methodology_reviewer = "fable"
 | `context` | Optional. The same limit. Blank means none. |
 | `review_required` | Optional. The default is `false`. |
 | `agents` | Optional. Only referenced named profiles with a registered provider, requested model and supported options. |
-| `roles` | Optional. Each named profile must be in this file. An omitted reviewer follows the saved planner. |
+| `roles` | Optional. Each named profile must be in this file. An omitted reviewer follows the saved planner. `research_pool` names the saved pool. |
+| `pools` | Optional. Only the pool named by `research_pool`, with its `agents` in order and `max_parallel`. |
 
 Unknown or repeated fields are errors. The file can be at most 64 KiB. It is
 not a campaign, so `tho plan` and `tho run` do not accept it yet.
@@ -452,9 +528,10 @@ Only the latest editable text is kept. The same private database stores
 separate planning records, including the frozen briefs, selected source
 bytes, exact requests, bounded replies or failure classifications and
 accounting. Separate review events keep your messages, agent responses,
-call records and local decisions. A separate reference names the latest
+call records and local decisions. Perspectives rounds have records of
+their own with one attempt per agent. A separate reference names the latest
 request of each draft. Keep that database private. A write upgrades older
-storage to version 5 in a transaction, preserving the original planning
+storage to version 6 in a transaction, preserving the original planning
 and review bytes. While an earlier owner still has a call in the slot, you
 can save drafts and the upgrade waits until that call settles or you
 account for it. New review grants and decisions wait for that upgrade. Reading alone
@@ -483,12 +560,15 @@ stop the owner, close all clients and preserve the evidence. Follow the
 ## Account for a lost call
 
 If the owner dies while a call is running, or cannot save its result, the
-request reads `Do not retry`. The call may have reached the provider and may have
+request reads `Do not retry`. A lost perspectives round marks each such
+agent `owner lost`. The call may have reached the provider and may have
 been billed, and its worker may still be running. Until someone accounts
-for it, the execution slot refuses every new planning request, review call and run, and
+for it, the execution slot refuses every new planning request, review call,
+round and run, and
 each refusal names the draft.
 
-1. Reopen that draft and read **V** for planning or `history` for review. The lost call shows no settlement,
+1. Reopen that draft and read **V** for planning, `history` for review or
+   `perspectives N` for a round. The lost call shows no settlement,
    usage or observed model.
 2. Check for a surviving worker yourself. Neither a PID, lock release nor
    an elapsed deadline proves it stopped. Never signal a remembered PID.
@@ -515,6 +595,7 @@ still has no release.
 | `cannot check planning history` | The reason follows. Preserve `drafts.sqlite3`, fix the storage problem or use the build that wrote it, then restart the owner. Nothing runs while the history is unreadable. |
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
 | `damaged planning record` | Preserve the database and try an intact request by number. |
+| `Perspectives unavailable` | Check the reason. Fix the pool or profile in your private settings, or type `agents`. The plan is unchanged. |
 | `Review request unavailable` | Check the reason. The plan remains local. You can still inspect or approve a verified current revision without a provider. |
 | `The approval changed in another terminal` | The decision you were shown is no longer the one on record. Nothing was saved or started. Press **L**, read the plan and decide again. |
 | `cannot verify the approval of this draft` | The reason follows. An edit or new request could retire a decision that `tho` cannot show you, so neither is accepted. Preserve the database. Intact history stays readable. Continue in a new draft. |

@@ -252,6 +252,20 @@ Omit `methodology_reviewer` for a fresh process following the planner.
 Omit `planner` to use the named `worker` or resolve it at the preview.
 A saved question carries just its selected profiles and assignments.
 
+To ask several agents [the same question separately](docs/questions.md#ask-for-separate-perspectives),
+name a pool of profiles from `[agents]`. A profile can also carry a private `cost` rating of `low`,
+`medium`, `high` or `unknown` and a short `description`. Every preview shows
+the rating. An omitted one reads `unknown`, and none is a spending limit.
+
+```toml
+[agents]
+codex-sol = { provider = "codex", model = "gpt-6.2-sol", cost = "low", description = "Quick checks." }
+
+[pools.research]
+agents = ["codex-sol", "codex-astra", "claude-fable"]
+max_parallel = 2
+```
+
 **Development format change.** Version 1 now separates CLI settings under
 `[providers.NAME]` from model choices under `[agents]`. Earlier `[codex]`
 or `[claude]` tables are refused. Keep the original file and history intact.

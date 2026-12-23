@@ -84,8 +84,11 @@ class Window:
             return text
         raise AssertionError(("prompt missing", marker, data[-4096:]))
 
-    def enter(self, line, marker=""):
+    def send(self, line):
         os.write(self.master, (line + "\n").encode())
+
+    def enter(self, line, marker=""):
+        self.send(line)
         return self.read(marker)
 
     def draft(self, question=QUESTION):
@@ -184,6 +187,10 @@ class Lab:
         self.config.write_text(header + roles)
         return tomllib.loads(header)["agents"]
 
+    def pooled(self, edit=lambda text: text):
+        """The example pool. An edit stands for the operator's own change."""
+        self.config.write_text(edit((HERE / "perspectives-92" / "agents.toml").read_text()))
+
     def recipients(self):
         return [json.loads(p.read_bytes()) for p in sorted(
             self.login.glob("*.recipient"), key=lambda p: int(p.stem)
@@ -194,8 +201,21 @@ class Lab:
             self.login.glob("*.auth"), key=lambda p: int(p.stem)
         )]
 
-    def mode(self, name):
-        (self.login / "mode").write_text(name)
+    def mode(self, name, model=None):
+        (self.login / (f"mode-{model}" if model else "mode")).write_text(name)
+
+    def hold(self, *models):
+        """Make each agent announce itself and wait for its own release."""
+        for model in models:
+            for state in ("ready", "release"):
+                (self.login / f"{state}-{model}").unlink(missing_ok=True)
+            self.mode("block-perspective", model)
+
+    def ready(self, *models):
+        until(lambda: all((self.login / f"ready-{m}").exists() for m in models))
+
+    def release(self, model):
+        (self.login / f"release-{model}").touch()
 
     def open(self, cwd=None, args=()):
         window = Window(self, cwd or self.project, args)

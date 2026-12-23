@@ -46,12 +46,18 @@ The [settings editor](../src/experiment/definition/agents.rs) reads one
 strict operator file, resolves names, checks options and previews changes
 without a terminal or database. [Private updates](../src/experiment/definition/agents/edit.rs)
 preserve unrelated tables and comments, compare the previewed file under a
-writer lock and atomically publish the staged bytes. [Draft settings](../src/experiment/definition/agents/storage.rs)
+lock on that file and atomically publish the staged bytes. [Draft settings](../src/experiment/definition/agents/storage.rs)
 have their own revision and a short write transaction. A draft can pin
 profiles independently of defaults. Saving preferences never changes a
 plan, assessment or receipt. If a crash interrupts an update to both
 stores, inspect each before repeating it. The file and SQLite transaction
 have separate commit points.
+
+[Pools, ratings and descriptions](../src/experiment/definition/agents/pools.rs)
+extend that same editor, so `tho setup` can reuse them. A profile stays
+portable. Its rating and description are a private note beside it, matched
+by name, provider, model and options on every read. Replacing a profile
+drops its old note. Neither field reaches a provider or decides eligibility.
 
 A `planning-v2` grant binds exactly one preview, including the draft
 revision, brief, snapshot, each [recipient](../src/experiment/planning/settings.rs),
@@ -110,6 +116,7 @@ whichever is shorter. Every call is read-only and may be billed.
 | [`review-ask-v1`](../src/experiment/planning/review/ask.schema.json) | 1 | Answer a question with one to eight checked citations or an explicit unknown. No design or assessment change. |
 | [`review-change-v2`](../src/experiment/planning/review/change.schema.json) | 2 | Correct the design, then review only a different validated replacement. The correction response stays v1. |
 | [`methodology-v1`](../src/experiment/planning/review/methodology.schema.json) | 1 | Explicitly request a missing assessment without revising the plan. |
+| [`perspectives-v1`](../src/experiment/planning/review/perspectives/answer.schema.json) | One per selected agent, at most 8 | Ask a [research pool](#ask-independent-agents) one question concurrently. No plan, assessment or approval change. |
 | Local inspection and decisions | 0 | Reopen, inspect, compare, approve or withdraw without a provider. |
 
 **Disclosure.** [Question and correction requests](../src/experiment/planning/review/contract.rs)
@@ -175,14 +182,16 @@ A failed, late, cancelled or superseded response never supplies a decision.
 A current plan with no usable assessment can receive a separately
 confirmed review-only grant. Neither recovery nor inspection retries a call.
 
-**Storage and handoff.** Service protocol 11 and draft format 5 keep
-older writers from bypassing the review requirement. Run formats are
-unchanged. New proposals use planning record v2 and new review events
+**Storage and handoff.** Service protocol 11 and draft format 5 kept
+older writers from bypassing the review requirement. Protocol 12 and
+format 6 add perspectives rounds, so an older build cannot overlook one
+that holds the slot. Run formats are unchanged. New proposals use planning record v2 and new review events
 use v2. Original planning and review v1 bytes and identities still replay.
 Old `codex-planning-v1` and `codex-review-change-v1` grants have no reviewer
 allowance. Protocol 10 introduced the displayed approval guard and format
 4 the latest-request reference. Upgrades wait for an idle write, so busy
-protocol 8, 9 and 10 owners can settle in formats 2, 3 and 4 respectively.
+protocol 8, 9, 10 and 11 owners can settle in formats 2, 3, 4 and 5
+respectively.
 A legacy approval still guards edits and can be withdrawn. Its lack of an
 assessment disqualifies it for handoff. Withdrawal, review and a fresh
 decision are required. Reading alone spends nothing and leaves it intact.
@@ -263,6 +272,47 @@ consumer's intent can show that the approval stood at admission. A
 consumer that cannot share that transaction needs a consumption event in
 the review journal under a new event version. Never cache a receipt as
 authorization.
+
+## Ask independent agents
+
+[Separate perspectives](questions.md#ask-for-separate-perspectives) put one
+question about a settled plan to several agents of a
+[research pool](questions.md#choose-agents). The owner coordinates the round.
+No agent directs another, and no call combines the answers.
+
+**One input.** The [request](../src/experiment/planning/review/perspectives/contract.rs)
+holds the version, role, instructions, question, frozen brief and selected
+excerpts. Every agent reads the same bytes and answers the same schema, so
+one stdin digest and one schema digest cover the round. Model, options and
+launch settings stay in the grant. The plan, corrections, critique, earlier
+exchanges and other agents have no field in it.
+
+**One grant.** `perspectives-v1` binds the plan revision and digest, the
+question, both digests, the ordered [recipients](../src/experiment/planning/review/perspectives/terms.rs)
+with their models, options and displayed ratings, the call count, the
+concurrency, the deadline and the operator file digest. The owner derives
+all of it again inside the admission transaction and before each launch.
+The roster is the hard limit on model calls started by `tho`.
+
+**One attempt each.** The [scheduler](../src/experiment/planning/review/perspectives/dispatch.rs)
+runs at most `max_parallel` agents, each in its own process and read-only
+workspace. A queued agent keeps the original input and deadline. Its intent
+is saved before anything starts. A second mark is saved before the prompt
+can leave, so a stopped login check is never reported as a possible charge.
+A failure stops neither its siblings nor the queue. An uncertain launch,
+cancellation or expiry stops the queue and lets running agents settle.
+
+**Replay.** The [record](../src/experiment/planning/review/perspectives/record.rs)
+keeps the logical question, each assignment and each attempt apart. Reading
+it rebuilds the input from the saved plan and validates each reply against
+the retained excerpts. Display order comes from the grant, so finishing
+order changes nothing. A reply that settles after cancellation or expiry is
+kept and never counted. Damage to a round blocks new rounds and leaves the
+plan, its assessment and its approval alone.
+
+Rounds share the execution slot, cancellation path and
+[human accounting](questions.md#account-for-a-lost-call) of the other calls.
+A lost owner's queued agents never start.
 
 ## Where decisions live
 
@@ -360,8 +410,8 @@ grant to launch that earlier assignment.
 
 [ST.1g fixtures](../src/experiment/tests/st1g.rs) pin preview identities,
 a paused journal and exact publication bytes from `f220b6a`. The daemon
-[protocol](../src/experiment/service/mod.rs) is now 8 for planning and
-cancellation messages. Planning submissions have a 256 KiB frame limit.
+[protocol](../src/experiment/service/mod.rs) moved to 8 for planning and
+cancellation messages and is now 12. Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of
 supported offline evidence is possible. Resumption still requires the

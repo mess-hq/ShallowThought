@@ -11,6 +11,9 @@ feasibility check after reopening, follow the [methodology walkthrough](methodol
 It pairs a scripted Codex planner with a scripted Claude Code reviewer
 using [these private defaults](agents.toml). The [profile tests](test_profiles.py)
 reverse the roles and exercise local edits, exports, restart and replacement.
+
+To see two agents disagree about the cause without seeing each other,
+follow the [perspectives walkthrough](perspectives-92/).
 The [earlier review session](review-92/) also includes a question about
 the synthetic results. Its archived call counts predate methodology review.
 
@@ -29,7 +32,8 @@ cached, choose an output directory that does not exist.
 cargo build --locked --release --offline
 python3 -B examples/planning/walkthrough.py target/release/tho target/planning-92
 cmp examples/planning/proposal.json target/planning-92/proposal.json
-python3 -B examples/planning/test_workflow.py target/release/tho\npython3 -B examples/planning/test_profiles.py target/release/tho
+python3 -B examples/planning/test_workflow.py target/release/tho
+python3 -B examples/planning/test_profiles.py target/release/tho
 ```
 
 Read `target/planning-92/terminal.txt` for the actual terminal conversation.

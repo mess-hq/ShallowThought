@@ -217,13 +217,27 @@ approval. Reversing the roles, using two Codex models and repeating one
 profile preserve the same decision rule. The third adapter is test-only.
 These checks measure neither live model quality nor billing.
 
+**Ask for separate explanations (ST.2i.3.1).** [Name a research pool](docs/questions.md#choose-agents)
+and type `perspectives` to put one frozen question to several agents at the
+same time. The preview counts the calls by your own cost ratings, including
+unknown ones. Answers stay separate hypotheses and change neither the plan
+nor its approval.
+
+In the [offline Sweep #92 session](examples/planning/perspectives-92/) one
+scripted agent suspects polling and another tree construction. Two calls
+return both explanations and what would weaken each. No call summarizes
+them, the cause stays unresolved and tuning stays on hold. Checks cover
+overlap, isolation, partial results and owner loss. Live answer quality
+and real cost remain unmeasured.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2i.4 | Reuse the [settings editor](src/experiment/definition/agents.rs) in `tho setup` for CLI discovery, profile creation and guided configuration. |\n| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
+| ST.2i.4 | Reuse the [settings editor](src/experiment/definition/agents.rs) in `tho setup` for CLI discovery, profile creation, pools, cost ratings and guided configuration. |
+| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 

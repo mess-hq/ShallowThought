@@ -15,6 +15,39 @@ from pathlib import Path
 MODEL = "offline-planner"
 
 
+def claim(home, kind):
+    """Number concurrent processes in the order they arrive."""
+    n = 1
+    while True:
+        try:
+            (home / f"{n}.{kind}-slot").touch(exist_ok=False)
+            return n
+        except FileExistsError:
+            n += 1
+
+
+def publish(path, data):
+    """A reader sees either no file or the whole of it."""
+    part = path.with_name(path.name + ".part")
+    part.write_bytes(data)
+    part.rename(path)
+
+
+def behavior(home, model):
+    """One agent can fail or wait while the others answer."""
+    own = home / f"mode-{model}"
+    return (own if own.exists() else home / "mode").read_text().strip()
+
+
+def wait(home, model):
+    """Announce this process, then hold its reply until the test lets go."""
+    (home / f"ready-{model}").touch()
+    until = time.monotonic() + 30
+    while not ((home / "release").exists() or (home / f"release-{model}").exists()):
+        assert time.monotonic() < until
+        time.sleep(0.01)
+
+
 def select(request):
     wanted = (
         ("handbook.md",)
@@ -270,11 +303,48 @@ def review(request, mode):
     return {"kind": "revision", "summary": "Use user-space profiles only.", "plan": plan}
 
 
+def perspective(request, model, mode):
+    """Astra suspects polling. Fable suspects construction. Sol abstains."""
+    assert set(request) == {"version", "role", "instructions", "question", "brief", "excerpts"}
+    if mode == "unknown" or model == "gpt-6.2-sol":
+        return {"kind": "unknown", "reason": "No per-thread samples were supplied, so the CPU cannot be assigned."}
+    files = {Path(x["source"]["path"]).name: x for x in request["excerpts"]}
+    tsv = files["summary.tsv"]
+    pairs = {
+        "source_id": tsv["source"]["id"], "first": 1, "last": 41,
+        "quote": "wall_s\tuser_s\tsystem_s",
+        "claim": f"Archived pairs show {archive(tsv['text'])}. They do not say where the time went.",
+    }
+    if model == "gpt-6.3-astra":
+        answer = {
+            "explanation": "Coordinator polling may dominate. The loop polls for up to 50 µs while listings are pending.",
+            "prediction": "Coordinator samples during idle waits hold most of the extra user CPU on tree.",
+            "weakened_by": "One matched tree profile with few coordinator samples during idle waits.",
+            "citations": [
+                cite(files["coordinator.rs"], "Duration::from_micros(50)", "The source snapshot caps a poll at 50 µs."),
+                pairs,
+            ],
+        }
+    else:
+        answer = {
+            "explanation": "Tree construction may dominate. Sweep builds a browsable tree while gdu keeps totals.",
+            "prediction": "Allocation and build frames hold most of the extra user CPU on tree.",
+            "weakened_by": "One matched tree profile with little time in allocation and build frames.",
+            "citations": [
+                cite(files["issue.md"], "Sweep builds a browsable tree", "The issue notes that only Sweep keeps a tree."),
+                pairs,
+            ],
+        }
+    if mode == "fabricated":
+        answer["citations"][0]["quote"] = "missing quotation"
+    return {"kind": "hypothesis", **answer}
+
+
 def emit(kind, **fields):
     print(json.dumps({"type": kind, **fields}), flush=True)
 
 
-def response(request, mode):
+def response(request, mode, model):
     role = request["role"]
     if role == "select":
         result = select(request)
@@ -286,6 +356,8 @@ def response(request, mode):
             result["ids"] = ["../outside.txt"]
     elif role == "methodology":
         result = {"version": 1, "answer": assess(request, mode)}
+    elif role == "perspective":
+        result = {"version": 1, "answer": perspective(request, model, mode)}
     elif role in ("ask", "change"):
         answer = review(request, mode)
         if mode == "fabricated":
@@ -308,21 +380,21 @@ def main():
     raw = sys.stdin.buffer.read()
     request = json.loads(raw)
     role = request["role"]
-    n = len(list(home.glob("*.stdin"))) + 1
-    mode = (home / "mode").read_text().strip()
-    (home / f"{n}.stdin").write_bytes(raw)
+    args = sys.argv[1:]
+    model = args[args.index("--model") + 1]
+    n = claim(home, "call")
+    mode = behavior(home, model)
+    publish(home / f"{n}.stdin", raw)
     assert Path.cwd().samefile(os.environ["HOME"])
     assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
     schema = Path("response.schema.json").read_bytes()
     (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
-    args = sys.argv[1:]
     assert args[:3] == ["exec", "--sandbox", "read-only"]
     assert "--ephemeral" in args and "--ignore-user-config" in args
     assert "--ignore-rules" in args and "--no-subagents" in args
     assert 'web_search="disabled"' in args and "project_doc_max_bytes=0" in args
     for feature in ("shell_tool", "unified_exec", "hooks", "plugins", "apps"):
         assert args[args.index(feature) - 1] == "--disable"
-    model = args[args.index("--model") + 1]
     assert model in (MODEL, "gpt-6.2-sol", "gpt-6.3-astra")
     assert "CLAUDE_CONFIG_DIR" not in os.environ
     assert [v for v in args if v.startswith("model_reasoning_effort=")] == (
@@ -332,24 +404,24 @@ def main():
     assert args[-6:] == ["--model", model, "--json", "--output-schema", "response.schema.json", "-"]
     assert request["version"] == (2 if role == "change" else 1)
     assert tomllib.loads(request["brief"])["kind"] == "question"
-    (home / f"{n}.process").write_text(json.dumps([os.getpid(), str(Path.cwd())]))
+    publish(home / f"{n}.process", json.dumps([os.getpid(), str(Path.cwd())]).encode())
     assert ("inventory" in request) == (role == "select")
     assert role != "select" or "excerpts" not in request
+    if mode == f"fail-{role}":
+        print("PRIVATE_DIAGNOSTIC", file=sys.stderr)
+        sys.exit(3)
     observed = "other-model" if mode == "different-model" else model
     emit("thread.started", thread_id="offline", model=observed)
     emit("turn.started")
     if mode == f"block-{role}":
-        until = time.monotonic() + 30
-        while not (home / "release").exists():
-            assert time.monotonic() < until
-            time.sleep(0.01)
+        wait(home, model)
     if mode == "oversized":
         print("x" * 70000, flush=True)
         return
     if mode == "bad-stream":
         print("invalid event PRIVATE_DIAGNOSTIC")
         return
-    result = response(request, mode)
+    result = response(request, mode, model)
     text = json.dumps(result, ensure_ascii=False)
     if mode == "malformed":
         text = "{PRIVATE_INVALID_REPLY"
