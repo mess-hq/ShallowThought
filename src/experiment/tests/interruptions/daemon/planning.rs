@@ -217,6 +217,14 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
         .unwrap()
         .details(&saved);
     assert!(view.contains("Settlement, usage and observed model unknown"));
+    // The slot no longer refuses a run. This one fails on its own input.
+    let run = f.client(SUBMIT).output().unwrap();
+    let reason = String::from_utf8(run.stderr).unwrap();
+    assert!(
+        !run.status.success() && !reason.contains("execution slot"),
+        "{reason}"
+    );
+    assert!(reason.contains("no executable go on PATH"), "{reason}");
     f.calls(&[]);
     submit(&f, "Planning started");
     let until = Instant::now() + Duration::from_secs(20);

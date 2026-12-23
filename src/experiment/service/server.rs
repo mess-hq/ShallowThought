@@ -90,6 +90,14 @@ impl Endpoint {
     }
 }
 
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        if self.identity.matches(&self.path) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 #[test]
 fn failed_bind_leaves_a_replacement_socket_alone() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
@@ -104,14 +112,6 @@ fn failed_bind_leaves_a_replacement_socket_alone() {
     let _replacement = UnixListener::bind(&path).unwrap();
     drop(guard);
     UnixStream::connect(&path).unwrap();
-}
-
-impl Drop for Endpoint {
-    fn drop(&mut self) {
-        if self.identity.matches(&self.path) {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
 }
 
 const IDLE: Duration = Duration::from_secs(600);
