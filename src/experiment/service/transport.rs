@@ -12,7 +12,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
 use serde::{Deserialize, Serialize};
 
-use super::{Error, MAX_REQUEST, MAX_RESPONSE, Reply, Request, SOCKET, invalid};
+use super::{Error, MAX_RESPONSE, Reply, Request, SOCKET, invalid};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Identity {
@@ -147,7 +147,7 @@ pub(super) fn call(
     .map_err(|_| invalid("request not sent. Use UTF-8 for managed paths"))?;
     frame.push(b'\n');
 
-    if frame.len() > MAX_REQUEST {
+    if frame.len() > request.limit() {
         return Err(invalid("request not sent. Shorten the paths or tool search list").into());
     }
 

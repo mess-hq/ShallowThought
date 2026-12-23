@@ -41,6 +41,33 @@ fn inspect(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn a_proposal_id_cannot_authorize_an_executable_plan() {
+    let tmp = investigation::project();
+    let root = tmp.path();
+    let plan = ["plan", "quoting", "--json"];
+    let before = inspect(root, &plan);
+    let proposal = format!("proposal-{}", "a".repeat(32));
+    let denied = offline(
+        root,
+        &[
+            "run",
+            "quoting",
+            "--approve-plan",
+            &proposal,
+            "--out",
+            "result",
+            "--detach",
+        ],
+    );
+    assert_eq!(denied.status.code(), Some(2), "{denied:?}");
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("--approve-plan"));
+    assert!(!root.join("result").exists());
+    assert!(!root.join("unexpected").exists());
+    assert!(!root.join(".tho").exists());
+    assert_eq!(before, inspect(root, &plan));
+}
+
+#[test]
 fn verify_rejects_conflicts_before_looking_for_a_bundle() {
     let tmp = tempfile::tempdir().unwrap();
     let help = inspect(tmp.path(), &["verify", "--help"]);

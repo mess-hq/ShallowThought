@@ -147,8 +147,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
         let code = match shelf {
             Shelf::Project => {
-                self.project_previews += 1;
-                let code = format!("{:03}{}", (self.code_draw)() % 1000, self.project_previews);
+                let code = self.fresh_code();
                 self.show(&format!(
                     "Save {file} in this project?\nType {code} to confirm, or press Enter to cancel.\n{CARET}"
                 ))?;
@@ -171,6 +170,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 Ok(false)
             }
         }
+    }
+
+    pub(super) fn fresh_code(&mut self) -> String {
+        self.project_previews += 1;
+        format!("{:03}{}", (self.code_draw)() % 1000, self.project_previews)
     }
 
     /// Reads a reusable question and notes which file it was. `None` leaves

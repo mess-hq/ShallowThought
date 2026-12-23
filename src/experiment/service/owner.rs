@@ -15,14 +15,14 @@ use super::super::{
     Error, Review,
     bundle::Material,
     investigation::synthesis::Skip,
-    process,
+    planning, process,
     recovery::{self, Next},
     store::{self, Managed, Store, now_ms},
     worker,
 };
 use super::registry::{Entry, Registry};
 use super::view::{self, Snapshot};
-use super::{Control, Reply, Request, Source, invalid};
+use super::{Control, HomeLock, Reply, Request, Source, invalid};
 
 struct Worker {
     id: String,
@@ -79,6 +79,9 @@ pub(super) struct Owner {
     build: String,
     instance: String,
     index: Registry,
+    lock: Arc<HomeLock>,
+    planning: Option<planning::Active>,
+    planning_hold: Option<planning::Hold>,
     worker: Option<Worker>,
     // These are wake-ups and transient diagnostics, never evidence. Derive
     // them again from the per-run store on every service start.
@@ -90,6 +93,10 @@ impl Drop for Owner {
     fn drop(&mut self) {
         // Even an unexpected listener error must not abandon a live child.
         // Keep the service lock until the bounded execution has settled.
+        if let Some(active) = self.planning.take() {
+            let _ = active.join();
+        }
+
         if let Some(worker) = self.worker.take() {
             let _ = worker.handle.join();
         }
@@ -97,11 +104,15 @@ impl Drop for Owner {
 }
 
 impl Owner {
-    pub fn open(home: &Path, build: &str, instance: &str) -> Result<Self, Error> {
+    pub fn open(lock: Arc<HomeLock>, build: &str, instance: &str) -> Result<Self, Error> {
         let mut owner = Self {
             build: build.to_owned(),
             instance: instance.into(),
-            index: Registry::open(home)?,
+            index: Registry::open(lock.dir())?,
+            planning: None,
+            // Inspection stays available whatever this finds.
+            planning_hold: planning::reconcile(&lock),
+            lock,
             worker: None,
             expires: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -159,6 +170,16 @@ impl Owner {
     pub fn tick(&mut self) -> Result<bool, Error> {
         let mut active = self.executing();
 
+        if self
+            .planning
+            .as_ref()
+            .is_some_and(planning::Active::finished)
+            && let Some(job) = self.planning.take()
+            && job.join().is_err()
+        {
+            self.planning_hold = planning::reconcile(&self.lock);
+        }
+
         if self.worker.as_ref().is_some_and(|w| w.handle.is_finished())
             && let Some(worker) = self.worker.take()
         {
@@ -201,10 +222,21 @@ impl Owner {
     }
 
     pub fn executing(&self) -> bool {
-        self.worker.is_some()
+        self.worker.is_some() || self.planning.is_some()
     }
 
     fn available(&self, except: Option<&str>) -> Result<(), Error> {
+        if let Some(hold) = &self.planning_hold {
+            return Err(invalid(hold.to_string()));
+        }
+
+        if let Some(job) = &self.planning {
+            return Err(invalid(format!(
+                "planning for {} holds the execution slot. Reopen it to check or cancel",
+                job.draft
+            )));
+        }
+
         if let Some(w) = &self.worker {
             return Err(invalid(format!("busy executing {}", w.id)));
         }
@@ -247,6 +279,15 @@ impl Owner {
         self.errors.remove(&worker.id);
         self.worker = Some(worker);
         Ok(())
+    }
+
+    fn plan(&mut self, job: planning::Submission) -> Result<Reply, Error> {
+        self.available(None)?;
+        let id = job.id().to_owned();
+        let active = planning::Active::start(&self.lock, job, &self.instance, &self.build)
+            .inspect_err(|_| self.planning_hold = planning::reconcile(&self.lock))?;
+        self.planning = Some(active);
+        Ok(Reply::Planning(id))
     }
 
     fn submit(
@@ -491,15 +532,49 @@ impl Owner {
         Snapshot::read(&store, executing, self.errors.get(&entry.id))
     }
 
+    // Only the request that holds the slot can be accounted for, and only
+    // while no job runs. The hold is read again from the saved record.
+    fn settle_planning(&mut self, id: String) -> Result<Reply, Error> {
+        let unsettled = matches!(
+            &self.planning_hold,
+            Some(planning::Hold::Unsettled { proposal, .. }) if *proposal == id
+        );
+
+        if self.planning.is_some() || !unsettled {
+            return Err(invalid(
+                "no unsettled planning call with that ID. Reopen the draft",
+            ));
+        }
+
+        planning::settle(&self.lock, &id)?;
+        self.planning_hold = planning::reconcile(&self.lock);
+        Ok(Reply::Planning(id))
+    }
+
     pub fn handle(&mut self, request: Request) -> Result<Reply, Error> {
         match request {
             Request::Hello | Request::Start => Err(invalid("unexpected negotiation")),
-            Request::Stop | Request::Retire => match &self.worker {
-                Some(worker) => Err(invalid(format!(
+            Request::Planning(job) => self.plan(*job),
+            Request::CancelPlanning(id) => {
+                let active = self
+                    .planning
+                    .as_ref()
+                    .filter(|a| a.id == id)
+                    .ok_or_else(|| invalid("planning no longer active. Reopen the draft"))?;
+                active.cancel()?;
+                Ok(Reply::Planning(id))
+            }
+            Request::SettlePlanning(id) => self.settle_planning(id),
+            Request::Stop | Request::Retire => match (&self.planning, &self.worker) {
+                (Some(job), _) => Err(invalid(format!(
+                    "busy planning for {}. Reopen it to cancel or wait for completion",
+                    job.draft
+                ))),
+                (None, Some(worker)) => Err(invalid(format!(
                     "busy executing {}. Wait for completion or use the original build to pause or cancel",
                     worker.id
                 ))),
-                None => Ok(Reply::Stopped),
+                (None, None) => Ok(Reply::Stopped),
             },
             Request::Submit {
                 submission,

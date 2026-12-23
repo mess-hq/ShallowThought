@@ -1,0 +1,261 @@
+"""Offline Codex executable. Its only project inputs come from stdin."""
+
+import csv
+import hashlib
+import io
+import json
+import os
+import statistics
+import sys
+import time
+import tomllib
+from decimal import Decimal
+from pathlib import Path
+
+MODEL = "offline-planner"
+
+
+def select(request):
+    wanted = (
+        ("handbook.md",)
+        if "winter hours" in request["brief"]
+        else ("issue.md", "coordinator.rs", "summary.tsv", "synthetic.md")
+    )
+    return {
+        "version": 1,
+        "ids": [
+            e["id"] for e in request["inventory"] if Path(e["path"]).name in wanted
+        ],
+    }
+
+
+def cite(file, phrase, claim):
+    line = next(
+        i for i, text in enumerate(file["text"].splitlines(), 1) if phrase in text
+    )
+    return {
+        "claim": claim,
+        "source_id": file["source"]["id"],
+        "first": line,
+        "last": line,
+        "quote": phrase,
+    }
+
+
+def archive(tsv):
+    rows = list(csv.DictReader(io.StringIO(tsv), delimiter="\t"))
+    assert len(rows) == 40
+    medians = {}
+    for fixture in ("tree", "wide"):
+        pairs = []
+        for i in range(1, 11):
+            pair = {
+                r["tool"]: r
+                for r in rows
+                if r["round"] == str(i) and r["fixture"] == fixture
+            }
+            assert set(pair) == {"gdu", "sweep"}
+            assert pair["sweep"]["unique_bytes"] == pair["gdu"]["unique_bytes"]
+            assert all(
+                (r["status"], r["phase"], r["mode"]) == ("ok", "trial", "summary")
+                for r in pair.values()
+            )
+            cpu = {
+                k: Decimal(r["user_s"]) + Decimal(r["system_s"]) for k, r in pair.items()
+            }
+            pairs.append((cpu["sweep"] - cpu["gdu"]) * 1000)
+        medians[fixture] = statistics.median(pairs)
+    return f"tree {medians['tree']:+.2f} ms and wide {medians['wide']:+.2f} ms"
+
+
+def sweep(files):
+    observations = [
+        cite(
+            files["issue.md"],
+            "about 23 ms",
+            "The issue estimates about 23 ms on tree for required filesystem checks. This is not a measured decomposition.",
+        ),
+        cite(
+            files["coordinator.rs"],
+            "Duration::from_micros(50)",
+            "The source snapshot caps a poll at 50 µs. It does not measure total spinning.",
+        ),
+        cite(
+            files["synthetic.md"],
+            "10 and 25 µs cap results are synthetic",
+            "The two shorter caps provide no measured savings. Snapshot and measured build differ.",
+        ),
+    ]
+    if "summary.tsv" in files:
+        tsv = files["summary.tsv"]
+        gap = archive(tsv["text"])
+        observations.append({
+            "claim": f"Paired median process CPU, Sweep minus gdu, {gap}. Allocated totals match within each trial pair.",
+            "source_id": tsv["source"]["id"],
+            "first": 1,
+            "last": 41,
+            "quote": "wall_s\tuser_s\tsystem_s",
+        })
+        rationale = f"Paired CPU changes sign ({gap}). Profiles can separate spinning from construction before tuning."
+        reuse = "Reuse the two fixture definitions and archived summary pairs as context only."
+        unknowns = "Polling share, unexplained CPU, access to Linux profiles and transfer beyond one VM."
+    else:
+        rationale = "The issue does not measure polling. A profile could rule it out before tuning."
+        reuse = "Use the issue and source as leads. Request matched raw measurements."
+        unknowns = "Paired CPU medians are unknown. The measurement file is missing. Profiling access is unknown."
+    return {
+        "kind": "proposal",
+        "decision": "Hold tuning. Decide whether a poll change warrants investigation.",
+        "constraints": "Keep identity and automount checks. Explain the gap before tuning.",
+        "user_statements": "The researcher asks about Linux summary CPU relative to gdu.",
+        "observations": observations,
+        "hypotheses": [
+            "Coordinator polling consumes the extra CPU.",
+            "Constructing the browsable tree dominates the difference.",
+            "Required filesystem calls explain a material share.",
+        ],
+        "unknowns": unknowns,
+        "first_test": "Profile matched Linux tree summaries, then compare with wide.",
+        "rationale": rationale,
+        "comparisons": [{
+            "vary": "Compare Sweep with gdu on tree, then repeat on wide as a contrast.",
+            "hold_fixed": "Pin both builds, worker count, host, permissions, filesystem, data, cache state and summary scope. Alternate order.",
+            "measure": "Measure paired user plus system CPU and wall time. Collect user and kernel stacks. Separate coordinator spin, tree allocation and filesystem calls. Report residual CPU as unexplained.",
+            "correctness": "Require equal allocated bytes and successful scans. Verify identity and automount checks remain enabled.",
+            "predictions": [
+                "The coordinator spends the excess in the poll loop, especially on tree.",
+                "Allocation and construction dominate while polling is negligible. Defer poll changes.",
+                "The kernel stacks and call counts explain much of the excess. Retain all checks.",
+            ],
+        }],
+        "stop": "Hold if totals differ or attribution is uncertain. If samples cannot separate spin and construction, request per-thread counters. Keep all unassigned CPU unexplained.",
+        "reuse": reuse,
+        "evaluator_work": "Pair by workload and round, check totals and map stacks without double counting.",
+        "resources": "One Linux host and one matched profile pair per workload as a feasibility check. Budget still needed.",
+        "assumptions": "Fixture contents and comparable builds can be reconstructed.",
+        "permissions": "Can the Linux host collect user and kernel profiles? Obtain approval before any run.",
+        "suggested_thresholds": "No numeric adoption threshold. Defer tuning until costs can be separated.",
+    }
+
+
+def handbook(file):
+    return {
+        "kind": "proposal",
+        "decision": "Choose the clearer place to publish winter hours.",
+        "constraints": "Keep both pages accessible.",
+        "user_statements": "Readers need to find winter hours.",
+        "observations": [cite(file, "Schedule", "The handbook links to Schedule.")],
+        "hypotheses": ["Readers use search.", "Readers follow navigation."],
+        "unknowns": "How visitors arrive.",
+        "first_test": "Observe one lookup on each route.",
+        "rationale": "The first failed step distinguishes the two routes.",
+        "comparisons": [{
+            "vary": "Search versus navigation.",
+            "hold_fixed": "Use the same page and task.",
+            "measure": "Count steps to the answer.",
+            "correctness": "Check the stated hours.",
+            "predictions": ["Search reaches the answer first.", "The link is faster."],
+        }],
+        "stop": "Reconsider if both fail.",
+        "reuse": "Use the handbook link.",
+        "evaluator_work": "Check dates and record the route.",
+        "resources": "Two example visits.",
+        "assumptions": "The page is current.",
+        "permissions": "Ask the editor to confirm the schedule.",
+        "suggested_thresholds": "None.",
+    }
+
+
+def propose(request):
+    files = {Path(x["source"]["path"]).name: x for x in request.get("excerpts", [])}
+    if "handbook.md" in files:
+        answer = handbook(files["handbook.md"])
+    elif {"issue.md", "coordinator.rs", "synthetic.md"} <= files.keys():
+        answer = sweep(files)
+    else:
+        answer = {
+            "kind": "clarification",
+            "question": "Can you paste the issue text or add it to your local project?",
+            "why": "A URL alone gives no issue contents, constraints or measurements.",
+        }
+    return {"version": 1, "answer": answer}
+
+
+def emit(kind, **fields):
+    print(json.dumps({"type": kind, **fields}), flush=True)
+
+
+def main():
+    home = Path(os.environ["CODEX_HOME"])
+    raw = sys.stdin.buffer.read()
+    request = json.loads(raw)
+    role = request["role"]
+    n = len(list(home.glob("*.stdin"))) + 1
+    mode = (home / "mode").read_text().strip()
+    (home / f"{n}.stdin").write_bytes(raw)
+    assert Path.cwd().samefile(os.environ["HOME"])
+    assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
+    schema = Path("response.schema.json").read_bytes()
+    (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
+    args = sys.argv[1:]
+    assert args[:3] == ["exec", "--sandbox", "read-only"]
+    assert "--ephemeral" in args and "--ignore-user-config" in args
+    assert "--ignore-rules" in args and "--no-subagents" in args
+    assert 'web_search="disabled"' in args and "project_doc_max_bytes=0" in args
+    for feature in ("shell_tool", "unified_exec", "hooks", "plugins", "apps"):
+        assert args[args.index(feature) - 1] == "--disable"
+    assert args[-6:] == ["--model", MODEL, "--json", "--output-schema", "response.schema.json", "-"]
+    assert request["version"] == 1 and tomllib.loads(request["brief"])["kind"] == "question"
+    assert ("inventory" in request) == (role == "select")
+    assert role != "select" or "excerpts" not in request
+    observed = "other-model" if mode == "different-model" else MODEL
+    emit("thread.started", thread_id="offline", model=observed)
+    emit("turn.started")
+    if mode == f"block-{role}":
+        until = time.monotonic() + 30
+        while not (home / "release").exists():
+            assert time.monotonic() < until
+            time.sleep(0.01)
+    if mode == "oversized":
+        print("x" * 70000, flush=True)
+        return
+    if mode == "bad-stream":
+        print("invalid event PRIVATE_DIAGNOSTIC")
+        return
+    if role == "select":
+        result = select(request)
+        if mode == "tool-request":
+            result["ids"].append(next(
+                e["id"] for e in request["inventory"] if e["path"] == "README.md"
+            ))
+        if mode == "bad-id":
+            result["ids"] = ["../outside.txt"]
+    else:
+        result = propose(request)
+        if mode == "tool-request":
+            result["answer"]["tool"] = {"name": "read", "path": "../outside.txt"}
+        if mode == "bad-citation":
+            result["answer"]["observations"][0]["source_id"] = "s999"
+        if mode == "bad-quote":
+            result["answer"]["observations"][0]["quote"] = "missing quotation"
+    text = json.dumps(result, ensure_ascii=False)
+    if mode == "malformed":
+        text = "{PRIVATE_INVALID_REPLY"
+    if mode == "long-message":
+        text = "x" * 33000
+    emit("item.completed", item={"id": "item", "type": "agent_message", "text": text})
+    emit("turn.completed", usage={"input_tokens": 23, "output_tokens": 11})
+    print("PRIVATE_DIAGNOSTIC", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        import traceback
+
+        line = traceback.extract_tb(error.__traceback__)[-1].lineno
+        Path(os.environ["CODEX_HOME"], "double-error").write_text(
+            f"{type(error).__name__} on double line {line - 1}"
+        )
+        raise

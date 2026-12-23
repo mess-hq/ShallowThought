@@ -103,6 +103,23 @@ impl Brief {
         Ok((brief, sha256))
     }
 
+    /// A frozen v1 brief must round-trip byte for byte, including defaults.
+    pub(in crate::experiment) fn frozen(bytes: &str) -> Result<Self, Error> {
+        let damaged = || invalid("invalid frozen question");
+        let file: Definition = toml::from_str(bytes).map_err(|_| damaged())?;
+        let brief = Self::new(
+            &file.question,
+            file.context.as_deref(),
+            file.review_required,
+        )?;
+
+        if brief.definition()? != bytes {
+            return Err(damaged());
+        }
+
+        Ok(brief)
+    }
+
     /// Exactly what a reusable definition contains.
     pub fn definition(&self) -> Result<String, Error> {
         toml::to_string(&Definition {
@@ -239,7 +256,10 @@ review_required = true
     #[test]
     fn a_damaged_or_unrelated_definition_is_refused_without_its_values() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("question.toml");
+        // Both a rejected value and an expected field can occur in the
+        // path. Check the diagnostic independently of that known prefix.
+        let file = dir.path().join("private-question.toml");
+        let location = format!("{}: ", file.display());
 
         for (text, expected) in [
             ("not toml", "line 1"),
@@ -262,8 +282,9 @@ review_required = true
         ] {
             std::fs::write(&file, text).unwrap();
             let error = Brief::read(&file).unwrap_err().to_string();
-            assert!(error.contains(expected), "{expected}: {error}");
-            assert!(!error.contains("private"), "{error}");
+            let message = error.strip_prefix(&location).unwrap_or(&error);
+            assert!(message.contains(expected), "{expected}: {error}");
+            assert!(!message.contains("private"), "{error}");
         }
     }
 }

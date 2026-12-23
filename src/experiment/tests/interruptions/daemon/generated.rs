@@ -278,7 +278,7 @@ fn observe(reader: impl Read, needle: &str) {
     }
 }
 
-fn terminal_pair() -> (File, File) {
+pub(super) fn terminal_pair() -> (File, File) {
     use rustix::fs::{Mode, OFlags, open};
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use std::os::unix::ffi::OsStrExt;

@@ -21,7 +21,8 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let mut outcome = Outcome::new(opening);
 
         loop {
-            let text = outcome.render(&draft, self.place.directory.as_deref());
+            let planning = self.history(&draft);
+            let text = outcome.render(&draft, self.place.directory.as_deref(), &planning.text);
             let key = self.ask(&text, CARET)?;
 
             let edited = match key.trim().to_ascii_lowercase().as_str() {
@@ -35,7 +36,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                     outcome = Outcome::stale(reason);
                     continue;
                 }
-                "l" if outcome.stale => {
+                "l" => {
                     outcome = match self.drafts.load(&draft.id) {
                         Ok(newer) => {
                             draft = newer;
@@ -43,6 +44,34 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                         }
                         Err(error) => Outcome::stale(problem("Cannot load", &error)),
                     };
+                    continue;
+                }
+                "g" if !outcome.stale => {
+                    let message = self.generate(&draft)?;
+                    outcome = if self.drafts.load(&draft.id).is_ok_and(|d| d == draft) {
+                        Outcome::new(&message)
+                    } else {
+                        Outcome::stale(format!(
+                            "{message}\nDraft changed or unavailable. Type L to reload."
+                        ))
+                    };
+                    continue;
+                }
+                "x" => {
+                    outcome.headline = match &planning.cancel {
+                        Some(id) => self.cancel_proposal(id),
+                        None => "No active planning request to cancel".into(),
+                    };
+                    continue;
+                }
+                "a" => {
+                    outcome.headline = self.account_proposal(planning.unsettled.as_deref())?;
+                    continue;
+                }
+                key if key == "v" || key.starts_with("v ") => {
+                    let details = self.view_proposal(&draft, key[1..].trim());
+                    self.show(&format!("\n{details}\n"))?;
+                    outcome.headline = "Draft".into();
                     continue;
                 }
                 "e" => self.reword(&draft.brief)?,
@@ -155,7 +184,7 @@ impl Outcome {
         }
     }
 
-    fn render(&self, draft: &Draft, here: Option<&Path>) -> String {
+    fn render(&self, draft: &Draft, here: Option<&Path>, history: &str) -> String {
         let brief = &draft.brief;
         let mut text = format!(
             "\n{} · {}\n{}",
@@ -188,7 +217,7 @@ impl Outcome {
             ));
         }
 
-        text.push_str("\nNo research has started.\n[Enter] ");
+        text.push_str(&format!("\n{history}\n[Enter] "));
         text.push_str(if self.stale { "Keep private" } else { "Finish" });
         text.push_str("   [E] Edit   [C] Add context   [R] ");
         text.push_str(if brief.review_required() {
@@ -201,6 +230,7 @@ impl Outcome {
         let more: Vec<_> = [
             (brief.context().is_some(), "[W] Rewrite context"),
             (self.stale, "[L] Load newer version"),
+            (!self.stale, "[G] Generate proposal"),
         ]
         .into_iter()
         .filter_map(|(applies, key)| applies.then_some(key))

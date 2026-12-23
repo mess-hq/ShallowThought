@@ -1,15 +1,17 @@
 //! Discovery never launches. Managed requests may start or cooperatively
 //! replace an owner, but the startup handshake contains no experiment action.
 
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::lock::unowned;
 use super::transport::{Failure, Identity, UNKNOWN, call};
 use super::{
     Error, HomeAccess, Ready, Reply, Request, SOCKET, TIMEOUT, executable, home, invalid, protocol,
@@ -148,12 +150,8 @@ enum State {
 }
 
 fn probe(dir: &Path, until: Instant) -> Result<State, Error> {
-    let lock = File::open(dir)?;
-
-    match lock.try_lock_shared() {
-        Ok(()) => return Ok(State::Offline(lock)),
-        Err(TryLockError::WouldBlock) => {}
-        Err(TryLockError::Error(e)) => return Err(e.into()),
+    if let Some(lock) = unowned(dir)? {
+        return Ok(State::Offline(lock));
     }
 
     let Ok(identity) = Identity::read(dir) else {
@@ -214,14 +212,23 @@ pub(super) fn inspect(request: &Request) -> Result<Reply, Error> {
 }
 
 pub(super) fn inspect_within(request: &Request, limit: Duration) -> Result<Reply, Error> {
-    interact(request, false, &Deadline::new(limit))
+    interact(request, false, &Deadline::new(limit), None)
 }
 
 pub(super) fn managed(request: &Request) -> Result<Reply, Error> {
-    interact(request, true, &Deadline::new(TIMEOUT))
+    interact(request, true, &Deadline::new(TIMEOUT), None)
 }
 
-fn interact(request: &Request, ensure: bool, deadline: &Deadline) -> Result<Reply, Error> {
+pub(super) fn planning(request: &Request, cancel: &AtomicBool) -> Result<Reply, Error> {
+    interact(request, true, &Deadline::new(TIMEOUT), Some(cancel))
+}
+
+fn interact(
+    request: &Request,
+    ensure: bool,
+    deadline: &Deadline,
+    cancel: Option<&AtomicBool>,
+) -> Result<Reply, Error> {
     let unsent = |e: Error| match request {
         Request::Submit { .. } => invalid(format!(
             "submission not sent ({e}). Inspect tho list before retrying"
@@ -334,6 +341,10 @@ fn interact(request: &Request, ensure: bool, deadline: &Deadline) -> Result<Repl
             request
         };
 
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(invalid("planning cancelled before dispatch"));
+        }
+
         match call(&dir, &ready.instance, action, deadline.until) {
             Ok(Reply::Changed) | Err(Failure::Before(_)) => deadline.pause()?,
             Ok(Reply::Stopped) if incompatible => continue,
@@ -349,22 +360,7 @@ fn interact(request: &Request, ensure: bool, deadline: &Deadline) -> Result<Repl
                 ));
             }
             Err(Failure::Lost(_)) => {
-                match request {
-                    Request::Control { id, .. } => {
-                        return Err(invalid(format!(
-                            "action unconfirmed. Check tho status {id} before taking another action"
-                        )));
-                    }
-                    Request::Stop => {
-                        return Err(invalid("stop unconfirmed. Check tho daemon status"));
-                    }
-                    // The owner checks the destination and submission
-                    // identity before admission, including this retry.
-                    Request::Submit { .. } if lost => return Err(invalid("reply lost again")),
-                    Request::Submit { .. } => lost = true,
-                    _ => {}
-                }
-
+                lost = request.lost_receipt(lost)?;
                 deadline.pause()?;
             }
         }

@@ -8,6 +8,7 @@ mod environment;
 mod generated;
 mod investigation;
 mod named;
+mod planning;
 
 const SUBMIT: &str = "tho run source/proposal.json --out result --detach";
 
