@@ -31,6 +31,7 @@ pub(in crate::experiment) enum Status {
     Missing { executable: String },
 }
 
+#[derive(Clone)]
 pub(in crate::experiment) struct Setup {
     original: Original,
     before: Environment,
@@ -138,7 +139,7 @@ impl Setup {
         pinned: &BTreeMap<String, Profile>,
     ) -> Result<String, Error> {
         if !profile.valid() {
-            return Err(invalid(profile.provider.info().model_help));
+            return Err(invalid("That is not a model ID this CLI accepts"));
         }
 
         let existing = self.after.agents.iter().find(|(_, l)| l.profile == profile);
@@ -178,8 +179,15 @@ impl Setup {
         });
         let base = family.map_or(provider.into(), |family| format!("{provider}-{family}"));
 
+        // Unresolved assignments can reserve names outside both catalogs.
+        let reserved = [
+            self.after.campaign_worker(),
+            self.planner(),
+            self.reviewer(),
+        ];
+        let occupied = self.after.agents.len() + pinned.len() + reserved.iter().flatten().count();
         std::iter::once(base.clone())
-            .chain((2..=self.after.agents.len() + pinned.len() + 2).map(|n| format!("{base}-{n}")))
+            .chain((2..=occupied + 1).map(|n| format!("{base}-{n}")))
             .find(free)
             .ok_or_else(|| invalid("choose a profile name"))
     }
@@ -291,10 +299,15 @@ impl Setup {
             return Err(unknown(name));
         }
 
-        // Leave a planner that already follows from the worker unstated.
+        // Returning to an inherited planner must restore the relationship too.
         match role {
             Role::Planner if name.is_none() => return Err(invalid("choose a planner")),
-            Role::Planner if name == self.planner() => {}
+            Role::Planner if name == self.before.planner() => {
+                self.after
+                    .roles
+                    .planner
+                    .clone_from(&self.before.roles.planner);
+            }
             Role::Planner => self.after.roles.planner = name.map(str::to_owned),
             Role::Reviewer => self.after.roles.methodology_reviewer = name.map(str::to_owned),
         }
@@ -312,7 +325,10 @@ impl Setup {
         }
 
         let mut next = self.after.clone();
-        next.max_elapsed_seconds = Some(seconds);
+        next.max_elapsed_seconds = match self.before.max_elapsed_seconds {
+            None if seconds == BUDGET.as_secs() => None,
+            _ => Some(seconds),
+        };
         self.adopt(next)
     }
 

@@ -85,6 +85,9 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
         if let Some(version) = &offer.version {
             self.show(&format!("{located} · {version}\n"))?;
+            // An existing command name can resolve to another copy later.
+            // Adopt the absolute path displayed for this selection.
+            setup.install(offer.provider, &offer.executable, version)?;
             return Ok(Some(offer.provider));
         }
 

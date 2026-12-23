@@ -52,8 +52,13 @@ impl Preferences {
         let mut next = self.env.clone();
         next.roles = selected.roles.clone();
 
-        // An unstated default stays unstated. A draft without a pool says
-        // nothing about which one the operator prefers.
+        // Selection resolves inherited defaults to names. Remembering those
+        // names must not pin a planner that follows the campaign worker.
+        if selected.roles.planner.as_deref() == self.env.planner() {
+            next.roles.planner.clone_from(&self.env.roles.planner);
+        }
+
+        // A draft without a pool says nothing about the operator's preference.
         if selected.roles.research_pool.is_none()
             || selected.roles.research_pool.as_deref() == self.env.research_pool()
         {
@@ -82,6 +87,11 @@ pub(super) fn rewrite(
 ) -> Result<String, Error> {
     // Replacing a profile can also change a pool that was not chosen.
     after.check(file)?;
+
+    if before == after {
+        return Ok(original.to_owned());
+    }
+
     let mut doc = original.parse::<DocumentMut>().map_err(|_| cannot_edit())?;
 
     if after.max_elapsed_seconds != before.max_elapsed_seconds {
@@ -100,8 +110,10 @@ pub(super) fn rewrite(
     }
 
     for (name, listed) in &after.agents {
-        if before.agents.get(name) != Some(listed) {
-            list(entry(&mut doc, "agents", name)?, listed)?;
+        let old = before.agents.get(name);
+
+        if old != Some(listed) {
+            list(entry(&mut doc, "agents", name)?, old, listed)?;
         }
     }
 
@@ -144,21 +156,27 @@ fn install(entry: &mut dyn TableLike, cli: &Installation) {
     assign(entry, "sandbox", cli.sandbox.as_deref());
 }
 
-fn list(entry: &mut dyn TableLike, listed: &Listed) -> Result<(), Error> {
+fn list(entry: &mut dyn TableLike, old: Option<&Listed>, listed: &Listed) -> Result<(), Error> {
     let Listed { profile, note } = listed;
     assign(entry, "provider", Some(profile.provider.info().name));
     assign(entry, "model", Some(profile.model.as_str()));
 
-    if let Some(effort) = profile.options.reasoning_effort {
-        let options = child(entry, "options", || value(InlineTable::new()))?;
-        assign(options, "reasoning_effort", Some(effort.name()));
-    } else {
-        entry.remove("options");
+    // Explicit defaults can carry comments. Only remove them when the
+    // operator actually cleared the corresponding setting.
+    if old.and_then(|l| l.profile.options.reasoning_effort) != profile.options.reasoning_effort {
+        if let Some(effort) = profile.options.reasoning_effort {
+            let options = child(entry, "options", || value(InlineTable::new()))?;
+            assign(options, "reasoning_effort", Some(effort.name()));
+        } else {
+            entry.remove("options");
+        }
     }
 
-    // An omitted rating already reads unknown.
-    let cost = (note.cost != Cost::Unknown).then(|| note.cost.name());
-    assign(entry, "cost", cost);
+    if old.map_or(Cost::Unknown, |l| l.note.cost) != note.cost {
+        let cost = (note.cost != Cost::Unknown).then(|| note.cost.name());
+        assign(entry, "cost", cost);
+    }
+
     assign(entry, "description", note.description.as_deref());
     Ok(())
 }

@@ -121,9 +121,11 @@ alone the planner may use two calls. It uses one to ask for the issue text,
 since a URL holds no measurements.
 
 The suite also races two first saves and a save against remembered
-defaults, edits the question during setup, removes the chosen CLI and pauses
-a plan before its reviewer starts. An unchanged save lets that review run.
-A private note stops it and keeps the plan.
+defaults, edits the question during setup and cancels a profile after
+choosing another CLI. It removes the chosen executable while a second copy
+stays on PATH and checks that planning stops. With a plan paused before
+review, restoring the inherited planner and time limit lets the review run.
+Changing a private note stops it and keeps the plan.
 
 ```sh
 python3 -B examples/planning/test_setup.py target/release/tho

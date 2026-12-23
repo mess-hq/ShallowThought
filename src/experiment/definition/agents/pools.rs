@@ -121,11 +121,11 @@ impl Pool {
 
         let mut seen: Vec<(&str, &Profile)> = Vec::new();
 
-        for name in &self.agents {
+        for (index, name) in self.agents.iter().enumerate() {
             let profile = catalog
                 .get(name)
                 .filter(|_| profile_name(name))
-                .ok_or_else(|| format!("{name:?} is not in [agents]"))?;
+                .ok_or_else(|| format!("member {} is not in [agents]", index + 1))?;
 
             if let Some((other, _)) = seen.iter().find(|(n, p)| n == name || *p == profile) {
                 return Err(if other == name {

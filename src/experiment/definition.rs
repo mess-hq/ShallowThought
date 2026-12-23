@@ -108,10 +108,10 @@ pub(super) fn definition<T: DeserializeOwned>(path: &Path) -> Result<(T, String)
     Ok((value, digest(&bytes)))
 }
 
-// A type mismatch quotes the rejected value, which can be private. Keep what
-// was expected. A string can contain the same words, so take the last match.
+// Type errors and unknown enum variants quote private input. Keep what was
+// expected. A string can contain the same words, so take the last match.
 fn without_value(message: &str) -> &str {
-    let quoted = ["invalid type: ", "invalid value: "];
+    let quoted = ["invalid type: ", "invalid value: ", "unknown variant "];
 
     if !quoted.iter().any(|prefix| message.starts_with(prefix)) {
         return message;

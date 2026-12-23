@@ -159,10 +159,17 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     }
 
     fn add_profile(&mut self, setup: &mut Setup, pinned: &Pinned) -> Step<Option<String>> {
-        match self.choose_cli(setup, false)? {
-            Some(provider) => self.ask_model(setup, provider, pinned),
-            None => Ok(None),
-        }
+        // A CLI is shared by every profile for its provider. Abandoning the
+        // new model must also discard any replacement chosen on the way.
+        let mut pending = setup.clone();
+        let Some(provider) = self.choose_cli(&mut pending, false)? else {
+            return Ok(None);
+        };
+        let Some(name) = self.ask_model(&mut pending, provider, pinned)? else {
+            return Ok(None);
+        };
+        *setup = pending;
+        Ok(Some(name))
     }
 
     fn ask_model(
@@ -186,7 +193,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
             match setup.add(profile, pinned) {
                 Ok(name) => return Ok(Some(name)),
-                Err(_) => self.show("That is not a model ID this CLI accepts.\n")?,
+                Err(error) => self.show(&format!("{}\n", problem("Cannot add profile", &error)))?,
             }
         }
     }
@@ -222,12 +229,15 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             "CLI version, sign-in, model access and billing",
         );
 
-        let changes = setup.changes();
+        if setup.exists() {
+            let changes = setup.changes();
 
-        if setup.exists() && !changes.is_empty() {
-            rows.push(format!("Changes\n  {}", changes.join("\n  ")));
-            rows.push("Open previews may expire and pending calls may stop. Nothing is retried or redirected.".into());
-        } else if !setup.exists() {
+            if !changes.is_empty() {
+                rows.push(format!("Changes\n  {}", changes.join("\n  ")));
+                rows.push("Open previews may expire and pending calls may stop. Nothing is retried or redirected.".into());
+            }
+        } else {
+            rows.extend(setup.cli_changes());
             rows.extend(
                 setup
                     .spares()

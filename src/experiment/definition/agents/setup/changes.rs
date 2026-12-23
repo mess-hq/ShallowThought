@@ -7,8 +7,8 @@ use crate::experiment::{escape::diagnostic, worker::Installation};
 const PATH_LIMIT: usize = 4096;
 
 impl Setup {
-    /// One line per difference from the file. Empty means nothing to save.
-    pub fn changes(&self) -> Vec<String> {
+    /// Show the exact path and version even on a first save.
+    pub fn cli_changes(&self) -> Vec<String> {
         let (before, after) = (&self.before, &self.after);
         let mut lines = Vec::new();
 
@@ -16,20 +16,29 @@ impl Setup {
             let label = provider.info().label;
 
             match before.providers.get(provider) {
-                Some(old) if old == cli => {}
+                Some(old) if old == cli => continue,
                 Some(old) => {
                     lines.push(format!("{label} CLI · {} → {}", located(old), located(cli)));
-                    let shared: Vec<_> = before
-                        .agents
-                        .iter()
-                        .filter(|(_, listed)| listed.profile.provider == *provider)
-                        .map(|(name, _)| self.reach(name))
-                        .collect();
-                    lines.extend(affects(&shared));
                 }
                 None => lines.push(format!("New {label} CLI · {}", located(cli))),
             }
+
+            let shared: Vec<_> = before
+                .agents
+                .iter()
+                .filter(|(_, listed)| listed.profile.provider == *provider)
+                .map(|(name, _)| self.reach(name))
+                .collect();
+            lines.extend(affects(&shared));
         }
+
+        lines
+    }
+
+    /// One line per difference from the file. Empty means nothing to save.
+    pub fn changes(&self) -> Vec<String> {
+        let (before, after) = (&self.before, &self.after);
+        let mut lines = self.cli_changes();
 
         for (name, listed) in &after.agents {
             match before.agents.get(name) {

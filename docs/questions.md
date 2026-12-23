@@ -132,18 +132,21 @@ and neither needs a running service. Enter alone cancels at any point.
 
 - **Setup runs nothing.** It looks for `codex` and `claude` in the absolute
   directories on your PATH and shows the file it found. With several you
-  choose. With none you can enter an absolute path. The path you saw is the
-  one saved. If that file later disappears, setup says so and waits for your
-  choice, even if another copy is on your PATH.
+  choose. With none you can enter an absolute path. When you choose a CLI,
+  the summary shows the absolute path and version to save, even if your
+  file previously named just `codex` or `claude`. If that file disappears,
+  setup waits for your choice, even if another copy is on your PATH.
+  Opening setup alone leaves existing command names unchanged.
 - **You declare the version and model.** `tho` checks only their form.
   Sign-in, model access and billing stay unknown until a request runs.
 - **One profile is enough.** The reviewer follows the planner in a fresh
   process. Naming that same profile as reviewer keeps it there when you
   change the planner.
-- **More options** hold the rest. A profile you add stays in the catalog
-  without a role. Only a profile you have not saved yet can be renamed,
-  because drafts and copies may use the others. A new model drops the old
-  rating and note.
+- **More options** hold the rest. Cancelling a new profile at the model
+  prompt also discards the CLI change you made for it. A profile you add
+  stays in the catalog without a role. You can rename a profile until you
+  save it, because drafts and copies may use saved names. A new model
+  drops the old rating and note.
 - **Shared entries name what they reach.** Changing a profile or CLI lists
   the other roles, the campaign worker and the pools that use it. The time
   limit also applies to campaigns that use these defaults.
@@ -152,7 +155,8 @@ and neither needs a running service. Enter alone cancels at any point.
 file, including your private notes. After a real edit, open previews expire
 and a call that has not started yet is not sent. The saved plan stays. Type
 `request` in its review to ask for a missing assessment. Saving without a
-change leaves the file untouched and stops nothing.
+change leaves the file untouched and stops nothing. This includes switching
+back to a planner inherited from `worker` or restoring the default time limit.
 
 **Conflicts.** If another terminal changed the settings after you opened
 them, your save is refused and theirs stays. If the question changed during

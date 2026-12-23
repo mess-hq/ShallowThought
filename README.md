@@ -235,6 +235,7 @@ Reviewer      Follows planner in a fresh process
 Limit         300 seconds shared
 Save to       /home/you/.tho/environment.toml
 Not checked   CLI version, sign-in, model access and billing
+New Codex CLI · 0.179.0 at /opt/example/bin/codex
 [A] More options   [Y] Save defaults   [Enter] Cancel
 ```
 

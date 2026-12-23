@@ -118,6 +118,54 @@ class Setup(unittest.TestCase):
         self.assertEqual(window.transcript.count("CLI version › "), 2)
         self.untouched()
 
+    def test_cancelling_a_profile_discards_its_shared_cli_change(self):
+        self.fresh(("codex", "claude"))
+        lab = self.lab
+        original = lab.bin / "codex"
+        other = lab.empty / "codex"
+        other.write_bytes(original.read_bytes())
+        other.chmod(0o700)
+        window = self.direct("1", VERSION, MODEL, "a", "3", "p", str(other), "0.180.0")
+        window.enter("", "More options")
+        summary = window.enter("", "[Y] Save defaults")
+        self.assertIn(SAVED, window.finish("y")[0])
+        settings = tomllib.loads(lab.config.read_text())
+        self.assertEqual(settings["providers"]["codex"], {
+            "executable": str(original), "cli_version": VERSION, "sandbox": "read-only",
+        })
+        self.assertEqual(settings["agents"], {"codex-sol": {"provider": "codex", "model": MODEL}})
+        self.assertIn(f"{VERSION} at {original}", summary)
+        self.assertNotIn(str(other), summary)
+        self.untouched()
+
+    def test_adopting_a_bare_command_pins_the_file_shown(self):
+        lab = self.lab
+        lab.home.mkdir(mode=0o700)
+        lab.config.write_text(
+            'version = 1\n[providers.codex]\nexecutable = "codex"\n'
+            f'cli_version = "{VERSION}"\nsandbox = "read-only"\n'
+        )
+        first = lab.bin / "codex"
+        second = lab.empty / "codex"
+        second.write_bytes(first.read_bytes())
+        second.chmod(0o700)
+        lab.env["PATH"] = f"{lab.bin}:{lab.empty}"
+        window = self.direct()
+        self.assertIn(f"Found Codex at {first}", window.transcript)
+        summary = window.enter(MODEL, "[Y] Save defaults")
+        self.assertIn(SAVED, window.finish("y")[0])
+        saved = tomllib.loads(lab.config.read_text())
+        self.assertEqual(saved["providers"]["codex"]["executable"], str(first))
+        self.assertIn(f"{VERSION} at codex → {VERSION} at {first}", summary)
+
+        first.unlink()
+        window = lab.open()
+        window.draft()
+        window.enter("g")
+        shown = window.enter("b", "configured executable unavailable")
+        self.assertNotIn(ALLOW, shown)
+        self.untouched()
+
     # Fresh home and conflicting edits.
 
     def test_two_creators_leave_one_complete_file(self):
@@ -236,6 +284,10 @@ class Setup(unittest.TestCase):
             ("version = 1\nworker = 'PRIVATE\n", "line 2"),
             ("version = 1\n[codex]\nmodel = 'PRIVATE'\n", "codex"),
             ("version = 1\nmax_elapsed_seconds = 'PRIVATE'\n", "line 2"),
+            ("version = 1\n[agents.one]\nprovider = 'PRIVATE'\n", "line 3 (provider)"),
+            ("version = 1\n[agents.one]\ncost = 'PRIVATE'\n", "line 3 (cost)"),
+            ("version = 1\n[agents.one.options]\nreasoning_effort = 'PRIVATE'\n", "line 3"),
+            ("version = 1\n[pools.solo]\nagents = ['PRIVATE']\n", "not in [agents]"),
             (None, "environment.toml"),
         ):
             with self.subTest(text=text):
@@ -348,9 +400,18 @@ class Setup(unittest.TestCase):
 
     # Interrupted review.
 
-    def paused(self):
+    def paused(self, *, inherited=False):
         lab = self.lab
-        self.configured(VERSION, MODEL)
+        if inherited:
+            lab.home.mkdir(mode=0o700)
+            lab.config.write_text(
+                'version = 1\nworker = "codex-sol"\n[providers.codex]\nexecutable = "codex"\n'
+                f'cli_version = "{VERSION}"\nsandbox = "read-only"\n[agents]\n'
+                f'codex-sol = {{provider = "codex", model = "{MODEL}"}}\n'
+                'other = {provider = "codex", model = "gpt-6.3-astra"}\n'
+            )
+        else:
+            self.configured(VERSION, MODEL)
         lab.mode("block-propose")
         window = lab.open()
         draft = window.draft()
@@ -366,6 +427,23 @@ class Setup(unittest.TestCase):
         proposal = lab.assessed(draft)["inputs"]["id"]
         self.assertEqual([c["role"] for c in lab.calls()], ["select", "propose", "methodology"])
         self.assertEqual(len(events(lab, proposal)), 2)
+
+    def test_restoring_inherited_defaults_keeps_the_granted_review(self):
+        lab = self.lab
+        draft = self.paused(inherited=True)
+        before = lab.config.read_bytes()
+        identity = lab.config.stat()
+        for moves in (("1", "other", "1", "codex-sol"), ("5", "120", "5", "300")):
+            window = self.direct("a", *moves)
+            summary = window.enter("", "[Y] Save defaults")
+            self.assertNotIn("may expire", summary)
+            self.assertIn("Nothing changed", window.finish("y")[0])
+            self.assertEqual(lab.config.read_bytes(), before)
+            after = lab.config.stat()
+            self.assertEqual((identity.st_ino, identity.st_ctime_ns), (after.st_ino, after.st_ctime_ns))
+        (lab.login / "release").touch()
+        lab.assessed(draft)
+        self.assertEqual([c["role"] for c in lab.calls()], ["select", "propose", "methodology"])
 
     def test_a_note_edit_keeps_the_plan_and_needs_a_new_request(self):
         lab = self.lab
