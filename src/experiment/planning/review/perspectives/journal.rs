@@ -195,6 +195,9 @@ pub(super) fn next(db: &Connection, proposal: &str) -> Result<i64, Error> {
 pub(in crate::experiment::planning::review) struct Rounds {
     pub(super) list: Vec<Record>,
     pub(super) problem: Option<String>,
+    /// An intact record this plan cannot verify. It may still hold the slot
+    /// and owe a person an account of its call.
+    unverified: Option<Record>,
 }
 
 impl Rounds {
@@ -225,7 +228,11 @@ impl Rounds {
                 return Err(damaged());
             }
 
-            record.belongs(review)?;
+            if let Err(error) = record.belongs(review) {
+                self.unverified = Some(record);
+                return Err(error);
+            }
+
             self.list.push(record);
         }
 
@@ -243,9 +250,10 @@ impl Rounds {
     }
 
     fn pending(&self) -> Option<&Record> {
-        self.list
-            .last()
-            .filter(|r| self.problem.is_none() && r.held())
+        self.unverified
+            .as_ref()
+            .or_else(|| self.list.last().filter(|_| self.problem.is_none()))
+            .filter(|r| r.held())
     }
 
     pub fn cancellable(&self, offline: bool) -> Option<&str> {

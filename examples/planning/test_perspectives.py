@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import sys
 import tomllib
 import unittest
@@ -36,6 +37,11 @@ research_pool = "research"
 agents = ["critic", "codex-sol"]
 max_parallel = 2
 """
+
+
+SCAN = "Why is the first scan slower?"
+REPORT = "The slowdown appears only on the first scan."
+ASIDE = "What could explain the difference?"
 
 
 def unrated(text):
@@ -366,6 +372,104 @@ class Perspectives(unittest.TestCase):
         self.assertIn("observed model unknown", details)
         # Nothing was retried or handed to another agent.
         self.assertEqual(sorted(self.asked()), sorted((SOL, ASTRA, FABLE)))
+        self.assertEqual(events(lab, self.proposal), self.history)
+
+    def test_a_brief_quote_never_replaces_a_source(self):
+        lab = self.lab
+        window = self.settle()
+        lab.mode("brief-quote", ASTRA)
+        lab.mode("brief-and-source", FABLE)
+        prompt = ask(window, "2 3")
+        self.assertIn("Basis · selected excerpts. A hypothesis must quote them.", prompt)
+        start(window, prompt)
+        record = finished(lab, self.proposal)
+        self.assertEqual([a["completion"]["validation"] for a in record["attempts"]], ["invalid_reply"] * 2)
+        window.enter("l", "0 of 2 replies · incomplete coverage · cause unresolved")
+
+    def reported(self, scope="b", context=REPORT):
+        """A settled plan that rests on the researcher's account alone."""
+        lab = self.lab
+        directory = lab.project
+        if scope == "d":
+            # The inventory has one file and the planner selects none.
+            directory = lab.base / "unrelated"
+            directory.mkdir()
+            (directory / "README.md").write_text("UNSELECTED")
+        window = lab.open(directory)
+        draft = window.draft(SCAN)
+        if context:
+            window.enter("c", "Add context")
+            window.enter(context, "Draft saved locally")
+        window.grant(window.preview(scope))
+        record = lab.assessed(draft)
+        self.assertEqual(record["selected"], [])
+        self.assertEqual([c["role"] for c in lab.calls()][:-2], ["select"] * (scope == "d"))
+        self.proposal = record["inputs"]["id"]
+        self.offset, self.checks = len(lab.calls()), len(lab.checks())
+        self.history = events(lab, self.proposal)
+        return window_at(window)
+
+    def test_a_brief_without_excerpts_supports_hypotheses_and_replays_offline(self):
+        for scope, context in (("b", REPORT), ("b", None), ("d", REPORT), ("d", None)):
+            with self.subTest(scope=scope, context=context):
+                self.fresh()
+                lab = self.lab
+                window = self.reported(scope, context)
+                field = "context" if context else "question"
+                prompt = ask(window, "all", ASIDE)
+                self.assertIn("Basis · researcher-provided brief. No excerpts were selected", prompt)
+                self.assertIn("question or context." if context else "It has no context.", prompt)
+                self.assertNotIn("selected excerpts", prompt)
+                self.assertEqual(self.spent(), (0, 0))
+                start(window, prompt)
+                record = finished(lab, self.proposal)
+                request = check_inputs(lab, record, self.offset)
+                self.assertEqual((request["excerpts"], request["question"]), ([], ASIDE))
+                self.assertEqual([a["completion"]["validation"] for a in record["attempts"]],
+                                 ["unknown", "hypothesis", "hypothesis"])
+                self.assertEqual(sorted(self.asked()), sorted((SOL, ASTRA, FABLE)))
+                shown = window.enter("l", "3 of 3 replies · 1 answered unknown · cause unresolved")
+                self.assertIn("Basis · researcher-provided brief. No source or measurement was quoted.", shown)
+                details = window.enter("perspectives 1", "It does not show that it is true.")
+                self.assertEqual(details.count(f"Checked quote · researcher-provided {field}"), 2)
+                self.assertEqual(events(lab, self.proposal), self.history)
+                window.close()
+
+                lab.stop()
+                lab.config.unlink()
+                shutil.rmtree(lab.bin)
+                shutil.rmtree(lab.project)
+                offline = lab.open(lab.empty, ("--review", self.proposal))
+                self.assertEqual(offline.enter("perspectives 1"), details)
+                self.assertEqual(self.spent(), (3, 1))
+                if (scope, context) == ("b", REPORT):
+                    self.guide(HERE.parents[1] / "docs/questions.md", "› What could explain the difference?")
+
+    def guide(self, path, start):
+        """A published transcript is a subset of this session, in order."""
+        transcript = iter(self.lab.public_transcript().splitlines())
+        blocks = [b.split("\n```")[0] for b in path.read_text().split("```text\n")[1:]]
+        excerpt, = (b for b in blocks if start in b)
+        for line in excerpt.splitlines():
+            self.assertIn(line, transcript)
+
+    def test_an_unsupported_brief_quote_never_counts(self):
+        lab = self.lab
+        window = self.reported()
+        for number, modes, expected in (
+            (1, ("wrong-field", "fabricated", "source-id"), ["invalid_reply"] * 3),
+            (2, ("round-question", "ok", "unknown"), ["invalid_reply", "hypothesis", "unknown"]),
+        ):
+            for model, mode in zip((SOL, ASTRA, FABLE), modes):
+                lab.mode(mode, model)
+            start(window, ask(window, "all", ASIDE))
+            record = finished(lab, self.proposal, number)
+            self.assertEqual([a["completion"]["validation"] for a in record["attempts"]], expected)
+            window.enter("l", ("0 of 3 replies · incomplete coverage",
+                               "2 of 3 replies · 1 answered unknown · incomplete coverage")[number - 1])
+        self.assertIn("codex-sol · invalid reply or citation", window.enter("perspectives 1", "0 of 3 replies"))
+        # Nothing was retried, corrected or handed to another agent.
+        self.assertEqual(self.spent(), (6, 2))
         self.assertEqual(events(lab, self.proposal), self.history)
 
     def test_a_refused_login_is_not_a_potentially_billed_call(self):

@@ -3,7 +3,7 @@
 
 use super::{
     super::{
-        contract::{GRANT, Reply, Validation},
+        contract::{Basis, Citation, GRANT, Material, Reply, Validation},
         record::{Exposure, Record},
     },
     plural,
@@ -50,6 +50,7 @@ impl Review {
         }
 
         lines.push(round.outcome(self));
+        lines.push(Material::of(self).describe());
         lines.push("Agents answered separately. Agreement is not an independent measurement. Use change to request a correction in your own words.".into());
         lines.extend(round.accounting(self.offline));
         lines.join("\n")
@@ -58,7 +59,15 @@ impl Review {
     /// The latest round, short enough to sit under the plan.
     pub(in crate::experiment::planning::review) fn latest_round(&self) -> Option<String> {
         if let Some(reason) = &self.rounds.problem {
-            return Some(diagnostic(reason, 512));
+            let mut shown = diagnostic(reason, 512);
+
+            if self.rounds.unsettled(self.offline).is_some() {
+                shown.push_str(
+                    "\nIts call is unsettled. Account for the process and cost. Do not retry.",
+                );
+            }
+
+            return Some(shown);
         }
 
         let round = self.rounds.list.last()?;
@@ -90,6 +99,13 @@ impl Review {
         }
 
         lines.push(round.outcome(self));
+
+        if Material::of(self).basis() == Basis::Brief {
+            lines.push(
+                "Basis · researcher-provided brief. No source or measurement was quoted.".into(),
+            );
+        }
+
         lines.push(format!(
             "Type perspectives {} for predictions, quotes and accounting.",
             round.inputs.number
@@ -134,15 +150,23 @@ impl Reply {
                 ));
 
                 for citation in citations {
-                    let o = &citation.0;
-                    lines.push(field(
-                        &format!(
-                            "{name} · claim from {} lines {}–{}",
-                            o.source_id, o.first, o.last
+                    let (origin, claim, label, quote) = match &citation.0 {
+                        Citation::Source(o) => (
+                            format!("{} lines {}–{}", o.source_id, o.first, o.last),
+                            &o.claim,
+                            "Checked quote".into(),
+                            &o.quote,
                         ),
-                        &o.claim,
-                    ));
-                    lines.push(field("Checked quote", &o.quote));
+                        Citation::Brief(p) => (
+                            format!("the brief's {}", p.field.name()),
+                            &p.claim,
+                            format!("Checked quote · researcher-provided {}", p.field.name()),
+                            &p.quote,
+                        ),
+                    };
+
+                    lines.push(field(&format!("{name} · claim from {origin}"), claim));
+                    lines.push(field(&label, quote));
                 }
             }
             Self::Unknown { reason } => {

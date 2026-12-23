@@ -1,6 +1,7 @@
 //! Settle rounds with injected replies in any order. No process starts.
 
 mod choice;
+mod citations;
 mod recovery;
 
 use std::fs;
@@ -309,7 +310,8 @@ fn a_grant_covers_exactly_the_displayed_round() {
 
 #[test]
 fn unsupported_replies_never_count_and_abstention_stays_visible() {
-    let excerpts = pooled().read().selected.clone();
+    let review = pooled().read();
+    let material = contract::Material::of(&review);
     let mut wrong = hypothesis("From the top.");
     wrong["citations"][0]["quote"] = json!("absent");
     let mut none = hypothesis("From the top.");
@@ -321,7 +323,7 @@ fn unsupported_replies_never_count_and_abstention_stays_visible() {
 
     for bad in [wrong, none, blank, extra, json!({"kind":"approve"})] {
         let text = json!({"version":1,"answer":bad}).to_string();
-        let (validation, parsed) = contract::validate(&excerpts, &text);
+        let (validation, parsed) = material.validate(&text);
         assert_eq!(validation, contract::Validation::InvalidReply, "{text}");
         assert!(parsed.is_none());
     }

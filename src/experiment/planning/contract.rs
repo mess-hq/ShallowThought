@@ -273,7 +273,7 @@ impl Comparison {
     }
 }
 
-fn prose(text: &str) -> bool {
+pub(super) fn prose(text: &str) -> bool {
     text.len() <= 1024 && !text.trim().is_empty() && reviewable(text)
 }
 

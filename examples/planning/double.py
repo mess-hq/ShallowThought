@@ -199,6 +199,35 @@ def handbook(file):
     }
 
 
+def first_scan():
+    """A plan drawn from the researcher's account alone."""
+    return {
+        "kind": "proposal",
+        "decision": "Decide whether the first scan needs a separate investigation.",
+        "constraints": "Use the same data for every scan.",
+        "user_statements": "The researcher reports a slower first scan.",
+        "observations": [],
+        "hypotheses": ["Startup work is paid once.", "The filesystem cache is cold."],
+        "unknowns": "No timing was supplied.",
+        "first_test": "Time two scans in one process.",
+        "rationale": "The second scan separates one-time work from repeated work.",
+        "comparisons": [{
+            "vary": "First versus second scan.",
+            "hold_fixed": "Same process, data and options.",
+            "measure": "Elapsed time per scan.",
+            "correctness": "Both scans report equal totals.",
+            "predictions": ["Only the first is slow.", "Both slow down on a cold cache."],
+        }],
+        "stop": "Stop if both scans take equally long.",
+        "reuse": "Nothing measured yet.",
+        "evaluator_work": "Check equal totals.",
+        "resources": "One host and one small tree.",
+        "assumptions": "The report describes one host.",
+        "permissions": "Ask before running.",
+        "suggested_thresholds": "None.",
+    }
+
+
 def userspace(plan):
     plan.update(
         constraints="Collect user-space samples only. Keep all identity and automount checks.",
@@ -234,6 +263,9 @@ def propose(request, mode):
     elif "reversing a list" in request["brief"]:
         assert not files
         answer = reversal()
+    elif "first scan" in request["brief"]:
+        assert not files
+        answer = first_scan()
     else:
         answer = {
             "kind": "clarification",
@@ -303,9 +335,42 @@ def review(request, mode):
     return {"kind": "revision", "summary": "Use user-space profiles only.", "plan": plan}
 
 
+def quote_brief(request, model, mode):
+    """Reason from the researcher's own words. A mode names one bad quote."""
+    brief = tomllib.loads(request["brief"])
+    field, quote = ("context", "only on the first scan") if "context" in brief else ("question", "first scan slower")
+    assert quote in brief[field] and "brief is the only material" in request["instructions"]
+    if mode == "wrong-field":
+        field = {"context": "question", "question": "context"}[field]
+    if mode == "round-question":
+        field, quote = "question", request["question"]
+    if mode == "fabricated":
+        quote = "missing quotation"
+    citation = {"claim": "The researcher ties the delay to the first scan.", "field": field, "quote": quote}
+    if mode == "source-id":
+        citation = {"claim": citation["claim"], "source_id": "s001", "first": 1, "last": 1, "quote": quote}
+    if mode == "unknown" or (model == "gpt-6.2-sol" and mode == "ok"):
+        return {"kind": "unknown", "reason": "The brief gives no timing for a second scan."}
+    if model == "claude-fable-5":
+        answer = {
+            "explanation": "The first scan may read cold filesystem metadata that later scans reuse.",
+            "prediction": "A first scan of a tree that was just listed should be faster.",
+            "weakened_by": "The first scan stays slow after the same tree was listed.",
+        }
+    else:
+        answer = {
+            "explanation": "The first scan may pay a one-time initialization cost.",
+            "prediction": "A second scan in the same process should be faster.",
+            "weakened_by": "The same slowdown recurs on every scan in that process.",
+        }
+    return {"kind": "hypothesis", "citations": [citation], **answer}
+
+
 def perspective(request, model, mode):
     """Astra suspects polling. Fable suspects construction. Sol abstains."""
     assert set(request) == {"version", "role", "instructions", "question", "brief", "excerpts"}
+    if not request["excerpts"]:
+        return quote_brief(request, model, mode)
     if mode == "unknown" or model == "gpt-6.2-sol":
         return {"kind": "unknown", "reason": "No per-thread samples were supplied, so the CPU cannot be assigned."}
     files = {Path(x["source"]["path"]).name: x for x in request["excerpts"]}
@@ -337,6 +402,10 @@ def perspective(request, model, mode):
         }
     if mode == "fabricated":
         answer["citations"][0]["quote"] = "missing quotation"
+    if mode in ("brief-quote", "brief-and-source"):
+        quote = {"claim": "The researcher asks about CPU.", "field": "question",
+                 "quote": tomllib.loads(request["brief"])["question"]}
+        answer["citations"] = [quote] + answer["citations"][:mode == "brief-and-source"]
     return {"kind": "hypothesis", **answer}
 
 

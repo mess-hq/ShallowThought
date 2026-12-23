@@ -343,7 +343,7 @@ construction, and the cause stays unresolved.
    shown. A change to the plan, pool, models, ratings, limits or settings
    file first needs a new preview.
 
-Every agent gets the same question, saved brief and selected excerpts in a
+Every agent gets the same question, saved brief and any selected excerpts in a
 fresh process and workspace. Nobody receives the plan, corrections, critique,
 earlier replies, your ratings and notes or the other names. A third agent
 waits for a free place under the original deadline.
@@ -352,6 +352,38 @@ Answers appear together once the round settles, in the order of the pool.
 Each gives an explanation, checked quotes, a prediction and the smallest
 observation that would weaken it, or says `unknown`. `tho` prints the replies
 side by side and makes no call to summarize them.
+
+**Ask about your own account.** You can share only the brief with **B**, or
+the planner can select no sources. The agents then reason from what you
+wrote. A hypothesis must quote your original question or context word for
+word, and `tho` labels each quote `researcher-provided`. A quote shows what
+you wrote. It does not show that it is true. With one or more excerpts, only
+checked source quotes count and a quote from the brief is refused.
+
+```text
+› What could explain the difference?
+3 independent responses requested · up to 3 model calls
+Each agent gets the same question and saved brief in its own workspace.
+Basis · researcher-provided brief. No excerpts were selected, so a hypothesis must quote your original question or context.
+A checked quote shows what you wrote. It does not show that it is true.
+› perspectives 1
+codex-sol · unknown
+  │ The brief gives no timing for a second scan.
+codex-astra · proposed explanation
+  │ The first scan may pay a one-time initialization cost.
+codex-astra · prediction
+  │ A second scan in the same process should be faster.
+codex-astra · smallest observation that would weaken it
+  │ The same slowdown recurs on every scan in that process.
+codex-astra · claim from the brief's context
+  │ The researcher ties the delay to the first scan.
+Checked quote · researcher-provided context
+  │ only on the first scan
+3 of 3 replies · 1 answered unknown · cause unresolved · plan v1 unchanged
+```
+
+These replies are scripted. The context was `The slowdown appears only on
+the first scan.` Nobody has timed a scan, so the cause stays open.
 
 **Weigh the answers yourself.** They are hypotheses. Agreement supplies no
 independent measurement. A round cannot change the plan, clear a blocker,
@@ -599,6 +631,7 @@ still has no release.
 | `cannot check planning history` | The reason follows. Preserve `drafts.sqlite3`, fix the storage problem or use the build that wrote it, then restart the owner. Nothing runs while the history is unreadable. |
 | `deadline expired`, `cancelled` or an invalid reply | Check **V** for accounting. Use **V N** for a previous proposal. A later attempt needs a new preview and grant. |
 | `damaged planning record` | Preserve the database and try an intact request by number. |
+| `used earlier citation rules` | An earlier development build saved this round about a brief without excerpts. Read it with that build. The plan and its approval still work. If its call was lost, **A** still records that you accounted for it. Request a fresh proposal to ask again. |
 | `Perspectives unavailable` | Check the reason. Fix the pool or profile in your private settings, or type `agents`. The plan is unchanged. |
 | `Review request unavailable` | Check the reason. The plan remains local. You can still inspect or approve a verified current revision without a provider. |
 | `The approval changed in another terminal` | The decision you were shown is no longer the one on record. Nothing was saved or started. Press **L**, read the plan and decide again. |

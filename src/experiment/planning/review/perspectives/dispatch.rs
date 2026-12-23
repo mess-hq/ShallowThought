@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::{
     super::{Error, invalid, planning},
     Submission,
-    contract::{Request, SCHEMA},
+    contract::Request,
     journal::Journal,
     record::damaged,
     terms::{Terms, changed},
@@ -208,7 +208,7 @@ impl Job {
             &self.path,
             &self.cancel,
             end,
-            SCHEMA,
+            self.request.material().basis().schema(),
         )?)
     }
 

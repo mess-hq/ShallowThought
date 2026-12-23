@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, Review, Role, Stamp, planning};
 use crate::experiment::{definition::agents::Seat, planning::Grant, store, worker::Launch};
-use contract::Request;
+use contract::{Material, Request};
 use record::Inputs;
 use terms::Terms;
 
@@ -32,7 +32,8 @@ impl Review {
     /// conditions apply to several agents as to one.
     pub fn check_round(&self) -> Result<(), Error> {
         self.check_turn(Role::Ask)?;
-        self.rounds.intact()
+        self.rounds.intact()?;
+        Material::of(self).quotable()
     }
 }
 

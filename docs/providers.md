@@ -116,7 +116,7 @@ whichever is shorter. Every call is read-only and may be billed.
 | [`review-ask-v1`](../src/experiment/planning/review/ask.schema.json) | 1 | Answer a question with one to eight checked citations or an explicit unknown. No design or assessment change. |
 | [`review-change-v2`](../src/experiment/planning/review/change.schema.json) | 2 | Correct the design, then review only a different validated replacement. The correction response stays v1. |
 | [`methodology-v1`](../src/experiment/planning/review/methodology.schema.json) | 1 | Explicitly request a missing assessment without revising the plan. |
-| [`perspectives-v1`](../src/experiment/planning/review/perspectives/answer.schema.json) | One per selected agent, at most 8 | Ask a [research pool](#ask-independent-agents) one question concurrently. No plan, assessment or approval change. |
+| [`perspectives-v1`](../src/experiment/planning/review/perspectives/answer.schema.json) ([without excerpts](../src/experiment/planning/review/perspectives/brief.schema.json)) | One per selected agent, at most 8 | Ask a [research pool](#ask-independent-agents) one question concurrently. No plan, assessment or approval change. |
 | Local inspection and decisions | 0 | Reopen, inspect, compare, approve or withdraw without a provider. |
 
 **Disclosure.** [Question and correction requests](../src/experiment/planning/review/contract.rs)
@@ -286,6 +286,19 @@ excerpts. Every agent reads the same bytes and answers the same schema, so
 one stdin digest and one schema digest cover the round. Model, options and
 launch settings stay in the grant. The plan, corrections, critique, earlier
 exchanges and other agents have no field in it.
+
+**One citation rule.** The frozen input settles it before consent. With one
+or more excerpts, a hypothesis needs 1–8 checked source quotes. Without any,
+it needs 1–8 quotes from the brief's `question` or `context`, checked against
+the decoded value and never its TOML spelling. The two kinds never mix. The
+instructions, schema, validation, replay and labels all follow that choice.
+If the material holds nothing visible to quote, no round starts.
+
+Rounds with excerpts kept the same request and schema bytes, so earlier ones
+still replay. A round without excerpts saved by the first development build
+of this feature cannot be rebuilt. `tho` refuses to interpret it and starts
+no new round on that plan. The stored bytes, plan, assessment and approval
+stay as they were, and an outstanding call can still be accounted for.
 
 **One grant.** `perspectives-v1` binds the plan revision and digest, the
 question, both digests, the ordered [recipients](../src/experiment/planning/review/perspectives/terms.rs)

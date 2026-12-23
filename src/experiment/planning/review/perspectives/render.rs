@@ -4,7 +4,7 @@ mod results;
 
 use super::{
     Preview, Roster,
-    contract::{GRANT, SCHEMA},
+    contract::{Basis, GRANT, Material},
     roster::Candidate,
 };
 use crate::experiment::{
@@ -182,11 +182,19 @@ impl Preview {
         checks.dedup();
         lines.extend(checks.into_iter().map(str::to_owned));
 
+        let material = self.request.material();
+
         lines.extend([
-            format!(
-                "Each agent gets the same question, saved brief and {} selected excerpts in its own workspace.",
-                self.request.excerpts.len()
-            ),
+            match material.basis() {
+                Basis::Excerpts => format!(
+                    "Each agent gets the same question, saved brief and {} selected excerpts in its own workspace.",
+                    self.request.excerpts.len()
+                ),
+                Basis::Brief => {
+                    "Each agent gets the same question and saved brief in its own workspace.".into()
+                }
+            },
+            material.describe(),
             "Not sent · the plan, corrections, critique, earlier replies, other agents, ratings and notes.".into(),
             "Answers are hypotheses. They cannot change or approve the plan.".into(),
             "No tools authorized. CLI isolation is not guaranteed. The material can contain secrets.".into(),
@@ -219,9 +227,30 @@ impl Preview {
         lines.push(format!(
             "Response schema · SHA-256 {}\n{}",
             self.inputs.schema_sha256,
-            quote(SCHEMA)
+            quote(self.request.material().basis().schema())
         ));
         Ok(lines.join("\n"))
+    }
+}
+
+impl Material<'_> {
+    /// Say whose words a checked quote comes from, before and after a round.
+    fn describe(self) -> String {
+        match self.basis() {
+            Basis::Excerpts => "Basis · selected excerpts. A hypothesis must quote them.".into(),
+            Basis::Brief => {
+                let fields = if self.has_context() {
+                    "original question or context"
+                } else {
+                    "original question. It has no context"
+                };
+
+                format!(
+                    "Basis · researcher-provided brief. No excerpts were selected, so a hypothesis must quote your {fields}.\n\
+                     A checked quote shows what you wrote. It does not show that it is true."
+                )
+            }
+        }
     }
 }
 

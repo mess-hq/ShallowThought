@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     super::{Error, Review, Stamp, invalid},
-    contract::{self, GRANT, Reply, Request, SCHEMA, Validation},
+    contract::{Basis, GRANT, Material, Reply, Request, Validation},
     terms::{Assignment, Terms},
 };
 use crate::experiment::{
@@ -42,7 +42,7 @@ impl Inputs {
             number,
             question: question.into(),
             stdin_sha256: hash(request)?,
-            schema_sha256: digest(SCHEMA.as_bytes()),
+            schema_sha256: schema_sha256(request.material().basis()),
             terms,
         })
     }
@@ -159,7 +159,7 @@ impl Record {
         let stopped = self.stop.is_some();
         let attempt = self.open(index)?;
         let validation = reply.message.as_ref().map_or(Validation::Failed, |text| {
-            contract::validate(&request.excerpts, text).0
+            request.material().validate(text).0
         });
         let done = Completion {
             elapsed_ms,
@@ -205,7 +205,9 @@ impl Record {
             .is_some_and(|id| hex(id, 32))
             && inputs.number >= 1
             && terms.consistent()
-            && inputs.schema_sha256 == digest(SCHEMA.as_bytes())
+            && Basis::ALL
+                .into_iter()
+                .any(|basis| inputs.schema_sha256 == schema_sha256(basis))
             && self.grant == inputs.grant(&self.stamp)?
             && !self.owner.is_empty()
             && !self.build.is_empty()
@@ -234,12 +236,23 @@ impl Record {
     /// against that material again, independent of today's settings.
     pub fn belongs(&self, review: &Review) -> Result<(), Error> {
         let request = Request::new(review, &self.inputs.question);
+        let material = request.material();
+        let bound = self.inputs.schema_sha256 == schema_sha256(material.basis());
         let stamp = &self.stamp;
+
+        // An earlier development build asked for source quotes here, which
+        // no reply could give. Its input can no longer be rebuilt.
+        if material.basis() == Basis::Brief && !bound {
+            return Err(invalid(
+                "this round about a brief without excerpts used earlier citation rules. Read it with the tho build that saved it. To ask again, request a fresh proposal",
+            ));
+        }
 
         let matches = stamp.source == review.source
             && review
                 .revision(stamp.revision)
                 .is_some_and(|r| r.sha256 == stamp.plan_sha256)
+            && bound
             && self.inputs.stdin_sha256 == hash(&request)?
             && self
                 .attempts
@@ -247,9 +260,10 @@ impl Record {
                 .filter_map(|a| a.completion.as_ref())
                 .all(|done| {
                     done.validation
-                        == done.message.as_ref().map_or(Validation::Failed, |text| {
-                            contract::validate(&request.excerpts, text).0
-                        })
+                        == done
+                            .message
+                            .as_ref()
+                            .map_or(Validation::Failed, |text| material.validate(text).0)
                 });
 
         if matches { Ok(()) } else { Err(damaged()) }
@@ -259,7 +273,7 @@ impl Record {
     pub fn reply(&self, index: usize, review: &Review) -> Option<Reply> {
         let attempt = self.attempts.get(index).filter(|a| !a.late)?;
         let text = attempt.completion.as_ref()?.message.as_ref().ok()?;
-        contract::validate(&review.selected, text).1
+        Material::of(review).validate(text).1
     }
 
     pub fn exposure(&self, index: usize) -> Exposure {
@@ -278,6 +292,10 @@ impl Record {
             Exposure::Unsent
         }
     }
+}
+
+fn schema_sha256(basis: Basis) -> String {
+    digest(basis.schema().as_bytes())
 }
 
 impl Assignment {

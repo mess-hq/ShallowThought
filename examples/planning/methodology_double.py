@@ -66,6 +66,14 @@ def assess(request, mode):
             consequence="One pair per workload leaves run variation unresolved. User-space samples cannot identify kernel costs.",
             repair="Check whether profiles separate polling from construction. Keep tuning on hold.",
         )
+    elif "first scan" in request["brief"]:
+        answer.update(
+            conclusion="Whether a second scan in one process is faster.",
+            limits="Nobody has timed either scan. The cause stays open.",
+            alternative="A cold filesystem cache could produce the same report.",
+            decision_test="Equal times mean the report did not reproduce.",
+        )
+        finding.update(consequence="One host says little about others.", repair="Limit the claim to this host.")
     elif not request["excerpts"]:
         answer.update(
             conclusion="A single verified counterexample disproves the universal claim.",
