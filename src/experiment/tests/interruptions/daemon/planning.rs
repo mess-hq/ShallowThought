@@ -93,6 +93,11 @@ fn submit(f: &Fixture, message: &str) {
     assert!(client.wait().unwrap().success());
 }
 
+fn latest(f: &Fixture) -> String {
+    let home = f.root.path().join(".tho");
+    Drafts::new(home).recent(1).unwrap().remove(0).id
+}
+
 fn history(f: &Fixture) -> String {
     let home = f.root.path().join(".tho");
     let draft = Drafts::new(home.clone()).recent(1).unwrap().remove(0);
@@ -148,7 +153,10 @@ fn an_unreadable_pending_planning_attempt_blocks_dispatch_but_not_inspection() {
     drop(db);
     let mut next = f.serve("");
     finish(&mut f.client("tho list"), "");
-    finish(&mut f.client(SUBMIT), "unconfirmed planning history");
+    // The row still names its draft, and the reason is no longer hidden.
+    let refusal = format!("cannot check planning history for {}", latest(&f));
+    finish(&mut f.client(SUBMIT), &refusal);
+    finish(&mut f.client(SUBMIT), "damaged planning record");
     next.stop(&f);
     f.calls(&[]);
 }
@@ -163,8 +171,9 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
     assert!(history(&f).contains("Do not retry"));
     let mut next = f.serve("");
     assert!(history(&f).contains("Do not retry"));
-    submit(&f, "holds the execution slot");
-    finish(&mut f.client(SUBMIT), "holds the execution slot");
+    let refusal = format!("planning call for {} holds the execution slot", latest(&f));
+    submit(&f, &refusal);
+    finish(&mut f.client(SUBMIT), &refusal);
     next.stop(&f);
     f.calls(&[]);
 }

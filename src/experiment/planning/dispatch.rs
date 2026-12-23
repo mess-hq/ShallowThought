@@ -22,6 +22,7 @@ use crate::experiment::{
 
 pub(in crate::experiment) struct Active {
     pub id: String,
+    pub draft: String,
     job: Arc<Job>,
     handle: JoinHandle<Result<(), Error>>,
 }
@@ -39,6 +40,7 @@ impl Active {
         let journal = Journal::admit(lock.dir(), &submission, owner, build)?;
         let deadline = start + Duration::from_secs(journal.record.inputs.seconds);
         let id = submission.inputs.id.clone();
+        let draft = submission.inputs.draft_id.clone();
         let job = Arc::new(Job {
             journal: Mutex::new(journal),
             cancel: AtomicBool::new(false),
@@ -50,7 +52,12 @@ impl Active {
         let handle = thread::Builder::new()
             .name("planning".into())
             .spawn(move || worker.run(submission.excerpts))?;
-        Ok(Self { id, job, handle })
+        Ok(Self {
+            id,
+            draft,
+            job,
+            handle,
+        })
     }
 
     pub fn cancel(&self) -> Result<(), Error> {

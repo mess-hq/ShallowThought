@@ -87,7 +87,7 @@ impl Lab {
     }
 
     // Hold the owner's lock only for the call. Readers probe it afterwards.
-    fn reconcile(&self) -> Result<bool, Error> {
+    fn reconcile(&self) -> Option<Hold> {
         reconcile(&HomeLock::held(&self.home))
     }
 
@@ -171,7 +171,7 @@ fn authorization_covers_the_job_scope_operator_transport_and_budget() {
     lab.admit(&job).unwrap();
     assert!(journal::exists(&journal::open(&lab.home).unwrap()).unwrap());
     assert!(lab.admit(&job).is_err());
-    assert!(!lab.reconcile().unwrap());
+    assert_eq!(lab.reconcile(), None);
     assert!(lab.admit(&job).is_err());
     assert_eq!(
         lab.history().unwrap().unwrap().record.stop,
@@ -252,7 +252,15 @@ fn owner_loss_fences_the_old_writer_even_if_a_late_answer_is_valid() {
         .unwrap();
     writer.save().unwrap();
     let id = writer.record.attempts[0].id.clone();
-    assert!(lab.reconcile().unwrap());
+    let hold = lab.reconcile().unwrap();
+    assert_eq!(
+        hold,
+        Hold::Unsettled {
+            draft: lab.draft.id.clone(),
+            proposal: job.inputs.id.clone(),
+        }
+    );
+    assert!(hold.to_string().contains(&lab.draft.id), "{hold}");
     writer
         .record
         .complete(

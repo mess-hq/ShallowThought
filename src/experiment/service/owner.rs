@@ -81,7 +81,7 @@ pub(super) struct Owner {
     index: Registry,
     lock: Arc<HomeLock>,
     planning: Option<planning::Active>,
-    planning_uncertain: bool,
+    planning_hold: Option<planning::Hold>,
     worker: Option<Worker>,
     // These are wake-ups and transient diagnostics, never evidence. Derive
     // them again from the per-run store on every service start.
@@ -110,9 +110,8 @@ impl Owner {
             instance: instance.into(),
             index: Registry::open(lock.dir())?,
             planning: None,
-            // Leave inspection available. If a held row cannot be checked,
-            // the owner cannot safely assign the slot to another process.
-            planning_uncertain: planning::reconcile(&lock).unwrap_or(true),
+            // Inspection stays available whatever this finds.
+            planning_hold: planning::reconcile(&lock),
             lock,
             worker: None,
             expires: BTreeMap::new(),
@@ -178,7 +177,7 @@ impl Owner {
             && let Some(job) = self.planning.take()
             && job.join().is_err()
         {
-            self.planning_uncertain = planning::reconcile(&self.lock).unwrap_or(true);
+            self.planning_hold = planning::reconcile(&self.lock);
         }
 
         if self.worker.as_ref().is_some_and(|w| w.handle.is_finished())
@@ -227,16 +226,15 @@ impl Owner {
     }
 
     fn available(&self, except: Option<&str>) -> Result<(), Error> {
-        if self.planning_uncertain {
-            return Err(invalid(
-                "unconfirmed planning history holds the execution slot. Preserve the private home and account for outstanding work before retrying",
-            ));
+        if let Some(hold) = &self.planning_hold {
+            return Err(invalid(hold.to_string()));
         }
 
-        if self.planning.is_some() {
-            return Err(invalid(
-                "planning holds the execution slot. Reopen the draft and check its status",
-            ));
+        if let Some(job) = &self.planning {
+            return Err(invalid(format!(
+                "planning for {} holds the execution slot. Reopen it to check or cancel",
+                job.draft
+            )));
         }
 
         if let Some(w) = &self.worker {
@@ -287,9 +285,7 @@ impl Owner {
         self.available(None)?;
         let id = job.id().to_owned();
         let active = planning::Active::start(&self.lock, job, &self.instance, &self.build)
-            .inspect_err(|_| {
-                self.planning_uncertain = planning::reconcile(&self.lock).unwrap_or(true);
-            })?;
+            .inspect_err(|_| self.planning_hold = planning::reconcile(&self.lock))?;
         self.planning = Some(active);
         Ok(Reply::Planning(id))
     }
@@ -549,15 +545,16 @@ impl Owner {
                 active.cancel()?;
                 Ok(Reply::Planning(id))
             }
-            Request::Stop | Request::Retire if self.planning.is_some() => Err(invalid(
-                "busy planning. Reopen the draft to cancel or wait for completion",
-            )),
-            Request::Stop | Request::Retire => match &self.worker {
-                Some(worker) => Err(invalid(format!(
+            Request::Stop | Request::Retire => match (&self.planning, &self.worker) {
+                (Some(job), _) => Err(invalid(format!(
+                    "busy planning for {}. Reopen it to cancel or wait for completion",
+                    job.draft
+                ))),
+                (None, Some(worker)) => Err(invalid(format!(
                     "busy executing {}. Wait for completion or use the original build to pause or cancel",
                     worker.id
                 ))),
-                None => Ok(Reply::Stopped),
+                (None, None) => Ok(Reply::Stopped),
             },
             Request::Submit {
                 submission,
