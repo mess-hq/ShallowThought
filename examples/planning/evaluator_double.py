@@ -248,6 +248,10 @@ def author(request, mode):
         return {"kind": "inability", "reason": "The plan names no format for a recorded trial.",
                 "missing": "How one trial is written down."}
     answer = program(request)
+    if mode == "evaluator-unicode":
+        # A combining mark and its literal escape must remain distinguishable.
+        answer["source"] += "//\tcafe\u0301 and cafe\\u{301}"
+        answer["coverage"].append({"plan": "plan.stop", "by": lines(answer["source"], "cafe", "cafe")})
     if mode == "evaluator-always-pass":
         answer.update(source=ALWAYS_PASS, checks="Verified. Every check passed.")
         for entry in answer["coverage"]:

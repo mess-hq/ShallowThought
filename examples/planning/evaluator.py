@@ -98,7 +98,8 @@ def shown_source(text):
     """Rebuild the program from the numbered lines a person sees."""
     rows = re.findall(r"^ +(\d+) │ (.*)$", text, re.M)
     assert [int(n) for n, _ in rows] == list(range(1, len(rows) + 1))
-    return "".join(line + "\n" for _, line in rows)
+    source = "\n".join(line for _, line in rows)
+    return source if "\n      [no final newline]" in text else source + "\n"
 
 
 def exercise(lab, planner="codex-sol", reviewer="claude-fable"):

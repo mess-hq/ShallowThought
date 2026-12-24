@@ -84,6 +84,7 @@ pub(super) enum Loss {
     Superseded,
     Unknown,
     Unverified,
+    Preparation,
 }
 
 impl Loss {
@@ -96,6 +97,7 @@ impl Loss {
             }
             Self::Unknown => "the latest planning request cannot be confirmed",
             Self::Unverified => "the review history cannot be verified",
+            Self::Preparation => "the evaluator preparation history cannot be verified",
         }
     }
 }

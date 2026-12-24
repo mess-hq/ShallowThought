@@ -194,7 +194,7 @@ pub(in crate::experiment) fn settle(owner: &HomeLock, id: &str) -> Result<(), Er
 
 // Losing an intent is different from stopping between two settled calls.
 fn interrupted(home: &Path) -> Result<Option<Hold>, Error> {
-    let Some(db) = Drafts::new(home.into()).history()? else {
+    let Some(mut db) = Drafts::new(home.into()).history()? else {
         return Ok(None);
     };
 
@@ -213,7 +213,7 @@ fn interrupted(home: &Path) -> Result<Option<Hold>, Error> {
             return Ok(Some(hold));
         }
 
-        return review::evaluator::reconcile(&db, home);
+        return review::evaluator::reconcile(&mut db);
     };
 
     let mut journal = Journal {

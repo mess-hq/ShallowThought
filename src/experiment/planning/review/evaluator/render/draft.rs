@@ -63,7 +63,7 @@ impl Review {
             };
         };
 
-        let mut lines = vec![record.title(), self.standing(record)];
+        let mut lines = vec![record.title(self.offline), self.standing(record)];
 
         // The digests above were checked against these bytes on this read.
         match (record.evaluator(self), part) {
@@ -107,6 +107,11 @@ impl Review {
             .iter()
             .flat_map(|record| record.accounting(self))
             .collect();
+
+        if let Some(active) = self.preparations.unlisted() {
+            lines.push(active.pending_cost(self));
+        }
+
         lines.extend(
             self.preparations
                 .problem
@@ -239,18 +244,18 @@ impl Review {
 impl Record {
     fn headline(&self, review: &Review) -> String {
         if self.draft.is_some() {
-            self.title()
+            self.title(review.offline)
         } else {
             self.outcome(review)
         }
     }
 
-    fn title(&self) -> String {
+    fn title(&self, offline: bool) -> String {
         let name = self.name();
 
         if self.draft.is_some() {
             format!("{name} · {UNCHECKED}")
-        } else if self.held() {
+        } else if self.blocks(offline) {
             format!("{name} · No evaluator draft yet")
         } else {
             format!("{name} · No evaluator draft")

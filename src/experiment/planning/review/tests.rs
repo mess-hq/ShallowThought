@@ -200,10 +200,10 @@ fn review_upgrades_only_on_write_and_approval_and_replay_need_no_provider() {
     fs::remove_file(lab.home.join("environment.toml")).unwrap();
     let view = lab.read();
     let preview = view.confirm(Choice::Approve, true).unwrap();
-    assert_eq!(lab.version(), 7);
+    assert_eq!(lab.version(), 8);
     assert!(view.handoff().is_err());
     let id = preview.commit(&lab.home).unwrap();
-    assert_eq!(lab.version(), 7);
+    assert_eq!(lab.version(), 8);
     let saved = lab.read();
     let ready = saved.handoff().unwrap();
     assert_eq!(ready.decision.actor, decision::Actor::LocalHuman);

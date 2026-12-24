@@ -41,7 +41,7 @@ impl Record {
     }
 
     fn advice(&self, review: &Review) -> &'static str {
-        if self.held() {
+        if self.blocks(review.offline) {
             return if review.offline || self.stop == Some(Stop::Uncertain) {
                 "type A to account for the lost call. Nothing is retried."
             } else {
@@ -107,6 +107,17 @@ impl Record {
             Validation::Failed => "provider attempt failed",
             _ => "reply refused",
         }
+    }
+
+    /// A gap prevents replay against the plan. Restrict this to the facts
+    /// the active record can establish on its own.
+    pub(super) fn pending_cost(&self, review: &Review) -> String {
+        let billed = usize::from(self.exposure() == Exposure::Possible);
+        format!(
+            "{} · {} · Potentially billed {billed} · billed amount unknown",
+            self.inputs.id,
+            self.state(review.offline)
+        )
     }
 
     pub(super) fn accounting(&self, review: &Review) -> Vec<String> {

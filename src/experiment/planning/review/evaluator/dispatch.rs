@@ -101,21 +101,20 @@ impl Job {
         state.watched = Instant::now();
         let record = &state.journal.record;
 
-        if !record.held()
-            || record.retired.is_some()
-            || !matches!(state.journal.loss(), Ok(Some(_)))
-        {
+        if !record.held() || record.retired.is_some() {
             return;
         }
 
-        let retired = state.journal.update(|record, _, loss| match loss {
-            Some(reason) => record.retire(reason, now_ms()?).map(|()| true),
-            None => Ok(false),
-        });
+        let Ok(Some(reason)) = state.journal.observe_loss() else {
+            return;
+        };
 
-        if matches!(retired, Ok(true)) {
-            self.cancel.store(true, Ordering::Release);
-        }
+        // The loss is already on disk. Stop even if this checkpoint fails.
+        // Settlement independently rechecks the approval and history.
+        self.cancel.store(true, Ordering::Release);
+        let _ = state
+            .journal
+            .update(|record, _, _| record.retire(reason, now_ms()?));
     }
 
     pub fn run(&self) -> Result<(), Error> {

@@ -293,7 +293,7 @@ pub(super) fn source(excerpt: &Excerpt) -> String {
         super::digest(text.as_bytes()),
     );
 
-    rendered.push_str(&numbered(text, s.first));
+    rendered.push_str(&numbered(&displayed(text), s.first));
 
     if !text.ends_with('\n') {
         rendered.push_str("\n      [no final newline]");
@@ -302,12 +302,13 @@ pub(super) fn source(excerpt: &Excerpt) -> String {
     rendered
 }
 
-/// Every line on its own row, beginning with a line break.
+/// Number already escaped excerpts or validated evaluator source. Escaping
+/// the latter again would change valid UTF-8 such as combining accents.
 pub(super) fn numbered(text: &str, first: usize) -> String {
     text.split_inclusive('\n')
         .enumerate()
         .map(|(offset, line)| {
-            let visible = displayed(line.trim_end_matches('\n'));
+            let visible = line.trim_end_matches('\n');
             format!("\n  {:>3} │ {visible}", first + offset)
         })
         .collect()

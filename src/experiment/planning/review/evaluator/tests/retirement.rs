@@ -135,9 +135,9 @@ fn a_withdrawal_during_the_call_keeps_the_late_reply_as_history() {
     let lab = approved();
     let (mut journal, request) = admit(&lab, &granted(&lab)).unwrap();
     begin(&mut journal);
-    assert_eq!(journal.loss().unwrap(), None);
+    assert_eq!(journal.observe_loss().unwrap(), None);
     let id = lab.decide(Choice::Withdraw);
-    assert_eq!(journal.loss().unwrap(), Some(Loss::Withdrawn));
+    assert_eq!(journal.observe_loss().unwrap(), Some(Loss::Withdrawn));
 
     // Withdrawal does not free the slot. The call may still be running.
     assert!(!idle(&lab.db()).unwrap());
@@ -147,6 +147,7 @@ fn a_withdrawal_during_the_call_keeps_the_late_reply_as_history() {
     settle(&mut journal, &request, reply(&draft()));
     assert!(idle(&lab.db()).unwrap());
     assert_historical(&lab, "a later decision replaced it");
+    assert_eq!(journal.record.retired.unwrap().reason, Loss::Reapproved);
     assert!(!journal.record.counted());
     assert_eq!(journal.record.exposure(), Exposure::Possible);
     let history = lab.read().history();

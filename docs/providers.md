@@ -194,9 +194,11 @@ confirmed review-only grant. Neither recovery nor inspection retries a call.
 
 **Storage and handoff.** Service protocol 11 and draft format 5 kept
 older writers from bypassing the review requirement. Protocol 12 and
-format 6 add perspectives rounds, and protocol 13 and format 7 evaluator
-preparations, so an older build cannot overlook one that holds the slot or
-withdraw an approval without stopping it. Run formats are unchanged. New proposals use planning record v2 and new review events
+format 6 added perspectives rounds. Protocol 13 and format 7 introduced
+evaluator preparations. Format 8 tracks the active preparation separately
+so losing its row cannot free the slot. A busy format 7 home can still
+settle its attempt before upgrading. Run formats are unchanged.
+New proposals use planning record v2 and new review events
 use v2. Original planning and review v1 bytes and identities still replay.
 Old `codex-planning-v1` and `codex-review-change-v1` grants have no reviewer
 allowance. Protocol 10 introduced the displayed approval guard and format
@@ -303,9 +305,12 @@ An evaluator carries one Go source as text, its proposed checks and claims,
 expected inputs with units, missing-data handling and a coverage list. Each
 comparison's `hold_fixed`, `measure` and `correctness`, plus `plan.stop`,
 must map to existing source lines or a named duty of the experiment owner.
-Unknown, repeated or missing fields and references, impossible lines and
-hidden characters are refused. This establishes shape only. No type here
-converts a draft into something a launcher, compiler or project accepts.
+Several coverage entries can name the same reference. For example, a
+measurement may need both an owner duty and a source check. Unknown,
+duplicate or missing JSON fields, unknown or missing plan references,
+impossible line ranges and hidden control characters are refused.
+This establishes shape only. No type here converts a draft into something
+a launcher, compiler or project accepts.
 
 **Admission.** One immediate transaction on `drafts.sqlite3` loads the
 review, derives `handoff()` and compares it with the preview. It checks the
@@ -318,9 +323,9 @@ digests, and the effective evaluator review requirement.
 **Where delivery becomes uncertain.** The
 [owner's last act](../src/experiment/planning/review/evaluator/dispatch.rs)
 before a prompt can leave is another immediate transaction. It derives
-`handoff()` and rechecks the settings, cancellation and deadline, then saves
-`sent_ms`. SQLite orders it against a withdrawal, draft edit or newer
-request, which use the same database.
+`handoff()` and rechecks the preparation history, settings, cancellation and
+deadline, then saves `sent_ms`. SQLite orders it against a withdrawal, draft
+edit or newer request, which use the same database.
 
 | The approval ends | Result |
 | --- | --- |
@@ -329,8 +334,10 @@ request, which use the same database.
 
 Codex receives the prompt when it launches, so for Codex this transaction
 comes before launch. For Claude Code it follows the login check. Settlement
-derives `handoff()` once more. A reply that arrives after the approval ended,
-a cancellation or the deadline is saved as late and never becomes current.
+checks the history and derives `handoff()` once more. The owner signals
+cancellation as soon as it sees a lost approval or damaged history, even if
+it cannot save that observation. A late reply stays in history and never
+becomes current.
 
 **Status is derived on every read.** A draft is current only while
 `handoff()` returns the decision ID and SHA-256 in its basis. A new decision
@@ -345,8 +352,12 @@ reply again and compares every digest. A separate head names the newest
 preparation. If a row, link or head disagrees, preparation stops for that
 plan and nothing older stands in. The plan and its approval stay readable.
 
-A lost owner before the first intent owes nothing. After it, the attempt
-holds the slot until [someone accounts for it](questions.md#account-for-a-lost-call).
+**Recovery.** The [slot record](../src/experiment/planning/review/evaluator/journal/slot.rs)
+binds the active preparation ID, draft ID and digest in the same transaction
+as each checkpoint. A missing or inconsistent active record blocks the
+slot. A damaged history head alone still permits [accounting](questions.md#account-for-a-lost-call)
+for an independently verified attempt. Accounting leaves the damaged
+history untouched. A lost owner before the first attempt owes nothing.
 A client that disconnects changes nothing.
 
 ## Ask independent agents

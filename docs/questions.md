@@ -533,6 +533,13 @@ and name the smallest missing fact. Nothing is retried. Another attempt
 needs a new preview and code, and may be billed. Once an approval has a
 draft, `prepare` opens it and sends nothing.
 
+If the owner disappears before starting an attempt, type `prepare` to
+preview a fresh request. Confirming it closes the abandoned preparation.
+If an attempt had started, [account for the lost call](#account-for-a-lost-call)
+first. A damaged preparation history still allows **A** when the active
+attempt can be verified independently. If the attempt itself is missing
+or cannot be verified, preserve the private home. The slot stays blocked.
+
 **Withdrawing retires future use and keeps the record.**
 
 | When you withdraw | What happens |
@@ -675,7 +682,7 @@ call records and local decisions. Perspectives rounds have records of
 their own with one attempt per agent. So has each evaluator preparation,
 including the exact program its author returned. A separate reference names the latest
 request of each draft. Keep that database private. A write upgrades older
-storage to version 7 in a transaction, preserving the original planning
+storage to version 8 in a transaction, preserving the original planning
 and review bytes. While an earlier owner still has a call in the slot, you
 can save drafts and the upgrade waits until that call settles or you
 account for it. New review grants and decisions wait for that upgrade. Reading alone

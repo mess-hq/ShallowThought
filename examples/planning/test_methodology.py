@@ -397,7 +397,7 @@ class Methodology(unittest.TestCase):
         self.assertEqual(result[-1]["stamp"]["plan_sha256"], result[0]["stamp"]["plan_sha256"])
         self.assertEqual(result[-1]["entry"]["decision"]["action"]["approve"]["assessment"], ref)
         with lab.connection() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (7,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (8,))
         self.assertEqual([r["role"] for r in lab.calls()], ["methodology"])
 
     def test_swapped_assessment_cannot_back_a_pending_approval(self):

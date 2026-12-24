@@ -102,6 +102,12 @@ impl Record {
             && (self.outstanding() || (self.attempt.is_none() && self.stop.is_none()))
     }
 
+    /// A fresh confirmation starts a successor, which closes an abandoned
+    /// admission before taking the slot. Only an attempt needs accounting.
+    pub fn blocks(&self, offline: bool) -> bool {
+        self.held() && (!offline || self.outstanding())
+    }
+
     /// Without its owner nothing more starts. An open attempt may have been
     /// billed, so a person has to account for it.
     pub fn interrupted(&self) -> Option<Stop> {

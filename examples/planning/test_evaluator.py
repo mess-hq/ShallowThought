@@ -280,6 +280,56 @@ class Terminals(Case):
         self.assertEqual(self.spent(), (1, 0))
 
 
+class DispatchChecks(Case):
+    def test_head_lost_during_login_stops_before_sending(self):
+        lab = self.lab
+        lab.profiles("claude-opus", "codex-sol")
+        window = self.approved()
+        lab.mode(f"block-check-{self.checks + 1}")
+        start(window, ask(window))
+        until(lambda: self.spent() == (0, 1))
+        with lab.connection() as db:
+            self.assertEqual(db.execute("DELETE FROM preparation_heads").rowcount, 1)
+        window.enter("evaluator", "damaged evaluator record")
+        (lab.login / "release").touch()
+        record = finished(lab, self.proposal)
+        self.assertEqual(self.spent(), (0, 1), "Prompt sent despite unreadable preparation history")
+        self.assertIsNone(record["attempt"]["sent_ms"])
+
+    def test_withdrawal_cancels_even_when_retirement_write_fails(self):
+        window = self.approved()
+        lab = self.lab
+        lab.mode("block-evaluator")
+        start(window, ask(window))
+        until(lambda: self.spent() == (1, 0))
+        # Refuse a retirement checkpoint but allow the final settlement.
+        with lab.connection() as db:
+            db.execute("""CREATE TRIGGER hold_watch BEFORE UPDATE ON preparations
+                WHEN instr(CAST(NEW.body AS TEXT), '"completion":null') > 0
+                BEGIN SELECT RAISE(ABORT, 'offline checkpoint'); END""")
+        confirm(window, "withdraw")
+        # Wait for cancellation without ever unblocking the scripted author.
+        record = finished(lab, self.proposal)
+        self.assertTrue(record["attempt"]["late"])
+        self.assertEqual(record["attempt"]["completion"]["status"], "cancelled")
+        self.assertEqual(record["retired"]["reason"], "withdrawn")
+        window.enter("evaluator history", "Potentially billed 1")
+        self.assertEqual(self.spent(), (1, 0))
+
+    def test_numbered_source_reconstructs_the_recorded_bytes(self):
+        window = self.approved()
+        self.lab.mode("evaluator-unicode")
+        record = self.drafted(window)
+        _, answer = check_draft(self.lab, record, self.calls + 1, self.approval())
+        comment = "//\tcafe\u0301 and cafe\\u{301}"
+        self.assertTrue(answer["source"].endswith(comment))
+        view = window.enter("evaluator source", "[no final newline]")
+        visible = shown_source(view).encode()
+        self.assertEqual(visible, answer["source"].encode())
+        self.assertEqual(sha(visible), record["draft"]["source_sha256"])
+        window.enter("evaluator refs", comment)
+
+
 class Retirement(Case):
     def test_a_draft_stays_readable_and_never_returns_after_reapproval(self):
         window = self.approved()
@@ -388,23 +438,22 @@ class Retirement(Case):
         lab.mode("block-evaluator")
         start(window, ask(window))
         until(lambda: self.spent() == (1, 0))
-        # Keep the owner from noticing the withdrawal while the call runs.
-        # The reply then settles by itself against the newer decision.
-        with lab.connection() as db:
-            db.execute("""
-                CREATE TRIGGER hold_watch BEFORE UPDATE ON preparations
-                WHEN instr(CAST(NEW.body AS TEXT), '"completion":null') > 0
-                BEGIN SELECT RAISE(ABORT, 'offline checkpoint'); END
-            """)
         confirm(window, "withdraw")
         confirm(window)
         (lab.login / "release").touch()
         record = finished(lab, self.proposal)
         self.assertTrue(record["attempt"]["late"])
-        self.assertEqual(record["retired"]["reason"], "reapproved")
-        self.assertTrue(record["draft"])
+        # The watcher can win the race with the reply. The Rust retirement
+        # test separately delivers a valid reply after reapproval.
+        history = window.enter("evaluator history", "Potentially billed 1")
+        if record["attempt"]["completion"]["status"] == "cancelled":
+            self.assertIn(record["retired"]["reason"], ("withdrawn", "reapproved"))
+            self.assertIsNone(record["draft"])
+        else:
+            self.assertEqual(record["retired"]["reason"], "reapproved")
+            self.assertTrue(record["draft"])
+            self.assertIn("Not counted", history)
         self.assert_historical(window, "a later decision replaced it")
-        self.assertIn("Potentially billed 1", window.enter("evaluator history", "Not counted"))
         ask(window)
         window.enter("", "Cancelled. No request sent.")
         self.assertEqual(self.spent(), (1, 0))
@@ -479,6 +528,89 @@ class Recovery(Case):
         self.assertEqual((record["stop"], record["attempt"]["completion"]["status"]), ("expired", "timeout"))
         self.assertIn("Plan v1 · approved", window.enter("l"))
         self.assertEqual(self.spent(), (2, 0))
+
+    def lose_owner(self):
+        window = self.approved()
+        lab = self.lab
+        lab.stop()
+        lab.mode("block-evaluator")
+        with owner(lab):
+            start(window, ask(window))
+            until(lambda: (lab.login / "ready-offline-planner").exists())
+            held, record = preparations(lab, self.proposal)[0]
+            self.assertTrue(held and record["attempt"]["sent_ms"] is not None)
+        return window
+
+    def release_orphan(self):
+        (self.lab.login / "release").touch()
+        self.orphaned()
+
+    def check_slot(self, statement):
+        self.lose_owner()
+        self.addCleanup(self.release_orphan)
+        lab = self.lab
+        with lab.connection() as db:
+            self.assertEqual(db.execute(statement).rowcount, 1)
+        self.assertEqual(lab.daemon("start").returncode, 0)
+        other = lab.open()
+        other.draft("A different question?")
+        answer = other.enter(code(other.preview("b")))
+        if "Planning started" in answer:
+            until(lambda: self.spent()[0] > 1)
+        roles = [req["role"] for req in lab.calls()[self.calls:]]
+        self.assertEqual(roles, ["evaluator"], "Second request started before accounting")
+        self.assertIn("execution slot stays blocked", answer)
+        self.assertIn(self.draft, answer)
+
+    def test_lost_worker_with_cleared_held_flag(self):
+        self.check_slot("UPDATE preparations SET held=0 WHERE held=1")
+
+    def test_lost_worker_with_missing_attempt(self):
+        self.check_slot("DELETE FROM preparations WHERE held=1")
+
+    def test_intact_lost_call_can_be_accounted_for_without_a_head(self):
+        window = self.lose_owner()
+        lab = self.lab
+        with lab.connection() as db:
+            self.assertEqual(db.execute("DELETE FROM preparation_heads").rowcount, 1)
+        self.assertEqual(lab.daemon("start").returncode, 0)
+        try:
+            window.enter("evaluator history", "owner lost")
+        finally:
+            self.release_orphan()
+        prompt = window.enter("a", "to record it")
+        window.enter(code(prompt, "record"), "Accounting recorded")
+        window.enter("evaluator history", "Potentially billed 1")
+        window.enter("prepare", "Evaluator preparation unavailable")
+        self.assertEqual(self.spent(), (1, 0))
+        with lab.connection() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM preparation_heads").fetchone(), (0,))
+        other = lab.open()
+        rival = other.draft("A different question?")
+        other.grant(other.preview("b"))
+        lab.settled(rival)
+
+    def test_pre_intent_loss_offers_a_usable_next_step(self):
+        window = self.approved()
+        lab = self.lab
+        lab.stop()
+        with owner(lab):
+            prompt = ask(window)
+            self.block_intent()
+            start(window, prompt)
+            self.assertIsNone(preparations(lab, self.proposal)[0][1]["attempt"])
+        with lab.connection() as db:
+            db.execute("DROP TRIGGER hold_intent")
+        view = window.enter("evaluator", "stopped before an agent started")
+        self.assertNotIn("type A to account", view)
+        self.assertIn("type prepare", view)
+        self.assertEqual(self.spent(), (0, 0))
+        # Confirming a fresh preview starts the successor and closes the old intent.
+        self.drafted(window, 2)
+        first = finished(lab, self.proposal)
+        self.assertEqual(first["stop"], "interrupted")
+        self.assertIsNone(first["attempt"])
+        self.assertEqual(self.spent(), (1, 0))
 
 
 class Offline(Case):

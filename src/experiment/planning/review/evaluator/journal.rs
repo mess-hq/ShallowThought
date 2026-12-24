@@ -3,22 +3,27 @@
 //! the write transaction that records it. A withdrawal uses the same
 //! database lock, so exactly one of the two comes first.
 
+mod slot;
+
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
 use super::{
     super::{Error, Review, invalid, journal as events, planning},
     Submission,
     basis::Loss,
     contract::Request,
-    record::{Record, damaged, unsettled},
+    record::{Record, damaged},
 };
 use crate::experiment::{
-    planning::{Hold, digest, record::Stop},
+    planning::{digest, record::Stop},
     session::drafts,
     store::now_ms,
 };
+
+pub(in crate::experiment) use slot::held;
+pub(in crate::experiment::planning) use slot::{held_draft, reconcile, settle};
 
 const LIMIT: usize = 1024 * 1024;
 const COLUMNS: &str = "id,proposal,draft,number,held,sha256,length(body),substr(body,1,1048576)";
@@ -33,6 +38,10 @@ pub(in crate::experiment) fn migrate(db: &Connection) -> Result<(), Error> {
         CREATE TABLE IF NOT EXISTS preparation_heads(
             proposal TEXT PRIMARY KEY, id TEXT NOT NULL, number INTEGER NOT NULL
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS preparation_hold(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+            id TEXT NOT NULL, draft TEXT NOT NULL, sha256 TEXT NOT NULL
+        ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS preparation_slot ON preparations(held) WHERE held=1;",
     )?;
     Ok(())
@@ -44,7 +53,7 @@ fn installed(db: &Connection) -> Result<bool, Error> {
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? >= 7
             || db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema
-                 WHERE name IN ('preparations','preparation_heads'))",
+                 WHERE name IN ('preparations','preparation_heads','preparation_hold'))",
                 [],
                 |r| r.get(0),
             )?,
@@ -55,6 +64,7 @@ pub(super) struct Journal {
     pub record: Record,
     home: PathBuf,
     sha256: String,
+    observed_loss: Option<Loss>,
 }
 
 impl Journal {
@@ -106,11 +116,13 @@ impl Journal {
              ON CONFLICT(proposal) DO UPDATE SET id=excluded.id,number=excluded.number",
             (review.id(), &record.inputs.id, record.inputs.number),
         )?;
+        slot::claim(&tx, &record, &sha256)?;
         tx.commit()?;
         let journal = Self {
             record,
             home: home.into(),
             sha256,
+            observed_loss: None,
         };
         Ok((journal, request))
     }
@@ -123,7 +135,12 @@ impl Journal {
     ) -> Result<T, Error> {
         let mut db = planning::open(&self.home)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let loss = loss(&tx, &self.record)?;
+
+        if slot::active(&tx)?.is_none_or(|(_, sha)| sha != self.sha256) {
+            return Err(damaged());
+        }
+
+        let loss = loss(&tx, &self.record)?.or(self.observed_loss);
         let mut next = self.record.clone();
         let result = change(&mut next, &tx, loss)?;
         let sha256 = replace(&tx, &next, &self.sha256)?;
@@ -133,11 +150,13 @@ impl Journal {
         Ok(result)
     }
 
-    /// A read between two steps. Only [`Self::update`] can act on it.
-    pub fn loss(&self) -> Result<Option<Loss>, Error> {
+    /// Once the owner sees grounds to stop, a failed retirement write or
+    /// a restored reference must never make a racing reply count again.
+    pub fn observe_loss(&mut self) -> Result<Option<Loss>, Error> {
         let mut db = planning::open(&self.home)?;
         let db = db.transaction()?;
-        loss(&db, &self.record)
+        self.observed_loss = loss(&db, &self.record)?.or(self.observed_loss);
+        Ok(self.observed_loss)
     }
 }
 
@@ -145,7 +164,12 @@ impl Journal {
 // answer: nothing on record still supports this work.
 fn loss(db: &Connection, record: &Record) -> Result<Option<Loss>, Error> {
     match events::load(db, &record.basis.source.proposal) {
-        Ok(review) => Ok(record.basis.loss(&review)),
+        Ok(review) => Ok(record.basis.loss(&review).or_else(|| {
+            let current = review.preparations.pending();
+            let verified = review.preparations.problem.is_none()
+                && current.is_some_and(|r| r.inputs.id == record.inputs.id);
+            (!verified).then_some(Loss::Preparation)
+        })),
         Err(Error::Invalid(_)) => Ok(Some(Loss::Unverified)),
         Err(error) => Err(error),
     }
@@ -153,7 +177,7 @@ fn loss(db: &Connection, record: &Record) -> Result<Option<Loss>, Error> {
 
 // Compare the previous bytes, so neither a stale owner nor a late reply can
 // replace a newer checkpoint.
-fn replace(db: &Connection, record: &Record, previous: &str) -> Result<String, Error> {
+fn replace(db: &Transaction<'_>, record: &Record, previous: &str) -> Result<String, Error> {
     let (bytes, sha256) = encode(record)?;
     let changed = db.execute(
         "UPDATE preparations SET body=?, sha256=?, held=? WHERE id=? AND held=1 AND sha256=?",
@@ -164,6 +188,7 @@ fn replace(db: &Connection, record: &Record, previous: &str) -> Result<String, E
         return Err(damaged());
     }
 
+    slot::advance(db, record, previous, &sha256)?;
     Ok(sha256)
 }
 
@@ -221,9 +246,17 @@ impl Preparations {
 
         if let Err(error) = saved.fill(db, review) {
             saved.problem = Some(error.to_string());
+            saved.unverified = Self::recover(db, review);
         }
 
         saved
+    }
+
+    // Recovery may identify a call for accounting but cannot make it current.
+    fn recover(db: &Connection, review: &Review) -> Option<Record> {
+        let (record, _) = slot::active(db).ok()??;
+        let source = &record.basis.source;
+        (source.proposal == review.id() && source.draft == review.draft()).then_some(record)
     }
 
     fn fill(&mut self, db: &Connection, review: &Review) -> Result<(), Error> {
@@ -237,17 +270,17 @@ impl Preparations {
         let mut rows = query.query([review.id()])?;
 
         while let Some(row) = rows.next()? {
-            let (record, _) = decode(row)?;
+            let (record, sha) = decode(row)?;
 
             if record.inputs.number != self.list.len() as i64 + 1 {
                 return Err(damaged());
             }
 
-            if let Err(error) = record.belongs(review) {
-                self.unverified = Some(record);
-                return Err(error);
+            if record.held() {
+                slot::verify(db, Some((&record, &sha)))?;
             }
 
+            record.belongs(review)?;
             self.list.push(record);
         }
 
@@ -268,6 +301,20 @@ impl Preparations {
         self.pending().is_some()
     }
 
+    pub fn blocks(&self, offline: bool) -> bool {
+        self.pending().is_some_and(|r| r.blocks(offline))
+    }
+
+    // Only show the independently verified call here if the history ended
+    // before it. A missing head alone already leaves it in the list.
+    pub(super) fn unlisted(&self) -> Option<&Record> {
+        self.unverified.as_ref().filter(|r| {
+            self.list
+                .last()
+                .is_none_or(|last| last.inputs.id != r.inputs.id)
+        })
+    }
+
     fn pending(&self) -> Option<&Record> {
         self.unverified
             .as_ref()
@@ -286,66 +333,6 @@ impl Preparations {
             .filter(|r| r.outstanding() && (offline || r.stop == Some(Stop::Uncertain)))
             .map(|r| r.inputs.id.as_str())
     }
-}
-
-pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
-    Ok(installed(db)?
-        && db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM preparations WHERE held=1)",
-            [],
-            |r| r.get(0),
-        )?)
-}
-
-/// Shown only when the record itself cannot be read.
-pub(in crate::experiment::planning) fn held_draft(db: &Connection) -> Option<String> {
-    db.query_row("SELECT draft FROM preparations WHERE held=1", [], |r| {
-        r.get(0)
-    })
-    .ok()
-}
-
-fn active(db: &Connection) -> Result<Option<(Record, String)>, Error> {
-    if !installed(db)? {
-        return Ok(None);
-    }
-
-    db.query_row(
-        &format!("SELECT {COLUMNS} FROM preparations WHERE held=1"),
-        [],
-        |row| Ok(decode(row)),
-    )
-    .optional()?
-    .transpose()
-}
-
-pub(in crate::experiment::planning) fn reconcile(
-    db: &Connection,
-    home: &Path,
-) -> Result<Option<Hold>, Error> {
-    let Some((mut record, sha256)) = active(db)? else {
-        return Ok(None);
-    };
-    let outcome = record.interrupted();
-
-    if record.stop != outcome {
-        record.stop = outcome;
-        replace(&planning::open(home)?, &record, &sha256)?;
-    }
-
-    Ok(record.held().then(|| Hold::Unsettled {
-        draft: record.basis.source.draft.clone(),
-        proposal: record.inputs.id.clone(),
-    }))
-}
-
-pub(in crate::experiment::planning) fn settle(home: &Path, id: &str) -> Result<(), Error> {
-    let db = planning::open(home)?;
-    let (mut record, sha256) = active(&db)?
-        .filter(|(r, _)| r.inputs.id == id)
-        .ok_or_else(unsettled)?;
-    record.account()?;
-    replace(&db, &record, &sha256).map(|_| ())
 }
 
 fn encode(record: &Record) -> Result<(Vec<u8>, String), Error> {

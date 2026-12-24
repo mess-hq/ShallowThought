@@ -76,6 +76,7 @@ fn an_owner_lost_before_any_intent_owes_nothing() {
 #[test]
 fn one_slot_serves_a_preparation_and_every_other_call() {
     let lab = approved();
+    let _owner = HomeLock::held(&lab.home);
     let job = granted(&lab);
     let asked = json!(lab.read().number());
     assert_eq!(asked, json!(1));
@@ -227,7 +228,8 @@ fn a_busy_earlier_home_upgrades_only_once_idle() {
     let lab = approved();
     let job = lab.request(&lab.elsewhere()).unwrap();
     let mut held = lab.propose(&job).unwrap();
-    let earlier = "DROP TABLE preparations; DROP TABLE preparation_heads; PRAGMA user_version=6;";
+    let earlier = "DROP TABLE preparation_hold; DROP TABLE preparations;
+                   DROP TABLE preparation_heads; PRAGMA user_version=6;";
     lab.db().execute_batch(earlier).unwrap();
     assert!(!super::super::held(&lab.db()).unwrap());
     assert!(!lab.read().has_preparations());
@@ -237,9 +239,150 @@ fn a_busy_earlier_home_upgrades_only_once_idle() {
     held.record.stop = Some(Stop::Cancelled);
     held.save().unwrap();
     run(&lab, reply(&draft()));
-    assert_eq!(lab.version(), 7);
+    assert_eq!(lab.version(), 8);
 
     // Resetting the header hides neither the draft nor an open call.
     lab.db().execute_batch("PRAGMA user_version=6;").unwrap();
     assert!(lab.read().prepared());
+}
+
+#[test]
+fn an_independent_slot_detects_a_lost_attempt_or_a_lost_hold() {
+    for fault in [
+        "UPDATE preparations SET held=0",
+        "DELETE FROM preparations",
+        "DELETE FROM preparation_hold",
+        "UPDATE preparation_hold SET sha256='0'",
+        "DROP TABLE preparation_hold",
+        "PRAGMA user_version=6; DELETE FROM preparations",
+    ] {
+        let (lab, mut journal, _) = started();
+        let owner = HomeLock::held(&lab.home);
+        lab.db().execute_batch(fault).unwrap();
+        assert!(
+            matches!(
+                planning::reconcile(&owner),
+                Some(Hold::Unreadable { draft: Some(draft), .. }) if draft == lab.draft
+            ),
+            "{fault}"
+        );
+        assert!(!idle(&lab.db()).unwrap(), "{fault}");
+        assert!(journal.update(|r, _, _| r.cancel()).is_err(), "{fault}");
+        assert!(
+            planning::settle(&owner, &journal.record.inputs.id).is_err(),
+            "{fault}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_slot_release_rolls_back_the_account() {
+    let (lab, journal, _) = started();
+    let owner = HomeLock::held(&lab.home);
+    let id = &journal.record.inputs.id;
+    let held = planning::reconcile(&owner);
+    assert!(matches!(held, Some(Hold::Unsettled { .. })));
+    lab.db()
+        .execute_batch(
+            "CREATE TRIGGER deny_release BEFORE DELETE ON preparation_hold
+             BEGIN SELECT RAISE(ABORT, 'cannot release'); END;",
+        )
+        .unwrap();
+    assert!(planning::settle(&owner, id).is_err());
+    assert_eq!(planning::reconcile(&owner), held);
+    assert_eq!(lab.read().unsettled(), Some(id.as_str()));
+    lab.db().execute_batch("DROP TRIGGER deny_release").unwrap();
+    planning::settle(&owner, id).unwrap();
+    assert!(idle(&lab.db()).unwrap());
+}
+
+#[test]
+fn a_broken_head_excludes_a_reply_even_if_the_reference_returns() {
+    let (lab, mut journal, request) = started();
+    lab.db()
+        .execute("DELETE FROM preparation_heads", [])
+        .unwrap();
+    assert_eq!(journal.observe_loss().unwrap(), Some(Loss::Preparation));
+    assert!(lab.read().check_prepare().is_err());
+
+    // Restore the reference before settlement, without a retirement write.
+    lab.db()
+        .execute(
+            "INSERT INTO preparation_heads SELECT proposal,id,number FROM preparations",
+            [],
+        )
+        .unwrap();
+    settle(&mut journal, &request, reply(&draft()));
+    assert!(!journal.record.counted());
+    assert!(idle(&lab.db()).unwrap());
+    let review = lab.read();
+    assert!(!review.prepared());
+    assert!(
+        review
+            .history()
+            .contains("preparation history cannot be verified")
+    );
+    assert!(review.check_prepare().is_ok());
+}
+
+#[test]
+fn a_format_seven_attempt_settles_before_the_slot_upgrade() {
+    let (lab, journal, _) = started();
+    lab.db()
+        .execute_batch("DROP TABLE preparation_hold; PRAGMA user_version=7;")
+        .unwrap();
+    lab.elsewhere();
+    assert_eq!(lab.version(), 7);
+    let owner = HomeLock::held(&lab.home);
+    assert!(matches!(
+        planning::reconcile(&owner),
+        Some(Hold::Unsettled { .. })
+    ));
+    planning::settle(&owner, &journal.record.inputs.id).unwrap();
+    assert_eq!(lab.version(), 7);
+    run(&lab, reply(&draft()));
+    assert_eq!(lab.version(), 8);
+    assert!(lab.read().prepared());
+    assert!(lab.read().history().contains("accounted for"));
+}
+
+#[test]
+fn a_format_seven_upgrade_cannot_erase_evidence_of_a_lost_attempt() {
+    for fault in ["UPDATE preparations SET held=0", "DELETE FROM preparations"] {
+        let (lab, _, _) = started();
+        lab.db()
+            .execute_batch("DROP TABLE preparation_hold; PRAGMA user_version=7;")
+            .unwrap();
+        lab.db().execute(fault, []).unwrap();
+        lab.elsewhere();
+        assert_eq!(lab.version(), 7);
+        assert!(matches!(
+            planning::reconcile(&HomeLock::held(&lab.home)),
+            Some(Hold::Unreadable { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_gap_before_the_active_row_still_exposes_the_cost_and_accounting() {
+    let lab = approved();
+    run(&lab, failed());
+    let (mut journal, _) = admit(&lab, &granted(&lab)).unwrap();
+    begin(&mut journal);
+    let id = &journal.record.inputs.id;
+    lab.db()
+        .execute("DELETE FROM preparations WHERE number=1", [])
+        .unwrap();
+    let owner = HomeLock::held(&lab.home);
+    assert!(matches!(
+        planning::reconcile(&owner),
+        Some(Hold::Unsettled { .. })
+    ));
+    let review = lab.read();
+    assert_eq!(review.unsettled(), Some(id.as_str()));
+    let history = review.evaluator(None, Part::History);
+    assert!(history.contains(id) && history.contains("Potentially billed 1"));
+    planning::settle(&owner, id).unwrap();
+    assert!(idle(&lab.db()).unwrap());
+    assert!(lab.read().check_prepare().is_err());
 }

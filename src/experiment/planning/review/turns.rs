@@ -180,7 +180,7 @@ impl Review {
             ));
         }
 
-        if self.preparations.open() {
+        if self.preparations.blocks(self.offline) {
             return Err(invalid(
                 "an evaluator is being prepared. Reload to check settlement",
             ));
