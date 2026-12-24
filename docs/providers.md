@@ -492,11 +492,16 @@ the runtime's policy chooses which. A checked launch keeps its model command
 private until its own check succeeds. If the check or any other part cannot
 be prepared, the launch fails before a process starts. It never falls back
 to a direct one. The manual `tho preflight` prepares the same check without
-a model command and is refused for a direct CLI. A saved attempt under a
-direct policy counts as possibly delivered from its intent. Under a checked
-policy it counts only from the `sent_ms` mark, which is saved after the
-check and before the prompt. Replay reads the policy from the recorded
-runtime, so it needs neither the executable nor today's settings.
+a model command and is refused for a direct CLI. Replay reads the policy
+from the recorded runtime, so it needs neither the executable nor today's
+settings.
+
+A saved perspectives or evaluator attempt under a direct policy counts as
+possibly delivered from its intent. Under a checked policy it counts only
+from its `sent_ms` mark, which is saved after the check and before the
+prompt. Planning, review and candidate attempts keep no such mark. If their
+owner is lost, even during a login check, account for the call as possibly
+sent and billed.
 
 One worker attempt admits at most one generation process, a private
 stdin prompt, one bounded result and one Go file. The owner records one

@@ -28,7 +28,9 @@ pub(super) const INFO: Info = Info {
     installation: |cli| version(&cli.cli_version),
     profile: |profile| identifier(&profile.model),
 };
-/// Codex reads its login itself, so starting it sends the prompt.
+/// Codex reads its login itself, so starting it sends the prompt. Saved
+/// Codex settings carry no policy version, so a different policy here would
+/// make replay refuse the planning records that this one produced.
 pub(super) const LAUNCH: Policy = Policy::Direct;
 const REQUIREMENTS: &str = "select a Codex profile with [providers.codex] executable, cli_version and sandbox = \"read-only\"";
 const SANDBOX: &str = "read-only";
