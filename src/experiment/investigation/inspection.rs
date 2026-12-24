@@ -64,25 +64,27 @@ pub(in crate::experiment) fn inspect(
         .as_ref()
         .map(brief::Brief::read)
         .transpose()?;
-    let mut lines = summary::lines(&history, record.verdict, failure, &attempts, brief.as_ref());
-
-    if let Some(policy) = &spec.research
-        && spec.format().version == super::research::PORTABLE
-        && let Some(live) = policy.runtime.live()
-    {
-        let label = format!(
-            "Worker      {} · CLI {} declared",
-            policy.runtime.description(),
-            live.cli_version
-        );
-        lines.insert(1, excerpt(&label, WIDTH - 1));
-
-        if lines.len() >= HEIGHT
-            && let Some(blank) = lines.iter().position(String::is_empty)
-        {
-            lines.remove(blank);
-        }
-    }
+    let worker = spec
+        .research
+        .as_ref()
+        .filter(|_| spec.format().version == super::research::PORTABLE)
+        .and_then(|policy| {
+            let live = policy.runtime.live()?;
+            let label = format!(
+                "Worker      {} · CLI {} declared",
+                policy.runtime.description(),
+                live.cli_version
+            );
+            Some(excerpt(&label, WIDTH - 1))
+        });
+    let mut lines = summary::lines(
+        &history,
+        record.verdict,
+        failure,
+        &attempts,
+        brief.as_ref(),
+        worker,
+    );
 
     if details {
         if let Some(result) = &brief {

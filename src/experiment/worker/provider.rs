@@ -259,21 +259,27 @@ pub(in crate::experiment) fn authorize(
     plan: Option<&Plan>,
     launch: Option<&Launch>,
 ) -> Result<(), Error> {
+    let research = plan.and_then(|p| p.effective.research());
     let selected = plan.and_then(|p| {
         let runtime = p
             .effective
             .assignment
             .as_ref()
             .map(|a| &a.runtime)
-            .or_else(|| p.effective.research().map(|r| &r.runtime))?;
+            .or_else(|| research.map(|r| &r.runtime))?;
         Some((runtime, runtime.live()?, p.effective.max_elapsed_seconds))
     });
     match (selected, launch) {
         (None, None) => Ok(()),
         (Some((runtime, _, ceiling)), Some(request)) if request.matches(runtime, ceiling) => Ok(()),
-        (Some((runtime, _, _)), None) if plan.is_some_and(|p| p.effective.research().is_some()) => {
+        (Some((runtime, _, _)), None) if research.is_some() => {
             Err(Error::ResearchGrantRequired(runtime.name()))
         }
+        (Some((runtime, live, _)), Some(_)) if research.is_some() => Err(Error::Invalid(format!(
+            "research requires the matching {} environment and --allow-provider {}",
+            live.provider.info().label,
+            runtime.name()
+        ))),
         (Some((_, live, _)), None) => Err(Error::Invalid(format!(
             "{} generation requires explicit {} and an {}",
             live.provider.info().label,

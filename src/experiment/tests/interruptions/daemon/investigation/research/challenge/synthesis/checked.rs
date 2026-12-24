@@ -143,6 +143,40 @@ fn done(f: &Fixture) -> Value {
 }
 
 #[test]
+fn the_widest_brief_still_fits_with_its_worker_and_partial_usage() {
+    let f = fixture_for("brief");
+    let id = "r".repeat(64);
+    let (challenger, brief) = super::bounds::wide_replies(&id);
+    let [first, _, last] = answers();
+
+    for (stage, reply) in [
+        ("propose", first),
+        ("challenge", challenger),
+        ("reopen", last),
+        ("synthesis", brief),
+    ] {
+        let mut data = native(reply);
+        data["usage"] = if stage == "reopen" {
+            json!({"output_tokens":1})
+        } else {
+            json!({"input_tokens":u64::MAX, "cache_read_input_tokens":0,
+                   "cache_creation_input_tokens":0, "output_tokens":u64::MAX})
+        };
+        write(&f, stage, data);
+    }
+
+    done(&f);
+    let text = summary(&f);
+    assert!(text.contains("Claude Code · claude-sonnet-4-6 · CLI 2.1.353 declared"));
+    assert!(text.contains(&format!("Still fits  {id}")));
+    assert!(text.contains("55340232221128654845 input, 55340232221128654845 output"));
+    assert!(text.contains("3 of 4 attempts"));
+    assert_eq!(text.lines().filter(|l| l.starts_with("  > ")).count(), 7);
+    verification::check_views(&f.out);
+    f.calls(FULL);
+}
+
+#[test]
 fn all_modes_use_one_approved_runtime_with_a_private_check_per_call() {
     for (mode, count) in [("single", 8), ("chain", 18), ("brief", 21)] {
         let f = fixture_for(mode);

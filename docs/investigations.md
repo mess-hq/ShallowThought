@@ -444,8 +444,10 @@ the same campaign and real Go with both executable doubles.
 
 Review which trusted program the submitting PATH resolves. The plan binds
 the executable selector by digest, declared CLI version, model, effective
-options, controls, disclosure, schema and instruction digests. Validation
-and preview start no children and leave login unchecked. Both text and JSON
+options, controls, disclosure, schema and instruction digests. A research
+preview and validation of a research-only project start no children.
+Project-wide validation also reads any generation assignments' pinned
+baselines with local Git. Neither command checks login. Text and JSON
 give separate maximum counts for model calls and private login checks.
 
 ```sh
@@ -485,8 +487,11 @@ a sandbox, network isolation or memory limit.
    the question unresolved. All three stop before the worker.
 2. On a verified output mismatch with unchanged input, commit that capture
    and the request intent before launching one fresh, ephemeral CLI.
-   Its working directory starts with the [response schema](../src/experiment/investigation/research/response.schema.json).
-   Stdin is the [public JSON request](../src/experiment/investigation/research/request.rs).
+   Codex receives the [response schema](../src/experiment/investigation/research/response.schema.json)
+   as the only file in its working directory. Claude Code receives it via
+   `--json-schema` in an empty working directory. Its prompt-free login
+   check uses a separate directory. The model's stdin carries the
+   [public JSON request](../src/experiment/investigation/research/request.rs).
    It includes the question, requirements and framing (each 1–4,096
    UTF-8 bytes), first probe ID, input, expected, actual and post-call
    bytes, unused IDs and inputs, remaining time and probe count, and reply
@@ -586,8 +591,9 @@ disabled. The same local execution, isolation and cost limits apply.
    fresh explanations if both failed. Stop after the selected test,
    including when every prediction fails.
 
-Each fresh, read-only process starts with only the schema in its working
-directory. Stdin contains `first` and the subsequent verified observations
+Each turn uses a fresh, read-only process with the challenge schema
+supplied [as for one turn](#ask-for-explanations). Stdin contains
+`first` and the subsequent verified observations
 in `history.observations`, including matches. It supplies the public
 rules, unused inputs, stage, remaining limits at handoff, surviving
 claim and outstanding predictions. Each eliminated ID carries its
@@ -678,8 +684,9 @@ give the reason.
 
 ### What a citation means
 
-The worker starts with only the [response schema](../src/experiment/investigation/synthesis/response.schema.json)
-in its workspace. The request carries the public question and rules,
+The approved runtime receives the [brief schema](../src/experiment/investigation/synthesis/response.schema.json)
+as a file for Codex or via `--json-schema` for Claude Code.
+The request carries the public question and rules,
 checked observations in order, attributed claims and their **tested**
 predictions, survivors, the stop reason, remaining uncertainty and the
 response contract. Embedded text is data. There is no source, unchecked

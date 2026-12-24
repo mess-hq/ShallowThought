@@ -20,9 +20,12 @@ pub(super) fn lines(
     failure: Option<&Failure>,
     attempts: &[Settled<'_>],
     synthesis: Option<&brief::Brief<'_>>,
+    worker: Option<String>,
 ) -> Vec<String> {
     let finding = history.finding;
-    let mut lines = vec![excerpt(&finding.question, QUESTION), String::new()];
+    let mut lines = vec![excerpt(&finding.question, QUESTION)];
+    lines.extend(worker);
+    lines.push(String::new());
 
     if let Some(error) = failure {
         lines.push(fit(WIDTH, &blocking_reason(error), |reason| {

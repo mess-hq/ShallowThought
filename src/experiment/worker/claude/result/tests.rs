@@ -92,6 +92,9 @@ fn partial_usage_preserves_unknowns_and_agreeing_reports_count_once() {
 #[test]
 fn estimates_retain_the_same_bytes_through_checkpoint_and_publication() {
     for price in [
+        "0.1080912147764872355",
+        "0.484191059119004841",
+        "1.5632410421102084e-7",
         "0.007365000000000002",
         "0.0000123456789101112",
         "0.04320000000000001",

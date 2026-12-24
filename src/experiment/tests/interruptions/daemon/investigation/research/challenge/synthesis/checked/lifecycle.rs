@@ -7,6 +7,94 @@ fn grant(id: &str) -> String {
 }
 
 #[test]
+fn native_estimates_keep_both_response_ids_across_restart_and_publication() {
+    let f = fixture_for("brief");
+
+    // Send the original decimal tokens through the CLI decoder, before
+    // any JSON parser can round them in the fixture itself.
+    for (stage, price) in [
+        ("propose", "0.1080912147764872355"),
+        ("synthesis", "1.5632410421102084e-7"),
+    ] {
+        let path = f.root.path().join(stage);
+        let original = fs::read_to_string(&path).unwrap();
+        fs::write(path, original.replace("0.03125", price)).unwrap();
+    }
+
+    let mut owner = f.serve("synthesis-committed");
+    let id = begin(&f);
+    owner.checkpoint("synthesis-committed");
+    owner.crash();
+    let before = f.json(&format!("tho status {id} --json"));
+
+    for (turn, price) in [
+        (&before["turns"][0], "0.1080912147764872355"),
+        (attempt(&before), "1.5632410421102084e-7"),
+    ] {
+        let done = &turn["completion"];
+        assert_eq!(
+            done["observation"]["estimated_cost_usd"],
+            price.parse::<f64>().unwrap()
+        );
+        assert!(done["disposition"]["accepted"].is_object());
+    }
+
+    let mut fresh = f.serve("");
+    f.wait_state(&id, "finished");
+    fresh.stop(&f);
+    f.calls(FULL);
+    let published = f.record();
+
+    for key in ["turns", "synthesis"] {
+        assert_eq!(published["investigation"][key], before[key]);
+    }
+
+    let tmp = tempdir().unwrap();
+    let copy = tmp.path().join("copy");
+    copy_files(&f.out, &copy);
+    drop(f);
+    verification::check_views(&copy);
+}
+
+#[test]
+fn cross_provider_renewal_names_the_frozen_grant_without_a_generation_alias() {
+    for (provider, other, settings) in [("claude", "codex", OPERATOR), ("codex", "claude", CLAUDE)]
+    {
+        let checked = provider == "claude";
+
+        let f = if checked {
+            fixture_for("single")
+        } else {
+            setup("narrow")
+        };
+
+        let mut owner = f.serve("candidate");
+        let command = if checked { submit(&f) } else { args(&f) };
+        let receipt = f.json(&format!("{command} --detach --json"));
+        let id = receipt["run_id"].as_str().unwrap();
+        owner.checkpoint("candidate");
+        finish(&mut f.client(&format!("tho pause {id}")), "");
+        owner.release();
+        let before = f.wait_state(id, "paused");
+        fs::write(f.root.path().join("other.toml"), settings).unwrap();
+        let resume = format!(
+            "tho resume --trust-local --environment other.toml --allow-provider {other} {id}"
+        );
+        let result = f.client(&resume).output().unwrap();
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(!result.status.success(), "{diagnostic}");
+        assert!(
+            diagnostic.contains(&format!("--allow-provider {provider}")),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("--allow-codex") && !diagnostic.contains("assignment"));
+        assert_eq!(before["research"], f.wait_state(id, "paused")["research"]);
+        f.calls(FIRST);
+        owner.stop(&f);
+    }
+}
+
+#[test]
 fn loss_after_login_or_delivery_blocks_the_slot_without_claiming_the_prompt_unsent() {
     for (point, count) in [
         ("research-login", 4),
