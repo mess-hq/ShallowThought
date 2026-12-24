@@ -286,6 +286,41 @@ fn private_settings_reject_unregistered_or_misplaced_capabilities() {
     }
 }
 
+/// Rows saved before Claude Code had options. Loading compares the bytes,
+/// so a new optional setting must stay absent instead of becoming null.
+#[test]
+fn saved_draft_settings_keep_their_original_bytes() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE drafts(id TEXT PRIMARY KEY);")
+        .unwrap();
+    let codex = r#"{"roles":{"planner":"careful","methodology_reviewer":null},"agents":{"careful":{"provider":"codex","model":"gpt-6.2-sol","options":{"reasoning_effort":"high"}}}}"#;
+    let claude = r#"{"roles":{"planner":"careful","methodology_reviewer":null},"agents":{"careful":{"provider":"claude","model":"claude-sonnet-4-6"}}}"#;
+
+    for (draft, text) in [("codex", codex), ("claude", claude)] {
+        db.execute("INSERT INTO drafts VALUES (?)", [draft])
+            .unwrap();
+        let selected: Selection = serde_json::from_str(text).unwrap();
+        storage::Stored::write(&db, draft, &selected).unwrap();
+        db.execute(
+            "UPDATE draft_agents SET settings=? WHERE draft=?",
+            [text, draft],
+        )
+        .unwrap();
+        let stored = storage::Stored::read(&db, draft).unwrap();
+        assert_eq!(stored.selection.unwrap(), selected);
+        assert_eq!(serde_json::to_string(&selected).unwrap(), text);
+    }
+
+    // One spelling per selection. An explicit null is a different row.
+    let null = codex.replace("\"high\"", "null");
+    db.execute(
+        "UPDATE draft_agents SET settings=? WHERE draft='codex'",
+        [null],
+    )
+    .unwrap();
+    assert!(storage::Stored::read(&db, "codex").is_err());
+}
+
 #[test]
 fn a_saved_profile_can_select_a_model_but_cannot_supply_machine_settings() {
     let dir = tempfile::tempdir().unwrap();

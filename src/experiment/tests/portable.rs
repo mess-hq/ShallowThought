@@ -1,10 +1,12 @@
-//! Exact Codex publications from 670a82196fcb, before portable research.
-//! Quoting used the wrong-escape control. Both cache runs used planted.
+//! Exact publications from earlier builds. Codex v7 to v9 come from
+//! 670a82196fcb, before portable research. Claude v10 comes from
+//! f760058cfcb5, before Claude Code had options. Never regenerate them.
+//! Quoting used the wrong-escape control. The cache runs used planted.
 //! Only the candidate, submission and nonempty streams need extra copies.
 
 use super::*;
 
-const PINS: [(u32, &str); 3] = [
+const PINS: [(u32, &str); 4] = [
     (
         7,
         "34145fcb38ea097b050a95b86b6cba31c54758598c983e0566817bf2ecb37022",
@@ -16,6 +18,10 @@ const PINS: [(u32, &str); 3] = [
     (
         9,
         "2b08397265f253e43d1d565ef65a8ca3463fe55d6f1af84008201049cff32744",
+    ),
+    (
+        10,
+        "07245e668b19472b655be06e35ee6bdc822d2ff5b1cf03067dbecef7c859a7d5",
     ),
 ];
 
@@ -68,7 +74,7 @@ fn historical(version: u32, checksum: &str) -> TempDir {
 }
 
 #[test]
-fn codex_v7_to_v9_rebuild_the_original_identities_reports_and_replay_steps() {
+fn v7_to_v10_rebuild_the_original_identities_reports_and_replay_steps() {
     for (v, hash) in PINS {
         let root = historical(v, hash);
         let path = root.path();

@@ -149,6 +149,65 @@ fn previous_claude_policy_verifies_but_cannot_spend_a_new_grant() {
     )));
 }
 
+/// Both IDs were computed outside this crate from the saved field order.
+/// Existing evidence has to keep them and every byte of its report.
+#[test]
+fn saved_codex_effort_and_an_option_free_claude_keep_their_ids_and_reports() {
+    let files = copy_bundle();
+    let original = include_str!("st1g/report.txt");
+    let codex = "Codex CLI 0.179.0 (operator declared), read-only, requested model test-model";
+    let claude = concat!(
+        "Claude Code CLI 2.1.353 (operator declared), restricted, safe mode, ",
+        "no built-in tools or configured MCP, MCP tools denied, managed policy may still apply, ",
+        "requested model claude-sonnet-4-6"
+    );
+    let usage = "200 output (30 reasoning) tokens\n";
+    let estimate = format!("{usage}CLI estimate (USD) unknown, billed charges unknown\n");
+
+    for (runtime, id, expected) in [
+        (
+            json!({"runtime": "codex", "codex": {
+                "executable_sha256": bundle::digest(b"st-fixture"),
+                "cli_version": "0.179.0",
+                "model": "test-model",
+                "sandbox": "read-only",
+                "reasoning_effort": "high"
+            }}),
+            "1875104b0558cc091a2f40166b724a99e9004735fbf80cffe72a40be6423d1fb",
+            original.to_owned(),
+        ),
+        (
+            json!({"runtime": "claude", "provider": {
+                "executable_sha256": bundle::digest(b"st-fixture"),
+                "cli_version": "2.1.353",
+                "model": "claude-sonnet-4-6",
+                "policy": "restricted-print-v2"
+            }}),
+            "98055713a27837ca5ee7e149a0ac67a21e5522d1ac5c48214fa26bf05e1942f6",
+            original.replace(codex, claude).replace(usage, &estimate),
+        ),
+    ] {
+        let mut saved = Saved::open(files.path()).unwrap();
+        let plan = saved.record.plan.as_mut().unwrap();
+        let expected = expected.replace(&plan.plan_id, id);
+        plan.effective.assignment.as_mut().unwrap().runtime =
+            serde_json::from_value(runtime.clone()).unwrap();
+        plan.plan_id = id.into();
+        plan.verify(&saved.experiment.inputs.digests()).unwrap();
+        let assignment = plan.effective.assignment.as_ref().unwrap();
+        assert_eq!(json!(assignment.runtime), runtime);
+
+        // Only the outcome line depends on the observations.
+        let text = fixed_report(
+            &saved.experiment,
+            &saved.record,
+            &Err(Failure::Missing("version")),
+        );
+        let settled = |report: &str| report.split_once("Build: ").unwrap().1.to_owned();
+        assert_eq!(settled(&text), settled(&expected));
+    }
+}
+
 #[test]
 fn v4_reseals_and_replays_offline() {
     let files = copy_bundle();
