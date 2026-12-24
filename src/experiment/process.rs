@@ -31,6 +31,8 @@ pub(super) const LIMIT: usize = 64 * 1024;
 pub(super) const BUDGET: Duration = Duration::from_secs(300);
 /// How long a stopped process group may take to disappear.
 const CLEANUP: Duration = Duration::from_millis(500);
+/// How long private output may stay open once its writer has exited.
+const CLOSE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Error)]
 #[serde(rename_all = "snake_case")]
@@ -305,15 +307,16 @@ impl<'a> Local<'a> {
         let mut out = nonblocking(child.stdout.take())?;
         let mut err = nonblocking(child.stderr.take())?;
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let mut exited = None;
+
         loop {
             // macOS also answers for a child that is only stopped, although we
             // ask for exits. A stopped child still owes an ending.
             let done = waitid(WaitId::Pid(pid), options)?
                 .is_some_and(|status| status.exited() || status.killed() || status.dumped());
-            let overflow = drain(&mut out, stdout, done && require_eof)?
-                | drain(&mut err, stderr, done && require_eof)?;
+            let drained = drain(&mut out, stdout)?.max(drain(&mut err, stderr)?);
 
-            if overflow {
+            if drained == Drained::Overflow {
                 return Ok(Some(Status::OutputLimit));
             }
 
@@ -321,8 +324,14 @@ impl<'a> Local<'a> {
                 return Ok(Some(stop));
             }
 
-            if done {
+            if done && (!require_eof || drained == Drained::Closed) {
                 return Ok(None);
+            }
+
+            // A loaded macOS has closed the pipes up to 27 ms after it reported
+            // the exit. A descendant can hold them open for good.
+            if done && exited.get_or_insert_with(Instant::now).elapsed() >= CLOSE {
+                return Err(io::Error::other("incomplete output at process exit"));
             }
 
             thread::sleep(Duration::from_millis(5));
@@ -424,18 +433,30 @@ fn nonblocking<T: AsFd>(pipe: Option<T>) -> io::Result<T> {
     Ok(pipe)
 }
 
-fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>, require_eof: bool) -> io::Result<bool> {
+/// A pipe after reading what it held, ordered so that the greater of two
+/// decides for both.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Drained {
+    Closed,
+    Open,
+    Overflow,
+}
+
+fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>) -> io::Result<Drained> {
     let remaining = LIMIT + 1 - bytes.len();
 
-    match pipe.take(remaining as u64).read_to_end(bytes) {
+    let state = match pipe.take(remaining as u64).read_to_end(bytes) {
         Err(error) if error.kind() != io::ErrorKind::WouldBlock => return Err(error),
-        Err(_) if require_eof => return Err(io::Error::other("incomplete output at process exit")),
-        _ => {}
+        Err(_) => Drained::Open,
+        Ok(_) => Drained::Closed,
+    };
+
+    if bytes.len() > LIMIT {
+        bytes.truncate(LIMIT);
+        return Ok(Drained::Overflow);
     }
 
-    let overflow = bytes.len() > LIMIT;
-    bytes.truncate(LIMIT);
-    Ok(overflow)
+    Ok(state)
 }
 
 pub(super) fn search_path() -> OsString {
@@ -542,7 +563,8 @@ pub(super) fn context(path: &OsStr) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use std::fs::File;
-    use std::io::Write;
+    use std::io::{PipeWriter, Write};
+    use std::os::fd::OwnedFd;
 
     use rustix::process::{getpid, kill_process};
 
@@ -691,6 +713,85 @@ mod tests {
             .supervise(child, &mut vec![], &mut vec![], false)
             .unwrap();
         assert_eq!(status, Status::Timeout);
+    }
+
+    // A child that has already exited while its stdout is still open. The
+    // caller holds the last write end and decides when it closes.
+    fn exited_with_open_stdout() -> (Child, PipeWriter) {
+        let (reader, writer) = io::pipe().unwrap();
+        let mut child = helper("fail")
+            .stdout(writer.try_clone().unwrap())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        child.stdout = Some(OwnedFd::from(reader).into());
+
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let seen = waitid(WaitId::Pid(Pid::from_child(&child)), options).unwrap();
+        assert!(seen.unwrap().exited());
+        (child, writer)
+    }
+
+    #[test]
+    fn output_that_closes_shortly_after_the_exit_is_kept() {
+        let (child, mut writer) = exited_with_open_stdout();
+        let cancel = AtomicBool::new(false);
+        let local = Local::new(&cancel, Instant::now() + Duration::from_secs(10)).unwrap();
+        let mut stdout = vec![];
+
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let _ = writer.write_all(b"late");
+        });
+
+        let status = local
+            .supervise(child, &mut stdout, &mut vec![], true)
+            .unwrap();
+        assert_eq!(status, Status::Exit(7));
+        assert!(stdout.ends_with(b"late"));
+    }
+
+    #[test]
+    fn either_output_left_open_is_refused_but_only_in_private_streams() {
+        let incomplete = Status::Io("incomplete output at process exit".into());
+
+        for (private, expected) in [(true, incomplete), (false, Status::Exit(7))] {
+            for swapped in [false, true] {
+                let (mut child, writer) = exited_with_open_stdout();
+
+                if swapped {
+                    let stdout = child.stdout.take().map(OwnedFd::from);
+                    child.stdout = child.stderr.take().map(|pipe| OwnedFd::from(pipe).into());
+                    child.stderr = stdout.map(Into::into);
+                }
+
+                let cancel = AtomicBool::new(false);
+                let local = Local::new(&cancel, Instant::now() + Duration::from_secs(10)).unwrap();
+                let status = local
+                    .supervise(child, &mut vec![], &mut vec![], private)
+                    .unwrap();
+                assert_eq!(status, expected, "private {private}, stderr {swapped}");
+                drop(writer);
+            }
+        }
+    }
+
+    #[test]
+    fn waiting_for_an_open_output_cannot_outlast_the_run() {
+        for (budget, cancelled, expected) in [
+            (Duration::from_millis(100), false, Status::Timeout),
+            (Duration::from_secs(10), true, Status::Cancelled),
+        ] {
+            let (child, writer) = exited_with_open_stdout();
+            let cancel = AtomicBool::new(cancelled);
+            let local = Local::new(&cancel, Instant::now() + budget).unwrap();
+            let status = local
+                .supervise(child, &mut vec![], &mut vec![], true)
+                .unwrap();
+            assert_eq!(status, expected);
+            drop(writer);
+        }
     }
 
     #[test]
