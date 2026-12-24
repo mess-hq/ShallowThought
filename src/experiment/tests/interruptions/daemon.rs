@@ -253,11 +253,7 @@ struct Daemon(Child);
 
 impl Daemon {
     fn checkpoint(&mut self, point: &str) {
-        let mut line = String::new();
-        BufReader::new(self.0.stderr.as_mut().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert_eq!(line.trim(), format!("ready {point}"));
+        announced(&mut self.0, point);
     }
 
     fn exited(&mut self) {
