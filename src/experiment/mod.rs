@@ -3,6 +3,12 @@
 //! corruption, but cannot establish the origin of a bundle.
 
 mod bundle;
+// Judged by tests today. A command that qualifies a draft is still to come.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, unused_imports, reason = "ST.2j.2b adds the first caller")
+)]
+mod controls;
 pub(crate) mod definition;
 pub(crate) mod escape;
 mod evaluate;
@@ -24,6 +30,10 @@ pub use verification::verify;
 pub(crate) use verification::{VerifyView, verify_as};
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../examples/evaluator-controls/mod.rs"]
+mod evaluator_controls;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

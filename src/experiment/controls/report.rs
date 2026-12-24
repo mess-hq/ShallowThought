@@ -1,0 +1,153 @@
+//! Lead with the result, then the one example that settles it.
+
+use super::compare::{Difference, Finding, Judgment, Outcome};
+use super::contract::Answer;
+use super::evidence::{Execution, Replay};
+use super::suite::Case;
+use crate::experiment::evaluate::Object;
+
+/// `reproduce` is the command that reaches the same result without a rerun.
+pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &str) -> String {
+    let mut out = String::new();
+
+    for finding in &replay.findings {
+        out.push_str(&section(title, replay, finding));
+        out.push('\n');
+    }
+
+    let source = match &replay.execution {
+        Execution::Real { toolchain, limits } => format!(
+            "Real program runs, synthetic records\n\
+             Toolchain       {toolchain}\n\
+             Limits          {} s per build · {} s per run · {} s in total · {} KiB per stream\n\
+             Not enforced    {}",
+            limits.build_ms / 1000,
+            limits.run_ms / 1000,
+            limits.total_ms / 1000,
+            limits.stream_bytes / 1024,
+            limits.not_enforced.join(", "),
+        ),
+        Execution::Simulated => "Simulated outputs and synthetic records. No program ran".into(),
+    };
+    out.push_str(&format!(
+        "Evidence        {source}\n\
+         Plan            SHA-256 {}\n\
+         Controls        SHA-256 {}\n\
+         Scope           These controls and this contract version only. No plan, review or\n\
+         \x20               approval changed. Nothing here permits an experiment.\n\
+         Reproduce       {reproduce}\n",
+        replay.plan_sha256, replay.suite_sha256,
+    ));
+    out
+}
+
+fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
+    let count =
+        |test: fn(&Judgment) -> bool| finding.judgments.values().filter(|j| test(j)).count();
+    let outcome = finding.outcome();
+    let mut out = format!(
+        "{title} · {}\n{outcome}\n\
+         Controls        {} planned · {} matched · {} wrong · {} unreadable · {} unfinished\n",
+        finding.program,
+        replay.controls.len(),
+        count(|j| matches!(j, Judgment::Matched)),
+        count(|j| matches!(j, Judgment::Mismatch(_))),
+        count(|j| matches!(j, Judgment::Rejected(_))),
+        count(|j| matches!(j, Judgment::Incomplete(_))),
+    );
+
+    let Some(id) = &finding.decisive else {
+        out.push_str(&format!(
+            "Source          SHA-256 {}\n",
+            finding.source_sha256
+        ));
+        return out;
+    };
+
+    if let (Some(case), Some(judgment)) = (replay.controls.cases.get(id), finding.judgments.get(id))
+    {
+        let label = match outcome {
+            Outcome::Failed => "Decisive case",
+            _ => "Unfinished case",
+        };
+        out.push_str(&format!("{label:<16}{id} · {}\n", size(case.record.len())));
+        out.push_str(&example(case, judgment));
+    }
+
+    let others: Vec<_> = finding
+        .judgments
+        .iter()
+        .filter(|(other, judgment)| *other != id && **judgment != Judgment::Matched)
+        .map(|(other, _)| other.as_str())
+        .collect();
+
+    if !others.is_empty() {
+        out.push_str(&format!("Also not met    {}\n", others.join(", ")));
+    }
+
+    out.push_str(&format!(
+        "Source          SHA-256 {}\n",
+        finding.source_sha256
+    ));
+    out
+}
+
+fn example(case: &Case, judgment: &Judgment) -> String {
+    let mut out = format!("Why it matters  {}\n", case.reason);
+
+    for (i, Object(q)) in case.exercises.iter().enumerate() {
+        let label = if i == 0 { "Approved text" } else { "" };
+        out.push_str(&format!("{label:<16}{} · \"{}\"\n", q.plan, q.quote));
+    }
+
+    match judgment {
+        Judgment::Matched => {}
+        Judgment::Rejected(problem) => {
+            out.push_str(&format!("Output refused  {problem}\n"));
+        }
+        Judgment::Incomplete(problem) => out.push_str(&format!("No answer       {problem}\n")),
+        Judgment::Mismatch(differences) => {
+            if let Some(d) = differences.first() {
+                out.push_str(&difference(d));
+            }
+
+            if differences.len() > 1 {
+                let rest = differences.len() - 1;
+                out.push_str(&format!("                and {rest} more in this case\n"));
+            }
+        }
+    }
+
+    out
+}
+
+fn difference(d: &Difference) -> String {
+    format!(
+        "Required check  {}\nExpected        {}\nObserved        {}\n",
+        d.check,
+        answer(&d.expected),
+        answer(&d.observed)
+    )
+}
+
+fn answer(answer: &Answer) -> String {
+    let cited: Vec<_> = answer.observations.iter().map(String::as_str).collect();
+    let mut out = format!("{} · cites {}", answer.state, cited.join(" "));
+
+    if cited.is_empty() {
+        out = format!("{} · cites nothing", answer.state);
+    }
+
+    for (name, amount) in &answer.quantities {
+        out.push_str(&format!(" · {name} {} {}", amount.value, amount.unit));
+    }
+
+    out
+}
+
+fn size(observations: usize) -> String {
+    match observations {
+        1 => "1 observation".into(),
+        n => format!("{n} observations"),
+    }
+}
