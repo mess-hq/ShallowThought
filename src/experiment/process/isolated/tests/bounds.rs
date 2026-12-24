@@ -94,6 +94,9 @@ fn a_failed_step_of_a_build_leaves_no_handle() {
     let built = bench.build("b1", source);
     assert_eq!(ending(&built.record), (Status::IoError, None, CONFIRMED));
     assert!(built.artifact.is_none());
+    // Both launches ended well, so only the reason explains the failure.
+    let reason = built.evidence.reason.unwrap();
+    assert!(reason.contains("the linker left no program"), "{reason}");
 }
 
 #[test]
@@ -144,6 +147,17 @@ fn a_timeout_keeps_a_convincing_answer_and_stays_a_timeout() {
     assert_eq!(ending(&ran), (Status::Timeout, None, CONFIRMED));
     assert_eq!(ran.stdout, br#"{"checks":[]}"#);
     assert!(!ran.truncated && ran.elapsed_ms >= 2_000);
+}
+
+#[test]
+fn both_launches_of_a_build_share_one_wall_clock() {
+    let source = "#compile /bin/sleep 0.6\n#link /bin/sleep 0.6\nexit 0";
+    let mut bench = Bench::new(&[source]);
+    bench.limits.wall_ms = at_least_one(1_000);
+    let built = bench.build("b1", source);
+    // Neither launch takes that long alone.
+    assert_eq!(ending(&built.record), (Status::Timeout, None, CONFIRMED));
+    assert!(built.artifact.is_none());
 }
 
 #[test]

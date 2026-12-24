@@ -9,7 +9,7 @@ use std::mem::{MaybeUninit, size_of};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::process::Pid;
@@ -20,12 +20,15 @@ use super::backend::{Backend, Launch, PROGRAM, Usage};
 use super::evidence::{Boundary, Component, describe};
 use super::policy::{self, LAUNCHER, LIMITER};
 use super::record::{Mode, Phase};
+use super::streams::Streams;
+use super::supervise::GRACE;
 use super::toolchain::file_sha256;
 use crate::experiment::private_dir;
 
 /// A system program that opens the files it is given and nothing else.
 const PROBE: &str = "/bin/cat";
 const PROBE_BUDGET: Duration = Duration::from_secs(10);
+const PROBE_OUTPUT: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 
 pub(super) struct Seatbelt;
@@ -65,7 +68,7 @@ impl Backend for Seatbelt {
         }
 
         let system = system().map_err(|e| lost("the system build", e))?;
-        probe(phase, home, control)?;
+        probe(phase, home, control, &system)?;
         Ok(Boundary {
             controls: policy::controls(),
             system: Some(system),
@@ -150,8 +153,7 @@ fn system() -> io::Result<String> {
 // Show that the policy loads and holds on this host before trusting it with a
 // program. One system program must read its own file and fail on a canary next
 // to its directory. No workload byte is involved.
-fn probe(phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal> {
-    let host = |e: io::Error| Refusal::Host(describe(&e));
+fn probe(phase: Phase, home: &Path, control: &Control<'_>, system: &str) -> Result<(), Refusal> {
     let dir = private_dir(home).map_err(host)?;
     let canary = private_dir(home).map_err(host)?;
     let inside = dir.path().join("inside");
@@ -178,40 +180,64 @@ fn probe(phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal
         .envs(policy::ENVIRONMENT)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .process_group(0);
 
     live(control)?;
     let mut child = command.spawn().map_err(host)?;
     let until = control.deadline.min(Instant::now() + PROBE_BUDGET);
+    let mut streams = Streams::capped(PROBE_OUTPUT, PROBE_OUTPUT);
 
-    // The only output is a few bytes, so the pipe cannot fill up meanwhile.
-    while child.try_wait().map_err(host)?.is_none() {
-        if let Err(refusal) = live(control).and(if Instant::now() < until {
-            Ok(())
-        } else {
-            Err(Refusal::Enforcement("the policy probe hung".into()))
-        }) {
-            // A single system process that cannot fork.
-            let _ = child.kill();
-            child.wait().map_err(host)?;
-            return Err(refusal);
+    if let Err(e) = streams.attach(&mut child) {
+        return Err(stop(child, host(e)));
+    }
+
+    // The output is a few lines, so the pipes cannot fill up meanwhile.
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(host)? {
+            break status;
+        }
+
+        if let Err(refusal) = live(control) {
+            return Err(stop(child, refusal));
+        }
+
+        if Instant::now() >= until {
+            let hung = format!("the policy probe hung on {system}");
+            return Err(stop(child, Refusal::Enforcement(hung)));
         }
 
         std::thread::sleep(Duration::from_millis(2));
+    };
+
+    // Another thread's child may hold a copy of a pipe for a moment.
+    streams
+        .close(until.saturating_duration_since(Instant::now()).min(GRACE))
+        .map_err(host)?;
+
+    if streams.stdout.bytes == b"inside" && status.code() == Some(1) {
+        return Ok(());
     }
 
-    let output = child.wait_with_output().map_err(host)?;
+    // What the launcher said tells a changed policy from a nested sandbox.
+    let said = String::from_utf8_lossy(&streams.stderr.bytes);
+    let private = home.canonicalize().map_err(host)?;
+    let said = said.replace(&*private.to_string_lossy(), "<home>");
+    Err(Refusal::Enforcement(format!(
+        "the policy probe on {system} ended with {status} after {} bytes. {}",
+        streams.stdout.bytes.len(),
+        said.trim()
+    )))
+}
 
-    if output.stdout != b"inside" || output.status.code() != Some(1) {
-        return Err(Refusal::Enforcement(format!(
-            "the policy probe ended with {} after {} bytes",
-            output.status,
-            output.stdout.len()
-        )));
-    }
+// The probe is a single system process that cannot fork.
+fn stop(mut child: Child, refusal: Refusal) -> Refusal {
+    let _ = child.kill();
+    child.wait().map_or_else(host, |_| refusal)
+}
 
-    Ok(())
+fn host(error: io::Error) -> Refusal {
+    Refusal::Host(describe(&error))
 }
 
 fn process_info(pid: Pid) -> io::Result<libc::proc_bsdinfo> {

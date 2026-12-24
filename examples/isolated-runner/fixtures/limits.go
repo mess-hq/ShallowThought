@@ -55,6 +55,10 @@ func main() {
 	case "protect":
 		// Memory without access rights is not counted either.
 		fmt.Println("protect:", protect(ask.Count))
+	case "unmap":
+		// Known to be open: the kernel keeps every page of a mapping that is
+		// gone in part and counts only what is left of it.
+		fmt.Println("unmap:", unmap(ask.Count))
 	case "files":
 		fmt.Println("files:", files(ask.Count))
 	case "scratch":
@@ -110,6 +114,22 @@ func protect(mib int) error {
 		fill(block)
 		if err := syscall.Mprotect(block, syscall.PROT_NONE); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func unmap(mib int) error {
+	size, page := 16<<20, os.Getpagesize()
+	for held := 0; held < mib; held += 16 {
+		block, err := syscall.Mmap(-1, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+		if err != nil {
+			return err
+		}
+		fill(block)
+		rest := uintptr(unsafe.Pointer(&block[page]))
+		if _, _, errno := syscall.Syscall(syscall.SYS_MUNMAP, rest, uintptr(size-page), 0); errno != 0 {
+			return errno
 		}
 	}
 	return nil

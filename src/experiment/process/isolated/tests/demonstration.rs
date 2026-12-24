@@ -86,7 +86,12 @@ fn a_host_that_cannot_apply_the_policy_launches_nothing() {
     assert!(built.artifact.is_none());
     assert_eq!(stage.launches(), 0);
     let reason = built.evidence.reason.unwrap();
-    assert!(reason.contains("the policy probe ended with"), "{reason}");
+    // Enough to tell a nested sandbox from a policy that no longer loads.
+    assert!(
+        reason.contains("the policy probe on macOS build"),
+        "{reason}"
+    );
+    assert!(reason.contains("sandbox_apply"), "{reason}");
 }
 
 fn one_build_and_two_trials(stage: &mut Stage) {
@@ -254,6 +259,11 @@ fn a_run_is_bounded(stage: &mut Stage) {
 
     let ran = stage.run("protect", &artifact, &ask("protect", 256), running());
     assert_eq!(ran.record.stdout, b"protect: operation not permitted\n");
+
+    // Known to be open. If a system update closes it, the guide has to change.
+    let ran = stage.run("unmap", &artifact, &ask("unmap", 128), running());
+    assert_eq!(ran.record.stdout, b"unmap: <nil>\n");
+    assert!(ran.record.peak_bytes.unwrap() < running().memory_bytes.get());
 
     // Every descriptor holds some memory of the kernel's.
     let ran = stage.run("files", &artifact, &ask("files", 1000), running());

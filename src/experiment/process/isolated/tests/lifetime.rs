@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitId, WaitIdOptions, test_kill_process, waitid};
 
-use super::super::backend::Event;
+use super::super::backend::{Event, Usage};
 use super::super::record::{Cleanup, Status};
 use super::double::Bench;
 use super::{CLEAN, ending};
@@ -96,10 +97,15 @@ fn cancelling_a_launcher_leaves_none_of_its_output() {
     let mut bench = Bench::new(&[source]);
     let artifact = bench.artifact("b1", source);
     bench.runner.backend().unlaunched.set(Some(0));
+    bench.runner.backend().usage.set(Some(Usage {
+        cpu: Duration::from_millis(1),
+        peak_bytes: 1,
+    }));
     bench.cancel_on_output();
     let ran = bench.run("r1", &artifact, "{}");
     assert_eq!(ending(&ran.record), CANCELLED);
     assert_eq!(ran.record.stdout, b"");
+    assert_eq!((ran.record.cpu_ms, ran.record.peak_bytes), (None, None));
     // The program was never there to be held to anything.
     assert_eq!(
         (ran.evidence.boundary, ran.evidence.effective),
@@ -107,20 +113,35 @@ fn cancelling_a_launcher_leaves_none_of_its_output() {
     );
 }
 
-#[test]
-fn a_cancellation_that_arrives_after_the_exit_changes_nothing() {
-    let source = "echo done";
-    let mut bench = Bench::new(&[source]);
-    let artifact = bench.artifact("b1", source);
-    let cancel = std::sync::Arc::clone(&bench.cancel);
+/// Request cancellation once a program has finished and is not yet reaped.
+fn cancel_after_exit(bench: &Bench) {
+    let cancel = Arc::clone(&bench.cancel);
     bench.hook(move |event| {
         if let Event::Started(pid) = event {
-            // Let it finish first, but leave it to the runner to reap.
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
             waitid(WaitId::Pid(pid), options).unwrap();
             cancel.store(true, Ordering::Relaxed);
         }
     });
+}
+
+#[test]
+fn a_cancellation_between_the_steps_of_a_build_keeps_the_linker_from_starting() {
+    let source = "exit 0";
+    let mut bench = Bench::new(&[source]);
+    cancel_after_exit(&bench);
+    let built = bench.build("b1", source);
+    assert_eq!(ending(&built.record), CANCELLED);
+    assert!(built.artifact.is_none());
+    assert_eq!(built.evidence.launches.len(), 1);
+}
+
+#[test]
+fn a_cancellation_that_arrives_after_the_exit_changes_nothing() {
+    let source = "echo done";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    cancel_after_exit(&bench);
     let ran = bench.run("r1", &artifact, "{}");
     assert_eq!(ending(&ran.record), CLEAN);
     assert_eq!(ran.record.stdout, b"done\n");
@@ -151,6 +172,8 @@ fn a_lost_completion_stays_uncertain_and_blocks_the_runner() {
         bench.runner.home().file_name()
     );
     assert_eq!(bench.runner.blocked(), Some("r2"));
+    let reason = lost.evidence.reason.unwrap();
+    assert!(reason.contains("lost the child"), "{reason}");
     let launch = &lost.evidence.launches[0];
     assert!(launch.group > 1 && launch.end.contains("lost the child"));
 
@@ -165,6 +188,21 @@ fn a_lost_completion_stays_uncertain_and_blocks_the_runner() {
     assert_eq!(bench.launches(), launches, "nothing is retried");
     assert_eq!(ending(&earlier.record), CLEAN);
     assert_eq!(earlier.record.stdout, br#"{"n":0}"#);
+
+    // The files outlive their runner.
+    drop(bench.runner);
+    assert!(kept.is_dir());
+}
+
+#[test]
+fn an_exit_nobody_can_attribute_to_the_program_is_uncertain() {
+    let source = "exit 0";
+    let mut bench = Bench::new(&[source]);
+    bench.runner.backend().unidentified.set(true);
+    let built = bench.build("b1", source);
+    assert_eq!(ending(&built.record), UNCERTAIN);
+    assert!(built.artifact.is_none());
+    assert_eq!(bench.launches(), 1, "the linker never follows");
 }
 
 #[test]

@@ -145,7 +145,9 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
         let mut reason = match &last {
             Err(refusal) => Some(refusal.to_string()),
-            Ok(end @ End::Unlaunched(_)) => Some(end.to_string()),
+            Ok(end @ (End::Unlaunched(_) | End::Io(_) | End::Uncertain(_))) => {
+                Some(end.to_string())
+            }
             Ok(_) => None,
         };
 
@@ -154,7 +156,11 @@ impl<'a, B: Backend> Attempt<'a, B> {
         if cleanup == Cleanup::Unknown {
             self.dir.disable_cleanup(true);
         } else if let Err(e) = self.dir.close() {
-            reason = Some(format!("cannot release scratch: {}", describe(&e)));
+            let lost = format!("cannot release scratch: {}", describe(&e));
+            reason = Some(match reason {
+                Some(earlier) => format!("{earlier}. {lost}"),
+                None => lost,
+            });
             (status, code, cleanup) = (Status::Uncertain, None, Cleanup::Unknown);
         }
 
@@ -169,12 +175,15 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 elapsed_ms: self
                     .span
                     .map_or(0, |(start, end)| millis(end.duration_since(start))),
-                // One unmeasured launch leaves the whole phase unknown.
-                cpu_ms: self.cpu.map(millis),
+                // One unmeasured launch leaves the whole phase unknown. A
+                // launcher that never reached its program measures nothing.
+                cpu_ms: self.cpu.filter(|_| launched).map(millis),
                 peak_bytes: launches
                     .iter()
+                    .filter(|launch| launch.reached != Some(false))
                     .map(|launch| launch.peak_bytes)
-                    .try_fold(0, |peak, bytes| Some(bytes?.max(peak))),
+                    .reduce(|a, b| Some(a?.max(b?)))
+                    .flatten(),
                 stdout: self.streams.stdout.bytes,
                 stderr: self.streams.stderr.bytes,
             }

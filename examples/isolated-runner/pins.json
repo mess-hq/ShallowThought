@@ -7,7 +7,7 @@
   "fixtures": {
     "boundary.go": "60405a3aadc5c11a11d8121f588302132d93f49202c1ece8cab18ea60f09dcdf",
     "broken.go": "4a93c0ae29a6eafcfe663b83b00b8e9e1ef93adf56db5a695faa00f2f7432018",
-    "limits.go": "7b0958242129bda8288250b86174be3ed4baff7b3bf3501da5ce9944a7047072",
+    "limits.go": "a5abe07f6e1dbf0fcae57e590ca4e855729ea349f8a2354cab698e34101b0437",
     "trial.go": "9f3b419baa1ff79f2f1c3caa93e7a93c85c55d2fbd238268513286bdcffec2c5"
   }
 }

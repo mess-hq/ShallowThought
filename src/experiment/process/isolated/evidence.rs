@@ -43,14 +43,15 @@ pub(super) struct Launch {
     pub reached: Option<bool>,
     pub end: String,
     pub cleanup_ms: u64,
+    /// Both describe the launcher if the program was not reached.
     pub cpu_ms: Option<u64>,
     pub peak_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Evidence {
-    /// Why nothing ran, why the linker could not follow the compiler or why
-    /// cleanup is unknown. `launches` tells which programs ran regardless.
+    /// Why nothing ran, what failed on the host's side or why cleanup is
+    /// unknown. `launches` tells which programs ran regardless.
     pub reason: Option<String>,
     /// Absent when no program was reached, because then nothing was held.
     pub boundary: Option<Boundary>,

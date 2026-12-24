@@ -49,6 +49,8 @@ pub(super) struct Double {
     pub unmeasurable: Cell<bool>,
     /// The first launch whose launcher stops before its program.
     pub unlaunched: Cell<Option<usize>>,
+    /// Nobody can tell the program from its launcher.
+    pub unidentified: Cell<bool>,
 }
 
 impl Backend for Double {
@@ -82,6 +84,10 @@ impl Backend for Double {
     }
 
     fn reached(&self, _: Pid) -> io::Result<bool> {
+        if self.unidentified.get() {
+            return Err(io::Error::other("no process information"));
+        }
+
         let launches = self.launches.get();
         Ok(self.unlaunched.get().is_none_or(|first| launches < first))
     }

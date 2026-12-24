@@ -78,8 +78,10 @@ only `taskpolicy` start the program. The demonstration tries both ways around
 this and then exceeds the limit anyway.
 
 The kernel counts only memory a program has mapped and may access. The
-policy therefore denies the calls that hide memory while keeping it:
-protecting it, offering it back, wrapping it in an entry or remapping it.
+policy denies the calls that hide memory in one step: protecting it, offering
+it back, wrapping it in an entry or remapping it. Two ways stay open, so this
+limit catches a program that uses too much, **not one that hides it**. See
+[below](#trusted-and-open).
 
 | Limit | Held by | When exceeded |
 | --- | --- | --- |
@@ -108,6 +110,7 @@ policy is in force. It does not try every rule again.
 | Build once, run twice, identical rebuild | observed | unavailable |
 | 28 ways out denied: files, sockets, pipes, TCP, UDP, `exec`, signals, names and environment of other processes, System V objects, host and user identity | observed | unavailable |
 | Watching another process start and end | **not denied**, observed | unavailable |
+| Holding 128 MiB under a limit of 64 by unmapping most of each block | **not stopped**, observed | unavailable |
 | `fork`, replacing the image, protecting memory and reserving disk space denied | observed | unavailable |
 | CPU, wall, memory, scratch and output limits | observed | wall, scratch and output simulated, CPU and memory from scripted readings |
 | Cancel a build and a run, then reuse | observed | simulated |
@@ -135,27 +138,31 @@ no policy language, and a system update can change what a rule means. The
 evidence names the system build, but only after a launch. 2c should check it
 before, and accept only builds on which this demonstration has passed.
 
-- **Memory handed to the kernel is not counted.** A program can put memory
-  into messages to itself and hold more than its limit that way. A C program
-  held 256 MiB under a limit of 64. The policy cannot forbid it, because the
-  system loader needs the same calls to start any program. Go's standard
-  library has no such call, but `unsafe` code could construct one. Event
-  queues also store a little per entry. All of it is released when the
-  program ends.
-- **Other ways around the memory limit may exist.** Review found several
-  after the first version. The policy denies every one known apart from
-  messages, and nobody has shown that the list is complete. Settle both
-  points before running a source nobody has reviewed.
+- **The memory limit can be evaded.** Both ways need only calls that every
+  program on macOS needs, so the policy cannot deny them. The memory is
+  released when the program ends, and the record shows a small peak.
+  - The kernel keeps all pages of a block that is unmapped in part and counts
+    what is left of it. Ordinary Go code held 512 MiB that way under a limit
+    of 64. Denying `munmap` would not help, because mapping over a block does
+    the same.
+  - Memory inside messages a program sends to itself is not counted. A C
+    program held 256 MiB. Event queues store a little per entry too.
+
+  There may be more ways. A hard bound needs another mechanism, such as a
+  virtual machine. **Decide that before running a source nobody has
+  reviewed.**
 - **The host process must survive.** If it is killed, macOS keeps the
   program running, still confined but without its CPU and wall limits, and
   no record is written. The kernel's own CPU limit does not help: it sends
   one signal, and Go programs ignore it. The owner in 2c must save its intent
-  first, add the process group as soon as a launch starts, and treat an
-  intent without a record as uncertain.
+  first, add the process group at [`Event::Started`](../../src/experiment/process/isolated/backend.rs),
+  cancel if that fails, and treat an intent without a record as uncertain.
+  Settle this too before running a source nobody has reviewed.
 - **A runner remembers only while it lives.** Its spent attempt IDs and the
   block after an uncertain ending are gone with it. 2c must save both. The
   evidence gives the process group and the names of the directories left
-  behind. A group ID can be reused, so compare before signalling one.
+  behind. A group ID can be reused. Before signalling one, check that the
+  path of its process lies in the runner's private directory.
 - **Other processes can be watched.** Go timers need event queues, and those
   also report which process IDs exist and when they fork, start a program,
   end and with what status. Names, arguments and environments stay hidden.
@@ -165,6 +172,9 @@ before, and accept only builds on which this demonstration has passed.
   model and count, the memory size and the system build. The author contract
   forbids clocks and randomness. Nothing here enforces that, so a program can
   still use both.
+- **Two small traces outside.** A program can ask to be told when a directory
+  elsewhere changes, though not list it. One that crashes may leave a report
+  in the user's `~/Library/Logs/DiagnosticReports`, written by macOS.
 - **CPU can overshoot** by about 5 ms on each processor. Threads are not
   counted, only processes.
 - **A refused write is not a verdict.** A program that ignores one can still

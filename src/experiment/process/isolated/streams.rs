@@ -76,9 +76,13 @@ pub(super) struct Streams {
 
 impl Streams {
     pub fn new(limits: &Limits) -> Self {
+        Self::capped(limits.stdout_bytes.get(), limits.stderr_bytes.get())
+    }
+
+    pub fn capped(stdout: u64, stderr: u64) -> Self {
         Self {
-            stdout: Stream::new(limits.stdout_bytes.get()),
-            stderr: Stream::new(limits.stderr_bytes.get()),
+            stdout: Stream::new(stdout),
+            stderr: Stream::new(stderr),
         }
     }
 
@@ -148,10 +152,7 @@ mod tests {
     fn capture(cap: u64) -> (Streams, io::PipeWriter, io::PipeWriter) {
         let (out, stdout) = io::pipe().unwrap();
         let (err, stderr) = io::pipe().unwrap();
-        let mut streams = Streams {
-            stdout: Stream::new(cap),
-            stderr: Stream::new(cap),
-        };
+        let mut streams = Streams::capped(cap, cap);
         streams.stdout.attach(Some(out)).unwrap();
         streams.stderr.attach(Some(err)).unwrap();
         (streams, stdout, stderr)

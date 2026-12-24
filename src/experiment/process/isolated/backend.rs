@@ -42,7 +42,10 @@ pub(super) struct Usage {
     pub peak_bytes: u64,
 }
 
-/// Points in one launch. Tests hold a barrier here.
+/// Points in one launch. An owner that has to outlive this process saves the
+/// group at `Started`. The program runs unwatched until the hook returns, so
+/// keep it short, and request cancellation if saving fails. Tests hold a
+/// barrier here.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Event<'a> {
     Started(Pid),
