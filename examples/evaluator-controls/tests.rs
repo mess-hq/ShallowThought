@@ -1,25 +1,15 @@
 //! The suites, the reviewed programs and the conclusions of the committed
 //! recording. None of these tests needs Go.
 
+mod scripted;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::controls::{Capture, Exit, Judgment, Kind, Outcome, Stream};
+use super::controls::{Judgment, Kind, Outcome};
 use super::domain::{By, checked};
 use super::*;
-
-fn recorded() -> Saved {
-    Saved::open(Path::new(RECORDED), RECORDED_SHA256).unwrap()
-}
-
-fn cases(domain: &Domain) -> BTreeMap<String, Value> {
-    let file: Value = serde_json::from_str(domain.cases.text).unwrap();
-    let cases = file["cases"].as_array().unwrap().iter();
-    cases
-        .map(|case| (case["id"].as_str().unwrap().to_owned(), case.clone()))
-        .collect()
-}
 
 type Wrong = &'static [(&'static str, Kind)];
 
@@ -52,6 +42,18 @@ const CONCLUSIONS: [(&str, &str, Wrong); 5] = [
         &[("swapped-ends", Kind::State)],
     ),
 ];
+
+fn recorded() -> Saved {
+    Saved::open(Path::new(RECORDED), RECORDED_SHA256).unwrap()
+}
+
+fn cases(domain: &Domain) -> BTreeMap<String, Value> {
+    let file: Value = serde_json::from_str(domain.cases.text).unwrap();
+    let cases = file["cases"].as_array().unwrap().iter();
+    cases
+        .map(|case| (case["id"].as_str().unwrap().to_owned(), case.clone()))
+        .collect()
+}
 
 #[test]
 fn the_recording_tells_correct_programs_from_plausible_wrong_ones() {
@@ -209,126 +211,6 @@ fn each_broken_sweep_record_changes_one_fact_of_the_baseline() {
     assert_eq!(first["expected"], second["expected"]);
 }
 
-#[test]
-fn the_original_program_changes_its_answer_with_the_order_of_duplicates() {
-    let saved = recorded();
-
-    let frames = |id: &str| {
-        let reading = saved
-            .originals
-            .iter()
-            .find(|r| r.record.id == id && r.record.program == "sweep")
-            .unwrap();
-        assert_eq!(reading.output.exit, Exit::Code(0));
-        reading.comparison.as_ref().unwrap().observed["tree_frames_distinguishable"]
-            .clone()
-            .unwrap()
-    };
-
-    assert_eq!(frames("valid-pairs"), "holds");
-    assert_eq!(frames("failed-then-ok"), "holds");
-    assert_eq!(frames("ok-then-failed"), "blocked");
-    // Its second flaw. Equal counts under separate labels are distinguishable.
-    assert_eq!(frames("equal-counts"), "fails");
-
-    let differs: Vec<_> = saved
-        .originals
-        .iter()
-        .filter(|r| !r.comparison.as_ref().unwrap().differs.is_empty())
-        .map(|r| r.record.id.as_str())
-        .collect();
-    assert_eq!(differs, ["failed-then-ok", "equal-counts", "always-pass"]);
-}
-
-#[test]
-fn original_records_hold_the_facts_and_answers_of_their_v1_cases() {
-    for record in originals::records().unwrap() {
-        let domain = match record.program.as_str() {
-            "reversal" => &DOMAINS[1],
-            _ => &DOMAINS[0],
-        };
-
-        let case = &cases(domain)[&record.like];
-        let input = record.input();
-
-        for (name, state) in &record.expected {
-            let name = match name.as_str() {
-                "mirrored" => "reversal_valid",
-                name => name,
-            };
-
-            let expected = case["expected"].as_array().unwrap().iter();
-            let expected = expected.clone().find(|c| c["name"] == name).unwrap();
-            assert_eq!(expected["state"], **state, "{}", record.id);
-        }
-
-        let rows = case["input"]["observations"].as_array().unwrap();
-
-        if domain.name == "reversal" {
-            for row in rows {
-                assert_eq!(input[row["list"].as_str().unwrap()], row["items"]);
-            }
-
-            continue;
-        }
-
-        let scans = input["scans"].as_array().unwrap();
-        assert_eq!(scans.len(), rows.len());
-
-        for (scan, row) in scans.iter().zip(rows) {
-            for (old, new) in [
-                ("workload", "workload"),
-                ("round", "round"),
-                ("tool", "tool"),
-                ("exit", "exit"),
-                ("allocated_bytes", "allocated_bytes"),
-                ("user_frames", "samples"),
-            ] {
-                assert_eq!(scan[old], row[new], "{} {old}", record.id);
-            }
-
-            for (old, new) in [("user_s", "user_us"), ("system_s", "system_us")] {
-                let micros = (scan[old].as_f64().unwrap() * 1e6).round() as i64;
-                assert_eq!(micros, row[new], "{} {old}", record.id);
-            }
-        }
-    }
-}
-
-/// Seen as v1 responses, the old outputs are refused. Nothing repairs them.
-#[test]
-fn original_outputs_never_enter_the_v1_comparison() {
-    for reading in recorded().originals {
-        let domain = match reading.record.program.as_str() {
-            "reversal" => &DOMAINS[1],
-            _ => &DOMAINS[0],
-        };
-
-        let suite = domain.suite().unwrap();
-        let controls = suite.controls().unwrap();
-        let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
-        let built = Capture {
-            exit: Exit::Code(0),
-            elapsed_ms: 0,
-            stdout: Stream::new(b""),
-            stderr: Stream::new(b""),
-        };
-        evidence
-            .submit::<Error>(&controls, "original", b"", built, |_| {
-                Ok(reading.output.clone())
-            })
-            .unwrap();
-        let bytes = evidence.to_bytes().unwrap();
-        let replay = controls::replay(&bytes, &digest(&bytes)).unwrap();
-        assert!(
-            replay.findings[0]
-                .judgments
-                .values()
-                .all(|j| matches!(j, Judgment::Rejected(_)))
-        );
-    }
-}
-
 fn plan(domain: &Domain) -> Value {
     serde_json::from_str(domain.plan.text).unwrap()
 }
@@ -359,6 +241,7 @@ fn every_suite_and_program_matches_its_pin() {
 #[test]
 fn an_absent_label_is_unknown_and_a_measured_zero_counts() {
     let cases = cases(&DOMAINS[0]);
+
     let frames = |id: &str| {
         cases[id]["expected"]
             .as_array()
@@ -422,6 +305,9 @@ fn the_comparison_names_no_domain() {
         include_str!("../../src/experiment/controls/suite.rs"),
         include_str!("../../src/experiment/controls/compare.rs"),
         include_str!("../../src/experiment/controls/evidence.rs"),
+        include_str!("../../src/experiment/controls/record.rs"),
+        include_str!("../../src/experiment/controls/index.rs"),
+        include_str!("../../src/experiment/controls/legacy.rs"),
         include_str!("../../src/experiment/controls/report.rs"),
     ] {
         let source = source.to_lowercase();

@@ -4,6 +4,8 @@
 //! output and stops descendants. It is no sandbox, so nothing that a model
 //! wrote for someone else's plan may come through here.
 
+mod output;
+
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Seek, Write};
@@ -15,11 +17,10 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::super::bundle::digest;
-use super::super::controls::{Capture, Execution, Exit, Limits, Stream};
-use super::super::process::{
-    self, BUDGET, LIMIT, Local, Running, Status, search_dirs, search_path,
-};
+use super::super::controls::{Cleanup, Execution, Mode, PhaseLimits, Pins, Request, Status};
+use super::super::process::{self, BUDGET, LIMIT, Local, Running, search_dirs, search_path};
 use super::{Error, Result};
+use output::{Lost, Output};
 
 const BUILD: Duration = Duration::from_secs(120);
 const RUN: Duration = Duration::from_secs(5);
@@ -44,7 +45,9 @@ pub(super) struct Go {
     path: OsString,
     deadline: Instant,
     cancel: AtomicBool,
-    finish: fn(&mut Local, Running) -> std::io::Result<process::Capture>,
+    built: Option<PathBuf>,
+    pub cleanup_error: Option<Error>,
+    finish: fn(&mut Local, Running) -> std::result::Result<process::Capture, Lost>,
 }
 
 impl Go {
@@ -65,49 +68,87 @@ impl Go {
             path,
             deadline,
             cancel: AtomicBool::new(false),
-            finish: |local, running| local.finish(running),
+            built: None,
+            cleanup_error: None,
+            finish: |local, running| local.finish(running).map_err(Lost::from),
         })
     }
 
-    pub fn execution(&mut self) -> Result<Execution> {
+    pub fn pins(&mut self) -> Result<Pins> {
         verify_build_settings(&BUILD_ARGS, &GO_ENV)?;
         let root = self.root.path().to_owned();
-        let version = self.tool(&["version"], &root, RUN)?;
+        let version = self.tool(&["version"], &root, RUN);
 
-        match (&version.exit, version.stdout.bytes()) {
-            (Exit::Code(0), Some(text)) => Ok(Execution::Real {
-                recipe_sha256: RECIPE_SHA256.into(),
-                toolchain: String::from_utf8_lossy(text).trim().into(),
-                limits: Limits {
-                    build_ms: millis(BUILD),
-                    run_ms: millis(RUN),
-                    total_ms: millis(BUDGET),
-                    stream_bytes: LIMIT,
-                    not_enforced: ["memory", "CPU share", "network access", "file access"]
-                        .map(String::from)
-                        .to_vec(),
-                },
-            }),
-            _ => Err(Error::NoGo),
+        if let Some(error) = self.cleanup_error.take() {
+            return Err(error);
         }
+
+        let text = std::str::from_utf8(&version.stdout).map_err(|_| Error::NoGo)?;
+
+        if !version.clean() || text.trim().is_empty() {
+            return Err(Error::NoGo);
+        }
+
+        Ok(selected(text.trim()))
     }
 
-    /// Compile one pinned source on its own. The binary outlives the build.
-    pub fn build(&mut self, source: &str) -> Result<(PathBuf, Capture)> {
-        // The outer directory owns every workspace until cleanup is confirmed.
-        let dir = tempfile::tempdir_in(self.root.path())?.keep();
-        fs::write(dir.join(SOURCE), source)?;
-        let output = self.tool(&BUILD_ARGS, &dir, BUILD)?;
-        Ok((dir, output))
+    /// Only the temporary directory in this process can supply the executable.
+    /// Verify its bytes again before each use. Nothing saved is a handle.
+    pub fn dispatch(&mut self, pins: &Pins, request: Request<'_>, data: &str) -> Result<Vec<u8>> {
+        if self.cleanup_error.is_some() {
+            return Err(Error::Invalid("dispatch after uncertain cleanup"));
+        }
+
+        let Some(input) = request.input_sha256 else {
+            if digest(data.as_bytes()) != request.source_sha256 {
+                return Err(Error::Drift);
+            }
+
+            let (build, artifact) = self.build(data);
+            return build.encode(pins, request, artifact);
+        };
+
+        let built = self.built.take().ok_or(Error::Invalid("build handle"))?;
+
+        if digest(data.as_bytes()) != input
+            || Some(artifact_digest(&built)?.as_str()) != request.artifact
+        {
+            return Err(Error::Drift);
+        }
+
+        let run = self.bounded(&built, data, RUN);
+        self.built = Some(built);
+        run.encode(pins, request, request.artifact.map(str::to_owned))
     }
 
-    /// One record in, one capture out. The child gets no argument, no
-    /// environment and an empty working directory.
-    pub fn run(&mut self, built: &Path, input: &str) -> Result<Capture> {
-        self.bounded(built, input, RUN)
+    fn build(&mut self, source: &str) -> (Output, Option<String>) {
+        self.built = None;
+
+        let prepare = || {
+            let dir = tempfile::tempdir_in(self.root.path())?.keep();
+            fs::write(dir.join(SOURCE), source)?;
+            Ok::<_, std::io::Error>(dir)
+        };
+
+        let Ok(dir) = prepare() else {
+            return (Output::not_started(Status::IoError), None);
+        };
+        let mut output = self.tool(&BUILD_ARGS, &dir, BUILD);
+
+        if !output.clean() {
+            return (output, None);
+        }
+
+        let Ok(artifact) = artifact_digest(&dir) else {
+            output.status = Status::IoError;
+            output.code = None;
+            return (output, None);
+        };
+        self.built = Some(dir);
+        (output, Some(artifact))
     }
 
-    fn tool(&mut self, args: &[&str], dir: &Path, limit: Duration) -> Result<Capture> {
+    fn tool(&mut self, args: &[&str], dir: &Path, limit: Duration) -> Output {
         let mut command = Command::new(&self.go);
         command
             .args(args)
@@ -120,33 +161,35 @@ impl Go {
         self.supervise(command.current_dir(dir), "", limit)
     }
 
-    fn bounded(&mut self, built: &Path, input: &str, limit: Duration) -> Result<Capture> {
+    fn bounded(&mut self, built: &Path, input: &str, limit: Duration) -> Output {
         let mut command = Command::new(built.join("program"));
-        let empty = tempfile::tempdir_in(self.root.path())?.keep();
-        self.supervise(command.env_clear().current_dir(empty), input, limit)
+        let Ok(empty) = tempfile::tempdir_in(self.root.path()) else {
+            return Output::not_started(Status::IoError);
+        };
+        self.supervise(command.env_clear().current_dir(empty.keep()), input, limit)
     }
 
-    fn supervise(
-        &mut self,
-        command: &mut Command,
-        input: &str,
-        limit: Duration,
-    ) -> Result<Capture> {
+    fn supervise(&mut self, command: &mut Command, input: &str, limit: Duration) -> Output {
         let start = Instant::now();
 
         if start >= self.deadline {
-            return Ok(Capture::missing(Exit::NotStarted));
+            return Output::not_started(Status::Timeout);
         }
 
         let deadline = self.deadline.min(start + limit);
-        let output = self.launch(command, input, deadline)?;
-        Ok(Capture {
-            elapsed_ms: millis(start.elapsed()),
-            ..output
-        })
+        let mut output = self
+            .launch(command, input, deadline)
+            .unwrap_or_else(|_| Output::not_started(Status::IoError));
+        output.elapsed_ms = millis(start.elapsed());
+        output
     }
 
-    fn launch(&mut self, command: &mut Command, input: &str, deadline: Instant) -> Result<Capture> {
+    fn launch(
+        &mut self,
+        command: &mut Command,
+        input: &str,
+        deadline: Instant,
+    ) -> std::io::Result<Output> {
         let mut local = Local::in_dir(&self.cancel, deadline, self.root.path(), &self.path)?;
         let mut stdin = tempfile::tempfile_in(local.home())?;
         stdin.write_all(input.as_bytes())?;
@@ -155,24 +198,53 @@ impl Go {
 
         let running = match local.launch_private(command, scratch, stdin) {
             Ok(running) => running,
-            Err(status) => return Ok(Capture::missing(exit(status))),
+            Err(status) => {
+                return Ok(Output::captured(
+                    process::Capture::stopped(status),
+                    Cleanup::NotStarted,
+                ));
+            }
         };
 
-        // Local retains its own scratch on uncertain cleanup. Retain its parent
-        // too, and propagate the error through both loops before another launch.
-        let done = (self.finish)(&mut local, running).map_err(|source| {
-            self.root.disable_cleanup(true);
-            Error::Cleanup {
-                workspace: self.root.path().to_owned(),
-                source,
+        match (self.finish)(&mut local, running) {
+            Ok(done) => Ok(Output::captured(done, Cleanup::Confirmed)),
+            Err(Lost { source, partial }) => {
+                // Keep the workspace and diagnostic, but finish recording before
+                // returning the error. The ledger will suppress every later call.
+                self.root.disable_cleanup(true);
+                self.cleanup_error = Some(Error::Cleanup {
+                    workspace: self.root.path().to_owned(),
+                    source,
+                });
+                Ok(Output::uncertain(partial))
             }
-        })?;
-        Ok(Capture {
-            exit: exit(done.status),
-            elapsed_ms: 0,
-            stdout: Stream::new(&done.stdout),
-            stderr: Stream::new(&done.stderr),
-        })
+        }
+    }
+}
+
+fn artifact_digest(dir: &Path) -> std::io::Result<String> {
+    Ok(digest(&fs::read(dir.join("program"))?))
+}
+
+fn selected(toolchain: &str) -> Pins {
+    // The reviewed-fixture supervisor enforces wall and stream limits only.
+    // Report the other policy targets as unenforced, even on a clean exit.
+    let limits = |wall| PhaseLimits {
+        wall_ms: millis(wall),
+        cpu_ms: millis(wall),
+        memory_bytes: 1 << 30,
+        scratch_bytes: 1 << 30,
+        processes: 64,
+        stdout_bytes: LIMIT as u64,
+        stderr_bytes: LIMIT as u64,
+    };
+    Pins {
+        mode: Mode::ReviewedFixture,
+        runner: "local-fixture-1".into(),
+        toolchain: toolchain.into(),
+        policy: format!("recipe-{RECIPE_SHA256}-{}ms", millis(BUDGET)),
+        build: limits(BUILD),
+        run: limits(RUN),
     }
 }
 
@@ -185,21 +257,24 @@ fn verify_build_settings(args: &[&str], env: &[(&str, &str)]) -> Result<()> {
 }
 
 pub(super) fn verify_recorded_recipe(execution: &Execution) -> Result<()> {
-    if let Execution::Real { recipe_sha256, .. } = execution
-        && recipe_sha256 != RECIPE_SHA256
-    {
-        return Err(Error::Recipe);
-    }
+    match execution {
+        Execution::Real { recipe_sha256, .. } if recipe_sha256 != RECIPE_SHA256 => {
+            Err(Error::Recipe)
+        }
+        Execution::Linked { pins, .. } => {
+            let mut expected = selected(&pins.toolchain);
 
-    Ok(())
-}
+            if pins.mode == Mode::Simulated {
+                expected.mode = Mode::Simulated;
+            }
 
-// An output that hit its limit is cut short, so it is no complete response.
-fn exit(status: Status) -> Exit {
-    match status {
-        Status::Exit(code) => Exit::Code(code),
-        Status::Timeout => Exit::TimedOut,
-        other => Exit::Stopped(other.to_string()),
+            if **pins != expected {
+                return Err(Error::Recipe);
+            }
+
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -207,112 +282,5 @@ fn millis(duration: Duration) -> u64 {
     duration.as_millis().try_into().unwrap_or(u64::MAX)
 }
 
-// A shell reads its script from stdin, so it can stand in for a program and
-// say what reached it. No Go and no other tool is involved.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn shell(deadline: Instant) -> (Go, PathBuf) {
-        let go = Go::new("/absent/go".into(), OsString::new(), deadline).unwrap();
-        let built = tempfile::tempdir_in(go.root.path()).unwrap();
-        std::os::unix::fs::symlink("/bin/sh", built.path().join("program")).unwrap();
-        (go, built.keep())
-    }
-
-    #[test]
-    fn a_program_receives_its_record_and_nothing_else() {
-        let (mut go, built) = shell(Instant::now() + BUDGET);
-        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
-        let output = go
-            .run(
-                &built,
-                "echo $# ${CARGO_MANIFEST_DIR-unset} *; echo note >&2; exit 3",
-            )
-            .unwrap();
-        assert_eq!(output.exit, Exit::Code(3));
-        assert_eq!(output.stdout.bytes(), Some(&b"0 unset *\n"[..]));
-        assert_eq!(output.stderr.bytes(), Some(&b"note\n"[..]));
-    }
-
-    #[test]
-    fn a_run_past_any_limit_gives_no_answer() {
-        let (mut go, built) = shell(Instant::now() + BUDGET);
-        let short = Duration::from_millis(200);
-        let spin = go.bounded(&built, "while :; do :; done", short).unwrap();
-        assert_eq!((spin.exit, spin.elapsed_ms >= 200), (Exit::TimedOut, true));
-
-        let flood = go
-            .run(&built, "while :; do echo xxxxxxxxxxxxxxxx; done")
-            .unwrap();
-        assert_eq!(flood.exit, Exit::Stopped("output limit exceeded".into()));
-        assert_eq!(flood.stdout.bytes().unwrap().len(), LIMIT);
-
-        let (mut spent, built) = shell(Instant::now());
-        assert_eq!(
-            spent.run(&built, "echo late").unwrap().exit,
-            Exit::NotStarted
-        );
-    }
-
-    #[test]
-    fn a_missing_go_leaves_the_real_run_open() {
-        let (mut go, _) = shell(Instant::now() + BUDGET);
-        assert!(matches!(go.execution(), Err(Error::NoGo)));
-        let (_, build) = go.build("package main").unwrap();
-        assert!(matches!(build.exit, Exit::Stopped(_)));
-    }
-
-    #[test]
-    fn a_changed_build_flag_or_go_setting_refuses_the_recipe() {
-        verify_build_settings(&BUILD_ARGS, &GO_ENV).unwrap();
-        let mut args = BUILD_ARGS;
-        args[1] = "-v";
-        assert!(matches!(
-            verify_build_settings(&args, &GO_ENV),
-            Err(Error::Recipe)
-        ));
-        let mut env = GO_ENV;
-        env[0].1 = "changed";
-        assert!(matches!(
-            verify_build_settings(&BUILD_ARGS, &env),
-            Err(Error::Recipe)
-        ));
-    }
-
-    #[test]
-    fn uncertain_cleanup_retains_the_workspace_and_stops_dispatch() {
-        use super::super::{DOMAINS, Evidence};
-
-        let (mut go, built) = shell(Instant::now() + BUDGET);
-        go.finish = |local, running| {
-            // Reap the real shell before simulating a failed group probe.
-            local.finish(running)?;
-            Err(std::io::Error::other(
-                "cannot confirm child process group cleanup",
-            ))
-        };
-        let suite = DOMAINS[0].suite().unwrap();
-        let controls = suite.controls().unwrap();
-        let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
-        let mut launches = 0;
-        let build = Capture::missing(Exit::Code(0));
-        let result = evidence.submit(&controls, "test", b"", build, |_| {
-            launches += 1;
-            go.run(&built, "echo done")
-        });
-        drop(go);
-
-        let Err(Error::Cleanup { workspace, source }) = result else {
-            panic!("expected an unsettled process group");
-        };
-        assert!(
-            source
-                .to_string()
-                .contains("cannot confirm child process group cleanup")
-        );
-        assert_eq!(launches, 1);
-        assert!(built.starts_with(&workspace) && built.join("program").is_file());
-        fs::remove_dir_all(workspace).unwrap();
-    }
-}
+mod tests;

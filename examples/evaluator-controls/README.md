@@ -47,7 +47,8 @@ Observed        holds · cites o1 o2
 
 `last_row_wins` is the original mistake in a program that follows the new
 [output contract](sweep/public/contract.md). It answers `blocked` for the
-other order and still fails there, because it never cites the scan it lost.
+other order and still fails there. It cites `o2 o5` and leaves out `o1`.
+The two orders require the same three citations.
 
 ## What each program did
 
@@ -70,16 +71,45 @@ cite no scan, so the screen shows their raw output **outside** the contract and
 compares states by name. Only a successful build and a successful run with a
 readable answer allow that comparison. Otherwise the report says
 `Not compared`, gives the reason and still shows the captured output.
-References remain unavailable. The Sweep original has a second flaw. It answers `fails` when polling
-and construction have equal counts, although separate labels already tell them
-apart. The reversal original agrees by name on its three records.
+References remain unavailable. The Sweep original has a second flaw. It
+answers `fails` when polling and construction have equal counts, although
+separate labels already tell them apart. The reversal original agrees by
+name on its three records.
+
+## Check the shared execution records without launching an evaluator
+
+```sh
+cargo test --locked --lib -- experiment::controls:: experiment::evaluator_controls::
+python3 -B examples/evaluator-controls/test_sources.py
+```
+
+The [conformance tests](../../src/experiment/controls/tests/shared.rs) use the
+exact simulated [build](../../src/experiment/controls/tests/b1.json) and
+[run](../../src/experiment/controls/tests/r1.json) bytes. Neither file ends
+with a newline. The checker verifies the two hashes and the link from
+`r1` to `b1`. It reads the answer twice, on arrival and from the saved bytes.
+
+For input `{"n":0}`, the field `n` supports the check. The evaluator writes
+`{"checks":[{"name":"positive","status":"fails","observations":["n"]}]}`.
+**The control passes.** Zero is not positive. Reporting `holds` with the
+same citation fails the control. A timeout with the original stdout leaves
+the trial incomplete. A clean exit with stdout `[255]` fails for invalid
+output and preserves that byte.
+
+The host fixes the response format before dispatch. Shared v1 names input
+fields and requires exactly `name`, `status` and `observations` in each check.
+The two reviewed domains use their published observation IDs, `version`,
+`state` and any required quantities and units. Both paths compare the full
+set of checks by name and the distinct citations for each. A parse failure
+ends that comparison. The historical programs above have a separate reader.
 
 ## Run the programs yourself
 
 This needs a local Go and a directory that does not exist yet.
 
 ```sh
-examples/evaluator-controls/run.sh rehearse target/evaluator-controls
+work=$(mktemp -d)
+examples/evaluator-controls/run.sh rehearse "$work/recording"
 ```
 
 It builds the ten programs offline, runs each on its records and prints the
@@ -92,30 +122,49 @@ reach this runner.
 Its SHA-256 covers the compact JSON array of build arguments and ordered
 Go environment settings. The recording carries the digest for replay.
 The local toolchain, search path and temporary directories can vary.
-If the supervisor cannot confirm process cleanup, the rehearsal stops,
-retains its private workspace and reports the location.
+
+Keep the printed digest separately from the directory. To replay a copy
+without Go or a provider, supply the directory and that trusted digest.
 
 ```sh
 examples/evaluator-controls/run.sh replay DIR TRUSTED-SHA256
 ```
 
-Only `rehearse` launches Go. Replay takes the digest separately because
-one stored beside a changed record proves nothing. A changed input, answer,
-output or rule, or a missing case, is refused before any conclusion appears.
-The current comparison rule (`evaluator-controls-v2`) requires literal JSON
-strings for states on both sides of the comparison. The public contract
-remains v1. Use the corresponding earlier checkout to replay a recording
-from before this rule and the build recipe pin.
+Only `rehearse` launches Go. The [committed recording](recorded/) used
+Go 1.27.4 on macOS arm64. Its ten builds and 91 runs include eight
+historical trials. It retains its original `evaluator-controls-v2` evidence.
+It predates attempt IDs, artifact digests and cleanup records. Replay
+reports those gaps and never fills them in.
 
-The committed run used Go 1.27.4 on macOS arm64. Its 91 runs and ten builds
-took about six seconds.
+Fresh rehearsals use comparison rule `evaluator-controls-v3`. The host
+freezes the revision, plan, cases, answers, format, sources and assignments.
+It checks each raw v1 record against its own SHA-256, the attempt, the
+selected mode, runner, toolchain, policy and phase limits. A run must name
+its exact input and the artifact of its successful build. The host checks
+the executable again before each use. A recorded path or digest grants no
+execution authority.
+
+### If cleanup is uncertain
+
+The rehearsal stops with status 1 and reports the retained workspace.
+Keep the printed partial replay command. It carries the digest calculated
+during recording. The attempted phase is `uncertain` with cleanup `unknown`.
+The checker retains available prefixes, including non-text bytes. When the
+private supervisor returns only an error, empty truncated streams indicate
+that no bytes were available. Later cases and programs remain unstarted,
+with the cause recorded separately from the execution records.
+
+A mismatch already observed still fails a control. With only earlier matches
+the result is incomplete. Missing records, missing stop reasons or broken
+links prevent a conclusion. If writing or verifying the index fails, the
+diagnostic says replay is unavailable. There is no automatic retry.
 
 ## How a result is reached
 
 - **Plan content** identifies the compact JSON of the corrected plan sent
   to the evaluator author. [test_sources.py](test_sources.py) derives the
   fixtures from the scripted planner. The [release tests](../planning/test_evaluator.py)
-  compare them with both captured requests. The approval's revision digest
+  compare them with both captured requests at revision 2. The approval's revision digest
   also binds the source, parent revision and corrections. The earlier
   `review-92/after.json` lacks "checks fail" in its stop rule.
 - **The controls** are literal records and answers. Each says why it exists
@@ -130,8 +179,8 @@ took about six seconds.
 
 | Result | When |
 | --- | --- |
-| Failed a control | Any answer is wrong or breaks the contract. A later timeout does not hide it. |
-| Incomplete | Nothing was wrong, but a run did not finish. |
+| Failed a control | A clean run gives a wrong answer, wrong support or invalid output. A later interruption cannot hide it. |
+| Incomplete | No failure was established and a build or trial lacked a confirmed, untruncated exit 0, or never started. |
 | Passed the listed controls | Every planned case finished and matched. |
 
 A wrong state settles more than a wrong quantity, and that more than a wrong
@@ -175,11 +224,15 @@ every answer. Active human time was not measured.
 - **A pass covers these cases and this contract version.** It says nothing
   about other records, live draft quality or the experiment. It changes no
   plan, review or approval.
-- **The Go runs are trusted code.** Time, output and descendants are bounded.
-  Memory, CPU share, network and file access are not. Never use this path for
-  a program that a model wrote. ST.2j.2b owns the isolated runner.
+- **Fresh Go runs use `reviewed_fixture`.** The supervisor allows 120 s per
+  build, 5 s per run and 300 s in total. It limits each stream to 64 KiB
+  and supervises the process group. CPU time equal to the wall limit,
+  1 GiB each of memory and scratch, and 64 processes are **unenforced**
+  policy targets. File and network access are unrestricted. Never use this
+  path for a saved draft. ST.2j.2b owns the isolated runner.
   ST.2j.2c connects it to the checker and owns the separate grant and
-  draft qualification.
+  draft qualification. A real exchange with the isolated runner remains
+  outstanding. Checker conformance alone cannot demonstrate isolation.
 - **Real runs happened on macOS arm64 only.** Linux CI replays that recording
   and tests the supervisor with `/bin/sh`. A Go run on Linux is still open.
 - **Three readings of the plan are ours.** Samples that could belong to either

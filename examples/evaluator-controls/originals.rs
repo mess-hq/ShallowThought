@@ -3,16 +3,19 @@
 //! cite no scan, so their output is shown and compared by name here. It never
 //! enters the comparison, and nothing fills in the references they lack.
 
+mod linked;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 
 use super::super::bundle::digest;
-use super::super::controls::{Capture, Execution, Exit};
+use super::super::controls::{Capture, Execution, Exit, Ledger, Stream};
 use super::domain::{Pinned, checked};
-use super::rehearse::{Go, verify_recorded_recipe};
+use super::rehearse::verify_recorded_recipe;
 use super::{Error, Result};
+pub(super) use linked::{freeze, record};
 
 const DOUBLE: &str = include_str!("../planning/evaluator_double.py");
 
@@ -114,7 +117,8 @@ impl Record {
 /// One old output beside what the plan calls for.
 pub(super) struct Reading {
     pub record: Record,
-    pub output: Capture,
+    pub output: Option<Stream>,
+    provenance: Option<String>,
     pub comparison: std::result::Result<Comparison, String>,
     support: &'static str,
 }
@@ -138,8 +142,11 @@ impl Comparison {
             return Err(format!("run did not succeed ({})", output.exit));
         }
 
-        let answer: Value = output
-            .stdout
+        Self::named(record, &output.stdout)
+    }
+
+    fn named(record: &Record, stdout: &Stream) -> std::result::Result<Self, String> {
+        let answer: Value = stdout
             .bytes()
             .and_then(|bytes| serde_json::from_slice(bytes).ok())
             .filter(Value::is_object)
@@ -184,57 +191,27 @@ pub(super) fn records() -> Result<Vec<Record>> {
     parse(RECORDS.read()?)
 }
 
-pub(super) fn record(go: &mut Go, execution: Execution) -> Result<Vec<u8>> {
-    let mut programs = Vec::new();
-
-    for original in &PROGRAMS {
-        let source = original.source()?;
-        let (built, build) = go.build(source)?;
-        let runs = records()?
-            .into_iter()
-            .filter(|record| record.program == original.name)
-            .map(|record| {
-                let output = match build.exit {
-                    Exit::Code(0) => go.run(&built, record.input.get())?,
-                    _ => Capture::missing(Exit::NotStarted),
-                };
-
-                Ok(Run {
-                    record: record.id,
-                    output,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        programs.push(Program {
-            name: original.name.into(),
-            source_sha256: digest(source.as_bytes()),
-            build,
-            runs,
-        });
-    }
-
-    let kept = Kept {
-        version: 1,
-        execution,
-        records: serde_json::from_str(RECORDS.read()?)?,
-        programs,
-    };
-    let mut bytes = serde_json::to_vec_pretty(&kept)?;
-    bytes.push(b'\n');
-    Ok(bytes)
-}
-
-/// Read back every planned run, or nothing.
-pub(super) fn replay(bytes: &[u8], trusted: &str) -> Result<Vec<Reading>> {
+/// The enclosing rehearsal selects the evidence generation. Original
+/// responses always stay outside both control verdicts.
+pub(super) fn replay(
+    bytes: &[u8],
+    trusted: &str,
+    execution: &Execution,
+    ledger: &mut Ledger,
+) -> Result<Vec<Reading>> {
     if digest(bytes) != trusted {
         return Err(super::controls::Error::Untrusted.into());
+    }
+
+    if let Execution::Linked { pins, .. } = execution {
+        return linked::replay(bytes, pins, ledger);
     }
 
     let kept: Kept = serde_json::from_slice(bytes)?;
     verify_recorded_recipe(&kept.execution)?;
 
     // These records are history. Unlike a suite, they have no later version.
-    if kept.records.get() != RECORDS.read()?.trim_end() {
+    if &kept.execution != execution || kept.records.get() != RECORDS.read()?.trim_end() {
         return Err(Error::Drift);
     }
 
@@ -260,7 +237,8 @@ pub(super) fn replay(bytes: &[u8], trusted: &str) -> Result<Vec<Reading>> {
             let comparison = Comparison::read(&record, &program.build, &run.output);
             readings.push(Reading {
                 record,
-                output: run.output,
+                output: Some(run.output.stdout),
+                provenance: None,
                 comparison,
                 support: original.support,
             });
@@ -295,6 +273,10 @@ pub(super) fn render(readings: &[Reading]) -> String {
             plan.join(" · "),
         ));
 
+        if let Some(source) = &reading.provenance {
+            out.push_str(source);
+        }
+
         match &reading.comparison {
             Ok(comparison) => out.push_str(&comparison.render()),
             Err(reason) => out.push_str(&format!("Not compared    {reason}\n")),
@@ -303,9 +285,10 @@ pub(super) fn render(readings: &[Reading]) -> String {
         out.push_str(&format!(
             "References      Unavailable. {}\nRaw output      {}\n",
             reading.support,
-            match reading.output.stdout.bytes() {
-                Some(text) => String::from_utf8_lossy(text).trim_end().to_owned(),
-                None => "not text".into(),
+            match &reading.output {
+                Some(Stream::Text(text)) => text.trim_end().to_owned(),
+                Some(Stream::Hex(_)) => "not text".into(),
+                None => "unstarted".into(),
             },
         ));
     }

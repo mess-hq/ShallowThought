@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 
 use super::Error;
-use super::contract::{Answers, Check, Contract};
-use crate::experiment::{bundle::digest, evaluate::Object};
+use super::contract::{Answers, Contract, Format};
+use crate::experiment::{bundle::digest, evaluate::Object, unique};
 
 /// The exact text of one suite. Evidence carries it so that a replay needs
 /// nothing else.
@@ -42,9 +42,15 @@ impl Suite {
 
     /// Refuse a control that could not test anything it claims to test.
     pub fn controls(&self) -> Result<Controls, Error> {
+        self.for_format(&Format::QuantitiesV1)
+    }
+
+    pub(super) fn for_format(&self, format: &Format) -> Result<Controls, Error> {
+        // Value keeps the last spelling of a repeated key. Check every
+        // object first so quotes and observations have only one meaning.
+        fields(self.plan.get())?;
         let plan: Value = serde_json::from_str(self.plan.get())?;
-        let Object(contract) = serde_json::from_str::<Object<Contract>>(self.contract.get())?;
-        contract.check().map_err(Error::Controls)?;
+        let contract = Contract::read(self.contract.get(), format).map_err(Error::Controls)?;
         let Object(written) = serde_json::from_str::<Object<Cases>>(self.cases.get())?;
         let mut cases = BTreeMap::new();
 
@@ -124,12 +130,12 @@ struct Written {
     exercises: Vec<Object<Quote>>,
     target: String,
     input: Box<RawValue>,
-    expected: Vec<Object<Check>>,
+    expected: Box<RawValue>,
 }
 
 impl Written {
     fn admit(self, plan: &Value, contract: &Contract) -> Result<Case, String> {
-        if self.reason.trim().is_empty() || self.exercises.is_empty() {
+        if self.id.is_empty() || self.reason.trim().is_empty() || self.exercises.is_empty() {
             return Err("give a reason and the approved text it exercises".into());
         }
 
@@ -144,8 +150,8 @@ impl Written {
         }
 
         let input = self.input.get();
-        let record = record(input)?;
-        let expected = contract.admit(&self.expected, &record)?;
+        let record = record(input, &contract.format)?;
+        let expected = contract.expected(self.expected.get(), &record)?;
         Ok(Case {
             reason: self.reason,
             exercises: self.exercises,
@@ -162,7 +168,7 @@ impl Written {
 #[derive(Deserialize)]
 struct Record {
     version: u32,
-    observations: Vec<Observation>,
+    observations: Vec<Object<Observation>>,
 }
 
 #[derive(Deserialize)]
@@ -170,12 +176,51 @@ struct Observation {
     id: String,
 }
 
-fn record(input: &str) -> Result<BTreeSet<String>, String> {
-    let record: Record = serde_json::from_str(input).map_err(|e| e.to_string())?;
-    let count = record.observations.len();
-    let ids: BTreeSet<_> = record.observations.into_iter().map(|o| o.id).collect();
+#[derive(Deserialize)]
+struct Fields<'a>(
+    #[serde(borrow, deserialize_with = "unique::map")] BTreeMap<String, &'a RawValue>,
+);
 
-    if record.version != 1 || ids.len() != count {
+/// Return the literal names on the input and reject ambiguous keys at any
+/// depth, even in the domain-specific rows the checker does not interpret.
+fn fields(input: &str) -> Result<BTreeSet<String>, serde_json::Error> {
+    let Fields(top) = serde_json::from_str(input)?;
+    let mut pending: Vec<_> = top.values().copied().collect();
+
+    while let Some(value) = pending.pop() {
+        let raw = value.get();
+
+        if raw.starts_with('{') {
+            let Fields(nested) = serde_json::from_str(raw)?;
+            pending.extend(nested.into_values());
+        } else if raw.starts_with('[') {
+            pending.extend(serde_json::from_str::<Vec<&RawValue>>(raw)?);
+        }
+    }
+
+    Ok(top.into_keys().collect())
+}
+
+fn record(input: &str, format: &Format) -> Result<BTreeSet<String>, String> {
+    let present = fields(input).map_err(|e| e.to_string())?;
+
+    if let Format::SharedV1 { fields } = format {
+        if present.iter().any(|name| !fields.contains(name)) {
+            return Err("input field outside the frozen description".into());
+        }
+
+        return Ok(present);
+    }
+
+    let Object(record): Object<Record> = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let count = record.observations.len();
+    let ids: BTreeSet<_> = record
+        .observations
+        .into_iter()
+        .map(|Object(o)| o.id)
+        .collect();
+
+    if record.version != 1 || ids.len() != count || ids.contains("") {
         return Err("expected a version 1 record with unique observation IDs".into());
     }
 

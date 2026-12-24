@@ -8,6 +8,16 @@ use std::path::Path;
 use super::super::escape::printable;
 use super::{Error, RECORDED, RECORDED_SHA256, Result, WRAPPER, rehearse, verify};
 
+// The test harness writes errors with Debug. Keep the replay command
+// copyable, including its independently computed digest and shell quoting.
+pub(super) struct Diagnostic(pub Error);
+
+impl std::fmt::Debug for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
 pub(super) fn present() -> Result<()> {
     let screen = std::env::var_os("CONTROLS_SCREEN")
         .filter(|s| !s.is_empty())

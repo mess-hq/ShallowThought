@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::contract::{Answer, Contract};
-use super::evidence::{Capture, Exit};
+use super::index::Activity;
+use super::legacy::{Capture, Exit};
 use super::suite::Case;
 
 /// How an admitted answer differs. The first listed says the most.
@@ -32,26 +33,36 @@ pub(in crate::experiment) enum Judgment {
     Mismatch(Vec<Difference>),
     /// The program broke the output contract. Its behaviour stays unknown.
     Rejected(String),
-    /// The program did not finish, so this control settles nothing.
+    /// The attempt did not yield a clean execution.
     Incomplete(String),
+    /// The host withheld dispatch. There are no process bytes for this case.
+    Unstarted(String),
 }
 
 impl Judgment {
-    pub(super) fn of(contract: &Contract, case: &Case, capture: &Capture) -> Self {
-        match capture.exit {
-            Exit::Code(0) => {}
-            Exit::Code(status) => {
-                return Self::Rejected(format!("the program exited with status {status}"));
+    pub(super) fn of(contract: &Contract, case: &Case, activity: &Activity) -> Self {
+        match activity {
+            Activity::Recorded(record) if record.clean() => {
+                Self::compare(contract, case, &record.stdout)
             }
-            _ => return Self::Incomplete(capture.exit.to_string()),
+            Activity::Recorded(record) => Self::Incomplete(record.reason()),
+            Activity::Unstarted(why) => Self::Unstarted(why.clone()),
+        }
+    }
+
+    pub(super) fn historical(contract: &Contract, case: &Case, capture: &Capture) -> Self {
+        if capture.exit != Exit::Code(0) {
+            return Self::Incomplete(capture.exit.to_string());
         }
 
-        let answers = match capture
-            .stdout
-            .bytes()
-            .ok_or_else(|| "the output is not text".to_owned())
-            .and_then(|bytes| contract.parse(bytes, &case.record))
-        {
+        match capture.stdout.bytes() {
+            Some(bytes) => Self::compare(contract, case, bytes),
+            None => Self::Rejected("the output is not text".into()),
+        }
+    }
+
+    fn compare(contract: &Contract, case: &Case, stdout: &[u8]) -> Self {
+        let answers = match contract.parse(stdout, &case.record, &case.expected) {
             Ok(answers) => answers,
             Err(problem) => return Self::Rejected(problem),
         };
@@ -85,19 +96,8 @@ impl Judgment {
             Self::Mismatch(differences) => differences.first().map(|d| d.kind as usize),
             Self::Rejected(_) => Some(3),
             Self::Incomplete(_) => Some(4),
+            Self::Unstarted(_) => Some(5),
         }
-    }
-}
-
-fn kind(expected: &Answer, observed: &Answer) -> Option<Kind> {
-    if expected.state != observed.state {
-        Some(Kind::State)
-    } else if expected.quantities != observed.quantities {
-        Some(Kind::Quantity)
-    } else if expected.observations != observed.observations {
-        Some(Kind::Citation)
-    } else {
-        None
     }
 }
 
@@ -158,10 +158,22 @@ impl Finding {
 
         if any(|j| matches!(j, Judgment::Mismatch(_) | Judgment::Rejected(_))) {
             Outcome::Failed
-        } else if any(|j| matches!(j, Judgment::Incomplete(_))) {
+        } else if any(|j| matches!(j, Judgment::Incomplete(_) | Judgment::Unstarted(_))) {
             Outcome::Incomplete
         } else {
             Outcome::Passed
         }
+    }
+}
+
+fn kind(expected: &Answer, observed: &Answer) -> Option<Kind> {
+    if expected.state != observed.state {
+        Some(Kind::State)
+    } else if expected.quantities != observed.quantities {
+        Some(Kind::Quantity)
+    } else if expected.observations != observed.observations {
+        Some(Kind::Citation)
+    } else {
+        None
     }
 }

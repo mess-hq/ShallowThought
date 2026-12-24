@@ -6,7 +6,12 @@ fn recorded() -> Kept {
 
 fn again(kept: &Kept) -> Result<Vec<Reading>> {
     let bytes = serde_json::to_vec(kept).unwrap();
-    replay(&bytes, &digest(&bytes))
+    replay(
+        &bytes,
+        &digest(&bytes),
+        &kept.execution,
+        &mut Ledger::default(),
+    )
 }
 
 #[test]

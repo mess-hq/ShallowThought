@@ -11,13 +11,23 @@
 mod compare;
 mod contract;
 mod evidence;
+mod index;
+mod legacy;
+mod record;
 mod report;
 mod suite;
 
 pub(super) use compare::{Finding, Judgment, Kind, Outcome};
-pub(super) use evidence::{Capture, Evidence, Execution, Exit, Limits, Replay, Stream, replay};
+pub(super) use contract::Format;
+pub(super) use evidence::{Evidence, Execution, Replay, replay, replay_with};
+pub(super) use index::{Activity, Captures, Index, Ledger, Program, Request, Trial};
+pub(super) use legacy::{Capture, Exit, Stream};
+pub(super) use record::{Cleanup, Mode, Phase, PhaseLimits, Pins, Record, Status};
 pub(super) use report::render;
 pub(super) use suite::Suite;
+
+#[cfg(test)]
+pub(super) use legacy::historical_fixture;
 
 #[cfg(test)]
 mod tests;

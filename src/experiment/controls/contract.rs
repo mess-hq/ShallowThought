@@ -10,51 +10,125 @@ use crate::experiment::{escape::diagnostic, evaluate::Object};
 
 const VERSION: u32 = 1;
 
+/// A host choice sealed with the controls. Neither the shape of a response
+/// nor a parse failure gets to choose the dialect.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::experiment) enum Format {
+    SharedV1 { fields: Vec<String> },
+    QuantitiesV1,
+}
+
 /// Every check that a response must report, and the unit of each quantity.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Contract {
+struct Declaration {
     version: u32,
     checks: Vec<Object<Required>>,
 }
 
+#[derive(Debug)]
+pub(super) struct Contract {
+    pub format: Format,
+    checks: Vec<Object<Required>>,
+}
+
 impl Contract {
-    pub fn check(&self) -> Result<(), String> {
-        if self.version != VERSION {
+    pub fn read(text: &str, format: &Format) -> Result<Self, String> {
+        let Object(declaration) =
+            serde_json::from_str::<Object<Declaration>>(text).map_err(|error| error.to_string())?;
+
+        if declaration.version != VERSION {
             return Err("unsupported contract version".into());
         }
 
-        if self.checks.is_empty()
-            || !unique(self.checks.iter().map(|Object(c)| &c.name))
-            || !self
-                .checks
-                .iter()
-                .all(|Object(c)| unique(c.quantities.iter().map(|Object(q)| &q.name)))
+        let checks = declaration.checks;
+
+        if checks.is_empty()
+            || !unique(checks.iter().map(|Object(c)| &c.name))
+            || checks.iter().any(|Object(c)| {
+                !unique(c.quantities.iter().map(|Object(q)| &q.name))
+                    || c.quantities
+                        .iter()
+                        .any(|Object(q)| q.unit.trim().is_empty())
+            })
         {
-            return Err("the contract needs unique checks and quantities".into());
+            return Err("the contract needs unique checks and quantities with units".into());
         }
 
-        Ok(())
+        if let Format::SharedV1 { fields } = format
+            && (!unique(fields.iter()) || checks.iter().any(|c| !c.0.quantities.is_empty()))
+        {
+            return Err("shared v1 requires unique fields and no quantities".into());
+        }
+
+        Ok(Self {
+            format: format.clone(),
+            checks,
+        })
     }
 
     pub fn names(&self, check: &str) -> bool {
         self.checks.iter().any(|Object(c)| c.name == check)
     }
 
-    /// Read exactly one response. Anything after the object refuses it.
-    pub fn parse(&self, bytes: &[u8], record: &BTreeSet<String>) -> Result<Answers, String> {
-        let Object(response) = serde_json::from_slice::<Object<Response>>(bytes)
-            .map_err(|e| format!("the output is not one response ({})", shown(&e.to_string())))?;
+    pub fn expected(&self, text: &str, record: &BTreeSet<String>) -> Result<Answers, String> {
+        let checks = match self.format {
+            Format::SharedV1 { .. } => serde_json::from_str(text).map(shared),
+            Format::QuantitiesV1 => serde_json::from_str(text),
+        }
+        .map_err(|e| e.to_string())?;
 
-        if response.version != VERSION {
-            return Err("the response names another contract version".into());
+        self.admit(&checks, record)
+    }
+
+    /// Read exactly one response. Anything after the object refuses it.
+    pub fn parse(
+        &self,
+        bytes: &[u8],
+        record: &BTreeSet<String>,
+        expected: &Answers,
+    ) -> Result<Answers, String> {
+        let invalid = |e: serde_json::Error| {
+            format!("the output is not one response ({})", shown(&e.to_string()))
+        };
+
+        let checks = match self.format {
+            Format::SharedV1 { .. } => {
+                let Object(response) =
+                    serde_json::from_slice::<Object<SharedResponse>>(bytes).map_err(invalid)?;
+                shared(response.checks)
+            }
+            Format::QuantitiesV1 => {
+                let Object(response) =
+                    serde_json::from_slice::<Object<Response>>(bytes).map_err(invalid)?;
+
+                if response.version != VERSION {
+                    return Err("the response names another contract version".into());
+                }
+
+                response.checks
+            }
+        };
+
+        let answers = self.admit(&checks, record)?;
+
+        if matches!(self.format, Format::SharedV1 { .. })
+            && answers.iter().any(|(name, answer)| {
+                answer.observations.is_empty()
+                    && !expected
+                        .get(name)
+                        .is_some_and(|e| e.state == State::Blocked)
+            })
+        {
+            return Err("empty support requires an explicit blocked expectation".into());
         }
 
-        self.admit(&response.checks, record)
+        Ok(answers)
     }
 
     /// The same rules admit an expected answer and an observed one.
-    pub fn admit(
+    fn admit(
         &self,
         checks: &[Object<Check>],
         record: &BTreeSet<String>,
@@ -108,10 +182,24 @@ struct Response {
     checks: Vec<Object<Check>>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedResponse {
+    checks: Vec<Object<SharedCheck>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedCheck {
+    name: String,
+    status: State,
+    observations: Vec<String>,
+}
+
 /// One check as written, before its references and units are admitted.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Check {
+struct Check {
     name: String,
     state: State,
     observations: Vec<String>,
@@ -249,9 +337,25 @@ pub(in crate::experiment) struct Amount {
     pub unit: String,
 }
 
+fn shared(checks: Vec<Object<SharedCheck>>) -> Vec<Object<Check>> {
+    checks
+        .into_iter()
+        .map(|Object(check)| {
+            Object(Check {
+                name: check.name,
+                state: check.status,
+                observations: check.observations,
+                quantities: Vec::new(),
+            })
+        })
+        .collect()
+}
+
 fn unique<'a>(names: impl Iterator<Item = &'a String>) -> bool {
     let mut seen = BTreeSet::new();
-    names.into_iter().all(|name| seen.insert(name))
+    names
+        .into_iter()
+        .all(|name| !name.trim().is_empty() && seen.insert(name))
 }
 
 fn shown(text: &str) -> String {

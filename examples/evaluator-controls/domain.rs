@@ -157,7 +157,7 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
     pub name: String,
-    sha256: String,
+    pub sha256: String,
     pub claim: String,
     pub coverage: Vec<Coverage>,
 }

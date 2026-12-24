@@ -1,6 +1,9 @@
 //! A third, invented domain. Its shelf and boxes appear in no example, so
 //! nothing here can pass because the comparison knows Sweep or lists.
 
+mod history;
+mod shared;
+
 use serde_json::{Value, json};
 
 use super::*;
@@ -92,16 +95,9 @@ fn correct(input: &str) -> Capture {
     })
 }
 
-fn evidence(mut run: impl FnMut(&str) -> Capture) -> Value {
-    let suite = suite(&cases());
-    let controls = suite.controls().unwrap();
-    let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
-    evidence
-        .submit::<Error>(&controls, "program", b"source", exited(0, b""), |input| {
-            Ok(run(input))
-        })
-        .unwrap();
-    serde_json::from_slice(&evidence.to_bytes().unwrap()).unwrap()
+fn evidence(run: impl FnMut(&str) -> Capture) -> Value {
+    let bytes = historical_fixture(suite(&cases()), exited(0, b""), run).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 /// Replay with a digest of these very bytes, so only the record can object.
@@ -227,11 +223,14 @@ fn each_broken_response_is_refused_without_becoming_wrong_behaviour() {
             other => panic!("{reason}: {other:?}"),
         }
     }
+}
 
+#[test]
+fn a_bad_response_version_fails_but_an_abnormal_exit_is_incomplete() {
     let version = finding(|_| exited(0, br#"{"version":2,"checks":[]}"#));
     assert!(matches!(&version.judgments["fit"], Judgment::Rejected(p) if p.contains("version")));
     let crashed = finding(|input| exited(2, correct(input).stdout.bytes().unwrap()));
-    assert!(matches!(&crashed.judgments["fit"], Judgment::Rejected(p) if p.contains("status 2")));
+    assert!(matches!(&crashed.judgments["fit"], Judgment::Incomplete(p) if p.contains("exit 2")));
 }
 
 #[test]
@@ -282,16 +281,8 @@ fn the_order_of_controls_changes_no_conclusion() {
     shuffled.as_array_mut().unwrap().reverse();
 
     let found = |cases: &Value| {
-        let suite = suite(cases);
-        let controls = suite.controls().unwrap();
-        let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
-        let positive = |_: &str| text(&fitting(&["a"]));
-        evidence
-            .submit::<Error>(&controls, "program", b"source", exited(0, b""), |input| {
-                Ok(positive(input))
-            })
-            .unwrap();
-        let bytes = evidence.to_bytes().unwrap();
+        let bytes =
+            historical_fixture(suite(cases), exited(0, b""), |_| text(&fitting(&["a"]))).unwrap();
         let mut replayed = replay(&bytes, &digest(&bytes)).unwrap();
         format!("{:?}", replayed.findings.remove(0))
     };
@@ -337,122 +328,6 @@ fn a_timeout_is_incomplete_and_never_hides_a_confirmed_mismatch() {
     for exit in [Exit::Stopped("signal 9".into()), Exit::NotStarted] {
         let stopped = finding(|_| Capture::missing(exit.clone()));
         assert_eq!(stopped.outcome(), Outcome::Incomplete);
-    }
-}
-
-#[test]
-fn a_failed_build_runs_nothing_and_settles_nothing() {
-    let suite = suite(&cases());
-    let controls = suite.controls().unwrap();
-    let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
-    evidence
-        .submit::<Error>(&controls, "program", b"source", exited(1, b""), |_| {
-            panic!("a program without a build must not run")
-        })
-        .unwrap();
-    let mut record: Value = serde_json::from_slice(&evidence.to_bytes().unwrap()).unwrap();
-    assert_eq!(
-        again(&record).unwrap().findings[0].outcome(),
-        Outcome::Incomplete
-    );
-
-    record["programs"][0]["runs"][0]["output"]["exit"] = json!({"code": 0});
-    refused(&record, "ran without a successful build");
-}
-
-#[track_caller]
-fn refused(record: &Value, reason: &str) {
-    match again(record) {
-        Err(Error::Inconsistent(problem)) => assert!(problem.contains(reason), "{problem}"),
-        other => panic!("{reason}: {other:?}"),
-    }
-}
-
-#[test]
-fn a_changed_or_incomplete_record_reaches_no_conclusion() {
-    let whole = evidence(correct);
-    let bytes = serde_json::to_vec(&whole).unwrap();
-    let trusted = digest(&bytes);
-    assert!(replay(&bytes, &trusted).is_ok());
-    let mut longer = bytes.clone();
-    longer.push(b' ');
-    assert!(matches!(replay(&longer, &trusted), Err(Error::Untrusted)));
-
-    // Each edit below arrives with a fresh digest of the whole file.
-    let edited = |edit: &dyn Fn(&mut Value)| {
-        let mut record = whole.clone();
-        edit(&mut record);
-        record
-    };
-
-    let runs = |r: &mut Value| r["programs"][0]["runs"].as_array_mut().unwrap().clone();
-
-    refused(
-        &edited(&|r| r["suite"]["cases"]["cases"][0]["reason"] = "Another.".into()),
-        "controls were changed",
-    );
-    refused(
-        &edited(&|r| r["suite"]["plan"]["stop"] = "Never stop.".into()),
-        "controls were changed",
-    );
-    refused(
-        &edited(&|r| r["suite"]["contract"]["checks"][1]["name"] = "fit".into()),
-        "controls were changed",
-    );
-    refused(
-        &edited(&|r| r["programs"][0]["runs"][0]["output"]["stdout"]["text"] = "{}".into()),
-        "output of program on fit",
-    );
-    refused(
-        &edited(&|r| drop(r["programs"][0]["runs"].as_array_mut().unwrap().remove(1))),
-        "program on large is missing",
-    );
-    refused(
-        &edited(&|r| r["programs"][0]["runs"][1] = runs(r)[0].clone()),
-        "program on fit is recorded more than once",
-    );
-    refused(
-        &edited(&|r| r["programs"][0]["runs"][0]["case"] = "other".into()),
-        "not a planned case",
-    );
-    refused(&edited(&|r| r["programs"] = json!([])), "no program");
-    refused(
-        &edited(&|r| {
-            let program = r["programs"][0].clone();
-            r["programs"].as_array_mut().unwrap().push(program);
-        }),
-        "program is recorded more than once",
-    );
-
-    for (field, value) in [("version", json!(2)), ("rule", json!("later"))] {
-        let record = edited(&|r| r[field] = value.clone());
-        assert!(matches!(again(&record), Err(Error::Rule)), "{field}");
-    }
-}
-
-// The suite digest is recomputed too, so only the digests kept with each run
-// can still tell that a record or an answer is not the one that was used.
-#[test]
-fn an_input_or_answer_cannot_change_under_a_recomputed_suite_digest() {
-    let whole = evidence(correct);
-
-    for (at, value, reason) in [
-        (
-            "input",
-            json!({"version": 1, "observations": [{"id": "a"}, {"id": "b"}, {"id": "d"}]}),
-            "input of program on fit",
-        ),
-        (
-            "expected",
-            unmeasured(&["a", "b"]),
-            "expected answer of program on fit",
-        ),
-    ] {
-        let mut record = whole.clone();
-        record["suite"]["cases"]["cases"][0][at] = value;
-        let suite: Suite = serde_json::from_value(record["suite"].clone()).unwrap();
-        record["suite_sha256"] = suite.sha256().unwrap().into();
-        refused(&record, reason);
     }
 }
 
