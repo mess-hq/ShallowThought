@@ -60,12 +60,13 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    fn exceeded(&self, usage: Option<Usage>) -> Option<End> {
+    // The memory of the launcher is not the program's and is gone with it.
+    fn exceeded(&self, usage: Option<Usage>, running: bool) -> Option<End> {
         let usage = usage?;
 
         if usage.cpu > self.cpu {
             Some(End::Cpu)
-        } else if usage.peak_bytes > self.memory_bytes {
+        } else if running && usage.peak_bytes > self.memory_bytes {
             Some(End::Memory)
         } else {
             None
@@ -212,7 +213,7 @@ fn watch<B: Backend>(
                 "cannot measure the program: {}",
                 describe(&e)
             )))
-        } else if let Some(end) = budget.exceeded(known) {
+        } else if let Some(end) = budget.exceeded(known, running) {
             Some(end)
         } else if !done && control.cancel.load(Ordering::Relaxed) {
             Some(End::Cancelled)

@@ -149,12 +149,12 @@ fn a_launcher_that_fails_is_not_mistaken_for_the_program() {
 
 #[test]
 fn a_launcher_over_a_limit_is_not_mistaken_for_the_program() {
-    let source = "exec /bin/sleep 60";
-    let limits = super::limits();
+    let much = super::limits().memory_bytes.get() + 1;
 
-    for (cpu, peak_bytes, reason) in [
-        (11_000, 1, "CPU limit exceeded"),
-        (1, limits.memory_bytes.get() + 1, "memory limit exceeded"),
+    for (source, cpu, peak_bytes, reason) in [
+        ("exec /bin/sleep 60", 11_000, 1, "CPU limit exceeded"),
+        // Its memory is gone once the program takes over, so it is no reason.
+        ("exit 0", 1, much, "before the program: exit 0"),
     ] {
         let mut bench = Bench::new(&[source]);
         let artifact = bench.artifact("b1", source);

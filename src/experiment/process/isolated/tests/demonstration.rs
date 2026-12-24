@@ -260,14 +260,14 @@ fn a_run_is_bounded(stage: &mut Stage) {
     let said = String::from_utf8(ran.record.stdout).unwrap();
     assert!(said.ends_with(": too many open files\n"), "{said}");
 
-    // A launcher that needs more than the limit has not run the program.
+    // The launcher alone needs more than this. Only the program is held to it.
     let tight = Limits {
         memory_bytes: at_least_one(1 << 20),
         ..running()
     };
-    let ran = stage.run("launcher memory", &artifact, &ask("exit", 0), tight);
-    assert_eq!(ending(&ran.record), REFUSED);
-    assert_eq!((ran.evidence.boundary, ran.record.peak_bytes), (None, None));
+    let ran = stage.run("least memory", &artifact, &ask("exit", 0), tight);
+    assert_eq!(ending(&ran.record), LIMITED);
+    assert_eq!(ran.evidence.launches[0].reached, Some(true));
 
     let ran = stage.run("fork", &artifact, &ask("fork", 0), running());
     assert_eq!(ran.record.stdout, b"fork: operation not permitted\n");
