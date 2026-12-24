@@ -110,7 +110,7 @@ policy is in force. It does not try every rule again.
 | Build once, run twice, identical rebuild | observed | unavailable |
 | 28 ways out denied: files, sockets, pipes, TCP, UDP, `exec`, signals, names and environment of other processes, System V objects, host and user identity | observed | unavailable |
 | Watching another process start and end | **not denied**, observed | unavailable |
-| Holding 128 MiB under a limit of 64 by unmapping most of each block | **not stopped**, observed | unavailable |
+| Filling 128 MiB under a limit of 64 and unmapping most of each block | **not stopped**, observed | unavailable |
 | `fork`, replacing the image, protecting memory and reserving disk space denied | observed | unavailable |
 | CPU, wall, memory, scratch and output limits | observed | wall, scratch and output simulated, CPU and memory from scripted readings |
 | Cancel a build and a run, then reuse | observed | simulated |
@@ -135,16 +135,18 @@ that could be tried out on a machine at hand.
 You trust the macOS kernel, `sandbox-exec`, `taskpolicy`, the pinned Go
 tools and this process. Apple calls `sandbox-exec` deprecated and documents
 no policy language, and a system update can change what a rule means. The
-evidence names the system build, but only after a launch. 2c should check it
-before, and accept only builds on which this demonstration has passed.
+evidence names the system build, but only after a launch or a failed probe.
+2c should check it before, and accept only builds on which this demonstration
+has passed.
 
 - **The memory limit can be evaded.** Both ways need only calls that every
   program on macOS needs, so the policy cannot deny them. The memory is
   released when the program ends, and the record shows a small peak.
   - The kernel keeps all pages of a block that is unmapped in part and counts
     what is left of it. Ordinary Go code held 512 MiB that way under a limit
-    of 64. Denying `munmap` would not help, because mapping over a block does
-    the same.
+    of 64. The host's memory statistics showed that, not the demonstration,
+    which only shows that the limit does not stop such a program. Denying
+    `munmap` would not help, because mapping over a block does the same.
   - Memory inside messages a program sends to itself is not counted. A C
     program held 256 MiB. Event queues store a little per entry too.
 
@@ -154,26 +156,33 @@ before, and accept only builds on which this demonstration has passed.
 - **The host process must survive.** If it is killed, macOS keeps the
   program running, still confined but without its CPU and wall limits, and
   no record is written. The kernel's own CPU limit does not help: it sends
-  one signal, and Go programs ignore it. The owner in 2c must save its intent
-  first, add the process group at [`Event::Started`](../../src/experiment/process/isolated/backend.rs),
-  cancel if that fails, and treat an intent without a record as uncertain.
-  Settle this too before running a source nobody has reviewed.
+  one signal, and Go programs ignore it. Settle this too before running a
+  source nobody has reviewed. The owner in 2c must:
+  1. Save its intent and the path of `Runner::home` before the first launch.
+     A new runner gets another directory, so the path cannot be worked out
+     later.
+  2. Add the process group at [`Event::Started`](../../src/experiment/process/isolated/backend.rs)
+     and cancel if that fails.
+  3. Treat an intent without a record as uncertain. A survivor is a process
+     whose path lies in the saved directory, also if no group was saved.
+     `proc_pidpath` gives that path. `ps` shows only `./program`.
 - **A runner remembers only while it lives.** Its spent attempt IDs and the
   block after an uncertain ending are gone with it. 2c must save both. The
   evidence gives the process group and the names of the directories left
-  behind. A group ID can be reused. Before signalling one, check that the
-  path of its process lies in the runner's private directory.
+  behind. A group ID can be reused, so compare the path as above before
+  signalling one.
 - **Other processes can be watched.** Go timers need event queues, and those
   also report which process IDs exist and when they fork, start a program,
   end and with what status. Names, arguments and environments stay hidden.
 - **Some facts leak in.** A program can tell whether a path exists and
-  whether it is a directory or executable. It can list the names in `/` and
-  learn its own directory path and process ID, the user ID, the processor
+  whether it is a directory or executable. It can learn the size of either,
+  and so about how many entries a directory has. It can list the names in `/`
+  and learn its own directory path and process ID, the user ID, the processor
   model and count, the memory size and the system build. The author contract
   forbids clocks and randomness. Nothing here enforces that, so a program can
   still use both.
 - **Two small traces outside.** A program can ask to be told when a directory
-  elsewhere changes, though not list it. One that crashes may leave a report
+  or an executable elsewhere changes, but read neither. One that crashes may leave a report
   in the user's `~/Library/Logs/DiagnosticReports`, written by macOS.
 - **CPU can overshoot** by about 5 ms on each processor. Threads are not
   counted, only processes.

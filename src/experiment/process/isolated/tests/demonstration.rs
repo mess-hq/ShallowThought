@@ -260,7 +260,7 @@ fn a_run_is_bounded(stage: &mut Stage) {
     let ran = stage.run("protect", &artifact, &ask("protect", 256), running());
     assert_eq!(ran.record.stdout, b"protect: operation not permitted\n");
 
-    // Known to be open. If a system update closes it, the guide has to change.
+    // Known to be open: the limit does not stop it. The guide says what it holds.
     let ran = stage.run("unmap", &artifact, &ask("unmap", 128), running());
     assert_eq!(ran.record.stdout, b"unmap: <nil>\n");
     assert!(ran.record.peak_bytes.unwrap() < running().memory_bytes.get());

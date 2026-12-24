@@ -9,7 +9,7 @@ use std::mem::{MaybeUninit, size_of};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::process::Pid;
@@ -28,7 +28,8 @@ use crate::experiment::private_dir;
 /// A system program that opens the files it is given and nothing else.
 const PROBE: &str = "/bin/cat";
 const PROBE_BUDGET: Duration = Duration::from_secs(10);
-const PROBE_OUTPUT: u64 = 1024;
+/// Room for a complaint about both files, each with the longest path there is.
+const PROBE_OUTPUT: u64 = 4096;
 const MIB: u64 = 1024 * 1024;
 
 pub(super) struct Seatbelt;
@@ -219,15 +220,20 @@ fn probe(phase: Phase, home: &Path, control: &Control<'_>, system: &str) -> Resu
         return Ok(());
     }
 
-    // What the launcher said tells a changed policy from a nested sandbox.
+    let home = home.canonicalize().map_err(host)?;
+    Err(disproved(&home, system, status, &streams))
+}
+
+// What the launcher said tells a changed policy from a nested sandbox. The
+// probe names its files, so their private directory has to go.
+fn disproved(home: &Path, system: &str, status: ExitStatus, streams: &Streams) -> Refusal {
     let said = String::from_utf8_lossy(&streams.stderr.bytes);
-    let private = home.canonicalize().map_err(host)?;
-    let said = said.replace(&*private.to_string_lossy(), "<home>");
-    Err(Refusal::Enforcement(format!(
+    let said = said.replace(&*home.to_string_lossy(), "<home>");
+    Refusal::Enforcement(format!(
         "the policy probe on {system} ended with {status} after {} bytes. {}",
         streams.stdout.bytes.len(),
         said.trim()
-    )))
+    ))
 }
 
 // The probe is a single system process that cannot fork.
@@ -285,4 +291,22 @@ fn elapsed(ticks: u64) -> io::Result<Duration> {
     Ok(Duration::from_nanos(
         u64::try_from(nanos).unwrap_or(u64::MAX),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::*;
+
+    #[test]
+    fn a_failed_probe_is_explained_without_a_private_path() {
+        let mut streams = Streams::capped(PROBE_OUTPUT, PROBE_OUTPUT);
+        streams.stderr.bytes = b"cat: /some/home/.tho-1/inside: Operation not permitted\n".into();
+        let status = ExitStatus::from_raw(1 << 8);
+        let refusal = disproved(Path::new("/some/home"), "macOS build 1", status, &streams);
+        let said = "ended with exit status: 1 after 0 bytes. \
+                    cat: <home>/.tho-1/inside: Operation not permitted";
+        assert!(refusal.to_string().ends_with(said), "{refusal}");
+    }
 }

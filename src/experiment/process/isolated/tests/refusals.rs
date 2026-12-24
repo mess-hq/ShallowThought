@@ -175,7 +175,13 @@ fn a_linker_that_cannot_start_leaves_the_compiler_on_record() {
     let source = "#compile echo compiled\n#link echo no room >&2; exit 71";
     let mut bench = Bench::new(&[source]);
     bench.runner.backend().unlaunched.set(Some(2));
+    bench.runner.backend().usage.set(Some(Usage {
+        cpu: Duration::from_secs(1),
+        peak_bytes: 7,
+    }));
     let built = bench.build("b1", source);
+    let measured = (built.record.cpu_ms, built.record.peak_bytes);
+    assert_eq!(measured, (Some(1_000), Some(7)), "the compiler alone");
     let ended = (Status::IoError, None, Cleanup::Confirmed);
     assert_eq!(ending(&built.record), ended);
     assert_eq!(built.record.stdout, b"compiled\n");

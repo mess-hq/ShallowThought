@@ -175,8 +175,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 elapsed_ms: self
                     .span
                     .map_or(0, |(start, end)| millis(end.duration_since(start))),
-                // One unmeasured launch leaves the whole phase unknown. A
-                // launcher that never reached its program measures nothing.
+                // One unmeasured launch leaves the whole phase unknown. Without
+                // a program there is nothing to measure.
                 cpu_ms: self.cpu.filter(|_| launched).map(millis),
                 peak_bytes: launches
                     .iter()
@@ -309,10 +309,15 @@ impl<'a, B: Backend> Attempt<'a, B> {
         }
 
         self.span = Some((start, settled.ended));
-        self.cpu = self
-            .cpu
-            .zip(settled.usage)
-            .map(|(spent, usage)| spent + usage.cpu);
+
+        // A launcher that never reached its program measures nothing.
+        if settled.reached != Some(false) {
+            self.cpu = self
+                .cpu
+                .zip(settled.usage)
+                .map(|(spent, usage)| spent + usage.cpu);
+        }
+
         self.launches.push(evidence::Launch {
             program: name,
             group: settled.group.as_raw_nonzero().get(),
