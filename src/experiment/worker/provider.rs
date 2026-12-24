@@ -20,9 +20,9 @@ use crate::experiment::{
     process::{self, BUDGET, Local},
 };
 
-use contract::Preflight;
-pub(super) use contract::{Adapter, Checked, Invocation, Place, Task};
+pub(super) use contract::{Adapter, Invocation, Task, Withheld};
 pub(in crate::experiment) use contract::{Check, Policy};
+use contract::{Place, Preflight};
 pub(in crate::experiment) use profile::{Effort, Installation, Options, Profile};
 pub(in crate::experiment) use runtime::Runtime;
 
@@ -150,13 +150,21 @@ impl Launch {
             && self.operator.runtime().as_ref() == Ok(runtime)
     }
 
+    /// The turn runs in `dir`. Any login check gets a workspace of its own
+    /// under `parent`, which must not be `dir` or lie below it.
     pub(super) fn prepare(
         &self,
+        parent: &Path,
         dir: &Path,
         path: &OsStr,
         task: Task<'_>,
     ) -> io::Result<Invocation> {
-        Invocation::prepare(self.operator.adapter(), &self.place(dir, path), task)
+        Invocation::prepare(
+            self.operator.adapter(),
+            &self.place(parent, path),
+            dir,
+            task,
+        )
     }
 
     // The operator can test the exact selection without a project, prompt,
@@ -168,13 +176,13 @@ impl Launch {
         let mut local = Local::new(cancel, deadline)?;
         let label = self.grant.info().label;
         let place = self.place(local.home(), &path);
-        let mut preflight = Preflight::prepare(self.operator.adapter(), &place)?
+        let preflight = Preflight::prepare(self.operator.adapter(), &place)?
             .ok_or_else(|| Error::Invalid(format!("{label} has no built-in login check")))?;
         let check = preflight.check;
         let refused = || Error::Invalid(check.refusal.into());
-        let child = preflight.start(&local).map_err(|_| refused())?;
+        let checking = preflight.start(&local).map_err(|_| refused())?;
 
-        if preflight.rejection(&mut local, child)?.is_some() {
+        if checking.rejection(&mut local)?.is_some() {
             return Err(refused());
         }
 
@@ -205,11 +213,11 @@ impl Launch {
             .message(stdout, stderr, success, obs)
     }
 
-    fn place<'a>(&'a self, dir: &'a Path, path: &'a OsStr) -> Place<'a> {
+    fn place<'a>(&'a self, parent: &'a Path, path: &'a OsStr) -> Place<'a> {
         Place {
             login: &self.login,
-            dir,
             path,
+            parent,
         }
     }
 }

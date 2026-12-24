@@ -11,8 +11,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{
-    Adapter, Effort, Info, Installation, Login, Place, Policy, Profile, Task, executable,
-    identifier, selector_digest,
+    Adapter, Effort, Info, Installation, Login, Policy, Profile, Task, executable, identifier,
+    selector_digest,
 };
 use super::{Error, Observation, Proposal, Runtime, digest, live::ProtocolError};
 
@@ -102,12 +102,12 @@ impl Adapter for Operator {
         &self.executable
     }
 
-    fn environment(&self, place: &Place<'_>) -> io::Result<Vec<(String, OsString)>> {
-        Ok(vec![
-            ("HOME".into(), place.dir.into()),
-            ("TMPDIR".into(), place.dir.into()),
-            ("CODEX_HOME".into(), place.login.home.clone().into()),
-        ])
+    fn environment(&self, login: &Login) -> io::Result<Vec<(String, OsString)>> {
+        Ok(vec![("CODEX_HOME".into(), login.home.clone().into())])
+    }
+
+    fn workspace(&self) -> &'static [&'static str] {
+        &["HOME", "TMPDIR"]
     }
 
     fn turn(&self, cmd: &mut Command, dir: &Path, task: Task<'_>) -> io::Result<()> {

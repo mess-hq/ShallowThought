@@ -7,6 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use tempfile::TempDir;
+
 use super::{Login, Runtime};
 use crate::experiment::{
     Error, private_dir,
@@ -69,11 +71,17 @@ pub(in crate::experiment::worker) trait Adapter {
 
     fn program(&self) -> &str;
 
-    /// Variables beside PATH. They are resolved once for a whole launch, so
-    /// a login check and its model call cannot use different accounts.
-    fn environment(&self, place: &Place<'_>) -> io::Result<Vec<(String, OsString)>>;
+    /// Variables beside PATH that every phase shares, such as the account
+    /// and fixed controls. They are resolved once for a whole launch, so a
+    /// login check and its model call cannot use different accounts.
+    fn environment(&self, login: &Login) -> io::Result<Vec<(String, OsString)>>;
 
-    /// Arrange one tool-free turn that reads its prompt from stdin.
+    /// Names of the variables that hold the directory a phase runs in, such
+    /// as TMPDIR. Each phase gets its own value.
+    fn workspace(&self) -> &'static [&'static str];
+
+    /// Arrange one tool-free turn that reads its prompt from stdin. Files
+    /// for it belong in `dir`, which no login check ever sees.
     fn turn(&self, command: &mut Command, dir: &Path, task: Task<'_>) -> io::Result<()>;
 
     fn proposal(
@@ -111,21 +119,42 @@ impl<'a> Task<'a> {
     }
 }
 
-/// The private directory, login and search path of one launch.
+/// The login, search path and private parent directory of one launch.
 pub(in crate::experiment::worker) struct Place<'a> {
     pub login: &'a Login,
-    pub dir: &'a Path,
     pub path: &'a OsStr,
+    /// Holds the check's own workspace. Never pass the model's directory,
+    /// because neither workspace may contain the other.
+    pub parent: &'a Path,
 }
 
-impl Place<'_> {
-    fn command(&self, program: &str, variables: &[(String, OsString)]) -> Command {
-        let mut command = Command::new(program);
+/// The program, account and controls of one launch. Both phases build their
+/// command here, so only the directory can differ.
+struct Binding<'a> {
+    program: &'a str,
+    path: &'a OsStr,
+    variables: Vec<(String, OsString)>,
+    workspace: &'static [&'static str],
+}
+
+impl<'a> Binding<'a> {
+    fn resolve(adapter: &'a dyn Adapter, place: &Place<'a>) -> io::Result<Self> {
+        Ok(Self {
+            program: adapter.program(),
+            path: place.path,
+            variables: adapter.environment(place.login)?,
+            workspace: adapter.workspace(),
+        })
+    }
+
+    fn command(&self, dir: &Path) -> Command {
+        let mut command = Command::new(self.program);
         command
-            .current_dir(self.dir)
+            .current_dir(dir)
             .env_clear()
             .env("PATH", self.path)
-            .envs(variables.iter().map(|(key, value)| (key, value)));
+            .envs(self.variables.iter().map(|(key, value)| (key, value)))
+            .envs(self.workspace.iter().map(|key| (key, dir)));
         command
     }
 }
@@ -139,16 +168,21 @@ pub(in crate::experiment::worker) enum Invocation {
 impl Invocation {
     /// The recorded policy alone picks the shape. A part that cannot be
     /// prepared fails the launch and never falls back to a direct one.
-    pub fn prepare(adapter: &dyn Adapter, place: &Place<'_>, task: Task<'_>) -> io::Result<Self> {
+    pub fn prepare(
+        adapter: &dyn Adapter,
+        place: &Place<'_>,
+        dir: &Path,
+        task: Task<'_>,
+    ) -> io::Result<Self> {
         let policy = policy(adapter)?;
-        let variables = adapter.environment(place)?;
-        let mut generate = place.command(adapter.program(), &variables);
-        adapter.turn(&mut generate, place.dir, task)?;
+        let binding = Binding::resolve(adapter, place)?;
+        let mut generate = binding.command(dir);
+        adapter.turn(&mut generate, dir, task)?;
 
         Ok(match policy {
             Policy::Direct => Self::Direct(generate),
             Policy::Checked(check) => Self::Checked(Box::new(Checked {
-                preflight: Preflight::new(check, place.command(adapter.program(), &variables)),
+                preflight: Preflight::new(check, &binding, place.parent)?,
                 generate,
             })),
         })
@@ -162,19 +196,11 @@ pub(in crate::experiment::worker) struct Checked {
 }
 
 impl Checked {
-    pub fn start(&mut self, local: &Local<'_>) -> Result<Running, Status> {
-        self.preflight.start(local)
-    }
-
-    /// Release the model command, or the status of a refused check. An
-    /// error collecting the check must leave the intent outstanding.
-    pub fn settle(
-        self,
-        local: &mut Local<'_>,
-        running: Running,
-    ) -> io::Result<Result<Command, Status>> {
-        let rejection = self.preflight.rejection(local, running)?;
-        Ok(rejection.map_or(Ok(self.generate), Err))
+    pub fn start(self, local: &Local<'_>) -> Result<Withheld, Status> {
+        Ok(Withheld {
+            checking: self.preflight.start(local)?,
+            generate: self.generate,
+        })
     }
 
     pub fn refusal(&self) -> &'static str {
@@ -182,10 +208,27 @@ impl Checked {
     }
 }
 
-/// One login check, with or without a model call to follow.
+/// A started check beside the model command that depends on it.
+pub(in crate::experiment::worker) struct Withheld {
+    checking: Checking,
+    generate: Command,
+}
+
+impl Withheld {
+    /// Release the model command, or the status of a refused check. An
+    /// error collecting the check must leave the intent outstanding.
+    pub fn settle(self, local: &mut Local<'_>) -> io::Result<Result<Command, Status>> {
+        let rejection = self.checking.rejection(local)?;
+        Ok(rejection.map_or(Ok(self.generate), Err))
+    }
+}
+
+/// One login check, with or without a model call to follow. It runs in an
+/// empty workspace of its own, so files staged for a turn cannot fail it.
 pub(in crate::experiment::worker) struct Preflight {
     pub check: &'static Check,
     command: Command,
+    workspace: TempDir,
 }
 
 impl Preflight {
@@ -195,32 +238,48 @@ impl Preflight {
             return Ok(None);
         };
 
-        let variables = adapter.environment(place)?;
-        let command = place.command(adapter.program(), &variables);
-        Ok(Some(Self::new(check, command)))
+        let binding = Binding::resolve(adapter, place)?;
+        Self::new(check, &binding, place.parent).map(Some)
     }
 
-    fn new(check: &'static Check, mut command: Command) -> Self {
+    fn new(check: &'static Check, binding: &Binding<'_>, parent: &Path) -> io::Result<Self> {
+        let workspace = private_dir(parent)?;
+        let mut command = binding.command(workspace.path());
         command.args(check.arguments);
-        Self { check, command }
+        Ok(Self {
+            check,
+            command,
+            workspace,
+        })
     }
 
-    pub fn start(&mut self, local: &Local<'_>) -> Result<Running, Status> {
-        let scratch = private_dir(local.home())?;
-        local.launch_private(&mut self.command, scratch, Stdio::null())
+    pub fn start(mut self, local: &Local<'_>) -> Result<Checking, Status> {
+        let running = local.launch_private(&mut self.command, self.workspace, Stdio::null())?;
+        Ok(Checking {
+            check: self.check,
+            running,
+        })
     }
+}
 
+/// A check in progress. Its workspace travels with the process.
+pub(in crate::experiment::worker) struct Checking {
+    check: &'static Check,
+    running: Running,
+}
+
+impl Checking {
     // Never return the native streams, even on a failure or an interrupted
     // write. An error collecting the group must leave the intent outstanding.
-    pub fn rejection(&self, local: &mut Local<'_>, running: Running) -> io::Result<Option<Status>> {
-        let capture = local.finish(running)?;
+    pub fn rejection(self, local: &mut Local<'_>) -> io::Result<Option<Status>> {
+        // Dropping the workspace deletes it, so hold it through inspection.
+        let (capture, workspace) = local.collect(self.running)?;
         let confirmed = capture.status == Status::Exit(0)
             && capture.stderr.iter().all(u8::is_ascii_whitespace)
-            // Never pass a context file left by the status process to
-            // the generation process in the same private directory.
-            && self.command.get_current_dir().is_some_and(|dir| {
-                std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
-            })
+            // A status command has nothing to write. Refuse any entry, even
+            // one named like a file that a turn would stage.
+            && std::fs::read_dir(workspace.path())
+                .is_ok_and(|mut entries| entries.next().is_none())
             && (self.check.confirmed)(&capture.stdout);
         Ok((!confirmed).then_some(capture.status))
     }

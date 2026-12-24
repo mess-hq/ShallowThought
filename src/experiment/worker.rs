@@ -534,7 +534,7 @@ pub(super) fn generate(
     #[cfg(test)]
     super::tests::checkpoint("worker-intent");
     let invocation = launch
-        .map(|l| l.prepare(local.home(), path, Task::Candidate))
+        .map(|l| l.prepare(&guard.dir, local.home(), path, Task::Candidate))
         .transpose()
         .map_err(Status::from);
     let mut reason = "worker could not start";
@@ -543,7 +543,7 @@ pub(super) fn generate(
         Err(status) => Err(status),
         Ok(None) => Ok(None),
         Ok(Some(Invocation::Direct(command))) => Ok(Some(command)),
-        Ok(Some(Invocation::Checked(mut checked))) => {
+        Ok(Some(Invocation::Checked(checked))) => {
             // One durable intent covers both processes. Never hold the
             // dispatch lock while waiting for status: cancel must be able
             // to stop it.
@@ -552,7 +552,7 @@ pub(super) fn generate(
             drop(guard);
 
             let released = match checking {
-                Ok(child) => checked.settle(&mut local, child)?,
+                Ok(withheld) => withheld.settle(&mut local)?,
                 Err(status) => Err(status),
             };
 

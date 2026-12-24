@@ -450,7 +450,10 @@ the same question, then replays the round without either executable.
    executable selector by digest and version the effective settings. Then
    implement [`Adapter`](../src/experiment/worker/provider/contract.rs) for
    the operator type: login context, private directories, program,
-   variables, one turn and the two native decoders. Never spawn, persist a
+   variables, one turn and the two native decoders. Return the account and
+   fixed controls from `environment`. Name the variables that must hold the
+   current directory, such as `TMPDIR`, in `workspace`. Stage files for a
+   turn only in the directory passed to `turn`. Never spawn, persist a
    transcript or supply a verdict from the adapter. Echo lives under
    `provider/` to keep its declaration behind `cfg(test)`.
 2. **Typed variants.** Add the CLI to these matches. The compiler reports
@@ -471,8 +474,10 @@ the same question, then replays the round without either executable.
 
 3. **Fixture.** Add the CLI to `fixture` in the
    [contract tests](../src/experiment/worker/provider/contract/tests.rs).
-   They do not compile without it. They check its identity, policy, both
-   tasks and both decoders. Extend the [conformance suite](../src/experiment/tests/interruptions/daemon/generated/live.rs)
+   They do not compile without it. They check its identity, policy, own
+   installation rules, account and workspace variables, both tasks and both
+   decoders. Two CLIs may accept the same installation. Only the grant and
+   the typed runtime decide which one may start. Extend the [conformance suite](../src/experiment/tests/interruptions/daemon/generated/live.rs)
    and [executable double](../src/experiment/tests/interruptions/daemon/generated/provider.sh).
    Add native success and failure cases under `generated/live/`, including
    partial observations, private markers and contradictory reports. Run
@@ -495,6 +500,15 @@ to a direct one. The manual `tho preflight` prepares the same check without
 a model command and is refused for a direct CLI. Replay reads the policy
 from the recorded runtime, so it needs neither the executable nor today's
 settings.
+
+**Two workspaces, one account.** A login check runs in a fresh, empty
+directory of its own, never above or below the model's. Files staged for a
+turn therefore cannot fail it. The program, PATH, account and controls are
+resolved once and shared. Only the working directory and the variables in
+`workspace` differ. Once the check's process group has settled, any entry
+left in its directory refuses the launch, whatever its name. So does a
+directory that cannot be read. Never exempt a file or remove one to make a
+check pass.
 
 A saved perspectives or evaluator attempt under a direct policy counts as
 possibly delivered from its intent. Under a checked policy it counts only

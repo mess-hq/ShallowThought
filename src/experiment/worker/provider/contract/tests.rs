@@ -1,6 +1,10 @@
 //! Every registered CLI against one contract. The doubles are absolute
 //! paths in a temporary directory, so no installed CLI can be found.
 
+mod double;
+mod managed;
+
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicBool;
@@ -17,6 +21,7 @@ use crate::experiment::{
         provider::{Installation, Launch, Options, Profile, Provider},
     },
 };
+use double::Double;
 
 const SCHEMA: &str = r#"{"type":"object"}"#;
 const TASKS: [Task<'static>; 2] = [Task::Candidate, Task::Reply(SCHEMA)];
@@ -25,72 +30,16 @@ const TASKS: [Task<'static>; 2] = [Task::Candidate, Task::Reply(SCHEMA)];
 struct Fixture {
     program: &'static str,
     version: &'static str,
+    /// A version that this CLI's own rules refuse.
+    stale: &'static str,
     model: &'static str,
     checked: bool,
+    /// The variables that follow the directory of each phase.
+    workspace: &'static [&'static str],
+    /// The variables that select the approved account in every phase.
+    account: &'static [(&'static str, &'static str)],
     /// Native output around one JSON answer.
     native: fn(&Value) -> String,
-}
-
-/// An adapter whose recorded runtime and faults are chosen by the test.
-struct Double {
-    runtime: Runtime,
-    fault: &'static str,
-}
-
-impl Double {
-    fn part(&self, name: &str) -> io::Result<()> {
-        if self.fault == name {
-            return Err(io::Error::other("injected"));
-        }
-
-        Ok(())
-    }
-}
-
-impl Adapter for Double {
-    fn runtime(&self) -> Result<Runtime, &'static str> {
-        Ok(self.runtime.clone())
-    }
-
-    fn login(&self) -> Result<Login, Error> {
-        unreachable!()
-    }
-
-    fn private_dirs(&self, _: &Login) -> Vec<PathBuf> {
-        unreachable!()
-    }
-
-    fn program(&self) -> &str {
-        "/offline/double"
-    }
-
-    fn environment(&self, _: &Place<'_>) -> io::Result<Vec<(String, OsString)>> {
-        self.part("environment").map(|()| vec![])
-    }
-
-    fn turn(&self, _: &mut Command, _: &Path, _: Task<'_>) -> io::Result<()> {
-        self.part("turn")
-    }
-
-    fn proposal(
-        &self,
-        _: &[u8],
-        _: &[u8],
-        _: bool,
-        _: &mut Observation,
-    ) -> Result<Proposal, ProtocolError> {
-        unreachable!()
-    }
-
-    fn message(
-        &self,
-        _: &[u8],
-        _: &[u8],
-        _: bool,
-        _: &mut Observation,
-    ) -> Result<String, ProtocolError> {
-        unreachable!()
-    }
 }
 
 fn fixture(provider: Provider) -> Fixture {
@@ -98,8 +47,11 @@ fn fixture(provider: Provider) -> Fixture {
         Provider::Codex => Fixture {
             program: "/offline/codex",
             version: "0.179.0",
+            stale: "0.179",
             model: "test-model",
             checked: false,
+            workspace: &["HOME", "TMPDIR"],
+            account: &[("CODEX_HOME", "/offline/login")],
             native: |answer| {
                 [
                     json!({"type":"thread.started","thread_id":"offline"}),
@@ -115,8 +67,14 @@ fn fixture(provider: Provider) -> Fixture {
         Provider::Claude => Fixture {
             program: "/offline/claude",
             version: "2.1.353",
+            stale: "2.1.352",
             model: "claude-sonnet-4-6",
             checked: true,
+            workspace: &["TMPDIR"],
+            account: &[
+                ("HOME", "/offline/login"),
+                ("CLAUDE_CONFIG_DIR", "/offline/config"),
+            ],
             native: |answer| {
                 json!({"type":"result","subtype":"success","is_error":false,"num_turns":1,
                     "model":"claude-sonnet-4-6","structured_output":answer})
@@ -126,11 +84,19 @@ fn fixture(provider: Provider) -> Fixture {
         Provider::Echo => Fixture {
             program: "fixture-echo",
             version: "1.0.0",
+            stale: "0.9.0",
             model: "fixture",
             checked: false,
+            workspace: &[],
+            account: &[],
             native: Value::to_string,
         },
     }
+}
+
+fn installation(provider: Provider) -> Installation {
+    let f = fixture(provider);
+    Installation::declared(provider, f.program, f.version)
 }
 
 fn launch(provider: Provider) -> Launch {
@@ -140,15 +106,18 @@ fn launch(provider: Provider) -> Launch {
         model: f.model.into(),
         options: Options::default(),
     };
-    let cli = Installation::declared(provider, f.program, f.version);
     Launch {
         grant: provider,
-        operator: profile.bind(&cli).unwrap(),
+        operator: profile.bind(&installation(provider)).unwrap(),
         ceiling: 12,
-        login: Login {
-            home: "/offline/login".into(),
-            config: None,
-        },
+        login: login(),
+    }
+}
+
+fn login() -> Login {
+    Login {
+        home: "/offline/login".into(),
+        config: Some("/offline/config".into()),
     }
 }
 
@@ -187,15 +156,40 @@ fn every_registered_cli_binds_one_identity_and_one_policy() {
         );
         assert_eq!(live.login().contains("check"), f.checked);
 
+        // Only the grant and the typed runtime identify a provider. Several
+        // CLIs may accept one installation, so its format proves nothing.
         for &other in Provider::value_variants() {
-            let cli = Installation::declared(provider, f.program, f.version);
-            assert_eq!(cli.valid(other), provider == other);
             assert_eq!(launch.matches(&self::runtime(other), 12), provider == other);
             let borrowed = Launch {
                 grant: other,
                 ..launch.clone()
             };
             assert_eq!(borrowed.matches(&runtime, 12), provider == other);
+        }
+    }
+}
+
+#[test]
+fn every_registered_cli_applies_its_own_installation_rules() {
+    for &provider in Provider::value_variants() {
+        let cli = installation(provider);
+        assert!(cli.valid(provider), "{provider:?}");
+
+        let stale = Installation {
+            cli_version: fixture(provider).stale.into(),
+            ..cli.clone()
+        };
+        let relative = Installation {
+            executable: "bin/fixture-echo".into(),
+            ..cli.clone()
+        };
+        let sandbox = Installation {
+            sandbox: cli.sandbox.is_none().then(|| "read-only".into()),
+            ..cli
+        };
+
+        for wrong in [stale, relative, sandbox] {
+            assert!(!wrong.valid(provider), "{provider:?} accepted {wrong:?}");
         }
     }
 }
@@ -217,8 +211,9 @@ fn every_registered_cli_prepares_and_decodes_both_tasks() {
         assert_eq!(message.unwrap(), answer.to_string());
 
         for task in TASKS {
-            let dir = tempfile::tempdir().unwrap();
-            let prepared = launch.prepare(dir.path(), "/offline/bin".as_ref(), task);
+            let [parent, dir] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+            let path = "/offline/bin".as_ref();
+            let prepared = launch.prepare(parent.path(), dir.path(), path, task);
 
             let generate = match prepared.unwrap() {
                 Invocation::Direct(command) => {
@@ -229,20 +224,50 @@ fn every_registered_cli_prepares_and_decodes_both_tasks() {
                     assert!(f.checked);
                     let check = &checked.preflight.command;
                     assert_eq!(check.get_program(), f.program);
-                    assert!(check.get_envs().eq(checked.generate.get_envs()));
                     let sent: Vec<_> = check.get_args().collect();
                     assert_eq!(sent, checked.preflight.check.arguments);
+                    phases_share_all_but_their_directory(check, &checked.generate, f.workspace);
                     checked.generate
                 }
             };
 
             assert_eq!(generate.get_program(), f.program);
             assert_eq!(generate.get_current_dir(), Some(dir.path()));
-            assert!(
-                generate
-                    .get_envs()
-                    .any(|(key, value)| key == "PATH" && value == Some("/offline/bin".as_ref()))
-            );
+            let variables = variables(&generate);
+            assert_eq!(variables["PATH"], "/offline/bin");
+
+            for name in f.workspace {
+                assert_eq!(variables[*name], dir.path(), "{name}");
+            }
+
+            for (name, value) in f.account {
+                assert_eq!(variables[*name], *value, "{name}");
+            }
+        }
+    }
+}
+
+fn variables(command: &Command) -> BTreeMap<&str, &OsStr> {
+    command
+        .get_envs()
+        .map(|(key, value)| (key.to_str().unwrap(), value.unwrap()))
+        .collect()
+}
+
+fn phases_share_all_but_their_directory(check: &Command, model: &Command, workspace: &[&str]) {
+    let own = check.get_current_dir().unwrap();
+    let other = model.get_current_dir().unwrap();
+    assert!(!own.starts_with(other) && !other.starts_with(own));
+    assert_eq!(fs::read_dir(own).unwrap().count(), 0);
+
+    let (check, model) = (variables(check), variables(model));
+    assert!(check.keys().eq(model.keys()));
+
+    for (name, value) in &check {
+        if workspace.contains(name) {
+            assert_eq!((*value, model[name]), (own.as_os_str(), other.as_os_str()));
+        } else {
+            assert_eq!(*value, model[name], "{name}");
         }
     }
 }
@@ -251,14 +276,12 @@ fn every_registered_cli_prepares_and_decodes_both_tasks() {
 /// does, so neither mismatched combination can be requested.
 #[test]
 fn the_recorded_policy_alone_decides_whether_a_check_comes_first() {
-    let login = Login {
-        home: "/offline/login".into(),
-        config: None,
-    };
+    let login = login();
+    let [parent, dir] = [(); 2].map(|()| tempfile::tempdir().unwrap());
     let place = Place {
         login: &login,
-        dir: "/offline".as_ref(),
         path: "/offline/bin".as_ref(),
+        parent: parent.path(),
     };
 
     for (runtime, checked) in [
@@ -268,14 +291,11 @@ fn the_recorded_policy_alone_decides_whether_a_check_comes_first() {
         (Runtime::ScriptedOrdered {}, None),
     ] {
         for fault in ["", "environment", "turn"] {
-            let adapter = Double {
-                runtime: runtime.clone(),
-                fault,
-            };
+            let adapter = Double::new(runtime.clone(), fault);
 
             // A failed part never turns a checked launch into a direct one.
             for task in TASKS {
-                let shape = Invocation::prepare(&adapter, &place, task)
+                let shape = Invocation::prepare(&adapter, &place, dir.path(), task)
                     .ok()
                     .map(|made| matches!(made, Invocation::Checked(_)));
                 assert_eq!(shape, checked.filter(|_| fault.is_empty()), "{fault}");

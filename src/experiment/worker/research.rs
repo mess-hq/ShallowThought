@@ -14,7 +14,7 @@ use tempfile::TempDir;
 use super::{
     Capture, Error, Launch, Local, Observation, Status, Store,
     live::ProtocolError,
-    provider::{Checked, Invocation, Task},
+    provider::{Invocation, Task, Withheld},
     recovery,
 };
 use crate::experiment::{
@@ -45,7 +45,8 @@ impl<'a> Workspace<'a> {
         let local = Local::new(cancel, deadline)?;
         let scratch = private_dir(local.home())?;
         let input = tempfile::tempfile_in(local.home())?;
-        let invocation = launch.prepare(scratch.path(), path, Task::Reply(schema))?;
+        let task = Task::Reply(schema);
+        let invocation = launch.prepare(local.home(), scratch.path(), path, task)?;
         Ok(Self {
             desk: Desk {
                 local,
@@ -66,13 +67,13 @@ impl<'a> Workspace<'a> {
                 let (local, child) = self.desk.send(command)?;
                 Ok(Pending::Sent(local, child))
             }
-            Invocation::Checked(mut checked) => {
-                let child = checked.start(&self.desk.local)?;
+            Invocation::Checked(checked) => {
+                let withheld = checked.start(&self.desk.local)?;
                 let waiting = Waiting {
                     desk: self.desk,
-                    checked,
+                    withheld,
                 };
-                Ok(Pending::Checking(Box::new(waiting), child))
+                Ok(Pending::Checking(Box::new(waiting)))
             }
         }
     }
@@ -97,13 +98,13 @@ impl<'a> Desk<'a> {
 /// A prompt that cannot leave before its login check has settled.
 pub(in crate::experiment) struct Waiting<'a> {
     desk: Desk<'a>,
-    checked: Box<Checked>,
+    withheld: Withheld,
 }
 
 /// Both phases use one durable intent. Wait outside the dispatch lock so
 /// cancellation and the original deadline also apply during authentication.
 pub(in crate::experiment) enum Pending<'a> {
-    Checking(Box<Waiting<'a>>, Running),
+    Checking(Box<Waiting<'a>>),
     Sent(Local<'a>, Running),
 }
 
@@ -252,10 +253,10 @@ impl Reply {
         let mut observation = Observation::default();
 
         let (child, preflight_confirmed) = match child {
-            Ok(Pending::Checking(waiting, running)) => {
-                let Waiting { mut desk, checked } = *waiting;
+            Ok(Pending::Checking(waiting)) => {
+                let Waiting { mut desk, withheld } = *waiting;
 
-                let command = match checked.settle(&mut desk.local, running)? {
+                let command = match withheld.settle(&mut desk.local)? {
                     Ok(command) => command,
                     Err(status) => {
                         return Ok(Self {

@@ -11,8 +11,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{
-    Adapter, Check, Info, Installation, Login, Place, Policy, Profile, Task, executable,
-    selector_digest,
+    Adapter, Check, Info, Installation, Login, Policy, Profile, Task, executable, selector_digest,
 };
 use super::{Error, Observation, Proposal, Runtime, digest, live::ProtocolError};
 
@@ -124,19 +123,18 @@ impl Adapter for Operator {
         &self.executable
     }
 
-    fn environment(&self, place: &Place<'_>) -> io::Result<Vec<(String, OsString)>> {
+    fn environment(&self, login: &Login) -> io::Result<Vec<(String, OsString)>> {
         // Bare mode skips the subscription login. Safe mode preserves it, but
         // neither these flags nor a clean environment override managed policy.
         let mut variables: Vec<(String, OsString)> = vec![
-            ("HOME".into(), place.login.home.clone().into()),
-            ("TMPDIR".into(), place.dir.into()),
+            ("HOME".into(), login.home.clone().into()),
             ("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS".into(), "1".into()),
             ("CLAUDE_CODE_MAX_RETRIES".into(), "0".into()),
             // This limit counts the first attempt, unlike transport retries.
             ("MAX_STRUCTURED_OUTPUT_RETRIES".into(), "1".into()),
         ];
 
-        if let Some(dir) = &place.login.config {
+        if let Some(dir) = &login.config {
             variables.push(("CLAUDE_CONFIG_DIR".into(), dir.into()));
         }
 
@@ -163,6 +161,11 @@ impl Adapter for Operator {
         }
 
         Ok(variables)
+    }
+
+    // HOME stays with the approved account, unlike a Codex HOME.
+    fn workspace(&self) -> &'static [&'static str] {
+        &["TMPDIR"]
     }
 
     fn turn(&self, cmd: &mut Command, _: &Path, task: Task<'_>) -> io::Result<()> {

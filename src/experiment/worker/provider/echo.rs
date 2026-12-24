@@ -60,8 +60,12 @@ impl Adapter for Settings {
         "fixture-echo"
     }
 
-    fn environment(&self, _: &Place<'_>) -> io::Result<Vec<(String, OsString)>> {
+    fn environment(&self, _: &Login) -> io::Result<Vec<(String, OsString)>> {
         Ok(vec![])
+    }
+
+    fn workspace(&self) -> &'static [&'static str] {
+        &[]
     }
 
     fn turn(&self, _: &mut Command, _: &Path, _: Task<'_>) -> io::Result<()> {
