@@ -1,12 +1,326 @@
-//! The suites, the reviewed programs and their declared mappings. None of
-//! these tests needs Go.
+//! The suites, the reviewed programs and the conclusions of the committed
+//! recording. None of these tests needs Go.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use super::controls::{Capture, Exit, Judgment, Kind, Outcome, Stream};
 use super::domain::{By, checked};
 use super::*;
+
+fn recorded() -> Saved {
+    Saved::open(Path::new(RECORDED), RECORDED_SHA256).unwrap()
+}
+
+fn cases(domain: &Domain) -> BTreeMap<String, Value> {
+    let file: Value = serde_json::from_str(domain.cases.text).unwrap();
+    let cases = file["cases"].as_array().unwrap().iter();
+    cases
+        .map(|case| (case["id"].as_str().unwrap().to_owned(), case.clone()))
+        .collect()
+}
+
+type Wrong = &'static [(&'static str, Kind)];
+
+/// Which cases each program gets wrong, and how. An empty list is a pass.
+const CONCLUSIONS: [(&str, &str, Wrong); 5] = [
+    ("sweep", "corrected", &[]),
+    (
+        "sweep",
+        "last_row_wins",
+        &[
+            // One order hides the failure. The other blocks for a reason that
+            // leaves out the scan it lost.
+            ("tree-failed-then-ok", Kind::State),
+            ("tree-ok-then-failed", Kind::Citation),
+        ],
+    ),
+    (
+        "sweep",
+        "uneven_counts",
+        &[
+            ("tree-absent-label", Kind::State),
+            ("tree-equal-counts", Kind::State),
+            ("tree-mixed-samples", Kind::State),
+        ],
+    ),
+    ("reversal", "corrected", &[]),
+    (
+        "reversal",
+        "endpoints_only",
+        &[("swapped-ends", Kind::State)],
+    ),
+];
+
+#[test]
+fn the_recording_tells_correct_programs_from_plausible_wrong_ones() {
+    let saved = recorded();
+
+    for (domain, replay) in &saved.replays {
+        assert!(current(domain, replay).unwrap(), "{}", domain.name);
+        assert!(matches!(replay.execution, Execution::Real { .. }));
+
+        // A readable answer decided every one of them. None failed to parse.
+        for finding in &replay.findings {
+            assert!(
+                finding
+                    .judgments
+                    .values()
+                    .all(|j| matches!(j, Judgment::Matched | Judgment::Mismatch(_)))
+            );
+        }
+
+        let positive = replay
+            .findings
+            .iter()
+            .find(|f| f.program == "always_positive")
+            .unwrap();
+        assert!(!positive.judgments.values().any(|j| *j == Judgment::Matched));
+    }
+
+    for (domain, program, wrong) in CONCLUSIONS {
+        let (_, replay) = saved
+            .replays
+            .iter()
+            .find(|(d, _)| d.name == domain)
+            .unwrap();
+        let finding = replay
+            .findings
+            .iter()
+            .find(|f| f.program == program)
+            .unwrap();
+        let observed: Vec<_> = finding
+            .judgments
+            .iter()
+            .filter_map(|(id, judgment)| match judgment {
+                Judgment::Mismatch(differences) => Some((id.as_str(), differences[0].kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(observed, wrong, "{domain} {program}");
+        let outcome = match wrong {
+            [] => Outcome::Passed,
+            _ => Outcome::Failed,
+        };
+        assert_eq!(finding.outcome(), outcome);
+        assert_eq!(finding.decisive.as_deref(), wrong.first().map(|w| w.0));
+    }
+}
+
+#[test]
+fn the_screen_leads_with_the_lost_scan() {
+    let screen = verify(Path::new(RECORDED), RECORDED_SHA256).unwrap();
+
+    for line in [
+        "Decisive case   tree-failed-then-ok · 5 observations",
+        "Required check  tree_frames_distinguishable",
+        "Expected        blocked · cites o1 o2 o5",
+        "Observed        holds · cites o1 o2",
+        "Decisive case   swapped-ends · 2 observations",
+        "Checkout        Holds the same controls and programs",
+    ] {
+        assert!(screen.contains(line), "{line}");
+    }
+
+    assert_eq!(screen.matches("PASSED THE LISTED CONTROLS").count(), 4);
+}
+
+#[test]
+fn a_changed_recording_is_refused_before_any_conclusion() {
+    let copy = tempfile::tempdir().unwrap();
+    let names = ["sweep.json", "reversal.json", "originals.json", SUMS];
+
+    for name in names {
+        fs::copy(Path::new(RECORDED).join(name), copy.path().join(name)).unwrap();
+    }
+
+    assert!(verify(copy.path(), RECORDED_SHA256).is_ok());
+
+    for name in names {
+        let path = copy.path().join(name);
+        let whole = fs::read(&path).unwrap();
+        fs::write(&path, [&whole[..], b" "].concat()).unwrap();
+        let refused = verify(copy.path(), RECORDED_SHA256).unwrap_err();
+        assert!(
+            matches!(refused, Error::Controls(controls::Error::Untrusted)),
+            "{name}: {refused}"
+        );
+        fs::write(&path, whole).unwrap();
+    }
+
+    fs::remove_file(copy.path().join("reversal.json")).unwrap();
+    assert!(verify(copy.path(), RECORDED_SHA256).is_err());
+}
+
+fn observations(case: &Value) -> BTreeMap<String, Value> {
+    let rows = case["input"]["observations"].as_array().unwrap().iter();
+    rows.map(|row| (row["id"].as_str().unwrap().to_owned(), row.clone()))
+        .collect()
+}
+
+fn differences(a: &Value, b: &Value) -> usize {
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => {
+            let keys: BTreeSet<_> = a.keys().chain(b.keys()).collect();
+            keys.into_iter()
+                .map(|key| match (a.get(key), b.get(key)) {
+                    (Some(a), Some(b)) => differences(a, b),
+                    _ => 1,
+                })
+                .sum()
+        }
+        _ => usize::from(a != b),
+    }
+}
+
+#[test]
+fn each_broken_sweep_record_changes_one_fact_of_the_baseline() {
+    let cases = cases(&DOMAINS[0]);
+    let baseline = observations(&cases["baseline"]);
+    assert_eq!((DOMAINS[0].name, cases.len()), ("sweep", 17));
+
+    for (id, case) in &cases {
+        let rows = observations(case);
+        let changed: usize = baseline
+            .keys()
+            .chain(rows.keys())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|row| match (baseline.get(row), rows.get(row)) {
+                (Some(a), Some(b)) => differences(a, b),
+                _ => 1,
+            })
+            .sum();
+        let expected = usize::from(!["baseline", "reordered"].contains(&id.as_str()));
+        assert_eq!(changed, expected, "{id}");
+    }
+
+    // The duplicate is the same scan with a failed exit, in both orders.
+    let (first, second) = (&cases["tree-failed-then-ok"], &cases["tree-ok-then-failed"]);
+    let mut copy = observations(first)["o5"].clone();
+    copy["id"] = "o1".into();
+    copy["exit"] = 0.into();
+    assert_eq!(copy, baseline["o1"]);
+    assert_eq!(observations(first), observations(second));
+    assert_ne!(first["input"], second["input"]);
+    assert_eq!(first["expected"], second["expected"]);
+}
+
+#[test]
+fn the_original_program_changes_its_answer_with_the_order_of_duplicates() {
+    let saved = recorded();
+    let frames = |id: &str| {
+        let reading = saved
+            .originals
+            .iter()
+            .find(|r| r.record.id == id && r.record.program == "sweep")
+            .unwrap();
+        assert_eq!(reading.output.exit, Exit::Code(0));
+        reading.observed["tree_frames_distinguishable"]
+            .clone()
+            .unwrap()
+    };
+
+    assert_eq!(frames("valid-pairs"), "holds");
+    assert_eq!(frames("failed-then-ok"), "holds");
+    assert_eq!(frames("ok-then-failed"), "blocked");
+    // Its second flaw. Equal counts under separate labels are distinguishable.
+    assert_eq!(frames("equal-counts"), "fails");
+
+    let differs: Vec<_> = saved
+        .originals
+        .iter()
+        .filter(|r| !r.differs().is_empty())
+        .map(|r| r.record.id.as_str())
+        .collect();
+    assert_eq!(differs, ["failed-then-ok", "equal-counts", "always-pass"]);
+}
+
+#[test]
+fn original_records_hold_the_facts_and_answers_of_their_v1_cases() {
+    for record in originals::records().unwrap() {
+        let domain = match record.program.as_str() {
+            "reversal" => &DOMAINS[1],
+            _ => &DOMAINS[0],
+        };
+        let case = &cases(domain)[&record.like];
+        let input = record.input();
+
+        for (name, state) in &record.expected {
+            let name = match name.as_str() {
+                "mirrored" => "reversal_valid",
+                name => name,
+            };
+            let expected = case["expected"].as_array().unwrap().iter();
+            let expected = expected.clone().find(|c| c["name"] == name).unwrap();
+            assert_eq!(expected["state"], **state, "{}", record.id);
+        }
+
+        let rows = case["input"]["observations"].as_array().unwrap();
+
+        if domain.name == "reversal" {
+            for row in rows {
+                assert_eq!(input[row["list"].as_str().unwrap()], row["items"]);
+            }
+            continue;
+        }
+
+        let scans = input["scans"].as_array().unwrap();
+        assert_eq!(scans.len(), rows.len());
+
+        for (scan, row) in scans.iter().zip(rows) {
+            for (old, new) in [
+                ("workload", "workload"),
+                ("round", "round"),
+                ("tool", "tool"),
+                ("exit", "exit"),
+                ("allocated_bytes", "allocated_bytes"),
+                ("user_frames", "samples"),
+            ] {
+                assert_eq!(scan[old], row[new], "{} {old}", record.id);
+            }
+
+            for (old, new) in [("user_s", "user_us"), ("system_s", "system_us")] {
+                let micros = (scan[old].as_f64().unwrap() * 1e6).round() as i64;
+                assert_eq!(micros, row[new], "{} {old}", record.id);
+            }
+        }
+    }
+}
+
+/// Seen as v1 responses, the old outputs are refused. Nothing repairs them.
+#[test]
+fn original_outputs_never_enter_the_v1_comparison() {
+    for reading in recorded().originals {
+        let domain = match reading.record.program.as_str() {
+            "reversal" => &DOMAINS[1],
+            _ => &DOMAINS[0],
+        };
+        let suite = domain.suite().unwrap();
+        let controls = suite.controls().unwrap();
+        let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
+        let built = Capture {
+            exit: Exit::Code(0),
+            elapsed_ms: 0,
+            stdout: Stream::new(b""),
+            stderr: Stream::new(b""),
+        };
+        evidence
+            .submit(&controls, "original", b"", built, |_| {
+                reading.output.clone()
+            })
+            .unwrap();
+        let bytes = evidence.to_bytes().unwrap();
+        let replay = controls::replay(&bytes, &digest(&bytes)).unwrap();
+        assert!(
+            replay.findings[0]
+                .judgments
+                .values()
+                .all(|j| matches!(j, Judgment::Rejected(_)))
+        );
+    }
+}
 
 fn plan(domain: &Domain) -> Value {
     serde_json::from_str(domain.plan.text).unwrap()

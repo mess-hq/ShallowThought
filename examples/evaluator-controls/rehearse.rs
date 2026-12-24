@@ -39,11 +39,15 @@ impl Go {
             .map(|dir| dir.join("go"))
             .find(|file| file.is_file())
             .ok_or(Error::NoGo)?;
+        Self::new(go, path, Instant::now() + BUDGET)
+    }
+
+    fn new(go: PathBuf, path: OsString, deadline: Instant) -> Result<Self> {
         Ok(Self {
             root: super::super::private_dir(&std::env::temp_dir())?,
             go,
             path,
-            deadline: Instant::now() + BUDGET,
+            deadline,
             cancel: AtomicBool::new(false),
         })
     }
@@ -80,7 +84,7 @@ impl Go {
     /// One record in, one capture out. The child gets no argument, no
     /// environment and an empty working directory.
     pub fn run(&self, built: &TempDir, input: &str) -> Capture {
-        self.supervise(&mut Command::new(built.path().join("program")), input, RUN)
+        self.bounded(built, input, RUN)
     }
 
     fn tool(&self, args: &[&str], dir: &Path, limit: Duration) -> Capture {
@@ -105,19 +109,21 @@ impl Go {
             command.env(key, value);
         }
 
-        self.supervise_in(command.current_dir(dir), "", limit)
+        self.supervise(command.current_dir(dir), "", limit)
     }
 
-    fn supervise(&self, command: &mut Command, input: &str, limit: Duration) -> Capture {
+    fn bounded(&self, built: &TempDir, input: &str, limit: Duration) -> Capture {
+        let mut command = Command::new(built.path().join("program"));
+
         match tempfile::tempdir_in(self.root.path()) {
             Ok(empty) => {
-                self.supervise_in(command.env_clear().current_dir(empty.path()), input, limit)
+                self.supervise(command.env_clear().current_dir(empty.path()), input, limit)
             }
             Err(error) => Capture::missing(Exit::Stopped(error.kind().to_string())),
         }
     }
 
-    fn supervise_in(&self, command: &mut Command, input: &str, limit: Duration) -> Capture {
+    fn supervise(&self, command: &mut Command, input: &str, limit: Duration) -> Capture {
         let start = Instant::now();
 
         if start >= self.deadline {
@@ -171,4 +177,54 @@ fn exit(status: Status) -> Exit {
 
 fn millis(duration: Duration) -> u64 {
     duration.as_millis().try_into().unwrap_or(u64::MAX)
+}
+
+// A shell reads its script from stdin, so it can stand in for a program and
+// say what reached it. No Go and no other tool is involved.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell(deadline: Instant) -> (Go, TempDir) {
+        let go = Go::new("/absent/go".into(), OsString::new(), deadline).unwrap();
+        let built = tempfile::tempdir_in(go.root.path()).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", built.path().join("program")).unwrap();
+        (go, built)
+    }
+
+    #[test]
+    fn a_program_receives_its_record_and_nothing_else() {
+        let (go, built) = shell(Instant::now() + BUDGET);
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        let output = go.run(
+            &built,
+            "echo $# ${CARGO_MANIFEST_DIR-unset} *; echo note >&2; exit 3",
+        );
+        assert_eq!(output.exit, Exit::Code(3));
+        assert_eq!(output.stdout.bytes(), Some(&b"0 unset *\n"[..]));
+        assert_eq!(output.stderr.bytes(), Some(&b"note\n"[..]));
+    }
+
+    #[test]
+    fn a_run_past_any_limit_gives_no_answer() {
+        let (go, built) = shell(Instant::now() + BUDGET);
+        let short = Duration::from_millis(200);
+        let spin = go.bounded(&built, "while :; do :; done", short);
+        assert_eq!((spin.exit, spin.elapsed_ms >= 200), (Exit::TimedOut, true));
+
+        let flood = go.run(&built, "while :; do echo xxxxxxxxxxxxxxxx; done");
+        assert_eq!(flood.exit, Exit::Stopped("output limit exceeded".into()));
+        assert_eq!(flood.stdout.bytes().unwrap().len(), LIMIT);
+
+        let (spent, built) = shell(Instant::now());
+        assert_eq!(spent.run(&built, "echo late").exit, Exit::NotStarted);
+    }
+
+    #[test]
+    fn a_missing_go_leaves_the_real_run_open() {
+        let (go, _) = shell(Instant::now() + BUDGET);
+        assert!(matches!(go.execution(), Err(Error::NoGo)));
+        let (_, build) = go.build("package main").unwrap();
+        assert!(matches!(build.exit, Exit::Stopped(_)));
+    }
 }

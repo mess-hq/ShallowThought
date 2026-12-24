@@ -1,10 +1,13 @@
 //! Lead with the result, then the one example that settles it.
 
+use serde::Deserialize;
+use serde_json::value::RawValue;
+
 use super::compare::{Difference, Finding, Judgment, Outcome};
 use super::contract::Answer;
 use super::evidence::{Execution, Replay};
 use super::suite::Case;
-use crate::experiment::evaluate::Object;
+use crate::experiment::{escape::displayed, evaluate::Object};
 
 /// `reproduce` is the command that reaches the same result without a rerun.
 pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &str) -> String {
@@ -38,7 +41,9 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
          Reproduce       {reproduce}\n",
         replay.plan_sha256, replay.suite_sha256,
     ));
-    out
+
+    // Quoted records and names come from files. None may drive a terminal.
+    displayed(&out)
 }
 
 fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
@@ -100,6 +105,8 @@ fn example(case: &Case, judgment: &Judgment) -> String {
         out.push_str(&format!("{label:<16}{} · \"{}\"\n", q.plan, q.quote));
     }
 
+    out.push_str(&record(&case.input));
+
     match judgment {
         Judgment::Matched => {}
         Judgment::Rejected(problem) => {
@@ -119,6 +126,24 @@ fn example(case: &Case, judgment: &Judgment) -> String {
     }
 
     out
+}
+
+/// The rows of the smallest example, exactly as the program received them.
+#[derive(Deserialize)]
+struct Rows {
+    observations: Vec<Box<RawValue>>,
+}
+
+fn record(input: &str) -> String {
+    let rows = serde_json::from_str::<Rows>(input).map(|r| r.observations);
+    rows.unwrap_or_default()
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let label = if i == 0 { "Record" } else { "" };
+            format!("{label:<16}{}\n", row.get())
+        })
+        .collect()
 }
 
 fn difference(d: &Difference) -> String {
