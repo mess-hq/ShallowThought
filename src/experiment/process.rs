@@ -676,21 +676,21 @@ mod tests {
 
     #[test]
     fn a_child_that_stops_itself_runs_into_its_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = spawn(helper("stopped").current_dir(dir.path())).unwrap();
+
+        // Supervise only once the whole child has stopped. NOWAIT leaves the
+        // stop for monitor to see, because macOS does not repeat a consumed one.
+        let options = WaitIdOptions::STOPPED | WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let seen = waitid(WaitId::Pid(Pid::from_child(&child)), options).unwrap();
+        assert!(seen.unwrap().stopped(), "the helper ended instead");
+
         let cancel = AtomicBool::new(false);
-        let local = Local::new(&cancel, Instant::now() + Duration::from_secs(2)).unwrap();
-        let (mut stdout, mut stderr) = (vec![], vec![]);
+        let local = Local::new(&cancel, Instant::now() + Duration::from_millis(200)).unwrap();
         let status = local
-            .supervise(
-                spawn(helper("stopper").current_dir(local.home.path())).unwrap(),
-                &mut stdout,
-                &mut stderr,
-                false,
-            )
+            .supervise(child, &mut vec![], &mut vec![], false)
             .unwrap();
-        let stderr = String::from_utf8_lossy(&stderr);
-        assert_eq!(status, Status::Timeout, "{stderr}");
-        assert!(stderr.contains("about to stop"), "{stderr}");
-        assert!(!stderr.contains("resumed"), "{stderr}");
+        assert_eq!(status, Status::Timeout);
     }
 
     #[test]
@@ -709,10 +709,17 @@ mod tests {
                 "flood" => {
                     let _ = io::stdout().write_all(&vec![b'x'; LIMIT + 1]);
                 }
-                "stopper" => {
-                    eprintln!("about to stop");
-                    kill_process(getpid(), Signal::STOP).unwrap();
-                    eprintln!("resumed");
+                "stopped" | "terminated" => {
+                    let signal = if mode == "stopped" {
+                        Signal::STOP
+                    } else {
+                        Signal::TERM
+                    };
+
+                    kill_process(getpid(), signal).unwrap();
+                    // Another thread may take the signal, so this one can run
+                    // a little further. It must not end the process first.
+                    thread::sleep(Duration::from_secs(10));
                 }
                 "fail" => std::process::exit(7),
                 _ => panic!("unexpected mode"),
@@ -724,6 +731,8 @@ mod tests {
         let cancel = AtomicBool::new(false);
         for (mode, expected) in [
             ("fail", Status::Exit(7)),
+            // Cleanup sends signal 9, so this ending can only be the child's.
+            ("terminated", Status::Signal(15)),
             ("flood", Status::OutputLimit),
             ("parent", Status::Timeout),
         ] {
