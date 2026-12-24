@@ -330,8 +330,8 @@ impl Preview {
             self.inputs
                 .settings
                 .runtime
-                .read_only()
-                .map_or("provider", |p| p.label),
+                .live()
+                .map_or("provider", |live| live.provider.info().label),
             self.inputs.stdin_sha256,
             quote(&request),
             self.inputs.schema_sha256,

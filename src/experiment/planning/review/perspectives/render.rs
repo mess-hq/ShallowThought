@@ -177,7 +177,7 @@ impl Preview {
         let mut checks: Vec<_> = terms
             .assignments
             .iter()
-            .filter_map(|a| a.recipient.runtime.read_only()?.login_check)
+            .filter_map(|a| a.recipient.runtime.policy()?.disclosure())
             .collect();
         checks.dedup();
         lines.extend(checks.into_iter().map(str::to_owned));

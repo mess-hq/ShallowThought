@@ -4,13 +4,27 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 use super::echo;
-use super::{Info, Provider, claude, codex};
+use super::{Policy, Provider, claude, codex};
 use crate::experiment::worker::MAX_ATTEMPTS;
 
 pub(in crate::experiment) struct Live<'a> {
     pub provider: Provider,
     pub cli_version: &'a str,
     pub model: &'a str,
+    /// Absent from history that is readable but must never launch again.
+    pub policy: Option<Policy>,
+}
+
+impl Live<'_> {
+    /// The login to approve, with the check that its policy adds.
+    pub fn login(&self) -> String {
+        let login = self.provider.info().login;
+
+        match self.policy.and_then(Policy::check) {
+            Some(check) => format!("{login} and {}", check.condition),
+            None => login.into(),
+        }
+    }
 }
 
 // The tag and order of fields participate in the assignment ID. The v3
@@ -41,31 +55,28 @@ impl Runtime {
                 provider: Provider::Codex,
                 cli_version: &s.cli_version,
                 model: &s.model,
+                policy: Some(codex::LAUNCH),
             },
             Self::Claude { provider: s } => Live {
                 provider: Provider::Claude,
                 cli_version: &s.cli_version,
                 model: &s.model,
+                policy: s.launch(),
             },
             #[cfg(test)]
             Self::Echo { provider: s } => Live {
                 provider: Provider::Echo,
                 cli_version: "1.0.0",
                 model: &s.model,
+                policy: Some(echo::LAUNCH),
             },
         })
     }
 
-    /// Only registered adapters with a tool-free command and a bounded
-    /// structured decoder can accept a planning grant.
-    pub fn read_only(&self) -> Option<&'static Info> {
-        match self {
-            Self::Codex { .. } => Some(Provider::Codex.info()),
-            Self::Claude { provider } if provider.checked() => Some(Provider::Claude.info()),
-            #[cfg(test)]
-            Self::Echo { .. } => Some(Provider::Echo.info()),
-            _ => None,
-        }
+    /// When a prompt can leave, from the recorded settings alone. Scripted
+    /// workers have no prompt. Without a policy no grant can be accepted.
+    pub fn policy(&self) -> Option<Policy> {
+        self.live()?.policy
     }
 
     pub fn valid(&self) -> bool {

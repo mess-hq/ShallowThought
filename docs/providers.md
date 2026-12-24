@@ -59,8 +59,8 @@ have separate commit points.
 A draft's selection keeps only the profiles it uses. [`tho setup`](../src/experiment/definition/agents/setup.rs)
 therefore edits the complete catalog, checks it as a whole and lists each
 change with everything that shares the entry. Discovery reads file metadata
-and starts no process. For a new adapter, add its CLI name, the version and
-model help and their checks to the [registry](../src/experiment/worker/provider.rs).
+and starts no process. For a new adapter, supply its CLI name, the version
+and model help and their checks in its [`Info`](../src/experiment/worker/provider.rs).
 Setup then offers it without further changes.
 
 [Pools, ratings and descriptions](../src/experiment/definition/agents/pools.rs)
@@ -424,8 +424,9 @@ A lost owner's queued agents never start.
 | Decision | Owner |
 | --- | --- |
 | What the worker receives | [Definition resolution](../src/experiment/definition.rs) pins the question, revision, inputs and limits. The [shared prompt and schema](../src/experiment/worker/live.rs) give both CLIs the same task. |
+| When a prompt can leave | The recorded `Runtime` names one launch [policy](../src/experiment/worker/provider/contract.rs). `Direct` hands over the prompt when the process starts. `Checked` carries a mandatory login check. Previews, launches, saved attempts and replay all read that policy. |
 | Which CLI may start | [Registration and authorization](../src/experiment/worker/provider.rs) separate the portable `Runtime` from the operator table, named grant and private login context. The client [selects one operator file](../src/experiment/definition/environment.rs) and the owner rechecks that selection. The owner checks the grant, effective settings and ceiling again before intent. |
-| How to propose | [Codex](../src/experiment/worker/codex.rs) and [Claude Code](../src/experiment/worker/claude.rs) supply typed settings, commands and native decoders. Claude also supplies a [subscription check](../src/experiment/worker/claude/auth.rs). Its private result cannot grant execution. A decoder fills observations even on a failed turn where possible. It returns a `Proposal` or a non-retryable `ProtocolError` with a fixed diagnostic. |
+| How to propose | [Codex](../src/experiment/worker/codex.rs) and [Claude Code](../src/experiment/worker/claude.rs) implement one `Adapter` with typed settings, commands and native decoders. Claude's policy adds a [subscription check](../src/experiment/worker/claude/auth.rs). Its private result cannot grant execution. A decoder fills observations even on a failed turn where possible. It returns a `Proposal` or a non-retryable `ProtocolError` with a fixed diagnostic. |
 | Whether an answer is admissible | The [worker owner](../src/experiment/worker.rs) records intent. The [supervisor](../src/experiment/process.rs) enforces the deadline, stream bounds, cancellation and cleanup. The shared live path consumes private streams, checks termination and model agreement, writes the file and hashes it. The owner verifies the canonical event, attempt and workspace. |
 | Whether local code can run | The [store](../src/experiment/store.rs) derives review from the live assignment. It commits the proposal, evidence and pause together. A [control](../src/experiment/service/owner.rs) names the run and reviewed digest. Recovery validates the saved grant and evaluator admission rechecks it before each step. |
 | What was proved | The existing [assessor](../src/experiment/evaluate.rs) checks frozen inputs. [Bundle verification](../src/experiment/bundle.rs) checks linkage and approval before offline replay. A claim never supplies an observation. |
@@ -439,41 +440,70 @@ real grant parsing, owner death, paused recovery, independent evaluation,
 v5 publication and replay after removing the executable. A separate
 [planning test](../src/experiment/tests/interruptions/daemon/planning/methodology.rs)
 pairs a Codex planner with Echo as reviewer through the ordinary owner,
-review grant and approval checks.
+review grant and approval checks. A [perspectives test](../src/experiment/tests/interruptions/daemon/planning/perspectives.rs)
+asks a checked Claude double with a refused login and a direct Echo double
+the same question, then replays the round without either executable.
 
-1. Add `src/experiment/worker/<name>.rs` and declare it in
-   [worker.rs](../src/experiment/worker.rs). Define a strict operator
-   table, portable settings and validation. Bind the executable selector
-   by digest and version the effective policy. Keep login paths transient.
-   Describe the controls and required grant in `Info`. Build a command
-   directly in the private directory and decode bounded streams. Never
-   spawn, persist a transcript or supply a verdict from the adapter.
-2. In [worker/provider.rs](../src/experiment/worker/provider.rs) register
-   the name and metadata in `Provider`, the v5 `provider` settings in
-   `Runtime` (`live`, `valid`, `name`) and the typed table in `Operator`
-   (`runtime`). Route login capture, command creation and decoding through
-   `Launch`. Register supported options and [profile binding](../src/experiment/worker/provider/profile.rs).
-   For planning supply the read-only invocation, native decoder, login
-   check disclosure and private directories. Keep planning independent of
-   provider names. The CLI value list and operator table follow the enum tags.
-   The compiler checks the explicit matches. Echo lives under `provider/`
-   to keep its module declaration and registrations behind `cfg(test)`.
-3. Extend the [conformance suite](../src/experiment/tests/interruptions/daemon/generated/live.rs)
+1. **Native protocol.** Add `src/experiment/worker/<name>.rs` and declare
+   it in [worker.rs](../src/experiment/worker.rs). Define `INFO`, a strict
+   operator type, portable settings and one launch `Policy`. Bind the
+   executable selector by digest and version the effective settings. Then
+   implement [`Adapter`](../src/experiment/worker/provider/contract.rs) for
+   the operator type: login context, private directories, program,
+   variables, one turn and the two native decoders. Never spawn, persist a
+   transcript or supply a verdict from the adapter. Echo lives under
+   `provider/` to keep its declaration behind `cfg(test)`.
+2. **Typed variants.** Add the CLI to these matches. The compiler reports
+   each one that is missing.
+
+   | Match | Why it stays explicit |
+   | --- | --- |
+   | [`Provider`](../src/experiment/worker/provider.rs) and `info` | The tag names the grant, operator table and saved identity. `info` leads to the metadata and to the checks on installation, model and options. |
+   | `Operator` and `adapter` | The enum is the private wire format of a launch. `adapter` is the only choice of native behavior. |
+   | [`Runtime`](../src/experiment/worker/provider/runtime.rs), `live`, `valid` and `name` | Tags and field order take part in assignment IDs and saved evidence. `live` also names the launch policy. A new CLI uses the shared `provider` field. |
+   | [`Profile::bind`](../src/experiment/worker/provider/profile.rs) | Converts an operator table and profile to the typed operator settings. |
+
+   Three more questions about a `Runtime` have a default that suits a new
+   CLI. `evidence_version` keeps v4 for Codex and gives v5 to other live
+   workers. `legacy_planner` recognizes pinned v1 planning records, which
+   exist only for Codex. `description` shows a reasoning effort only for
+   Codex. Extend it if the new CLI has an option to display.
+
+3. **Fixture.** Add the CLI to `fixture` in the
+   [contract tests](../src/experiment/worker/provider/contract/tests.rs).
+   They do not compile without it. They check its identity, policy, both
+   tasks and both decoders. Extend the [conformance suite](../src/experiment/tests/interruptions/daemon/generated/live.rs)
    and [executable double](../src/experiment/tests/interruptions/daemon/generated/provider.sh).
    Add native success and failure cases under `generated/live/`, including
    partial observations, private markers and contradictory reports. Run
    [the offline checks](investigations.md#verify-the-adapter-offline)
-   before requesting any live qualification. Update the operator example
-   and the qualification status in the roadmap.
+   before requesting any live qualification. Update the operator example,
+   the `preflight` help if the policy is checked and the qualification
+   status in the roadmap.
+
+Planning, reviews, perspectives and evaluator preparation then need no
+change. Research and synthesis still accept only Codex, because their v7
+to v9 records were defined for it. Their [policy](../src/experiment/investigation/research/mod.rs)
+refuses any other runtime before an attempt, and the CLI's combined
+research approval names Codex. Admitting another one is a separate design.
+
+**One launch policy.** `Invocation` is either direct or checked, and only
+the runtime's policy chooses which. A checked launch keeps its model command
+private until its own check succeeds. If the check or any other part cannot
+be prepared, the launch fails before a process starts. It never falls back
+to a direct one. The manual `tho preflight` prepares the same check without
+a model command and is refused for a direct CLI. A saved attempt under a
+direct policy counts as possibly delivered from its intent. Under a checked
+policy it counts only from the `sent_ms` mark, which is saved after the
+check and before the prompt. Replay reads the policy from the recorded
+runtime, so it needs neither the executable nor today's settings.
 
 One worker attempt admits at most one generation process, a private
-stdin prompt, one bounded result and one Go file. Claude's `Invocation`
-also provides a `Preflight` command and a predicate over its private
-stdout. The manual check and the managed owner use that same code. The
-owner records one intent before starting either child, supervises each
-group separately and rechecks controls before dispatching the prompt.
-No native login response is cached or copied into evidence. Codex and Echo have
-no preflight. Tool sessions and multiple files need a separate design.
+stdin prompt, one bounded result and one Go file. The owner records one
+intent before starting either child, supervises each group separately and
+rechecks controls before dispatching the prompt. It never holds the dispatch
+lock while it waits for a login. No native login response is cached or
+copied into evidence. Tool sessions and multiple files need a separate design.
 
 ## Development history
 

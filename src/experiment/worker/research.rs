@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Seek, Write};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -11,8 +12,10 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::{
-    Capture, Error, Launch, Local, Observation, Status, Store, live::ProtocolError,
-    provider::Invocation, recovery,
+    Capture, Error, Launch, Local, Observation, Status, Store,
+    live::ProtocolError,
+    provider::{Checked, Invocation, Task},
+    recovery,
 };
 use crate::experiment::{
     investigation::{
@@ -27,9 +30,7 @@ use crate::experiment::{
 // A fresh turn needs only a launch context and a schema. Its caller
 // decides when to record intent and accounts for preparation failures.
 pub(in crate::experiment) struct Workspace<'a> {
-    local: Local<'a>,
-    scratch: TempDir,
-    input: File,
+    desk: Desk<'a>,
     invocation: Invocation,
 }
 
@@ -44,41 +45,65 @@ impl<'a> Workspace<'a> {
         let local = Local::new(cancel, deadline)?;
         let scratch = private_dir(local.home())?;
         let input = tempfile::tempfile_in(local.home())?;
-        let invocation = launch.read_only(scratch.path(), path, schema)?;
+        let invocation = launch.prepare(scratch.path(), path, Task::Reply(schema))?;
         Ok(Self {
-            local,
-            scratch,
-            input,
+            desk: Desk {
+                local,
+                scratch,
+                input,
+            },
             invocation,
         })
     }
 
     pub fn start(mut self, request: &impl serde::Serialize) -> Result<Pending<'a>, Status> {
         let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
-        self.input.write_all(&bytes)?;
-        self.input.rewind()?;
+        self.desk.input.write_all(&bytes)?;
+        self.desk.input.rewind()?;
 
-        if let Some(check) = &mut self.invocation.preflight {
-            let child = check.start(&self.local)?;
-            return Ok(Pending::Checking(Box::new(self), child));
+        match self.invocation {
+            Invocation::Direct(command) => {
+                let (local, child) = self.desk.send(command)?;
+                Ok(Pending::Sent(local, child))
+            }
+            Invocation::Checked(mut checked) => {
+                let child = checked.start(&self.desk.local)?;
+                let waiting = Waiting {
+                    desk: self.desk,
+                    checked,
+                };
+                Ok(Pending::Checking(Box::new(waiting), child))
+            }
         }
-
-        self.send()
-            .map(|(local, child)| Pending::Sent(local, child))
     }
+}
 
-    fn send(mut self) -> Result<(Local<'a>, Running), Status> {
-        let running =
-            self.local
-                .launch_private(&mut self.invocation.generate, self.scratch, self.input)?;
+/// The prompt and private directories, held until a model command may run.
+struct Desk<'a> {
+    local: Local<'a>,
+    scratch: TempDir,
+    input: File,
+}
+
+impl<'a> Desk<'a> {
+    fn send(self, mut command: Command) -> Result<(Local<'a>, Running), Status> {
+        let running = self
+            .local
+            .launch_private(&mut command, self.scratch, self.input)?;
         Ok((self.local, running))
     }
+}
+
+/// A prompt that cannot leave before its login check has settled.
+pub(in crate::experiment) struct Waiting<'a> {
+    desk: Desk<'a>,
+    checked: Box<Checked>,
 }
 
 /// Both phases use one durable intent. Wait outside the dispatch lock so
 /// cancellation and the original deadline also apply during authentication.
 pub(in crate::experiment) enum Pending<'a> {
-    Checking(Box<Workspace<'a>>, Running),
+    Checking(Box<Waiting<'a>>, Running),
     Sent(Local<'a>, Running),
 }
 
@@ -227,25 +252,24 @@ impl Reply {
         let mut observation = Observation::default();
 
         let (child, preflight_confirmed) = match child {
-            Ok(Pending::Checking(mut workspace, running)) => {
-                let check = workspace
-                    .invocation
-                    .preflight
-                    .take()
-                    .ok_or_else(|| Error::Invalid("missing provider login check".into()))?;
+            Ok(Pending::Checking(waiting, running)) => {
+                let Waiting { mut desk, checked } = *waiting;
 
-                if let Some(status) = check.rejection(&mut workspace.local, running)? {
-                    return Ok(Self {
-                        status: sanitized(status),
-                        observation,
-                        preflight_confirmed: Some(false),
-                        message: Err(FailureKind::Unauthenticated),
-                    });
-                }
+                let command = match checked.settle(&mut desk.local, running)? {
+                    Ok(command) => command,
+                    Err(status) => {
+                        return Ok(Self {
+                            status: sanitized(status),
+                            observation,
+                            preflight_confirmed: Some(false),
+                            message: Err(FailureKind::Unauthenticated),
+                        });
+                    }
+                };
 
                 // Hold the owner's guard across spawn, never across a wait.
                 (
-                    before_send().and_then(|_guard| workspace.send()),
+                    before_send().and_then(|_guard| desk.send(command)),
                     Some(true),
                 )
             }
@@ -285,13 +309,7 @@ fn decode(
     observation: &mut Observation,
 ) -> Result<String, FailureKind> {
     let success = capture.status == Status::Exit(0);
-    let answer = launch.read_only_message(
-        model,
-        &capture.stdout,
-        &capture.stderr,
-        success,
-        observation,
-    );
+    let answer = launch.message(&capture.stdout, &capture.stderr, success, observation);
 
     // Decode available usage even when a nonzero exit, truncated stream
     // or late cancellation overrides a seemingly valid final message.

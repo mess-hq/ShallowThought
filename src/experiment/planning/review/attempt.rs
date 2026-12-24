@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::experiment::{
     investigation::research::FailureKind,
     planning::record::Completion,
-    worker::{ReadOnlyReply, Runtime},
+    worker::{Policy, ReadOnlyReply, Runtime},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,11 +22,13 @@ pub(super) struct Attempt<V> {
 }
 
 impl<V> Attempt<V> {
-    /// Without a login check, launching the process sends the prompt.
+    /// Only a runtime whose policy checks the login first can start with
+    /// its prompt unsent. For any other, record a possible delivery now.
     pub fn begin(runtime: &Runtime, now: u64) -> Self {
+        let withheld = matches!(runtime.policy(), Some(Policy::Checked(_)));
         Self {
             started_ms: now,
-            sent_ms: (!checks_login(runtime)).then_some(now),
+            sent_ms: (!withheld).then_some(now),
             completion: None,
             late: false,
         }
@@ -56,7 +58,11 @@ impl<V> Attempt<V> {
     }
 
     pub fn consistent(&self, runtime: &Runtime, accepted: u64, deadline: u64) -> bool {
-        let checked = checks_login(runtime);
+        let Some(policy) = runtime.policy() else {
+            return false;
+        };
+
+        let checked = policy.check().is_some();
 
         if !(accepted..deadline).contains(&self.started_ms)
             || (!checked && self.sent_ms != Some(self.started_ms))
@@ -107,8 +113,5 @@ impl Exposure {
     }
 }
 
-pub(super) fn checks_login(runtime: &Runtime) -> bool {
-    runtime
-        .read_only()
-        .is_some_and(|info| info.login_check.is_some())
-}
+#[cfg(test)]
+mod tests;

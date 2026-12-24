@@ -16,6 +16,7 @@ use crate::experiment::{
         render::{quote, short},
         review::{Review, render::requirement},
     },
+    worker::Policy,
 };
 
 pub(in crate::experiment) use draft::Part;
@@ -45,7 +46,7 @@ impl Preview {
             author(settings),
             cost.unwrap_or_default().name()
         ));
-        let check = settings.runtime.read_only().and_then(|r| r.login_check);
+        let check = settings.runtime.policy().and_then(Policy::disclosure);
         lines.extend(check.map(|check| format!("              {check}")));
 
         lines.extend([
@@ -84,8 +85,8 @@ impl Preview {
             self.inputs
                 .settings
                 .runtime
-                .read_only()
-                .map_or("provider", |p| p.label),
+                .live()
+                .map_or("provider", |live| live.provider.info().label),
             self.inputs.stdin_sha256,
             quote(&serde_json::to_string(&self.request)?),
             self.inputs.schema_sha256,

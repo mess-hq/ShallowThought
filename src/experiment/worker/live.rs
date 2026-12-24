@@ -205,7 +205,7 @@ pub(super) fn normalize(
         .runtime
         .live()
         .ok_or_else(|| failure("missing live assignment"))?;
-    let proposal = launch.decode(&stdout, &stderr, success, observation);
+    let proposal = launch.proposal(&stdout, &stderr, success, observation);
 
     // An apparent answer never overrides supervisor termination or a
     // nonzero exit. Only a classified, non-retryable failure can add detail.

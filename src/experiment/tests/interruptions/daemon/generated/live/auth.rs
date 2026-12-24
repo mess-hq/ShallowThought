@@ -106,6 +106,11 @@ fn only_a_fresh_subscription_check_can_release_the_prompt() {
         ),
         "requires",
     );
+    finish(
+        &mut f.client(&PREFLIGHT.replace("claude", "codex")),
+        "Codex has no built-in login check",
+    );
+    assert!(read_log(&f, "workers").is_empty());
     assert!(read_log(&f, "preflights").is_empty());
     finish(f.client(PREFLIGHT).env("USER", "private-marker"), "");
     assert_eq!(read_log(&f, "preflights"), ["status"]);
