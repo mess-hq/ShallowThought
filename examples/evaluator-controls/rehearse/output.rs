@@ -4,7 +4,7 @@
 use std::io;
 
 use super::{Cleanup, Pins, Request, Result, Status, process};
-use crate::experiment::controls::{Delivery, IoCause, IoFailure};
+use crate::experiment::controls::{Delivery, IoCause, IoFailure, Notes};
 use crate::experiment::execution::{Observation, Phase, Record, Subject, clean, number};
 
 pub(super) struct Lost {
@@ -149,7 +149,10 @@ impl Output {
         };
         Ok(Delivery {
             bytes: Record::new(subject, observed).encode()?,
-            io: self.io,
+            notes: Notes {
+                io: self.io,
+                runner: None,
+            },
         })
     }
 }

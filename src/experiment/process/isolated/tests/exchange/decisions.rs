@@ -49,6 +49,11 @@ fn a_correct_program_passes_both_controls_from_one_build() {
             assert_eq!(run.stdout, stdout);
             assert_eq!(run.stderr, b"scratch held 0 bytes");
         }
+
+        let screen = screen(replay);
+        assert!(screen.contains("PASSED THE LISTED CONTROLS · 2/2"));
+        assert!(screen.contains("Cases met       n-is-0, n-is-1"));
+        assert!(screen.contains("a test double stood in and isolated nothing"));
     }
 }
 
@@ -151,13 +156,14 @@ fn a_byte_that_is_no_answer_fails_its_control_and_is_kept() {
 }
 
 /// The build is on record without a program, and no trial has a record.
-fn built_nothing(reopened: &Reopened, status: Status) {
+fn built_nothing(reopened: &Reopened, status: Status, reason: &str) {
     for replay in &reopened.replays {
         assert_eq!(finding(replay).outcome(), Outcome::Incomplete);
         assert_eq!(build(replay).status, status);
         assert_eq!(build(replay).artifact_sha256, None);
         let mut judgments = finding(replay).judgments.values();
         assert!(judgments.all(|j| matches!(j, Judgment::Unstarted(_))));
+        assert!(screen(replay).contains(reason), "{}", screen(replay));
     }
 }
 
@@ -168,14 +174,19 @@ fn a_failed_or_refused_build_launches_no_trial() {
     let exchange = host.submit(&CONTROLS, "x").unwrap();
     assert_eq!((host.launches(), host.dispatched()), (1, vec!["x-build"]));
     let reopened = Reopened::from(host, exchange);
-    built_nothing(&reopened, Status::Exit);
+    built_nothing(&reopened, Status::Exit, "exit 2 · cleanup confirmed");
     assert_eq!(build(&reopened.replays[1]).stdout, b"undefined\n");
 
     let (mut host, _root) = Host::simulated(&correct());
     host.runner.backend().missing.set(Some(Phase::Build));
     let exchange = host.submit(&CONTROLS, "x").unwrap();
     assert_eq!((host.launches(), host.dispatched()), (0, vec!["x-build"]));
-    built_nothing(&Reopened::from(host, exchange), Status::Unavailable);
+    let reopened = Reopened::from(host, exchange);
+    built_nothing(
+        &reopened,
+        Status::Unavailable,
+        "isolation is unavailable: no control for Build",
+    );
 }
 
 /// What every Linux host does today with the reviewed program.
@@ -189,8 +200,14 @@ fn a_host_without_isolation_refuses_the_reviewed_program() {
     let exchange = host.submit(&CONTROLS, "x").unwrap();
     assert_eq!(host.sent.len(), 1);
     let reopened = Reopened::from(host, exchange);
-    built_nothing(&reopened, Status::Unavailable);
+    built_nothing(
+        &reopened,
+        Status::Unavailable,
+        "isolation is unavailable: no backend on ",
+    );
     assert_eq!(build(&reopened.replays[1]).mode, Mode::Isolated);
+    let screen = screen(&reopened.replays[1]);
+    assert!(screen.contains("Boundary        none, because no program was reached"));
 }
 
 #[test]
@@ -206,6 +223,13 @@ fn a_refused_trial_is_incomplete_whatever_the_build_did() {
         assert!(build(replay).clean());
         assert_eq!(trial(replay, ZERO).status, Status::Unavailable);
         assert_eq!(trial(replay, ZERO).cleanup, Cleanup::NotStarted);
+        assert!(
+            screen(replay).contains(
+                "No answer       unavailable · cleanup not_started · isolation is unavailable"
+            ),
+            "{}",
+            screen(replay)
+        );
     }
 }
 

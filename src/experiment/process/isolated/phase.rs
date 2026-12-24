@@ -13,15 +13,15 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
-use super::Control;
 use super::admission::{Refusal, live, wall};
 use super::backend::{Backend, Launch, PROGRAM};
 use super::confine::confine;
-use super::evidence::{self, Boundary, Evidence, describe};
 use super::policy::{ENVIRONMENT, resources};
 use super::streams::Streams;
 use super::supervise::{Budget, End, settle};
 use super::toolchain::file_sha256;
+use super::{Control, describe};
+use crate::experiment::execution::diagnostics::{self, Boundary, Diagnostics};
 use crate::experiment::execution::{Cleanup, Limits, Observation, Phase, Status};
 use crate::experiment::private_dir;
 
@@ -49,7 +49,7 @@ pub(super) struct Admitted {
 /// What the record states and what a reviewer needs beside it.
 pub(super) struct Outcome {
     pub observation: Observation,
-    pub evidence: Evidence,
+    pub evidence: Diagnostics,
 }
 
 pub(super) struct Attempt<'a, B> {
@@ -60,7 +60,7 @@ pub(super) struct Attempt<'a, B> {
     boundary: Boundary,
     dir: TempDir,
     streams: Streams,
-    launches: Vec<evidence::Launch>,
+    launches: Vec<diagnostics::Launch>,
     writable: Vec<&'static str>,
     cpu: Option<Duration>,
     span: Option<(Instant, Instant)>,
@@ -191,7 +191,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
         Outcome {
             observation,
-            evidence: Evidence {
+            evidence: Diagnostics {
                 reason,
                 boundary: launched.then_some(self.boundary),
                 effective: launched.then_some(self.limits),
@@ -203,9 +203,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
         }
     }
 
-    // A launcher that never reached its program is no launch at all.
     fn launched(&self) -> bool {
-        self.launches.iter().any(|l| l.reached != Some(false))
+        diagnostics::launched(&self.launches)
     }
 
     fn left_behind(&self) -> Option<String> {
@@ -318,8 +317,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 .map(|(spent, usage)| spent + usage.cpu);
         }
 
-        self.launches.push(evidence::Launch {
-            program: name,
+        self.launches.push(diagnostics::Launch {
+            program: name.into(),
             group: settled.group.as_raw_nonzero().get(),
             reached: settled.reached,
             end: settled.end.to_string(),

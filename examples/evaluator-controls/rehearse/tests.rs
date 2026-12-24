@@ -395,7 +395,10 @@ fn a_digest_cannot_supply_a_handle_and_another_artifact_cannot_run() {
     let saved = built.join("saved");
     fs::rename(&program, &saved).unwrap();
     let refused = go.dispatch(&simulated(), request, input).unwrap();
-    assert!(matches!(refused.io, Some(IoFailure::VerifyArtifact(_))));
+    assert!(matches!(
+        refused.notes.io,
+        Some(IoFailure::VerifyArtifact(_))
+    ));
     fs::rename(&saved, &program).unwrap();
     let next = Request {
         attempt: "next",
@@ -403,7 +406,7 @@ fn a_digest_cannot_supply_a_handle_and_another_artifact_cannot_run() {
     };
     let resumed = go.dispatch(&simulated(), next, input).unwrap();
     let run = crate::experiment::execution::Record::decode(&resumed.bytes).unwrap();
-    assert!(run.clean() && resumed.io.is_none());
+    assert!(run.clean() && resumed.notes.io.is_none());
     let other = digest(b"other");
     let wrong = Request {
         attempt: "wrong",

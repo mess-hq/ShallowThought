@@ -15,13 +15,13 @@ use super::admission::{
 };
 use super::artifact::{Artifact, Origin};
 use super::backend::Backend;
-use super::evidence::{Evidence, describe};
 use super::phase::{Admitted, Attempt, Outcome, Step};
 use super::supervise::End;
 use super::toolchain::{
     COMPILE, IMPORTS, LINK, LINKED, OBJECT, SOURCE, Toolchain, compile_args, link_args,
 };
-use super::{BuildRequest, Built, Control, Ran, RunRequest};
+use super::{BuildRequest, Built, Control, Ran, RunRequest, describe};
+use crate::experiment::execution::diagnostics::Diagnostics;
 use crate::experiment::execution::{Cleanup, Limits, Observation, Phase, Record, Subject};
 use crate::experiment::{bundle::digest, private_dir};
 
@@ -333,7 +333,7 @@ impl<B: Backend> Runner<B> {
     }
 
     // The one place that finishes a record. An unknown ending blocks here.
-    fn settle(&mut self, subject: Subject, outcome: Outcome) -> (Record, Evidence) {
+    fn settle(&mut self, subject: Subject, outcome: Outcome) -> (Record, Diagnostics) {
         if outcome.observation.cleanup == Cleanup::Unknown {
             self.blocked = Some(subject.attempt.clone());
             self.home.disable_cleanup(true);
@@ -350,9 +350,9 @@ fn host(error: io::Error) -> Refusal {
 fn refused(refusal: &Refusal) -> Outcome {
     Outcome {
         observation: Observation::refused(refusal.status()),
-        evidence: Evidence {
+        evidence: Diagnostics {
             reason: Some(refusal.to_string()),
-            ..Evidence::default()
+            ..Diagnostics::default()
         },
     }
 }

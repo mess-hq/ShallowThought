@@ -18,7 +18,6 @@ use serde_json::Value;
 use super::super::super::admission::{Pins, Refusal};
 use super::super::super::artifact::Artifact;
 use super::super::super::backend::{Backend, Event, Launch, Usage};
-use super::super::super::evidence::{Boundary, Evidence};
 use super::super::super::runner::Runner;
 use super::super::super::seatbelt::Seatbelt;
 use super::super::super::toolchain::Toolchain;
@@ -26,6 +25,7 @@ use super::super::super::{BuildRequest, Built, Control, Ran, RunRequest};
 use super::super::pins::reviewed;
 use super::super::{CLEAN, at_least_one, ending};
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::diagnostics::{Boundary, Diagnostics};
 use crate::experiment::execution::{Limits, Mode, Phase, Record};
 
 /// Where the pinned Go release may be installed. Nobody can name another.
@@ -204,7 +204,7 @@ pub(super) fn running() -> Limits {
 }
 
 // The record appears as the exact bytes a consumer would get.
-fn show(exercise: &str, record: &Record, evidence: &Evidence) {
+fn show(exercise: &str, record: &Record, evidence: &Diagnostics) {
     let record = String::from_utf8(record.encode().unwrap()).unwrap();
     let evidence = serde_json::to_string(evidence).unwrap();
     println!(r#"{{"exercise":"{exercise}","record":{record},"evidence":{evidence}}}"#);

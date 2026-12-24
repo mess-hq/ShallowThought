@@ -24,7 +24,7 @@ use super::super::{self as isolated, BuildRequest, RunRequest};
 use super::double::{Bench, Double};
 use crate::experiment::bundle::digest;
 use crate::experiment::controls::{
-    self, Activity, Evidence, Finding, Ledger, Replay, Request, render, replay,
+    self, Activity, Delivery, Evidence, Finding, Ledger, Notes, Replay, Request, render, replay,
 };
 use crate::experiment::execution::{Limits, Record};
 use assignment::Control;
@@ -130,13 +130,13 @@ impl<B: Backend> Host<B> {
         })
     }
 
-    fn dispatch(&mut self, request: Request<'_>, input: Option<&str>) -> Result<Vec<u8>, Failed> {
+    fn dispatch(&mut self, request: Request<'_>, input: Option<&str>) -> Result<Delivery, Failed> {
         let control = isolated::Control {
             cancel: &self.cancel,
             deadline: self.deadline,
         };
 
-        let record = match input.zip(request.input_sha256) {
+        let (record, evidence) = match input.zip(request.input_sha256) {
             None => {
                 let built = self.runner.build(
                     &BuildRequest {
@@ -151,7 +151,7 @@ impl<B: Backend> Host<B> {
                 self.built = built
                     .artifact
                     .map(|artifact| (request.attempt.into(), artifact));
-                built.record
+                (built.record, built.evidence)
             }
             Some((input, input_sha256)) => {
                 let (build, artifact) = self.built.as_ref().ok_or(Failed::Handle)?;
@@ -169,13 +169,19 @@ impl<B: Backend> Host<B> {
                     },
                     &control,
                 )?;
-                ran.record
+                (ran.record, ran.evidence)
             }
         };
 
         let bytes = record.encode()?;
         self.sent.push((request.attempt.into(), bytes.clone()));
-        Ok(bytes)
+        Ok(Delivery {
+            bytes,
+            notes: Notes {
+                io: None,
+                runner: Some(evidence),
+            },
+        })
     }
 }
 
@@ -213,6 +219,7 @@ impl Reopened {
     fn from<B: Backend>(host: Host<B>, exchange: Exchange) -> Self {
         exchange.disposed.unwrap();
         let sent = host.sent;
+        let home = host.runner.home().to_string_lossy().into_owned();
         let trusted = digest(&exchange.bytes);
         let first = tempfile::tempdir().unwrap();
         let clean = tempfile::tempdir().unwrap();
@@ -224,6 +231,7 @@ impl Reopened {
         let bytes = fs::read(clean.path().join("copy")).unwrap();
         let again = replay(&bytes, &trusted).unwrap();
         let saved: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains(&home));
 
         for (attempt, bytes) in &sent {
             let entry = &saved["captures"][attempt]["recorded"];

@@ -8,17 +8,17 @@ use std::time::{Duration, Instant};
 
 use super::super::admission::InvalidAttempt;
 use super::super::backend::Usage;
-use super::super::evidence::Evidence;
 use super::super::policy::CEILINGS;
 use super::super::{Built, Ran};
 use super::double::Bench;
 use super::{at_least_one, ending};
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::diagnostics::Diagnostics;
 use crate::experiment::execution::{Cleanup, Limits, Phase, Record, Status};
 
 const SOURCE: &str = "exit 0";
 
-fn refused(record: &Record, evidence: &Evidence, status: Status, reason: &str) {
+fn refused(record: &Record, evidence: &Diagnostics, status: Status, reason: &str) {
     assert_eq!(
         ending(record),
         (status, None, Cleanup::NotStarted),

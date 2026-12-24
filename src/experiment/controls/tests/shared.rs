@@ -1,6 +1,7 @@
 //! The common pair is embedded exactly as issued, with no final LF.
 //! The simulated source and artifact are never executable.
 
+mod held;
 mod integrity;
 mod outcomes;
 

@@ -1,6 +1,8 @@
 //! Runner-made evidence that somebody changed afterwards. The outer digest
 //! is computed again each time, so the checks inside have to notice.
 
+use std::sync::atomic::Ordering;
+
 use serde_json::json;
 
 use super::assignment::*;
@@ -38,13 +40,15 @@ fn refused(bytes: &[u8], reason: &str) {
     assert!(error.to_string().contains(reason), "{error}");
 }
 
-/// Rewrite one record and renew the digest that names it.
+/// Rewrite one record and renew both digests that name it.
 fn rewrite(entry: &mut Value, change: impl FnOnce(&mut Value)) {
     let raw = changed(
         entry["recorded"]["raw"].as_str().unwrap().as_bytes(),
         change,
     );
-    entry["recorded"]["sha256"] = digest(&raw).into();
+    let sha256 = digest(&raw);
+    entry["recorded"]["runner"]["record_sha256"] = sha256.as_str().into();
+    entry["recorded"]["sha256"] = sha256.into();
     entry["recorded"]["raw"] = String::from_utf8(raw).unwrap().into();
 }
 
@@ -146,16 +150,71 @@ fn the_checker_refuses_a_substitution_on_arrival_too() {
     let evidence = freeze(&CONTROLS, host.selection(), ("double", &correct()), "x").unwrap();
     let mut first = None;
     let result = evidence.submit(&mut Ledger::default(), |request, input| {
-        let bytes = host.dispatch(request, input)?;
+        let sent = host.dispatch(request, input)?;
 
         match request.attempt {
-            FIRST => first = Some(bytes.clone()),
-            SECOND => return first.clone().ok_or(Failed::Handle),
+            FIRST => first = Some(sent.bytes.clone()),
+            SECOND => return first.clone().map(Delivery::from).ok_or(Failed::Handle),
             _ => {}
         }
 
-        Ok(bytes)
+        Ok(sent)
     });
     let error = result.unwrap_err();
     assert!(error.to_string().contains("wrong attempt"), "{error}");
+}
+
+#[test]
+fn diagnostics_cannot_describe_another_record_or_contradict_their_own() {
+    let bytes = saved();
+    let swapped = tampered(&bytes, |v| {
+        let first = v[FIRST]["recorded"]["runner"].take();
+        v[FIRST]["recorded"]["runner"] = v[SECOND]["recorded"]["runner"].take();
+        v[SECOND]["recorded"]["runner"] = first;
+    });
+    refused(&swapped, "diagnostics of another record");
+
+    // A clean trial that was held to its limits. Each edit denies one part.
+    for change in [
+        |d: &mut Value| d["effective"]["wall_ms"] = 3_600_000.into(),
+        |d: &mut Value| d["effective"] = Value::Null,
+        |d: &mut Value| d["boundary"] = Value::Null,
+        |d: &mut Value| d["launches"] = json!([]),
+        |d: &mut Value| d["launches"][0]["reached"] = false.into(),
+        |d: &mut Value| d["reason"] = "the host has no isolation".into(),
+        |d: &mut Value| d["retained"] = "left/behind".into(),
+    ] {
+        let changed = tampered(&bytes, |v| {
+            change(&mut v[FIRST]["recorded"]["runner"]["diagnostics"]);
+        });
+        refused(&changed, "runner diagnostics contradict execution");
+    }
+
+    let extended = tampered(&bytes, |v| {
+        v[FIRST]["recorded"]["runner"]["diagnostics"]["home"] = "elsewhere".into();
+    });
+    let error = replay(&extended, &digest(&extended)).unwrap_err();
+    assert!(error.to_string().contains("unknown field"), "{error}");
+}
+
+#[test]
+fn a_refusal_cannot_arrive_with_the_account_of_a_clean_run() {
+    let (mut host, _root) = Host::simulated(&correct());
+    let evidence = freeze(&CONTROLS, host.selection(), ("double", &correct()), "x").unwrap();
+    let mut clean = None;
+    let result = evidence.submit(&mut Ledger::default(), |request, input| {
+        host.cancel
+            .store(request.attempt == SECOND, Ordering::Relaxed);
+        let mut sent = host.dispatch(request, input)?;
+
+        if request.attempt == SECOND {
+            sent.notes = clean.take().ok_or(Failed::Handle)?;
+        } else {
+            clean = Some(sent.notes.clone());
+        }
+
+        Ok::<_, Failed>(sent)
+    });
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("contradict"), "{error}");
 }

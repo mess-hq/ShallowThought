@@ -1,5 +1,7 @@
 //! Lead with the result, then the one example that settles it.
 
+mod held;
+
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -46,25 +48,38 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
             limits.not_enforced.join(", "),
         ),
         Execution::Linked { revision, pins } => {
+            let explained = pins.mode == Mode::Isolated && held::accounts(replay).next().is_some();
+
             let mode = match pins.mode {
-                Mode::Simulated => "simulated · no program ran",
+                Mode::Simulated => "simulated · a test double stood in and isolated nothing",
                 Mode::ReviewedFixture => {
                     "reviewed_fixture · synthetic inputs, trusted programs only\n\
                     Not enforced    CPU, memory, scratch, process count, network or file access"
+                }
+                Mode::Isolated if explained => {
+                    "isolated · as the runner reported it beside each record"
                 }
                 Mode::Isolated => {
                     "isolated · producer mode only, enforcement requires runner evidence"
                 }
             };
 
+            // Only an isolating runner can hold more than the clock.
+            let limits = if explained {
+                held::describe(replay, pins)
+            } else {
+                format!(
+                    "Limits          {} ms per build · {} ms per run (wall)",
+                    pins.build.wall_ms, pins.run.wall_ms
+                )
+            };
+
             format!(
                 "{mode}\nPlan revision   {revision}\nRunner          {}\nToolchain       {}\nPolicy          {}\n\
-                 Limits          {} ms per build · {} ms per run (wall)",
+                 {limits}",
                 diagnostic(&pins.runner, 128),
                 diagnostic(&pins.toolchain, 128),
                 diagnostic(&pins.policy, 256),
-                pins.build.wall_ms,
-                pins.run.wall_ms
             )
         }
         Execution::Simulated => "Simulated outputs and synthetic records. No program ran".into(),
@@ -89,12 +104,18 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
     let count =
         |test: fn(&Judgment) -> bool| finding.judgments.values().filter(|j| test(j)).count();
     let outcome = finding.outcome();
+    let matched = count(|j| matches!(j, Judgment::Matched));
+
+    let score = match outcome {
+        Outcome::Passed => format!(" · {matched}/{}", replay.controls.len()),
+        _ => String::new(),
+    };
+
     let mut out = format!(
-        "{title} · {}\n{outcome}\n\
-         Controls        {} planned · {} matched · {} wrong · {} unreadable · {} unfinished\n",
+        "{title} · {}\n{outcome}{score}\n\
+         Controls        {} planned · {matched} matched · {} wrong · {} unreadable · {} unfinished\n",
         finding.program,
         replay.controls.len(),
-        count(|j| matches!(j, Judgment::Matched)),
         count(|j| matches!(j, Judgment::Mismatch(_))),
         count(|j| matches!(j, Judgment::Rejected(_))),
         count(|j| matches!(j, Judgment::Incomplete(_) | Judgment::Unstarted(_))),
@@ -105,8 +126,10 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
     }
 
     let Some(id) = &finding.decisive else {
+        let ids: Vec<_> = finding.judgments.keys().map(String::as_str).collect();
         out.push_str(&format!(
-            "Source          SHA-256 {}\n",
+            "Cases met       {}\nSource          SHA-256 {}\n",
+            ids.join(", "),
             finding.source_sha256
         ));
         return out;

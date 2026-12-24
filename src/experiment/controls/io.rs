@@ -1,18 +1,51 @@
-//! The host can explain an I/O failure without editing a producer's v1
-//! record or mixing a host diagnostic into either captured stream.
+//! What a host may say beside a producer's v1 record. It never edits that
+//! record or mixes a diagnostic into either captured stream.
 
 use serde::{Deserialize, Serialize};
 
+use super::Error;
+use crate::experiment::execution::diagnostics::Diagnostics;
 use crate::experiment::execution::{Cleanup, Phase, Record, Status};
 
 pub(in crate::experiment) struct Delivery {
     pub bytes: Vec<u8>,
-    pub io: Option<IoFailure>,
+    pub notes: Notes,
 }
 
 impl From<Vec<u8>> for Delivery {
     fn from(bytes: Vec<u8>) -> Self {
-        Self { bytes, io: None }
+        Self {
+            bytes,
+            notes: Notes::default(),
+        }
+    }
+}
+
+/// Explanations only. No verdict depends on them, but notes that contradict
+/// their record make the evidence inconsistent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::experiment) struct Notes {
+    /// The host's own failure around an attempt.
+    pub io: Option<IoFailure>,
+    /// The account of the runner that wrote the record.
+    pub runner: Option<Diagnostics>,
+}
+
+impl Notes {
+    pub(super) fn check(&self, record: &Record) -> Result<(), Error> {
+        if self.io.is_some_and(|failure| !failure.matches(record)) {
+            return Err(Error::Inconsistent(
+                "I/O diagnostic contradicts execution".into(),
+            ));
+        }
+
+        if self.runner.as_ref().is_some_and(|r| !r.agree(record)) {
+            return Err(Error::Inconsistent(
+                "runner diagnostics contradict execution".into(),
+            ));
+        }
+
+        Ok(())
     }
 }
 
@@ -36,7 +69,7 @@ pub(in crate::experiment) enum IoFailure {
 }
 
 impl IoFailure {
-    pub(super) fn matches(self, record: &Record) -> bool {
+    fn matches(self, record: &Record) -> bool {
         if record.status != Status::IoError {
             return false;
         }

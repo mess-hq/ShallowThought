@@ -78,6 +78,28 @@ pub(in crate::experiment) struct Limits {
     pub stderr_bytes: NonZeroU64,
 }
 
+impl Limits {
+    fn each(&self) -> [NonZeroU64; 7] {
+        [
+            self.wall_ms,
+            self.cpu_ms,
+            self.memory_bytes,
+            self.scratch_bytes,
+            self.processes,
+            self.stdout_bytes,
+            self.stderr_bytes,
+        ]
+    }
+
+    /// A host may hold a program to less than it was asked for, never to more.
+    pub fn within(&self, asked: &Self) -> bool {
+        self.each()
+            .iter()
+            .zip(asked.each())
+            .all(|(held, asked)| *held <= asked)
+    }
+}
+
 /// Which bytes and pinned versions a record speaks for.
 #[derive(Clone, Debug)]
 pub(in crate::experiment) struct Subject {

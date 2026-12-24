@@ -13,10 +13,9 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use thiserror::Error;
 
-use super::Control;
 use super::backend::{Backend, Event, Usage};
-use super::evidence::describe;
 use super::streams::Streams;
+use super::{Control, describe};
 use crate::experiment::execution::{Status, number};
 
 /// How often a running program is measured. Part of the policy.

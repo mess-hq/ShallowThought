@@ -14,14 +14,14 @@ use std::time::{Duration, Instant};
 
 use rustix::process::Pid;
 
-use super::Control;
 use super::admission::{Refusal, live};
 use super::backend::{Backend, Launch, PROGRAM, Usage};
-use super::evidence::{Boundary, Component, describe};
 use super::policy::{self, LAUNCHER, LIMITER};
 use super::streams::Streams;
 use super::supervise::GRACE;
 use super::toolchain::file_sha256;
+use super::{Control, describe};
+use crate::experiment::execution::diagnostics::{Boundary, Component};
 use crate::experiment::execution::{Mode, Phase};
 use crate::experiment::private_dir;
 
@@ -65,7 +65,10 @@ impl Backend for Seatbelt {
 
         for name in [LAUNCHER, LIMITER] {
             let sha256 = file_sha256(Path::new(name)).map_err(|e| lost(name, e))?;
-            components.push(Component { name, sha256 });
+            components.push(Component {
+                name: name.into(),
+                sha256,
+            });
         }
 
         let system = system().map_err(|e| lost("the system build", e))?;

@@ -100,6 +100,11 @@ fn a_linker_that_cannot_start_is_an_io_error_after_confirmed_cleanup() {
         assert_eq!(build.cleanup, Cleanup::Confirmed);
         assert_eq!(build.artifact_sha256, None);
         assert_eq!(build.stdout, b"compiled\n");
+        assert!(
+            screen(replay).contains("the launcher stopped before the program"),
+            "{}",
+            screen(replay)
+        );
         assert_eq!(finding(replay).outcome(), Outcome::Incomplete);
     }
 }
