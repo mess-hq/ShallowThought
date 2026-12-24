@@ -11,8 +11,8 @@ use crate::experiment::process::Capture;
 
 const PROMPT: &str = "one private assignment";
 
-/// Uses only builtins. Its logs sit beside the program, so none of them can
-/// count as an entry in a workspace.
+/// Its logs sit beside the program, so none of them can count as an entry in
+/// a workspace. `change` names a file to leave there, or removes it entirely.
 const PROGRAM: &str = r#"#!/bin/sh
 root=${0%/*}
 case "$*" in
@@ -29,9 +29,9 @@ while IFS= read -r line || [ -n "$line" ]; do
     printf '%s\n' "$line" >> "$root/$phase.stdin"
 done
 if [ "$phase" = check ]; then
-    if [ -f "$root/leftover" ]; then
-        read -r name < "$root/leftover"
-        : > "$name"
+    if [ -f "$root/change" ]; then
+        read -r name < "$root/change"
+        if [ "$name" = removed ]; then /bin/rmdir "$TMPDIR"; else : > "$name"; fi
     fi
     echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"pro"}'
 else
@@ -118,8 +118,14 @@ impl Lab {
             Task::Reply(_) => scratch.path().to_owned(),
         };
 
-        if self.adapter.fault == "check directory" {
-            parent.push("missing");
+        match self.adapter.fault {
+            "missing parent" => parent.push("missing"),
+            "inside the model" => parent.clone_from(&dir),
+            "below the model" => {
+                parent = dir.join("below");
+                fs::create_dir(&parent).unwrap();
+            }
+            _ => {}
         }
 
         let login = login();
@@ -213,24 +219,25 @@ fn a_manual_check_prepares_no_turn_and_is_never_reused() {
 }
 
 #[test]
-fn a_valid_login_that_leaves_any_file_releases_nothing() {
+fn a_valid_login_from_a_changed_workspace_releases_nothing() {
     let lab = Lab::new("");
 
-    let leave = |name: &str| {
+    let change = |name: &str| {
         lab.clear();
-        fs::write(lab.root.path().join("leftover"), format!("{name}\n")).unwrap();
+        fs::write(lab.root.path().join("change"), format!("{name}\n")).unwrap();
     };
 
-    for name in [".unexpected", "response.schema.json"] {
+    // Without the directory there is nothing to inspect, which proves nothing.
+    for name in [".unexpected", "response.schema.json", "removed"] {
         for task in TASKS {
-            leave(name);
+            change(name);
             let (asked, reply) = lab.managed(task, true);
             assert!(!asked, "{name} {task:?}");
             assert_eq!(reply.unwrap_err(), Status::Exit(0));
             assert_eq!(lab.log("calls"), ["check"], "{name} {task:?}");
         }
 
-        leave(name);
+        change(name);
         assert!(!lab.manual(), "{name}");
         assert_eq!(lab.log("calls"), ["check"], "{name}");
     }
@@ -238,7 +245,13 @@ fn a_valid_login_that_leaves_any_file_releases_nothing() {
 
 #[test]
 fn a_failed_preparation_starts_no_process() {
-    for fault in ["environment", "turn", "check directory"] {
+    for fault in [
+        "environment",
+        "turn",
+        "missing parent",
+        "inside the model",
+        "below the model",
+    ] {
         for task in TASKS {
             let lab = Lab::new(fault);
             let (asked, reply) = lab.managed(task, true);

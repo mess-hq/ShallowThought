@@ -123,8 +123,7 @@ impl<'a> Task<'a> {
 pub(in crate::experiment::worker) struct Place<'a> {
     pub login: &'a Login,
     pub path: &'a OsStr,
-    /// Holds the check's own workspace. Never pass the model's directory,
-    /// because neither workspace may contain the other.
+    /// Holds the check's own workspace.
     pub parent: &'a Path,
 }
 
@@ -174,6 +173,12 @@ impl Invocation {
         dir: &Path,
         task: Task<'_>,
     ) -> io::Result<Self> {
+        // A CLI can look for context in every directory above its own, so a
+        // check inside the model's directory could still see staged files.
+        if place.parent.starts_with(dir) {
+            return Err(io::Error::other("login check inside the model workspace"));
+        }
+
         let policy = policy(adapter)?;
         let binding = Binding::resolve(adapter, place)?;
         let mut generate = binding.command(dir);

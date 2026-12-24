@@ -221,7 +221,8 @@ fn every_registered_cli_prepares_and_decodes_both_tasks() {
                     command
                 }
                 Invocation::Checked(checked) => {
-                    assert!(f.checked);
+                    // Temporary files elsewhere would escape inspection.
+                    assert!(f.checked && f.workspace.contains(&"TMPDIR"));
                     let check = &checked.preflight.command;
                     assert_eq!(check.get_program(), f.program);
                     let sent: Vec<_> = check.get_args().collect();

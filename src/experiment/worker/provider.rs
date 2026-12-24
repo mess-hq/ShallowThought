@@ -151,7 +151,7 @@ impl Launch {
     }
 
     /// The turn runs in `dir`. Any login check gets a workspace of its own
-    /// under `parent`, which must not be `dir` or lie below it.
+    /// under `parent`. A `parent` that is `dir` or lies below it is refused.
     pub(super) fn prepare(
         &self,
         parent: &Path,
