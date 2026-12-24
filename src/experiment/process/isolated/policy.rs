@@ -1,7 +1,8 @@
 //! The boundary as reviewed data: the Seatbelt rules, the arguments and the
-//! environment of the launcher, the resource limits and the ceilings. The backend launches with
-//! exactly these values and the fingerprint is taken from them, so changing
-//! one needs a new pin on both platforms before anything can run.
+//! environment of the launcher, the resource limits and the ceilings. The
+//! backend launches with exactly these values and the fingerprint is taken
+//! from them, so changing one needs a new pin on both platforms before
+//! anything can run.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;

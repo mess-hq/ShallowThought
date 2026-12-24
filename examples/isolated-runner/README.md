@@ -66,6 +66,8 @@ few processes at random for an extra memory check, and that check needs a
 call the policy denies. Without the variable, 20 of 14,000 launches crashed.
 With it, none of 14,000 did.
 
+A program that calls `signal.Notify` crashes, because Go needs a pipe there.
+
 The Go compiler and linker run directly, one after the other. The `go`
 command would have to start them as children, and macOS has no hard limit
 for a group of processes. With one process per launch, denying `fork` is the
