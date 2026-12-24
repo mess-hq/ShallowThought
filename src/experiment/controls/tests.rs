@@ -92,12 +92,14 @@ fn correct(input: &str) -> Capture {
     })
 }
 
-fn evidence(run: impl FnMut(&str) -> Capture) -> Value {
+fn evidence(mut run: impl FnMut(&str) -> Capture) -> Value {
     let suite = suite(&cases());
     let controls = suite.controls().unwrap();
     let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
     evidence
-        .submit(&controls, "program", b"source", exited(0, b""), run)
+        .submit::<Error>(&controls, "program", b"source", exited(0, b""), |input| {
+            Ok(run(input))
+        })
         .unwrap();
     serde_json::from_slice(&evidence.to_bytes().unwrap()).unwrap()
 }
@@ -117,6 +119,27 @@ fn a_pass_needs_every_planned_case_to_match() {
     let passed = finding(correct);
     assert_eq!(passed.outcome(), Outcome::Passed);
     assert_eq!((passed.judgments.len(), passed.decisive), (3, None));
+}
+
+#[test]
+fn states_are_literal_strings_on_both_sides_of_the_comparison() {
+    for state in [
+        json!({"holds": null}),
+        json!({"fails": null}),
+        json!({"blocked": null}),
+        json!(["holds"]),
+        Value::Null,
+        json!("unknown"),
+    ] {
+        let mut controls = cases();
+        controls[0]["expected"][0]["state"] = state.clone();
+        assert!(suite(&controls).controls().is_err(), "{state}");
+
+        let mut checks = fitting(&["a", "b"]);
+        checks[0]["state"] = state;
+        let found = finding(|_| text(&checks));
+        assert!(matches!(found.judgments["fit"], Judgment::Rejected(_)));
+    }
 }
 
 #[test]
@@ -264,7 +287,9 @@ fn the_order_of_controls_changes_no_conclusion() {
         let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
         let positive = |_: &str| text(&fitting(&["a"]));
         evidence
-            .submit(&controls, "program", b"source", exited(0, b""), positive)
+            .submit::<Error>(&controls, "program", b"source", exited(0, b""), |input| {
+                Ok(positive(input))
+            })
             .unwrap();
         let bytes = evidence.to_bytes().unwrap();
         let mut replayed = replay(&bytes, &digest(&bytes)).unwrap();
@@ -321,7 +346,7 @@ fn a_failed_build_runs_nothing_and_settles_nothing() {
     let controls = suite.controls().unwrap();
     let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();
     evidence
-        .submit(&controls, "program", b"source", exited(1, b""), |_| {
+        .submit::<Error>(&controls, "program", b"source", exited(1, b""), |_| {
             panic!("a program without a build must not run")
         })
         .unwrap();

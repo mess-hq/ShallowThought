@@ -19,9 +19,14 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
     }
 
     let source = match &replay.execution {
-        Execution::Real { toolchain, limits } => format!(
+        Execution::Real {
+            toolchain,
+            recipe_sha256,
+            limits,
+        } => format!(
             "Real program runs, synthetic records\n\
              Toolchain       {toolchain}\n\
+             Build recipe    SHA-256 {recipe_sha256}\n\
              Limits          {} s per build · {} s per run · {} s in total · {} KiB per stream\n\
              Not enforced    {}",
             limits.build_ms / 1000,
@@ -35,7 +40,7 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
 
     out.push_str(&format!(
         "Evidence        {source}\n\
-         Plan            SHA-256 {}\n\
+         Plan content    SHA-256 {}\n\
          Controls        SHA-256 {}\n\
          Scope           These controls and this contract version only. No plan, review or\n\
          \x20               approval changed. Nothing here permits an experiment.\n\

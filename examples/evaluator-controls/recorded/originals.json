@@ -3,6 +3,7 @@
   "execution": {
     "real": {
       "toolchain": "go version go1.27.4 darwin/arm64",
+      "recipe_sha256": "2cb679c9c49f9af8db9fd03191ae7c0c6f019d424e3e10bb9c513d276f51b2c3",
       "limits": {
         "build_ms": 120000,
         "run_ms": 5000,
@@ -114,7 +115,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 208,
+        "elapsed_ms": 216,
         "stdout": {
           "text": ""
         },
@@ -129,7 +130,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 193,
+            "elapsed_ms": 183,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"user_space_only\",\"status\":\"holds\",\"observations\":null},{\"name\":\"tree_totals_match\",\"status\":\"holds\",\"observations\":[\"gdu-a\",\"sweep-a\"]},{\"name\":\"tree_filesystem_checks_kept\",\"status\":\"holds\",\"observations\":[\"gdu-a\",\"sweep-a\"]},{\"name\":\"tree_frames_distinguishable\",\"status\":\"holds\",\"observations\":[\"gdu-a\",\"sweep-a\"]},{\"name\":\"wide_totals_match\",\"status\":\"holds\",\"observations\":[\"gdu-a\",\"sweep-a\"]},{\"name\":\"wide_filesystem_checks_kept\",\"status\":\"holds\",\"observations\":[\"gdu-a\",\"sweep-a\"]},{\"name\":\"wide_frames_distinguishable\",\"status\":\"holds\",\"observations\":[\"gdu-a\",\"sweep-a\"]}]}\n"
             },
@@ -192,7 +193,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 173,
+        "elapsed_ms": 183,
         "stdout": {
           "text": ""
         },
@@ -207,7 +208,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 193,
+            "elapsed_ms": 197,
             "stdout": {
               "text": "{\"first_item_preserved\":\"fails\",\"mirrored\":\"holds\"}\n"
             },
@@ -255,7 +256,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 146,
+        "elapsed_ms": 145,
         "stdout": {
           "text": ""
         },
@@ -270,7 +271,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 196,
+            "elapsed_ms": 172,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"everything\",\"status\":\"pass\"}]}\n"
             },

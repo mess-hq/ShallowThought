@@ -9,6 +9,7 @@ case "$#:${1-}" in
     3:replay) export CONTROLS_DIR=$2 CONTROLS_SHA=$3 ;;
     *) echo "$usage" >&2; exit 2 ;;
 esac
+export CONTROLS_MODE=$1
 CONTROLS_SCREEN=$(mktemp)
 log=$(mktemp)
 export CONTROLS_SCREEN

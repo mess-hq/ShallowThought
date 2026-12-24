@@ -52,7 +52,7 @@ const REVERSAL: Domain = Domain {
     name: "reversal",
     plan: Pinned {
         text: include_str!("reversal/plan.json"),
-        sha256: "dea51d47566950cd9874ee1b1cb916bfaa5a5eff3e2b7e2a1ece76434df559c0",
+        sha256: "078e70f1854bef7577d12d18a36c1083077ebe2cfa8fd3194e19f780544ce903",
     },
     contract: Pinned {
         text: include_str!("reversal/public/contract.json"),

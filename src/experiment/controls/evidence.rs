@@ -14,7 +14,7 @@ use super::suite::{Case, Controls, Suite};
 use crate::experiment::bundle::digest;
 
 /// Change this when the same evidence could lead to another conclusion.
-const RULE: &str = "evaluator-controls-v1";
+const RULE: &str = "evaluator-controls-v2";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -40,21 +40,22 @@ impl Evidence {
     }
 
     /// Record one program. `run` receives a single record and nothing that
-    /// names the case, its answer or another record.
-    pub fn submit(
+    /// names the case, its answer or another record. An unsettled child
+    /// aborts dispatch before another case can start.
+    pub fn submit<E: From<Error>>(
         &mut self,
         controls: &Controls,
         name: &str,
         source: &[u8],
         build: Capture,
-        mut run: impl FnMut(&str) -> Capture,
-    ) -> Result<(), Error> {
+        mut run: impl FnMut(&str) -> Result<Capture, E>,
+    ) -> Result<(), E> {
         let built = build.exit == Exit::Code(0);
         let mut runs = Vec::new();
 
         for (id, case) in &controls.cases {
             let output = if built {
-                run(&case.input)
+                run(&case.input)?
             } else {
                 Capture::missing(Exit::NotStarted)
             };
@@ -88,7 +89,11 @@ impl Evidence {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::experiment) enum Execution {
-    Real { toolchain: String, limits: Limits },
+    Real {
+        toolchain: String,
+        recipe_sha256: String,
+        limits: Limits,
+    },
     Simulated,
 }
 
@@ -131,9 +136,7 @@ impl Submission {
 
             run.check(case, &at)?;
 
-            if self.build.exit != Exit::Code(0) && run.output.exit != Exit::NotStarted {
-                return refuse(format!("{at} ran without a successful build"));
-            }
+            run.output.check_build(&self.build, &at)?;
         }
 
         match controls.cases.keys().find(|id| !seen.contains(id)) {
@@ -200,6 +203,16 @@ pub(in crate::experiment) struct Capture {
 }
 
 impl Capture {
+    pub fn check_build(&self, build: &Self, at: &str) -> Result<(), Error> {
+        if build.exit != Exit::Code(0) && self.exit != Exit::NotStarted {
+            return Err(Error::Inconsistent(format!(
+                "{at} ran without a successful build"
+            )));
+        }
+
+        Ok(())
+    }
+
     pub fn missing(exit: Exit) -> Self {
         Self {
             exit,

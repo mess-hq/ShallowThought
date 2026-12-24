@@ -5,6 +5,7 @@ mod domain;
 mod originals;
 mod rehearse;
 mod tests;
+mod wrapper;
 
 use std::fs;
 use std::path::Path;
@@ -13,11 +14,11 @@ use super::bundle::digest;
 use super::controls::{self, Evidence, Execution, Replay};
 use domain::{DOMAINS, Domain};
 use originals::Reading;
-use rehearse::Go;
+use rehearse::{Go, verify_recorded_recipe};
 
 /// The committed rehearsal. Its digest lives here, apart from the files.
 const RECORDED: &str = "examples/evaluator-controls/recorded";
-const RECORDED_SHA256: &str = "1a2969ad7a678c29aba74289b8ce813f1d5a7001b03e8793703c01576930d70d";
+const RECORDED_SHA256: &str = "20a307389220d9e4d6b8cbcb2946f76d8c01d4ac6a8198c0df68e433c63308ec";
 const SUMS: &str = "SHA256SUMS";
 const ORIGINALS: &str = "originals";
 const WRAPPER: &str = "examples/evaluator-controls/run.sh";
@@ -28,8 +29,17 @@ type Result<T> = std::result::Result<T, Error>;
 enum Error {
     #[error("a reviewed file differs from its pinned SHA-256")]
     Drift,
+    #[error("the Go build recipe differs from its pinned SHA-256")]
+    Recipe,
     #[error("no working go on PATH. The real rehearsal stays open")]
     NoGo,
+    #[error(
+        "child cleanup unconfirmed. Rehearsal stopped. Workspace retained at {workspace:?}. {source}"
+    )]
+    Cleanup {
+        workspace: std::path::PathBuf,
+        source: std::io::Error,
+    },
     #[error("{0} is not as expected")]
     Invalid(&'static str),
     #[error(transparent)]
@@ -42,7 +52,7 @@ enum Error {
 
 /// Run every pinned program on every record, then judge only what was saved.
 fn rehearse(out: &Path) -> Result<String> {
-    let go = Go::find()?;
+    let mut go = Go::find()?;
     // Ask Go for its version first. Without an answer nothing is created.
     let execution = go.execution()?;
     let mut sums = String::new();
@@ -55,15 +65,15 @@ fn rehearse(out: &Path) -> Result<String> {
     };
 
     for domain in &DOMAINS {
-        save(domain.name, record(domain, &go, execution.clone())?)?;
+        save(domain.name, record(domain, &mut go, execution.clone())?)?;
     }
 
-    save(ORIGINALS, originals::record(&go, execution)?)?;
+    save(ORIGINALS, originals::record(&mut go, execution)?)?;
     fs::write(out.join(SUMS), &sums)?;
     verify(out, &digest(sums.as_bytes()))
 }
 
-fn record(domain: &Domain, go: &Go, execution: Execution) -> Result<Vec<u8>> {
+fn record(domain: &Domain, go: &mut Go, execution: Execution) -> Result<Vec<u8>> {
     let suite = domain.suite()?;
     let controls = suite.controls()?;
     let mut evidence = Evidence::new(suite, execution)?;
@@ -85,7 +95,7 @@ fn record(domain: &Domain, go: &Go, execution: Execution) -> Result<Vec<u8>> {
 /// Reach every conclusion again. Neither Go nor a provider is involved.
 fn verify(dir: &Path, trusted: &str) -> Result<String> {
     let saved = Saved::open(dir, trusted)?;
-    let reproduce = format!("{WRAPPER} replay {} {trusted}", dir.display());
+    let reproduce = wrapper::reproduce(dir, trusted);
     let mut out = String::from("What each program did on the fixed controls\n");
 
     for (domain, replay) in &saved.replays {
@@ -158,7 +168,9 @@ impl Saved {
 
         for domain in &DOMAINS {
             let (bytes, sha256) = next(domain.name)?;
-            replays.push((domain, controls::replay(&bytes, sha256)?));
+            let replay = controls::replay(&bytes, sha256)?;
+            verify_recorded_recipe(&replay.execution)?;
+            replays.push((domain, replay));
         }
 
         let (bytes, sha256) = next(ORIGINALS)?;
@@ -180,22 +192,5 @@ fn file(name: &str) -> String {
 #[test]
 #[ignore = "use examples/evaluator-controls/run.sh. Only `rehearse` needs an installed Go"]
 fn offline() -> std::result::Result<(), String> {
-    present().map_err(|error| error.to_string())
-}
-
-fn present() -> Result<()> {
-    let set = |key| std::env::var(key).ok();
-
-    let output = match (set("CONTROLS_DIR"), set("CONTROLS_SHA")) {
-        (None, None) => verify(Path::new(RECORDED), RECORDED_SHA256)?,
-        (Some(dir), Some(trusted)) => verify(Path::new(&dir), &trusted)?,
-        (Some(dir), None) => rehearse(Path::new(&dir))?,
-        (None, Some(_)) => return Err(Error::Invalid("the wrapper's environment")),
-    };
-
-    fs::write(
-        set("CONTROLS_SCREEN").ok_or(Error::Invalid("the wrapper's environment"))?,
-        output,
-    )?;
-    Ok(())
+    wrapper::present().map_err(|error| error.to_string())
 }

@@ -11,7 +11,7 @@ use serde_json::{Value, value::RawValue};
 use super::super::bundle::digest;
 use super::super::controls::{Capture, Execution, Exit};
 use super::domain::{Pinned, checked};
-use super::rehearse::Go;
+use super::rehearse::{Go, verify_recorded_recipe};
 use super::{Error, Result};
 
 const DOUBLE: &str = include_str!("../planning/evaluator_double.py");
@@ -115,18 +115,68 @@ impl Record {
 pub(super) struct Reading {
     pub record: Record,
     pub output: Capture,
-    pub observed: BTreeMap<String, Option<String>>,
+    pub comparison: std::result::Result<Comparison, String>,
     support: &'static str,
 }
 
-impl Reading {
-    pub fn differs(&self) -> Vec<&str> {
-        self.record
+pub(super) struct Comparison {
+    pub observed: BTreeMap<String, Option<String>>,
+    pub differs: Vec<String>,
+}
+
+impl Comparison {
+    fn read(
+        record: &Record,
+        build: &Capture,
+        output: &Capture,
+    ) -> std::result::Result<Self, String> {
+        if build.exit != Exit::Code(0) {
+            return Err(format!("build did not succeed ({})", build.exit));
+        }
+
+        if output.exit != Exit::Code(0) {
+            return Err(format!("run did not succeed ({})", output.exit));
+        }
+
+        let answer: Value = output
+            .stdout
+            .bytes()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .filter(Value::is_object)
+            .ok_or_else(|| "unreadable output".to_owned())?;
+        let observed: BTreeMap<_, _> = record
+            .expected
+            .keys()
+            .map(|name| (name.clone(), named(&answer, name)))
+            .collect();
+        let differs = record
             .expected
             .iter()
-            .filter(|(name, state)| self.observed[*name].as_ref() != Some(state))
-            .map(|(name, _)| name.as_str())
-            .collect()
+            .filter(|(name, expected)| observed[*name].as_ref() != Some(expected))
+            .map(|(name, _)| name.clone())
+            .collect();
+        Ok(Self { observed, differs })
+    }
+
+    fn render(&self) -> String {
+        let results: Vec<_> = self
+            .observed
+            .iter()
+            .map(|(name, state)| {
+                let state = state.as_deref().unwrap_or("not reported");
+                format!("{name} {state}")
+            })
+            .collect();
+
+        let differs = match self.differs.is_empty() {
+            true => "nowhere by name".into(),
+            false => self.differs.join(", "),
+        };
+
+        format!(
+            "Program said    {}\nDiffers         {differs}\n",
+            results.join(" · ")
+        )
     }
 }
 
@@ -134,7 +184,7 @@ pub(super) fn records() -> Result<Vec<Record>> {
     parse(RECORDS.read()?)
 }
 
-pub(super) fn record(go: &Go, execution: Execution) -> Result<Vec<u8>> {
+pub(super) fn record(go: &mut Go, execution: Execution) -> Result<Vec<u8>> {
     let mut programs = Vec::new();
 
     for original in &PROGRAMS {
@@ -143,14 +193,18 @@ pub(super) fn record(go: &Go, execution: Execution) -> Result<Vec<u8>> {
         let runs = records()?
             .into_iter()
             .filter(|record| record.program == original.name)
-            .map(|record| Run {
-                output: match build.exit {
-                    Exit::Code(0) => go.run(&built, record.input.get()),
+            .map(|record| {
+                let output = match build.exit {
+                    Exit::Code(0) => go.run(&built, record.input.get())?,
                     _ => Capture::missing(Exit::NotStarted),
-                },
-                record: record.id,
+                };
+
+                Ok(Run {
+                    record: record.id,
+                    output,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         programs.push(Program {
             name: original.name.into(),
             source_sha256: digest(source.as_bytes()),
@@ -177,6 +231,7 @@ pub(super) fn replay(bytes: &[u8], trusted: &str) -> Result<Vec<Reading>> {
     }
 
     let kept: Kept = serde_json::from_slice(bytes)?;
+    verify_recorded_recipe(&kept.execution)?;
 
     // These records are history. Unlike a suite, they have no later version.
     if kept.records.get() != RECORDS.read()?.trim_end() {
@@ -201,17 +256,12 @@ pub(super) fn replay(bytes: &[u8], trusted: &str) -> Result<Vec<Reading>> {
                 .position(|r| r.id == run.record && r.program == program.name)
                 .ok_or(Error::Invalid("run of an original program"))?;
             let record = planned.remove(at);
-            let output = serde_json::from_slice(run.output.stdout.bytes().unwrap_or_default());
-            let output = output.unwrap_or(Value::Null);
-            let observed = record
-                .expected
-                .keys()
-                .map(|name| (name.clone(), named(&output, name)))
-                .collect();
+            run.output.check_build(&program.build, &record.id)?;
+            let comparison = Comparison::read(&record, &program.build, &run.output);
             readings.push(Reading {
                 record,
                 output: run.output,
-                observed,
+                comparison,
                 support: original.support,
             });
         }
@@ -233,29 +283,25 @@ pub(super) fn render(readings: &[Reading]) -> String {
     for reading in readings {
         let record = &reading.record;
 
-        let list = |state: &dyn Fn(&str) -> String| {
-            let names = record.expected.keys();
-            let values: Vec<_> = names
-                .map(|name| format!("{name} {}", state(name)))
-                .collect();
-            values.join(" · ")
-        };
-
-        let differs = reading.differs();
+        let plan: Vec<_> = record
+            .expected
+            .iter()
+            .map(|(name, state)| format!("{name} {state}"))
+            .collect();
         out.push_str(&format!(
-            "\n{} · {}\nPlan calls for  {}\nProgram said    {}\nDiffers         {}\n\
-             References      Unavailable. {}\nRaw output      {}\n",
+            "\n{} · {}\nPlan calls for  {}\n",
             record.program,
             record.id,
-            list(&|name| record.expected[name].clone()),
-            list(&|name| reading.observed[name]
-                .clone()
-                .unwrap_or("not reported".into())),
-            if differs.is_empty() {
-                "nowhere by name".into()
-            } else {
-                differs.join(", ")
-            },
+            plan.join(" · "),
+        ));
+
+        match &reading.comparison {
+            Ok(comparison) => out.push_str(&comparison.render()),
+            Err(reason) => out.push_str(&format!("Not compared    {reason}\n")),
+        }
+
+        out.push_str(&format!(
+            "References      Unavailable. {}\nRaw output      {}\n",
             reading.support,
             match reading.output.stdout.bytes() {
                 Some(text) => String::from_utf8_lossy(text).trim_end().to_owned(),
@@ -264,7 +310,7 @@ pub(super) fn render(readings: &[Reading]) -> String {
         ));
     }
 
-    out
+    super::super::escape::displayed(&out)
 }
 
 // Sweep lists named checks. Reversal writes bare statuses.
@@ -285,3 +331,6 @@ fn parse(text: &str) -> Result<Vec<Record>> {
         Err(Error::Invalid("version of the original records"))
     }
 }
+
+#[cfg(test)]
+mod tests;

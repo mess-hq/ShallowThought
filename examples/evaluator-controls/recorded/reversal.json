@@ -1,10 +1,11 @@
 {
   "version": 1,
-  "rule": "evaluator-controls-v1",
-  "suite_sha256": "a448ba758ed03ab3c9fca321656d45c883e90cb0f3718ef2f0d5387ebad81caf",
+  "rule": "evaluator-controls-v2",
+  "suite_sha256": "88ac65dfa2e2f9737fbd27eb4fb4a91e84e61cfdc1ae8682c0f9a9b99853db29",
   "execution": {
     "real": {
       "toolchain": "go version go1.27.4 darwin/arm64",
+      "recipe_sha256": "2cb679c9c49f9af8db9fd03191ae7c0c6f019d424e3e10bb9c513d276f51b2c3",
       "limits": {
         "build_ms": 120000,
         "run_ms": 5000,
@@ -20,7 +21,7 @@
     }
   },
   "suite": {
-    "plan": {"kind":"proposal","decision":"Look for a counterexample to first-item preservation.","constraints":"Nonempty lists of integers.","user_statements":"The researcher asks about every nonempty list.","observations":[],"hypotheses":["Preserved on every input.","Some input changes the first item."],"unknowns":"Whether an input changes the first item.","first_test":"Reverse [1, 2] and compare the first item before and after.","rationale":"Inspect the first item directly.","comparisons":[{"vary":"Original versus reversed order.","hold_fixed":"Same list contents.","measure":"Compare first items for exact equality.","correctness":"Verify that each item moved to its mirrored index.","predictions":["Always equal.","A mismatch is possible."]}],"stop":"One mismatch disproves the claim. Otherwise leave it open.","reuse":"No previous observations.","evaluator_work":"Check indices.","resources":"One example.","assumptions":"Finite lists.","permissions":"Ask before running.","suggested_thresholds":"Exact equality."},
+    "plan": {"decision":"Look for a counterexample to first-item preservation.","constraints":"Nonempty lists of integers.","user_statements":"The researcher asks about every nonempty list.","observations":[],"hypotheses":["Preserved on every input.","Some input changes the first item."],"unknowns":"Whether an input changes the first item.","first_test":"Reverse [1, 2] and compare the first item before and after.","rationale":"Inspect the first item directly.","comparisons":[{"vary":"Original versus reversed order.","hold_fixed":"Same list contents.","measure":"Compare first items for exact equality.","correctness":"Verify that each item moved to its mirrored index.","predictions":["Always equal.","A mismatch is possible."]}],"stop":"One mismatch disproves the claim. Otherwise leave it open.","reuse":"No previous observations.","evaluator_work":"Check indices.","resources":"One example.","assumptions":"Finite lists.","permissions":"Ask before running.","suggested_thresholds":"Exact equality."},
     "contract": {
   "version": 1,
   "checks": [
@@ -133,7 +134,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 175,
+        "elapsed_ms": 180,
         "stdout": {
           "text": ""
         },
@@ -151,7 +152,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 193,
+            "elapsed_ms": 200,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o2\"]}],\"version\":1}\n"
             },
@@ -187,7 +188,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 6,
+            "elapsed_ms": 7,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
             },
@@ -241,7 +242,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 180,
+        "elapsed_ms": 185,
         "stdout": {
           "text": ""
         },
@@ -259,7 +260,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 190,
+            "elapsed_ms": 197,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o2\"]}],\"version\":1}\n"
             },
@@ -313,7 +314,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
             },
@@ -331,7 +332,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 6,
+            "elapsed_ms": 7,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
             },
@@ -349,7 +350,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 176,
+        "elapsed_ms": 177,
         "stdout": {
           "text": ""
         },
@@ -367,7 +368,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 212,
+            "elapsed_ms": 192,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"holds\",\"observations\":[\"o2\"]}],\"version\":1}\n"
             },
@@ -403,7 +404,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
             },

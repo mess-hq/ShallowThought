@@ -67,8 +67,10 @@ answer, never a parsing error.
 The three programs from [ST.2j.1](../planning/evaluator_double.py) run
 unchanged on eight small records of their own. They read an older format and
 cite no scan, so the screen shows their raw output **outside** the contract and
-compares states by name. References are marked unavailable and nothing fills
-them in. The Sweep original has a second flaw. It answers `fails` when polling
+compares states by name. Only a successful build and a successful run with a
+readable answer allow that comparison. Otherwise the report says
+`Not compared`, gives the reason and still shows the captured output.
+References remain unavailable. The Sweep original has a second flaw. It answers `fails` when polling
 and construction have equal counts, although separate labels already tell them
 apart. The reversal original agrees by name on its three records.
 
@@ -82,27 +84,40 @@ examples/evaluator-controls/run.sh rehearse target/evaluator-controls
 
 It builds the ten programs offline, runs each on its records and prints the
 command that replays the result. It takes an output directory and nothing
-else. Sources and the build recipe are embedded and pinned by SHA-256 in
-[domain.rs](domain.rs) and [originals.rs](originals.rs), and one changed byte
-refuses the run. Saved drafts cannot reach it.
+else. [domain.rs](domain.rs) and [originals.rs](originals.rs) check each
+embedded source against its SHA-256 before building it. Saved drafts cannot
+reach this runner.
+
+[rehearse.rs](rehearse.rs) checks the build recipe before invoking Go.
+Its SHA-256 covers the compact JSON array of build arguments and ordered
+Go environment settings. The recording carries the digest for replay.
+The local toolchain, search path and temporary directories can vary.
+If the supervisor cannot confirm process cleanup, the rehearsal stops,
+retains its private workspace and reports the location.
 
 ```sh
 examples/evaluator-controls/run.sh replay DIR TRUSTED-SHA256
 ```
 
-Replay needs neither Go nor a provider. It takes the digest separately because
+Only `rehearse` launches Go. Replay takes the digest separately because
 one stored beside a changed record proves nothing. A changed input, answer,
 output or rule, or a missing case, is refused before any conclusion appears.
+The current comparison rule (`evaluator-controls-v2`) requires literal JSON
+strings for states on both sides of the comparison. The public contract
+remains v1. Use the corresponding earlier checkout to replay a recording
+from before this rule and the build recipe pin.
 
 The committed run used Go 1.27.4 on macOS arm64. Its 91 runs and ten builds
 took about six seconds.
 
 ## How a result is reached
 
-- **The plan** is the exact corrected revision, pinned by digest.
-  [test_sources.py](test_sources.py) derives both plans again from the
-  scripted planner. `review-92/after.json` holds an earlier correction whose
-  stop rule lacks "checks fail", so it is not used here.
+- **Plan content** identifies the compact JSON of the corrected plan sent
+  to the evaluator author. [test_sources.py](test_sources.py) derives the
+  fixtures from the scripted planner. The [release tests](../planning/test_evaluator.py)
+  compare them with both captured requests. The approval's revision digest
+  also binds the source, parent revision and corrections. The earlier
+  `review-92/after.json` lacks "checks fail" in its stop rule.
 - **The controls** are literal records and answers. Each says why it exists
   and quotes the approved text it exercises. They were committed before any
   program. The [public contract](sweep/public/) and the

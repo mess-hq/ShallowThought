@@ -83,8 +83,14 @@ class Case(unittest.TestCase):
 
 
 class Examples(Case):
+    def check_control_plan(self, domain, request):
+        pinned = HERE.parent / "evaluator-controls" / domain / "plan.json"
+        self.assertEqual(request["revision"], 2)
+        self.assertEqual(canonical(request["plan"]), pinned.read_bytes())
+
     def test_sweep_sends_the_corrected_plan_to_exactly_one_author(self):
         evidence = exercise(self.lab)
+        self.check_control_plan("sweep", evidence["request"])
         self.assertEqual(evidence["counts"], {
             "planning": 3, "correction": 2, "approval": 0, "evaluator_author": 1,
             "login_checks_before": 2, "login_checks_for_the_author": 0,
@@ -164,7 +170,8 @@ class Examples(Case):
         lab.mode("ok")
         start(window, ask(window))
         record = finished(lab, self.proposal, 11)
-        check_draft(lab, record, self.calls + 11, self.approval())
+        request, _ = check_draft(lab, record, self.calls + 11, self.approval())
+        self.check_control_plan("reversal", request)
         view = window.enter("evaluator refs", "Record both lists from one reversal.")
         self.assertIn("in.Before[i] != in.After[len(in.After)-1-i]", view)
         self.assertEqual(self.spent(), (11, 0))

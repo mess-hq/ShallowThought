@@ -1,10 +1,11 @@
 {
   "version": 1,
-  "rule": "evaluator-controls-v1",
+  "rule": "evaluator-controls-v2",
   "suite_sha256": "0838e899f27f57f4cbb07d16b8999e85a63f63a928ab588a014add1bb17a3e86",
   "execution": {
     "real": {
       "toolchain": "go version go1.27.4 darwin/arm64",
+      "recipe_sha256": "2cb679c9c49f9af8db9fd03191ae7c0c6f019d424e3e10bb9c513d276f51b2c3",
       "limits": {
         "build_ms": 120000,
         "run_ms": 5000,
@@ -567,7 +568,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 2039,
+        "elapsed_ms": 2109,
         "stdout": {
           "text": ""
         },
@@ -585,7 +586,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 195,
+            "elapsed_ms": 197,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":260000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":-150000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-20000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":110000,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -837,7 +838,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -891,7 +892,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 178,
+        "elapsed_ms": 186,
         "stdout": {
           "text": ""
         },
@@ -909,7 +910,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 193,
+            "elapsed_ms": 188,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":260000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":-150000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-20000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":110000,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1107,7 +1108,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 6,
+            "elapsed_ms": 5,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1143,7 +1144,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 6,
+            "elapsed_ms": 5,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o2\"]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1215,7 +1216,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 182,
+        "elapsed_ms": 183,
         "stdout": {
           "text": ""
         },
@@ -1233,7 +1234,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 219,
+            "elapsed_ms": 196,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":260000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":-150000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-20000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":110000,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1341,7 +1342,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 6,
+            "elapsed_ms": 7,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o5\",\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1431,7 +1432,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1449,7 +1450,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":260000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":-150000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-20000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":110000,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1503,7 +1504,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":-40000,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":10000,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":-5000,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":-30000,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1539,7 +1540,7 @@
         "exit": {
           "code": 0
         },
-        "elapsed_ms": 173,
+        "elapsed_ms": 181,
         "stdout": {
           "text": ""
         },
@@ -1557,7 +1558,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 222,
+            "elapsed_ms": 288,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1575,7 +1576,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 6,
+            "elapsed_ms": 5,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o4\",\"o3\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o4\",\"o3\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o4\",\"o3\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o4\",\"o3\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o4\",\"o3\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o4\",\"o3\"]},{\"name\":\"tuning_justified\",\"state\":\"holds\",\"observations\":[\"o4\",\"o1\",\"o3\",\"o2\"]}],\"version\":1}\n"
             },
@@ -1629,7 +1630,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },
@@ -1665,7 +1666,7 @@
             "exit": {
               "code": 0
             },
-            "elapsed_ms": 5,
+            "elapsed_ms": 6,
             "stdout": {
               "text": "{\"checks\":[{\"name\":\"tree_pair_complete\",\"state\":\"holds\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_totals_equal\",\"state\":\"holds\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_user_space_only\",\"state\":\"holds\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"tree_times_paired\",\"state\":\"holds\",\"observations\":[\"o5\",\"o1\",\"o2\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"tree_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o5\",\"o1\",\"o2\"]},{\"name\":\"wide_pair_complete\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_totals_equal\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_safeguards_kept\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_user_space_only\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"wide_times_paired\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"],\"quantities\":[{\"name\":\"user_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"system_cpu_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"wall_difference\",\"value\":0,\"unit\":\"us\"},{\"name\":\"unattributed_cpu\",\"value\":0,\"unit\":\"us\"}]},{\"name\":\"wide_frames_distinguishable\",\"state\":\"holds\",\"observations\":[\"o3\",\"o4\"]},{\"name\":\"tuning_justified\",\"state\":\"holds\",\"observations\":[\"o5\",\"o1\",\"o2\",\"o3\",\"o4\"]}],\"version\":1}\n"
             },

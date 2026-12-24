@@ -49,7 +49,10 @@ class Sources(unittest.TestCase):
         self.assertNotIn("checks fail", archived["stop"])
 
     def test_reversal_pins_the_counterexample_plan(self):
-        plan = corrected(methodology_double.reversal())
+        # The response discriminator is consumed before the reviewer sees the plan.
+        proposal = methodology_double.reversal()
+        self.assertEqual(proposal.pop("kind"), "proposal")
+        plan = corrected(proposal)
         self.assertEqual((HERE / "reversal/plan.json").read_bytes(), compact(plan))
 
     def test_the_recorded_originals_are_the_scripted_drafts(self):

@@ -201,11 +201,26 @@ struct Quantity {
 
 /// What a program says about one requirement.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[serde(try_from = "String", rename_all = "snake_case")]
 pub(in crate::experiment) enum State {
     Holds,
     Fails,
     Blocked,
+}
+
+// Serde also admits externally tagged unit variants such as {"holds":null}.
+// Both the answer key and the response require a literal string.
+impl TryFrom<String> for State {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "holds" => Ok(Self::Holds),
+            "fails" => Ok(Self::Fails),
+            "blocked" => Ok(Self::Blocked),
+            _ => Err("unknown variant for check state"),
+        }
+    }
 }
 
 impl fmt::Display for State {

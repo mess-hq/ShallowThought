@@ -220,7 +220,7 @@ fn the_original_program_changes_its_answer_with_the_order_of_duplicates() {
             .find(|r| r.record.id == id && r.record.program == "sweep")
             .unwrap();
         assert_eq!(reading.output.exit, Exit::Code(0));
-        reading.observed["tree_frames_distinguishable"]
+        reading.comparison.as_ref().unwrap().observed["tree_frames_distinguishable"]
             .clone()
             .unwrap()
     };
@@ -234,7 +234,7 @@ fn the_original_program_changes_its_answer_with_the_order_of_duplicates() {
     let differs: Vec<_> = saved
         .originals
         .iter()
-        .filter(|r| !r.differs().is_empty())
+        .filter(|r| !r.comparison.as_ref().unwrap().differs.is_empty())
         .map(|r| r.record.id.as_str())
         .collect();
     assert_eq!(differs, ["failed-then-ok", "equal-counts", "always-pass"]);
@@ -314,8 +314,8 @@ fn original_outputs_never_enter_the_v1_comparison() {
             stderr: Stream::new(b""),
         };
         evidence
-            .submit(&controls, "original", b"", built, |_| {
-                reading.output.clone()
+            .submit::<Error>(&controls, "original", b"", built, |_| {
+                Ok(reading.output.clone())
             })
             .unwrap();
         let bytes = evidence.to_bytes().unwrap();
