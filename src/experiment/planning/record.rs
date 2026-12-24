@@ -348,13 +348,12 @@ impl<V> Completion<V> {
     }
 
     pub(super) fn consistent(&self, runtime: &Runtime) -> bool {
-        let Some(live) = runtime.live() else {
+        let (Some(live), Some(policy)) = (runtime.live(), runtime.policy()) else {
             return false;
         };
         let model = live.model;
         let obs = &self.observation;
-
-        let required = live.provider.info().login_check.is_some();
+        let required = policy.check().is_some();
 
         let preflight = match self.preflight_confirmed {
             None => !required || matches!(self.message, Err(FailureKind::Launch)),
