@@ -1,8 +1,11 @@
 //! Kill a separate service at precise boundaries in the production engine.
 //! Only the library test executable has the checkpoint handshake.
 
+use rustix::process::{Pid, Signal, kill_process};
+
 use super::*;
 use crate::experiment::definition::Selected;
+use crate::experiment::service::owner_absent;
 
 mod environment;
 mod generated;
@@ -274,8 +277,7 @@ impl Daemon {
     }
 
     fn crash(&mut self) {
-        self.0.kill().unwrap();
-        assert_eq!(self.0.wait().unwrap().signal(), Some(9));
+        crash(&mut self.0);
     }
 
     fn stop(&mut self, f: &Fixture) {
@@ -287,8 +289,39 @@ impl Daemon {
 impl Drop for Daemon {
     fn drop(&mut self) {
         if matches!(self.0.try_wait(), Ok(None)) {
+            // Hold the input until the daemon is gone, as `crash` does.
+            let _input = self.0.stdin.take();
             let _ = self.0.kill();
             let _ = self.0.wait();
+        }
+    }
+}
+
+/// Stops the daemon that a test's own client started, even when an assertion
+/// fails first. Left alone, it would outlive the test by its idle limit.
+struct Successor<'a>(&'a Fixture);
+
+impl Drop for Successor<'_> {
+    fn drop(&mut self) {
+        // Only a held home has a daemon to ask.
+        if !matches!(owner_absent(&self.0.root.path().join(".tho")), Ok(false)) {
+            return;
+        }
+
+        let status = self.0.client("tho daemon status").output();
+        let pid = status.as_ref().ok().and_then(|status| {
+            String::from_utf8_lossy(&status.stdout)
+                .split_once("daemon ready (pid ")
+                .and_then(|(_, rest)| rest.split_once(')')?.0.parse().ok())
+                .and_then(Pid::from_raw)
+        });
+
+        // A daemon with a run in progress refuses to stop, so kill it.
+        match pid {
+            Some(pid) => {
+                let _ = kill_process(pid, Signal::KILL);
+            }
+            None => eprintln!("a daemon may still be running: {status:?}"),
         }
     }
 }
@@ -475,6 +508,8 @@ fn crash_before_and_after_freeze_between_steps_and_after_rename() {
         ("rename", 5),
     ] {
         let f = fixture();
+        // Attaching below starts a daemon that no handle here owns.
+        let _successor = Successor(&f);
         let mut service = f.serve(point);
         let mut submit = f
             .client(SUBMIT)
