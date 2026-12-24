@@ -170,22 +170,25 @@ class Lab:
             "CLAUDE_CONFIG_DIR": str(self.login),
             "PATH": str(self.bin),
         }
-        client = (
-            f"#!{sys.executable} -I\n".encode()
-            + (HERE / "methodology_double.py").read_bytes()
-            + (HERE / "claude_double.py").read_bytes()
-            + (HERE / "double.py").read_bytes()
-        )
-        for name in ("codex", "claude"):
-            path = self.bin / name
-            path.write_bytes(client)
-            path.chmod(0o700)
+        self.install()
         self.provider = provider
         self.config = self.home / "environment.toml"
         self.database = self.home / "drafts.sqlite3"
         self.windows = []
         self.configure()
         self.mode("ok")
+
+    def install(self):
+        """Put both scripted clients on PATH."""
+        client = f"#!{sys.executable} -I\n".encode() + b"".join(
+            (HERE / name).read_bytes() for name in (
+                "methodology_double.py", "evaluator_double.py", "claude_double.py", "double.py",
+            )
+        )
+        for name in ("codex", "claude"):
+            path = self.bin / name
+            path.write_bytes(client)
+            path.chmod(0o700)
 
     def clean(self, clients=("codex", "claude")):
         """A first use. The private home is absent, and PATH holds these CLIs."""

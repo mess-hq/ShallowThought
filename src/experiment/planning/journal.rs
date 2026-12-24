@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use super::{
     Drafts, Error, Hold, Submission, digest,
     head::{self, Head},
-    hold::{REVIEW, ROUND},
+    hold::{PREPARATION, REVIEW, ROUND},
     invalid, kind,
     record::{Record, Stop, damaged, unsettled, unsupported},
     review,
@@ -63,9 +63,12 @@ impl Journal {
         submission.check(home, &tx)?;
         drafts::prepare(&tx)?;
 
-        if review::active(&tx)?.is_some() || review::perspectives::held(&tx)? {
+        if review::active(&tx)?.is_some()
+            || review::perspectives::held(&tx)?
+            || review::evaluator::held(&tx)?
+        {
             return Err(invalid(
-                "a review or perspectives call holds the execution slot",
+                "a review, perspectives or evaluator call holds the execution slot",
             ));
         }
 
@@ -155,6 +158,7 @@ pub(in crate::experiment) fn settle(owner: &HomeLock, id: &str) -> Result<(), Er
     match kind(id) {
         REVIEW => return review::settle(owner.dir(), id),
         ROUND => return review::perspectives::settle(owner.dir(), id),
+        PREPARATION => return review::evaluator::settle(owner.dir(), id),
         _ => {}
     }
 
@@ -205,7 +209,11 @@ fn interrupted(home: &Path) -> Result<Option<Hold>, Error> {
             return Ok(Some(hold));
         }
 
-        return review::perspectives::reconcile(&db, home);
+        if let Some(hold) = review::perspectives::reconcile(&db, home)? {
+            return Ok(Some(hold));
+        }
+
+        return review::evaluator::reconcile(&db, home);
     };
 
     let mut journal = Journal {
@@ -246,7 +254,8 @@ fn held_draft(home: &Path) -> Option<String> {
             )
             .ok()
         })
-        .or_else(|| review::perspectives::held_draft(&db))?;
+        .or_else(|| review::perspectives::held_draft(&db))
+        .or_else(|| review::evaluator::held_draft(&db))?;
     drafts::draft_id(&draft).is_some().then_some(draft)
 }
 
@@ -286,7 +295,8 @@ pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
 pub(in crate::experiment) fn idle(db: &Connection) -> Result<bool, Error> {
     Ok(!held(db)?
         && matches!(review::active(db), Ok(None))
-        && matches!(review::perspectives::held(db), Ok(false)))
+        && matches!(review::perspectives::held(db), Ok(false))
+        && matches!(review::evaluator::held(db), Ok(false)))
 }
 
 pub(super) fn open(home: &Path) -> Result<Connection, Error> {

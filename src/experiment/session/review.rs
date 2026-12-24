@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::sync::atomic::Ordering;
 
-use super::{CARET, EARLY, Leave, Runs, Session, Source, Step, problem, service};
+use super::{CARET, EARLY, Leave, Runs, Session, Source, Step, evaluator, problem, service};
 use crate::experiment::planning::{
     History, Task,
     review::{Choice, Preview, Receipt, Review, Role},
@@ -18,7 +18,7 @@ diff [vN]  Compare with the parent locally, including constraints and removals
 sources    Read the frozen excerpts and check the quoted lines
 history    Read exchanges, decisions and call accounting
 approve    Confirm one supported design and its exact critique locally
-withdraw   Revoke an approval locally before requesting a correction
+withdraw   Revoke an approval and its evaluator work locally. Records stay
 L          Reload this proposal and check for a reply
 X / A      Cancel a pending call / account for a lost call
 back       Return to the draft. Edit it for new sources or a different objective
@@ -28,7 +28,9 @@ change     Request a correction and review only a changed plan (up to two calls)
 request    Request a missing methodology review without regenerating the plan
 perspectives Ask several agents one question separately (one call each)
 perspectives N  Read a saved round locally, including accounting
-Only ask, change, request and perspectives can send text to agents. Use agents at their previews. Each request needs consent.";
+prepare    Ask the planner once for an evaluator draft of the approved plan
+evaluator [N] [source|refs|history]  Read a saved draft locally. Nothing runs it
+Only ask, change, request, perspectives and prepare can send text to agents. Use agents at their previews. Each request needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 
 #[derive(PartialEq, Eq)]
@@ -72,6 +74,18 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             let prompt = menu(&screen, &review, historical);
             let key = self.ask(&prompt, CARET)?.trim().to_ascii_lowercase();
 
+            // The owner settles a preparation while this window waits, so
+            // these commands read what is saved now.
+            if matches!(key.split(' ').next(), Some("evaluator" | "prepare")) {
+                match Review::load(&self.library.home, review.id()) {
+                    Ok(saved) => review = saved,
+                    Err(error) => {
+                        screen = problem("Cannot reload review", &error);
+                        continue;
+                    }
+                }
+            }
+
             let notice = match key.as_str() {
                 "back" => return Ok(()),
                 "l" | "reload" => String::new(),
@@ -84,6 +98,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 "change" if !historical => self.review_turn(&review, Role::Change)?,
                 "request" if !historical => self.review_turn(&review, Role::Methodology)?,
                 "perspectives" if !historical => self.perspectives(&review)?,
+                "prepare" if !historical && !review.prepared() => self.prepare(&review)?,
                 "approve" if !historical => self.decision(&review, Choice::Approve)?,
                 "withdraw" if !historical => self.decision(&review, Choice::Withdraw)?,
                 _ => {
@@ -180,10 +195,23 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
 
         Ok(match confirmation.commit(&self.library.home) {
-            Ok(id) if choice == Choice::Withdraw => format!("Approval withdrawn · {id}"),
+            Ok(id) if choice == Choice::Withdraw => self.withdrawn(review, &id),
             Ok(id) => format!("Approval recorded · {id}"),
             Err(error) => problem("Decision not confirmed. Check the saved history", &error),
         })
+    }
+
+    // A preparation can be admitted after the prompt was drawn. Read what
+    // the saved withdrawal retired rather than repeat the prompt.
+    fn withdrawn(&self, seen: &Review, id: &str) -> String {
+        let mut lines = vec![format!("Approval withdrawn · {id}")];
+        let approval = seen.handoff().map(|a| a.decision.id.clone());
+
+        if let (Ok(approval), Ok(saved)) = (approval, Review::load(&self.library.home, seen.id())) {
+            lines.extend(saved.retired_work(&approval));
+        }
+
+        lines.join("\n")
     }
 
     /// False keeps the approval and leaves the draft as it was saved.
@@ -227,6 +255,10 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 fn menu(screen: &str, review: &Review, historical: bool) -> String {
     let mut prompt = format!("\n{screen}\n\n{MENU}");
 
+    if review.has_preparations() {
+        prompt.push_str("   evaluator");
+    }
+
     if !historical {
         if review.confirm(Choice::Approve, false).is_ok() {
             prompt.push_str("   approve");
@@ -245,6 +277,10 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
 
         if review.check_round().is_ok() {
             actions.push("perspectives");
+        }
+
+        if review.check_prepare().is_ok() {
+            actions.push("prepare");
         }
 
         if !actions.is_empty() {
@@ -272,6 +308,18 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
 
 fn inspect(review: &Review, key: &str, historical: &mut bool) -> String {
     let (verb, argument) = key.split_once(' ').unwrap_or((key, ""));
+
+    if verb == "evaluator" {
+        return evaluator::read(review, argument);
+    }
+
+    // The standing approval already has its draft. Open it and send nothing.
+    if key == "prepare" && review.prepared() {
+        return format!(
+            "This approval already has a draft. No request sent.\n{}",
+            evaluator::read(review, "")
+        );
+    }
 
     let number = if argument.is_empty() {
         None

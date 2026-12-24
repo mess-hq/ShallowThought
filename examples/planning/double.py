@@ -427,6 +427,8 @@ def response(request, mode, model):
         result = {"version": 1, "answer": assess(request, mode)}
     elif role == "perspective":
         result = {"version": 1, "answer": perspective(request, model, mode)}
+    elif role == "evaluator":
+        result = {"version": 1, "answer": author(request, mode)}
     elif role in ("ask", "change"):
         answer = review(request, mode)
         if mode == "fabricated":

@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::{Error, hash, invalid, journal, sha256};
@@ -250,8 +251,12 @@ pub(super) struct Binding {
 
 impl Binding {
     pub fn recheck(&self, launch: &Launches, path: &OsStr) -> Result<(), Error> {
-        let db = journal::open(&self.home)?;
-        let preview = DraftSettings::load(&self.home, &db, &self.draft)?;
+        self.check(&journal::open(&self.home)?, launch, path)
+    }
+
+    /// The same comparison inside a caller's transaction.
+    pub fn check(&self, db: &Connection, launch: &Launches, path: &OsStr) -> Result<(), Error> {
+        let preview = DraftSettings::load(&self.home, db, &self.draft)?;
 
         if Settings::bind(&preview, self.need, launch, path)? != self.approved {
             return Err(changed());

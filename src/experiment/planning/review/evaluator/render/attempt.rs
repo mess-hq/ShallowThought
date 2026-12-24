@@ -1,0 +1,188 @@
+//! Say how an attempt ended, what it may have cost and what to do next.
+
+use super::{
+    super::{
+        contract::{GRANT, Reply, Validation},
+        record::Record,
+    },
+    author,
+};
+use crate::experiment::{
+    escape::diagnostic,
+    planning::{
+        record::Stop,
+        render::{field, short},
+        review::{Review, attempt::Exposure},
+    },
+    worker::Usage,
+};
+
+impl Record {
+    /// Without a draft, say what is missing and name one next step.
+    pub(super) fn shortfall(&self, review: &Review) -> Vec<String> {
+        let offline = review.offline;
+        let mut lines = vec![self.state(offline).to_owned()];
+
+        match self.reply(review) {
+            Some(Ok(Reply::Inability { reason, missing })) => lines.extend([
+                field("The author's reason", &reason),
+                field("Smallest missing fact", &missing),
+            ]),
+            Some(Err(refusal)) => lines.push(format!("Missing · {}", refusal.reason)),
+            _ => lines.extend(
+                self.message()
+                    .and_then(|m| m.as_ref().err())
+                    .map(|kind| format!("Missing · {kind}")),
+            ),
+        }
+
+        lines.push(format!("Next · {}", self.advice(review)));
+        lines
+    }
+
+    fn advice(&self, review: &Review) -> &'static str {
+        if self.held() {
+            return if review.offline || self.stop == Some(Stop::Uncertain) {
+                "type A to account for the lost call. Nothing is retried."
+            } else {
+                "type L to check again. You can close this terminal meanwhile."
+            };
+        }
+
+        if self.basis.loss(review).is_some() {
+            return "approve a supported current plan, then type prepare.";
+        }
+
+        if matches!(self.reply(review), Some(Ok(Reply::Inability { .. }))) {
+            return "withdraw, then use change to add the missing fact to the plan.";
+        }
+
+        "type prepare to preview a new request. It needs a fresh code and may be billed."
+    }
+
+    /// One line for the next preview.
+    pub(in super::super) fn outcome(&self, review: &Review) -> String {
+        format!("{} · {}", self.name(), self.state(review.offline))
+    }
+
+    fn state(&self, offline: bool) -> &'static str {
+        let Some(attempt) = &self.attempt else {
+            return if self.held() && !offline {
+                "queued"
+            } else {
+                "stopped before an agent started"
+            };
+        };
+
+        let Some(done) = &attempt.completion else {
+            let unsent = attempt.sent_ms.is_none();
+            return match self.stop {
+                Some(Stop::Accounted) if unsent => {
+                    "accounted for. It was lost during the login check, before any prompt was sent"
+                }
+                Some(Stop::Accounted) => "accounted for. Its result and cost stay unknown",
+                _ if (offline || self.stop == Some(Stop::Uncertain)) && unsent => {
+                    "owner lost during the login check. No prompt was sent, but a process may survive"
+                }
+                _ if offline || self.stop == Some(Stop::Uncertain) => {
+                    "owner lost or cleanup uncertain. Its result and cost are unknown"
+                }
+                Some(_) => "stopping",
+                None if unsent => "checking login. No prompt sent yet",
+                None => "asked. Waiting for the reply",
+            };
+        };
+
+        if self.exposure() == Exposure::Unsent {
+            return "stopped before the prompt was sent";
+        }
+
+        match done.validation {
+            Validation::Evaluator | Validation::Inability if attempt.late => {
+                "replied after the call was stopped. Not counted"
+            }
+            Validation::Evaluator => "draft saved",
+            Validation::Inability => "the author could not prepare an evaluator",
+            Validation::Oversized => "reply refused as too large",
+            Validation::Failed => "provider attempt failed",
+            _ => "reply refused",
+        }
+    }
+
+    pub(super) fn accounting(&self, review: &Review) -> Vec<String> {
+        let basis = &self.basis;
+        let inputs = &self.inputs;
+        let billed = usize::from(self.exposure() == Exposure::Possible);
+        let mut lines = vec![
+            format!(
+                "{} on plan v{} · {} · {GRANT} · {}",
+                self.name(),
+                basis.revision,
+                inputs.id,
+                self.state(review.offline)
+            ),
+            review.standing(self),
+            format!(
+                "{} · SHA-256 {}\n{} · assessment SHA-256 {}",
+                basis.decision,
+                basis.decision_sha256,
+                basis.assessment.review,
+                basis.assessment.sha256
+            ),
+            format!(
+                "Author {} · 1 call at most · {} seconds · deadline {} Unix ms\n\
+                 Owner {} · build {} · stdin SHA-256 {}",
+                author(&inputs.settings),
+                inputs.settings.seconds,
+                self.deadline_ms,
+                diagnostic(&self.owner, 128),
+                diagnostic(&self.build, 128),
+                inputs.stdin_sha256
+            ),
+            format!("Potentially billed {billed} · billed amount unknown"),
+        ];
+
+        if let Some(retired) = &self.retired {
+            lines.push(format!(
+                "Stopped at {} Unix ms because {}",
+                retired.at_ms,
+                retired.reason.describe()
+            ));
+        }
+
+        match self.attempt.as_ref().map(|a| &a.completion) {
+            None => {}
+            Some(None) => {
+                lines.push("  Elapsed time, observed model and usage unknown.".into());
+            }
+            Some(Some(done)) => {
+                let seen = &done.observation;
+                lines.push(format!(
+                    "  {} · {} ms · observed model {} · {}",
+                    done.status,
+                    done.elapsed_ms,
+                    diagnostic(seen.observed_model.as_deref().unwrap_or("unknown"), 128),
+                    Usage::describe(seen.usage)
+                ));
+                done.provider_details(&mut lines);
+                lines.extend(done.message.as_ref().err().map(|e| format!("  {e}")));
+            }
+        }
+
+        match self.reply(review) {
+            Some(Err(refusal)) => lines.push(format!("  {}", refusal.reason)),
+            Some(Ok(Reply::Inability { missing, .. })) => {
+                lines.push(format!("  {}", short("Smallest missing fact", &missing)));
+            }
+            _ => {}
+        }
+
+        lines.extend(self.draft.as_ref().map(|d| {
+            format!(
+                "  Source SHA-256 {} · submission SHA-256 {}",
+                d.source_sha256, d.submission_sha256
+            )
+        }));
+        lines
+    }
+}

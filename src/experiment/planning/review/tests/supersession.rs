@@ -16,7 +16,7 @@ use crate::experiment::planning::{
 const INVALID: &str = r#"{"version":1,"answer":{"kind":"approve"}}"#;
 
 impl Lab {
-    pub(super) fn request(&self, draft: &Draft) -> Result<proposals::Submission, Error> {
+    pub fn request(&self, draft: &Draft) -> Result<proposals::Submission, Error> {
         proposals::Preview::freeze(
             draft,
             &self.home,
@@ -27,7 +27,7 @@ impl Lab {
         .grant()
     }
 
-    pub(super) fn propose(&self, submission: &proposals::Submission) -> Result<Journal, Error> {
+    pub fn propose(&self, submission: &proposals::Submission) -> Result<Journal, Error> {
         Journal::admit(&self.home, submission, "test-owner", "test-build")
     }
 
@@ -41,7 +41,7 @@ impl Lab {
     }
 
     /// Every table and the storage format, in a fixed order.
-    pub(super) fn saved(&self) -> Vec<(String, Vec<Vec<Cell>>)> {
+    pub fn saved(&self) -> Vec<(String, Vec<Vec<Cell>>)> {
         let db = self.db();
         let names: Vec<String> = db
             .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
@@ -215,7 +215,7 @@ fn a_reference_that_disagrees_is_reported_and_never_rebuilt() {
         ("DELETE FROM proposal_heads", "nothing on record confirms"),
         ("DROP TABLE proposal_heads", "no such table"),
         (
-            "DROP TABLE proposal_heads; PRAGMA user_version=7",
+            "DROP TABLE proposal_heads; PRAGMA user_version=8",
             "newer tho",
         ),
         (

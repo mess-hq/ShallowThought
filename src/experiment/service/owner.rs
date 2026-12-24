@@ -170,6 +170,10 @@ impl Owner {
     pub fn tick(&mut self) -> Result<bool, Error> {
         let mut active = self.executing();
 
+        if let Some(job) = &self.planning {
+            job.watch();
+        }
+
         if self
             .planning
             .as_ref()

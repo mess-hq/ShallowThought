@@ -293,17 +293,24 @@ pub(super) fn source(excerpt: &Excerpt) -> String {
         super::digest(text.as_bytes()),
     );
 
-    for (offset, line) in text.split_inclusive('\n').enumerate() {
-        let number = s.first + offset;
-        let visible = displayed(line.trim_end_matches('\n'));
-        rendered.push_str(&format!("\n  {number:>3} │ {visible}"));
-    }
+    rendered.push_str(&numbered(text, s.first));
 
     if !text.ends_with('\n') {
         rendered.push_str("\n      [no final newline]");
     }
 
     rendered
+}
+
+/// Every line on its own row, beginning with a line break.
+pub(super) fn numbered(text: &str, first: usize) -> String {
+    text.split_inclusive('\n')
+        .enumerate()
+        .map(|(offset, line)| {
+            let visible = displayed(line.trim_end_matches('\n'));
+            format!("\n  {:>3} │ {visible}", first + offset)
+        })
+        .collect()
 }
 
 pub(super) fn field(label: &str, text: &str) -> String {

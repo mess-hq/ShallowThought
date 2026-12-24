@@ -1,0 +1,208 @@
+//! Ask the planner once for an evaluator of one approved plan. The draft is
+//! inert text. Nothing here compiles, runs, formats or exports it, and no
+//! type in this module converts into work that could.
+
+mod basis;
+mod contract;
+mod dispatch;
+mod journal;
+mod record;
+mod render;
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
+
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use super::{Error, Review, Role, decision::Unavailable, invalid, planning, slot_free, stale};
+use crate::experiment::{
+    definition::agents::{Cost, DraftSettings, Need},
+    planning::{Grant, Launches, Settings, digest, hash, settings::Binding},
+    process, store,
+};
+use basis::Basis;
+use contract::{Request, SCHEMA};
+use record::{Inputs, Record};
+
+pub(in crate::experiment::planning) use dispatch::Job;
+pub(super) use journal::Preparations;
+pub(in crate::experiment) use journal::{held, migrate};
+pub(in crate::experiment::planning) use journal::{held_draft, reconcile, settle};
+pub(in crate::experiment) use render::Part;
+
+const NEED: Need = Need::Planner;
+
+impl Review {
+    /// Everything local that a new preparation needs. Admission checks it
+    /// again, together with the slot and the settings.
+    pub fn check_prepare(&self) -> Result<(), Error> {
+        self.handoff().map_err(|reason| match reason {
+            Unavailable::Legacy => invalid(
+                "this approval has no methodology review. Withdraw it, use request to review the method, then approve again",
+            ),
+            Unavailable::Unapproved => invalid("approve a supported plan first"),
+            Unavailable::Withdrawn => {
+                invalid("the approval was withdrawn. Approve a supported plan first")
+            }
+            other => invalid(&other.to_string()),
+        })?;
+        self.check_turn(Role::Ask)?;
+        self.preparations.intact()?;
+
+        if self.prepared() {
+            return Err(invalid(
+                "this approval already has an evaluator draft. Use evaluator to read it",
+            ));
+        }
+
+        Ok(())
+    }
+
+    /// The standing approval already has a draft, so asking again opens it.
+    pub fn prepared(&self) -> bool {
+        self.preparations.intact().is_ok()
+            && self
+                .preparations
+                .list
+                .last()
+                .is_some_and(|r| r.counted() && r.draft.is_some() && r.basis.loss(self).is_none())
+    }
+
+    /// Every preparation made under one decision, for whoever retires it.
+    pub(super) fn dependents(&self, decision: &str) -> Vec<String> {
+        self.preparations
+            .list
+            .iter()
+            .filter(|r| r.basis.decision == decision)
+            .map(|r| r.inputs.id.clone())
+            .collect()
+    }
+}
+
+/// Exists only until consent.
+pub(in crate::experiment) struct Preview {
+    basis: Basis,
+    inputs: Inputs,
+    request: Request,
+    /// How an earlier preparation of this plan ended without a draft.
+    earlier: Option<String>,
+    costs: BTreeMap<String, Cost>,
+    launch: Launches,
+    path: Vec<u8>,
+}
+
+impl Preview {
+    pub fn prepare(review: &Review, home: &Path) -> Result<Self, Error> {
+        review.check_prepare()?;
+        let launch = Launches::prepare(home, review.draft(), NEED)?;
+        Self::freeze(review, home, launch, process::search_path())
+    }
+
+    fn freeze(
+        review: &Review,
+        home: &Path,
+        launch: Launches,
+        path: OsString,
+    ) -> Result<Self, Error> {
+        review.check_prepare()?;
+        let approved = review.handoff().map_err(|_| stale())?;
+        let db = planning::open(home)?;
+        let assigned = DraftSettings::preview(home, &db, review.draft(), NEED, &path)?;
+        let settings = Settings::bind(&assigned, NEED, &launch, &path)?;
+        let request = Request::admissible(review)?;
+        let inputs = Inputs::new(
+            format!("prepare-{}", store::random_id(&db)?),
+            journal::next(&db, review.id())?,
+            &request,
+            settings,
+        )?;
+        Ok(Self {
+            basis: Basis::of(&approved),
+            inputs,
+            request,
+            earlier: review.preparations.list.last().map(|r| r.outcome(review)),
+            costs: assigned.preferences.costs(),
+            launch,
+            path: path.into_vec(),
+        })
+    }
+
+    pub fn grant(self) -> Result<Submission, Error> {
+        Ok(Submission {
+            grant: self.inputs.grant(&self.basis)?,
+            basis: self.basis,
+            inputs: self.inputs,
+            launch: self.launch,
+            path: self.path,
+        })
+    }
+}
+
+/// The approval and terms cross the socket. The owner rebuilds the input
+/// from the saved plan and derives everything else again.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Submission {
+    basis: Basis,
+    inputs: Inputs,
+    grant: Grant,
+    launch: Launches,
+    path: Vec<u8>,
+}
+
+impl Submission {
+    pub(in crate::experiment::planning) fn id(&self) -> &str {
+        &self.inputs.id
+    }
+
+    fn binding(&self, home: &Path) -> Binding {
+        Binding {
+            home: home.into(),
+            draft: self.basis.source.draft.clone(),
+            need: NEED,
+            approved: self.inputs.settings.clone(),
+        }
+    }
+
+    fn check(&self, home: &Path, db: &Connection, review: &Review) -> Result<Request, Error> {
+        // A new decision on the same plan is not the one on screen.
+        if self.basis.loss(review).is_some() {
+            return Err(stale());
+        }
+
+        review.check_prepare()?;
+        slot_free(db)?;
+
+        if self.inputs.number != journal::next(db, review.id())? {
+            return Err(invalid(
+                "another evaluator preparation was saved. Reload and preview again",
+            ));
+        }
+
+        let inputs = &self.inputs;
+        let request = Request::admissible(review)?;
+        let current =
+            DraftSettings::confirmed(home, db, review.draft(), NEED, &inputs.settings.profile)?;
+        let settings = Settings::bind(&current, NEED, &self.launch, OsStr::from_bytes(&self.path))?;
+
+        if settings != inputs.settings
+            || settings.seconds > process::BUDGET.as_secs()
+            || inputs.schema_sha256 != digest(SCHEMA.as_bytes())
+            || inputs.stdin_sha256 != hash(&request)?
+            || self.grant != inputs.grant(&self.basis)?
+        {
+            return Err(invalid(
+                "agent settings or preview changed. Reload and preview again",
+            ));
+        }
+
+        current.pin(db)?;
+        Ok(request)
+    }
+}
+
+#[cfg(test)]
+mod tests;

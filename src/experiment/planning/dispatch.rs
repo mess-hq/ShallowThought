@@ -18,7 +18,7 @@ use super::{
     inventory::Excerpt,
     journal::Journal,
     record::{self, Stop},
-    review::{self, perspectives},
+    review::{self, evaluator, perspectives},
     settings::Binding,
 };
 use crate::experiment::{
@@ -34,6 +34,7 @@ pub(crate) enum Task {
     Propose(Box<Submission>),
     Review(Box<review::Submission>),
     Perspectives(Box<perspectives::Submission>),
+    Prepare(Box<evaluator::Submission>),
 }
 
 impl Task {
@@ -42,6 +43,7 @@ impl Task {
             Self::Propose(job) => job.id(),
             Self::Review(job) => job.id(),
             Self::Perspectives(job) => job.id(),
+            Self::Prepare(job) => job.id(),
         }
     }
 }
@@ -79,7 +81,17 @@ impl Active {
             }
             Task::Perspectives(submission) => {
                 let job = perspectives::Job::admit(lock, *submission, owner, build, start)?;
-                return Self::round(id, job);
+                let job = Arc::new(job);
+                let draft = job.draft.clone();
+                let operation = Operation::Round(Arc::clone(&job));
+                return Self::own(id, draft, operation, move || job.run());
+            }
+            Task::Prepare(submission) => {
+                let job = evaluator::Job::admit(lock, *submission, owner, build, start)?;
+                let job = Arc::new(job);
+                let draft = job.draft.clone();
+                let operation = Operation::Preparation(Arc::clone(&job));
+                return Self::own(id, draft, operation, move || job.run());
             }
             Task::Review(submission) => {
                 let binding = submission.binding(home);
@@ -103,30 +115,30 @@ impl Active {
             launch,
             path: OsString::from_vec(path),
         });
-        let worker = Arc::clone(&job);
-        let handle = thread::Builder::new()
-            .name("planning".into())
-            .spawn(move || worker.run())?;
+        let operation = Operation::Turns(Arc::clone(&job));
+        Self::own(id, draft, operation, move || job.run())
+    }
+
+    fn own(
+        id: String,
+        draft: String,
+        operation: Operation,
+        run: impl FnOnce() -> Result<(), Error> + Send + 'static,
+    ) -> Result<Self, Error> {
+        let handle = thread::Builder::new().name("planning".into()).spawn(run)?;
         Ok(Self {
             id,
             draft,
-            operation: Operation::Turns(job),
+            operation,
             handle,
         })
     }
 
-    fn round(id: String, job: perspectives::Job) -> Result<Self, Error> {
-        let job = Arc::new(job);
-        let owner = Arc::clone(&job);
-        let handle = thread::Builder::new()
-            .name("perspectives".into())
-            .spawn(move || owner.run())?;
-        Ok(Self {
-            id,
-            draft: job.draft.clone(),
-            operation: Operation::Round(job),
-            handle,
-        })
+    /// Notice an approval that another process retired.
+    pub fn watch(&self) {
+        if let Operation::Preparation(job) = &self.operation {
+            job.watch();
+        }
     }
 
     pub fn cancel(&self, id: &str) -> Result<(), Error> {
@@ -135,7 +147,8 @@ impl Active {
         let job = match &self.operation {
             Operation::Turns(job) => job,
             Operation::Round(round) if self.id == id => return round.cancel(),
-            Operation::Round(_) => return Err(inactive()),
+            Operation::Preparation(job) if self.id == id => return job.cancel(),
+            Operation::Round(_) | Operation::Preparation(_) => return Err(inactive()),
         };
 
         let mut work = job.lock()?;
@@ -178,6 +191,8 @@ impl Active {
 enum Operation {
     Turns(Arc<Job>),
     Round(Arc<perspectives::Job>),
+    /// One call that ends with the approval it was made for.
+    Preparation(Arc<evaluator::Job>),
 }
 
 enum Work {

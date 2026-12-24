@@ -92,6 +92,7 @@ impl Review {
         }
 
         lines.extend(self.round_history());
+        lines.extend(self.preparation_history());
         lines.join("\n")
     }
 

@@ -2,12 +2,14 @@
 
 pub(super) const REVIEW: &str = "review";
 pub(super) const ROUND: &str = "perspectives";
+pub(super) const PREPARATION: &str = "evaluator";
 
 /// Every ID names its kind of call. Only one can hold the slot.
 pub(in crate::experiment) fn kind(id: &str) -> &'static str {
     match id.split_once('-') {
         Some(("review", _)) => REVIEW,
         Some(("round", _)) => ROUND,
+        Some(("prepare", _)) => PREPARATION,
         _ => "planning",
     }
 }

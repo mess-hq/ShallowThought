@@ -10,6 +10,7 @@ mod agents;
 mod brief;
 pub(super) mod drafts;
 mod entry;
+mod evaluator;
 mod greeting;
 mod library;
 mod perspectives;

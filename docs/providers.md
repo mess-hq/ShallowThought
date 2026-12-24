@@ -194,13 +194,14 @@ confirmed review-only grant. Neither recovery nor inspection retries a call.
 
 **Storage and handoff.** Service protocol 11 and draft format 5 kept
 older writers from bypassing the review requirement. Protocol 12 and
-format 6 add perspectives rounds, so an older build cannot overlook one
-that holds the slot. Run formats are unchanged. New proposals use planning record v2 and new review events
+format 6 add perspectives rounds, and protocol 13 and format 7 evaluator
+preparations, so an older build cannot overlook one that holds the slot or
+withdraw an approval without stopping it. Run formats are unchanged. New proposals use planning record v2 and new review events
 use v2. Original planning and review v1 bytes and identities still replay.
 Old `codex-planning-v1` and `codex-review-change-v1` grants have no reviewer
 allowance. Protocol 10 introduced the displayed approval guard and format
 4 the latest-request reference. Upgrades wait for an idle write, so busy
-protocol 8, 9, 10 and 11 owners can settle in formats 2, 3, 4 and 5
+protocol 8, 9, 10, 11 and 12 owners can settle in formats 2, 3, 4, 5 and 6
 respectively.
 A legacy approval still guards edits and can be withdrawn. Its lack of an
 assessment disqualifies it for handoff. Withdrawal, review and a fresh
@@ -251,10 +252,10 @@ transaction.
 lookup, as the terminal uses it. It returns the exact plan with
 constraints and outstanding permissions, source, assessment, decision and evaluator
 review requirement, or why it is unavailable. Approval settles only the
-design. There is no evaluator generation, campaign approval or
-execution in this path.
+design. There is no campaign approval or execution in this path.
+Evaluator generation has [its own grant](#prepare-an-evaluator).
 
-**A consumer such as ST.2j must not act on that lookup alone.** A
+**A consumer must not act on that lookup alone.** A
 withdrawal, a draft edit or a newer request can land between the lookup
 and the consumer's own commit. Whatever admits later work must:
 
@@ -264,8 +265,7 @@ and the consumer's own commit. Whatever admits later work must:
    plan SHA-256, assessment call ID and SHA-256, and decision ID and
    SHA-256 that the person saw in the preview.
 3. Record all those identities in the intent. Carry the exact constraints,
-   open permissions and evaluator review requirement into the check that
-   the evaluator implements the approved design.
+   open permissions and evaluator review requirement forward unchanged.
 
 Question, correction and decision admission already work this way in
 [`Submission::check`](../src/experiment/planning/review/calls.rs) and
@@ -282,6 +282,72 @@ consumer's intent can show that the approval stood at admission. A
 consumer that cannot share that transaction needs a consumption event in
 the review journal under a new event version. Never cache a receipt as
 authorization.
+
+## Prepare an evaluator
+
+[`prepare`](questions.md#prepare-an-evaluator-draft) is the first consumer of
+that handoff. One `evaluator-author-v1` grant covers one call to the draft's
+planner in a fresh process. It covers no reviewer, retry or fallback.
+
+**Input.** The [request](../src/experiment/planning/review/evaluator/contract.rs)
+holds the frozen brief, selected excerpts, approved plan and revision with
+its applied corrections, the critique's `limits` text, a list of plan
+references to account for and fixed instructions. The verdict, findings,
+discussion, profile settings and decision have no field in it. The limits
+are 192 KiB for the input, 64 KiB for each output stream, 32 KiB for the
+accepted reply and the lower of 300 seconds or the operator ceiling.
+Overflow is refused and nothing is shortened.
+
+**Reply.** Strict version 1 JSON is either an `evaluator` or an `inability`.
+An evaluator carries one Go source as text, its proposed checks and claims,
+expected inputs with units, missing-data handling and a coverage list. Each
+comparison's `hold_fixed`, `measure` and `correctness`, plus `plan.stop`,
+must map to existing source lines or a named duty of the experiment owner.
+Unknown, repeated or missing fields and references, impossible lines and
+hidden characters are refused. This establishes shape only. No type here
+converts a draft into something a launcher, compiler or project accepts.
+
+**Admission.** One immediate transaction on `drafts.sqlite3` loads the
+review, derives `handoff()` and compares it with the preview. It checks the
+preparation history, the shared slot, current disclosure rules, the profile,
+limits and every digest, then saves the held intent. The
+[basis](../src/experiment/planning/review/evaluator/record.rs) records the
+full source, revision and plan SHA-256, assessment and decision IDs and
+digests, and the effective evaluator review requirement.
+
+**Where delivery becomes uncertain.** The
+[owner's last act](../src/experiment/planning/review/evaluator/dispatch.rs)
+before a prompt can leave is another immediate transaction. It derives
+`handoff()` and rechecks the settings, cancellation and deadline, then saves
+`sent_ms`. SQLite orders it against a withdrawal, draft edit or newer
+request, which use the same database.
+
+| The approval ends | Result |
+| --- | --- |
+| Before that transaction | Nothing is sent. Codex has not started. A Claude Code login check may have run without the prompt. The attempt is not billed. |
+| After it | The prompt may have been delivered. The owner requests cancellation within about a second and records a possible charge. |
+
+Codex receives the prompt when it launches, so for Codex this transaction
+comes before launch. For Claude Code it follows the login check. Settlement
+derives `handoff()` once more. A reply that arrives after the approval ended,
+a cancellation or the deadline is saved as late and never becomes current.
+
+**Status is derived on every read.** A draft is current only while
+`handoff()` returns the decision ID and SHA-256 in its basis. A new decision
+on identical plan bytes has another ID, so an old draft can never match
+again. `ask` and `perspectives` add no decision and change nothing.
+
+**Replay.** `source_sha256` covers the decoded source bytes alone.
+`submission_sha256` covers compact UTF-8 JSON in declared order,
+`[1, basis, inputs, grant, attempt]`, where the attempt holds the raw reply.
+Reading rebuilds the request from the approved record, validates the raw
+reply again and compares every digest. A separate head names the newest
+preparation. If a row, link or head disagrees, preparation stops for that
+plan and nothing older stands in. The plan and its approval stay readable.
+
+A lost owner before the first intent owes nothing. After it, the attempt
+holds the slot until [someone accounts for it](questions.md#account-for-a-lost-call).
+A client that disconnects changes nothing.
 
 ## Ask independent agents
 
@@ -439,7 +505,7 @@ grant to launch that earlier assignment.
 [ST.1g fixtures](../src/experiment/tests/st1g.rs) pin preview identities,
 a paused journal and exact publication bytes from `f220b6a`. The daemon
 [protocol](../src/experiment/service/mod.rs) moved to 8 for planning and
-cancellation messages and is now 12. Planning submissions have a 256 KiB frame limit.
+cancellation messages and is now 13. Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of
 supported offline evidence is possible. Resumption still requires the

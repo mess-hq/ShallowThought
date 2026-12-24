@@ -14,6 +14,8 @@ reverse the roles and exercise local edits, exports, restart and replacement.
 
 To see two agents disagree about the cause without seeing each other,
 follow the [perspectives walkthrough](perspectives-92/).
+To ask for the program that would check the approved plan and read it
+offline, follow the [evaluator walkthrough](evaluator-92/).
 The [earlier review session](review-92/) also includes a question about
 the synthetic results. Its archived call counts predate methodology review.
 
@@ -160,4 +162,4 @@ The workflow demonstrates consent, scope, accounting, validation and
 recovery. The double supplies the strategy and prose. Live selection
 quality, usefulness, latency, cost and actual isolation remain unmeasured.
 See the [question guide](../../docs/questions.md#ask-for-a-proposal) for
-limits and the [roadmap](../../ROADMAP.md) for the ST.2j evaluator handoff.
+limits and the [roadmap](../../ROADMAP.md) for what comes after an evaluator draft.

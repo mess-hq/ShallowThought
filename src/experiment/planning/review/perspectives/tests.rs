@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{
     journal::{self, Journal},
-    record::{Exposure, Record},
+    record::Record,
     *,
 };
 use crate::experiment::{
@@ -18,7 +18,7 @@ use crate::experiment::{
     planning::{
         idle,
         record::Stop,
-        review::{Choice, tests::Lab},
+        review::{Choice, attempt::Exposure, tests::Lab},
     },
     process::Status,
     service::HomeLock,
