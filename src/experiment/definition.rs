@@ -696,7 +696,7 @@ pub(crate) fn preview(
             execution: serde_json::json!({ "trust": "local", "sandbox": false, "memory_limit": false, "network_isolation": false }),
             runtime: serde_json::json!({ "run_id": null, "deadline_unix_ms": null, "tool_version": null, "result": null }),
             authorization: effective.assignment.as_ref().and_then(|a| a.runtime.live()).map(|live| serde_json::json!({
-                "generation": format!("requires {} and an {}", live.provider.info().grant, live.provider.info().login),
+                "generation": format!("requires {} and an {}", live.provider.info().grant, live.login()),
                 "sends": ["question", "public Go requirements", "pinned baseline", "response schema"],
                 "controls": live.provider.info().controls,
                 "deadline": "starts at acceptance and includes generation, review and evaluation",
@@ -754,7 +754,7 @@ pub(crate) fn preview(
             format!("Source       {} at {}", contract.baseline, task.revision),
             match task.runtime.live() {
                 Some(live) => format!("Worker       {} {} (operator declared), model {}, {}, one attempt\nSends        question, public Go requirements, pinned baseline and response schema\nGeneration   requires {} and an {} (unchecked), internal transport retries possible\nEvaluation   review frozen source, then resume --trust-local --candidate-sha256 SHA\nDeadline     includes generation, review and evaluation",
-                    live.provider.info().name, live.cli_version, live.model, live.provider.info().controls, live.provider.info().grant, live.provider.info().login),
+                    live.provider.info().name, live.cli_version, live.model, live.provider.info().controls, live.provider.info().grant, live.login()),
                 None => format!("Worker       {} (scripted fixture, at most {} attempts)", task.runtime.name(), task.max_attempts),
             },
             format!(

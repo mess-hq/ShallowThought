@@ -1038,8 +1038,10 @@ remain active with `forceLoginMethod` set to `claudeai`.
 
 Even after a successful manual check, generation requires separate
 approval. The owner repeats the check under the original deadline
-immediately before `-p`, using the same executable, directory and
-environment. Both processes belong to one recorded worker attempt.
+immediately before `-p`, using the same executable, PATH, account and
+controls. Each process gets its own empty directory and `TMPDIR`. Any file
+that the check leaves behind stops generation. Both processes belong to
+one recorded worker attempt.
 The owner sends the assignment only after the status process and its
 children have settled. A failed check or pause before dispatch consumes
 that attempt without starting a turn. No result is cached for a later

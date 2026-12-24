@@ -98,6 +98,20 @@ class Profiles(unittest.TestCase):
                 ])
                 self.assertEqual(evidence["login_checks"], checks)
 
+    def test_a_planning_preview_names_the_login_check_once_and_only_for_claude(self):
+        notice = "a private subscription check runs without the prompt"
+        for planner, reviewer, shown in [
+            (FABLE, ASTRA, 1), (SOL, FABLE, 1), (FABLE, OPUS, 1), (OPUS, "same", 1), (SOL, ASTRA, 0)
+        ]:
+            with self.subTest(planner=planner, reviewer=reviewer):
+                self.fresh()
+                lab = self.lab
+                lab.profiles(planner, reviewer)
+                window = lab.open()
+                window.draft(REVERSAL)
+                self.assertEqual(window.preview("b").count(notice), shown)
+                self.assertEqual((lab.calls(), lab.checks()), ([], []))
+
     def test_remember_defaults_without_authorizing_and_keep_local_choices(self):
         lab = self.lab
         settings = lab.config.read_text()

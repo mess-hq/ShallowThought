@@ -127,6 +127,9 @@ impl Job {
             let model = self.terms.assignments[index].model();
             let reply = ReadOnlyReply::collect(child, model, launch, || self.send(index));
 
+            #[cfg(test)]
+            crate::experiment::tests::checkpoint("perspective-replied");
+
             let mut state = self.lock()?;
             // Uncertain cleanup leaves this intent open for a person. The
             // siblings already running can still finish and be saved.
@@ -163,6 +166,9 @@ impl Job {
     // A login check can outlive a settings change or a cancellation. Save
     // that the prompt is leaving before the generation process gets it.
     fn send(&self, index: usize) -> Result<MutexGuard<'_, State>, Status> {
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("perspective-login");
+
         let mut state = self.lock().map_err(unavailable)?;
         self.ready()?;
         state

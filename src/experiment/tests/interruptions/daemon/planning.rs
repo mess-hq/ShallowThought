@@ -26,6 +26,29 @@ provider = "codex"
 model = "test-model"
 "#;
 
+const CLAUDE: &str = r#"
+version = 1
+worker = "claude"
+[providers.claude]
+executable = "planner"
+cli_version = "2.1.353"
+[agents.claude]
+provider = "claude"
+model = "claude-sonnet-4-6"
+"#;
+
+// Answers the login check, and records any call that carries a prompt.
+const LOGIN: &str = r#"#!/bin/sh
+set -eu
+case "$*" in
+    *"auth status --json")
+        printf 'checked\n' >> "$PATH/calls"
+        printf '%s' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"pro"}'
+        ;;
+    *) printf 'called\n' >> "$PATH/calls"; exit 3 ;;
+esac
+"#;
+
 fn setup() -> Fixture {
     let f = Fixture::new();
     f.configure(OPERATOR);

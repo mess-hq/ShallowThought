@@ -141,25 +141,22 @@ fn cancel_and_deadline_close_generation_and_review_to_late_results() {
     for cli in PROVIDERS {
         for cancel in [true, false] {
             for point in ["writing", "worker-handoff", "worker-accepted"] {
-                let f = setup(cli, false);
-
-                if !cancel {
-                    failures::short_budget(&f);
-                }
-
-                if point == "writing" {
-                    mode(&f, "hold");
-                }
-
-                let mut owner = f.serve(point);
-                let receipt = f.json(&cli.submit());
-                let id = receipt["run_id"].as_str().unwrap();
-
-                if point == "writing" {
-                    wait_for(&f, "writer.ready");
+                let hold = if point == "writing" {
+                    Hold::Provider {
+                        mode: "hold",
+                        marker: "writer.ready",
+                    }
                 } else {
-                    owner.checkpoint(point);
-                }
+                    Hold::Owner(point)
+                };
+
+                let (f, mut owner, receipt) = if cancel {
+                    hold.run(cli)
+                } else {
+                    hold.run_before_deadline(cli)
+                };
+
+                let id = receipt["run_id"].as_str().unwrap();
 
                 if cancel {
                     finish(&mut f.client(&format!("tho cancel {id}")), "");

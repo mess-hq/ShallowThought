@@ -4,29 +4,6 @@
 use super::*;
 use crate::experiment::planning::review::evaluator::Part;
 
-const CLAUDE: &str = r#"
-version = 1
-worker = "claude"
-[providers.claude]
-executable = "planner"
-cli_version = "2.1.353"
-[agents.claude]
-provider = "claude"
-model = "claude-sonnet-4-6"
-"#;
-
-// Answers the login check, and records any call that carries a prompt.
-const LOGIN: &str = r#"#!/bin/sh
-set -eu
-case "$*" in
-    *"auth status --json")
-        printf 'checked\n' >> "$PATH/calls"
-        printf '%s' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"pro"}'
-        ;;
-    *) printf 'called\n' >> "$PATH/calls"; exit 3 ;;
-esac
-"#;
-
 struct Approved {
     f: Fixture,
     home: std::path::PathBuf,
@@ -207,5 +184,42 @@ fn the_step_before_sending_derives_the_approval_and_settings_again() {
         a.assert_shows(&[reason, "Potentially billed 0"]);
         owner.stop(&a.f);
         a.f.calls(&["checked"]);
+    }
+}
+
+/// Only the saved mark separates a stopped login from a possible charge.
+#[test]
+fn an_owner_lost_around_the_send_is_accounted_for_and_never_repeated() {
+    for (point, calls, lost, accounted) in [
+        (
+            "evaluator-login",
+            &["checked"][..],
+            ["owner lost during the login check", "Potentially billed 0"],
+            "accounted for. It was lost during the login check",
+        ),
+        (
+            "evaluator-replied",
+            &["checked", "called"][..],
+            ["Its result and cost are unknown", "Potentially billed 1"],
+            "accounted for. Its result and cost stay unknown",
+        ),
+    ] {
+        let a = Approved::new();
+        a.f.configure(CLAUDE);
+        fs::write(a.f.root.path().join("planner"), LOGIN).unwrap();
+        let mut owner = a.f.serve(point);
+        a.prepare();
+        owner.checkpoint(point);
+        owner.crash();
+        a.assert_shows(&lost);
+        let mut next = a.f.serve("");
+        a.assert_shows(&lost);
+        let refusal = format!("evaluator call for {} holds the execution slot", a.draft);
+        finish(&mut a.f.client(SUBMIT), &refusal);
+        account(&a.f, &a.draft, true, "Accounting recorded");
+        a.assert_shows(&[accounted, lost[1]]);
+        assert!(approval(&a.home, &a.proposal).is_some());
+        next.stop(&a.f);
+        a.f.calls(calls);
     }
 }

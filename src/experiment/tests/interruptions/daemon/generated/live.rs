@@ -4,6 +4,7 @@
 mod auth;
 mod authority;
 mod evidence;
+mod hold;
 mod protocol;
 mod requirements;
 mod selection;
@@ -11,6 +12,7 @@ mod selection;
 use super::*;
 use crate::experiment::store::Managed;
 use Cli::{Claude, Codex};
+use hold::Hold;
 
 const SUBMIT: &str = "tho run propose --project draft/tho.toml --environment codex.toml --allow-codex --out result --detach --json";
 const PLAN: &str = "tho plan propose --project draft/tho.toml --environment codex.toml";
@@ -238,6 +240,11 @@ fn check_command(cli: Cli, f: &Fixture, go: bool) {
             ]
         ),
         Claude => {
+            // Neither workspace contains the other, and only one remains.
+            let [check, model] =
+                ["status-dir", "worker-dir"].map(|name| PathBuf::from(&read_log(f, name)[0]));
+            assert!(!check.starts_with(&model) && !model.starts_with(&check));
+            assert!(!check.exists() && model.exists());
             assert_eq!(
                 read_log(f, "status-argv"),
                 [

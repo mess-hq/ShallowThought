@@ -98,8 +98,21 @@ fn announced(child: &mut Child, point: &str) {
 }
 
 fn kill(mut child: Child) {
+    crash(&mut child);
+}
+
+/// Kills a child without letting the checkpoint that holds it continue.
+///
+/// `wait` closes the child's input before it waits. On a busy Mac the held
+/// checkpoint can read that end of input before the signal takes effect, and
+/// panic. If it holds the serving thread, the daemon then unwinds and removes
+/// its socket like one that was asked to stop, and a waiting client rightly
+/// starts a replacement. Keep the input open until the child is gone.
+fn crash(child: &mut Child) {
+    let input = child.stdin.take();
     child.kill().unwrap();
     assert_eq!(child.wait().unwrap().signal(), Some(9));
+    drop(input);
 }
 
 fn finish(cmd: &mut Command, expected: &str) {

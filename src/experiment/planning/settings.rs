@@ -79,8 +79,7 @@ impl Recipient {
         let (name, op, executable) = preview.preferences.operator(seat, path)?;
         let runtime = op.runtime().map_err(invalid)?;
 
-        if runtime.read_only().is_none() || !launch.matches(&runtime, preview.preferences.seconds())
-        {
+        if runtime.policy().is_none() || !launch.matches(&runtime, preview.preferences.seconds()) {
             return Err(changed());
         }
 
@@ -99,7 +98,7 @@ impl Recipient {
 
     pub fn valid(&self) -> bool {
         profile_name(&self.profile)
-            && self.runtime.read_only().is_some()
+            && self.runtime.policy().is_some()
             && self.runtime.valid()
             && sha256(&self.launch_sha256)
     }
@@ -177,7 +176,7 @@ impl Settings {
             self.profile.is_empty() && self.reviewer.is_none() && self.runtime.legacy_planner()
         } else {
             profile_name(&self.profile)
-                && self.runtime.read_only().is_some()
+                && self.runtime.policy().is_some()
                 && self.runtime.valid()
                 && (need == Need::Both) == self.reviewer.is_some()
                 && self.reviewer.as_ref().is_none_or(|r| {
@@ -227,8 +226,7 @@ impl Settings {
             .collect();
         let checks = std::iter::once(&self.runtime)
             .chain(self.reviewer.iter().map(|r| &r.runtime))
-            .filter_map(Runtime::read_only)
-            .filter_map(|info| info.login_check);
+            .filter_map(|runtime| runtime.policy()?.disclosure());
 
         for check in checks {
             if !lines.iter().any(|line| line == check) {

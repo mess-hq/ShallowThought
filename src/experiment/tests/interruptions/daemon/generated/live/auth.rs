@@ -106,6 +106,11 @@ fn only_a_fresh_subscription_check_can_release_the_prompt() {
         ),
         "requires",
     );
+    finish(
+        &mut f.client(&PREFLIGHT.replace("claude", "codex")),
+        "Codex has no built-in login check",
+    );
+    assert!(read_log(&f, "workers").is_empty());
     assert!(read_log(&f, "preflights").is_empty());
     finish(f.client(PREFLIGHT).env("USER", "private-marker"), "");
     assert_eq!(read_log(&f, "preflights"), ["status"]);
@@ -144,25 +149,22 @@ fn only_a_fresh_subscription_check_can_release_the_prompt() {
 }
 
 fn interrupt_check(cancel: bool, during: bool) {
-    let f = setup(Claude, false);
-
-    if !cancel {
-        failures::short_budget(&f);
-    }
-
-    if during {
-        mode(&f, "check-hold");
-    }
-
-    let mut owner = f.serve(if during { "" } else { "worker-preflight" });
-    let receipt = f.json(&Claude.submit());
-    let id = receipt["run_id"].as_str().unwrap();
-
-    if during {
-        wait_for(&f, "status.ready");
+    let hold = if during {
+        Hold::Provider {
+            mode: "check-hold",
+            marker: "status.ready",
+        }
     } else {
-        owner.checkpoint("worker-preflight");
-    }
+        Hold::Owner("worker-preflight")
+    };
+
+    let (f, mut owner, receipt) = if cancel {
+        hold.run(Claude)
+    } else {
+        hold.run_before_deadline(Claude)
+    };
+
+    let id = receipt["run_id"].as_str().unwrap();
 
     if cancel {
         finish(&mut f.client(&format!("tho cancel {id}")), "");
