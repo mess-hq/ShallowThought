@@ -1,0 +1,299 @@
+//! One owned process from launch to confirmed cleanup. The leader is reaped
+//! only after its group was signalled, so its ID cannot pass to another
+//! process first. Whatever cannot be confirmed is reported as uncertain.
+
+use std::io;
+use std::os::unix::process::ExitStatusExt;
+use std::process::Child;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use thiserror::Error;
+
+use super::Control;
+use super::backend::{Backend, Event, Usage};
+use super::evidence::describe;
+use super::streams::Streams;
+
+const TICK: Duration = Duration::from_millis(5);
+/// How long each stage of stopping may take. Giving up blocks the runner for
+/// good, so this is patient. A confirmed stop returns at once.
+pub(super) const GRACE: Duration = Duration::from_secs(5);
+
+/// Why one launch stopped.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub(super) enum End {
+    #[error("exit {0}")]
+    Exit(i32),
+    #[error("signal {0}")]
+    Signal(i32),
+    #[error("wall limit reached")]
+    Timeout,
+    #[error("CPU limit exceeded")]
+    Cpu,
+    #[error("memory limit exceeded")]
+    Memory,
+    #[error("scratch limit exceeded")]
+    Scratch,
+    #[error("output limit exceeded")]
+    Output,
+    #[error("cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Io(String),
+    #[error("the launcher stopped before the program: {0}")]
+    Unlaunched(String),
+    #[error("uncertain: {0}")]
+    Uncertain(String),
+}
+
+/// What remains of the phase budget for this launch.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Budget {
+    pub deadline: Instant,
+    pub cpu: Duration,
+    pub memory_bytes: u64,
+}
+
+impl Budget {
+    fn exceeded(&self, usage: Option<Usage>) -> Option<End> {
+        let usage = usage?;
+
+        if usage.cpu > self.cpu {
+            Some(End::Cpu)
+        } else if usage.peak_bytes > self.memory_bytes {
+            Some(End::Memory)
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) struct Settled {
+    pub end: End,
+    pub reached: Option<bool>,
+    pub usage: Option<Usage>,
+    /// When the outcome was decided. Cleanup comes after.
+    pub ended: Instant,
+    pub cleanup: Duration,
+}
+
+struct Watched {
+    /// `None` when the leader exited within its limits.
+    stop: Option<End>,
+    usage: Option<Usage>,
+    ended: Instant,
+}
+
+struct Released {
+    code: Option<i32>,
+    signal: Option<i32>,
+    reached: Option<bool>,
+    usage: Option<Usage>,
+}
+
+pub(super) fn settle<B: Backend>(
+    backend: &B,
+    mut child: Child,
+    budget: &Budget,
+    control: &Control<'_>,
+    streams: &mut Streams,
+) -> Settled {
+    let pid = Pid::from_child(&child);
+    backend.observe(Event::Started(pid));
+
+    let mut watched = match streams.attach(&mut child) {
+        Ok(()) => watch(backend, pid, budget, control, streams),
+        Err(e) => Ok(Watched {
+            stop: Some(End::Io(describe(&e))),
+            usage: None,
+            ended: Instant::now(),
+        }),
+    };
+
+    let stopping = Instant::now();
+
+    let released = match &watched {
+        Ok(_) => release(backend, &mut child, pid, streams),
+        // Another reaper took the leader. Its ID may already name a process
+        // that is not ours, so signal nothing.
+        Err(e) => Err(io::Error::other(format!("lost the child process: {e}"))),
+    };
+
+    let cleanup = stopping.elapsed();
+
+    let (end, reached, last) = match released {
+        Ok(released) => {
+            let stop = watched
+                .as_mut()
+                .ok()
+                .and_then(|watched| watched.stop.take());
+            let end = decide(stop, &released, budget, streams);
+            (end, released.reached, released.usage)
+        }
+        Err(e) => {
+            // Keep what already arrived. Nobody can say the rest is complete.
+            let _ = streams.pump();
+            streams.abandon();
+            (End::Uncertain(describe(&e)), None, None)
+        }
+    };
+
+    Settled {
+        end,
+        reached,
+        usage: last.or(watched.as_ref().ok().and_then(|watched| watched.usage)),
+        ended: watched.map_or(stopping, |watched| watched.ended),
+        cleanup,
+    }
+}
+
+// An error means the child is no longer ours to wait for.
+fn watch<B: Backend>(
+    backend: &B,
+    pid: Pid,
+    budget: &Budget,
+    control: &Control<'_>,
+    streams: &mut Streams,
+) -> Result<Watched, Errno> {
+    let mut running = false;
+    let mut seen = 0;
+
+    loop {
+        let done = exited(pid)?;
+        let pumped = streams.pump();
+
+        if !running && matches!(backend.reached(pid), Ok(true)) {
+            running = true;
+            backend.observe(Event::Running(pid));
+        }
+
+        if streams.stdout.bytes.len() > seen {
+            seen = streams.stdout.bytes.len();
+            backend.observe(Event::Output(&streams.stdout.bytes));
+        }
+
+        let usage = backend.usage(pid);
+        let ended = Instant::now();
+        let known = usage.as_ref().ok().copied().flatten();
+
+        // A finished program is reported as finished even if a cancellation
+        // arrived meanwhile. Exceeding a limit always counts against it.
+        let stop = if let Err(e) = pumped {
+            Some(End::Io(describe(&e)))
+        } else if streams.truncated() {
+            Some(End::Output)
+        } else if ended >= budget.deadline {
+            Some(End::Timeout)
+        } else if let Err(e) = usage {
+            Some(End::Io(format!(
+                "cannot measure the program: {}",
+                describe(&e)
+            )))
+        } else if let Some(end) = budget.exceeded(known) {
+            Some(end)
+        } else if !done && control.cancel.load(Ordering::Relaxed) {
+            Some(End::Cancelled)
+        } else {
+            None
+        };
+
+        if done || stop.is_some() {
+            return Ok(Watched {
+                stop,
+                usage: known,
+                ended,
+            });
+        }
+
+        thread::sleep(TICK);
+    }
+}
+
+// macOS also answers for a stopped child, although only exits were asked for.
+// A program that stops itself is still running and still owes an ending.
+fn exited(pid: Pid) -> Result<bool, Errno> {
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+
+    loop {
+        match waitid(WaitId::Pid(pid), options) {
+            Err(Errno::INTR) => {}
+            Err(e) => return Err(e),
+            Ok(status) => {
+                return Ok(status.is_some_and(|s| s.exited() || s.killed() || s.dumped()));
+            }
+        }
+    }
+}
+
+// Stop the whole group, then prove it. The unreaped leader keeps both its ID
+// and its final accounting until everything has been read from it.
+fn release<B: Backend>(
+    backend: &B,
+    child: &mut Child,
+    pid: Pid,
+    streams: &mut Streams,
+) -> io::Result<Released> {
+    let killed = kill_process_group(pid, Signal::KILL);
+    let until = Instant::now() + GRACE;
+
+    if killed.is_err() && !exited(pid)? {
+        let _ = child.kill();
+    }
+
+    while !exited(pid)? {
+        if Instant::now() >= until {
+            return Err(io::Error::other("the process did not stop"));
+        }
+
+        thread::sleep(TICK);
+    }
+
+    let reached = backend.reached(pid).ok();
+    let usage = backend.usage(pid).ok().flatten();
+    let exit = child.wait()?;
+    backend.confirm(killed, pid)?;
+    streams.close(GRACE)?;
+    Ok(Released {
+        code: exit.code(),
+        signal: exit.signal(),
+        reached,
+        usage,
+    })
+}
+
+fn decide(stop: Option<End>, released: &Released, budget: &Budget, streams: &Streams) -> End {
+    if streams.truncated() {
+        return End::Output;
+    }
+
+    if let Some(stop) = stop {
+        return stop;
+    }
+
+    let exit = match (released.code, released.signal) {
+        (Some(code), _) => End::Exit(code),
+        (None, signal) => End::Signal(signal.unwrap_or_default()),
+    };
+
+    match released.reached {
+        // The status would describe the launcher and must not pass for the
+        // program's own.
+        Some(false) => return End::Unlaunched(exit.to_string()),
+        None => return End::Uncertain("cannot tell which program exited".into()),
+        Some(true) => {}
+    }
+
+    // The kernel stops a program at these limits with a signal of its own.
+    let full = released
+        .usage
+        .is_some_and(|usage| usage.peak_bytes >= budget.memory_bytes);
+    match exit {
+        End::Signal(libc::SIGKILL) if full => End::Memory,
+        End::Signal(libc::SIGXFSZ) => End::Scratch,
+        exit => exit,
+    }
+}

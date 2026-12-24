@@ -1,0 +1,238 @@
+//! How each ending and each limit is recorded, for both phases.
+
+use std::time::Duration;
+
+use super::super::backend::Usage;
+use super::super::record::{Cleanup, Status};
+use super::double::Bench;
+use super::{CLEAN, at_least_one, ending};
+
+const CONFIRMED: Cleanup = Cleanup::Confirmed;
+const LIMITED: (Status, Option<i32>, Cleanup) = (Status::ResourceLimit, None, CONFIRMED);
+
+#[test]
+fn one_build_serves_separate_runs_and_is_then_disposed_of() {
+    let source = "/bin/cat; /bin/cat scratch >&2; echo used > scratch";
+    let mut bench = Bench::new(&[source]);
+    let built = bench.build("b1", source);
+    let artifact = built.artifact.unwrap();
+    assert_eq!(ending(&built.record), CLEAN);
+    assert_eq!(
+        built.record.artifact_sha256.as_ref(),
+        Some(&artifact.sha256)
+    );
+    assert_eq!(built.record.input_sha256, None);
+    assert_eq!(built.evidence.launches.len(), 2);
+
+    for (attempt, input) in [("r1", r#"{"n":0}"#), ("r2", r#"{"n":1}"#)] {
+        let ran = bench.run(attempt, &artifact, input);
+        assert_eq!(ending(&ran.record), CLEAN);
+        assert_eq!(ran.record.stdout, input.as_bytes());
+        // The second run would show what the first one left in scratch.
+        assert_eq!(ran.record.stderr, b"");
+        assert_eq!(ran.record.source_sha256, built.record.source_sha256);
+        assert_eq!(ran.record.artifact_sha256, built.record.artifact_sha256);
+        assert_eq!(ran.evidence.scratch_bytes, Some(5));
+        assert_eq!(bench.leftovers(), 0);
+    }
+
+    assert_eq!(bench.launches(), 4);
+    let path = artifact.path();
+    artifact.dispose().unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn exits_signals_and_raw_bytes_are_recorded_as_they_happened() {
+    let cases = [
+        (r"printf '\377'", CLEAN, &[255][..]),
+        (
+            r"printf no; exit 7",
+            (Status::Exit, Some(7), CONFIRMED),
+            b"no",
+        ),
+        (
+            r"printf no; kill -TERM $$",
+            (Status::Signal, Some(15), CONFIRMED),
+            b"no",
+        ),
+    ];
+
+    for (source, expected, stdout) in cases {
+        let mut bench = Bench::new(&[source]);
+        let artifact = bench.artifact("b1", source);
+        let ran = bench.run("r1", &artifact, "{}");
+        assert_eq!(ending(&ran.record), expected, "{source}");
+        assert_eq!(ran.record.stdout, stdout, "{source}");
+        assert!(!ran.record.truncated);
+        // The double never measures. Unknown is null, not zero.
+        assert_eq!((ran.record.cpu_ms, ran.record.peak_bytes), (None, None));
+    }
+}
+
+#[test]
+fn a_failed_step_of_a_build_leaves_no_handle() {
+    for (source, launches) in [
+        ("#compile echo undefined; exit 2", 1),
+        ("#link echo undefined; exit 2", 2),
+    ] {
+        let mut bench = Bench::new(&[source]);
+        let built = bench.build("b1", source);
+        assert_eq!(ending(&built.record), (Status::Exit, Some(2), CONFIRMED));
+        assert_eq!(built.record.stdout, b"undefined\n");
+        assert_eq!(built.record.artifact_sha256, None);
+        assert!(built.artifact.is_none());
+        assert_eq!(bench.launches(), launches);
+        assert_eq!(bench.leftovers(), 0);
+    }
+
+    // A linker that claims success without a program.
+    let source = "#link exit 0";
+    let mut bench = Bench::new(&[source]);
+    let built = bench.build("b1", source);
+    assert_eq!(ending(&built.record), (Status::IoError, None, CONFIRMED));
+    assert!(built.artifact.is_none());
+}
+
+#[test]
+fn a_stream_at_its_cap_is_whole_and_one_byte_more_is_not() {
+    for redirect in ["", ">&2"] {
+        for (count, status) in [(4096, Status::Exit), (4097, Status::OutputLimit)] {
+            let run = format!("printf '%0{count}d' 0 {redirect}");
+            let compile = format!("#compile {run}");
+            let mut bench = Bench::new(&[&run, &compile]);
+            let built = bench.build("b1", &compile).record;
+            let artifact = bench.artifact("b2", &run);
+            let ran = bench.run("r1", &artifact, "{}").record;
+
+            for record in [built, ran] {
+                let stream = if redirect.is_empty() {
+                    &record.stdout
+                } else {
+                    &record.stderr
+                };
+
+                assert_eq!(record.status, status, "{count} {redirect}");
+                assert!(stream.len() == 4096 && stream.iter().all(|byte| *byte == b'0'));
+                assert_eq!(record.truncated, count > 4096);
+                assert_eq!(record.cleanup, CONFIRMED);
+            }
+        }
+    }
+
+    // A generous request still stops at the contract's own cap.
+    let source = "printf '%065537d' 0";
+    let mut bench = Bench::new(&[source]);
+    bench.limits.stdout_bytes = at_least_one(1 << 20);
+    let artifact = bench.artifact("b1", source);
+    let ran = bench.run("r1", &artifact, "{}");
+    assert_eq!(ran.record.status, Status::OutputLimit);
+    assert_eq!(ran.record.stdout.len(), 65_536);
+    assert_eq!(ran.record.limits.stdout_bytes.get(), 1 << 20);
+    assert_eq!(ran.evidence.effective.unwrap().stdout_bytes.get(), 65_536);
+}
+
+#[test]
+fn a_timeout_keeps_a_convincing_answer_and_stays_a_timeout() {
+    let source = r#"printf '{"checks":[]}'; exec /bin/sleep 60"#;
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    bench.limits.wall_ms = at_least_one(2_000);
+    let ran = bench.run("r1", &artifact, "{}").record;
+    assert_eq!(ending(&ran), (Status::Timeout, None, CONFIRMED));
+    assert_eq!(ran.stdout, br#"{"checks":[]}"#);
+    assert!(!ran.truncated && ran.elapsed_ms >= 2_000);
+}
+
+#[test]
+fn a_program_that_stops_itself_is_not_taken_for_finished() {
+    let source = "echo ready; kill -STOP $$; echo resumed";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    bench.limits.wall_ms = at_least_one(1_000);
+    let ran = bench.run("r1", &artifact, "{}").record;
+    assert_eq!(ending(&ran), (Status::Timeout, None, CONFIRMED));
+    assert_eq!(ran.stdout, b"ready\n");
+}
+
+#[test]
+fn measured_use_beyond_a_limit_stops_the_program() {
+    let hang = "exec /bin/sleep 60";
+    let compile = "#compile exec /bin/sleep 60";
+
+    let usage = |seconds, peak_bytes| {
+        Some(Usage {
+            cpu: Duration::from_secs(seconds),
+            peak_bytes,
+        })
+    };
+
+    for (used, reason) in [
+        (usage(11, 1), "CPU limit exceeded"),
+        (usage(1, 65 << 20), "memory limit exceeded"),
+    ] {
+        let mut bench = Bench::new(&[hang, compile]);
+        let artifact = bench.artifact("b1", hang);
+        bench.runner.backend.usage.set(used);
+        let built = bench.build("b2", compile);
+        let ran = bench.run("r1", &artifact, "{}");
+        assert!(built.artifact.is_none());
+
+        for (record, evidence) in [(built.record, built.evidence), (ran.record, ran.evidence)] {
+            assert_eq!(ending(&record), LIMITED);
+            assert_eq!(evidence.launches[0].end, reason);
+            assert_eq!(record.peak_bytes, used.map(|used| used.peak_bytes));
+        }
+    }
+}
+
+#[test]
+fn both_launches_of_a_build_draw_on_one_cpu_budget() {
+    let source = "exit 0";
+    let mut bench = Bench::new(&[source]);
+    // Six of ten seconds each. Neither launch exceeds the limit alone.
+    bench.runner.backend.usage.set(Some(Usage {
+        cpu: Duration::from_secs(6),
+        peak_bytes: 1,
+    }));
+    let built = bench.build("b1", source);
+    assert_eq!(ending(&built.record), LIMITED);
+    assert_eq!(built.record.cpu_ms, Some(12_000));
+    assert_eq!(bench.launches(), 2);
+}
+
+#[test]
+fn losing_a_required_measurement_stops_the_program() {
+    let source = "exec /bin/sleep 60";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    bench.runner.backend.unmeasurable.set(true);
+    let ran = bench.run("r1", &artifact, "{}");
+    assert_eq!(ending(&ran.record), (Status::IoError, None, CONFIRMED));
+    assert_eq!(ran.record.cpu_ms, None);
+}
+
+#[test]
+fn the_kernel_bounds_scratch_for_the_whole_phase() {
+    // Replace the shell, which would catch the signal and report an exit.
+    let fill = "exec /bin/cat > scratch";
+    let half = format!(
+        "#compile /bin/cat evaluator.go > main.a; exit 0\n\
+         #link exec /bin/cat evaluator.go > linked\n{}",
+        "#".repeat(600)
+    );
+    let mut bench = Bench::new(&[fill, &half]);
+    let artifact = bench.artifact("b1", fill);
+    bench.limits.scratch_bytes = at_least_one(1000);
+    let ran = bench.run("r1", &artifact, &" ".repeat(1000));
+    assert_eq!(ending(&ran.record), CLEAN);
+    let ran = bench.run("r2", &artifact, &" ".repeat(1001));
+    assert_eq!(ending(&ran.record), LIMITED);
+    assert_eq!(ran.evidence.scratch_bytes, Some(1000));
+
+    // The object file already took more than half of the budget.
+    let built = bench.build("b2", &half);
+    assert_eq!(ending(&built.record), LIMITED);
+    assert_eq!(built.evidence.launches.len(), 2);
+    assert_eq!(built.evidence.scratch_bytes, Some(1000));
+}

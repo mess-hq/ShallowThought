@@ -1,0 +1,20 @@
+(version 1)
+(deny default)
+; Only the launcher may start the program. The program itself can neither
+; fork nor exec, so it cannot shed the memory limit by replacing its image.
+(allow process-exec (require-all
+    (process-path "/usr/bin/sandbox-exec")
+    (literal "/usr/sbin/taskpolicy")))
+(allow process-exec (require-all
+    (process-path "/usr/sbin/taskpolicy")
+    (literal (param "PROGRAM"))))
+(allow file-read* (literal "/usr/sbin/taskpolicy") (literal (param "PROGRAM")))
+; dyld opens the root directory. The Go runtime needs these two values.
+(allow file-read-data (literal "/"))
+(allow sysctl-read (sysctl-name "hw.ncpu") (sysctl-name "hw.pagesize_compat"))
+; This phase's own files, with one existing file open for writing. Creating,
+; renaming and unlinking stay denied, so RLIMIT_FSIZE bounds all of scratch.
+(allow file-read* (subpath (param "PHASE")))
+(allow file-write-data (literal (param "WRITABLE")))
+; The pinned standard library, compiled ahead of time.
+(allow file-read* (subpath (param "STD")))

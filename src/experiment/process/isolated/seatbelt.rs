@@ -1,0 +1,249 @@
+//! macOS on Apple silicon. `sandbox-exec` applies a deny-by-default Seatbelt
+//! policy, `taskpolicy` adds a fatal memory limit, then the program replaces
+//! both in the same process. The supervisor holds it to CPU and wall time.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::mem::{MaybeUninit, size_of};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use rustix::process::Pid;
+
+use super::Control;
+use super::admission::{Refusal, live};
+use super::backend::{Backend, Launch, PROGRAM, Usage};
+use super::evidence::{self, describe};
+use super::policy;
+use super::record::{Mode, Phase};
+use super::toolchain::file_sha256;
+use crate::experiment::private_dir;
+
+const SANDBOX: &str = "/usr/bin/sandbox-exec";
+const LIMITER: &str = "/usr/sbin/taskpolicy";
+/// A system program that opens the files it is given and nothing else.
+const PROBE: &str = "/bin/cat";
+const PROBE_BUDGET: Duration = Duration::from_secs(10);
+const MIB: u64 = 1024 * 1024;
+
+pub(super) struct Seatbelt;
+
+impl Backend for Seatbelt {
+    fn mode(&self) -> Mode {
+        Mode::Isolated
+    }
+
+    fn policy(&self) -> String {
+        policy::identity()
+    }
+
+    fn controls(&self) -> Vec<evidence::Control> {
+        policy::CONTROLS.to_vec()
+    }
+
+    fn components(&self) -> io::Result<Vec<evidence::Component>> {
+        [SANDBOX, LIMITER]
+            .into_iter()
+            .map(|name| {
+                Ok(evidence::Component {
+                    name,
+                    sha256: file_sha256(Path::new(name))?,
+                })
+            })
+            .collect()
+    }
+
+    fn preflight(&self, phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal> {
+        for tool in [SANDBOX, LIMITER, PROBE] {
+            let meta = fs::metadata(tool)
+                .map_err(|e| Refusal::Enforcement(format!("{tool}: {}", e.kind())))?;
+
+            if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+                return Err(Refusal::Enforcement(format!("{tool} is not a system file")));
+            }
+        }
+
+        probe(phase, home, control)
+    }
+
+    fn command(&self, launch: &Launch<'_>) -> io::Result<Command> {
+        let program = launch.dir.canonicalize()?.join(PROGRAM);
+        // A relative name keeps the private directory out of raw output.
+        let name = Path::new(".").join(PROGRAM);
+        sandboxed(launch, &program, name.as_os_str())
+    }
+
+    fn reached(&self, pid: Pid) -> io::Result<bool> {
+        let info = process_info(pid)?;
+        let name = info.pbi_comm.iter().map(|&c| c.cast_unsigned());
+        Ok(name.take_while(|&byte| byte != 0).eq(PROGRAM.bytes()))
+    }
+
+    fn usage(&self, pid: Pid) -> io::Result<Option<Usage>> {
+        let mut info = MaybeUninit::<libc::rusage_info_v4>::zeroed();
+        // SAFETY: The buffer has the size of the requested flavor. The call
+        // takes any process ID and reports one that does not exist.
+        let status = unsafe {
+            libc::proc_pid_rusage(
+                pid.as_raw_nonzero().get(),
+                libc::RUSAGE_INFO_V4,
+                info.as_mut_ptr().cast(),
+            )
+        };
+
+        if status != 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        // SAFETY: The structure holds only integers, was zeroed and the
+        // successful call filled it.
+        let info = unsafe { info.assume_init() };
+        Ok(Some(Usage {
+            cpu: elapsed(info.ri_user_time.saturating_add(info.ri_system_time))?,
+            peak_bytes: info.ri_lifetime_max_phys_footprint,
+        }))
+    }
+}
+
+fn sandboxed(launch: &Launch<'_>, program: &Path, name: &OsStr) -> io::Result<Command> {
+    let dir = launch.dir.canonicalize()?;
+    let mut paths = vec![
+        ("PROGRAM", program),
+        ("PHASE", &dir),
+        ("WRITABLE", launch.writable),
+    ];
+    paths.extend(launch.library.map(|library| ("STD", library)));
+
+    let mut command = Command::new(SANDBOX);
+
+    for (parameter, path) in paths {
+        let mut value = OsString::from(parameter);
+        value.push("=");
+        value.push(path);
+        command.arg("-D").arg(value);
+    }
+
+    command
+        .args(["-p", policy::profile(launch.phase), LIMITER, "-m"])
+        .arg((launch.memory_bytes / MIB).to_string())
+        .arg(name)
+        .args(launch.args);
+    Ok(command)
+}
+
+// Show that the policy loads and holds on this host before trusting it with a
+// program. One system program must read its own file and fail on a canary next
+// to its directory. No workload byte is involved.
+fn probe(phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal> {
+    let host = |e: io::Error| Refusal::Host(describe(&e));
+    let dir = private_dir(home).map_err(host)?;
+    let canary = private_dir(home).map_err(host)?;
+    let inside = dir.path().join("inside");
+    let outside = canary.path().join("outside");
+    fs::write(&inside, "inside").map_err(host)?;
+    fs::write(&outside, "outside").map_err(host)?;
+
+    let mut command = sandboxed(
+        &Launch {
+            phase,
+            dir: dir.path(),
+            args: &[inside.clone().into(), outside.into()],
+            writable: &inside,
+            library: Some(dir.path()),
+            memory_bytes: 64 * MIB,
+        },
+        Path::new(PROBE),
+        OsStr::new(PROBE),
+    )
+    .map_err(host)?;
+    command
+        .current_dir(dir.path())
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0);
+
+    live(control)?;
+    let mut child = command.spawn().map_err(host)?;
+    let until = control.deadline.min(Instant::now() + PROBE_BUDGET);
+
+    // The only output is a few bytes, so the pipe cannot fill up meanwhile.
+    while child.try_wait().map_err(host)?.is_none() {
+        if let Err(refusal) = live(control).and(if Instant::now() < until {
+            Ok(())
+        } else {
+            Err(Refusal::Enforcement("the policy probe hung".into()))
+        }) {
+            // A single system process that cannot fork.
+            let _ = child.kill();
+            child.wait().map_err(host)?;
+            return Err(refusal);
+        }
+
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let output = child.wait_with_output().map_err(host)?;
+
+    if output.stdout != b"inside" || output.status.code() != Some(1) {
+        return Err(Refusal::Enforcement(format!(
+            "the policy probe ended with {} after {} bytes",
+            output.status,
+            output.stdout.len()
+        )));
+    }
+
+    Ok(())
+}
+
+fn process_info(pid: Pid) -> io::Result<libc::proc_bsdinfo> {
+    /// Also look among children that exited and await their parent.
+    const ZOMBIES: u64 = 1;
+
+    let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).map_err(io::Error::other)?;
+    // SAFETY: The buffer has exactly the size passed along with it. The call
+    // takes any process ID and reports one that does not exist.
+    let filled = unsafe {
+        libc::proc_pidinfo(
+            pid.as_raw_nonzero().get(),
+            libc::PROC_PIDTBSDINFO,
+            ZOMBIES,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+
+    if filled != size {
+        return Err(io::Error::last_os_error());
+    }
+
+    // SAFETY: The structure holds only integers, was zeroed and the call
+    // reported it as completely filled.
+    Ok(unsafe { info.assume_init() })
+}
+
+// Process times come in ticks of the Mach clock.
+#[expect(
+    deprecated,
+    reason = "libc points to another crate for these two integers"
+)]
+fn elapsed(ticks: u64) -> io::Result<Duration> {
+    let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+    // SAFETY: The call only writes the two integers it is given.
+    let status = unsafe { libc::mach_timebase_info(&raw mut base) };
+
+    if status != 0 || base.denom == 0 {
+        return Err(io::Error::other("the process clock has no known unit"));
+    }
+
+    let nanos = u128::from(ticks) * u128::from(base.numer) / u128::from(base.denom);
+    Ok(Duration::from_nanos(
+        u64::try_from(nanos).unwrap_or(u64::MAX),
+    ))
+}

@@ -1,0 +1,295 @@
+//! One attempt at one phase: a private directory, one or two launches against
+//! a single budget, then cleanup. The directory outlives an uncertain ending
+//! so that somebody can still look at it.
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+
+use super::Control;
+use super::admission::{Refusal, live, wall};
+use super::backend::{Backend, Launch, PROGRAM};
+use super::confine::confine;
+use super::evidence::{self, Evidence, describe};
+use super::record::{Cleanup, Limits, Observation, Phase, Status};
+use super::streams::Streams;
+use super::supervise::{Budget, End, settle};
+use super::toolchain::file_sha256;
+use crate::experiment::private_dir;
+
+/// One program to stage and launch.
+pub(super) struct Step<'a> {
+    pub name: &'static str,
+    pub program: PathBuf,
+    /// Checked on the staged copy, so the bytes that run are the bytes named.
+    pub sha256: &'a str,
+    /// Where the program comes from, should its bytes have changed.
+    pub origin: &'static str,
+    pub args: Vec<OsString>,
+    pub writable: &'static str,
+    pub library: Option<&'a Path>,
+    pub stdin: Option<File>,
+}
+
+/// What the record states and what a reviewer needs beside it.
+pub(super) struct Outcome {
+    pub observation: Observation,
+    pub evidence: Evidence,
+}
+
+pub(super) struct Attempt<'a, B> {
+    backend: &'a B,
+    control: &'a Control<'a>,
+    phase: Phase,
+    limits: Limits,
+    dir: TempDir,
+    streams: Streams,
+    launches: Vec<evidence::Launch>,
+    writable: Vec<&'static str>,
+    cpu: Option<Duration>,
+    span: Option<(Instant, Instant)>,
+}
+
+impl<'a, B: Backend> Attempt<'a, B> {
+    pub fn open(
+        backend: &'a B,
+        control: &'a Control<'a>,
+        phase: Phase,
+        limits: Limits,
+        home: &Path,
+    ) -> io::Result<Self> {
+        Ok(Self {
+            backend,
+            control,
+            phase,
+            limits,
+            dir: private_dir(home)?,
+            streams: Streams::new(&limits),
+            launches: vec![],
+            writable: vec![],
+            cpu: Some(Duration::ZERO),
+            span: None,
+        })
+    }
+
+    pub fn dir(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Add one read-only input for the program.
+    pub fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let path = self.dir().join(name);
+        fs::write(&path, bytes)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o400))
+    }
+
+    /// Run one program to its end. A refusal means that this step launched
+    /// nothing. An earlier step of the same phase may have.
+    pub fn launch(&mut self, step: Step<'_>) -> Result<End, Refusal> {
+        let host = |e: io::Error| Refusal::Host(describe(&e));
+        self.stage(&step)?;
+        let writable = self.scratch(step.writable).map_err(host)?;
+
+        let mut command = self
+            .backend
+            .command(&Launch {
+                phase: self.phase,
+                dir: self.dir(),
+                args: &step.args,
+                writable: &writable,
+                library: step.library,
+                memory_bytes: self.limits.memory_bytes.get(),
+            })
+            .map_err(host)?;
+        command
+            .current_dir(self.dir())
+            .env_clear()
+            .stdin(step.stdin.map_or_else(Stdio::null, Stdio::from))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let used = self.used().map_err(host)?;
+        let scratch = self.limits.scratch_bytes.get().saturating_sub(used);
+        confine(&mut command, scratch).map_err(host)?;
+
+        live(self.control)?;
+        let start = Instant::now();
+        let child = command.spawn().map_err(host)?;
+        Ok(self.settle(step.name, child, start))
+    }
+
+    /// Release the phase directory and state what is known.
+    pub fn finish(mut self, last: Result<End, Refusal>) -> Outcome {
+        let scratch_bytes = self.used().ok();
+        let mut refusal = last.as_ref().err().map(ToString::to_string);
+        let (mut status, mut code, mut cleanup) = self.conclude(&last);
+
+        if status == Status::Unavailable && refusal.is_none() {
+            refusal = Some(self.launcher_refusal());
+        }
+
+        let (launches, limits) = (self.launches, self.limits);
+
+        if cleanup == Cleanup::Unknown {
+            self.dir.disable_cleanup(true);
+        } else if let Err(e) = self.dir.close() {
+            refusal = Some(format!("cannot release scratch: {}", describe(&e)));
+            (status, code, cleanup) = (Status::Uncertain, None, Cleanup::Unknown);
+        }
+
+        let observation = if cleanup == Cleanup::NotStarted {
+            Observation::refused(status)
+        } else {
+            Observation {
+                status,
+                code,
+                cleanup,
+                truncated: self.streams.truncated(),
+                elapsed_ms: self
+                    .span
+                    .map_or(0, |(start, end)| millis(end.duration_since(start))),
+                // One unmeasured launch leaves the whole phase unknown.
+                cpu_ms: self.cpu.map(millis),
+                peak_bytes: launches
+                    .iter()
+                    .map(|launch| launch.peak_bytes)
+                    .try_fold(0, |peak, bytes| Some(bytes?.max(peak))),
+                stdout: self.streams.stdout.bytes,
+                stderr: self.streams.stderr.bytes,
+            }
+        };
+
+        Outcome {
+            observation,
+            evidence: Evidence {
+                refusal,
+                effective: Some(limits),
+                launches,
+                scratch_bytes,
+                retained: cleanup == Cleanup::Unknown,
+                ..Evidence::default()
+            },
+        }
+    }
+
+    fn conclude(&self, last: &Result<End, Refusal>) -> (Status, Option<i32>, Cleanup) {
+        // A launcher that never reached its program is no launch at all.
+        let launched = self.launches.iter().any(|l| l.reached != Some(false));
+
+        let (status, code, cleanup) = match last {
+            Ok(End::Exit(code)) => (Status::Exit, Some(*code), Cleanup::Confirmed),
+            Ok(End::Signal(signal)) => (Status::Signal, Some(*signal), Cleanup::Confirmed),
+            Ok(End::Timeout) => (Status::Timeout, None, Cleanup::Confirmed),
+            Ok(End::Cpu | End::Memory | End::Scratch) => {
+                (Status::ResourceLimit, None, Cleanup::Confirmed)
+            }
+            Ok(End::Output) => (Status::OutputLimit, None, Cleanup::Confirmed),
+            Ok(End::Cancelled) => (Status::Cancelled, None, Cleanup::Confirmed),
+            Ok(End::Io(_)) => (Status::IoError, None, Cleanup::Confirmed),
+            Ok(End::Unlaunched(_)) => (Status::Unavailable, None, Cleanup::NotStarted),
+            Ok(End::Uncertain(_)) => (Status::Uncertain, None, Cleanup::Unknown),
+            Err(refusal) => (refusal.status(), None, Cleanup::NotStarted),
+        };
+
+        match (launched, cleanup) {
+            // The first launch of a build ran and is over. Refusing only the
+            // second no longer makes this phase unavailable.
+            (true, Cleanup::NotStarted) if status == Status::Unavailable => {
+                (Status::IoError, None, Cleanup::Confirmed)
+            }
+            (true, Cleanup::NotStarted) => (status, None, Cleanup::Confirmed),
+            _ => (status, code, cleanup),
+        }
+    }
+
+    // The launcher's own words, without the private directory. They are not
+    // program output and stay out of the record.
+    fn launcher_refusal(&self) -> String {
+        let end = self.launches.last().map_or("", |launch| &launch.end);
+        let said = String::from_utf8_lossy(&self.streams.stderr.bytes);
+        let said = said.replace(&*self.dir().to_string_lossy(), "<phase>");
+        format!("{end}. {}", said.trim())
+    }
+
+    // Launch a fresh copy each time. Hash the copy, not the file it came from.
+    fn stage(&self, step: &Step<'_>) -> Result<(), Refusal> {
+        let copy = || -> io::Result<String> {
+            let path = self.dir().join(PROGRAM);
+
+            if path.try_exists()? {
+                fs::remove_file(&path)?;
+            }
+
+            fs::copy(&step.program, &path)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o500))?;
+            file_sha256(&path)
+        };
+
+        match copy() {
+            Ok(actual) if actual == step.sha256 => Ok(()),
+            Ok(_) => Err(Refusal::Changed(step.origin)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Refusal::Changed(step.origin)),
+            Err(e) => Err(Refusal::Host(describe(&e))),
+        }
+    }
+
+    fn scratch(&mut self, name: &'static str) -> io::Result<PathBuf> {
+        let path = self.dir().canonicalize()?.join(name);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        self.writable.push(name);
+        Ok(path)
+    }
+
+    fn used(&self) -> io::Result<u64> {
+        self.writable.iter().try_fold(0, |total, name| {
+            Ok(total + fs::symlink_metadata(self.dir().join(name))?.len())
+        })
+    }
+
+    fn settle(&mut self, name: &'static str, child: Child, now: Instant) -> End {
+        let start = self.span.map_or(now, |(start, _)| start);
+        let spent = self.cpu.unwrap_or_default();
+        let budget = Budget {
+            deadline: self.control.deadline.min(start + wall(&self.limits)),
+            cpu: Duration::from_millis(self.limits.cpu_ms.get()).saturating_sub(spent),
+            memory_bytes: self.limits.memory_bytes.get(),
+        };
+        let settled = settle(
+            self.backend,
+            child,
+            &budget,
+            self.control,
+            &mut self.streams,
+        );
+
+        self.span = Some((start, settled.ended));
+        self.cpu = self
+            .cpu
+            .zip(settled.usage)
+            .map(|(spent, usage)| spent + usage.cpu);
+        self.launches.push(evidence::Launch {
+            program: name,
+            reached: settled.reached,
+            end: settled.end.to_string(),
+            cleanup_ms: millis(settled.cleanup),
+            cpu_ms: settled.usage.map(|usage| millis(usage.cpu)),
+            peak_bytes: settled.usage.map(|usage| usage.peak_bytes),
+        });
+        settled.end
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
