@@ -1,7 +1,7 @@
 //! Cancellation, lost ownership and unknown cleanup. Hooks inside the
 //! supervising loop hold each case at the same point every time.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -145,6 +145,31 @@ fn a_cancellation_that_arrives_after_the_exit_changes_nothing() {
     let ran = bench.run("r1", &artifact, "{}");
     assert_eq!(ending(&ran.record), CLEAN);
     assert_eq!(ran.record.stdout, b"done\n");
+}
+
+#[test]
+fn a_program_that_stops_itself_is_not_taken_for_finished() {
+    let source = "echo ready; kill -STOP $$; echo resumed";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    let (cancel, owned) = (Arc::clone(&bench.cancel), Cell::new(None));
+    bench.hook(move |event| match event {
+        Event::Started(pid) => owned.set(Some(pid)),
+        Event::Running(_) => {}
+        Event::Output(_) => {
+            let options = WaitIdOptions::STOPPED | WaitIdOptions::NOWAIT;
+            waitid(WaitId::Pid(owned.get().unwrap()), options).unwrap();
+            let cancel = Arc::clone(&cancel);
+            // Let the runner look at the stopped program many times first.
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(200));
+                cancel.store(true, Ordering::Relaxed);
+            });
+        }
+    });
+    let ran = bench.run("r1", &artifact, "{}").record;
+    assert_eq!(ending(&ran), CANCELLED);
+    assert_eq!(ran.stdout, b"ready\n");
 }
 
 #[test]
