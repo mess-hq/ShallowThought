@@ -6,7 +6,11 @@ mod bundle;
 // Judged by tests today. A command that qualifies a draft is still to come.
 #[cfg_attr(
     not(test),
-    expect(dead_code, unused_imports, reason = "ST.2j.2b adds the first caller")
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "ST.2j.2c connects draft qualification"
+    )
 )]
 mod controls;
 pub(crate) mod definition;

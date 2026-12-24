@@ -342,12 +342,43 @@ fn every_suite_and_program_matches_its_pin() {
         assert!(domain.programs().unwrap().len() >= 3);
     }
 
+    // The historical recording alone cannot tell us if the scripted
+    // author has since started returning a different source.
+    for original in &originals::PROGRAMS {
+        original.source().unwrap();
+    }
+
     let source = DOMAINS[0].programs().unwrap()[0].source;
     let drifted = format!("{source}\n");
     assert!(matches!(
         checked(&drifted, &digest(source.as_bytes())),
         Err(Error::Drift)
     ));
+}
+
+#[test]
+fn an_absent_label_is_unknown_and_a_measured_zero_counts() {
+    let cases = cases(&DOMAINS[0]);
+    let frames = |id: &str| {
+        cases[id]["expected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "tree_frames_distinguishable")
+            .unwrap()["state"]
+            .clone()
+    };
+
+    let absent = "tree-absent-label";
+    let zero = "tree-measured-zero";
+    assert!(
+        observations(&cases[absent])["o1"]["samples"]
+            .get("construction")
+            .is_none()
+    );
+    assert_eq!(observations(&cases[zero])["o1"]["samples"]["polling"], 0);
+    assert_eq!(frames(absent), "blocked");
+    assert_eq!(frames(zero), "holds");
 }
 
 /// The wrong programs keep every mapping that `prepare` asks of a draft.

@@ -55,10 +55,6 @@ jobs:
         run: python3 -B examples/research-follow-up/test_double.py
       - name: Cache policies and challenge inputs (offline, no Go or provider)
         run: python3 -B examples/cache-challenge/test_double.py
-      - name: Evaluator control sources (offline, no Go or provider)
-        run: python3 -B examples/evaluator-controls/test_sources.py
-      - name: Evaluator controls (replay the recording without Go)
-        run: examples/evaluator-controls/run.sh check
       - name: Release build
         run: cargo build --locked --release
       - name: Planning from saved questions (offline PTYs and scripted Codex)

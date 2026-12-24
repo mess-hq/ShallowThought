@@ -177,8 +177,9 @@ every answer. Active human time was not measured.
   plan, review or approval.
 - **The Go runs are trusted code.** Time, output and descendants are bounded.
   Memory, CPU share, network and file access are not. Never use this path for
-  a program that a model wrote. That needs the reviewed isolation in
-  [ST.2j.2b](../../ROADMAP.md).
+  a program that a model wrote. ST.2j.2b owns the isolated runner.
+  ST.2j.2c connects it to the checker and owns the separate grant and
+  draft qualification.
 - **Real runs happened on macOS arm64 only.** Linux CI replays that recording
   and tests the supervisor with `/bin/sh`. A Go run on Linux is still open.
 - **Three readings of the plan are ours.** Samples that could belong to either
