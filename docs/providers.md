@@ -590,15 +590,16 @@ declaration, so none of them needs a change.
    settings, again skipped when absent. The compiler asks for it in
    `Runtime::live`, which feeds previews and reports. Saved evidence has no
    profile, so check the pair again in the settings' `valid`. Accept only
-   the value's name when reading it back, as `effort::present` does, and
-   refuse a null. A policy kept for replay must refuse an option
+   the value's name when reading it back, as Claude's `Effort` does, and
+   refuse a null, as `effort::present` does. A policy kept for replay must refuse an option
    that it could never have sent. The grant compares the whole typed
    runtime, so it covers the value without new code. These types travel to
    the local service, so bump its [protocol](../src/experiment/service/mod.rs).
 4. **Command.** Add the native arguments in the adapter's `turn` only. A
    login check never receives an option.
-5. **Reports.** Set `reported` before any evidence with the option exists and
-   never change it. Replay compares saved reports byte for byte. Claude
+5. **Reports.** Set `reported` before any evidence with the option exists.
+   Then never change it, or the display phrase of a reported option. Replay
+   compares saved reports byte for byte. Claude
    reports name the effort. Codex reports have always left it out, although
    the record, previews and status include it.
 6. **Tests.** Add the key and its values to each exact model in the
@@ -688,8 +689,9 @@ selected settings file and reports the frozen runtime in status. Protocol
 build refuses a record or settings file with one, so read it with the build
 that wrote it or a later one. While a home holds a managed run with an
 effort, even a finished one, an older build reports `busy` and starts no new
-managed run there. It calls a planning record with an effort damaged. Nothing
-is lost. Return to the newer build or use a fresh `THO_HOME`.
+managed run or planning request there. It calls a planning record with an
+effort damaged. Nothing is lost. Return to the newer build or use a fresh
+`THO_HOME`.
 Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of

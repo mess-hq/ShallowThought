@@ -147,6 +147,8 @@ fn a_note_set_apart_by_a_blank_line_outlives_the_key_below_it() {
             &[FIRST, keep(&SECOND)][..],
             &[keep(&FIRST), SECOND],
             &[FIRST, SECOND],
+            // The first note moves below second, which goes next.
+            &[SECOND, FIRST],
         ] {
             let next = edit(&text, changes);
 

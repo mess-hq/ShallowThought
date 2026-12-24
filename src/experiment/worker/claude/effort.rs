@@ -1,7 +1,7 @@
 //! Effort as Claude Code publishes it for each model. The CLI quietly
 //! lowers a level that a model lacks, so refuse the pair before it runs.
 
-use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::experiment::worker::provider::Setting;
 
@@ -17,7 +17,7 @@ pub(in crate::experiment::worker) const SETTING: Setting = Setting {
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", try_from = "String")]
 pub(in crate::experiment) enum Effort {
     Low,
     Medium,
@@ -44,6 +44,16 @@ impl Effort {
     }
 }
 
+/// Its name is the one spelling. A derived reader also takes a table.
+impl TryFrom<String> for Effort {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        // An error can reach a report, so leave the private input out.
+        Self::named(&name).ok_or("expected low, medium, high, xhigh or max")
+    }
+}
+
 /// Exact IDs only. Another version can support other levels, so it takes
 /// none until its own row is confirmed. It still runs without the option.
 /// Saved evidence is checked against these rows too. Add to them, but never
@@ -58,14 +68,10 @@ pub(super) fn levels(model: &str) -> &'static [Effort] {
     }
 }
 
-/// Evidence has one spelling for each level, its name, and one for none,
-/// which is no key. Refuse a null and the object form that serde also takes.
+/// Evidence has one spelling for no option, which is no key. Refuse a null.
 pub(super) fn present<'de, D>(input: D) -> Result<Option<Effort>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let level = Effort::named(&String::deserialize(input)?);
-    level
-        .map(Some)
-        .ok_or_else(|| D::Error::custom("unsupported effort"))
+    Effort::deserialize(input).map(Some)
 }

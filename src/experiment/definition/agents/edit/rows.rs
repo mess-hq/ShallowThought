@@ -74,7 +74,14 @@ fn cut_headed(table: &mut Table, path: &[&str]) -> bool {
     let Some(at) = position(&rows, path) else {
         return false;
     };
-    let note = apart(&lead(&rows[at].0, "")).to_owned();
+    let (keys, value) = &rows[at];
+    let mut note = apart(&lead(keys, "")).to_owned();
+
+    // The last row also holds a note that an earlier removal left below it.
+    if let Some((_, below)) = text(value.decor().suffix(), "").split_once('\n') {
+        note = format!("{note}{below}\n");
+    }
+
     let next = rows.get(at + 1).map(|(keys, _)| names(keys));
     let previous = at.checked_sub(1).map(|at| names(&rows[at].0));
     take(table, path);

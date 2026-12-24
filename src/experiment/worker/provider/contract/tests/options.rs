@@ -68,6 +68,17 @@ fn native(key: &str, value: &str) -> [String; 2] {
     }
 }
 
+/// Every word that some model takes for this key, and every effort word. An
+/// option with its own words is then tried on the models that lack them.
+fn stated_anywhere(key: &str) -> Vec<&'static str> {
+    let stated = SUPPORTED.iter().flat_map(|(_, _, choices)| *choices);
+    let own = stated.filter(|(name, _)| *name == key);
+    own.flat_map(|(_, all)| *all)
+        .copied()
+        .chain(LEVELS)
+        .collect()
+}
+
 #[test]
 fn an_exact_model_takes_only_its_confirmed_values() {
     for (provider, model, choices) in SUPPORTED {
@@ -85,9 +96,12 @@ fn an_exact_model_takes_only_its_confirmed_values() {
 
         for setting in provider.info().options {
             let known = choices.iter().find(|(key, _)| *key == setting.key);
-            let taken = LEVELS.map(|level| plain.with(setting, Some(level)).is_some());
-            let stated = LEVELS.map(|level| known.is_some_and(|(_, all)| all.contains(&level)));
-            assert_eq!(taken, stated, "{model} {}", setting.key);
+
+            for value in stated_anywhere(setting.key) {
+                let taken = plain.with(setting, Some(value)).is_some();
+                let stated = known.is_some_and(|(_, all)| all.contains(&value));
+                assert_eq!(taken, stated, "{model} {} {value}", setting.key);
+            }
         }
     }
 }
@@ -267,7 +281,7 @@ fn saved_settings_accept_exactly_the_confirmed_values() {
         for setting in provider.info().options {
             let known = choices.iter().find(|(key, _)| *key == setting.key);
 
-            for value in LEVELS {
+            for value in stated_anywhere(setting.key) {
                 let mut edited = runtime.clone();
                 let mut tables = edited.as_object_mut().unwrap().values_mut();
                 let settings = tables.find_map(Value::as_object_mut).unwrap();

@@ -274,8 +274,9 @@ impl Settings {
             // Old v5 evidence remains readable. Operator::settings only
             // emits the checked policy, so an old selection cannot launch.
             && matches!(self.policy.as_str(), "restricted-print-v1" | POLICY)
-            // No launch under the earlier policy could request an effort.
-            && (self.effort.is_none() || self.policy == POLICY)
+            // No launch under v1 could request an effort. Name v1, so that
+            // evidence from today's policy survives the next one.
+            && (self.effort.is_none() || self.policy != "restricted-print-v1")
             && self.effort.is_none_or(|e| effort::levels(&self.model).contains(&e))
     }
 }

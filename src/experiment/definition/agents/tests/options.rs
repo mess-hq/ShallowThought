@@ -136,6 +136,40 @@ fn an_edit_in_a_multi_line_profile_leaves_each_comment_on_its_line() {
     }
 }
 
+/// A new selection drops the rating and note too, so one save removes
+/// several rows. The person's own comment belongs to none of them.
+#[test]
+fn a_standalone_comment_outlives_every_row_that_one_save_removes() {
+    let note = "\n# Agreed with the team in December.\n\n";
+
+    for (above, below) in [
+        ("cost = 'medium'\n", "options = { effort = 'high' }\n"),
+        (
+            "cost = 'low'\ndescription = 'Deep'\n",
+            "options.effort = 'high'\n",
+        ),
+        (
+            "options.effort = 'high'\ndescription = 'Deep'\n",
+            "cost = 'low'\n",
+        ),
+    ] {
+        let profile = "[agents.careful]\nprovider = 'claude'\nmodel = 'claude-sonnet-4-6'\n";
+
+        for value in [None, Some("max")] {
+            let home = home(&["version = 1\n", profile, above, note, below].concat());
+            let mut setup = Setup::open(home.path()).unwrap();
+            request(&mut setup, "careful", value).unwrap();
+            setup.save().unwrap();
+            let saved = read(home.path());
+            assert_eq!(saved.matches(note.trim()).count(), 1, "{saved}");
+            assert!(
+                !saved.contains("cost") && !saved.contains("Deep"),
+                "{saved}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_hand_written_pair_that_is_not_confirmed_is_named() {
     let text = TWO.replace("'high'", "'xhigh'");
@@ -269,6 +303,7 @@ fn neither_settings_nor_drafts_nor_imports_accept_a_loose_option() {
         "options = { effort = 'default' }",
         "options = { effort = 3 }",
         "options = { effort = ['low'] }",
+        "options = { effort = { low = {} } }",
         "options = 'low'",
         "options = { reasoning_effort = 'low' }",
         "options = { effort = 'low', reasoning_effort = 'low' }",

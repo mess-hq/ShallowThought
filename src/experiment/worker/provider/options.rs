@@ -32,7 +32,8 @@ pub(in crate::experiment) struct Setting {
     pub letter: &'static str,
     pub label: &'static str,
     /// How a preview introduces the value. The CLI or a managed policy can
-    /// still apply another one, so it must not promise an effect.
+    /// still apply another one, so it must not promise an effect. A saved
+    /// report uses it too, so it is fixed together with `reported`.
     pub(in crate::experiment::worker) phrase: &'static str,
     /// Whether a saved report names it. Replay compares reports byte for
     /// byte, so this is fixed once evidence with the option exists.
