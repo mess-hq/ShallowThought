@@ -24,7 +24,12 @@ const NESTED: &str = "[agents]\nsol = {\n  model = 'm', # exact\n  # why\n  opti
 const NESTED_DOTTED: &str = "[agents]\nsol = {\n  model = 'm', # exact\n  \
                              options.first = 'one', # beside first\n  \
                              options.second = 'two', # beside second\n  cost = 'low', # paid\n}\n";
-const LAYOUTS: [&str; 8] = [
+const ALL_DOTTED: &str = "agents = {\n  sol.model = 'm', # exact\n  sol.options.first = 'one', # beside first\n  \
+                          sol.options.second = 'two', # beside second\n  luna.model = 'n', # paid\n}\n";
+const DOTTED_ENTRY: &str = "agents = {\n  sol.model = 'm', # exact\n  \
+                            sol.options = { first = 'one', second = 'two' }, # chosen\n  \
+                            luna.model = 'n', # paid\n}\n";
+const LAYOUTS: [&str; 10] = [
     INLINE,
     COMMENTED,
     HEADED,
@@ -33,6 +38,8 @@ const LAYOUTS: [&str; 8] = [
     NO_LAST_COMMA,
     NESTED,
     NESTED_DOTTED,
+    ALL_DOTTED,
+    DOTTED_ENTRY,
 ];
 
 const FIRST: Change = ("first", Some("one"), None);
@@ -40,8 +47,8 @@ const SECOND: Change = ("second", Some("two"), None);
 
 fn edit(text: &str, changes: &[Change]) -> String {
     let mut doc: DocumentMut = text.parse().unwrap();
-    let sol = entry(&mut doc, "agents", "sol").unwrap();
-    choose(sol, changes.iter().copied()).unwrap();
+    let mut sol = entry(&mut doc, "agents", "sol").unwrap();
+    choose(&mut sol, changes.iter().copied()).unwrap();
     doc.to_string()
 }
 
@@ -110,6 +117,59 @@ fn an_option_is_set_in_place_and_an_absent_one_joins_the_same_table() {
     assert_eq!(options(&next).unwrap()["third"].as_str(), Some("3"));
 }
 
+/// A blank line sets a note apart, so it is about more than the next key.
+#[test]
+fn a_note_set_apart_by_a_blank_line_outlives_the_key_below_it() {
+    for (start, end, indent) in [
+        ("[agents.sol.options]\n", "\n[roles]\nplanner = 'sol'\n", ""),
+        (
+            "[agents.sol]\nmodel = 'm' # exact\n",
+            "\n[roles]\n",
+            "options.",
+        ),
+        ("[agents.sol]\n", "cost = 'low'\n", "options."),
+        ("[agents.sol]\noptions = {\n", "}\n", "  "),
+        (
+            "[agents]\nsol = {\n  model = 'm',\n",
+            "  cost = 'low',\n}\n",
+            "  options.",
+        ),
+    ] {
+        let comma = if start.contains('{') { "," } else { "" };
+
+        let row = |key: &str, value: &str| {
+            format!("\n  # note on {key}\n\n  # about {key}\n{indent}{key} = '{value}'{comma}\n")
+        };
+
+        let text = [start, &row("first", "one"), &row("second", "two"), end].concat();
+
+        for changes in [
+            &[FIRST, keep(&SECOND)][..],
+            &[keep(&FIRST), SECOND],
+            &[FIRST, SECOND],
+        ] {
+            let next = edit(&text, changes);
+
+            for (key, _, new) in changes {
+                assert_eq!(
+                    next.matches(&format!("# note on {key}\n")).count(),
+                    1,
+                    "{next}"
+                );
+                assert_eq!(
+                    next.contains(&format!("# about {key}\n")),
+                    new.is_some(),
+                    "{next}"
+                );
+            }
+
+            // Reading and writing it again moves nothing.
+            assert_eq!(edit(&next, &[]), next);
+            assert_eq!(next.contains(" # exact\n"), text.contains(" # exact\n"));
+        }
+    }
+}
+
 /// Text on one line is shared, so removing a key never moves it.
 #[test]
 fn removing_a_key_keeps_the_spacing_of_its_neighbours() {
@@ -127,8 +187,7 @@ fn removing_a_key_keeps_the_spacing_of_its_neighbours() {
         ),
     ] {
         let mut doc: DocumentMut = format!("t = {text}\n").parse().unwrap();
-        let table = fields(&mut doc["t"]).unwrap();
-        assign(table, key, None::<&str>);
+        table(&mut doc, "t").unwrap().remove(key);
         assert_eq!(doc.to_string(), format!("t = {expected}\n"));
     }
 }
@@ -140,11 +199,13 @@ fn an_emptied_table_stays_only_for_its_own_comment() {
         (INLINE, false),
         (DOTTED, false),
         (NESTED_DOTTED, false),
+        (ALL_DOTTED, false),
         (SPREAD, false),
         (COMMENTED, true),
         (HEADED, true),
         (NO_LAST_COMMA, true),
         (NESTED, true),
+        (DOTTED_ENTRY, true),
     ] {
         let next = edit(text, &[FIRST, SECOND]);
         assert_eq!(options(&next), stays.then(toml::Table::new), "{next}");

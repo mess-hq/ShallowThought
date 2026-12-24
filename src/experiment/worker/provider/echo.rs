@@ -19,7 +19,7 @@ pub(super) const INFO: Info = Info {
     installation: |cli| {
         Path::new(&cli.executable).ends_with("fixture-echo") && cli.cli_version == "1.0.0"
     },
-    profile: |profile| profile.model == "fixture" && profile.options.empty(),
+    model: |model| model == "fixture",
 };
 pub(super) const LAUNCH: Policy = Policy::Direct;
 

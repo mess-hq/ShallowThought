@@ -45,7 +45,8 @@ pub(in crate::experiment) struct Info {
     /// The optional settings its models can take, in setup order.
     pub options: &'static [Setting],
     pub(super) installation: fn(&Installation) -> bool,
-    pub(super) profile: fn(&Profile) -> bool,
+    /// Whether this is an exact model ID that the CLI could take.
+    pub(super) model: fn(&str) -> bool,
 }
 
 #[derive(

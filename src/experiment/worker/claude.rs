@@ -12,8 +12,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{
-    Adapter, Check, Info, Installation, Login, Options, Policy, Profile, Task, executable,
-    selector_digest,
+    Adapter, Check, Info, Installation, Login, Policy, Profile, Task, executable, selector_digest,
 };
 use super::{Error, Observation, Proposal, Runtime, digest, live::ProtocolError};
 
@@ -31,7 +30,7 @@ pub(super) const INFO: Info = Info {
     sandbox: None,
     options: &[effort::SETTING],
     installation: |cli| version(&cli.cli_version),
-    profile: supported,
+    model: model_id,
 };
 const CHECK: Check = Check {
     disclosure: "Before each Claude Code call, a private subscription check runs without the prompt. No API key or fallback model is allowed.",
@@ -277,24 +276,8 @@ impl Settings {
             && matches!(self.policy.as_str(), "restricted-print-v1" | POLICY)
             // No launch under the earlier policy could request an effort.
             && (self.effort.is_none() || self.policy == POLICY)
-            && confirmed(&self.model, self.effort)
+            && self.effort.is_none_or(|e| effort::levels(&self.model).contains(&e))
     }
-}
-
-/// Naming every option keeps one meant for another CLI from passing here.
-fn supported(profile: &Profile) -> bool {
-    let Options {
-        reasoning_effort: None,
-        effort,
-    } = profile.options
-    else {
-        return false;
-    };
-    model_id(&profile.model) && confirmed(&profile.model, effort)
-}
-
-fn confirmed(model: &str, effort: Option<Effort>) -> bool {
-    effort.is_none_or(|level| effort::levels(model).contains(&level))
 }
 
 // 2.1.353 makes earlier background answers visible in JSON.

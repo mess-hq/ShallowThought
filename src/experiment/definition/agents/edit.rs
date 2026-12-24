@@ -1,14 +1,12 @@
 //! Turn a changed environment into edits of the text a person wrote. Only
 //! what differs is touched, so comments, order and other entries stay.
 
-mod inline;
+mod rows;
 
 use std::path::Path;
 
 use clap::ValueEnum;
-use toml_edit::{
-    Array, Decor, DocumentMut, InlineTable, Item, RawString, Table, TableLike, Value, value,
-};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 use super::{Cost, Environment, Error, Listed, Pool, Preferences, file::cannot_edit, invalid};
 use crate::experiment::{
@@ -108,12 +106,15 @@ pub(super) fn rewrite(
             .map(i64::try_from)
             .transpose()
             .map_err(|_| cannot_edit())?;
-        assign(doc.as_table_mut(), "max_elapsed_seconds", seconds);
+        Place::top(&mut doc).assign("max_elapsed_seconds", seconds)?;
     }
 
     for (provider, cli) in &after.providers {
         if before.providers.get(provider) != Some(cli) {
-            install(entry(&mut doc, "providers", provider.info().name)?, cli);
+            install(
+                &mut entry(&mut doc, "providers", provider.info().name)?,
+                cli,
+            )?;
         }
     }
 
@@ -121,25 +122,25 @@ pub(super) fn rewrite(
         let old = before.agents.get(name);
 
         if old != Some(listed) {
-            list(entry(&mut doc, "agents", name)?, old, listed)?;
+            list(&mut entry(&mut doc, "agents", name)?, old, listed)?;
         }
     }
 
     for (name, pool) in &after.pools {
         if before.pools.get(name) != Some(pool) {
-            gather(entry(&mut doc, "pools", name)?, pool);
+            gather(&mut entry(&mut doc, "pools", name)?, pool)?;
         }
     }
 
     if after.roles != before.roles {
-        let roles = table(&mut doc, "roles")?;
-        assign(roles, "planner", after.roles.planner.as_deref());
-        assign(
-            roles,
+        let roles = &after.roles;
+        let mut table = table(&mut doc, "roles")?;
+        table.assign("planner", roles.planner.as_deref())?;
+        table.assign(
             "methodology_reviewer",
-            after.roles.methodology_reviewer.as_deref(),
-        );
-        assign(roles, "research_pool", after.roles.research_pool.as_deref());
+            roles.methodology_reviewer.as_deref(),
+        )?;
+        table.assign("research_pool", roles.research_pool.as_deref())?;
     }
 
     let text = doc.to_string();
@@ -158,16 +159,16 @@ pub(super) fn rewrite(
     Ok(text)
 }
 
-fn install(entry: &mut dyn Fields, cli: &Installation) {
-    assign(entry, "executable", Some(cli.executable.as_str()));
-    assign(entry, "cli_version", Some(cli.cli_version.as_str()));
-    assign(entry, "sandbox", cli.sandbox.as_deref());
+fn install(entry: &mut Place, cli: &Installation) -> Result<(), Error> {
+    entry.assign("executable", Some(cli.executable.as_str()))?;
+    entry.assign("cli_version", Some(cli.cli_version.as_str()))?;
+    entry.assign("sandbox", cli.sandbox.as_deref())
 }
 
-fn list(entry: &mut dyn Fields, old: Option<&Listed>, listed: &Listed) -> Result<(), Error> {
+fn list(entry: &mut Place, old: Option<&Listed>, listed: &Listed) -> Result<(), Error> {
     let Listed { profile, note } = listed;
-    assign(entry, "provider", Some(profile.provider.info().name));
-    assign(entry, "model", Some(profile.model.as_str()));
+    entry.assign("provider", Some(profile.provider.info().name))?;
+    entry.assign("model", Some(profile.model.as_str()))?;
 
     // A replacement can change the provider, so compare every known key.
     let settings = Provider::value_variants()
@@ -181,17 +182,16 @@ fn list(entry: &mut dyn Fields, old: Option<&Listed>, listed: &Listed) -> Result
 
     if old.map_or(Cost::Unknown, |l| l.note.cost) != note.cost {
         let cost = (note.cost != Cost::Unknown).then(|| note.cost.name());
-        assign(entry, "cost", cost);
+        entry.assign("cost", cost)?;
     }
 
-    assign(entry, "description", note.description.as_deref());
-    Ok(())
+    entry.assign("description", note.description.as_deref())
 }
 
 /// Change only the options that differ, each given as its key with the old
 /// and the new value. Explicit defaults, siblings and their comments stay.
 fn choose<'a>(
-    entry: &mut dyn Fields,
+    entry: &mut Place,
     options: impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)>,
 ) -> Result<(), Error> {
     let changed: Vec<_> = options.filter(|(_, old, new)| old != new).collect();
@@ -200,96 +200,24 @@ fn choose<'a>(
         return Ok(());
     }
 
+    let mut table = entry.child("options", || value(InlineTable::new()))?;
+
     for (key, _, new) in changed {
-        if new.is_some() {
-            let table = child(entry, "options", || value(InlineTable::new()))?;
-            assign(table, key, new);
-        } else {
-            remove(entry, &["options", key]);
-        }
+        table.assign(key, new)?;
     }
 
-    let options = entry.get("options").and_then(Item::as_table_like);
-
-    if options.is_some_and(TableLike::is_empty) && !commented(entry, "options") {
-        remove(entry, &["options"]);
+    // An empty table means the same as none, but can hold a comment.
+    if table.fields()?.is_empty() && !rows::commented(table.doc.as_item(), &table.path) {
+        entry.remove("options");
     }
 
     Ok(())
 }
 
-/// Whether an emptied entry has a comment that none of its keys owned.
-fn commented(parent: &mut dyn Fields, key: &str) -> bool {
-    // Text that cannot be read back might be one.
-    let noted = |text: &RawString| text.as_str().is_none_or(|text| text.contains('#'));
-
-    let around = |decor: &Decor| {
-        [decor.prefix(), decor.suffix()]
-            .into_iter()
-            .flatten()
-            .any(noted)
-    };
-
-    let inside = match parent.get(key) {
-        Some(Item::Table(table)) => around(table.decor()),
-        Some(Item::Value(Value::InlineTable(table))) => noted(table.trailing()),
-        _ => false,
-    };
-
-    if let Some(parent) = parent.inline() {
-        return inside || inline::commented(parent, key);
-    }
-
-    let value = parent.get(key).and_then(Item::as_value);
-    inside
-        || value.is_some_and(|value| around(value.decor()))
-        || parent.key(key).is_some_and(|key| around(key.leaf_decor()))
-}
-
-/// Remove one key, with the comments directly above and beside it only.
-fn remove(table: &mut dyn Fields, path: &[&str]) {
-    if table
-        .inline()
-        .is_some_and(|table| inline::remove(table, path))
-    {
-        return;
-    }
-
-    match path {
-        [] => {}
-        [key] => {
-            table.remove(key);
-        }
-        [key, rest @ ..] => {
-            if let Some(table) = table.get_mut(key).and_then(fields) {
-                remove(table, rest);
-            }
-        }
-    }
-}
-
-fn gather(entry: &mut dyn Fields, pool: &Pool) {
+fn gather(entry: &mut Place, pool: &Pool) -> Result<(), Error> {
     let agents: Array = pool.agents.iter().map(String::as_str).collect();
-    assign(entry, "agents", Some(agents));
-    assign(entry, "max_parallel", Some(i64::from(pool.max_parallel)));
-}
-
-/// Set one key, or drop it. An equal value keeps its own spelling.
-fn assign(table: &mut dyn Fields, key: &str, next: Option<impl Into<Value>>) {
-    let Some(next) = next else {
-        return remove(table, &[key]);
-    };
-    let mut next = next.into();
-
-    let Some(old) = table.get_mut(key).and_then(Item::as_value_mut) else {
-        table.insert(key, value(next));
-        return;
-    };
-
-    if !same(old, &next) {
-        *next.decor_mut() = old.decor().clone();
-        *old = next;
-    }
+    entry.assign("agents", Some(agents))?;
+    entry.assign("max_parallel", Some(i64::from(pool.max_parallel)))
 }
 
 fn same(old: &Value, next: &Value) -> bool {
@@ -305,11 +233,11 @@ fn same(old: &Value, next: &Value) -> bool {
 }
 
 /// One named entry. A new one follows the style of its neighbours.
-fn entry<'a>(doc: &'a mut DocumentMut, key: &str, name: &str) -> Result<&'a mut dyn Fields, Error> {
-    let parent = table(doc, key)?;
-    let headed = parent.iter().any(|(_, item)| item.is_table());
+fn entry<'a>(doc: &'a mut DocumentMut, key: &'a str, name: &'a str) -> Result<Place<'a>, Error> {
+    let mut parent = table(doc, key)?;
+    let headed = parent.fields()?.iter().any(|(_, item)| item.is_table());
 
-    child(parent, name, || {
+    parent.into_child(name, || {
         if headed {
             section()
         } else {
@@ -318,8 +246,8 @@ fn entry<'a>(doc: &'a mut DocumentMut, key: &str, name: &str) -> Result<&'a mut 
     })
 }
 
-fn table<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut dyn Fields, Error> {
-    child(doc.as_table_mut(), key, section)
+fn table<'a>(doc: &'a mut DocumentMut, key: &'a str) -> Result<Place<'a>, Error> {
+    Place::top(doc).into_child(key, section)
 }
 
 fn section() -> Item {
@@ -328,41 +256,79 @@ fn section() -> Item {
     Item::Table(table)
 }
 
-fn child<'a>(
-    parent: &'a mut dyn Fields,
-    key: &str,
-    new: impl FnOnce() -> Item,
-) -> Result<&'a mut dyn Fields, Error> {
-    if !parent.contains_key(key) {
-        parent.insert(key, new());
+/// One table, by its path from the top of the file. An outer table can hold
+/// the text around a key, so every edit starts from the whole document.
+struct Place<'a> {
+    doc: &'a mut DocumentMut,
+    path: Vec<&'a str>,
+}
+
+impl<'a> Place<'a> {
+    fn top(doc: &'a mut DocumentMut) -> Self {
+        Self { doc, path: vec![] }
     }
 
-    parent.get_mut(key).and_then(fields).ok_or_else(cannot_edit)
-}
+    fn fields(&mut self) -> Result<&mut dyn TableLike, Error> {
+        let mut item = self.doc.as_item_mut();
 
-/// Either way of writing a table. An inline one needs more care, because
-/// it keeps comments between its keys.
-trait Fields: TableLike {
-    fn inline(&mut self) -> Option<&mut InlineTable>;
-}
+        for key in &self.path {
+            item = item.get_mut(key).ok_or_else(cannot_edit)?;
+        }
 
-impl Fields for Table {
-    fn inline(&mut self) -> Option<&mut InlineTable> {
-        None
+        item.as_table_like_mut().ok_or_else(cannot_edit)
     }
-}
 
-impl Fields for InlineTable {
-    fn inline(&mut self) -> Option<&mut InlineTable> {
-        Some(self)
+    /// The table under this key, created if it is missing.
+    fn into_child(mut self, key: &'a str, new: impl FnOnce() -> Item) -> Result<Self, Error> {
+        let fields = self.fields()?;
+
+        if !fields.contains_key(key) {
+            fields.insert(key, new());
+        }
+
+        self.path.push(key);
+        self.fields()?;
+        Ok(self)
     }
-}
 
-fn fields(item: &mut Item) -> Option<&mut dyn Fields> {
-    match item {
-        Item::Table(table) => Some(table),
-        Item::Value(Value::InlineTable(table)) => Some(table),
-        _ => None,
+    fn child<'b>(
+        &'b mut self,
+        key: &'b str,
+        new: impl FnOnce() -> Item,
+    ) -> Result<Place<'b>, Error> {
+        let path = self.path.clone();
+        let place = Place {
+            doc: self.doc,
+            path,
+        };
+        place.into_child(key, new)
+    }
+
+    /// Set one key, or drop it. An equal value keeps its own spelling.
+    fn assign(&mut self, key: &str, next: Option<impl Into<Value>>) -> Result<(), Error> {
+        let Some(next) = next else {
+            self.remove(key);
+            return Ok(());
+        };
+        let mut next = next.into();
+        let fields = self.fields()?;
+
+        let Some(old) = fields.get_mut(key).and_then(Item::as_value_mut) else {
+            fields.insert(key, value(next));
+            return Ok(());
+        };
+
+        if !same(old, &next) {
+            *next.decor_mut() = old.decor().clone();
+            *old = next;
+        }
+
+        Ok(())
+    }
+
+    fn remove(&mut self, key: &str) {
+        let path = [&self.path[..], &[key]].concat();
+        rows::remove(self.doc.as_item_mut(), &path);
     }
 }
 

@@ -256,6 +256,31 @@ fn a_launch_matches_only_the_runtime_with_its_own_option() {
     }
 }
 
+/// Saved settings have their own check, because evidence outlives a profile.
+/// It has to refuse the same pairs, whoever wrote the record.
+#[test]
+fn saved_settings_accept_exactly_the_confirmed_values() {
+    for (provider, model, choices) in SUPPORTED {
+        let plain = profile(provider, model, &json!({})).unwrap();
+        let runtime = json!(bound(&plain).operator.runtime().unwrap());
+
+        for setting in provider.info().options {
+            let known = choices.iter().find(|(key, _)| *key == setting.key);
+
+            for value in LEVELS {
+                let mut edited = runtime.clone();
+                let mut tables = edited.as_object_mut().unwrap().values_mut();
+                let settings = tables.find_map(Value::as_object_mut).unwrap();
+                settings.insert(setting.key.into(), json!(value));
+
+                let accepted = serde_json::from_value(edited).is_ok_and(|r: Runtime| r.valid());
+                let stated = known.is_some_and(|(_, all)| all.contains(&value));
+                assert_eq!(accepted, stated, "{model} {} {value}", setting.key);
+            }
+        }
+    }
+}
+
 #[test]
 fn saved_settings_accept_an_effort_only_as_the_current_policy_could_send_it() {
     let chosen = profile(
@@ -284,7 +309,13 @@ fn saved_settings_accept_an_effort_only_as_the_current_policy_could_send_it() {
         assert!(edited.research().is_none(), "{field}");
     }
 
-    for value in [json!("ultracode"), json!("default"), json!(1), json!(null)] {
+    for value in [
+        json!("ultracode"),
+        json!("default"),
+        json!(1),
+        json!(null),
+        json!({"max": null}),
+    ] {
         let mut edited = json!(runtime);
         edited["provider"]["effort"] = value;
         assert!(serde_json::from_value::<Runtime>(edited).is_err());

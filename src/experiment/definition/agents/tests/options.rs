@@ -138,15 +138,22 @@ fn an_edit_in_a_multi_line_profile_leaves_each_comment_on_its_line() {
 
 #[test]
 fn a_hand_written_pair_that_is_not_confirmed_is_named() {
-    let home = home(&TWO.replace("'high'", "'xhigh'"));
-    let error = Setup::open(home.path()).err().unwrap().to_string();
+    let text = TWO.replace("'high'", "'xhigh'");
 
-    for part in [
-        "agents.careful",
-        "claude-sonnet-4-6 is not confirmed for effort xhigh",
-        "Remove that option or choose another value",
+    for (model, advice) in [
+        (
+            "claude-sonnet-4-6",
+            "Remove that option or choose another value",
+        ),
+        ("claude-opus-4-7", "Remove that option"),
     ] {
-        assert!(error.contains(part), "{part}\n{error}");
+        // Only careful changes, since quick would be named first.
+        let (rest, careful) = text.split_at(text.find("careful").unwrap());
+        let home = home(&[rest, &careful.replace("claude-sonnet-4-6", model)].concat());
+        let error = Setup::open(home.path()).err().unwrap().to_string();
+        let expected =
+            format!("agents.careful: {model} is not confirmed for effort xhigh. {advice}");
+        assert!(error.trim_end().ends_with(&expected), "{error}");
     }
 }
 

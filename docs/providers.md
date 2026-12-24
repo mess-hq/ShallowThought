@@ -584,12 +584,14 @@ declaration, so none of them needs a change.
    List the setting in `INFO.options`.
 2. **Profile.** Add an optional field to `Options` with the same key. Skip it
    when absent. Saved drafts and plan IDs compare exact bytes, so a null
-   would make old ones unreadable. The compiler then points at each
-   adapter's `supported`, which must refuse another CLI's option.
+   would make old ones unreadable. `Profile::valid` refuses an option that
+   the CLI does not declare or a value not confirmed for the model.
 3. **Request.** Add the field to the private operator and the portable
    settings, again skipped when absent. The compiler asks for it in
-   `Runtime::live`, which feeds previews and reports. Validate it with the model in
-   the settings' `valid`. A policy kept for replay must refuse an option
+   `Runtime::live`, which feeds previews and reports. Saved evidence has no
+   profile, so check the pair again in the settings' `valid`. Accept only
+   the value's name when reading it back, as `effort::present` does, and
+   refuse a null. A policy kept for replay must refuse an option
    that it could never have sent. The grant compares the whole typed
    runtime, so it covers the value without new code. These types travel to
    the local service, so bump its [protocol](../src/experiment/service/mod.rs).
@@ -684,7 +686,11 @@ cancellation messages. Protocol 14 carries a managed research renewal's
 selected settings file and reports the frozen runtime in status. Protocol
 15 lets a Claude launch and that runtime carry a requested effort. An older
 build refuses a record or settings file with one, so read it with the build
-that wrote it or a later one. Planning submissions have a 256 KiB frame limit.
+that wrote it or a later one. While a home holds a managed run with an
+effort, even a finished one, an older build reports `busy` and starts no new
+managed run there. It calls a planning record with an effort damaged. Nothing
+is lost. Return to the newer build or use a fresh `THO_HOME`.
+Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of
 supported offline evidence is possible. Resumption still requires the

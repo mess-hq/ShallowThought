@@ -314,6 +314,27 @@ fn a_requested_effort_belongs_to_the_model_calls_alone() {
     }
 }
 
+/// The provider, profile and grant all stay the same. Only the level that
+/// the person saw has changed since the preview.
+#[test]
+fn an_effort_edit_retires_a_research_plan_that_was_not_submitted() {
+    let f = fixture_requesting("brief", "low");
+    let seen = submit(&f);
+    fs::write(f.root.path().join("operator.toml"), requesting("high")).unwrap();
+    let mut owner = f.serve("");
+
+    for flag in ["--foreground", "--detach"] {
+        let output = f.client(&format!("{seen} {flag}")).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(!f.database().exists());
+        f.calls(&[]);
+    }
+
+    owner.stop(&f);
+    done(&f);
+    assert_eq!(efforts(&f), ["high"; 4]);
+}
+
 #[test]
 fn switching_requires_the_new_plan_and_grant_including_foreground() {
     let f = enabled();

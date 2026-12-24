@@ -100,8 +100,17 @@ pub(in crate::experiment) struct Profile {
 }
 
 impl Profile {
+    /// Whether the adapter takes this model, with only the options that it
+    /// declares and the values confirmed for that exact model.
     pub fn valid(&self) -> bool {
-        (self.provider.info().profile)(self)
+        let info = self.provider.info();
+        let mut foreign = self.options;
+
+        for setting in info.options {
+            (setting.set)(&mut foreign, None);
+        }
+
+        (info.model)(&self.model) && foreign.empty() && self.unconfirmed().is_none()
     }
 
     /// Every later choice follows from the typed operator made here.
@@ -151,6 +160,10 @@ impl Profile {
             return None;
         }
 
+        self.unconfirmed()
+    }
+
+    fn unconfirmed(&self) -> Option<(&'static Setting, &'static str)> {
         let declared = self.provider.info().options.iter();
         declared
             .filter_map(|s| Some((s, (s.get)(&self.options)?)))

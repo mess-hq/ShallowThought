@@ -1,7 +1,7 @@
 //! Effort as Claude Code publishes it for each model. The CLI quietly
 //! lowers a level that a model lacks, so refuse the pair before it runs.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 use crate::experiment::worker::provider::Setting;
 
@@ -58,10 +58,14 @@ pub(super) fn levels(model: &str) -> &'static [Effort] {
     }
 }
 
-/// Evidence has one spelling for no option, which is no key. Refuse a null.
+/// Evidence has one spelling for each level, its name, and one for none,
+/// which is no key. Refuse a null and the object form that serde also takes.
 pub(super) fn present<'de, D>(input: D) -> Result<Option<Effort>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Effort::deserialize(input).map(Some)
+    let level = Effort::named(&String::deserialize(input)?);
+    level
+        .map(Some)
+        .ok_or_else(|| D::Error::custom("unsupported effort"))
 }

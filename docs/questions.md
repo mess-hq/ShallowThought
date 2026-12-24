@@ -189,7 +189,7 @@ without failing, so a wrong pair is refused before it is saved or sent.
   `default` or guesses what the CLI does without an option.
 - **Clearing one option leaves the rest.** Other keys and their comments
   stay as you wrote them. Comments directly above and beside the cleared
-  key go with it.
+  key go with it. A comment set apart by a blank line stays.
 - **Clear the option before an incompatible model change.** Setup names the
   conflict and keeps the profile as it was until you do.
 - **A change is a new configuration.** The old rating and note go, open

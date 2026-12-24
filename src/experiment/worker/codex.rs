@@ -12,7 +12,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{
-    Adapter, Info, Installation, Login, Options, Policy, Profile, Task, executable, identifier,
+    Adapter, Info, Installation, Login, Policy, Profile, Task, executable, identifier,
     selector_digest,
 };
 use super::{Error, Observation, Proposal, Runtime, digest, live::ProtocolError};
@@ -30,7 +30,7 @@ pub(super) const INFO: Info = Info {
     sandbox: Some(SANDBOX),
     options: &[effort::SETTING],
     installation: |cli| version(&cli.cli_version),
-    profile: supported,
+    model: identifier,
 };
 /// Codex reads its login itself, so starting it sends the prompt. Saved
 /// Codex settings carry no policy version, so a different policy here would
@@ -211,18 +211,6 @@ impl Settings {
             && version(&self.cli_version)
             && selector_digest(&self.executable_sha256)
     }
-}
-
-/// Naming every option keeps one meant for another CLI from passing here.
-fn supported(profile: &Profile) -> bool {
-    let Options {
-        reasoning_effort: _,
-        effort: None,
-    } = profile.options
-    else {
-        return false;
-    };
-    identifier(&profile.model)
 }
 
 fn version(s: &str) -> bool {

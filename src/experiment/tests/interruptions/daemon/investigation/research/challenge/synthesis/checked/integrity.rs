@@ -69,6 +69,7 @@ fn an_edited_effort_is_refused_and_a_bare_copy_still_verifies() {
         json!("xhigh"),
         json!("ultracode"),
         json!(null),
+        json!({"high": null}),
         json!(2),
     ] {
         let mut changed = original.clone();
