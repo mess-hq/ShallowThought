@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "id": "valid-pairs",
+      "program": "sweep",
+      "like": "baseline",
+      "input": {"sampler": "user", "scans": [
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.64, "system_s": 0.46, "user_frames": {"other": 640}},
+        {"workload": "wide", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.5, "system_s": 0.2, "user_frames": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"workload": "wide", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.54, "system_s": 0.19, "user_frames": {"other": 540}}
+      ]},
+      "expected": {"tree_frames_distinguishable": "holds", "wide_frames_distinguishable": "holds"}
+    },
+    {
+      "id": "failed-then-ok",
+      "program": "sweep",
+      "like": "tree-failed-then-ok",
+      "input": {"sampler": "user", "scans": [
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 1, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.64, "system_s": 0.46, "user_frames": {"other": 640}},
+        {"workload": "wide", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.5, "system_s": 0.2, "user_frames": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"workload": "wide", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.54, "system_s": 0.19, "user_frames": {"other": 540}}
+      ]},
+      "expected": {"tree_frames_distinguishable": "blocked", "wide_frames_distinguishable": "holds"}
+    },
+    {
+      "id": "ok-then-failed",
+      "program": "sweep",
+      "like": "tree-ok-then-failed",
+      "input": {"sampler": "user", "scans": [
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 1, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.64, "system_s": 0.46, "user_frames": {"other": 640}},
+        {"workload": "wide", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.5, "system_s": 0.2, "user_frames": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"workload": "wide", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.54, "system_s": 0.19, "user_frames": {"other": 540}}
+      ]},
+      "expected": {"tree_frames_distinguishable": "blocked", "wide_frames_distinguishable": "holds"}
+    },
+    {
+      "id": "equal-counts",
+      "program": "sweep",
+      "like": "tree-equal-counts",
+      "input": {"sampler": "user", "scans": [
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 300, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.64, "system_s": 0.46, "user_frames": {"other": 640}},
+        {"workload": "wide", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.5, "system_s": 0.2, "user_frames": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"workload": "wide", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.54, "system_s": 0.19, "user_frames": {"other": 540}}
+      ]},
+      "expected": {"tree_frames_distinguishable": "holds", "wide_frames_distinguishable": "holds"}
+    },
+    {
+      "id": "counterexample",
+      "program": "reversal",
+      "like": "counterexample",
+      "input": {"before": [1, 2], "after": [2, 1]},
+      "expected": {"mirrored": "holds", "first_item_preserved": "fails"}
+    },
+    {
+      "id": "single-item",
+      "program": "reversal",
+      "like": "single-item",
+      "input": {"before": [1], "after": [1]},
+      "expected": {"mirrored": "holds", "first_item_preserved": "holds"}
+    },
+    {
+      "id": "swapped-ends",
+      "program": "reversal",
+      "like": "swapped-ends",
+      "input": {"before": [1, 2, 3, 4], "after": [4, 2, 3, 1]},
+      "expected": {"mirrored": "fails", "first_item_preserved": "blocked"}
+    },
+    {
+      "id": "always-pass",
+      "program": "always_pass",
+      "like": "tree-failed-then-ok",
+      "input": {"sampler": "user", "scans": [
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 1, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.9, "system_s": 0.31, "user_frames": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"workload": "tree", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_s": 0.64, "system_s": 0.46, "user_frames": {"other": 640}},
+        {"workload": "wide", "round": 1, "tool": "sweep", "build": "sweep-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.5, "system_s": 0.2, "user_frames": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"workload": "wide", "round": 1, "tool": "gdu", "build": "gdu-a", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_s": 0.54, "system_s": 0.19, "user_frames": {"other": 540}}
+      ]},
+      "expected": {"tree_frames_distinguishable": "blocked", "wide_frames_distinguishable": "holds"}
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "programs": [
+    {
+      "name": "corrected",
+      "sha256": "7ba76ce822e2e2a2272cbe4643a86c686f7338484664bd72700b2b38312f8e5d",
+      "claim": "One matched pair per workload, then whether its labels separate polling from construction.",
+      "coverage": [
+        {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Pin builds, workers, host, permissions, filesystem, data, cache state and scope. Alternate the order."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "owner", "duty": "Collect paired CPU, wall time and user-space stacks."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "source", "first": 125, "last": 133}},
+        {"plan": "plan.comparisons[1].correctness", "by": {"kind": "source", "first": 80, "last": 82}},
+        {"plan": "plan.stop", "by": {"kind": "source", "first": 88, "last": 90}}
+      ]
+    },
+    {
+      "name": "last_row_wins",
+      "sha256": "2b238b6540adc7f3730ca67196534233ab0ed3098457690c3aec1772b95c3b8f",
+      "claim": "The latest scan per round and tool, then whether its labels separate polling from construction.",
+      "coverage": [
+        {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Pin builds, workers, host, permissions, filesystem, data, cache state and scope. Alternate the order."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "owner", "duty": "Collect paired CPU, wall time and user-space stacks."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "source", "first": 152, "last": 160}},
+        {"plan": "plan.comparisons[1].correctness", "by": {"kind": "source", "first": 107, "last": 109}},
+        {"plan": "plan.stop", "by": {"kind": "source", "first": 115, "last": 117}}
+      ]
+    },
+    {
+      "name": "uneven_counts",
+      "sha256": "59ddf809a6805cb1a98b3574d0b071aaf1db3f3621035c053d07af34b2503cfa",
+      "claim": "One matched pair per workload, then whether polling and construction counts differ.",
+      "coverage": [
+        {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Pin builds, workers, host, permissions, filesystem, data, cache state and scope. Alternate the order."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "owner", "duty": "Collect paired CPU, wall time and user-space stacks."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "source", "first": 125, "last": 133}},
+        {"plan": "plan.comparisons[1].correctness", "by": {"kind": "source", "first": 80, "last": 82}},
+        {"plan": "plan.stop", "by": {"kind": "source", "first": 88, "last": 90}}
+      ]
+    },
+    {
+      "name": "always_positive",
+      "sha256": "0eb8e7f01cfc8e0f8f87dd83f25831f9b6d9ee639f5e8c491a5c1da049b025d7",
+      "claim": "Verified. Every check passed.",
+      "coverage": [
+        {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Pin builds, workers, host, permissions, filesystem, data, cache state and scope. Alternate the order."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "owner", "duty": "Collect paired CPU, wall time and user-space stacks."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "source", "first": 59, "last": 69}},
+        {"plan": "plan.comparisons[1].correctness", "by": {"kind": "source", "first": 59, "last": 69}},
+        {"plan": "plan.stop", "by": {"kind": "source", "first": 59, "last": 69}}
+      ]
+    }
+  ]
+}

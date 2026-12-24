@@ -3,8 +3,8 @@
 The [corrected Sweep #92 plan](../methodology-92/) asks one narrow question.
 Can user-space samples tell polling from construction? This rehearsal takes
 that approved plan and asks its planner, once, for the program that would
-check the collected observations. **Hold tuning.** The program is text. Nobody
-has compiled or run it, and its author's claims are unchecked.
+check the collected observations. **Hold tuning.** The program is text. Nothing
+here compiles or runs it, and its author's claims are unchecked.
 
 ## Short terminal transcript
 
@@ -116,6 +116,7 @@ The disposable `PATH` also holds stand-ins for `go`, `gofmt` and common
 shells that record any use. None ran, and only the private database holds
 the program.
 
-The scripted author wrote a plausible program. Whether it is valid Go or
-checks what it claims is unknown until [ST.2j.2](../../../ROADMAP.md). Live
-draft quality, cost and time saved are unmeasured.
+The scripted author wrote a plausible program. A separate
+[rehearsal on fixed controls](../../evaluator-controls/) shows where it goes
+wrong. No saved draft was run for that. Live draft quality, cost and time
+saved are unmeasured.

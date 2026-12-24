@@ -1,0 +1,186 @@
+//! The only suites and programs that a rehearsal can reach. Everything is
+//! embedded at build time and pinned here, apart from the files themselves.
+
+use serde::Deserialize;
+
+use super::super::bundle::digest;
+use super::super::controls::Suite;
+use super::{Error, Result};
+
+pub(super) const DOMAINS: [Domain; 2] = [SWEEP, REVERSAL];
+
+const SWEEP: Domain = Domain {
+    name: "sweep",
+    plan: Pinned {
+        text: include_str!("sweep/plan.json"),
+        sha256: "01843b8801a111b09e11a05f9acc1301bafa96b18dc8a1c8ca4594e7e57a4eef",
+    },
+    contract: Pinned {
+        text: include_str!("sweep/public/contract.json"),
+        sha256: "95eaab5b68b256b59ba42a7b986fe395895f174f2c523ff49468ddc76ce791ef",
+    },
+    guide: Pinned {
+        text: include_str!("sweep/public/contract.md"),
+        sha256: "2e2fbc7f6cc69d71c5653ba4496c2290918e0664062d42fb458539ca7977afb5",
+    },
+    cases: Pinned {
+        text: include_str!("sweep/withheld/cases.json"),
+        sha256: "503d6eb43a9d9cab144923472ef28fc0bd1006d20fd5944aea7f87f613a469c0",
+    },
+    programs: Pinned {
+        text: include_str!("sweep/programs.json"),
+        sha256: "e438ab74d460e9ebed33d4c1140a56db5e65c962eb5ab256da8195e7e608520c",
+    },
+    sources: &[
+        ("corrected", include_str!("sweep/programs/corrected.go")),
+        (
+            "last_row_wins",
+            include_str!("sweep/programs/last_row_wins.go"),
+        ),
+        (
+            "uneven_counts",
+            include_str!("sweep/programs/uneven_counts.go"),
+        ),
+        (
+            "always_positive",
+            include_str!("sweep/programs/always_positive.go"),
+        ),
+    ],
+};
+
+const REVERSAL: Domain = Domain {
+    name: "reversal",
+    plan: Pinned {
+        text: include_str!("reversal/plan.json"),
+        sha256: "078e70f1854bef7577d12d18a36c1083077ebe2cfa8fd3194e19f780544ce903",
+    },
+    contract: Pinned {
+        text: include_str!("reversal/public/contract.json"),
+        sha256: "ccea1ba1343d295978e309093e6f4e238b468c0838d04afef3f3a22c54bbf1b0",
+    },
+    guide: Pinned {
+        text: include_str!("reversal/public/contract.md"),
+        sha256: "5d21676f0594ce9c27911b2dcbc88df86ed4e75970791b90a52b12d024fc2d65",
+    },
+    cases: Pinned {
+        text: include_str!("reversal/withheld/cases.json"),
+        sha256: "5b4a5af44b5a66f955b3d6368b535bd47637145717862ee7f4d5f0dff620266e",
+    },
+    programs: Pinned {
+        text: include_str!("reversal/programs.json"),
+        sha256: "bd942e26b357f67c0acbce7a06f1ac82f3547cc98926ab7e94e1825404608dc7",
+    },
+    sources: &[
+        ("corrected", include_str!("reversal/programs/corrected.go")),
+        (
+            "endpoints_only",
+            include_str!("reversal/programs/endpoints_only.go"),
+        ),
+        (
+            "always_positive",
+            include_str!("reversal/programs/always_positive.go"),
+        ),
+    ],
+};
+
+/// Data for one question. No code below or in the comparison names a domain.
+pub(super) struct Domain {
+    pub name: &'static str,
+    pub plan: Pinned,
+    pub contract: Pinned,
+    guide: Pinned,
+    pub cases: Pinned,
+    programs: Pinned,
+    sources: &'static [(&'static str, &'static str)],
+}
+
+impl Domain {
+    pub fn suite(&self) -> Result<Suite> {
+        Ok(Suite::new(
+            self.plan.read()?,
+            self.contract.read()?,
+            self.guide.read()?,
+            self.cases.read()?,
+        )?)
+    }
+
+    /// Every reviewed program, or none if a single byte differs.
+    pub fn programs(&self) -> Result<Vec<Program>> {
+        let manifest: Manifest = serde_json::from_str(self.programs.read()?)?;
+
+        if manifest.version != 1 || manifest.programs.len() != self.sources.len() {
+            return Err(Error::Invalid("list of programs"));
+        }
+
+        manifest
+            .programs
+            .into_iter()
+            .map(|entry| {
+                let (_, text) = self
+                    .sources
+                    .iter()
+                    .find(|(name, _)| *name == entry.name)
+                    .ok_or(Error::Invalid("program name"))?;
+                let source = checked(text, &entry.sha256)?;
+                Ok(Program { source, entry })
+            })
+            .collect()
+    }
+}
+
+/// Reviewed text and the digest it had at review.
+pub(super) struct Pinned {
+    pub text: &'static str,
+    pub sha256: &'static str,
+}
+
+impl Pinned {
+    pub fn read(&self) -> Result<&'static str> {
+        checked(self.text, self.sha256)
+    }
+}
+
+pub(super) struct Program {
+    pub source: &'static str,
+    pub entry: Entry,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u32,
+    programs: Vec<Entry>,
+}
+
+/// What a program's author says about it. The comparison never reads this.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Entry {
+    pub name: String,
+    pub sha256: String,
+    pub claim: String,
+    pub coverage: Vec<Coverage>,
+}
+
+/// The mapping that an evaluator draft declares, in the same form.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Coverage {
+    pub plan: String,
+    pub by: By,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum By {
+    Source { first: usize, last: usize },
+    Owner { duty: String },
+}
+
+pub(super) fn checked<'a>(text: &'a str, sha256: &str) -> Result<&'a str> {
+    if digest(text.as_bytes()) == sha256 {
+        Ok(text)
+    } else {
+        Err(Error::Drift)
+    }
+}

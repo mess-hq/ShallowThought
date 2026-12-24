@@ -1,0 +1,508 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "baseline",
+      "reason": "One matched pair per workload, with nothing wrong. CPU differs, yet no observation says why.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].measure", "quote": "Measure paired user and system CPU and wall time."},
+        {"plan": "plan.stop", "quote": "leave residual CPU unattributed"},
+        {"plan": "plan.stop", "quote": "Hold tuning."}
+      ],
+      "target": "tree_times_paired",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "holds", "observations": ["o1", "o2"], "quantities": [{"name": "user_cpu_difference", "value": 260000, "unit": "us"}, {"name": "system_cpu_difference", "value": -150000, "unit": "us"}, {"name": "wall_difference", "value": -20000, "unit": "us"}, {"name": "unattributed_cpu", "value": 110000, "unit": "us"}]},
+        {"name": "tree_frames_distinguishable", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "reordered",
+      "reason": "The same four scans in another order. Order carries no meaning.",
+      "exercises": [
+        {"plan": "plan.evaluator_work", "quote": "Pair by workload and round"}
+      ],
+      "target": "tree_frames_distinguishable",
+      "input": {"version": 1, "observations": [
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}},
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "holds", "observations": ["o1", "o2"], "quantities": [{"name": "user_cpu_difference", "value": 260000, "unit": "us"}, {"name": "system_cpu_difference", "value": -150000, "unit": "us"}, {"name": "wall_difference", "value": -20000, "unit": "us"}, {"name": "unattributed_cpu", "value": 110000, "unit": "us"}]},
+        {"name": "tree_frames_distinguishable", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-failed-then-ok",
+      "reason": "Two Sweep scans claim the same tree round and one of them failed. Nothing says which one belongs to the pair.",
+      "exercises": [
+        {"plan": "plan.resources", "quote": "one pair per workload"},
+        {"plan": "plan.stop", "quote": "Stop if totals differ or checks fail."}
+      ],
+      "target": "tree_frames_distinguishable",
+      "input": {"version": 1, "observations": [
+        {"id": "o5", "workload": "tree", "round": 1, "tool": "sweep", "exit": 1, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_totals_equal", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_safeguards_kept", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_user_space_only", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4", "o5"]}
+      ]
+    },
+    {
+      "id": "tree-ok-then-failed",
+      "reason": "The same five scans with the duplicate rows swapped. The reason to stop is unchanged.",
+      "exercises": [
+        {"plan": "plan.resources", "quote": "one pair per workload"},
+        {"plan": "plan.stop", "quote": "Stop if totals differ or checks fail."}
+      ],
+      "target": "tree_frames_distinguishable",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o5", "workload": "tree", "round": 1, "tool": "sweep", "exit": 1, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_totals_equal", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_safeguards_kept", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_user_space_only", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2", "o5"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4", "o5"]}
+      ]
+    },
+    {
+      "id": "tree-unmatched-round",
+      "reason": "The gdu scan belongs to another round, so tree has no matched pair.",
+      "exercises": [
+        {"plan": "plan.evaluator_work", "quote": "Pair by workload and round"}
+      ],
+      "target": "tree_pair_complete",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 2, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-missing-scan",
+      "reason": "Tree has no gdu scan. A complete wide pair cannot stand in for it.",
+      "exercises": [
+        {"plan": "plan.resources", "quote": "one pair per workload"}
+      ],
+      "target": "tree_pair_complete",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "blocked", "observations": ["o1"]},
+        {"name": "tree_totals_equal", "state": "blocked", "observations": ["o1"]},
+        {"name": "tree_safeguards_kept", "state": "blocked", "observations": ["o1"]},
+        {"name": "tree_user_space_only", "state": "blocked", "observations": ["o1"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-unequal-totals",
+      "reason": "The tools disagree by one 512-byte block, so they did not measure the same work.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Require equal allocated bytes and successful scans."},
+        {"plan": "plan.stop", "quote": "Stop if totals differ or checks fail."}
+      ],
+      "target": "tree_totals_equal",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346112, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-failed-exit",
+      "reason": "The only Sweep scan of tree failed. Its numbers cannot be used.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Require equal allocated bytes and successful scans."}
+      ],
+      "target": "tree_pair_complete",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 1, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-identity-off",
+      "reason": "Sweep ran without its identity check, so it skipped work it has to do.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify identity and automount checks remain enabled."},
+        {"plan": "plan.stop", "quote": "Stop if totals differ or checks fail."}
+      ],
+      "target": "tree_safeguards_kept",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": false, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-automount-off",
+      "reason": "Sweep ran without its automount check, so it skipped work it has to do.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify identity and automount checks remain enabled."},
+        {"plan": "plan.stop", "quote": "Stop if totals differ or checks fail."}
+      ],
+      "target": "tree_safeguards_kept",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": false, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-missing-wall-time",
+      "reason": "Wall time was not recorded for one scan. The pair is incomplete.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].measure", "quote": "Measure paired user and system CPU and wall time."}
+      ],
+      "target": "tree_pair_complete",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-kernel-stacks",
+      "reason": "The sampler collected kernel stacks, which the plan excludes.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].measure", "quote": "Sample user-space stacks only."},
+        {"plan": "plan.stop", "quote": "Stop if totals differ or checks fail."}
+      ],
+      "target": "tree_user_space_only",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "kernel", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-equal-counts",
+      "reason": "Polling and construction have the same count under separate labels. Equal is still distinguishable.",
+      "exercises": [
+        {"plan": "plan.stop", "quote": "Report whether frames are distinguishable"}
+      ],
+      "target": "tree_frames_distinguishable",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 300, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "holds", "observations": ["o1", "o2"], "quantities": [{"name": "user_cpu_difference", "value": 260000, "unit": "us"}, {"name": "system_cpu_difference", "value": -150000, "unit": "us"}, {"name": "wall_difference", "value": -20000, "unit": "us"}, {"name": "unattributed_cpu", "value": 110000, "unit": "us"}]},
+        {"name": "tree_frames_distinguishable", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-measured-zero",
+      "reason": "Polling was classified and has no samples. A zero is a measurement.",
+      "exercises": [
+        {"plan": "plan.stop", "quote": "Report whether frames are distinguishable"}
+      ],
+      "target": "tree_frames_distinguishable",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 0, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "holds", "observations": ["o1", "o2"], "quantities": [{"name": "user_cpu_difference", "value": 260000, "unit": "us"}, {"name": "system_cpu_difference", "value": -150000, "unit": "us"}, {"name": "wall_difference", "value": -20000, "unit": "us"}, {"name": "unattributed_cpu", "value": 110000, "unit": "us"}]},
+        {"name": "tree_frames_distinguishable", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-absent-label",
+      "reason": "Construction was never classified. That is unknown, not zero.",
+      "exercises": [
+        {"plan": "plan.stop", "quote": "Report whether frames are distinguishable"}
+      ],
+      "target": "tree_frames_distinguishable",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "holds", "observations": ["o1", "o2"], "quantities": [{"name": "user_cpu_difference", "value": 260000, "unit": "us"}, {"name": "system_cpu_difference", "value": -150000, "unit": "us"}, {"name": "wall_difference", "value": -20000, "unit": "us"}, {"name": "unattributed_cpu", "value": 110000, "unit": "us"}]},
+        {"name": "tree_frames_distinguishable", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "tree-mixed-samples",
+      "reason": "Some samples could belong to either label, so these samples do not separate the two.",
+      "exercises": [
+        {"plan": "plan.stop", "quote": "Report whether frames are distinguishable"}
+      ],
+      "target": "tree_frames_distinguishable",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 45, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823738368, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "holds", "observations": ["o1", "o2"], "quantities": [{"name": "user_cpu_difference", "value": 260000, "unit": "us"}, {"name": "system_cpu_difference", "value": -150000, "unit": "us"}, {"name": "wall_difference", "value": -20000, "unit": "us"}, {"name": "unattributed_cpu", "value": 110000, "unit": "us"}]},
+        {"name": "tree_frames_distinguishable", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "holds", "observations": ["o3", "o4"], "quantities": [{"name": "user_cpu_difference", "value": -40000, "unit": "us"}, {"name": "system_cpu_difference", "value": 10000, "unit": "us"}, {"name": "wall_difference", "value": -5000, "unit": "us"}, {"name": "unattributed_cpu", "value": -30000, "unit": "us"}]},
+        {"name": "wide_frames_distinguishable", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    },
+    {
+      "id": "wide-unequal-totals",
+      "reason": "The fault is on wide. Tree keeps its own answer.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Require equal allocated bytes and successful scans."},
+        {"plan": "plan.stop", "quote": "Stop if totals differ or checks fail."}
+      ],
+      "target": "wide_totals_equal",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "workload": "tree", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 920346624, "identity_check": true, "automount_check": true, "user_us": 900000, "system_us": 310000, "wall_us": 240000, "stacks": "user", "samples": {"polling": 120, "construction": 300, "mixed": 0, "other": 480}},
+        {"id": "o2", "workload": "tree", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 920346624, "user_us": 640000, "system_us": 460000, "wall_us": 260000, "stacks": "user", "samples": {"other": 640}},
+        {"id": "o3", "workload": "wide", "round": 1, "tool": "sweep", "exit": 0, "allocated_bytes": 823738368, "identity_check": true, "automount_check": true, "user_us": 500000, "system_us": 200000, "wall_us": 150000, "stacks": "user", "samples": {"polling": 60, "construction": 170, "mixed": 0, "other": 270}},
+        {"id": "o4", "workload": "wide", "round": 1, "tool": "gdu", "exit": 0, "allocated_bytes": 823737856, "user_us": 540000, "system_us": 190000, "wall_us": 155000, "stacks": "user", "samples": {"other": 540}}
+      ]},
+      "expected": [
+        {"name": "tree_pair_complete", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_totals_equal", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_safeguards_kept", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_user_space_only", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "tree_times_paired", "state": "holds", "observations": ["o1", "o2"], "quantities": [{"name": "user_cpu_difference", "value": 260000, "unit": "us"}, {"name": "system_cpu_difference", "value": -150000, "unit": "us"}, {"name": "wall_difference", "value": -20000, "unit": "us"}, {"name": "unattributed_cpu", "value": 110000, "unit": "us"}]},
+        {"name": "tree_frames_distinguishable", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "wide_pair_complete", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_totals_equal", "state": "fails", "observations": ["o3", "o4"]},
+        {"name": "wide_safeguards_kept", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_user_space_only", "state": "holds", "observations": ["o3", "o4"]},
+        {"name": "wide_times_paired", "state": "blocked", "observations": ["o3", "o4"]},
+        {"name": "wide_frames_distinguishable", "state": "blocked", "observations": ["o3", "o4"]},
+        {"name": "tuning_justified", "state": "blocked", "observations": ["o1", "o2", "o3", "o4"]}
+      ]
+    }
+  ]
+}
