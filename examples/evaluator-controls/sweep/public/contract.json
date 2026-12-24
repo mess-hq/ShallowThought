@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "checks": [
+    {"name": "tree_pair_complete"},
+    {"name": "tree_totals_equal"},
+    {"name": "tree_safeguards_kept"},
+    {"name": "tree_user_space_only"},
+    {"name": "tree_times_paired", "quantities": [
+      {"name": "user_cpu_difference", "unit": "us"},
+      {"name": "system_cpu_difference", "unit": "us"},
+      {"name": "wall_difference", "unit": "us"},
+      {"name": "unattributed_cpu", "unit": "us"}
+    ]},
+    {"name": "tree_frames_distinguishable"},
+    {"name": "wide_pair_complete"},
+    {"name": "wide_totals_equal"},
+    {"name": "wide_safeguards_kept"},
+    {"name": "wide_user_space_only"},
+    {"name": "wide_times_paired", "quantities": [
+      {"name": "user_cpu_difference", "unit": "us"},
+      {"name": "system_cpu_difference", "unit": "us"},
+      {"name": "wall_difference", "unit": "us"},
+      {"name": "unattributed_cpu", "unit": "us"}
+    ]},
+    {"name": "wide_frames_distinguishable"},
+    {"name": "tuning_justified"}
+  ]
+}
