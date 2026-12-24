@@ -387,10 +387,14 @@ fn pausing_the_writer_or_handoff_only_resumes_missing_steps() {
     }
 }
 
-pub(super) fn short_budget(f: &Fixture) {
+fn short_budget(f: &Fixture) {
+    set_budget(f, 2);
+}
+
+pub(super) fn set_budget(f: &Fixture, seconds: u64) {
     let path = f.root.path().join("draft/propose.toml");
     let original = fs::read_to_string(&path).unwrap();
-    fs::write(&path, original.replace("240", "2")).unwrap();
+    fs::write(&path, original.replace("240", &seconds.to_string())).unwrap();
 }
 
 pub(super) fn await_deadline(receipt: &Value) {

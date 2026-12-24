@@ -4,6 +4,7 @@
 mod auth;
 mod authority;
 mod evidence;
+mod hold;
 mod protocol;
 mod requirements;
 mod selection;
@@ -11,6 +12,7 @@ mod selection;
 use super::*;
 use crate::experiment::store::Managed;
 use Cli::{Claude, Codex};
+use hold::Hold;
 
 const SUBMIT: &str = "tho run propose --project draft/tho.toml --environment codex.toml --allow-codex --out result --detach --json";
 const PLAN: &str = "tho plan propose --project draft/tho.toml --environment codex.toml";

@@ -256,6 +256,16 @@ impl Daemon {
         announced(&mut self.0, point);
     }
 
+    /// Whether an announcement is waiting, or arrives while time is left.
+    fn announces_within(&self, left: Duration) -> bool {
+        let pipe = self.0.stderr.as_ref().unwrap();
+        let ready = poll(
+            &mut [PollFd::new(pipe, PollFlags::IN)],
+            Some(&left.try_into().unwrap()),
+        );
+        ready.unwrap() > 0
+    }
+
     fn exited(&mut self) {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
