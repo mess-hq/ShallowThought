@@ -106,7 +106,8 @@ fn cut_headed(table: &mut Table, path: &[&str]) -> bool {
     };
 
     let suffix = text(decor.suffix(), "");
-    decor.set_suffix(format!("{suffix}\n{}", note.trim_end()));
+    // End with a blank line, so that a row added later does not adopt it.
+    decor.set_suffix(format!("{suffix}\n{}\n", note.trim_end()));
     true
 }
 

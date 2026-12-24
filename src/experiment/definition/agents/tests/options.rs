@@ -170,6 +170,33 @@ fn a_standalone_comment_outlives_every_row_that_one_save_removes() {
     }
 }
 
+/// A row added below a moved note must not adopt it. Otherwise the next
+/// save takes the note along with that row.
+#[test]
+fn a_standalone_comment_outlives_a_row_added_below_it() {
+    let profile = "[agents.careful]\nprovider = 'claude'\nmodel = 'claude-sonnet-4-6'\n";
+    let comment = "# Agreed with the team in December.";
+
+    for options in ["options = { effort = 'high' }", "options.effort = 'high'"] {
+        let home = home(&format!("version = 1\n{profile}\n{comment}\n\n{options}\n"));
+
+        for (value, cost) in [
+            (None, Cost::Low),
+            (Some("max"), Cost::Unknown),
+            (None, Cost::High),
+            (Some("low"), Cost::Unknown),
+        ] {
+            let mut setup = Setup::open(home.path()).unwrap();
+            request(&mut setup, "careful", value).unwrap();
+            setup.rate("careful", cost).unwrap();
+            setup.save().unwrap();
+            let saved = read(home.path());
+            assert_eq!(saved.matches(comment).count(), 1, "{saved}");
+            assert!(!saved.contains("\n\n\n\n"), "blank lines pile up\n{saved}");
+        }
+    }
+}
+
 #[test]
 fn a_hand_written_pair_that_is_not_confirmed_is_named() {
     let text = TWO.replace("'high'", "'xhigh'");
