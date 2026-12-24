@@ -188,6 +188,7 @@ fn stale_duplicate_and_expired_replies_cannot_install_a_choice() {
             s.complete_research(
                 attempt,
                 elapsed,
+                None,
                 Status::Exit(0),
                 Default::default(),
                 Disposition::Accepted {
@@ -290,6 +291,7 @@ fn a_fresh_identity_cannot_make_an_invalid_final_answer_admissible() {
             &turn,
             done.elapsed_ms,
             done.finished_unix_ms,
+            None,
             done.status.clone(),
             done.observation.clone(),
             Disposition::Accepted { answer },

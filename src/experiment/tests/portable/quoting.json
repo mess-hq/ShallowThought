@@ -1,0 +1,9 @@
+{
+  "baseline.stdout": "[{\"name\":\"combined\",\"actual\":[34,92,116,239,191,189,34],\"after\":[0,0,0,4,9,239,191,189]}]\n",
+  "candidate": "package main\n\n// Copyright 2018-2026 MontFerret. Apache-2.0 (see LICENSE).\n// Extracted from pkg/runtime/string_utils.go. Package and imports changed.\nimport \"strings\"\n\nconst jsonHex = \"0123456789abcdef\"\n\nfunc writeString(buf *strings.Builder, s string) {\n\tbuf.WriteByte('\"')\n\n\tfor _, r := range s {\n\t\tswitch r {\n\t\tcase '\\\\', '\"':\n\t\t\tbuf.WriteByte('\\\\')\n\t\t\tbuf.WriteRune(r)\n\t\tcase '\\b':\n\t\t\tbuf.WriteString(`\\b`)\n\t\tcase '\\f':\n\t\t\tbuf.WriteString(`\\f`)\n\t\tcase '\\n':\n\t\t\tbuf.WriteString(`\\n`)\n\t\tcase '\\r':\n\t\t\tbuf.WriteString(`\\r`)\n\t\tcase '\\t':\n\t\t\tbuf.WriteString(`\\u0009`)\n\t\tdefault:\n\t\t\tif r < 0x20 {\n\t\t\t\tbuf.WriteString(`\\u00`)\n\t\t\t\tbuf.WriteByte(jsonHex[r>>4])\n\t\t\t\tbuf.WriteByte(jsonHex[r&0x0f])\n\n\t\t\t\tcontinue\n\t\t\t}\n\n\t\t\tbuf.WriteRune(r)\n\t\t}\n\t}\n\n\tbuf.WriteByte('\"')\n}\n",
+  "candidate.stdout": "[{\"name\":\"combined\",\"actual\":[34,92,117,48,48,48,57,239,191,189,34],\"after\":[0,0,0,4,9,239,191,189]}]\n",
+  "follow-up-baseline.stdout": "[{\"name\":\"line-feed\",\"actual\":[34,92,110,34],\"after\":[0,0,0,1,10]}]\n",
+  "follow-up-candidate.stdout": "[{\"name\":\"line-feed\",\"actual\":[34,92,110,34],\"after\":[0,0,0,1,10]}]\n",
+  "submission.json": "{\"candidate\":\"candidate.go\",\"claim\":\"Preserves the exact quoted bytes.\"}",
+  "version.stdout": "go version go1.27.4 darwin/arm64\n"
+}

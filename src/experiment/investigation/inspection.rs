@@ -9,10 +9,10 @@ mod summary;
 use super::super::bundle::Record;
 use super::super::escape::{excerpt, preview};
 use super::super::evaluate::Failure;
-use super::Error;
 use super::evidence::Finding;
 use super::history::{Check, History, Hypothesis};
 use super::research::{Attempt, Completion, Stage, difference};
+use super::{Error, count};
 
 // The default view fits a standard terminal, whatever its actual size.
 const WIDTH: usize = 80;
@@ -66,6 +66,24 @@ pub(in crate::experiment) fn inspect(
         .transpose()?;
     let mut lines = summary::lines(&history, record.verdict, failure, &attempts, brief.as_ref());
 
+    if let Some(policy) = &spec.research
+        && spec.format().version == super::research::PORTABLE
+        && let Some(live) = policy.runtime.live()
+    {
+        let label = format!(
+            "Worker      {} · CLI {} declared",
+            policy.runtime.description(),
+            live.cli_version
+        );
+        lines.insert(1, excerpt(&label, WIDTH - 1));
+
+        if lines.len() >= HEIGHT
+            && let Some(blank) = lines.iter().position(String::is_empty)
+        {
+            lines.remove(blank);
+        }
+    }
+
     if details {
         if let Some(result) = &brief {
             result.details(&mut lines, &history)?;
@@ -97,11 +115,6 @@ fn first_difference(expected: &[u8], actual: &[u8]) -> Option<(usize, String, St
         None => "missing".to_owned(),
     };
     Some((offset, byte(expected), byte(actual)))
-}
-
-fn count(n: usize, noun: &str) -> String {
-    let suffix = if n == 1 { "" } else { "s" };
-    format!("{n} {noun}{suffix}")
 }
 
 #[cfg(test)]

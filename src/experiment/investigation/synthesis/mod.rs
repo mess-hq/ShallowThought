@@ -20,7 +20,6 @@ use super::Error;
 
 pub(in crate::experiment) const SCHEMA: &str = include_str!("response.schema.json");
 pub(in crate::experiment) const MAX_MS: u64 = 60_000;
-pub(super) const RECORD_VERSION: u32 = 9;
 const WIRE_VERSION: u32 = 1;
 const MAX_REQUEST: usize = 64 * 1024;
 const MAX_REPLY: usize = 4096;
@@ -69,15 +68,19 @@ pub(in crate::experiment) struct Terms {
 }
 
 impl Terms {
-    pub(super) fn new(mode: Mode) -> Self {
+    pub(super) fn new(mode: Mode, record_version: u32) -> Self {
         Self {
             mode,
-            record_version: RECORD_VERSION,
+            record_version,
             request_version: WIRE_VERSION,
             response_version: WIRE_VERSION,
             disclosure: DISCLOSURE.into(),
             eligibility: ELIGIBILITY.into(),
-            controls: CONTROLS.into(),
+            controls: if record_version == super::research::PORTABLE {
+                "One extra fresh, tool-free attempt in the same slot with the same runtime and grant. No probes, application retries or fallback.".into()
+            } else {
+                CONTROLS.into()
+            },
             cost: COST.into(),
             instructions_sha256: digest(request::INSTRUCTIONS.as_bytes()),
             schema_sha256: digest(SCHEMA.as_bytes()),

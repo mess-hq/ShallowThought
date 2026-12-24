@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 use super::super::{
     Error, Review,
     bundle::Material,
+    definition::{Grant, ResearchGrant},
     investigation::synthesis::Skip,
     planning, process,
     recovery::{self, Next},
@@ -37,8 +38,9 @@ impl Worker {
         build: String,
         path: OsString,
         instance: String,
+        home: Arc<HomeLock>,
         retry: Option<String>,
-        launch: Option<worker::Launch>,
+        grant: Option<Grant>,
     ) -> Result<Self, Error> {
         let id = store.journal.run_id.clone();
         let generate = matches!(store.material, Material::Awaiting(_));
@@ -48,18 +50,19 @@ impl Worker {
             let store = Arc::clone(&store);
             let cancel = Arc::clone(&cancel);
             move || {
+                let (launch, research) = match &grant {
+                    Some(Grant::Generate(launch)) => (Some(launch), None),
+                    Some(Grant::Research(grant)) => (
+                        None,
+                        Some((instance.as_str(), home.as_ref(), grant.as_ref())),
+                    ),
+                    None => (None, None),
+                };
+
                 if generate {
-                    worker::generate(
-                        &store,
-                        &instance,
-                        retry.as_deref(),
-                        &cancel,
-                        launch.as_ref(),
-                        &path,
-                    )?;
+                    worker::generate(&store, &instance, retry.as_deref(), &cancel, launch, &path)?;
                 }
 
-                let research = launch.as_ref().map(|l| (instance.as_str(), l));
                 let result = recovery::run_local(&store, &build, &cancel, true, &path, research);
                 #[cfg(test)]
                 super::super::tests::checkpoint("cleanup");
@@ -270,15 +273,16 @@ impl Owner {
         store: Store,
         path: OsString,
         retry: Option<String>,
-        launch: Option<worker::Launch>,
+        grant: Option<Grant>,
     ) -> Result<(), Error> {
         let worker = Worker::start(
             store,
             self.build.clone(),
             path,
             self.instance.clone(),
+            Arc::clone(&self.lock),
             retry,
-            launch,
+            grant,
         )?;
         self.expires.remove(&worker.id);
         self.errors.remove(&worker.id);
@@ -343,6 +347,8 @@ impl Owner {
             return Err(rejected(invalid("recovery directory already exists")));
         }
 
+        let grant = Grant::submitted(submission, &search).map_err(rejected)?;
+        let binding = grant.as_ref().and_then(Grant::binding);
         let entry = self.index.reserve(path).map_err(rejected)?;
         #[cfg(test)]
         super::super::tests::checkpoint("reserved");
@@ -352,7 +358,7 @@ impl Owner {
             &self.build,
             || process::context(&search),
             &AtomicBool::new(false),
-            Some((&entry.id, inputs)),
+            Some((&entry.id, inputs, binding)),
         ) {
             Ok(frozen) => frozen,
             Err(e) => {
@@ -377,13 +383,12 @@ impl Owner {
         let reply = accepted(&store);
         #[cfg(test)]
         super::super::tests::checkpoint("dispatch");
-        self.launch(store, search, None, submission.launch().cloned())
-            .map_err(|e| {
-                invalid(format!(
-                    "{} accepted, dispatch failed ({e}). Inspect with tho status {}",
-                    entry.id, entry.id
-                ))
-            })?;
+        self.launch(store, search, None, grant).map_err(|e| {
+            invalid(format!(
+                "{} accepted, dispatch failed ({e}). Inspect with tho status {}",
+                entry.id, entry.id
+            ))
+        })?;
         #[cfg(test)]
         super::super::tests::checkpoint("accepted");
         Ok(reply)
@@ -514,7 +519,19 @@ impl Owner {
             self.available(Some(id))?;
             recovery::check_context(&store, &self.build, || process::context(&path))?;
             let launch = match control {
-                Control::Generate(launch) | Control::Research { launch, .. } => Some(*launch),
+                Control::Generate(launch) => Some(Grant::Generate(*launch)),
+                Control::Research {
+                    launch,
+                    environment,
+                    ..
+                } => {
+                    let grant = ResearchGrant::bind(&environment, &launch, &path)?;
+                    grant.authorize(
+                        store.journal.plan.as_ref(),
+                        store.journal.research_binding_sha256.as_deref(),
+                    )?;
+                    Some(Grant::Research(grant))
+                }
                 Control::Resume {
                     candidate_sha256, ..
                 } => {
@@ -626,9 +643,17 @@ fn validate_control(store: &Store, control: &Control) -> Result<(), Error> {
         Control::Research { .. } => Err(invalid(
             "paired approval requires an unstarted research turn",
         )),
-        Control::Resume { .. } if unstarted => Err(invalid(
-            "unstarted research requires --trust-local --allow-provider codex and the matching environment",
-        )),
+        Control::Resume { .. } if unstarted => {
+            let policy = j
+                .plan
+                .as_ref()
+                .and_then(|p| p.effective.research())
+                .ok_or(Error::ResearchApproval)?;
+            Err(invalid(format!(
+                "unstarted research requires --trust-local {} and the matching environment",
+                policy.grant()
+            )))
+        }
         Control::Generate(launch) => {
             if !j.worker_attempts.is_empty() || !matches!(store.material, Material::Awaiting(_)) {
                 return Err(invalid(

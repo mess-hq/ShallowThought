@@ -3,7 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::super::{research::FailureKind, valid_attempt_id};
+use super::super::{
+    research::{Delivery, FailureKind},
+    valid_attempt_id,
+};
 use super::{Error, MAX_MS, MAX_REPLY, Request, Response, Terminal, digest, response::Invalid};
 use crate::experiment::{
     process::{LIMIT, Status},
@@ -69,11 +72,20 @@ impl Attempt {
             started_unix_ms: started,
             deadline_unix_ms: deadline,
             parent_attempt_id: terminal.parent_attempt_id.clone().ok_or_else(invalid)?,
-            requested_model: terminal.model.clone(),
+            requested_model: terminal
+                .runtime
+                .live()
+                .ok_or_else(invalid)?
+                .model
+                .to_owned(),
             billed_cost: "unknown".into(),
             request_sha256,
             completion: None,
         })
+    }
+
+    pub fn matches(&self, request: &Request) -> bool {
+        serde_json::to_vec(request).is_ok_and(|bytes| digest(&bytes) == self.request_sha256)
     }
 
     pub(super) fn verify(&self, terminal: &Terminal, recorded: u64) -> Result<(), Error> {
@@ -96,7 +108,7 @@ impl Attempt {
         }
 
         if let Some(done) = &self.completion {
-            done.verify(self, terminal.request.as_ref().map_err(|_| invalid())?)?;
+            done.verify(self, terminal)?;
         }
 
         Ok(())
@@ -121,6 +133,10 @@ impl Attempt {
                 done.observation.observed_model.as_deref().unwrap_or("unknown"),
                 Usage::describe(done.observation.usage)
             ));
+
+            if let Some(delivery) = done.delivery {
+                text.push_str(&delivery.audit(&done.observation));
+            }
         } else {
             text.push_str("\nWorker       intent outstanding, usage and billed cost unknown");
         }
@@ -134,6 +150,12 @@ impl Attempt {
 pub(in crate::experiment) struct Completion {
     pub elapsed_ms: u64,
     finished_unix_ms: u64,
+    #[serde(
+        default,
+        deserialize_with = "Delivery::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delivery: Option<Delivery>,
     pub status: Status,
     pub observation: Observation,
     pub disposition: Disposition,
@@ -145,6 +167,7 @@ impl Completion {
         attempt: &Attempt,
         elapsed_ms: u64,
         finished_unix_ms: u64,
+        delivery: Option<Delivery>,
         status: Status,
         observation: Observation,
         disposition: Disposition,
@@ -152,6 +175,7 @@ impl Completion {
         let mut done = Self {
             elapsed_ms,
             finished_unix_ms,
+            delivery,
             status,
             observation,
             disposition,
@@ -177,10 +201,26 @@ impl Completion {
                     .saturating_sub(attempt.started_unix_ms)
     }
 
-    fn verify(&self, attempt: &Attempt, request: &Request) -> Result<(), Error> {
+    fn verify(&self, attempt: &Attempt, terminal: &Terminal) -> Result<(), Error> {
+        let runtime = &terminal.runtime;
+        let request = terminal.request.as_ref().map_err(|_| invalid())?;
+
         if self.response_id != self.identity(&attempt.request_id)?
             || self.finished_unix_ms < attempt.started_unix_ms
-            || !self.observation.valid_codex()
+            || !Delivery::valid(
+                self.delivery,
+                runtime,
+                &self.status,
+                &self.observation,
+                match self.disposition {
+                    Disposition::Failed(cause) => Some(cause),
+                    _ => None,
+                },
+                matches!(
+                    self.disposition,
+                    Disposition::Cancelled | Disposition::Expired
+                ),
+            )
             || matches!(&self.status, Status::Io(text) if text != "worker I/O failed")
         {
             return Err(invalid());
@@ -226,7 +266,7 @@ impl Completion {
     }
 
     fn identity(&self, request_id: &str) -> Result<String, Error> {
-        Ok(digest(&serde_json::to_vec(&(
+        let identity = (
             "tho.synthesis.response.v1",
             request_id,
             self.elapsed_ms,
@@ -234,7 +274,14 @@ impl Completion {
             &self.status,
             &self.observation,
             &self.disposition,
-        ))?))
+        );
+
+        let bytes = match self.delivery {
+            None => serde_json::to_vec(&identity)?,
+            Some(delivery) => serde_json::to_vec(&(identity, delivery))?,
+        };
+
+        Ok(digest(&bytes))
     }
 }
 

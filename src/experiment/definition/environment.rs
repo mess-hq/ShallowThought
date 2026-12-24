@@ -54,7 +54,7 @@ impl Selected {
         Ok(Self::Home(file))
     }
 
-    pub(super) fn path(&self) -> Option<&Path> {
+    pub(crate) fn path(&self) -> Option<&Path> {
         match self {
             Self::Explicit(file) | Self::Home(file) => Some(file),
             Self::BuiltIn => None,
@@ -272,20 +272,32 @@ impl Environment {
     }
 }
 
-// Only explicit preflight or generation requests capture the caller's CLI
+// Only explicit preflight or provider grants capture the caller's CLI
 // location and login directory. Neither belongs in a plan or journal.
 pub(crate) fn launch(selected: &Selected, grant: Provider) -> Result<Box<Launch>, Error> {
+    selected_launch(selected, grant, false)
+}
+
+pub(super) fn selected_launch(
+    selected: &Selected,
+    grant: Provider,
+    paired_submission: bool,
+) -> Result<Box<Launch>, Error> {
     let file = selected.path().ok_or(Error::EnvironmentRequired)?;
     let (env, _) = Environment::read(file)?;
     let runtime = env.runtime(file)?;
 
     let mismatch = || {
+        if paired_submission {
+            return Error::ResearchMismatch(grant.info().name, grant.info().label);
+        }
+
         invalid(
             file,
             "worker",
             format!(
-                "{} requires a matching {} environment",
-                grant.info().grant,
+                "--allow-provider {} requires a matching {} environment",
+                grant.info().name,
                 grant.info().label
             ),
         )

@@ -108,11 +108,11 @@ struct Selection {
 #[derive(Debug, clap::Args)]
 #[group(id = "generation", multiple = false)]
 struct Generation {
-    /// Authorize one generation or the reviewed Codex research turns (up to three with challenge-v1).
+    /// Authorize one generation or the reviewed research turns (up to three with challenge-v1).
     /// An approved brief-v1 plan also permits one final read-only interpretation.
     #[arg(long, value_enum)]
     allow_provider: Option<Provider>,
-    /// Legacy Codex generation alias. Research requires --allow-provider codex.
+    /// Legacy Codex generation alias. Research requires a named --allow-provider grant.
     #[arg(long)]
     allow_codex: bool,
 }
@@ -167,7 +167,13 @@ enum Command {
     /// Create an editable dedup project here, preserving existing files.
     Init,
     /// Check all local definitions and referenced inputs offline.
-    Validate(Selection),
+    Validate {
+        #[command(flatten)]
+        selection: Selection,
+        /// Print campaign identifiers and research approvals as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Check the selected CLI login without sending a prompt.
     Preflight {
         /// Provider with a built-in login check (currently claude).
@@ -263,7 +269,7 @@ enum Command {
     /// Continue a managed assignment, trusted local run or publication.
     ///
     /// After research finishes, --trust-local alone publishes without an unstarted
-    /// brief. Add --allow-provider codex with the matching environment to request it.
+    /// brief. Add --allow-provider <PROVIDER> with the matching environment to request it.
     Resume {
         /// Allow the frozen code to execute with your local permissions.
         #[arg(
@@ -292,7 +298,7 @@ enum Command {
         run_id: String,
         attempt_id: String,
     },
-    /// Check saved evidence without execution. Summarize investigations (v6–v9).
+    /// Check saved evidence without execution. Summarize investigations (v6–v10).
     ///
     /// Fixed experiments (v1–v5) keep their audit report in all text views.
     /// Success means the saved evidence checks out, even for a rejection
@@ -400,6 +406,8 @@ where
                     crate::experiment::Error::CampaignOptionsOnFile
                     | crate::experiment::Error::PlanApproval
                     | crate::experiment::Error::ResearchApproval
+                    | crate::experiment::Error::ResearchMismatch(..)
+                    | crate::experiment::Error::ResearchGrantRequired(_)
                     | crate::experiment::Error::EnvironmentRequired
                     | crate::experiment::Error::UnexpectedPlanApproval
                     | crate::experiment::Error::ManagedIdRequired
@@ -443,9 +451,10 @@ fn execute(
         Command::Setup if interactive => return Ok(session::setup::run(out, cancel)?),
         Command::Setup => return Err(crate::experiment::Error::TerminalRequired.into()),
         Command::Init => definition::init(".".as_ref())?,
-        Command::Validate(selection) => definition::validate(
+        Command::Validate { selection, json } => definition::validate(
             selection.project,
             &Selected::resolve(selection.environment)?,
+            json,
         )?,
         Command::Preflight {
             provider,
@@ -471,14 +480,6 @@ fn execute(
             foreground,
             json,
         } => {
-            if approve_plan.is_some()
-                && generation
-                    .allow_provider
-                    .is_some_and(|p| p != Provider::Codex)
-            {
-                return Err(crate::experiment::Error::ResearchApproval.into());
-            }
-
             let source = Source::select(
                 submission,
                 selection.project,
@@ -587,15 +588,16 @@ fn resumption(
         });
     };
 
-    if trust_local && provider != Provider::Codex {
-        return Err(crate::experiment::Error::ResearchApproval);
-    }
-
-    let launch = definition::launch(&Selected::resolve(environment)?, provider)?;
+    let selected = Selected::resolve(environment)?;
+    let launch = definition::launch(&selected, provider)?;
 
     if trust_local {
         return Ok(Control::Research {
             trust_local,
+            environment: selected
+                .path()
+                .ok_or(crate::experiment::Error::EnvironmentRequired)?
+                .to_owned(),
             launch,
         });
     }

@@ -189,6 +189,7 @@ fn settle_late(f: &Fixture) {
         s.complete_synthesis(
             attempt,
             Duration::from_secs(60),
+            None,
             Status::Exit(0),
             Default::default(),
             Disposition::Accepted { reply: "{}".into() },

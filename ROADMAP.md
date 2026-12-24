@@ -146,6 +146,14 @@ exercise attribution, failure and recovery. Live prose quality is unmeasured.
 Performance decision rules remain separate work for ST.2f. Adaptive
 direction belongs to ST.3.
 
+**Portable research (PROV.2).** Approve one Codex or Claude Code worker
+for the whole run. The owner checks authority again after every private
+login check. The [two-provider rehearsal](examples/cache-challenge/README.md#compare-both-providers)
+checks the same decisions and citations with both native CLI doubles.
+Claude research uses v10. Existing Codex records keep their original
+identities and reports. Mixed-provider turns, live Claude qualification
+and comparisons of model quality remain separate work.
+
 **Open question.** Can a live worker invent a useful rival? The double
 supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md#open-question)
 needs separate approval. These development controls remain outside any

@@ -2,6 +2,7 @@
 //! differ. The log observes every child independently of saved evidence.
 
 mod bounds;
+mod checked;
 mod deadline;
 mod failures;
 mod integrity;

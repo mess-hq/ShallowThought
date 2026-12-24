@@ -11,7 +11,7 @@ mod scripted;
 use live::Proposal;
 pub(super) use live::{Observation, Usage};
 pub(super) use provider::{
-    Effort, Installation, Operator, Options, Policy, Profile, Runtime, authorize,
+    Effort, Installation, Operator, Options, Policy, Profile, Research, Runtime, authorize,
 };
 use provider::{Invocation, Task};
 pub(crate) use provider::{Launch, Provider};

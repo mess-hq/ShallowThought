@@ -236,6 +236,7 @@ fn replace_completion(turn: &mut Value, edit: impl FnOnce(&mut Completion)) -> S
         &attempt,
         done.elapsed_ms,
         done.finished_unix_ms,
+        None,
         done.status,
         done.observation,
         done.disposition,

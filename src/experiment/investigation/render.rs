@@ -279,8 +279,11 @@ pub(in crate::experiment) fn report(
         && let Some(live) = policy.runtime.live()
     {
         turn.push_str(&format!(
-            "\nResearch     Codex CLI {} (declared), model {} requested, read-only",
-            live.cli_version, live.model
+            "\nResearch     {} CLI {} (declared), model {} requested, {}",
+            live.provider.info().label,
+            live.cli_version,
+            live.model,
+            live.provider.info().controls
         ));
 
         for attempt in evidence.research_attempts() {

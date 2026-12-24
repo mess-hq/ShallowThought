@@ -1,0 +1,10 @@
+version = 1
+worker = "reader"
+
+# The disposable PATH contains the offline protocol double only.
+[providers.claude]
+executable = "research-double"
+cli_version = "2.1.353"
+[agents.reader]
+provider = "claude"
+model = "claude-sonnet-4-6"

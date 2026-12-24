@@ -2,6 +2,7 @@
 //! evaluator, toolchain, shell or provider.
 
 mod interruptions;
+mod portable;
 mod st1g;
 mod verification;
 pub(super) use interruptions::checkpoint;

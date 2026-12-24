@@ -1,0 +1,13 @@
+{
+  "baseline.stdout": "[{\"actual\":[0,0,0,1,0,1],\"after\":[1,2,3,1,4,1],\"name\":\"incident\"}]\n",
+  "candidate": "package main\n\n// The front of the slice is the least recently used resident.\nfunc lookups(keys []int) []int {\n\tcache := make([]int, 0, 3)\n\thits := make([]int, len(keys))\n\tfor i, key := range keys {\n\t\tindex := -1\n\t\tfor j, resident := range cache {\n\t\t\tif resident == key {\n\t\t\t\tindex = j\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t\tif index >= 0 {\n\t\t\thits[i] = 1\n\t\t\tif index == 0 {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tcopy(cache[index:], cache[index+1:])\n\t\t\tcache[len(cache)-1] = key\n\t\t\tcontinue\n\t\t}\n\t\tif len(cache) == 3 {\n\t\t\tcache = cache[1:]\n\t\t}\n\t\tcache = append(cache, key)\n\t}\n\treturn hits\n}\n",
+  "candidate.stdout": "[{\"actual\":[0,0,0,1,0,0],\"after\":[1,2,3,1,4,1],\"name\":\"incident\"}]\n",
+  "challenge-baseline.stdout": "[{\"actual\":[0,0,0,1,0,0,1],\"after\":[1,2,3,2,4,5,2],\"name\":\"r4\"}]\n",
+  "challenge-candidate.stdout": "[{\"actual\":[0,0,0,1,0,0,1],\"after\":[1,2,3,2,4,5,2],\"name\":\"r4\"}]\n",
+  "follow-up-baseline.stdout": "[{\"actual\":[0,0,0,0,0,1,0,1],\"after\":[1,2,3,4,1,3,2,3],\"name\":\"r5\"}]\n",
+  "follow-up-candidate.stdout": "[{\"actual\":[0,0,0,0,0,1,0,0],\"after\":[1,2,3,4,1,3,2,3],\"name\":\"r5\"}]\n",
+  "reopen-baseline.stdout": "[{\"actual\":[0,0,1,0,0,1],\"after\":[2,1,2,3,4,2],\"name\":\"r6\"}]\n",
+  "reopen-candidate.stdout": "[{\"actual\":[0,0,1,0,0,0],\"after\":[2,1,2,3,4,2],\"name\":\"r6\"}]\n",
+  "submission.json": "{\"candidate\":\"candidate.go\",\"claim\":\"Recently used plans remain cached under the specified replacement policy.\"}",
+  "version.stdout": "go version go1.27.4 darwin/arm64\n"
+}

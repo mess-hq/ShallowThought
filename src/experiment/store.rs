@@ -91,6 +91,8 @@ pub(super) struct Journal {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved_plan_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub research_binding_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub selection: Option<investigation::Selection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub research: Option<Box<investigation::research::Attempt>>,
@@ -148,7 +150,7 @@ impl Journal {
         if let Some(task) = self.assignment() {
             i64::from(task.runtime.evidence_version())
         } else if let Some(spec) = self.investigation() {
-            i64::from(spec.version())
+            i64::from(spec.format().version)
         } else if self.plan.is_some() {
             NAMED_SCHEMA
         } else {
@@ -346,7 +348,7 @@ impl Store {
         build: &str,
         context: impl FnOnce() -> std::io::Result<String>,
         cancel: &AtomicBool,
-        managed: Option<(&str, &str)>,
+        managed: Option<(&str, &str, Option<&str>)>,
     ) -> Result<Frozen, Error> {
         let started_ms = now_ms()?;
         let (out, dir) = paths(out)?;
@@ -368,7 +370,7 @@ impl Store {
 
         let deadline_ms = started_ms + plan::budget(plan.as_ref()).as_millis() as u64;
 
-        if let Some((_, expected)) = managed
+        if let Some((_, expected, _)) = managed
             && material.identity(plan.as_ref())? != expected
         {
             return Err(Error::Invalid(
@@ -380,7 +382,7 @@ impl Store {
             .as_ref()
             .is_some_and(|p| p.effective.investigation.is_some())
         {
-            let (_, approved) = managed
+            let (_, approved, _) = managed
                 .ok_or_else(|| Error::Invalid("investigation requires a managed owner".into()))?;
             Some(approved.to_owned())
         } else {
@@ -395,7 +397,7 @@ impl Store {
         let cancelled = cancel.load(Ordering::Relaxed);
         let journal = Journal {
             run_id: match managed {
-                Some((id, _)) => id.to_owned(),
+                Some((id, _, _)) => id.to_owned(),
                 None => random_id(&db)?,
             },
             managed: managed.map(|_| Managed::Open),
@@ -409,6 +411,7 @@ impl Store {
             worker_attempts: vec![],
             approved_candidate_sha256: None,
             approved_plan_id,
+            research_binding_sha256: managed.and_then(|(_, _, binding)| binding.map(str::to_owned)),
             selection: None,
             research: None,
             turns: Vec::new(),
@@ -479,7 +482,7 @@ impl Store {
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
 
-        if !matches!(schema, LEGACY_SCHEMA | NAMED_SCHEMA | 3..=9) {
+        if !(LEGACY_SCHEMA..=i64::from(investigation::research::PORTABLE)).contains(&schema) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -602,15 +605,33 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         return Err(Error::Invalid("unexpected investigation state".into()));
     }
 
-    let version = journal.investigation().map(investigation::Spec::version);
+    let policy = journal
+        .investigation()
+        .and_then(|spec| spec.research.as_ref());
 
-    if (journal.research.is_some() && version != Some(7))
-        || ((!journal.turns.is_empty() || !journal.decisions.is_empty())
-            && !matches!(version, Some(8 | 9)))
-        || (journal.synthesis.is_some() && version != Some(9))
-        || (version == Some(9) && journal.publication.is_some() && journal.synthesis.is_none())
-        || journal.turns.len() > investigation::research::MAX_TURNS
+    let checked =
+        policy.is_some_and(|p| p.runtime.policy().and_then(worker::Policy::check).is_some());
+
+    if checked != journal.research_binding_sha256.is_some()
+        || journal.research_binding_sha256.as_ref().is_some_and(|id| {
+            id.len() != 64
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
     {
+        return Err(Error::Invalid(
+            "inconsistent research execution binding".into(),
+        ));
+    }
+
+    if !investigation::research::Format::for_policy(policy).permits(
+        journal.research.is_some(),
+        journal.turns.len(),
+        !journal.decisions.is_empty(),
+        journal.synthesis.is_some(),
+        journal.publication.is_some(),
+    ) {
         return Err(Error::Invalid("unexpected research attempt".into()));
     }
 
@@ -642,7 +663,7 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         return Err(Error::Invalid("invalid recovery capture limits".into()));
     }
 
-    if journal.research.is_some() || matches!(version, Some(8 | 9)) {
+    if policy.is_some() {
         Review::journal(journal, material.contract())?;
     }
 

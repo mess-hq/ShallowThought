@@ -56,9 +56,15 @@ pub enum Error {
     #[error("review 'tho plan' and supply --approve-plan with the matching investigation plan ID")]
     PlanApproval,
     #[error(
-        "only research campaigns combine local approval with --allow-provider codex and a matching Codex environment"
+        "only research campaigns combine --approve-plan with --allow-provider <provider> and the matching environment"
     )]
     ResearchApproval,
+    #[error("--allow-provider {0} requires a matching {1} environment")]
+    ResearchMismatch(&'static str, &'static str),
+    #[error(
+        "this research plan requires --approve-plan and --allow-provider {0} with the matching environment"
+    )]
+    ResearchGrantRequired(&'static str),
     #[error(
         "no environment selects a provider. Configure environment.toml in ~/.tho (or THO_HOME) or use --environment FILE"
     )]

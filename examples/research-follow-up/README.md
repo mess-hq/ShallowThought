@@ -32,6 +32,23 @@ The driver removes the project, worker and private run state before
 verifying the copy and replaying it with the saved proposal. See
 `replay.jsonl` and `replay.txt`.
 
+### Compare the single-turn protocols
+
+```sh
+cargo build --locked --release
+out=$(mktemp -d)
+python3 -B examples/research-follow-up/run.py "$out/quoting" --providers
+```
+
+The driver selects either [Codex](operator.toml) or [Claude Code](claude.toml)
+in the disposable operator settings. The [Claude double](claude.py)
+checks a prompt-free login, then wraps the same proposal in a structured
+result. Compare `codex/run.jsonl` and `claude/run.jsonl` under the output.
+Each executes one model double, five local checks and five replay checks.
+Only Claude has a login invocation. Both choose `line-feed` and retain
+`only-0009`. The four offline views require no child launches. See also
+the [challenge and brief comparison](../cache-challenge/README.md#compare-both-providers).
+
 ### Submit one case yourself
 
 To try just the long-tab control, prepare a separate lab in the repository

@@ -4,8 +4,11 @@
 pub(super) mod agents;
 mod environment;
 mod pinned;
+mod research;
 mod starter;
+
 pub(crate) use environment::{Selected, launch};
+pub(super) use research::{Grant, ResearchGrant};
 pub(crate) use starter::init;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -241,20 +244,15 @@ impl Source {
         let selected = Selected::resolve(environment)?;
         Ok(Self::Named {
             launch: grant
-                .map(|provider| launch(&selected, provider))
+                .map(|provider| {
+                    environment::selected_launch(&selected, provider, approve_plan.is_some())
+                })
                 .transpose()?,
             project: project_path(project)?,
             campaign: campaign.to_owned(),
             approve_plan,
             environment: selected.path().map(Path::to_owned),
         })
-    }
-
-    pub(super) fn launch(&self) -> Option<&Launch> {
-        match self {
-            Self::Named { launch, .. } => launch.as_deref(),
-            Self::File(_) => None,
-        }
     }
 
     pub(super) fn is_absolute(&self) -> bool {
@@ -599,13 +597,41 @@ impl<'a> ProjectFiles<'a> {
     }
 }
 
-pub(crate) fn validate(project: Option<PathBuf>, environment: &Selected) -> Result<String, Error> {
+pub(crate) fn validate(
+    project: Option<PathBuf>,
+    environment: &Selected,
+    json: bool,
+) -> Result<String, Error> {
     let path = project_path(project)?;
     let files = ProjectFiles::open(&path, environment.path())?;
     let mut selected = BTreeSet::new();
+    let mut campaigns = BTreeMap::new();
+    let mut disclosures = Vec::new();
 
     for name in files.project.campaigns.keys() {
         let (_, plan) = files.resolve(name, &search_path())?;
+        let research = plan.effective.research();
+
+        if json {
+            campaigns.insert(
+                name,
+                serde_json::json!({
+                    "plan_id": plan.plan_id,
+                    "budget_seconds": plan.effective.budget_seconds,
+                    "investigation": plan.effective.investigation,
+                    "authorization": research.map(|r| r.authorization(&plan.plan_id)),
+                }),
+            );
+        } else if let Some((spec, policy)) = plan.effective.investigation.as_ref().zip(research) {
+            disclosures.push(format!(
+                "\nResearch campaign {name} · {} s",
+                plan.effective.budget_seconds
+            ));
+            disclosures.push(format!("Question     {:?}", spec.question));
+            disclosures.extend(policy.preview());
+            disclosures.push(format!("Approval     --approve-plan {}", plan.plan_id));
+        }
+
         selected.insert(plan.effective.evaluator);
     }
 
@@ -615,7 +641,15 @@ pub(crate) fn validate(project: Option<PathBuf>, environment: &Selected) -> Resu
         }
     }
 
-    Ok(format!(
+    if json {
+        return Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "project": files.project.name,
+            "environment_source": environment.source(),
+            "campaigns": campaigns,
+        }))?);
+    }
+
+    let mut summary = format!(
         "Valid project {} — campaigns: {}\n{}",
         files.project.name,
         files
@@ -626,7 +660,13 @@ pub(crate) fn validate(project: Option<PathBuf>, environment: &Selected) -> Resu
             .collect::<Vec<_>>()
             .join(", "),
         environment.describe()
-    ))
+    );
+
+    if !disclosures.is_empty() {
+        summary.push_str(&disclosures.join("\n"));
+    }
+
+    Ok(summary)
 }
 
 pub(crate) fn preview(

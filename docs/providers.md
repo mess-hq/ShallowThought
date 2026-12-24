@@ -4,9 +4,10 @@ A provider answers one frozen assignment. It has no authority to approve
 a candidate, choose a retry or determine the verdict. For operator commands
 see [the walkthrough](investigations.md#switch-between-claude-code-and-codex).
 
-The [research path](investigations.md#ask-for-explanations) shares the
-Codex command, event decoder and process supervisor. Its
-[request and response contract](../src/experiment/investigation/research/)
+The [research path](investigations.md#ask-for-explanations) uses one approved
+Codex or Claude Code runtime for the entire campaign, including an optional
+brief. Both use the same typed read-only operation and process supervisor.
+The [request and reply contracts](../src/experiment/investigation/research/)
 are specific to a supplied implementation. The worker receives public
 observations and returns data. The [owner](../src/experiment/store/research.rs)
 commits the reply and derived test together. An opt-in
@@ -15,6 +16,39 @@ and the [v2 response schema](../src/experiment/investigation/research/challenge.
 for each turn. The owner rebuilds the public history and retains the
 previous predictions. A provider cannot choose a probe or initiate more
 work. The generation rules below still apply to assignments that ask for code.
+
+## Campaign dispatch and recovery
+
+The [owner](../src/experiment/worker/research/campaign.rs) commits one
+intent for each research or synthesis request. Codex starts directly under
+the run lock. Claude Code starts a private subscription check in a separate
+empty workspace with no prompt. The lock is free while that check runs.
+After confirmation the owner reacquires it, checks its home, database and
+exact outstanding request against the current journal, and requires the
+approved plan, grant and an open run. It re-reads the selected settings,
+checks the executable and login context and enforces both the original
+deadline and the brief's shorter limit. It holds the lock through model
+spawn and releases it before waiting. Neither phase adds a second attempt.
+
+The [private grant](../src/experiment/definition/research.rs) resolves the
+selector on the submitting PATH and pins the absolute command. The
+checked journal retains a digest covering the profile, grant, resolved
+installation and login context. It excludes the private values themselves.
+A renewed grant must match. Directory identities and launch variables
+identify the selected context. They cannot prove which human owns the
+subscription or prevent an external change after the check. The operator
+must trust the host, executable, settings and account.
+
+Only a settled checked completion records `delivery`. A check can fail to
+start or leave login unconfirmed. After confirmation the owner may withhold
+the prompt for a pause, cancellation, expiry or changed authority. A model
+launch failure is separate from a started process, including one that then
+reports authentication failure. The record keeps bounded dispositions,
+reported counts, observed model and any CLI estimate. Billed cost stays
+unknown. Raw login output and native diagnostics never enter the bundle.
+An outstanding intent blocks reuse, including after a crash between check
+and spawn. See [record compatibility](#investigation-records-and-recovery)
+and the [offline comparison](../examples/cache-challenge/README.md#compare-both-providers).
 
 ## Planning from a draft
 
@@ -486,11 +520,17 @@ the same question, then replays the round without either executable.
    the `preflight` help if the policy is checked and the qualification
    status in the roadmap.
 
-Planning, reviews, perspectives and evaluator preparation then need no
-change. Research and synthesis still accept only Codex, because their v7
-to v9 records were defined for it. Their [policy](../src/experiment/investigation/research/mod.rs)
-refuses any other runtime before an attempt, and the CLI's combined
-research approval names Codex. Admitting another one is a separate design.
+4. **Campaign eligibility.** A fourth registration starts with no research
+   authority, like Echo. To opt in, support a fresh tool-free `Task::Reply`
+   under the exact current launch policy, with a bounded native decoder
+   and independently checkable model, usage and cost fields. Declare the
+   eligible runtime explicitly in [`Runtime::research`](../src/experiment/worker/provider/runtime.rs).
+   Review the [format mapping](../src/experiment/investigation/research/format.rs),
+   delivery and observation checks for that policy. Preserve v7–v9 as
+   Codex-only. Show that the same named grant covers every turn and that
+   the owner can withhold a prompt across the new adapter's launch boundary.
+   Exercise all three modes, refusal, owner loss and copied-bundle replay
+   with a native double before any separate live qualification.
 
 **One launch policy.** `Invocation` is either direct or checked, and only
 the runtime's policy chooses which. A checked launch keeps its model command
@@ -542,6 +582,38 @@ deletion of stored decisions.
 
 ## Compatibility
 
+### Investigation records and recovery
+
+The frozen research policy determines the fields and the record version.
+SQLite uses the same number for the recovery journal. The campaign's
+public request and reply versions stay independent of that number.
+
+| Campaign | Approved runtime | Record and recovery | Permitted attempt fields | Reader |
+| --- | --- | --- | --- | --- |
+| Supplied predictions | None | 6 | Local attempts only | Recompute the selection |
+| One turn | Codex | 7 | Optional `research` | Check the v1 reply |
+| `challenge-v1` | Codex | 8 | `turns` and decisions | Rebuild the v2 chain |
+| Challenge with `brief-v1` | Codex | 9 | Chain and `synthesis` | Also check the v1 brief or skip |
+| One turn | Claude Code `restricted-print-v2` | 10 | Optional `research` | Check the v1 reply and delivery |
+| `challenge-v1` | Same Claude policy | 10 | `turns` and decisions | Check the v2 chain and deliveries |
+| Challenge with `brief-v1` | Same Claude policy | 10 | Chain and `synthesis` | Also check the v1 brief or skip and any delivery |
+
+Single attempts and chains are mutually exclusive. Only a brief policy
+permits a synthesis checkpoint and publication requires it to be settled.
+Codex keeps the original bytes and response identities. Each completed
+checked attempt adds a bounded `delivery` outcome to its response identity.
+An outstanding intent has no completion. Treat it as possibly delivered
+and billed until reconciled, even when the owner disappeared during login.
+No reader infers a grant from a version, consults today's operator file
+or retries an attempt. Unknown or inconsistent combinations fail closed.
+
+The [pre-change fixtures](../src/experiment/tests/portable.rs) retain
+records and reports from `670a82196fcb`. The tests restore inputs and raw
+streams, check the original hashes and bytes, read all four views and
+exercise the trusted replay schedule without an installed CLI.
+
+### Candidate generation and protocol
+
 The optional `assignment.requirements` field is part of the effective
 assignment and reaches both CLIs through the shared prompt. Older plans
 omit the key entirely. Preserve their exact stdin, serialized bytes and
@@ -565,7 +637,9 @@ grant to launch that earlier assignment.
 [ST.1g fixtures](../src/experiment/tests/st1g.rs) pin preview identities,
 a paused journal and exact publication bytes from `f220b6a`. The daemon
 [protocol](../src/experiment/service/mod.rs) moved to 8 for planning and
-cancellation messages and is now 13. Planning submissions have a 256 KiB frame limit.
+cancellation messages. Protocol 14 carries a managed research renewal's
+selected settings file and reports the frozen runtime in status. Planning
+submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of
 supported offline evidence is possible. Resumption still requires the

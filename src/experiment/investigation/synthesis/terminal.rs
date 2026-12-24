@@ -24,7 +24,7 @@ pub(in crate::experiment) struct Terminal {
     pub(super) parent_attempt_id: Option<String>,
     pub(super) earliest: u64,
     pub(super) deadline: u64,
-    pub(super) model: String,
+    pub(super) runtime: crate::experiment::worker::Runtime,
     pub(super) request: Result<Request, Skip>,
 }
 
@@ -119,7 +119,7 @@ impl Terminal {
             parent_attempt_id: last.and_then(|a| a.id.clone()),
             earliest: earliest.max(research_end),
             deadline: parents.deadline,
-            model: policy.runtime.live().ok_or_else(invalid)?.model.to_owned(),
+            runtime: policy.runtime.clone(),
             request,
         })
     }
@@ -154,5 +154,5 @@ fn eligibility(review: &Review, history: &History<'_>) -> Result<(), Skip> {
 }
 
 fn invalid() -> Error {
-    Error::Invalid("synthesis requires a final investigation and approved v9 plan".into())
+    Error::Invalid("synthesis requires a final investigation and approved brief-v1 plan".into())
 }

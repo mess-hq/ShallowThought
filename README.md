@@ -30,7 +30,9 @@ give `tho` a question, public rules, trusted code, permitted inputs and a
 budget. Close the terminal after submission. A verified mismatch can
 trigger one fresh worker to propose explanations. The owner chooses and
 runs a test, then shows which predictions failed. The offline example
-uses an executable double. You can also
+uses executable doubles. Choose one Codex or Claude Code profile for
+the full run. Review the plan again when switching workers and approve
+its matching `--allow-provider` grant. You can also
 [supply fixed predictions](examples/follow-up/README.md) yourself.
 Check the decisions with `tho verify BUNDLE` without executing saved code.
 
@@ -42,7 +44,9 @@ Run `tho verify BUNDLE` to see what changed the answer and why research
 stopped. Use `--details` to follow each prediction to its check.
 Opt into a [final interpretation](docs/investigations.md#explain-the-finding)
 to see how the observations could explain the miss and what to inspect
-next. The worker's words are quoted. The cause stays open.
+next. The worker's words are quoted. The cause stays open. The
+[two-provider rehearsal](examples/cache-challenge/README.md#compare-both-providers)
+checks the same decisions through both native protocols without a live call.
 
 ## Start with a question
 
@@ -371,7 +375,7 @@ For Claude Code, check the selected executable with
 private login check. The owner repeats it before sending the assignment
 and stops if Claude Code cannot confirm an active subscription login.
 Generation needs the matching `--allow-provider claude` or
-`--allow-provider codex` grant. `--allow-codex` remains a Codex-only alias.
+`--allow-provider codex` grant. `--allow-codex` is a generation-only alias.
 An accepted proposal **pauses before any local evaluation**. Review the
 exact file with `tho candidate RUN_ID` and approve its SHA-256 for that run.
 The fixture's 240 seconds include review. Keep the build, PATH and tools
@@ -455,9 +459,10 @@ same evaluator, process supervision and frozen inputs. JSON submissions
 keep their five-minute budget and portable v1 record. Named campaigns
 can request shorter budgets. Their records include the plan in v2 for
 ordinary supplied candidates, v3 for scripted workers, v4 for Codex, v5 for
-Claude Code, v6 for fixed predictions, v7 for one research proposal,
-v8 for the [optional challenge](docs/investigations.md#challenge-the-survivor)
-and v9 when that challenge also enables `synthesis = "brief-v1"`.
+Claude Code and v6 for fixed predictions. Codex research uses v7 for
+one proposal, v8 for the [optional challenge](docs/investigations.md#challenge-the-survivor)
+and v9 when the challenge also enables `synthesis = "brief-v1"`.
+Claude Code uses [v10 for all three research modes](docs/providers.md#investigation-records-and-recovery).
 A waiting foreground client exits 1 with an unresolved result at a live
 worker's review pause.
 
@@ -489,7 +494,8 @@ and `next_action` before making another decision.
 | `tho candidate RUN_ID` | Write the exact accepted worker file to stdout. Redirect to a file for review. |
 | `tho resume --trust-local RUN_ID` | Continue missing steps for a supplied or scripted candidate with the original build, tools and deadline. |
 | `tho resume --trust-local --candidate-sha256 SHA RUN_ID` | Allow local evaluation of this run's reviewed CLI proposal only if its digest matches. |
-| `tho resume --allow-provider NAME RUN_ID` | Authorize the original `claude` or `codex` selection only if no worker attempt was ever admitted. Your default must still match it, or add the original `--environment FILE`. |
+| `tho resume --allow-provider NAME RUN_ID` | Authorize candidate generation only if no worker attempt was ever admitted. Your default must still match it, or add the original `--environment FILE`. |
+| `tho resume --trust-local --allow-provider NAME RUN_ID` | Renew the original research grant for an unstarted turn or ready brief with matching settings. Local trust alone can finish a committed pair or skip a ready brief. |
 | `tho retry --trust-local RUN_ID ATTEMPT_ID` | Authorize one more scripted attempt after a confirmed retryable failure. Use the ID shown by status. |
 | `tho cancel RUN_ID` | Permanently close admission and ask the owner to stop the active group. Check `cleanup` for confirmation. |
 
@@ -744,7 +750,7 @@ is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.
 
 Use `tho verify BUNDLE` to check the record, captures, verdict and exact
-saved report without launching tools. For investigations (v6–v9) the
+saved report without launching tools. For investigations (v6–v10) the
 default text now leads with the finding. A candidate can fail even when
 research is complete and the evidence verifies. The
 [guide to reading a result](docs/investigations.md#read-a-verified-result)

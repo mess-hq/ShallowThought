@@ -52,7 +52,7 @@ fn freeze(f: &Fixture) -> (Store, Box<Launch>) {
         "test",
         || Ok("test".into()),
         &AtomicBool::new(false),
-        Some((&run, id)),
+        Some((&run, id, None)),
     )
     .unwrap()
     .open()
@@ -124,6 +124,7 @@ fn synthetic(usage: [Option<Usage>; 3]) -> Fixture {
             .complete_research(
                 &attempt,
                 Duration::from_millis([30_311, 13_881, 13_986][i]),
+                None,
                 Status::Exit(0),
                 worker::Observation {
                     usage: usage[i],

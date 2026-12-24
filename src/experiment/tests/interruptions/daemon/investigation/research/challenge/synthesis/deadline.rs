@@ -69,6 +69,7 @@ fn expiry_before_the_final_test_still_refuses_replay() {
         .complete_research(
             &turn,
             Duration::from_secs(301),
+            None,
             Status::Exit(0),
             Default::default(),
             crate::experiment::investigation::research::Disposition::Accepted {

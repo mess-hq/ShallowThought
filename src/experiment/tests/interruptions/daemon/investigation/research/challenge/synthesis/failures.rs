@@ -106,28 +106,22 @@ fn invalid_messages_are_accounted_for_without_quoting_rejected_prose() {
     }
 }
 
-/// Registration alone opens neither path. Their records name Codex.
+/// A registered structured reply still needs explicit research eligibility.
 #[test]
-fn research_and_synthesis_refuse_every_other_registered_cli_before_an_attempt() {
-    for (name, model, version) in [
-        ("claude", "claude-sonnet-4-6", "2.1.353"),
-        ("echo", "fixture", "1.0.0"),
-    ] {
-        let settings = format!(
-            r#"
+fn a_new_registration_does_not_opt_in_to_research_or_synthesis() {
+    let settings = r#"
 version = 1
-worker = "{name}"
-[providers.{name}]
-executable = "fixture-{name}"
-cli_version = "{version}"
-[agents.{name}]
-provider = "{name}"
-model = "{model}"
-"#
-        );
-        refuses(&setup("narrow"), name, &settings);
-        refuses(&enabled(), name, &settings);
-    }
+worker = "echo"
+[providers.echo]
+executable = "fixture-echo"
+cli_version = "1.0.0"
+[agents.echo]
+provider = "echo"
+model = "fixture"
+"#;
+    refuses(&setup("narrow"), "echo", settings);
+    refuses(&lab(), "echo", settings);
+    refuses(&enabled(), "echo", settings);
 }
 
 fn refuses(f: &Fixture, name: &str, settings: &str) {
@@ -146,16 +140,13 @@ fn refuses(f: &Fixture, name: &str, settings: &str) {
         true,
     );
     let error = preview.unwrap_err().to_string();
-    let reason = "research requires a Codex environment";
+    let reason = "research requires an eligible Codex or Claude Code environment";
     assert!(error.contains(reason), "{error}");
     let mut owner = f.serve("");
 
     for (grant, reason) in [
         ("codex", "requires a matching Codex environment"),
-        (
-            name,
-            "--allow-provider codex and a matching Codex environment",
-        ),
+        (name, reason),
     ] {
         let submit = submit.replace("provider codex", &format!("provider {grant}"));
         finish(&mut f.client(&submit), reason);

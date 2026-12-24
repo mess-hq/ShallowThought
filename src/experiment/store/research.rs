@@ -38,6 +38,25 @@ impl Journal {
 }
 
 impl Store {
+    /// A held in-memory mutex alone says nothing about a moved database
+    /// or a changed durable prefix while a login process was running.
+    pub fn verify_dispatch(&self) -> Result<(), Error> {
+        self.verify_owner()?;
+        let bytes = serde_json::to_vec(&self.journal)?;
+        let current: bool = self.db.query_row(
+            "SELECT journal=? AND sha256=? AND user_version=?
+             FROM run, pragma_user_version WHERE id=1",
+            rusqlite::params![bytes, self.checksum, self.journal.schema()],
+            |row| row.get(0),
+        )?;
+
+        if !current {
+            return Err(Error::Invalid("stale research intent".into()));
+        }
+
+        Ok(())
+    }
+
     pub fn begin_research(
         &mut self,
         owner: &str,
@@ -90,6 +109,7 @@ impl Store {
         &mut self,
         request: &Attempt,
         elapsed: Duration,
+        delivery: Option<crate::experiment::investigation::research::Delivery>,
         status: Status,
         observation: worker::Observation,
         disposition: Disposition,
@@ -126,6 +146,7 @@ impl Store {
             attempt,
             elapsed_ms,
             finished,
+            delivery,
             status,
             observation,
             disposition,

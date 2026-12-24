@@ -119,5 +119,9 @@ pub(super) fn details(lines: &mut Vec<String>, attempts: &[Settled<'_>]) {
             "    Observed model {observed}. Usage {}",
             Usage::describe(done.observation.usage)
         ));
+
+        if let Some(delivery) = done.delivery {
+            lines.push(delivery.audit(&done.observation));
+        }
     }
 }

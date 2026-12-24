@@ -7,6 +7,14 @@ use super::echo;
 use super::{Policy, Provider, claude, codex};
 use crate::experiment::worker::MAX_ATTEMPTS;
 
+/// Campaign eligibility is narrower than implementing a structured reply.
+/// A new live adapter has to opt in separately from its launch policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::experiment) enum Research {
+    Codex,
+    Portable,
+}
+
 pub(in crate::experiment) struct Live<'a> {
     pub provider: Provider,
     pub cli_version: &'a str,
@@ -77,6 +85,18 @@ impl Runtime {
     /// workers have no prompt. Without a policy no grant can be accepted.
     pub fn policy(&self) -> Option<Policy> {
         self.live()?.policy
+    }
+
+    pub fn research(&self) -> Option<Research> {
+        if !self.valid() {
+            return None;
+        }
+
+        match (self, self.policy()?) {
+            (Self::Codex { .. }, Policy::Direct) => Some(Research::Codex),
+            (Self::Claude { .. }, Policy::Checked(_)) => Some(Research::Portable),
+            _ => None,
+        }
     }
 
     pub fn valid(&self) -> bool {

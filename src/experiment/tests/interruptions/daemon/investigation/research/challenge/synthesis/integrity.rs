@@ -63,6 +63,7 @@ fn change_reply(f: &Fixture, base: &Saved, text: String) {
         &attempt,
         done.elapsed_ms,
         turn["completion"]["finished_unix_ms"].as_u64().unwrap(),
+        None,
         done.status.clone(),
         done.observation.clone(),
         Disposition::Accepted { reply: text },

@@ -270,6 +270,17 @@ fn version(s: &str) -> bool {
     })
 }
 
+/// The CLI cannot report a total without all three disjoint inputs.
+/// It reports no separate reasoning count. The common usage check also
+/// verifies the sum and rejects overflow and contradictory partial totals.
+pub(super) fn reply_observation(observation: &Observation) -> bool {
+    observation.observed_model.as_deref().is_none_or(model_id)
+        && observation.usage.is_none_or(|usage| {
+            usage.reasoning_output_tokens.is_none()
+                && (usage.input_tokens.is_none() || usage.uncached_input_tokens.is_some())
+        })
+}
+
 // Short aliases can change resolution between preview and launch. Keep
 // the operator's explicit version, including any date suffix, verbatim.
 fn model_id(model: &str) -> bool {
