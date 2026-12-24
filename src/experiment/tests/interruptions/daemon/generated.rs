@@ -57,9 +57,8 @@ output = "candidate.go"
 
     // The working file disagrees with the commit, and no candidate exists.
     fs::write(root.join("checkout/reference"), "local edits").unwrap();
-    let git = root.join("git");
-    fs::write(
-        &git,
+    double(
+        &root.join("git"),
         format!(
             r#"#!/bin/sh
 set -eu
@@ -71,9 +70,7 @@ case "$4:$5" in
 esac
 "#
         ),
-    )
-    .unwrap();
-    fs::set_permissions(git, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     f
 }
 

@@ -270,7 +270,7 @@ fn wait_for_input(f: &Fixture) {
     let until = Instant::now() + Duration::from_secs(10);
 
     while !f.root.path().join("input").exists() {
-        assert!(Instant::now() < until);
+        assert!(Instant::now() < until, "no worker input, {}", f.snapshot());
         std::thread::sleep(Duration::from_millis(5));
     }
 }

@@ -32,15 +32,16 @@ fn setup() -> Fixture {
     let root = f.root.path();
     fs::create_dir(root.join("project")).unwrap();
     fs::write(root.join("project/question.md"), "Useful fact.\n").unwrap();
-    let script = root.join("planner");
-    fs::write(&script, r#"#!/bin/sh
+    double(
+        &root.join("planner"),
+        r#"#!/bin/sh
 set -eu
 printf 'called\n' >> "$PATH/calls"
 printf '%s\n' '{"type":"thread.started","thread_id":"offline"}' '{"type":"turn.started"}'
 printf '%s\n' '{"type":"item.completed","item":{"id":"one","type":"agent_message","text":"{\"version\":1,\"ids\":[\"s001\"]}"}}'
 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}'
-"#).unwrap();
-    fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+"#,
+    );
     f
 }
 
