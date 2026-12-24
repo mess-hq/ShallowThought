@@ -311,6 +311,42 @@ run. ST.1h supplies the second runtime. Account for the extra effort and cost.
 
 **Decision** — Which combinations, if any, improve results enough to keep?
 
+## MATH · Experimental mathematics with CayleyPy
+
+The [MATH workstream](https://github.com/mess-hq/ShallowThought/issues/36)
+starts with a small puzzle from the
+[CayleyPy Rapaport M2 room](https://dlgt.io/rooms/cayley/).
+Sweep remains the first end-to-end investigation.
+
+**During ST.2j and ST.2k ([MATH.0](https://github.com/mess-hq/ShallowThought/issues/37)).**
+Check that the report and offline verification preserve what each claim
+covers. One valid counterexample refutes a universal claim. Agreement on a
+sample leaves it open. Exhaustive checks settle only the stated finite case.
+Record why work stopped separately from what the evidence established.
+
+**Rehearse offline in ST.3 ([MATH.1](https://github.com/mess-hq/ShallowThought/issues/38)).**
+Can every four-symbol position be sorted in at most three moves? A
+four-move solution alone cannot rule out a shorter one. Have an independent
+checker verify a counterexample, then let the director decide whether to
+test a four-move bound across all 24 positions. Recover the decision
+after an interruption and compare the effort with a fixed plan.
+
+**Compare in ST.4 ([MATH.2](https://github.com/mess-hq/ShallowThought/issues/39)).**
+On fresh cases, compare the director, a fixed plan and a standalone agent
+under equal limits. Score correct conclusions, unsupported claims and
+reproducibility. Count human preparation and every attempt. Keep the
+four-symbol rehearsal out of the comparison.
+
+**After ST.4, if justified.** [MATH.3](https://github.com/mess-hq/ShallowThought/issues/40)
+imports one question as a frozen draft. Use MCP only if reading leaves the
+task unclaimed. Keep room access outside agent providers and replay from
+saved inputs. [MATH.4](https://github.com/mess-hq/ShallowThought/issues/41)
+requires separate human approval for the exact submission and destination.
+Reconcile uncertain delivery before any retry.
+
+**Decision** — Does adaptive investigation produce enough additional
+checkable findings to justify its cost and a live pilot?
+
 ## Later · Forge
 
 Qualify native execution and containment separately. Demonstrate that work
