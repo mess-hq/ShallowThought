@@ -1,7 +1,8 @@
 //! What the host fixes before anything is built: one question, its controls
 //! with their answers, and the programs that stand in for a compiled one.
 
-use crate::experiment::controls::{Error, Evidence, Format, Phase, Pins, Suite};
+use crate::experiment::controls::{Error, Evidence, Format, Pins, Suite};
+use crate::experiment::execution::Phase;
 
 /// A control's name, the exact bytes on stdin and the required answer. The
 /// space in the second input belongs to it.

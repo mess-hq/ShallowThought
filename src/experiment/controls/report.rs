@@ -7,10 +7,10 @@ use super::compare::{Difference, Finding, Judgment, Outcome};
 use super::contract::{Answer, Format};
 use super::evidence::{Execution, Replay};
 use super::index::{Activity, Observed};
-use super::record::Mode;
 use super::suite::Case;
 use crate::experiment::escape::{diagnostic, displayed};
 use crate::experiment::evaluate::Object;
+use crate::experiment::execution::Mode;
 
 /// The rows of the smallest example, exactly as the program received them.
 #[derive(Deserialize)]

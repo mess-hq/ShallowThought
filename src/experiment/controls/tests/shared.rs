@@ -4,10 +4,13 @@
 mod integrity;
 mod outcomes;
 
+use std::num::NonZeroU64;
+
 use serde_json::{Value, json};
 
 use super::super::*;
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::{Cleanup, Limits, Mode, Phase, Record, Status};
 
 const BUILD: &[u8] = include_bytes!("b1.json");
 const RUN: &[u8] = include_bytes!("r1.json");
@@ -17,22 +20,26 @@ const INPUT: &str = r#"{"n":0}"#;
 const ANSWER: &[u8] = br#"{"checks":[{"name":"positive","status":"fails","observations":["n"]}]}"#;
 const WRONG: &[u8] = br#"{"checks":[{"name":"positive","status":"holds","observations":["n"]}]}"#;
 
+fn positive(value: u64) -> NonZeroU64 {
+    NonZeroU64::new(value).unwrap()
+}
+
 fn pins() -> Pins {
-    let limits = PhaseLimits {
-        wall_ms: 1000,
-        cpu_ms: 500,
-        memory_bytes: 67_108_864,
-        scratch_bytes: 1_048_576,
-        processes: 1,
-        stdout_bytes: 4096,
-        stderr_bytes: 4096,
+    let limits = Limits {
+        wall_ms: positive(1000),
+        cpu_ms: positive(500),
+        memory_bytes: positive(67_108_864),
+        scratch_bytes: positive(1_048_576),
+        processes: positive(1),
+        stdout_bytes: positive(4096),
+        stderr_bytes: positive(4096),
     };
     Pins {
         mode: Mode::Simulated,
         runner: "fixture-1".into(),
         toolchain: "fixture-go-1".into(),
         policy: "fixture-limits-1".into(),
-        build: limits.clone(),
+        build: limits,
         run: limits,
     }
 }

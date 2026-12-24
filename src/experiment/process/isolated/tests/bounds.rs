@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use super::super::backend::Usage;
-use super::super::record::{Cleanup, Status};
 use super::double::Bench;
 use super::{CLEAN, at_least_one, ending};
+use crate::experiment::execution::{Cleanup, Status};
 
 const CONFIRMED: Cleanup = Cleanup::Confirmed;
-const LIMITED: (Status, Option<i32>, Cleanup) = (Status::ResourceLimit, None, CONFIRMED);
+const LIMITED: (Status, Option<u32>, Cleanup) = (Status::ResourceLimit, None, CONFIRMED);
 
 #[test]
 fn one_build_serves_separate_runs_and_is_then_disposed_of() {

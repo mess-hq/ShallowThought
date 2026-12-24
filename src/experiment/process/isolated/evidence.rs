@@ -6,7 +6,7 @@ use std::io;
 
 use serde::Serialize;
 
-use super::record::Limits;
+use crate::experiment::execution::Limits;
 
 /// One control and the component that holds the workload to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

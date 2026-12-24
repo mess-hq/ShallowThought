@@ -6,13 +6,13 @@ use std::cell::Cell;
 use rustix::process::{WaitId, WaitIdOptions, waitid};
 
 use super::super::super::backend::{Event, Missing};
-use super::super::super::record::Phase;
 use super::super::super::toolchain::Toolchain;
 use super::super::at_least_one;
 use super::super::pins::TRIAL;
 use super::assignment::*;
 use super::*;
-use crate::experiment::controls::{Cleanup, Judgment, Kind, Outcome, Status};
+use crate::experiment::controls::{Judgment, Kind, Outcome};
+use crate::experiment::execution::{Cleanup, Mode, Phase, Status};
 
 const FAILS: &[u8] = br#"{"checks":[{"name":"positive","status":"fails","observations":["n"]}]}"#;
 const HOLDS: &[u8] = br#"{"checks":[{"name":"positive","status":"holds","observations":["n"]}]}"#;
@@ -190,7 +190,7 @@ fn a_host_without_isolation_refuses_the_reviewed_program() {
     assert_eq!(host.sent.len(), 1);
     let reopened = Reopened::from(host, exchange);
     built_nothing(&reopened, Status::Unavailable);
-    assert_eq!(build(&reopened.replays[1]).mode, controls::Mode::Isolated);
+    assert_eq!(build(&reopened.replays[1]).mode, Mode::Isolated);
 }
 
 #[test]

@@ -9,7 +9,8 @@ use rustix::process::{WaitId, WaitIdOptions, waitid};
 
 use super::assignment::*;
 use super::*;
-use crate::experiment::controls::{Cleanup, Judgment, Outcome, Status};
+use crate::experiment::controls::{Judgment, Outcome};
+use crate::experiment::execution::{Cleanup, Status};
 
 #[test]
 fn an_expired_or_cancelled_build_never_started() {

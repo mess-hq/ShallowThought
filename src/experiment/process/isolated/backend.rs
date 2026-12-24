@@ -15,8 +15,8 @@ use super::Control;
 use super::admission::Refusal;
 use super::evidence::Boundary;
 use super::policy;
-use super::record::{Mode, Phase};
 use super::supervise::GRACE;
+use crate::experiment::execution::{Mode, Phase};
 
 /// The file name every staged program runs under.
 pub(super) const PROGRAM: &str = "program";

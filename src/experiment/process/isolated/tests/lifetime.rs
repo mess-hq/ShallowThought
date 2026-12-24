@@ -12,12 +12,12 @@ use rustix::io::Errno;
 use rustix::process::{Pid, WaitId, WaitIdOptions, test_kill_process, waitid};
 
 use super::super::backend::{Event, Usage};
-use super::super::record::{Cleanup, Status};
 use super::double::Bench;
 use super::{CLEAN, ending};
+use crate::experiment::execution::{Cleanup, Status};
 
-const CANCELLED: (Status, Option<i32>, Cleanup) = (Status::Cancelled, None, Cleanup::Confirmed);
-const UNCERTAIN: (Status, Option<i32>, Cleanup) = (Status::Uncertain, None, Cleanup::Unknown);
+const CANCELLED: (Status, Option<u32>, Cleanup) = (Status::Cancelled, None, Cleanup::Confirmed);
+const UNCERTAIN: (Status, Option<u32>, Cleanup) = (Status::Uncertain, None, Cleanup::Unknown);
 
 /// The owned child whose ID the script printed is gone too.
 fn child_is_gone(stdout: &[u8]) {

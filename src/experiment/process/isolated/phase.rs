@@ -19,10 +19,10 @@ use super::backend::{Backend, Launch, PROGRAM};
 use super::confine::confine;
 use super::evidence::{self, Boundary, Evidence, describe};
 use super::policy::{ENVIRONMENT, resources};
-use super::record::{Cleanup, Limits, Observation, Phase, Status};
 use super::streams::Streams;
 use super::supervise::{Budget, End, settle};
 use super::toolchain::file_sha256;
+use crate::experiment::execution::{Cleanup, Limits, Observation, Phase, Status};
 use crate::experiment::private_dir;
 
 /// One program to stage and launch.
@@ -214,7 +214,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
         Some(path.to_string_lossy().into())
     }
 
-    fn conclude(&self, last: &Result<End, Refusal>) -> (Status, Option<i32>, Cleanup) {
+    fn conclude(&self, last: &Result<End, Refusal>) -> (Status, Option<u32>, Cleanup) {
         let (status, code, cleanup) = match last {
             Ok(End::Exit(code)) => (Status::Exit, Some(*code), Cleanup::Confirmed),
             Ok(End::Signal(signal)) => (Status::Signal, Some(*signal), Cleanup::Confirmed),

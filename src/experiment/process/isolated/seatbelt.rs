@@ -19,10 +19,10 @@ use super::admission::{Refusal, live};
 use super::backend::{Backend, Launch, PROGRAM, Usage};
 use super::evidence::{Boundary, Component, describe};
 use super::policy::{self, LAUNCHER, LIMITER};
-use super::record::{Mode, Phase};
 use super::streams::Streams;
 use super::supervise::GRACE;
 use super::toolchain::file_sha256;
+use crate::experiment::execution::{Mode, Phase};
 use crate::experiment::private_dir;
 
 /// A system program that opens the files it is given and nothing else.

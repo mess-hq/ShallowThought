@@ -17,17 +17,17 @@ use rustix::process::{Signal, kill_process, test_kill_process};
 use serde_json::json;
 
 use super::super::backend::Event;
-use super::super::record::{Cleanup, Limits, Status};
 use super::super::toolchain::Toolchain;
 use super::double::Bench;
 use super::pins::{BROKEN, LIMITS, TRIAL};
 use super::{CLEAN, at_least_one, ending};
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::{Cleanup, Limits, Status};
 use stage::{Stage, building, prepare, running};
 
-const LIMITED: (Status, Option<i32>, Cleanup) = (Status::ResourceLimit, None, Cleanup::Confirmed);
-const TIMEOUT: (Status, Option<i32>, Cleanup) = (Status::Timeout, None, Cleanup::Confirmed);
-const REFUSED: (Status, Option<i32>, Cleanup) = (Status::Unavailable, None, Cleanup::NotStarted);
+const LIMITED: (Status, Option<u32>, Cleanup) = (Status::ResourceLimit, None, Cleanup::Confirmed);
+const TIMEOUT: (Status, Option<u32>, Cleanup) = (Status::Timeout, None, Cleanup::Confirmed);
+const REFUSED: (Status, Option<u32>, Cleanup) = (Status::Unavailable, None, Cleanup::NotStarted);
 
 #[test]
 #[ignore = "explicit isolated Go build and run of reviewed fixtures on macOS"]

@@ -1,6 +1,7 @@
 mod replay;
 
 use super::*;
+use crate::experiment::controls::IoCause;
 
 fn shell(deadline: Instant) -> (Go, PathBuf) {
     let go = Go::new("/absent/go".into(), OsString::new(), deadline).unwrap();
@@ -22,6 +23,17 @@ fn a_program_receives_its_record_and_nothing_else() {
     assert_eq!(output.code, Some(3));
     assert_eq!(output.stdout, b"0 unset *\n");
     assert_eq!(output.stderr, b"note\n");
+}
+
+#[test]
+fn an_unreadable_ending_is_never_given_another_number() {
+    use process::Status::{Exit, Signal};
+
+    for status in [Exit(-1), Signal(-9), Signal(0)] {
+        let output = Output::captured(process::Capture::stopped(status), Cleanup::Confirmed);
+        assert_eq!((output.status, output.code), (Status::IoError, None));
+        assert_eq!(output.io, Some(IoFailure::Collect(IoCause::Other)));
+    }
 }
 
 #[test]
@@ -390,7 +402,7 @@ fn a_digest_cannot_supply_a_handle_and_another_artifact_cannot_run() {
         ..request
     };
     let resumed = go.dispatch(&simulated(), next, input).unwrap();
-    let run: crate::experiment::controls::Record = serde_json::from_slice(&resumed.bytes).unwrap();
+    let run = crate::experiment::execution::Record::decode(&resumed.bytes).unwrap();
     assert!(run.clean() && resumed.io.is_none());
     let other = digest(b"other");
     let wrong = Request {

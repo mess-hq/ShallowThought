@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::Error;
 use super::io::{Delivery, IoFailure};
-use super::record::{Phase, Pins, Record, Status, valid_hash};
+use super::record::{Pins, reason};
+use crate::experiment::execution::{Phase, Record, Status, valid_attempt, valid_hash};
 use crate::experiment::{bundle::digest, escape::diagnostic, unique};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -53,8 +54,8 @@ impl Index {
             }
 
             for id in program.attempts() {
-                if id.is_empty() || !attempts.insert(id) {
-                    return Err(Error::Controls("empty or repeated attempt".into()));
+                if !valid_attempt(id) || !attempts.insert(id) {
+                    return Err(Error::Controls("invalid or repeated attempt".into()));
                 }
             }
         }
@@ -153,8 +154,8 @@ pub(in crate::experiment) enum Activity {
 impl Activity {
     pub fn reason(&self) -> String {
         match self {
-            Self::Recorded(record, Some(io)) => format!("{} · {io}", record.reason()),
-            Self::Recorded(record, None) => record.reason(),
+            Self::Recorded(record, Some(io)) => format!("{} · {io}", reason(record)),
+            Self::Recorded(record, None) => reason(record),
             Self::Unstarted(why) => format!("unstarted · {why}"),
         }
     }
@@ -291,7 +292,7 @@ impl Ledger {
 
         let Delivery { bytes, io } = receive(request)?;
         let sha256 = digest(&bytes);
-        let record = Record::read(&bytes, pins)?;
+        let record = pins.admit(&bytes)?;
         request.check(&record)?;
 
         if io.is_some_and(|failure| !failure.matches(&record)) {

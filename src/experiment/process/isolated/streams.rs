@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::super::nonblocking;
-use super::record::Limits;
+use crate::experiment::execution::Limits;
 
 /// Bytes taken from one stream before the caller looks at its limits again.
 const TURN: usize = 256 * 1024;

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::record::{Cleanup, Phase, Record, Status};
+use crate::experiment::execution::{Cleanup, Phase, Record, Status};
 
 pub(in crate::experiment) struct Delivery {
     pub bytes: Vec<u8>,

@@ -9,6 +9,7 @@ mod output;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Seek, Write};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -17,9 +18,8 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::super::bundle::digest;
-use super::super::controls::{
-    Cleanup, Delivery, Execution, IoFailure, Mode, PhaseLimits, Pins, Request, Status,
-};
+use super::super::controls::{Delivery, Execution, IoFailure, Pins, Request};
+use super::super::execution::{Cleanup, Limits, Mode, Status};
 use super::super::process::{self, BUDGET, LIMIT, Local, Running, search_dirs, search_path};
 use super::{Error, Result};
 use output::{Lost, Output, cause};
@@ -250,14 +250,14 @@ fn artifact_digest(dir: &Path) -> std::io::Result<String> {
 fn selected(toolchain: &str) -> Pins {
     // The reviewed-fixture supervisor enforces wall and stream limits only.
     // Report the other policy targets as unenforced, even on a clean exit.
-    let limits = |wall| PhaseLimits {
-        wall_ms: millis(wall),
-        cpu_ms: millis(wall),
-        memory_bytes: 1 << 30,
-        scratch_bytes: 1 << 30,
-        processes: 64,
-        stdout_bytes: LIMIT as u64,
-        stderr_bytes: LIMIT as u64,
+    let limits = |wall| Limits {
+        wall_ms: positive(millis(wall)),
+        cpu_ms: positive(millis(wall)),
+        memory_bytes: positive(1 << 30),
+        scratch_bytes: positive(1 << 30),
+        processes: positive(64),
+        stdout_bytes: positive(LIMIT as u64),
+        stderr_bytes: positive(LIMIT as u64),
     };
     Pins {
         mode: Mode::ReviewedFixture,
@@ -297,6 +297,11 @@ pub(super) fn verify_recorded_recipe(execution: &Execution) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+// Only the constants above get here. Zero would be a mistake in one of them.
+fn positive(value: u64) -> NonZeroU64 {
+    NonZeroU64::new(value).expect("a rehearsal limit is zero")
 }
 
 fn millis(duration: Duration) -> u64 {

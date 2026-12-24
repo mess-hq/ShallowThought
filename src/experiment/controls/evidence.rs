@@ -9,9 +9,9 @@ use super::contract::Format;
 use super::index::{Captures, Index, Ledger, Observations, Program, Request, Trial};
 use super::io::Delivery;
 use super::legacy::{self, Limits};
-use super::record::{Phase, Pins};
+use super::record::Pins;
 use super::suite::{Controls, Suite};
-use crate::experiment::{bundle::digest, evaluate::Object};
+use crate::experiment::{bundle::digest, evaluate::Object, execution::Phase};
 
 // The host bundle and comparison rule evolve independently of the wire version.
 const VERSION: u32 = 2;

@@ -10,10 +10,10 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
-use super::super::super::record::Limits;
 use super::super::pins::BOUNDARY;
 use super::super::{CLEAN, at_least_one, ending};
 use super::stage::{Stage, distribution, running};
+use crate::experiment::execution::Limits;
 
 const DENIED: usize = 28;
 /// Go timers need event queues, and those can also watch other processes.

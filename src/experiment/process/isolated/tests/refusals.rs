@@ -10,11 +10,11 @@ use super::super::admission::InvalidAttempt;
 use super::super::backend::Usage;
 use super::super::evidence::Evidence;
 use super::super::policy::CEILINGS;
-use super::super::record::{Cleanup, Limits, Phase, Record, Status};
 use super::super::{Built, Ran};
 use super::double::Bench;
 use super::{at_least_one, ending};
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::{Cleanup, Limits, Phase, Record, Status};
 
 const SOURCE: &str = "exit 0";
 

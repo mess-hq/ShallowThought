@@ -14,9 +14,9 @@ mod refusals;
 
 use std::num::NonZeroU64;
 
-use super::record::{Cleanup, Limits, Record, Status};
+use crate::experiment::execution::{Cleanup, Limits, Record, Status};
 
-const CLEAN: (Status, Option<i32>, Cleanup) = (Status::Exit, Some(0), Cleanup::Confirmed);
+const CLEAN: (Status, Option<u32>, Cleanup) = (Status::Exit, Some(0), Cleanup::Confirmed);
 
 fn at_least_one(value: u64) -> NonZeroU64 {
     NonZeroU64::new(value).unwrap()
@@ -36,6 +36,6 @@ fn limits() -> Limits {
 }
 
 /// The status, code and cleanup of a record in one comparable value.
-fn ending(record: &Record) -> (Status, Option<i32>, Cleanup) {
+fn ending(record: &Record) -> (Status, Option<u32>, Cleanup) {
     (record.status, record.code, record.cleanup)
 }

@@ -19,7 +19,6 @@ use super::super::super::admission::{Pins, Refusal};
 use super::super::super::artifact::Artifact;
 use super::super::super::backend::{Backend, Event, Launch, Usage};
 use super::super::super::evidence::{Boundary, Evidence};
-use super::super::super::record::{Limits, Mode, Phase, Record};
 use super::super::super::runner::Runner;
 use super::super::super::seatbelt::Seatbelt;
 use super::super::super::toolchain::Toolchain;
@@ -27,6 +26,7 @@ use super::super::super::{BuildRequest, Built, Control, Ran, RunRequest};
 use super::super::pins::reviewed;
 use super::super::{CLEAN, at_least_one, ending};
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::{Limits, Mode, Phase, Record};
 
 /// Where the pinned Go release may be installed. Nobody can name another.
 const DISTRIBUTIONS: [&str; 2] = ["/opt/homebrew/opt/go/libexec", "/usr/local/go"];

@@ -20,12 +20,12 @@ use super::super::admission::{InvalidAttempt, Pins, Refusal};
 use super::super::artifact::Artifact;
 use super::super::backend::{Backend, Event, Launch, PROGRAM, Usage, group_gone};
 use super::super::evidence::Boundary;
-use super::super::record::{Limits, Mode, Phase};
 use super::super::runner::Runner;
 use super::super::toolchain::Toolchain;
 use super::super::{BuildRequest, Built, Control, Ran, RunRequest};
 use super::limits;
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::{Limits, Mode, Phase};
 
 /// A first line `#compile <commands>` acts as the compiler, `#link` as the
 /// linker. The rest is the program.

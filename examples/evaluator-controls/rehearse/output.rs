@@ -4,8 +4,8 @@
 use std::io;
 
 use super::{Cleanup, Pins, Request, Result, Status, process};
-use crate::experiment::controls::{Delivery, IoCause, IoFailure, Phase, Record};
-use crate::experiment::evaluate::Object;
+use crate::experiment::controls::{Delivery, IoCause, IoFailure};
+use crate::experiment::execution::{Observation, Phase, Record, Subject, clean, number};
 
 pub(super) struct Lost {
     pub source: std::io::Error,
@@ -36,9 +36,18 @@ impl Output {
     pub fn captured(done: process::Capture, cleanup: Cleanup) -> Self {
         let mut io = None;
 
+        // A number the record cannot state is an ending nobody could read.
+        let mut ended = |status, reported| match number(status, reported) {
+            Some(code) => (status, Some(code)),
+            None => {
+                io = Some(IoFailure::Collect(IoCause::Other));
+                (Status::IoError, None)
+            }
+        };
+
         let (status, code) = match done.status {
-            process::Status::Exit(code) => (Status::Exit, Some(code as u32)),
-            process::Status::Signal(signal) => (Status::Signal, Some(signal as u32)),
+            process::Status::Exit(code) => ended(Status::Exit, code),
+            process::Status::Signal(signal) => ended(Status::Signal, signal),
             process::Status::Timeout => (Status::Timeout, None),
             process::Status::Cancelled => (Status::Cancelled, None),
             process::Status::OutputLimit => (Status::OutputLimit, None),
@@ -101,10 +110,7 @@ impl Output {
     }
 
     pub fn clean(&self) -> bool {
-        self.status == Status::Exit
-            && self.code == Some(0)
-            && self.cleanup == Cleanup::Confirmed
-            && !self.truncated
+        clean(self.status, self.code, self.cleanup, self.truncated)
     }
 
     pub fn encode(
@@ -114,12 +120,11 @@ impl Output {
         artifact_sha256: Option<String>,
     ) -> Result<Delivery> {
         let (phase, limits) = match request.input_sha256 {
-            None => (Phase::Build, &pins.build),
-            Some(_) => (Phase::Run, &pins.run),
+            None => (Phase::Build, pins.build),
+            Some(_) => (Phase::Run, pins.run),
         };
 
-        let record = Record {
-            version: 1,
+        let subject = Subject {
             phase,
             mode: pins.mode,
             attempt: request.attempt.into(),
@@ -129,7 +134,9 @@ impl Output {
             runner: pins.runner.clone(),
             toolchain: pins.toolchain.clone(),
             policy: pins.policy.clone(),
-            limits: Object(limits.clone()),
+            limits,
+        };
+        let observed = Observation {
             status: self.status,
             code: self.code,
             cleanup: self.cleanup,
@@ -141,7 +148,7 @@ impl Output {
             stderr: self.stderr,
         };
         Ok(Delivery {
-            bytes: serde_json::to_vec(&record)?,
+            bytes: Record::new(subject, observed).encode()?,
             io: self.io,
         })
     }

@@ -19,14 +19,14 @@ use thiserror::Error;
 use super::super::admission::{InvalidAttempt, Pins};
 use super::super::artifact::Artifact;
 use super::super::backend::{Backend, Event};
-use super::super::record::{Limits, Mode};
 use super::super::runner::Runner;
 use super::super::{self as isolated, BuildRequest, RunRequest};
 use super::double::{Bench, Double};
 use crate::experiment::bundle::digest;
 use crate::experiment::controls::{
-    self, Activity, Evidence, Finding, Ledger, PhaseLimits, Record, Replay, Request, render, replay,
+    self, Activity, Evidence, Finding, Ledger, Replay, Request, render, replay,
 };
+use crate::experiment::execution::{Limits, Record};
 use assignment::Control;
 
 /// Why an exchange has no result. None of these is a verdict.
@@ -95,16 +95,12 @@ impl<B: Backend> Host<B> {
     /// The complete host selection, to be frozen before the first dispatch.
     fn selection(&self) -> controls::Pins {
         controls::Pins {
-            mode: match self.runner.backend().mode() {
-                Mode::Simulated => controls::Mode::Simulated,
-                Mode::ReviewedFixture => controls::Mode::ReviewedFixture,
-                Mode::Isolated => controls::Mode::Isolated,
-            },
+            mode: self.runner.backend().mode(),
             runner: self.pins.runner.clone(),
             toolchain: self.pins.toolchain.clone(),
             policy: self.pins.policy.clone(),
-            build: requested(&self.build),
-            run: requested(&self.run),
+            build: self.build,
+            run: self.run,
         }
     }
 
@@ -202,18 +198,6 @@ impl Host<Double> {
 
     fn dispatched(&self) -> Vec<&str> {
         self.sent.iter().map(|(id, _)| id.as_str()).collect()
-    }
-}
-
-fn requested(limits: &Limits) -> PhaseLimits {
-    PhaseLimits {
-        wall_ms: limits.wall_ms.get(),
-        cpu_ms: limits.cpu_ms.get(),
-        memory_bytes: limits.memory_bytes.get(),
-        scratch_bytes: limits.scratch_bytes.get(),
-        processes: limits.processes.get(),
-        stdout_bytes: limits.stdout_bytes.get(),
-        stderr_bytes: limits.stderr_bytes.get(),
     }
 }
 

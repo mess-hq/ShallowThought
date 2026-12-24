@@ -1,5 +1,5 @@
 //! Build one reviewed Go program and run it on separate inputs, confined by
-//! the host kernel. Each phase yields an [execution record](record) of what
+//! the host kernel. Each phase yields an [execution record](Record) of what
 //! was launched, what came back and whether all of it stopped. The checker
 //! that reads the record owns the verdict.
 //!
@@ -13,7 +13,6 @@ mod confine;
 mod evidence;
 mod phase;
 mod policy;
-mod record;
 mod runner;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod seatbelt;
@@ -27,7 +26,8 @@ use std::time::Instant;
 use admission::Pins;
 use artifact::Artifact;
 use evidence::Evidence;
-use record::{Limits, Record};
+
+use crate::experiment::execution::{Limits, Record};
 
 /// The host's say over a phase while it runs.
 struct Control<'a> {

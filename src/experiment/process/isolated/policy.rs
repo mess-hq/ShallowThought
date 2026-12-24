@@ -11,10 +11,10 @@ use rustix::process::Resource;
 
 use super::backend::Launch;
 use super::evidence::Control;
-use super::record::Phase;
 use super::supervise::TICK;
 use super::toolchain::recipe;
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::Phase;
 
 /// Applies the rules, then becomes the limiter.
 pub(super) const LAUNCHER: &str = "/usr/bin/sandbox-exec";

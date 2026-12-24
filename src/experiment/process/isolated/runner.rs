@@ -17,12 +17,12 @@ use super::artifact::{Artifact, Origin};
 use super::backend::Backend;
 use super::evidence::{Evidence, describe};
 use super::phase::{Admitted, Attempt, Outcome, Step};
-use super::record::{Cleanup, Limits, Observation, Phase, Record, Subject};
 use super::supervise::End;
 use super::toolchain::{
     COMPILE, IMPORTS, LINK, LINKED, OBJECT, SOURCE, Toolchain, compile_args, link_args,
 };
 use super::{BuildRequest, Built, Control, Ran, RunRequest};
+use crate::experiment::execution::{Cleanup, Limits, Observation, Phase, Record, Subject};
 use crate::experiment::{bundle::digest, private_dir};
 
 /// Owns every process and private file of its phases, one phase at a time.
