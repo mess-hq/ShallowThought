@@ -59,6 +59,16 @@ pub(super) fn freeze(
     program: (&str, &str),
     prefix: &str,
 ) -> Result<Evidence, Error> {
+    freeze_as(controls, pins, program, &format!("{prefix}-build"), prefix)
+}
+
+pub(super) fn freeze_as(
+    controls: &[Control],
+    pins: Pins,
+    program: (&str, &str),
+    build: &str,
+    prefix: &str,
+) -> Result<Evidence, Error> {
     let mut runs = 0;
     Evidence::freeze(
         suite(controls)?,
@@ -69,7 +79,7 @@ pub(super) fn freeze(
         pins,
         [program],
         |phase| match phase {
-            Phase::Build => format!("{prefix}-build"),
+            Phase::Build => build.into(),
             Phase::Run => {
                 runs += 1;
                 format!("{prefix}-trial-{runs}")

@@ -232,19 +232,18 @@ fn show(exercise: &str, record: &Record, evidence: &Diagnostics) {
     println!(r#"{{"exercise":"{exercise}","record":{record},"evidence":{evidence}}}"#);
 }
 
-pub(super) fn distribution() -> PathBuf {
+pub(in super::super) fn distribution() -> Option<PathBuf> {
     DISTRIBUTIONS
         .map(PathBuf::from)
         .into_iter()
         .find(|path| path.join("bin/go").is_file())
-        .expect("the pinned Go release is not installed")
 }
 
 // A trusted step outside both phases. The reviewed `go` command compiles the
 // standard library offline into a private cache. The runner then accepts the
 // result only if every byte matches the pinned identity.
 pub(in super::super) fn prepare(root: &Path) -> Toolchain {
-    let distribution = distribution();
+    let distribution = distribution().expect("the pinned Go release is not installed");
     let version = fs::read_to_string(distribution.join("VERSION")).unwrap();
     let release = version.lines().next().unwrap();
     let listed = Command::new(distribution.join("bin/go"))

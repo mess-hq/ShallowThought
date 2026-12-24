@@ -76,10 +76,22 @@ work=$(mktemp -d)
 examples/isolated-runner/exchange.sh observe "$work/result"
 ```
 
-It launches nothing unless the system build is `25G342`, where the
-demonstration passed. A refusal is printed with its reason, saved as
-evidence and ends with status 1, because **the real exchange is then
-unverified on that host**. There is no fallback to a simulation.
+The trusted preparation above comes first and is **not confined**. After it,
+the reviewed program is neither built nor run unless the system build is
+`25G342`, where the demonstration passed. Such a refusal is printed with its
+reason and saved as evidence. A host without Go or without any backend gets
+the reason alone. Both end with status 1, because **the real exchange is
+then unverified on that host**. There is no fallback to a simulation.
+
+If cleanup is uncertain, the private files stay in place and the screen says
+where. The saved evidence names only the last two directories of that path.
+
+Seatbelt refuses to nest, so this shows a real refusal on the same Mac:
+
+```sh
+sandbox-exec -p '(version 1)(allow default)' \
+  examples/isolated-runner/exchange.sh observe "$work/refused"
+```
 
 Keep the printed digest apart from the file. A copy and that digest are
 enough to reach the same decision elsewhere.
@@ -92,7 +104,12 @@ The [host in the test](../../src/experiment/process/isolated/tests/exchange.rs)
 assigns every attempt ID, passes on the frozen input bytes and hands the
 record to the checker as the runner encoded it. The diagnostics are saved
 beside the record and name its SHA-256. They have to agree with it. The
-checker repeats what they say about the boundary and cannot confirm it.
+checker repeats what they say about the boundary and cannot confirm it. If
+an attempt lacks them, the screen claims no boundary for any.
+
+The recording stands for the boundary as reviewed today. A test compares it
+with [pins.json](pins.json), so a reviewed change there needs a new one. The
+old file would still replay with its own digest.
 
 The wrong answer, the interruptions and the invalid output come from
 [shell doubles](../../src/experiment/process/isolated/tests/exchange/decisions.rs)

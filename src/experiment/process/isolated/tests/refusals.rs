@@ -195,6 +195,18 @@ fn a_linker_that_cannot_start_leaves_the_compiler_on_record() {
     assert!(built.evidence.boundary.is_some() && built.evidence.effective.is_some());
 }
 
+/// A launcher may quote any argument. The evidence is saved and shared.
+#[test]
+fn a_quoted_private_path_never_reaches_the_evidence() {
+    let source = "#link pwd -P >&2; cd ../../toolchain/std; pwd -P >&2; exit 71";
+    let mut bench = Bench::new(&[source]);
+    bench.runner.backend().unlaunched.set(Some(2));
+    let built = bench.build("b1", source);
+    let reason = built.evidence.reason.unwrap();
+    assert!(reason.ends_with("exit 71. <phase>\n<library>"), "{reason}");
+    assert_eq!(built.evidence.launches[1].end, reason);
+}
+
 #[test]
 fn cancellation_and_expiry_before_dispatch_launch_nothing() {
     let mut bench = Bench::new(&[SOURCE]);

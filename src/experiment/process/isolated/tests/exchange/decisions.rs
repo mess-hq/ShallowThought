@@ -166,6 +166,10 @@ fn a_failed_or_refused_build_launches_no_trial() {
         Status::Unavailable,
         "isolation is unavailable: no control for Build",
     );
+    // The saved cause quotes nobody, so replay never depends on an excerpt.
+    let unstarted = &reopened.saved["captures"]["x-trial-1"]["unstarted"];
+    let cause = "build did not succeed (unavailable · cleanup not_started)";
+    assert_eq!(unstarted["because"], cause);
 }
 
 /// What every Linux host does today with the reviewed program.

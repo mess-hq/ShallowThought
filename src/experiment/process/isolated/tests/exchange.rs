@@ -53,6 +53,8 @@ enum Failed {
     Io(#[from] io::Error),
     #[error("the real exchange is unverified on this host. {0}")]
     Unverified(String),
+    #[error("the exchange ran and the program did not meet a control")]
+    NotMet,
     #[error("unusable request. Run examples/isolated-runner/exchange.sh")]
     Usage,
 }
@@ -64,8 +66,9 @@ struct Exchange {
     disposed: io::Result<()>,
 }
 
-/// Owns the runner, the source and the clock. It learns which attempt comes
-/// next and with what input, never what a control is called or expects.
+/// Owns the runner, the source and the clock. While it dispatches it learns
+/// which attempt comes next and with what input, never what a control is
+/// called or expects.
 struct Host<B> {
     runner: Runner<B>,
     source: String,

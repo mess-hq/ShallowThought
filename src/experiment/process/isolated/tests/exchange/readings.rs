@@ -118,14 +118,19 @@ fn an_id_that_cannot_be_used_launches_nothing() {
     assert!(host.submit(&CONTROLS, &long).is_err());
     assert_eq!((host.launches(), host.sent.len()), (0, 0));
 
-    // Spent by an earlier exchange, though this ledger has never seen it.
+    // One trial's ID was spent by a refused run that no ledger has seen. The
+    // build's own ID is still good, so only a check of all of them helps.
+    let (mut host, _root) = Host::simulated(&correct());
     host.submit(&CONTROLS, "x").unwrap();
     let (launches, sent) = (host.launches(), host.sent.len());
     let program = ("double", &*correct());
-    let evidence = freeze(&CONTROLS, host.selection(), program, "x").unwrap();
-    let again = host.exchange(evidence, &mut Ledger::default());
-    assert!(matches!(again, Err(Failed::Attempt(InvalidAttempt))));
-    assert_eq!((host.launches(), host.sent.len()), (launches, sent));
+
+    for build in ["x-build", "y-build"] {
+        let evidence = freeze_as(&CONTROLS, host.selection(), program, build, "x").unwrap();
+        let again = host.exchange(evidence, &mut Ledger::default());
+        assert!(matches!(again, Err(Failed::Attempt(InvalidAttempt))));
+        assert_eq!((host.launches(), host.sent.len()), (launches, sent));
+    }
 
     // One ledger for two hosts notices what neither runner can.
     let mut ledger = Ledger::default();

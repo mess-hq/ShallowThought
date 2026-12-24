@@ -102,7 +102,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
     /// Run one program to its end. A refusal means that this step launched
     /// nothing. An earlier step of the same phase may have.
-    pub fn launch(&mut self, step: Step<'_>) -> Result<End, Refusal> {
+    pub fn launch(&mut self, mut step: Step<'_>) -> Result<End, Refusal> {
         let host = |e: io::Error| Refusal::Host(describe(&e));
         self.stage(&step)?;
         let writable = self.scratch(step.writable).map_err(host)?;
@@ -122,7 +122,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             .current_dir(self.dir())
             .env_clear()
             .envs(ENVIRONMENT)
-            .stdin(step.stdin.map_or_else(Stdio::null, Stdio::from))
+            .stdin(step.stdin.take().map_or_else(Stdio::null, Stdio::from))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
@@ -133,7 +133,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
         live(self.control)?;
         let start = Instant::now();
         let child = command.spawn().map_err(host)?;
-        Ok(self.settle(step.name, child, start))
+        Ok(self.settle(&step, child, start))
     }
 
     /// Release the phase directory and state what is known.
@@ -286,7 +286,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             })
     }
 
-    fn settle(&mut self, name: &'static str, child: Child, now: Instant) -> End {
+    fn settle(&mut self, step: &Step<'_>, child: Child, now: Instant) -> End {
         let start = self.span.map_or(now, |(start, _)| start);
         let spent = self.cpu.unwrap_or_default();
         let budget = Budget {
@@ -305,6 +305,10 @@ impl<'a, B: Backend> Attempt<'a, B> {
         // The launcher may quote its arguments back.
         if let End::Unlaunched(reason) = &mut settled.end {
             *reason = reason.replace(&*self.dir().to_string_lossy(), "<phase>");
+
+            if let Some(library) = step.library {
+                *reason = reason.replace(&*library.to_string_lossy(), "<library>");
+            }
         }
 
         self.span = Some((start, settled.ended));
@@ -318,7 +322,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
         }
 
         self.launches.push(diagnostics::Launch {
-            program: name.into(),
+            program: step.name.into(),
             group: settled.group.as_raw_nonzero().get(),
             reached: settled.reached,
             end: settled.end.to_string(),

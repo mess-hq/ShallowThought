@@ -163,21 +163,21 @@ pub(in crate::experiment) enum Activity {
 }
 
 impl Activity {
+    /// For a reader. The runner's own words are quoted and may be cut.
     pub fn reason(&self) -> String {
+        let why = self.runner().and_then(|r| r.reason.as_deref());
+        let why = why.map(|why| format!(" · {}", diagnostic(why.trim(), 256)));
+        self.ending() + &why.unwrap_or_default()
+    }
+
+    /// From closed vocabularies alone. A stop cause is saved in this form and
+    /// has to come out the same on every replay.
+    fn ending(&self) -> String {
         match self {
-            Self::Recorded(record, notes) => {
-                let mut out = reason(record);
-
-                if let Some(io) = notes.io {
-                    out.push_str(&format!(" · {io}"));
-                }
-
-                if let Some(why) = self.runner().and_then(|r| r.reason.as_deref()) {
-                    out.push_str(&format!(" · {}", diagnostic(why.trim(), 256)));
-                }
-
-                out
-            }
+            Self::Recorded(record, notes) => match notes.io {
+                Some(io) => format!("{} · {io}", reason(record)),
+                None => reason(record),
+            },
             Self::Unstarted(why) => format!("unstarted · {why}"),
         }
     }
@@ -253,7 +253,7 @@ impl Ledger {
 
             let failed = artifact
                 .is_none()
-                .then(|| format!("build did not succeed ({})", build.reason()));
+                .then(|| format!("build did not succeed ({})", build.ending()));
             let mut runs = BTreeMap::new();
 
             for trial in &program.runs {

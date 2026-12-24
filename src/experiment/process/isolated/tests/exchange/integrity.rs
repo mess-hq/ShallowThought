@@ -5,8 +5,10 @@ use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
+use super::super::at_least_one;
 use super::assignment::*;
 use super::*;
+use crate::experiment::execution::Phase;
 
 const FIRST: &str = "x-trial-1";
 const SECOND: &str = "x-trial-2";
@@ -189,6 +191,66 @@ fn diagnostics_cannot_describe_another_record_or_contradict_their_own() {
         });
         refused(&changed, "runner diagnostics contradict execution");
     }
+
+    // A program that ended with 3 was reached. One that had to be stopped was
+    // at least launched, and a refusal has a reason.
+    let (mut host, _root) = Host::simulated(&acting("answer; exit 3"));
+    let ended = host.submit(&CONTROLS, "x").unwrap().bytes;
+    let (mut host, _root) = Host::simulated(&correct());
+    host.runner.backend().missing.set(Some(Phase::Run));
+    let refusal = host.submit(&CONTROLS, "x").unwrap().bytes;
+    let (mut host, _root) = Host::simulated(&acting("exec /bin/sleep 60"));
+    host.run.wall_ms = at_least_one(100);
+    let late = host.submit(&CONTROLS, "x").unwrap().bytes;
+    let nobody = json!({
+        "reason": null, "boundary": null, "effective": null, "launches": [],
+        "scratch_bytes": null, "scratch_allocated": null, "retained": null
+    });
+
+    for (bytes, attempt, account) in [
+        (&ended, FIRST, nobody.clone()),
+        (&late, FIRST, nobody.clone()),
+        (&refusal, FIRST, nobody.clone()),
+        (&bytes, "x-build", nobody),
+    ] {
+        let changed = tampered(bytes, |v| {
+            v[attempt]["recorded"]["runner"]["diagnostics"] = account;
+        });
+        refused(&changed, "runner diagnostics contradict execution");
+    }
+
+    for change in [
+        // The launcher alone, and still an exit code of the program.
+        |d: &mut Value| {
+            d["launches"][0]["reached"] = false.into();
+            d["boundary"] = Value::Null;
+            d["effective"] = Value::Null;
+        },
+        // One launch too many for one instance.
+        |d: &mut Value| {
+            let launch = d["launches"][0].clone();
+            d["launches"].as_array_mut().unwrap().push(launch);
+        },
+    ] {
+        let changed = tampered(&ended, |v| {
+            change(&mut v[FIRST]["recorded"]["runner"]["diagnostics"]);
+        });
+        refused(&changed, "runner diagnostics contradict execution");
+    }
+
+    // A clean build without its linker, and a refusal that launched something.
+    let short = tampered(&bytes, |v| {
+        let account = &mut v["x-build"]["recorded"]["runner"]["diagnostics"];
+        account["launches"].as_array_mut().unwrap().pop();
+    });
+    refused(&short, "runner diagnostics contradict execution");
+    let busy = tampered(&refusal, |v| {
+        let mut account = v["x-build"]["recorded"]["runner"]["diagnostics"].clone();
+        account["launches"].as_array_mut().unwrap().pop();
+        account["reason"] = "refused".into();
+        v[FIRST]["recorded"]["runner"]["diagnostics"] = account;
+    });
+    refused(&busy, "runner diagnostics contradict execution");
 
     let extended = tampered(&bytes, |v| {
         v[FIRST]["recorded"]["runner"]["diagnostics"]["home"] = "elsewhere".into();

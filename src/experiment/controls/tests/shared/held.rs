@@ -59,9 +59,16 @@ fn screen(build: Option<Diagnostics>, run: Option<Diagnostics>) -> String {
 
 #[test]
 fn a_producer_that_says_isolated_proves_no_enforcement() {
-    let screen = screen(None, None);
-    assert!(screen.contains("producer mode only, enforcement requires runner evidence"));
-    assert!(!screen.contains("Boundary"));
+    // One account does not vouch for the other program.
+    for (build, run) in [
+        (None, None),
+        (Some(account(2)), None),
+        (None, Some(account(1))),
+    ] {
+        let screen = screen(build, run);
+        assert!(screen.contains("producer mode only, enforcement requires runner evidence"));
+        assert!(!screen.contains("Boundary") && !screen.contains("Applied"));
+    }
 }
 
 #[test]

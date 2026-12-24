@@ -75,24 +75,43 @@ impl Diagnostics {
     /// Whether both can be about the same attempt. A record that passes on
     /// its own is still worth no more than the account that comes with it.
     pub fn agree(&self, record: &Record) -> bool {
+        let count = self.launches.len();
         let launched = launched(&self.launches);
 
-        let most = match record.phase {
+        // The compiler and the linker, or the evaluator alone.
+        let steps = match record.phase {
             Phase::Build => 2,
             Phase::Run => 1,
         };
 
-        let explained = record.cleanup != Cleanup::Confirmed || record.status == Status::IoError;
+        let started = match record.cleanup {
+            Cleanup::NotStarted => !launched,
+            Cleanup::Confirmed => count > 0,
+            Cleanup::Unknown => true,
+        };
 
-        self.launches.len() <= most
-            && !(launched && record.cleanup == Cleanup::NotStarted)
-            && (launched || !record.clean())
-            && self.boundary.is_some() == launched
+        // Only a program can end in one of these ways, never its launcher.
+        let reached = launched
+            || !matches!(
+                record.status,
+                Status::Exit | Status::Signal | Status::ResourceLimit | Status::OutputLimit
+            );
+
+        let complete = if record.clean() {
+            count == steps && self.reason.is_none()
+        } else {
+            count <= steps
+        };
+
+        let explained = self.reason.is_some()
+            || (record.cleanup == Cleanup::Confirmed && record.status != Status::IoError);
+
+        let held = self.boundary.is_some() == launched
             && self.effective.is_some() == launched
-            && self.effective.is_none_or(|e| e.within(&record.limits))
-            && (self.reason.is_some() || !explained)
-            && !(self.reason.is_some() && record.clean())
-            && (self.retained.is_none() || record.cleanup == Cleanup::Unknown)
+            && self.effective.is_none_or(|e| e.within(&record.limits));
+
+        let kept = self.retained.is_none() || record.cleanup == Cleanup::Unknown;
+        started && reached && complete && explained && held && kept
     }
 }
 

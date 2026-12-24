@@ -48,7 +48,7 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
             limits.not_enforced.join(", "),
         ),
         Execution::Linked { revision, pins } => {
-            let explained = pins.mode == Mode::Isolated && held::accounts(replay).next().is_some();
+            let explained = pins.mode == Mode::Isolated && held::explained(replay);
 
             let mode = match pins.mode {
                 Mode::Simulated => "simulated · a test double stood in and isolated nothing",

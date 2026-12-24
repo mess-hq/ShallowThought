@@ -14,8 +14,16 @@ use crate::experiment::execution::{Limits, Record};
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 
+/// Whether the runner accounted for every attempt on record. One account must
+/// not vouch for a program that has none.
+pub(super) fn explained(replay: &Replay) -> bool {
+    let mut attempts = replay.observations.values().flat_map(Observed::attempts);
+    accounts(replay).next().is_some()
+        && attempts.all(|a| matches!(a, Activity::Unstarted(_)) || a.runner().is_some())
+}
+
 /// Every attempt with an account from the runner that carried it out.
-pub(super) fn accounts(replay: &Replay) -> impl Iterator<Item = (&Record, &Diagnostics)> {
+fn accounts(replay: &Replay) -> impl Iterator<Item = (&Record, &Diagnostics)> {
     replay
         .observations
         .values()
