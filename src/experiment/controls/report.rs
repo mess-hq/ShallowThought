@@ -114,7 +114,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
     let mut out = format!(
         "{title} · {}\n{outcome}{score}\n\
          Controls        {} planned · {matched} matched · {} wrong · {} unreadable · {} unfinished\n",
-        finding.program,
+        diagnostic(&finding.program, 128),
         replay.controls.len(),
         count(|j| matches!(j, Judgment::Mismatch(_))),
         count(|j| matches!(j, Judgment::Rejected(_))),
@@ -126,7 +126,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
     }
 
     let Some(id) = &finding.decisive else {
-        let ids: Vec<_> = finding.judgments.keys().map(String::as_str).collect();
+        let ids: Vec<_> = finding.judgments.keys().map(|id| name(id)).collect();
         out.push_str(&format!(
             "Cases met       {}\nSource          SHA-256 {}\n",
             ids.join(", "),
@@ -142,7 +142,11 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
             _ => "Unfinished case",
         };
 
-        out.push_str(&format!("{label:<16}{id} · {}\n", size(case.record.len())));
+        out.push_str(&format!(
+            "{label:<16}{} · {}\n",
+            name(id),
+            size(case.record.len())
+        ));
         out.push_str(&example(case, judgment, &replay.controls.contract.format));
     }
 
@@ -152,7 +156,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
         .filter(|(other, judgment)| {
             *other != id && matches!(judgment, Judgment::Mismatch(_) | Judgment::Rejected(_))
         })
-        .map(|(other, _)| other.as_str())
+        .map(|(other, _)| name(other))
         .collect();
 
     if !others.is_empty() {
@@ -164,6 +168,11 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
         finding.source_sha256
     ));
     out
+}
+
+/// A case on one line, whatever the file calls it.
+fn name(case: &str) -> String {
+    diagnostic(case, 128)
 }
 
 fn attempts(observed: &Observed, decisive: Option<&str>) -> String {

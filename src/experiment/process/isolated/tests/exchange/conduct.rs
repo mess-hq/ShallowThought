@@ -1,5 +1,5 @@
 //! One exchange from its first dispatch to a saved file and a screen, over any
-//! backend. Whatever fails on the way, what was observed is kept and shown.
+//! backend. Once the checker has accepted it, no later failure hides it.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -14,8 +14,8 @@ use crate::experiment::execution::Mode;
 
 const FILE: &str = "exchange.json";
 
-/// Carry out one exchange and save it in `dir`. What was observed reaches
-/// `out` with its digest before anything that may still fail.
+/// Carry out one exchange and save it in `dir`. An accepted one reaches `out`
+/// with its digest even if it cannot be saved or cleaned up after.
 pub(super) fn conduct<B: Backend>(
     mut host: Host<B>,
     mut root: TempDir,
@@ -42,12 +42,13 @@ pub(super) fn conduct<B: Backend>(
 
     let mut exchange = result?;
     let trusted = digest(&exchange.bytes);
-    fs::write(dir.join(FILE), &exchange.bytes)?;
+    let kept = fs::write(dir.join(FILE), &exchange.bytes);
     let saved = serde_json::from_slice(&exchange.bytes)?;
     screen.push_str(heading(&exchange.live, host.selection().mode));
     screen.push_str("\n\n");
     screen.push_str(&report(&exchange.live, &saved, &trusted));
     fs::write(out, displayed(&screen))?;
+    kept?;
 
     let disposed = std::mem::replace(&mut exchange.disposed, Ok(()));
     let reopened = Reopened::from(host, exchange);
@@ -65,28 +66,35 @@ pub(super) fn conduct<B: Backend>(
 }
 
 fn heading(replay: &Replay, mode: Mode) -> &'static str {
-    let reached = attempts(replay).any(|a| a.runner().is_some_and(|r| r.boundary.is_some()));
+    let accounts = || attempts(replay).filter_map(Activity::runner);
+    let mut launches = accounts().flat_map(|account| &account.launches);
 
-    match (reached, mode) {
-        (false, _) => "Unavailable on this host. The reviewed program was neither built nor run.",
-        (true, Mode::Isolated) => "Executed on this host inside the isolation boundary.",
-        (true, _) => "Executed on this host without isolation.",
+    if launches.any(|launch| launch.reached == Some(true)) {
+        match mode {
+            Mode::Isolated => "Executed on this host inside the isolation boundary.",
+            _ => "Executed on this host without isolation.",
+        }
+    } else if accounts().any(|account| account.boundary.is_some()) {
+        "Launched on this host. Nobody can tell what was reached."
+    } else {
+        "Unavailable on this host. The reviewed program was neither built nor run."
     }
 }
 
-/// Say what kept the first unfinished attempt from a clean end.
+/// Name the first unfinished attempt and say what kept it from a clean end.
 pub(super) fn verified(replay: &Replay) -> Result<(), Failed> {
-    let unfinished = |a: &&Activity| !matches!(a, Activity::Recorded(r, _) if r.clean());
+    let unfinished = attempts(replay).find_map(|activity| match activity {
+        Activity::Recorded(record, _) if !record.clean() => {
+            let attempt = diagnostic(&record.attempt, 128);
+            Some(format!("{attempt} · {}", activity.reason()))
+        }
+        _ => None,
+    });
 
     match finding(replay).outcome() {
         Outcome::Passed => Ok(()),
         Outcome::Failed => Err(Failed::NotMet),
-        Outcome::Incomplete => Err(Failed::Unverified(
-            attempts(replay)
-                .find(unfinished)
-                .map(Activity::reason)
-                .unwrap_or_default(),
-        )),
+        Outcome::Incomplete => Err(Failed::Unverified(unfinished.unwrap_or_default())),
     }
 }
 
@@ -133,6 +141,9 @@ fn only_an_uncertain_ending_leaves_its_files_in_place() {
         assert_eq!(parent.exists(), stuck);
         let screen = fs::read_to_string(out).unwrap();
         assert_eq!(screen.contains(parent.to_str().unwrap()), stuck, "{screen}");
+        // The group of the first launch was lost before it was identified.
+        assert_eq!(screen.contains("Nobody can tell what was reached"), stuck);
+        assert_eq!(screen.contains("Executed"), !stuck);
 
         if stuck {
             fs::remove_dir_all(parent).unwrap();
@@ -183,11 +194,28 @@ fn a_failed_disposal_hides_neither_the_decision_nor_its_digest() {
 }
 
 #[test]
+fn an_exchange_that_cannot_be_saved_is_still_shown() {
+    let (host, root) = Host::simulated(&assignment::correct());
+    let to = tempfile::tempdir().unwrap();
+    let out = to.path().join("screen");
+    let error = conduct(host, root, "double", &to.path().join("gone"), &out);
+    assert!(matches!(error, Err(Failed::Io(_))));
+    let screen = fs::read_to_string(out).unwrap();
+    assert!(
+        screen.contains("PASSED THE LISTED CONTROLS · 2/2"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn an_unfinished_exchange_names_the_attempt_that_stopped_it() {
     let (mut host, _root) = Host::simulated(&assignment::acting("answer; exit 3"));
     let live = host.submit(&CONTROLS, "x").unwrap().live;
     let error = verified(&live).unwrap_err().to_string();
-    assert!(error.contains("unverified on this host. exit 3"), "{error}");
+    assert!(
+        error.contains("unverified on this host. x-trial-1 · exit 3"),
+        "{error}"
+    );
 
     let (mut host, _root) = Host::simulated(&assignment::zero_is_positive());
     let live = host.submit(&CONTROLS, "x").unwrap().live;

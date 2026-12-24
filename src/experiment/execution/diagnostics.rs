@@ -93,7 +93,7 @@ impl Diagnostics {
             self.launches.len() <= steps
         };
 
-        // The linker follows only a compiler that ran to a clean end.
+        // The linker follows only a compiler that was reached.
         let earlier = self.launches.split_last().map_or(&[][..], |(_, rest)| rest);
         let ordered = earlier.iter().all(|launch| launch.reached == Some(true));
 
@@ -122,9 +122,21 @@ impl Diagnostics {
             && self.effective.is_some() == launched
             && self.effective.is_none_or(|e| e.within(&record.limits));
 
+        let measured = peak(&self.launches) == record.peak_bytes;
         let kept = self.retained.is_none() || record.cleanup == Cleanup::Unknown;
-        counted && ordered && ended && started && explained && held && kept
+        counted && ordered && ended && started && explained && held && measured && kept
     }
+}
+
+/// The most memory any program of a phase held. One unmeasured program leaves
+/// it unknown, and a launcher does not count.
+pub(in crate::experiment) fn peak(launches: &[Launch]) -> Option<u64> {
+    launches
+        .iter()
+        .filter(|launch| launch.reached != Some(false))
+        .map(|launch| launch.peak_bytes)
+        .reduce(|a, b| Some(a?.max(b?)))
+        .flatten()
 }
 
 /// Whether any program of a phase may have run. A launcher that never reached

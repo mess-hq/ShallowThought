@@ -178,12 +178,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 // One unmeasured launch leaves the whole phase unknown. Without
                 // a program there is nothing to measure.
                 cpu_ms: self.cpu.filter(|_| launched).map(millis),
-                peak_bytes: launches
-                    .iter()
-                    .filter(|launch| launch.reached != Some(false))
-                    .map(|launch| launch.peak_bytes)
-                    .reduce(|a, b| Some(a?.max(b?)))
-                    .flatten(),
+                peak_bytes: diagnostics::peak(&launches),
                 stdout: self.streams.stdout.bytes,
                 stderr: self.streams.stderr.bytes,
             }

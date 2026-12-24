@@ -85,8 +85,9 @@ then unverified on that host**. There is no fallback to a simulation.
 
 If cleanup is uncertain, the private files stay in place and the screen says
 where. The same holds for files that could not be removed. The decision and
-its digest are still printed, and the status is 1. The saved evidence never
-holds that path. After an uncertain cleanup it names the last two directories.
+its digest are still printed, and the status is 1. The diagnostics never hold
+that path. After an uncertain cleanup they name the last two directories. The
+record keeps output as it arrived, and a program can print its own directory.
 
 Seatbelt refuses to nest, so this shows a real refusal on the same Mac:
 
@@ -252,6 +253,10 @@ demonstration has passed. The runner itself does not, so another caller has to.
   3. Treat an intent without a record as uncertain. A survivor is a process
      whose path lies in the saved directory, also if no group was saved.
      `proc_pidpath` gives that path. `ps` shows only `./program`.
+- **The host has two duties of its own.** The [host in the test](../../src/experiment/process/isolated/tests/exchange.rs)
+  checks every assigned ID with `Runner::unused` before the first launch. It
+  also dispatches nothing more once a program could not be disposed of,
+  because the runner does not learn of that. 2c needs both.
 - **A runner remembers only while it lives.** Its spent attempt IDs and the
   block after an uncertain ending are gone with it. 2c must save both. The
   diagnostics give the process group and the names of the directories left

@@ -13,10 +13,10 @@ use super::super::super::policy;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use super::super::demonstration::stage::{Watched, building, distribution, prepare, running};
 use super::super::pins::reviewed;
-use super::assignment::CONTROLS;
+use super::assignment::{CONTROLS, freeze};
 use super::conduct::{attempts, conduct, report, verified};
 use super::*;
-use crate::experiment::escape::displayed;
+use crate::experiment::escape::{diagnostic, displayed};
 use crate::experiment::execution::Mode;
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 use crate::experiment::execution::Phase;
@@ -26,7 +26,7 @@ use crate::experiment::execution::Phase;
 const SYSTEM: &str = "macOS build 25G342";
 
 /// One exchange as it was observed there, for every host that cannot run it.
-const RECORDED: &[u8] =
+pub(super) const RECORDED: &[u8] =
     include_bytes!("../../../../../../examples/isolated-runner/recorded/exchange.json");
 const RECORDED_SHA256: &str = "baf4ca60353895fe5fa01dcbb0a6319611828a2b1aa25dede3a6bc2f4a8d71a2";
 
@@ -35,8 +35,9 @@ struct Shown(Failed);
 
 impl fmt::Debug for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // An error can quote a file, and no file may drive a terminal.
-        f.write_str(&displayed(&self.0.to_string()))
+        // An error can quote a file, and no file may drive a terminal or add
+        // a line that looks like another message.
+        f.write_str(&diagnostic(&self.0.to_string(), 2048))
     }
 }
 
@@ -66,7 +67,8 @@ fn dispatch() -> Result<(), Failed> {
 fn reopen(bytes: &[u8], trusted: &str) -> Result<String, Failed> {
     let replay = replay(bytes, trusted)?;
 
-    if replay.findings.len() != 1 {
+    // The first version of the bundle holds no observations at all.
+    if replay.observations.len() != 1 {
         return Err(Failed::Programs);
     }
 
@@ -224,22 +226,26 @@ fn another_system_build_launches_nothing() {
 /// recolour or hide the lines that state the decision.
 #[test]
 fn a_file_cannot_drive_the_terminal() {
-    const ESCAPE: &str = "\\u001b[2J";
+    const ESCAPE: &str = "\\u001b[2J\\nError: ";
     let (mut host, _root) = Host::simulated(&assignment::correct());
-    let bytes = host.submit(&CONTROLS, "x\u{1b}[2J\nFAILED").unwrap().bytes;
-    assert!(String::from_utf8_lossy(&bytes).contains(ESCAPE));
+    let program = ("double\u{1b}[2J\nFAILED", &*assignment::correct());
+    let evidence = freeze(&CONTROLS, host.selection(), program, "x\u{1b}[2J\nFAILED").unwrap();
+    let bytes = host
+        .exchange(evidence, &mut Ledger::default())
+        .unwrap()
+        .bytes;
     let screen = reopen(&bytes, &digest(&bytes)).unwrap();
     assert!(!screen.contains('\u{1b}') && screen.contains(r"x\u{1b}[2J\nFAILED-build"));
     // No line of the file's making stands above the decision.
     assert!(!screen.lines().any(|line| line.starts_with("FAILED")));
-    assert!(screen.contains("\nexchange · double\n") && screen.contains("simulated"));
+    assert!(screen.contains("\nexchange · double") && screen.contains("simulated"));
 
     let text = String::from_utf8(RECORDED.into()).unwrap();
     let odd = text.replacen(r#""recorded""#, &format!(r#""{ESCAPE}""#), 1);
     let error = reopen(odd.as_bytes(), &digest(odd.as_bytes())).unwrap_err();
     assert!(error.to_string().contains('\u{1b}'));
     let shown = format!("{:?}", Shown(error));
-    assert!(!shown.contains('\u{1b}') && shown.contains(r"\u{1b}[2J"));
+    assert!(!shown.contains(['\u{1b}', '\n']) && shown.contains(r"\u{1b}[2J\nError: "));
 }
 
 /// An earlier format of the bundle may hold several programs. An exchange has
@@ -248,6 +254,21 @@ fn a_file_cannot_drive_the_terminal() {
 fn evidence_of_several_programs_is_no_exchange() {
     let bytes =
         include_bytes!("../../../../../../examples/evaluator-controls/recorded/reversal.json");
-    let error = reopen(bytes, &digest(bytes)).unwrap_err();
-    assert!(matches!(error, Failed::Programs), "{error}");
+    // Cut after the first program, with the assignment left byte for byte.
+    let text = str::from_utf8(bytes).unwrap();
+    let (frozen, programs) = text.split_once("\"programs\": [").unwrap();
+    let (first, _) = programs.split_once("\n    },").unwrap();
+    let single = format!("{frozen}\"programs\": [{first}\n    }}\n  ]\n}}\n");
+    assert_eq!(
+        replay(single.as_bytes(), &digest(single.as_bytes()))
+            .unwrap()
+            .findings
+            .len(),
+        1
+    );
+
+    for bytes in [&bytes[..], single.as_bytes()] {
+        let error = reopen(bytes, &digest(bytes)).unwrap_err();
+        assert!(matches!(error, Failed::Programs), "{error}");
+    }
 }

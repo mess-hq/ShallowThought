@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::super::at_least_one;
 use super::assignment::*;
+use super::observed::RECORDED;
 use super::*;
 use crate::experiment::controls::Outcome;
 use crate::experiment::execution::{Phase, Status};
@@ -191,6 +192,18 @@ fn diagnostics_cannot_describe_another_record_or_contradict_their_own() {
     });
     refused(&swapped, "diagnostics of another record");
 
+    // The same mix-up with each account naming the record it was put beside.
+    // Two clean trials look alike, but not in what they measured.
+    let swapped = tampered(RECORDED, |v| {
+        let [first, second] = ["exchange-trial-1", "exchange-trial-2"];
+        let mut account = |id: &str| v[id]["recorded"]["runner"]["diagnostics"].take();
+        let accounts = [account(first), account(second)];
+        let [one, two] = accounts;
+        v[first]["recorded"]["runner"]["diagnostics"] = two;
+        v[second]["recorded"]["runner"]["diagnostics"] = one;
+    });
+    refused(&swapped, "runner diagnostics contradict execution");
+
     // A clean trial that was held to its limits. Each edit denies one part.
     for change in [
         |d: &mut Value| d["effective"]["wall_ms"] = 3_600_000.into(),
@@ -296,6 +309,12 @@ fn an_attempt_that_launched_nothing_has_a_reason_and_no_boundary() {
     for bytes in [&refusal, &late] {
         contradicts(bytes, FIRST, |d| *d = nobody.clone());
     }
+
+    // Something ran here, and the host still owes the cause.
+    let (mut host, _root) = Host::simulated(&correct());
+    host.runner.backend().unlaunched.set(Some(2));
+    let unlinked = host.submit(&CONTROLS, "x").unwrap().bytes;
+    contradicts(&unlinked, BUILD, |d| d["reason"] = Value::Null);
 
     contradicts(&refusal, FIRST, |d| {
         let launch = json!({
