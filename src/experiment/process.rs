@@ -306,7 +306,10 @@ impl<'a> Local<'a> {
         let mut err = nonblocking(child.stderr.take())?;
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         loop {
-            let done = waitid(WaitId::Pid(pid), options)?.is_some();
+            // macOS also answers for a child that is only stopped, although we
+            // ask for exits. A stopped child still owes an ending.
+            let done = waitid(WaitId::Pid(pid), options)?
+                .is_some_and(|status| status.exited() || status.killed() || status.dumped());
             let overflow = drain(&mut out, stdout, done && require_eof)?
                 | drain(&mut err, stderr, done && require_eof)?;
 
@@ -541,6 +544,8 @@ mod tests {
     use std::fs::File;
     use std::io::Write;
 
+    use rustix::process::{getpid, kill_process};
+
     use super::*;
 
     #[test]
@@ -670,6 +675,25 @@ mod tests {
     }
 
     #[test]
+    fn a_child_that_stops_itself_runs_into_its_deadline() {
+        let cancel = AtomicBool::new(false);
+        let local = Local::new(&cancel, Instant::now() + Duration::from_secs(2)).unwrap();
+        let (mut stdout, mut stderr) = (vec![], vec![]);
+        let status = local
+            .supervise(
+                spawn(helper("stopper").current_dir(local.home.path())).unwrap(),
+                &mut stdout,
+                &mut stderr,
+                false,
+            )
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert_eq!(status, Status::Timeout, "{stderr}");
+        assert!(stderr.contains("about to stop"), "{stderr}");
+        assert!(!stderr.contains("resumed"), "{stderr}");
+    }
+
+    #[test]
     fn supervisor() {
         if let Ok(mode) = std::env::var("THO_SUPERVISOR_TEST_CHILD") {
             match mode.as_str() {
@@ -684,6 +708,11 @@ mod tests {
                 }
                 "flood" => {
                     let _ = io::stdout().write_all(&vec![b'x'; LIMIT + 1]);
+                }
+                "stopper" => {
+                    eprintln!("about to stop");
+                    kill_process(getpid(), Signal::STOP).unwrap();
+                    eprintln!("resumed");
                 }
                 "fail" => std::process::exit(7),
                 _ => panic!("unexpected mode"),
