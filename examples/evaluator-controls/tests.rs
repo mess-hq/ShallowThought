@@ -307,6 +307,7 @@ fn the_comparison_names_no_domain() {
         include_str!("../../src/experiment/controls/evidence.rs"),
         include_str!("../../src/experiment/controls/record.rs"),
         include_str!("../../src/experiment/controls/index.rs"),
+        include_str!("../../src/experiment/controls/io.rs"),
         include_str!("../../src/experiment/controls/legacy.rs"),
         include_str!("../../src/experiment/controls/report.rs"),
     ] {

@@ -12,7 +12,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 
 use super::bundle::digest;
-use super::controls::{self, Evidence, Execution, Format, Ledger, Pins, Replay, Request};
+use super::controls::{self, Delivery, Evidence, Execution, Format, Ledger, Pins, Replay, Request};
 use domain::{DOMAINS, Domain};
 use originals::Reading;
 use rehearse::{Go, verify_recorded_recipe};
@@ -88,6 +88,12 @@ impl Saved {
             let (bytes, sha256) = next(domain.name)?;
             let replay = controls::replay_with(&bytes, sha256, &mut ledger)?;
 
+            // The filename selects a slot. Only its approved plan identifies
+            // the domain, even when an older set of controls is replayed.
+            if replay.plan_sha256 != domain.plan.sha256 {
+                return Err(Error::Invalid("recorded plan for this domain"));
+            }
+
             if execution.get_or_insert_with(|| replay.execution.clone()) != &replay.execution {
                 return Err(Error::Invalid("rehearsal provenance"));
             }
@@ -123,7 +129,7 @@ fn rehearse_with(
     go: &mut Go,
     pins: &Pins,
     prefix: &str,
-    mut dispatch: impl FnMut(&mut Go, &Pins, Request<'_>, &str) -> Result<Vec<u8>>,
+    mut dispatch: impl FnMut(&mut Go, &Pins, Request<'_>, &str) -> Result<Delivery>,
 ) -> Result<String> {
     let saved = record(out, pins, prefix, |request, data| {
         dispatch(go, pins, request, data)
@@ -149,7 +155,7 @@ fn record(
     out: &Path,
     pins: &Pins,
     prefix: &str,
-    mut dispatch: impl FnMut(Request<'_>, &str) -> Result<Vec<u8>>,
+    mut dispatch: impl FnMut(Request<'_>, &str) -> Result<Delivery>,
 ) -> Result<String> {
     // Both requests sent the corrected plan at revision two. Check all
     // sources, controls and historical examples before the first build.

@@ -4,7 +4,7 @@ use super::*;
 fn after_match(last: &[u8]) -> [Replay; 2] {
     let evidence = frozen(&[case("first"), case("last")], pins());
     let saved = evidence
-        .submit::<Error>(&mut Ledger::default(), |request, _| {
+        .submit::<Error, _>(&mut Ledger::default(), |request, _| {
             Ok(match request.attempt {
                 "b1" => BUILD.to_vec(),
                 "r1" => RUN.to_vec(),
@@ -123,6 +123,45 @@ fn invalid_status_combinations_are_integrity_errors() {
 }
 
 #[test]
+fn host_diagnostics_must_agree_with_the_phase_status_and_cleanup() {
+    let io_run = edit(RUN, |r| {
+        r["status"] = "io_error".into();
+        r["code"] = Value::Null;
+    });
+
+    for (run, detail) in [
+        (RUN, IoFailure::Collect(IoCause::Other)),
+        (&io_run, IoFailure::ReadArtifact(IoCause::NotFound)),
+        (&io_run, IoFailure::VerifyArtifact(IoCause::NotFound)),
+        (&io_run, IoFailure::Launch(IoCause::PermissionDenied)),
+    ] {
+        let result = frozen(&[case("zero")], pins()).submit::<Error, _>(
+            &mut Ledger::default(),
+            |_, input| {
+                Ok(match input {
+                    None => BUILD.to_vec().into(),
+                    Some(_) => Delivery {
+                        bytes: run.to_vec(),
+                        io: Some(detail),
+                    },
+                })
+            },
+        );
+        assert!(matches!(result, Err(Error::Inconsistent(_))));
+
+        // A renewed outer digest must still reach the same consistency check.
+        let (saved, _) = pair(BUILD, run).unwrap();
+        let changed = edit(&saved, |v| {
+            v["captures"]["r1"]["recorded"]["io"] = json!(detail)
+        });
+        assert!(matches!(
+            replay(&changed, &digest(&changed)),
+            Err(Error::Inconsistent(_))
+        ));
+    }
+}
+
+#[test]
 fn an_unsuccessful_build_cannot_dispatch_any_trial() {
     for (status, code, cleanup, truncated) in [
         ("exit", Some(2), "confirmed", false),
@@ -140,7 +179,7 @@ fn an_unsuccessful_build_cannot_dispatch_any_trial() {
         });
         let mut dispatched = 0;
         let saved = frozen(&[case("a"), case("b")], pins())
-            .submit::<Error>(&mut Ledger::default(), |request, input| {
+            .submit::<Error, _>(&mut Ledger::default(), |request, input| {
                 assert!(input.is_none() && request.artifact.is_none());
                 dispatched += 1;
                 Ok(build.clone())
@@ -165,7 +204,7 @@ fn an_unsuccessful_build_cannot_dispatch_any_trial() {
 fn a_mismatch_is_decisive_on_either_side_of_a_timeout() {
     for (timeout, attempt) in [("first", "r1"), ("second", "r2")] {
         let saved = frozen(&[case("first"), case("second")], pins())
-            .submit::<Error>(&mut Ledger::default(), |request, _| {
+            .submit::<Error, _>(&mut Ledger::default(), |request, _| {
                 if request.input_sha256.is_none() {
                     return Ok(BUILD.to_vec());
                 }

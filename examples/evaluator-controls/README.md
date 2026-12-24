@@ -144,6 +144,21 @@ its exact input and the artifact of its successful build. The host checks
 the executable again before each use. A recorded path or digest grants no
 execution authority.
 
+Replay checks the plan digest in each file against the approved plan for
+that domain before printing any result. Swapping the files and rebuilding
+the checksum index cannot turn a reversal result into a Sweep result.
+Earlier controls for the same plan still replay with a checkout warning.
+
+On a fixture I/O failure, the host saves the operation and a safe cause
+beside the attempt, such as `prepare build: not found` or `launch: permission
+denied`. Unrecognized messages become `other I/O error`. The diagnostic
+leaves the v1 record and both captured streams unchanged. An older record
+without this detail still reports its original status.
+
+If the executable becomes unreadable between trials, the host records
+the failed verification and keeps earlier results. Each later trial
+checks the executable again. A digest mismatch still stops the rehearsal.
+
 ### If cleanup is uncertain
 
 The rehearsal stops with status 1 and reports the retained workspace.

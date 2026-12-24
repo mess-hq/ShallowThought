@@ -124,7 +124,7 @@ fn both((bytes, live): (Vec<u8>, Replay)) -> [Replay; 2] {
 }
 
 fn run_of<'a>(result: &'a Replay, case: &str) -> &'a Record {
-    let Activity::Recorded(record) = &result.observations["sign"].runs[case] else {
+    let Activity::Recorded(record, _) = &result.observations["sign"].runs[case] else {
         panic!("missing trial");
     };
     record
@@ -145,7 +145,7 @@ fn the_exact_shared_pair_passes_on_admission_and_replay() {
     for result in both((bytes, live)) {
         assert_eq!(result.findings[0].outcome(), Outcome::Passed);
         assert_eq!(result.findings[0].judgments["zero"], Judgment::Matched);
-        let Activity::Recorded(build) = &result.observations["sign"].build else {
+        let Activity::Recorded(build, _) = &result.observations["sign"].build else {
             panic!("missing build");
         };
         assert_eq!(serde_json::to_vec(build).unwrap(), BUILD);
@@ -236,7 +236,7 @@ fn complete_named_sets_ignore_order_and_compare_distinct_support() {
         ]})
         .to_string();
         let captured = evidence
-            .submit::<Error>(&mut Ledger::default(), |_, input| {
+            .submit::<Error, _>(&mut Ledger::default(), |_, input| {
                 Ok(match input {
                     None => BUILD.to_vec(),
                     Some(input) => edit(RUN, |r| {
@@ -315,7 +315,7 @@ fn a_reviewed_or_isolated_record_cannot_change_the_checkers_authority() {
         let mut selected = pins();
         selected.mode = mode;
         let bundle = frozen(&[case("zero")], selected)
-            .submit::<Error>(&mut Ledger::default(), |_, input| {
+            .submit::<Error, _>(&mut Ledger::default(), |_, input| {
                 let bytes = if input.is_some() { RUN } else { BUILD };
                 Ok(edit(bytes, |r| r["mode"] = literal.into()))
             })

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::Error;
+use super::io::{Delivery, IoFailure};
 use super::record::{Phase, Pins, Record, Status, valid_hash};
 use crate::experiment::{bundle::digest, escape::diagnostic, unique};
 
@@ -128,20 +129,28 @@ pub(in crate::experiment) struct Captures(
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Entry {
-    Recorded { sha256: String, raw: String },
-    Unstarted { because: String },
+    Recorded {
+        sha256: String,
+        raw: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        io: Option<IoFailure>,
+    },
+    Unstarted {
+        because: String,
+    },
 }
 
 #[derive(Debug)]
 pub(in crate::experiment) enum Activity {
-    Recorded(Box<Record>),
+    Recorded(Box<Record>, Option<IoFailure>),
     Unstarted(String),
 }
 
 impl Activity {
     pub fn reason(&self) -> String {
         match self {
-            Self::Recorded(record) => record.reason(),
+            Self::Recorded(record, Some(io)) => format!("{} · {io}", record.reason()),
+            Self::Recorded(record, None) => record.reason(),
             Self::Unstarted(why) => format!("unstarted · {why}"),
         }
     }
@@ -168,7 +177,7 @@ impl Ledger {
     pub fn capture<E: From<Error>>(
         &mut self,
         index: &Index,
-        mut receive: impl FnMut(Request<'_>, Option<&str>) -> Result<Vec<u8>, E>,
+        mut receive: impl FnMut(Request<'_>, Option<&str>) -> Result<Delivery, E>,
     ) -> Result<(Captures, Observations), E> {
         index.check()?;
 
@@ -197,7 +206,7 @@ impl Ledger {
             })?;
 
             let artifact = match &build {
-                Activity::Recorded(b) if b.clean() => b.artifact_sha256.as_deref(),
+                Activity::Recorded(b, _) if b.clean() => b.artifact_sha256.as_deref(),
                 _ => None,
             };
 
@@ -231,7 +240,7 @@ impl Ledger {
 
     pub fn reopen(&mut self, index: &Index, saved: &Captures) -> Result<Observations, Error> {
         let (rebuilt, observations) = self.capture(index, |request, _| {
-            let Some(Entry::Recorded { sha256, raw }) = saved.0.get(request.attempt) else {
+            let Some(Entry::Recorded { sha256, raw, io }) = saved.0.get(request.attempt) else {
                 return Err(Error::Inconsistent("missing execution record".into()));
             };
 
@@ -239,7 +248,10 @@ impl Ledger {
                 return Err(Error::Inconsistent("changed execution record".into()));
             }
 
-            Ok(raw.as_bytes().to_vec())
+            Ok(Delivery {
+                bytes: raw.as_bytes().to_vec(),
+                io: *io,
+            })
         })?;
 
         // This also checks every unstarted slot and its exact cause. A
@@ -259,7 +271,7 @@ impl Ledger {
         request: Request<'_>,
         failed: Option<&str>,
         captures: &mut Captures,
-        receive: impl FnOnce(Request<'_>) -> Result<Vec<u8>, E>,
+        receive: impl FnOnce(Request<'_>) -> Result<Delivery, E>,
     ) -> Result<Activity, E> {
         let id = request.attempt.to_owned();
 
@@ -273,10 +285,14 @@ impl Ledger {
             return Ok(Activity::Unstarted(why.into()));
         }
 
-        let bytes = receive(request)?;
+        let Delivery { bytes, io } = receive(request)?;
         let sha256 = digest(&bytes);
         let record = Record::read(&bytes, pins)?;
         request.check(&record)?;
+
+        if io.is_some_and(|failure| !failure.matches(&record)) {
+            return Err(Error::Inconsistent("I/O diagnostic contradicts execution".into()).into());
+        }
 
         if record.status == Status::Uncertain {
             self.stopped = Some(format!("cleanup unknown after {}", diagnostic(&id, 128)));
@@ -284,7 +300,7 @@ impl Ledger {
 
         let raw = String::from_utf8(bytes)
             .map_err(|_| Error::Inconsistent("execution record is not UTF-8".into()))?;
-        captures.0.insert(id, Entry::Recorded { sha256, raw });
-        Ok(Activity::Recorded(Box::new(record)))
+        captures.0.insert(id, Entry::Recorded { sha256, raw, io });
+        Ok(Activity::Recorded(Box::new(record), io))
     }
 }

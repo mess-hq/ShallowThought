@@ -7,6 +7,7 @@ use super::Error;
 use super::compare::{Finding, Judgment};
 use super::contract::Format;
 use super::index::{Captures, Index, Ledger, Observations, Program, Request, Trial};
+use super::io::Delivery;
 use super::legacy::{self, Limits};
 use super::record::{Phase, Pins};
 use super::suite::{Controls, Suite};
@@ -74,14 +75,14 @@ impl Evidence {
 
     /// The host callback returns one exact record, including on refusal or
     /// uncertain cleanup. Only the current input belongs on the child's stdin.
-    pub fn submit<E: From<Error>>(
+    pub fn submit<E: From<Error>, T: Into<Delivery>>(
         self,
         ledger: &mut Ledger,
-        mut receive: impl FnMut(Request<'_>, Option<&str>) -> Result<Vec<u8>, E>,
+        mut receive: impl FnMut(Request<'_>, Option<&str>) -> Result<T, E>,
     ) -> Result<(Vec<u8>, Replay), E> {
         let (captures, observed) = ledger.capture(&self.manifest.index, |request, case| {
             let input = case.map(|id| self.controls.cases[id].input.as_str());
-            receive(request, input)
+            receive(request, input).map(Into::into)
         })?;
         let bundle = Bundle {
             version: VERSION,

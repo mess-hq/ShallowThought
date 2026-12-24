@@ -42,10 +42,10 @@ pub(in crate::experiment) enum Judgment {
 impl Judgment {
     pub(super) fn of(contract: &Contract, case: &Case, activity: &Activity) -> Self {
         match activity {
-            Activity::Recorded(record) if record.clean() => {
+            Activity::Recorded(record, _) if record.clean() => {
                 Self::compare(contract, case, &record.stdout)
             }
-            Activity::Recorded(record) => Self::Incomplete(record.reason()),
+            Activity::Recorded(..) => Self::Incomplete(activity.reason()),
             Activity::Unstarted(why) => Self::Unstarted(why.clone()),
         }
     }

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::experiment::controls::Program as Assignment;
-use crate::experiment::controls::{Activity, Captures, Index, Pins, Request, Trial};
+use crate::experiment::controls::{Activity, Captures, Delivery, Index, Pins, Request, Trial};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +56,7 @@ pub(in crate::experiment::evaluator_controls) fn record(
     index: Index,
     prefix: &str,
     ledger: &mut Ledger,
-    mut dispatch: impl FnMut(Request<'_>, &str) -> Result<Vec<u8>>,
+    mut dispatch: impl FnMut(Request<'_>, &str) -> Result<Delivery>,
 ) -> Result<Vec<u8>> {
     let planned = records()?;
     let (captures, _) = ledger.capture(&index, |request, case| {
@@ -112,12 +112,12 @@ pub(super) fn replay(bytes: &[u8], pins: &Pins, ledger: &mut Ledger) -> Result<V
         let run = &program.runs[&record.id];
 
         let output = match run {
-            Activity::Recorded(trial) => Some(Stream::new(&trial.stdout)),
+            Activity::Recorded(trial, _) => Some(Stream::new(&trial.stdout)),
             Activity::Unstarted(_) => None,
         };
 
         let comparison = match (run, &output) {
-            (Activity::Recorded(trial), Some(stdout)) if trial.clean() => {
+            (Activity::Recorded(trial, _), Some(stdout)) if trial.clean() => {
                 Comparison::named(&record, stdout)
             }
             _ => Err(run.reason()),
@@ -141,13 +141,13 @@ pub(super) fn replay(bytes: &[u8], pins: &Pins, ledger: &mut Ledger) -> Result<V
 }
 
 fn describe(activity: &Activity) -> String {
-    let Activity::Recorded(record) = activity else {
+    let Activity::Recorded(record, _) = activity else {
         return activity.reason();
     };
     format!(
         "{} · {} · {}",
         record.attempt,
-        record.reason(),
+        activity.reason(),
         record.artifact_sha256.as_deref().unwrap_or("no artifact")
     )
 }

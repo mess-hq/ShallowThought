@@ -1,3 +1,5 @@
+mod replay;
+
 use super::*;
 
 fn shell(deadline: Instant) -> (Go, PathBuf) {
@@ -188,7 +190,8 @@ fn uncertain_second_trial_preserves_a_mismatch_or_leaves_a_match_incomplete() {
             first.judgments["reordered"],
             Judgment::Incomplete(_)
         ));
-        let Activity::Recorded(second) = &replay.observations["corrected"].runs["reordered"] else {
+        let Activity::Recorded(second, _) = &replay.observations["corrected"].runs["reordered"]
+        else {
             panic!("missing interrupted attempt");
         };
         assert_eq!(second.cleanup, Cleanup::Unknown);
@@ -338,7 +341,7 @@ fn losing_a_build_or_an_original_stops_the_entire_rehearsal() {
 
         if stop == "trial-sweep-1" {
             let build = &saved.replays[0].1.observations["corrected"].build;
-            let Activity::Recorded(record) = build else {
+            let Activity::Recorded(record, _) = build else {
                 panic!("missing build");
             };
             assert!(record.artifact_sha256.is_none());
@@ -370,9 +373,28 @@ fn a_digest_cannot_supply_a_handle_and_another_artifact_cannot_run() {
         go.dispatch(&simulated(), request, input),
         Err(Error::Invalid("build handle"))
     ));
-    go.built = Some(built);
+    go.built = Some(built.clone());
+    assert!(matches!(
+        go.dispatch(&simulated(), request, "different input"),
+        Err(Error::Drift)
+    ));
+    go.built = Some(built.clone());
+    let program = built.join("program");
+    let saved = built.join("saved");
+    fs::rename(&program, &saved).unwrap();
+    let refused = go.dispatch(&simulated(), request, input).unwrap();
+    assert!(matches!(refused.io, Some(IoFailure::VerifyArtifact(_))));
+    fs::rename(&saved, &program).unwrap();
+    let next = Request {
+        attempt: "next",
+        ..request
+    };
+    let resumed = go.dispatch(&simulated(), next, input).unwrap();
+    let run: crate::experiment::controls::Record = serde_json::from_slice(&resumed.bytes).unwrap();
+    assert!(run.clean() && resumed.io.is_none());
     let other = digest(b"other");
     let wrong = Request {
+        attempt: "wrong",
         artifact: Some(&other),
         ..request
     };

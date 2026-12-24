@@ -17,10 +17,12 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::super::bundle::digest;
-use super::super::controls::{Cleanup, Execution, Mode, PhaseLimits, Pins, Request, Status};
+use super::super::controls::{
+    Cleanup, Delivery, Execution, IoFailure, Mode, PhaseLimits, Pins, Request, Status,
+};
 use super::super::process::{self, BUDGET, LIMIT, Local, Running, search_dirs, search_path};
 use super::{Error, Result};
-use output::{Lost, Output};
+use output::{Lost, Output, cause};
 
 const BUILD: Duration = Duration::from_secs(120);
 const RUN: Duration = Duration::from_secs(5);
@@ -94,7 +96,7 @@ impl Go {
 
     /// Only the temporary directory in this process can supply the executable.
     /// Verify its bytes again before each use. Nothing saved is a handle.
-    pub fn dispatch(&mut self, pins: &Pins, request: Request<'_>, data: &str) -> Result<Vec<u8>> {
+    pub fn dispatch(&mut self, pins: &Pins, request: Request<'_>, data: &str) -> Result<Delivery> {
         if self.cleanup_error.is_some() {
             return Err(Error::Invalid("dispatch after uncertain cleanup"));
         }
@@ -109,16 +111,22 @@ impl Go {
         };
 
         let built = self.built.take().ok_or(Error::Invalid("build handle"))?;
+        let artifact = request.artifact.ok_or(Error::Drift)?;
 
-        if digest(data.as_bytes()) != input
-            || Some(artifact_digest(&built)?.as_str()) != request.artifact
-        {
+        if digest(data.as_bytes()) != input {
             return Err(Error::Drift);
         }
 
-        let run = self.bounded(&built, data, RUN);
+        // An unreadable file leaves this trial incomplete. Each later trial
+        // still has to verify the bytes against the original build.
+        let run = match artifact_digest(&built) {
+            Ok(hash) if hash == artifact => self.bounded(&built, data, RUN),
+            Ok(_) => return Err(Error::Drift),
+            Err(error) => Output::refused(IoFailure::VerifyArtifact(cause(&error))),
+        };
+
         self.built = Some(built);
-        run.encode(pins, request, request.artifact.map(str::to_owned))
+        run.encode(pins, request, Some(artifact.to_owned()))
     }
 
     fn build(&mut self, source: &str) -> (Output, Option<String>) {
@@ -130,20 +138,30 @@ impl Go {
             Ok::<_, std::io::Error>(dir)
         };
 
-        let Ok(dir) = prepare() else {
-            return (Output::not_started(Status::IoError), None);
+        let dir = match prepare() {
+            Ok(dir) => dir,
+            Err(error) => {
+                let failed = IoFailure::PrepareBuild(cause(&error));
+                return (Output::refused(failed), None);
+            }
         };
+
         let mut output = self.tool(&BUILD_ARGS, &dir, BUILD);
 
         if !output.clean() {
             return (output, None);
         }
 
-        let Ok(artifact) = artifact_digest(&dir) else {
-            output.status = Status::IoError;
-            output.code = None;
-            return (output, None);
+        let artifact = match artifact_digest(&dir) {
+            Ok(hash) => hash,
+            Err(error) => {
+                output.status = Status::IoError;
+                output.code = None;
+                output.io = Some(IoFailure::ReadArtifact(cause(&error)));
+                return (output, None);
+            }
         };
+
         self.built = Some(dir);
         (output, Some(artifact))
     }
@@ -163,9 +181,12 @@ impl Go {
 
     fn bounded(&mut self, built: &Path, input: &str, limit: Duration) -> Output {
         let mut command = Command::new(built.join("program"));
-        let Ok(empty) = tempfile::tempdir_in(self.root.path()) else {
-            return Output::not_started(Status::IoError);
+
+        let empty = match tempfile::tempdir_in(self.root.path()) {
+            Ok(empty) => empty,
+            Err(error) => return Output::refused(IoFailure::PrepareRun(cause(&error))),
         };
+
         self.supervise(command.env_clear().current_dir(empty.keep()), input, limit)
     }
 
@@ -179,7 +200,7 @@ impl Go {
         let deadline = self.deadline.min(start + limit);
         let mut output = self
             .launch(command, input, deadline)
-            .unwrap_or_else(|_| Output::not_started(Status::IoError));
+            .unwrap_or_else(|error| Output::refused(IoFailure::PrepareStreams(cause(&error))));
         output.elapsed_ms = millis(start.elapsed());
         output
     }

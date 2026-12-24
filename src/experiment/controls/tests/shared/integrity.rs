@@ -203,7 +203,7 @@ fn phase_limits_can_differ_but_no_record_may_choose_them() {
     let mut selected = pins();
     selected.build.wall_ms = 30_000;
     let bundle = frozen(&[case("zero")], selected)
-        .submit::<Error>(&mut Ledger::default(), |_, input| {
+        .submit::<Error, _>(&mut Ledger::default(), |_, input| {
             Ok(if input.is_some() {
                 RUN.to_vec()
             } else {
@@ -229,7 +229,7 @@ fn phase_limits_can_differ_but_no_record_may_choose_them() {
             r[stream] = json!(vec![0; 65_537]);
         });
         let error = frozen(&[case("zero")], selected)
-            .submit::<Error>(&mut Ledger::default(), |_, input| {
+            .submit::<Error, _>(&mut Ledger::default(), |_, input| {
                 Ok(if input.is_some() {
                     oversized.clone()
                 } else {
@@ -261,7 +261,7 @@ fn identical_inputs_need_distinct_host_assignments() {
 
     let mut number = 0;
     let recorded = frozen(&cases, pins())
-        .submit::<Error>(&mut Ledger::default(), |request, input| {
+        .submit::<Error, _>(&mut Ledger::default(), |request, input| {
             if input.is_none() {
                 return Ok(BUILD.to_vec());
             }
@@ -288,7 +288,7 @@ fn each_trial_requires_its_own_input_even_when_both_are_in_the_manifest() {
     let mut other = case("b");
     other["input"]["n"] = json!(-1);
     let recorded = frozen(&[case("a"), other], pins())
-        .submit::<Error>(&mut Ledger::default(), |request, input| {
+        .submit::<Error, _>(&mut Ledger::default(), |request, input| {
             let Some(input) = input else {
                 return Ok(BUILD.to_vec());
             };

@@ -146,11 +146,11 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
 fn attempts(observed: &Observed, decisive: Option<&str>) -> String {
     let mut out = String::new();
 
-    if let Activity::Recorded(build) = &observed.build {
+    if let Activity::Recorded(build, _) = &observed.build {
         out.push_str(&format!(
             "Build           {} · {}\n",
             diagnostic(&build.attempt, 128),
-            build.reason()
+            observed.build.reason()
         ));
 
         if let Some(artifact) = &build.artifact_sha256 {
@@ -164,12 +164,12 @@ fn attempts(observed: &Observed, decisive: Option<&str>) -> String {
 
     for (id, activity) in &observed.runs {
         match activity {
-            Activity::Recorded(run) if !run.clean() || Some(id.as_str()) == decisive => {
+            Activity::Recorded(run, _) if !run.clean() || Some(id.as_str()) == decisive => {
                 let label = if run.clean() { "Trial" } else { "Incomplete" };
                 out.push_str(&format!(
                     "{label:<16}{id} · {} · {}\n",
                     diagnostic(&run.attempt, 128),
-                    run.reason()
+                    activity.reason()
                 ));
             }
             Activity::Unstarted(why) => unstarted.push((id.as_str(), why)),
