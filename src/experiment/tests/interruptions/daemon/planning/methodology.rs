@@ -108,8 +108,7 @@ printf 'third\n' >> "$PATH/calls"
 printf '%s' '{assessment}'
 "#
     );
-    fs::write(&echo, command).unwrap();
-    fs::set_permissions(&echo, fs::Permissions::from_mode(0o700)).unwrap();
+    double(&echo, command);
     let mut owner = f.serve("");
     submit(&f, "Planning started");
     let home = root.join(".tho");

@@ -136,9 +136,8 @@ fn events(f: &Fixture, rows: &[Value]) {
 fn setup(cli: Cli, go: bool) -> Fixture {
     let f = if go { git_project() } else { project() };
     let root = f.root.path();
-    let fake = root.join("fixture-cli");
-    fs::write(&fake, include_bytes!("provider.sh")).unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    double(&root.join("fixture-cli"), include_bytes!("provider.sh"));
+
     let marker = if cfg!(target_os = "macos") {
         "require-user"
     } else {
@@ -671,11 +670,12 @@ fn a_third_protocol_inherits_generation_consent_review_recovery_and_replay() {
     let root = f.root.path();
     let bin = root.join("fixture-echo");
     let proposal = json!({"claim":"Preserves first occurrences.","source":ORDERED});
-    fs::write(
+    double(
         &bin,
-        format!("#!/bin/sh\nset -eu\nread -r prompt\necho echo >> \"$PATH/workers\"\nprintf '%s\\n' '{proposal}'\n"),
-    ).unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        format!(
+            "#!/bin/sh\nset -eu\nread -r prompt\necho echo >> \"$PATH/workers\"\nprintf '%s\\n' '{proposal}'\n"
+        ),
+    );
     fs::write(
         root.join("echo.toml"),
         "version=1\nworker='echo'\n[providers.echo]\nexecutable='fixture-echo'\ncli_version='1.0.0'\n[agents.echo]\nprovider='echo'\nmodel='fixture'\n",

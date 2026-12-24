@@ -99,9 +99,10 @@ fn setup(candidate: &str) -> Fixture {
     let f = project(candidate, RESEARCH);
     let root = f.root.path();
     fs::write(root.join("operator.toml"), OPERATOR).unwrap();
-    let double = root.join("research-double");
-    fs::write(&double, format!("{DOUBLE_SETUP}{SINGLE_REPLY}")).unwrap();
-    fs::set_permissions(&double, fs::Permissions::from_mode(0o700)).unwrap();
+    double(
+        &root.join("research-double"),
+        format!("{DOUBLE_SETUP}{SINGLE_REPLY}"),
+    );
     fs::write(root.join("reply"), events(&response().to_string())).unwrap();
     f
 }

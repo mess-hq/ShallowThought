@@ -58,6 +58,26 @@ esac
     f
 }
 
+/// Writes an executable double whose first launch is already behind it.
+///
+/// macOS checks a new executable when it first starts. Every check on the
+/// machine waits for the same service, so on a busy one it takes seconds. A
+/// run's budget or the Git reader's fixed limit would otherwise pay for that.
+///
+/// The check belongs to the file, not its content. Start an empty script, then
+/// write the double over it, so the double itself never runs early. A test can
+/// replace the content again in the same way, but a new file starts over.
+fn double(path: &Path, script: impl AsRef<[u8]>) {
+    fs::write(path, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+
+    if cfg!(target_os = "macos") {
+        finish(&mut Command::new(path), "");
+    }
+
+    fs::write(path, script).unwrap();
+}
+
 // In the real check the wrapper records each tool call before delegating to
 // the installed Go. It lives outside the files removed during the pause.
 fn search_path(root: &Path, go: bool) -> String {

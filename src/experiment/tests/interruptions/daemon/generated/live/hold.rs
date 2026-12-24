@@ -18,7 +18,7 @@ pub(super) enum Hold {
 impl Hold {
     /// Submits a run with the usual budget and waits until it is held.
     pub(super) fn run(self, cli: Cli) -> (Fixture, Daemon, Value) {
-        let f = launched(cli);
+        let f = setup(cli, false);
         let (mut owner, receipt) = self.submit(cli, &f);
 
         match self {
@@ -37,7 +37,7 @@ impl Hold {
     /// settled, and start a fresh one with twice the budget.
     pub(super) fn run_before_deadline(self, cli: Cli) -> (Fixture, Daemon, Value) {
         for seconds in [2, 4, 8, 16, 32] {
-            let f = launched(cli);
+            let f = setup(cli, false);
             failures::set_budget(&f, seconds);
             let (mut owner, receipt) = self.submit(cli, &f);
 
@@ -100,22 +100,4 @@ impl Hold {
         // Arriving after the deadline is a different case from expiring here.
         arrived && !left().is_zero()
     }
-}
-
-/// A project whose doubles have each been started once.
-///
-/// macOS checks a new executable on its first launch. On a busy machine that
-/// takes seconds, which the run's budget and the Git reader's fixed limit would
-/// otherwise pay for. Without arguments both doubles exit before doing anything.
-fn launched(cli: Cli) -> Fixture {
-    let f = setup(cli, false);
-
-    if cfg!(target_os = "macos") {
-        for double in ["git", "fixture-cli"] {
-            let output = Command::new(f.root.path().join(double)).output().unwrap();
-            assert!(!output.status.success(), "{double} ran without arguments");
-        }
-    }
-
-    f
 }
