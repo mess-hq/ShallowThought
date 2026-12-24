@@ -156,6 +156,7 @@ impl Go {
             Ok(running) => running,
             Err(status) => return Ok(Capture::missing(exit(status))),
         };
+
         let done = local.finish(running)?;
         Ok(Capture {
             exit: exit(done.status),

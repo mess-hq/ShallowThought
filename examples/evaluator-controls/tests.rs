@@ -99,10 +99,12 @@ fn the_recording_tells_correct_programs_from_plausible_wrong_ones() {
             })
             .collect();
         assert_eq!(observed, wrong, "{domain} {program}");
+
         let outcome = match wrong {
             [] => Outcome::Passed,
             _ => Outcome::Failed,
         };
+
         assert_eq!(finding.outcome(), outcome);
         assert_eq!(finding.decisive.as_deref(), wrong.first().map(|w| w.0));
     }
@@ -210,6 +212,7 @@ fn each_broken_sweep_record_changes_one_fact_of_the_baseline() {
 #[test]
 fn the_original_program_changes_its_answer_with_the_order_of_duplicates() {
     let saved = recorded();
+
     let frames = |id: &str| {
         let reading = saved
             .originals
@@ -244,6 +247,7 @@ fn original_records_hold_the_facts_and_answers_of_their_v1_cases() {
             "reversal" => &DOMAINS[1],
             _ => &DOMAINS[0],
         };
+
         let case = &cases(domain)[&record.like];
         let input = record.input();
 
@@ -252,6 +256,7 @@ fn original_records_hold_the_facts_and_answers_of_their_v1_cases() {
                 "mirrored" => "reversal_valid",
                 name => name,
             };
+
             let expected = case["expected"].as_array().unwrap().iter();
             let expected = expected.clone().find(|c| c["name"] == name).unwrap();
             assert_eq!(expected["state"], **state, "{}", record.id);
@@ -263,6 +268,7 @@ fn original_records_hold_the_facts_and_answers_of_their_v1_cases() {
             for row in rows {
                 assert_eq!(input[row["list"].as_str().unwrap()], row["items"]);
             }
+
             continue;
         }
 
@@ -297,6 +303,7 @@ fn original_outputs_never_enter_the_v1_comparison() {
             "reversal" => &DOMAINS[1],
             _ => &DOMAINS[0],
         };
+
         let suite = domain.suite().unwrap();
         let controls = suite.controls().unwrap();
         let mut evidence = Evidence::new(suite, Execution::Simulated).unwrap();

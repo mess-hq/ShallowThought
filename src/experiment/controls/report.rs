@@ -32,6 +32,7 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
         ),
         Execution::Simulated => "Simulated outputs and synthetic records. No program ran".into(),
     };
+
     out.push_str(&format!(
         "Evidence        {source}\n\
          Plan            SHA-256 {}\n\
@@ -75,6 +76,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
             Outcome::Failed => "Decisive case",
             _ => "Unfinished case",
         };
+
         out.push_str(&format!("{label:<16}{id} · {}\n", size(case.record.len())));
         out.push_str(&example(case, judgment));
     }

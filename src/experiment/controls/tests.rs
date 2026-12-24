@@ -123,11 +123,13 @@ fn a_pass_needs_every_planned_case_to_match() {
 fn each_broken_response_is_refused_without_becoming_wrong_behaviour() {
     let whole = |checks: Value| text(&checks).stdout.bytes().unwrap().to_vec();
     let good = fitting(&["a", "b"]);
+
     let with = |edit: &dyn Fn(&mut Value)| {
         let mut checks = good.clone();
         edit(&mut checks);
         whole(checks)
     };
+
     let width = |value: i64, unit: &str| json!({"name": "width", "value": value, "unit": unit});
     let mut trailing = whole(good.clone());
     trailing.extend(b"done\n");
@@ -218,6 +220,7 @@ fn a_wrong_state_leads_then_the_smallest_record_whatever_ran_first() {
             &ids.iter().map(String::as_str).collect::<Vec<_>>(),
         ))
     };
+
     let mut record = evidence(positive);
     let first = again(&record).unwrap();
     let report = render("boxes", &first, "again");
@@ -254,6 +257,7 @@ fn a_wrong_state_leads_then_the_smallest_record_whatever_ran_first() {
 fn the_order_of_controls_changes_no_conclusion() {
     let mut shuffled = cases();
     shuffled.as_array_mut().unwrap().reverse();
+
     let found = |cases: &Value| {
         let suite = suite(cases);
         let controls = suite.controls().unwrap();
@@ -266,6 +270,7 @@ fn the_order_of_controls_changes_no_conclusion() {
         let mut replayed = replay(&bytes, &digest(&bytes)).unwrap();
         format!("{:?}", replayed.findings.remove(0))
     };
+
     assert_eq!(found(&cases()), found(&shuffled));
 }
 
@@ -354,6 +359,7 @@ fn a_changed_or_incomplete_record_reaches_no_conclusion() {
         edit(&mut record);
         record
     };
+
     let runs = |r: &mut Value| r["programs"][0]["runs"].as_array_mut().unwrap().clone();
 
     refused(
@@ -428,6 +434,7 @@ fn an_input_or_answer_cannot_change_under_a_recomputed_suite_digest() {
 #[test]
 fn controls_that_could_not_test_their_claim_are_refused() {
     let fit = || case("fit", &["a", "b"], fitting(&["a", "b"]));
+
     let edited = |edit: &dyn Fn(&mut Value)| {
         let mut case = fit();
         edit(&mut case);

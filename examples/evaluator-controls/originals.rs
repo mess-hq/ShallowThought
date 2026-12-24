@@ -232,6 +232,7 @@ pub(super) fn render(readings: &[Reading]) -> String {
 
     for reading in readings {
         let record = &reading.record;
+
         let list = |state: &dyn Fn(&str) -> String| {
             let names = record.expected.keys();
             let values: Vec<_> = names
@@ -239,6 +240,7 @@ pub(super) fn render(readings: &[Reading]) -> String {
                 .collect();
             values.join(" · ")
         };
+
         let differs = reading.differs();
         out.push_str(&format!(
             "\n{} · {}\nPlan calls for  {}\nProgram said    {}\nDiffers         {}\n\

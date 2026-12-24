@@ -58,6 +58,7 @@ impl Evidence {
             } else {
                 Capture::missing(Exit::NotStarted)
             };
+
             runs.push(Run {
                 case: id.clone(),
                 input_sha256: case.input_sha256(),

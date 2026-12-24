@@ -191,6 +191,7 @@ fn resolve<'a>(plan: &'a Value, path: &str) -> Option<&'a str> {
             Some((name, rest)) => (name, Some(rest.strip_suffix(']')?.parse::<usize>().ok()?)),
             None => (step, None),
         };
+
         at = at.get(name)?;
 
         if let Some(index) = index {

@@ -144,6 +144,7 @@ impl Saved {
         }
 
         let mut lines = sums.lines();
+
         let mut next = |name: &str| {
             let name = file(name);
             let sha256 = lines
@@ -152,6 +153,7 @@ impl Saved {
                 .ok_or(Error::Invalid(SUMS))?;
             Ok::<_, Error>((fs::read(dir.join(&name))?, sha256))
         };
+
         let mut replays = Vec::new();
 
         for domain in &DOMAINS {
