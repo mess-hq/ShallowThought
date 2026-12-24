@@ -262,13 +262,26 @@ exactly one author call to the five planning and correction calls. List
 reversal uses the same contract without files. Live draft quality, cost and
 time saved are unmeasured.
 
+**Catch a convincing but wrong evaluator (ST.2j.2a).** Ask whether an
+evaluator would have caught a bad observation and [see the smallest example](examples/evaluator-controls/)
+that settles it. The scripted Sweep #92 program loses a failed scan when a
+successful duplicate follows it, although it names every plan reference. A
+corrected program blocks both orders. Controls fixed before any program
+existed tell right from plausibly wrong on Sweep and on list reversal, with
+one comparison and no engine edit for the second domain.
+
+The outputs come from one real Go run of reviewed fixtures on macOS arm64 and
+replay without Go. The records are synthetic. No saved draft runs, `prepare`
+is unchanged and there is no `qualify` command yet. Each new question still
+needs its own controls, and nobody has measured what they cost a person.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2j.2 | Challenge the draft. Under a separate qualification grant and reviewed isolation, run the frozen program on synthetic inputs whose expected results were fixed independently and withheld from its author. Include plausible wrong programs that keep every declared reference. Make the cost of writing those controls visible. |
+| ST.2j.2b | Challenge an actual draft. Under a separate qualification grant and reviewed isolation, run the frozen program on the synthetic inputs of a compatible control set, with the expected results withheld from its author. If none applies or the isolation cannot be enforced, say so and launch nothing. |
 | ST.2j.3 | Review and correct. Bind review to the tested bytes and the current decision, and honor a required evaluator review. A correction makes a new revision with fresh checks. A design change returns to plan review. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
