@@ -73,6 +73,12 @@ impl Evidence {
         })
     }
 
+    /// Every ID this assignment will spend, so that a host can refuse a bad
+    /// one before it launches anything.
+    pub fn attempts(&self) -> impl Iterator<Item = &str> {
+        self.manifest.index.attempts()
+    }
+
     /// The host callback returns one exact record, including on refusal or
     /// uncertain cleanup. Only the current input belongs on the child's stdin.
     pub fn submit<E: From<Error>, T: Into<Delivery>>(

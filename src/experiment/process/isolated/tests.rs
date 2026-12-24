@@ -7,6 +7,7 @@ mod conformance;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod demonstration;
 mod double;
+mod exchange;
 mod lifetime;
 mod pins;
 mod refusals;

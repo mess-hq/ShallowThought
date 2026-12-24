@@ -76,6 +76,17 @@ impl<B: Backend> Runner<B> {
         }
     }
 
+    /// Whether an ID can still name an attempt. Asking does not spend it.
+    pub fn unused(&self, attempt: &str) -> Result<(), InvalidAttempt> {
+        admission::attempt(attempt)?;
+
+        if self.attempts.contains(attempt) {
+            return Err(InvalidAttempt);
+        }
+
+        Ok(())
+    }
+
     /// Compile and link one source. Only a clean success returns a handle.
     pub fn build(
         &mut self,
@@ -140,13 +151,9 @@ impl<B: Backend> Runner<B> {
 
     // Even a refused attempt spends its ID, so no two records share one.
     fn spend(&mut self, attempt: &str) -> Result<(), InvalidAttempt> {
-        admission::attempt(attempt)?;
-
-        if self.attempts.insert(attempt.into()) {
-            Ok(())
-        } else {
-            Err(InvalidAttempt)
-        }
+        self.unused(attempt)?;
+        self.attempts.insert(attempt.into());
+        Ok(())
     }
 
     fn admit_build(

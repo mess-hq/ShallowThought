@@ -18,6 +18,10 @@ pub(in crate::experiment) struct Index {
 }
 
 impl Index {
+    pub fn attempts(&self) -> impl Iterator<Item = &str> {
+        self.programs.iter().flat_map(Program::attempts)
+    }
+
     pub fn check(&self) -> Result<(), Error> {
         self.pins.check()?;
         let mut names = BTreeSet::new();
@@ -185,7 +189,7 @@ impl Ledger {
             return Err(Error::Inconsistent("mixed execution provenance".into()).into());
         }
 
-        for id in index.programs.iter().flat_map(Program::attempts) {
+        for id in index.attempts() {
             if !self.assigned.insert(id.to_owned()) {
                 return Err(Error::Inconsistent("repeated attempt".into()).into());
             }
