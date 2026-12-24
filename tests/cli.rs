@@ -931,12 +931,15 @@ fn preflight_checks_only_the_selected_login_and_never_prints_native_output() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let args = ["preflight", "claude", "--environment", "operator.toml"];
-    assert!(inspect(root, &["preflight", "--help"]).contains("login"));
+    let help = inspect(root, &["preflight", "--help"]);
+    assert!(help.contains("login") && help.contains("currently claude"));
 
     for invalid in [
         &args[..1],
         &args[..2],
         &["preflight", "any", "--environment", "operator.toml"],
+        // A test-only protocol. No released build may offer it.
+        &["preflight", "echo", "--environment", "operator.toml"],
     ] {
         assert_eq!(offline(root, invalid).status.code(), Some(2));
     }

@@ -5,9 +5,11 @@ set -eu
 root=${0%/*}
 if [ "$1" = --restricted ]; then
     echo status >> "$root/preflights"
+    pwd -P > "$root/status-dir"
     printf '%s\n' "$@" > "$root/status-argv"
 else
     printf '%s\n' "$1" >> "$root/workers"
+    pwd -P > "$root/worker-dir"
     printf '%s\n' "$@" > "$root/argv"
 fi
 [ -z "${OPENAI_API_KEY-}${CODEX_API_KEY-}${THO_HOME-}${THO_TEST_WORKER_DIR-}${PRIVATE_MARKER-}" ]

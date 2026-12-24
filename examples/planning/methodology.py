@@ -62,6 +62,8 @@ def materials(lab, record, history):
         })
     assert len(processes) == len(workspaces) == len(calls)
     assert len(processes | {pid for pid, _, _ in checks}) == len(calls) + len(checks)
+    # A login check never shares a workspace with the call it precedes.
+    assert len(workspaces | {path for _, path, _ in checks}) == len(calls) + len(checks)
     assert len({r["schema_sha256"] for r in recorded}) == 4
     assert recorded[2]["schema_sha256"] == recorded[4]["schema_sha256"]
     assert calls[2]["instructions"] == calls[4]["instructions"] != calls[1]["instructions"]

@@ -105,3 +105,63 @@ fn invalid_messages_are_accounted_for_without_quoting_rejected_prose() {
         all_calls(&f);
     }
 }
+
+/// Registration alone opens neither path. Their records name Codex.
+#[test]
+fn research_and_synthesis_refuse_every_other_registered_cli_before_an_attempt() {
+    for (name, model, version) in [
+        ("claude", "claude-sonnet-4-6", "2.1.353"),
+        ("echo", "fixture", "1.0.0"),
+    ] {
+        let settings = format!(
+            r#"
+version = 1
+worker = "{name}"
+[providers.{name}]
+executable = "fixture-{name}"
+cli_version = "{version}"
+[agents.{name}]
+provider = "{name}"
+model = "{model}"
+"#
+        );
+        refuses(&setup("narrow"), name, &settings);
+        refuses(&enabled(), name, &settings);
+    }
+}
+
+fn refuses(f: &Fixture, name: &str, settings: &str) {
+    let root = f.root.path();
+    let submit = args(f);
+    let file = root.join("operator.toml");
+    fs::write(&file, settings).unwrap();
+    // Any launch at all would reach this copy and be logged.
+    let double = root.join(format!("fixture-{name}"));
+    fs::copy(root.join("research-double"), double).unwrap();
+
+    let preview = definition::preview(
+        Some(root.join("source/tho.toml")),
+        &Selected::Explicit(file),
+        "choose",
+        true,
+    );
+    let error = preview.unwrap_err().to_string();
+    let reason = "research requires a Codex environment";
+    assert!(error.contains(reason), "{error}");
+    let mut owner = f.serve("");
+
+    for (grant, reason) in [
+        ("codex", "requires a matching Codex environment"),
+        (
+            name,
+            "--allow-provider codex and a matching Codex environment",
+        ),
+    ] {
+        let submit = submit.replace("provider codex", &format!("provider {grant}"));
+        finish(&mut f.client(&submit), reason);
+    }
+
+    owner.stop(f);
+    f.calls(&[]);
+    assert!(!f.out.exists());
+}

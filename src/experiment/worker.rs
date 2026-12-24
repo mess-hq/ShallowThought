@@ -10,7 +10,10 @@ mod scripted;
 
 use live::Proposal;
 pub(super) use live::{Observation, Usage};
-pub(super) use provider::{Effort, Installation, Operator, Options, Profile, Runtime, authorize};
+pub(super) use provider::{
+    Effort, Installation, Operator, Options, Policy, Profile, Runtime, authorize,
+};
+use provider::{Invocation, Task};
 pub(crate) use provider::{Launch, Provider};
 pub(super) use research::{ReadOnlyWorker, Reply as ReadOnlyReply, Workspace as ReadOnlyWorkspace};
 pub(crate) use scripted::scripted_worker;
@@ -530,43 +533,53 @@ pub(super) fn generate(
     };
     #[cfg(test)]
     super::tests::checkpoint("worker-intent");
-    let mut invocation = launch
-        .map(|l| l.prepare(local.home(), path))
+    let invocation = launch
+        .map(|l| l.prepare(&guard.dir, local.home(), path, Task::Candidate))
         .transpose()
         .map_err(Status::from);
     let mut reason = "worker could not start";
 
-    if let Ok(Some(commands)) = &mut invocation
-        && let Some(mut check) = commands.preflight.take()
-    {
-        // One durable intent covers both processes. Never hold the dispatch
-        // lock while waiting for status: cancel must be able to stop it.
-        let checking = check.start(&local);
-        drop(guard);
-        let rejected = match checking {
-            Ok(child) => check.rejection(&mut local, child)?,
-            Err(status) => Some(status),
-        };
-        #[cfg(test)]
-        super::tests::checkpoint("worker-preflight");
-        guard = recovery::lock(store)?;
-        guard.verify_owner()?;
-        if let Some(status) = rejected {
-            invocation = Err(status);
-            reason = check.refusal;
-        } else if guard.journal.managed != Some(super::store::Managed::Open) {
-            // The status process exited successfully, but a pause cannot
-            // leave a reusable authorization behind. complete_worker also
-            // handles a concurrent cancellation or an expired deadline.
-            invocation = Err(Status::Exit(0));
-            reason = "worker paused before generation. No prompt sent";
-        } else if guard.remaining()?.is_zero() {
-            invocation = Err(Status::Timeout);
-        }
-    }
+    let command = match invocation {
+        Err(status) => Err(status),
+        Ok(None) => Ok(None),
+        Ok(Some(Invocation::Direct(command))) => Ok(Some(command)),
+        Ok(Some(Invocation::Checked(checked))) => {
+            // One durable intent covers both processes. Never hold the
+            // dispatch lock while waiting for status: cancel must be able
+            // to stop it.
+            let refusal = checked.refusal();
+            let checking = checked.start(&local);
+            drop(guard);
 
-    let child = invocation
-        .and_then(|commands| start(&local, &guard, &dispatch, commands.map(|c| c.generate)));
+            let released = match checking {
+                Ok(withheld) => withheld.settle(&mut local)?,
+                Err(status) => Err(status),
+            };
+
+            #[cfg(test)]
+            super::tests::checkpoint("worker-preflight");
+            guard = recovery::lock(store)?;
+            guard.verify_owner()?;
+
+            match released {
+                Err(status) => {
+                    reason = refusal;
+                    Err(status)
+                }
+                // The status process exited successfully, but a pause cannot
+                // leave a reusable authorization behind. complete_worker also
+                // handles a concurrent cancellation or an expired deadline.
+                Ok(_) if guard.journal.managed != Some(super::store::Managed::Open) => {
+                    reason = "worker paused before generation. No prompt sent";
+                    Err(Status::Exit(0))
+                }
+                Ok(_) if guard.remaining()?.is_zero() => Err(Status::Timeout),
+                Ok(command) => Ok(Some(command)),
+            }
+        }
+    };
+
+    let child = command.and_then(|command| start(&local, &guard, &dispatch, command));
     drop(guard);
     let mut observation = Observation::default();
     let (capture, answer, workspace) = match child {

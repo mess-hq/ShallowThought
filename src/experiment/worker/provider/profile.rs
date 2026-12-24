@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{Access, AtFlags, CWD, accessat};
 use serde::{Deserialize, Serialize};
 
-use super::{Operator, Provider, claude, codex, executable, identifier};
+use super::{Operator, Provider, claude, codex, executable};
 use crate::experiment::process;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -27,7 +27,7 @@ impl Installation {
         Self {
             executable: executable.into(),
             cli_version: cli_version.into(),
-            sandbox: (provider == Provider::Codex).then(|| "read-only".into()),
+            sandbox: provider.info().sandbox.map(str::to_owned),
         }
     }
 
@@ -71,20 +71,10 @@ impl Installation {
     }
 
     pub fn valid(&self, provider: Provider) -> bool {
+        let info = provider.info();
         executable(&self.executable)
-            && match provider {
-                Provider::Codex => {
-                    self.sandbox.as_deref() == Some("read-only")
-                        && codex::version(&self.cli_version)
-                }
-                Provider::Claude => self.sandbox.is_none() && claude::version(&self.cli_version),
-                #[cfg(test)]
-                Provider::Echo => {
-                    self.sandbox.is_none()
-                        && Path::new(&self.executable).ends_with("fixture-echo")
-                        && self.cli_version == "1.0.0"
-                }
-            }
+            && self.sandbox.as_deref() == info.sandbox
+            && (info.installation)(self)
     }
 }
 
@@ -111,14 +101,10 @@ pub(in crate::experiment) struct Profile {
 
 impl Profile {
     pub fn valid(&self) -> bool {
-        match self.provider {
-            Provider::Codex => identifier(&self.model),
-            Provider::Claude => claude::model_id(&self.model) && self.options.empty(),
-            #[cfg(test)]
-            Provider::Echo => self.model == "fixture" && self.options.empty(),
-        }
+        (self.provider.info().profile)(self)
     }
 
+    /// Every later choice follows from the typed operator made here.
     pub fn bind(&self, cli: &Installation) -> Result<Operator, &'static str> {
         if !self.valid() || !cli.valid(self.provider) {
             return Err("check the profile model, supported options and private CLI settings");
@@ -147,7 +133,7 @@ pub(in crate::experiment) struct Options {
 }
 
 impl Options {
-    fn empty(&self) -> bool {
+    pub fn empty(&self) -> bool {
         self.reasoning_effort.is_none()
     }
 }
