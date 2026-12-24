@@ -1,6 +1,7 @@
 //! One local Claude Code print session. Authentication belongs to the CLI.
 
 mod auth;
+mod effort;
 mod result;
 
 use std::ffi::OsString;
@@ -11,9 +12,12 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{
-    Adapter, Check, Info, Installation, Login, Policy, Profile, Task, executable, selector_digest,
+    Adapter, Check, Info, Installation, Login, Options, Policy, Profile, Task, executable,
+    selector_digest,
 };
 use super::{Error, Observation, Proposal, Runtime, digest, live::ProtocolError};
+
+pub(in crate::experiment) use effort::Effort;
 
 pub(super) const INFO: Info = Info {
     name: "claude",
@@ -25,8 +29,9 @@ pub(super) const INFO: Info = Info {
     version_help: "Enter the number alone. Use 2.1.353 or a later 2.1 release.",
     model_help: "Enter a full model ID with its version, such as claude-fable-5. An alias such as opus is refused.",
     sandbox: None,
+    options: &[effort::SETTING],
     installation: |cli| version(&cli.cli_version),
-    profile: |profile| model_id(&profile.model) && profile.options.empty(),
+    profile: supported,
 };
 const CHECK: Check = Check {
     disclosure: "Before each Claude Code call, a private subscription check runs without the prompt. No API key or fallback model is allowed.",
@@ -56,6 +61,8 @@ pub(in crate::experiment) struct Operator {
     executable: String,
     cli_version: String,
     model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<Effort>,
 }
 
 impl Operator {
@@ -64,6 +71,7 @@ impl Operator {
             executable: cli.executable.clone(),
             cli_version: cli.cli_version.clone(),
             model: profile.model.clone(),
+            effort: profile.options.effort,
         }
     }
 
@@ -77,6 +85,7 @@ impl Operator {
             cli_version: self.cli_version.clone(),
             model: self.model.clone(),
             policy: POLICY.into(),
+            effort: self.effort,
         }
     }
 }
@@ -206,11 +215,13 @@ impl Adapter for Operator {
             prompt,
             "--model",
             &self.model,
-            "--output-format",
-            "json",
-            "--json-schema",
-            task.schema(),
         ]);
+
+        if let Some(effort) = self.effort {
+            cmd.args(["--effort", effort.name()]);
+        }
+
+        cmd.args(["--output-format", "json", "--json-schema", task.schema()]);
         Ok(())
     }
 
@@ -243,6 +254,8 @@ pub(in crate::experiment) struct Settings {
     pub cli_version: String,
     pub model: String,
     policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) effort: Option<Effort>,
 }
 
 impl Settings {
@@ -258,7 +271,26 @@ impl Settings {
             // Old v5 evidence remains readable. Operator::settings only
             // emits the checked policy, so an old selection cannot launch.
             && matches!(self.policy.as_str(), "restricted-print-v1" | POLICY)
+            // No launch under the earlier policy could request an effort.
+            && (self.effort.is_none() || self.policy == POLICY)
+            && confirmed(&self.model, self.effort)
     }
+}
+
+/// Naming every option keeps one meant for another CLI from passing here.
+fn supported(profile: &Profile) -> bool {
+    let Options {
+        reasoning_effort: None,
+        effort,
+    } = profile.options
+    else {
+        return false;
+    };
+    model_id(&profile.model) && confirmed(&profile.model, effort)
+}
+
+fn confirmed(model: &str, effort: Option<Effort>) -> bool {
+    effort.is_none_or(|level| effort::levels(model).contains(&level))
 }
 
 // 2.1.353 makes earlier background answers visible in JSON.

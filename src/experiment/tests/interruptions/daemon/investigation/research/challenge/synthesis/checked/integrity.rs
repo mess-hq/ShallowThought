@@ -54,6 +54,42 @@ fn only_a_current_explicitly_eligible_runtime_and_the_matching_version_can_be_re
     }
 }
 
+/// The saved level is evidence. Resealing the file cannot revise it, and
+/// no view or replay may start anything on the way to refusing it.
+#[test]
+fn an_edited_effort_is_refused_and_a_bare_copy_still_verifies() {
+    let f = fixture_requesting("brief", "high");
+    done(&f);
+    f.calls(FULL);
+    let original = f.record();
+    let research = "/plan/effective/investigation/research";
+
+    for value in [
+        json!("low"),
+        json!("xhigh"),
+        json!("ultracode"),
+        json!(null),
+        json!(2),
+    ] {
+        let mut changed = original.clone();
+        changed.pointer_mut(research).unwrap()["runtime"]["provider"]["effort"] = value;
+        refused(&f, &changed);
+    }
+
+    let mut removed = original.clone();
+    let provider = &mut removed.pointer_mut(research).unwrap()["runtime"]["provider"];
+    provider.as_object_mut().unwrap().remove("effort").unwrap();
+    refused(&f, &removed);
+
+    f.replace_record(&original);
+    let tmp = tempdir().unwrap();
+    let copy = tmp.path().join("copy");
+    copy_files(&f.out, &copy);
+    drop(f);
+    verification::check_views(&copy);
+    assert_eq!(replay_steps(&copy).len(), 9);
+}
+
 #[test]
 fn a_v10_publication_requires_the_correct_schema_binding_and_brief_checkpoint() {
     let f = fixture_for("brief");

@@ -196,8 +196,8 @@ fn fixed_report(
         }
 
         if let Some(live) = assignment.runtime.live() {
-            plan.push_str(&format!("{} CLI {} (operator declared), {}, requested model {}\nLocal execution approval {}\n",
-                live.provider.info().label, live.cli_version, live.provider.info().controls, live.model, evidence.approved_candidate_sha256.as_deref().unwrap_or("not granted")));
+            plan.push_str(&format!("{} CLI {} (operator declared), {}, requested model {}{}\nLocal execution approval {}\n",
+                live.provider.info().label, live.cli_version, live.provider.info().controls, live.model, live.reported(), evidence.approved_candidate_sha256.as_deref().unwrap_or("not granted")));
         } else {
             plan.push_str(&format!("Scripted worker {}\n", assignment.runtime.name()));
         }

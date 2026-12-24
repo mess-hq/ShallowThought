@@ -1,0 +1,226 @@
+//! One Claude model under two names, from the private file to an export.
+//! No program runs here. Every effort is only ever a request.
+
+use super::*;
+use crate::experiment::worker::Provider;
+
+const TWO: &str = "version = 1\n\n[providers.claude]\nexecutable = 'claude'\ncli_version = '2.1.353'\n\n\
+    [agents.quick] # short questions\nprovider = 'claude'\nmodel = 'claude-sonnet-4-6'\n\
+    options = { effort = 'low' }\n\n\
+    [agents.careful]\nprovider = 'claude'\nmodel = 'claude-sonnet-4-6'\n\
+    options = { effort = 'high' } # proofs\ncost = 'medium'\ndescription = 'For proofs.' # private\n\n\
+    [pools.both]\nagents = ['quick', 'careful']\n\n\
+    [roles]\nplanner = 'quick'\nmethodology_reviewer = 'careful'\n";
+
+/// Change one option the way setup does, by its key and a typed word.
+fn request(setup: &mut Setup, name: &str, value: Option<&str>) -> Result<(), Error> {
+    let setting = setup.settings(name)[0];
+    let profile = setup.profile(name).unwrap().with(setting, value);
+    setup.reassign(name, profile.ok_or_else(|| invalid("not a choice"))?)
+}
+
+fn read(home: &Path) -> String {
+    fs::read_to_string(home.join(FILE)).unwrap()
+}
+
+#[test]
+fn quick_and_careful_survive_setup_a_draft_an_export_and_its_import() {
+    let start = TWO.replace("options = { effort = 'low' }\n", "").replace(
+        "options = { effort = 'high' } # proofs\n",
+        "options = {} # proofs\n",
+    );
+    let start = start.replace("['quick', 'careful']", "['quick']");
+    let home = home(&start);
+    let mut setup = Setup::open(home.path()).unwrap();
+    request(&mut setup, "quick", Some("low")).unwrap();
+    request(&mut setup, "careful", Some("high")).unwrap();
+    let text = setup.changes().join("\n");
+
+    for part in [
+        "quick · Claude Code · claude-sonnet-4-6 → Claude Code · claude-sonnet-4-6 · requested effort low · cost unknown",
+        "careful · Claude Code · claude-sonnet-4-6 → Claude Code · claude-sonnet-4-6 · requested effort high · cost unknown",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+
+    setup.save().unwrap();
+    let saved = read(home.path());
+    assert!(saved.contains("[agents.quick] # short questions"));
+    assert!(
+        saved.contains("options = { effort = \"high\" } # proofs"),
+        "{saved}"
+    );
+
+    // The draft keeps both, byte for byte, without the rating or the note.
+    let selected = Preferences::load(home.path()).unwrap().selected;
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE drafts(id TEXT PRIMARY KEY); INSERT INTO drafts VALUES ('one');",
+    )
+    .unwrap();
+    storage::Stored::write(&db, "one", &selected).unwrap();
+    let pinned = storage::Stored::read(&db, "one").unwrap().selection;
+    assert_eq!(pinned.as_ref(), Some(&selected));
+    let row: String = db
+        .query_row("SELECT settings FROM draft_agents", [], |row| row.get(0))
+        .unwrap();
+    assert!(row.contains(r#""options":{"effort":"low"}"#), "{row}");
+    assert!(
+        !row.contains("null}") && !row.contains("reasoning"),
+        "{row}"
+    );
+
+    let brief = Brief::new("Why?", None, false).unwrap();
+    let shared = brief.export(pinned.as_ref()).unwrap();
+    let path = home.path().join("question.toml");
+    fs::write(&path, &shared).unwrap();
+    assert_eq!(Brief::open(&path).unwrap().2, Some(selected));
+
+    for private in ["proofs", "cost", "2.1.353", "executable"] {
+        assert!(!shared.contains(private), "{private}\n{shared}");
+    }
+}
+
+#[test]
+fn only_a_real_change_clears_the_rating_and_note() {
+    let home = home(TWO);
+    let mut setup = Setup::open(home.path()).unwrap();
+    request(&mut setup, "careful", Some("high")).unwrap();
+    assert!(setup.changes().is_empty());
+    assert!(!setup.save().unwrap());
+    assert_eq!(read(home.path()), TWO);
+
+    request(&mut setup, "careful", Some("max")).unwrap();
+    assert_eq!(
+        setup.text().unwrap(),
+        TWO.replace("'high'", "\"max\"")
+            .replace("cost = 'medium'\n", "")
+            .replace("description = 'For proofs.' # private\n", "")
+    );
+    setup.save().unwrap();
+
+    // Clearing removes the key and never names a default. The comment is
+    // the operator's, so the empty table stays to hold it.
+    let mut setup = Setup::open(home.path()).unwrap();
+    request(&mut setup, "careful", None).unwrap();
+    setup.save().unwrap();
+    let saved = read(home.path());
+    assert!(saved.contains("options = {} # proofs\n"), "{saved}");
+    assert!(saved.contains("options = { effort = 'low' }\n"), "{saved}");
+    assert!(!saved.contains("default"), "{saved}");
+}
+
+#[test]
+fn a_pool_refuses_an_option_that_makes_two_members_identical() {
+    let home = home(TWO);
+    let mut setup = Setup::open(home.path()).unwrap();
+    let error = request(&mut setup, "careful", Some("low"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("quick and careful are the same assignment"),
+        "{error}"
+    );
+    assert!(setup.changes().is_empty());
+    request(&mut setup, "careful", Some("medium")).unwrap();
+}
+
+#[test]
+fn an_option_that_blocks_a_model_explains_how_to_clear_it() {
+    let text = TWO.replace("claude-sonnet-4-6", "claude-fable-5");
+    let home = home(&text.replace("'high'", "'xhigh'"));
+    let mut setup = Setup::open(home.path()).unwrap();
+    let before = setup.profile("careful").unwrap().clone();
+
+    for (model, reason) in [
+        (
+            "claude-opus-4-6",
+            "claude-opus-4-6 is not confirmed for effort xhigh. First choose Effort and type default to clear it, then change the model",
+        ),
+        ("claude-opus-4-7", "not confirmed for effort xhigh"),
+        ("claude-fable-5-20260101", "not confirmed for effort xhigh"),
+        ("opus", "check the exact model ID"),
+    ] {
+        let mut next = before.clone();
+        next.model = model.into();
+        let error = setup.reassign("careful", next).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(setup.profile("careful"), Some(&before));
+        assert!(setup.changes().is_empty());
+    }
+
+    // The way out that it names works, also for a model without choices.
+    request(&mut setup, "careful", None).unwrap();
+    let mut next = setup.profile("careful").unwrap().clone();
+    next.model = "claude-opus-4-7".into();
+    setup.reassign("careful", next).unwrap();
+    assert!(setup.settings("careful").is_empty());
+}
+
+#[test]
+fn a_conflicting_import_replaces_the_options_of_another_provider() {
+    let home = home(EXAMPLE);
+    let mut editor = Preferences::load(home.path()).unwrap();
+    let quick: Profile = toml::from_str(
+        "provider = 'claude'\nmodel = 'claude-sonnet-4-6'\noptions = { effort = 'low' }\n",
+    )
+    .unwrap();
+    let astra = editor.selected.agents.insert("codex-astra".into(), quick);
+    assert!(astra.is_none());
+    editor.selected.roles.planner = Some("codex-astra".into());
+    editor.selected.prune();
+    editor.save_defaults(Conflicts::Replace).unwrap();
+    let saved = Preferences::load(home.path()).unwrap();
+    let profile = saved.profile(Role::Planner).unwrap().1;
+    assert_eq!(profile.provider, Provider::Claude);
+    assert_eq!(
+        profile.describe(),
+        "Claude Code · claude-sonnet-4-6 · requested effort low"
+    );
+    assert!(!read(home.path()).contains("reasoning_effort"));
+}
+
+/// Each line would run under other terms than the ones it seems to state.
+#[test]
+fn neither_settings_nor_drafts_nor_imports_accept_a_loose_option() {
+    let quick = "options = { effort = 'low' }";
+    let brief = Brief::new("Why?", None, false)
+        .unwrap()
+        .definition()
+        .unwrap();
+    let portable = "[roles]\nplanner = 'one'\n[agents.one]\nprovider = 'claude'\nmodel = 'claude-sonnet-4-6'\n";
+
+    for wrong in [
+        "options = { effort = 'xhigh' }",
+        "options = { effort = 'ultracode' }",
+        "options = { effort = 'High' }",
+        "options = { effort = '' }",
+        "options = { effort = 'default' }",
+        "options = { effort = 3 }",
+        "options = { effort = ['low'] }",
+        "options = 'low'",
+        "options = { reasoning_effort = 'low' }",
+        "options = { effort = 'low', reasoning_effort = 'low' }",
+        "options = { effort = 'low', effort = 'low' }",
+        "options = { effort = 'low', args = ['--effort', 'max'] }",
+        "options = { level = 'low' }",
+        "effort = 'low'",
+    ] {
+        let text = TWO.replace(quick, wrong);
+        let home = home(&text);
+        assert!(Preferences::load(home.path()).is_err(), "{wrong}");
+        assert!(Setup::open(home.path()).is_err(), "{wrong}");
+        assert_eq!(read(home.path()), text);
+
+        let path = home.path().join("question.toml");
+        fs::write(&path, format!("{brief}{portable}{wrong}\n")).unwrap();
+        assert!(Brief::open(&path).is_err(), "{wrong}");
+        fs::write(&path, format!("{brief}{portable}{quick}\n")).unwrap();
+        assert!(Brief::open(&path).is_ok());
+    }
+
+    for wrong in ["effort = 'high'", "reasoning_effort = 'max'"] {
+        let home = home(&EXAMPLE.replace("reasoning_effort = \"high\"", wrong));
+        assert!(Preferences::load(home.path()).is_err(), "{wrong}");
+    }
+}

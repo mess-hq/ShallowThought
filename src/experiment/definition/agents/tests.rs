@@ -1,5 +1,6 @@
 //! The same preferences editor works without a session or a history database.
 
+mod options;
 mod pools;
 mod setup;
 

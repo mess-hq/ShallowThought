@@ -3,10 +3,16 @@
 
 use std::path::Path;
 
-use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
+use clap::ValueEnum;
+use toml_edit::{
+    Array, Decor, DocumentMut, InlineTable, Item, RawString, Table, TableLike, Value, value,
+};
 
 use super::{Cost, Environment, Error, Listed, Pool, Preferences, file::cannot_edit, invalid};
-use crate::experiment::{definition::DEFINITION_LIMIT, worker::Installation};
+use crate::experiment::{
+    definition::DEFINITION_LIMIT,
+    worker::{Installation, Provider},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::experiment) enum Conflicts {
@@ -161,16 +167,15 @@ fn list(entry: &mut dyn TableLike, old: Option<&Listed>, listed: &Listed) -> Res
     assign(entry, "provider", Some(profile.provider.info().name));
     assign(entry, "model", Some(profile.model.as_str()));
 
-    // Explicit defaults can carry comments. Only remove them when the
-    // operator actually cleared the corresponding setting.
-    if old.and_then(|l| l.profile.options.reasoning_effort) != profile.options.reasoning_effort {
-        if let Some(effort) = profile.options.reasoning_effort {
-            let options = child(entry, "options", || value(InlineTable::new()))?;
-            assign(options, "reasoning_effort", Some(effort.name()));
-        } else {
-            entry.remove("options");
-        }
-    }
+    // A replacement can change the provider, so compare every known key.
+    let settings = Provider::value_variants()
+        .iter()
+        .flat_map(|provider| provider.info().options);
+    let options = settings.map(|setting| {
+        let before = old.and_then(|l| (setting.get)(&l.profile.options));
+        (setting.key, before, (setting.get)(&profile.options))
+    });
+    choose(entry, options)?;
 
     if old.map_or(Cost::Unknown, |l| l.note.cost) != note.cost {
         let cost = (note.cost != Cost::Unknown).then(|| note.cost.name());
@@ -179,6 +184,56 @@ fn list(entry: &mut dyn TableLike, old: Option<&Listed>, listed: &Listed) -> Res
 
     assign(entry, "description", note.description.as_deref());
     Ok(())
+}
+
+/// Change only the options that differ, each given as its key with the old
+/// and the new value. Explicit defaults, siblings and their comments stay.
+fn choose<'a>(
+    entry: &mut dyn TableLike,
+    options: impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)>,
+) -> Result<(), Error> {
+    let changed: Vec<_> = options.filter(|(_, old, new)| old != new).collect();
+
+    if changed.is_empty() {
+        return Ok(());
+    }
+
+    let table = child(entry, "options", || value(InlineTable::new()))?;
+
+    for (key, _, new) in changed {
+        assign(table, key, new);
+    }
+
+    if table.is_empty() && !commented(entry, "options") {
+        entry.remove("options");
+    }
+
+    Ok(())
+}
+
+/// Whether an entry has a comment that none of its keys owns.
+fn commented(parent: &dyn TableLike, key: &str) -> bool {
+    // Text that cannot be read back might be one.
+    let noted = |text: &RawString| text.as_str().is_none_or(|text| text.contains('#'));
+
+    let around = |decor: &Decor| {
+        [decor.prefix(), decor.suffix()]
+            .into_iter()
+            .flatten()
+            .any(noted)
+    };
+
+    parent.key(key).is_some_and(|key| around(key.leaf_decor()))
+        || match parent.get(key) {
+            Some(Item::Table(table)) => around(table.decor()),
+            Some(Item::Value(value)) => {
+                around(value.decor())
+                    || value
+                        .as_inline_table()
+                        .is_some_and(|table| noted(table.trailing()))
+            }
+            _ => false,
+        }
 }
 
 fn gather(entry: &mut dyn TableLike, pool: &Pool) {
@@ -260,3 +315,6 @@ fn child<'a>(
         .and_then(Item::as_table_like_mut)
         .ok_or_else(cannot_edit)
 }
+
+#[cfg(test)]
+mod tests;

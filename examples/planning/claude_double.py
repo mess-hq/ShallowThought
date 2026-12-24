@@ -24,6 +24,7 @@ def claude_main():
     if checking:
         assert raw == b"" and "--json-schema" not in args
         n = claim(home, "check")
+        publish(home / f"{n}.login", json.dumps({"arguments": args, "stdin": len(raw)}).encode())
         next_call = len(list(home.glob("*.stdin"))) + 1
         publish(home / f"{n}.auth", json.dumps([os.getpid(), str(Path.cwd()), next_call]).encode())
         if mode == f"block-check-{n}":
@@ -53,6 +54,10 @@ def claude_main():
     assert request["version"] == (2 if request["role"] == "change" else 1)
     n = claim(home, "call")
     (home / f"{n}.recipient").write_text(json.dumps(["claude", model]))
+    # Every value the CLI received, so a repeated or stray option shows.
+    publish(home / f"{n}.effort", json.dumps([
+        args[i + 1] for i, arg in enumerate(args) if arg.startswith("--effort")
+    ]).encode())
     publish(home / f"{n}.stdin", raw)
     (home / f"{n}.schema").write_text(hashlib.sha256(args[-1].encode()).hexdigest())
     publish(home / f"{n}.process", json.dumps([os.getpid(), str(Path.cwd())]).encode())

@@ -61,6 +61,11 @@ fn private_values_are_omitted_from_catalog_errors() {
             "effort = 'PRIVATE'",
             "reasoning_effort",
         ),
+        (
+            "model = \"claude-fable-5\"",
+            "model = \"claude-fable-5\"\noptions = { effort = 'PRIVATE' }",
+            "effort",
+        ),
     ] {
         let error = rejected(old, new);
         assert!(error.contains("at line") && error.contains(hint), "{error}");

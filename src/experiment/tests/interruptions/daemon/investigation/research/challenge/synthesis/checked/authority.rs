@@ -88,6 +88,7 @@ fn a_held_check_cannot_cross_pause_cancel_expiry_or_a_changed_selection() {
             "cancel",
             "expire",
             "settings",
+            "effort",
             "executable",
             "account",
         ] {
@@ -128,6 +129,11 @@ fn a_held_check_cannot_cross_pause_cancel_expiry_or_a_changed_selection() {
                     .unwrap();
                     "changed"
                 }
+                "effort" => {
+                    // The same profile, model and CLI ask for another level.
+                    fs::write(root.join("operator.toml"), requesting("high")).unwrap();
+                    "changed"
+                }
                 "executable" => {
                     let command = root.join("research-double");
                     let replacement = root.join("replacement");
@@ -144,6 +150,7 @@ fn a_held_check_cannot_cross_pause_cancel_expiry_or_a_changed_selection() {
 
             fs::remove_file(hold).unwrap();
             withheld(&f, &id, phase, &before, reason, count);
+            assert!(efforts(&f).is_empty());
             owner.stop(&f);
         }
     }

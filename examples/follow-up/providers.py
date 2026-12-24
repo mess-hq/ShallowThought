@@ -15,18 +15,26 @@ VIEWS = {"summary.txt": [], "details.txt": ["--details"], "verbose.txt": ["--ver
          "verified.json": ["--json"]}
 
 
-def select(root, provider):
+def select(root, provider, effort=None):
     if provider == "codex":
+        require(effort is None, "only the Claude fixture takes an effort")
         return
     require(provider == "claude", "unsupported fixture")
-    shutil.copyfile(HERE / "claude.toml", root / ".tho/environment.toml")
+    settings = (HERE / "claude.toml").read_text()
+    if effort:
+        settings += f'options = {{ effort = "{effort}" }}\n'
+    (root / ".tho/environment.toml").write_text(settings)
     double = root / "tools/research-double"
     double.rename(root / "tools/rules.py")
     shutil.copyfile(HERE / "claude.py", double)
     double.chmod(0o700)
 
 
-def preview(tho, name, provider, destination):
+def requested(runtime):
+    return runtime.get("provider", {}).get("effort")
+
+
+def preview(tho, name, provider, destination, effort=None):
     planned = json.loads(tho("plan", name, "--json"))
     validated = json.loads(tho("validate", "--json"))["campaigns"][name]
     policy = planned["effective"]["investigation"]["research"]
@@ -37,6 +45,7 @@ def preview(tho, name, provider, destination):
     require(validated["plan_id"] == planned["plan_id"] and validated["authorization"] == auth
             and runtime == auth["runtime"] and runtime["runtime"] == provider
             and runtime.get("codex", runtime.get("provider"))["model"] == MODELS[provider]
+            and requested(runtime) == effort
             and auth["max_model_calls"] == calls and auth["max_login_checks"] == checks
             and auth["login_checked"] is False and auth["research"] == f"--allow-provider {provider}"
             and auth["evaluation"] == f"--approve-plan {planned['plan_id']}", "wrong authorization")
@@ -44,6 +53,9 @@ def preview(tho, name, provider, destination):
         require(all(item in text for item in (auth["research"], auth["evaluation"], MODELS[provider],
                     f"{checks} private login check", f"{calls} model call", auth["sends"])),
                 "incorrect preview")
+        require(text.count("effort") == (1 if effort else 0)
+                and (not effort or f"{MODELS[provider]} · requested effort {effort}" in text),
+                "the option was not shown before approval")
         # The CLI shows the local environment path to its operator.
         public = [line for line in text.splitlines() if not line.startswith("Environment  ")]
         (destination / filename).write_text("\n".join(public) + "\n")
@@ -75,6 +87,9 @@ def worker(row, done, runtime, schema):
         require(row["files"] == [] and row["argv"][-2:] == ["--json-schema", "<schema>"]
                 and {"-p", "--restricted", "--safe-mode", MODELS[provider]}.issubset(row["argv"]),
                 "unexpected Claude invocation")
+        effort = requested(runtime)
+        sent = [row["argv"][i:i + 2] for i, arg in enumerate(row["argv"]) if "effort" in arg]
+        require(sent == ([["--effort", effort]] if effort else []), "wrong requested effort")
         require(done["delivery"] == "model_started"
                 and obs == dict(observed_model=MODELS[provider], estimated_cost_usd=0.03125,
                                 usage=dict(input_tokens=13, uncached_input_tokens=7,
@@ -120,6 +135,10 @@ def views(binary, destination, env, status, log):
             and record == json.loads(before["record.json"]), "changed evidence or runtime")
     audit = "VERIFIED — saved evidence only\n".encode() + before["report.txt"].rstrip() + b"\n"
     require((destination / "verbose.txt").read_bytes() == audit, "changed audit text")
+    effort = requested(runtime)
+    report = before["report.txt"].decode()
+    require((f"requested effort {effort}" in report) if effort else "effort" not in report,
+            "the report disagrees with the approved option")
     for marker in (b"private-login-marker", b"private-diagnostic-marker"):
         require(all(marker not in data for data in before.values()), "private data retained")
     identities(record)
@@ -209,6 +228,11 @@ def reject_edits(binary, root, destination, env, log):
     shutil.copytree(destination / "bundle", edited)
     record = json.loads((edited / "record.json").read_bytes())
     mutations = ["provider", "version", "delivery", "observation", "parent", "citation"]
+    runtime = record["plan"]["effective"]["investigation"]["research"]["runtime"]
+    if requested(runtime):
+        mutations += ["lower effort", "no effort", "unsupported effort"]
+    else:
+        mutations.append("new effort")
     for what in mutations:
         bad = copy.deepcopy(record)
         research = bad["plan"]["effective"]["investigation"]["research"]
@@ -217,6 +241,14 @@ def reject_edits(binary, root, destination, env, log):
         done = turn["completion"]
         if what == "provider":
             research["runtime"] = {"runtime": "scripted-ordered"}
+        elif what.endswith("effort"):
+            current = research["runtime"]
+            settings = current.get("provider", current.get("codex"))
+            key = "effort" if "provider" in current else "reasoning_effort"
+            if what == "no effort":
+                del settings[key]
+            else:
+                settings[key] = {"lower": "low", "unsupported": "xhigh", "new": "high"}[what.split()[0]]
         elif what == "version":
             bad["version"] = 9 if bad["version"] == 10 else 10
         elif what == "delivery":

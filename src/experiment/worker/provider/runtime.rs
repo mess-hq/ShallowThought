@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 use super::echo;
-use super::{Policy, Provider, claude, codex};
+use super::{Options, Policy, Provider, Setting, claude, codex};
 use crate::experiment::worker::MAX_ATTEMPTS;
 
 /// Campaign eligibility is narrower than implementing a structured reply.
@@ -19,6 +19,7 @@ pub(in crate::experiment) struct Live<'a> {
     pub provider: Provider,
     pub cli_version: &'a str,
     pub model: &'a str,
+    options: Options,
     /// Absent from history that is readable but must never launch again.
     pub policy: Option<Policy>,
 }
@@ -32,6 +33,25 @@ impl Live<'_> {
             Some(check) => format!("{login} and {}", check.condition),
             None => login.into(),
         }
+    }
+
+    /// The options frozen with the model, to print right after its name.
+    pub fn requested(&self) -> String {
+        self.phrases(|_| true)
+    }
+
+    /// The same for a report that replay will compare byte for byte.
+    pub fn reported(&self) -> String {
+        self.phrases(|setting| setting.reported)
+    }
+
+    fn phrases(&self, shown: fn(&Setting) -> bool) -> String {
+        let declared = self.provider.info().options.iter();
+        declared
+            .filter(|setting| shown(setting))
+            .filter_map(|setting| setting.describe(&self.options))
+            .map(|phrase| format!(", {phrase}"))
+            .collect()
     }
 }
 
@@ -63,12 +83,20 @@ impl Runtime {
                 provider: Provider::Codex,
                 cli_version: &s.cli_version,
                 model: &s.model,
+                options: Options {
+                    reasoning_effort: s.reasoning_effort,
+                    ..Options::default()
+                },
                 policy: Some(codex::LAUNCH),
             },
             Self::Claude { provider: s } => Live {
                 provider: Provider::Claude,
                 cli_version: &s.cli_version,
                 model: &s.model,
+                options: Options {
+                    effort: s.effort,
+                    ..Options::default()
+                },
                 policy: s.launch(),
             },
             #[cfg(test)]
@@ -76,6 +104,7 @@ impl Runtime {
                 provider: Provider::Echo,
                 cli_version: "1.0.0",
                 model: &s.model,
+                options: Options::default(),
                 policy: Some(echo::LAUNCH),
             },
         })
@@ -125,16 +154,10 @@ impl Runtime {
     }
 
     pub fn description(&self) -> String {
-        let Some(live) = self.live() else {
-            return self.name().to_owned();
-        };
-
-        let effort = match self {
-            Self::Codex { codex } => codex.reasoning_effort,
-            _ => None,
-        };
-
-        live.provider.describe(live.model, effort)
+        match self.live() {
+            Some(live) => live.provider.describe(live.model, &live.options),
+            None => self.name().to_owned(),
+        }
     }
 
     pub fn attempts(&self) -> usize {

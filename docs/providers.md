@@ -64,6 +64,9 @@ message independently. Each turn starts fresh, even for identical profiles.
   `options.reasoning_effort` as `low`, `medium` or `high`.
 - **Claude Code** uses restricted print mode, disabled tools and hooks,
   a full model ID, a structured JSON result and no session persistence.
+  A profile may specify `options.effort` for a
+  [confirmed model](questions.md#choose-a-model-option). It adds one
+  `--effort` pair to the model command and nothing to the login check.
   Its [subscription check](../src/experiment/worker/claude/auth.rs) runs
   before each Claude model call, with no prompt. The owner waits outside
   the cancellation lock and checks the grant again before sending stdin.
@@ -503,8 +506,8 @@ the same question, then replays the round without either executable.
    Three more questions about a `Runtime` have a default that suits a new
    CLI. `evidence_version` keeps v4 for Codex and gives v5 to other live
    workers. `legacy_planner` recognizes pinned v1 planning records, which
-   exist only for Codex. `description` shows a reasoning effort only for
-   Codex. Extend it if the new CLI has an option to display.
+   exist only for Codex. `description` shows whichever
+   [options](#add-an-option-to-a-cli) the runtime carries.
 
 3. **Fixture.** Add the CLI to `fixture` in the
    [contract tests](../src/experiment/worker/provider/contract/tests.rs).
@@ -563,6 +566,39 @@ intent before starting either child, supervises each group separately and
 rechecks controls before dispatching the prompt. It never holds the dispatch
 lock while it waits for a login. No native login response is cached or
 copied into evidence. Tool sessions and multiple files need a separate design.
+
+## Add an option to a CLI
+
+An option is one typed key that a profile may set. [Claude effort](../src/experiment/worker/claude/effort.rs)
+and [Codex reasoning effort](../src/experiment/worker/codex/effort.rs) are the
+two examples. Setup, the file editor, previews and grants read the same
+declaration, so none of them needs a change.
+
+1. **Values.** Beside the adapter, define an enum and one
+   [`Setting`](../src/experiment/worker/provider/options.rs): its key, setup
+   letter, label, display phrase and the values confirmed for an exact model
+   ID. Avoid the letters N, M, C and T, which every profile uses. Match whole
+   IDs from the CLI's published table. A prefix says nothing about a new
+   version. List the setting in `INFO.options`.
+2. **Profile.** Add an optional field to `Options` with the same key. Skip it
+   when absent. Saved drafts and plan IDs compare exact bytes, so a null
+   would make old ones unreadable. The compiler then points at each
+   adapter's `supported`, which must refuse another CLI's option.
+3. **Request.** Add the field to the private operator and the portable
+   settings, again skipped when absent, and to `Live::options`. Validate it
+   with the model in the settings' `valid`. A policy kept for replay must
+   refuse an option that it could never have sent. The grant compares
+   the whole typed runtime, so it covers the value without new code.
+4. **Command.** Add the native arguments in the adapter's `turn` only. A
+   login check never receives an option.
+5. **Reports.** Set `reported` before any evidence with the option exists and
+   never change it. Replay compares saved reports byte for byte. Claude
+   reports name the effort. Codex reports have always left it out, although
+   the record, previews and status include it.
+6. **Tests.** Add each model and its values to the
+   [option contract](../src/experiment/worker/provider/contract/tests/options.rs),
+   which compares every command with its option-free form. Pin a saved record
+   from before the change and never regenerate it.
 
 ## Development history
 

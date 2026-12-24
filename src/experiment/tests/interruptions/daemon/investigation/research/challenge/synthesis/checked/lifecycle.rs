@@ -177,8 +177,21 @@ fn a_settled_choice_permits_its_pair_then_requires_matching_renewal() {
     );
     let root = f.root.path();
     let settings = root.join("operator.toml");
-    fs::write(&settings, CLAUDE.replace("reader", "new-reader")).unwrap();
-    finish(&mut f.client(&command), "matching environment");
+
+    // Renaming the profile changes only the file. Another effort changes the
+    // typed selection, so the launch itself is refused before any digest.
+    for (other, reason) in [
+        (
+            CLAUDE.replace("reader", "new-reader"),
+            "matching environment",
+        ),
+        (requesting("low"), "matching Claude Code environment"),
+        (requesting("high"), "matching Claude Code environment"),
+    ] {
+        fs::write(&settings, other).unwrap();
+        finish(&mut f.client(&command), reason);
+    }
+
     fs::write(&settings, CLAUDE).unwrap();
 
     // A different account directory changes no public plan field.

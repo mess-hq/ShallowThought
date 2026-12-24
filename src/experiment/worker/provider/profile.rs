@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{Access, AtFlags, CWD, accessat};
 use serde::{Deserialize, Serialize};
 
-use super::{Operator, Provider, claude, codex, executable};
+use super::{Operator, Options, Provider, Setting, claude, codex, executable};
 use crate::experiment::process;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -120,38 +120,43 @@ impl Profile {
         })
     }
 
-    pub fn describe(&self) -> String {
-        self.provider
-            .describe(&self.model, self.options.reasoning_effort)
+    /// The options that this exact model takes.
+    pub fn settings(&self) -> impl Iterator<Item = &'static Setting> {
+        let declared = self.provider.info().options.iter();
+        declared.filter(|s| !(s.choices)(&self.model).is_empty())
     }
-}
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::experiment) struct Options {
-    pub reasoning_effort: Option<Effort>,
-}
-
-impl Options {
-    pub fn empty(&self) -> bool {
-        self.reasoning_effort.is_none()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(in crate::experiment) enum Effort {
-    Low,
-    Medium,
-    High,
-}
-
-impl Effort {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
+    /// The same profile with one option set, or cleared without a value.
+    /// Refuses a value that is not confirmed for this exact model.
+    pub fn with(&self, setting: &Setting, value: Option<&str>) -> Option<Self> {
+        if value.is_some_and(|value| !(setting.choices)(&self.model).contains(&value)) {
+            return None;
         }
+
+        let mut next = self.clone();
+        (setting.set)(&mut next.options, value);
+        Some(next)
+    }
+
+    /// The first option, with its value, that alone keeps this profile from
+    /// being valid. None if clearing the options would not help.
+    pub fn conflict(&self) -> Option<(&'static Setting, &'static str)> {
+        let bare = Self {
+            options: Options::default(),
+            ..self.clone()
+        };
+
+        if !bare.valid() {
+            return None;
+        }
+
+        let declared = self.provider.info().options.iter();
+        declared
+            .filter_map(|s| Some((s, (s.get)(&self.options)?)))
+            .find(|(s, value)| !(s.choices)(&self.model).contains(value))
+    }
+
+    pub fn describe(&self) -> String {
+        self.provider.describe(&self.model, &self.options)
     }
 }

@@ -15,6 +15,7 @@ pub(super) const INFO: Info = Info {
     version_help: "Enter 1.0.0.",
     model_help: "Enter fixture.",
     sandbox: None,
+    options: &[],
     installation: |cli| {
         Path::new(&cli.executable).ends_with("fixture-echo") && cli.cli_version == "1.0.0"
     },
