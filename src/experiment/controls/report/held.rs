@@ -15,11 +15,17 @@ const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 
 /// Whether the runner accounted for every attempt on record. One account must
-/// not vouch for a program that has none.
+/// not vouch for a program that has none, nor may an account of nothing.
 pub(super) fn explained(replay: &Replay) -> bool {
     let mut attempts = replay.observations.values().flat_map(Observed::attempts);
     accounts(replay).next().is_some()
-        && attempts.all(|a| matches!(a, Activity::Unstarted(_)) || a.runner().is_some())
+        && attempts.all(|a| matches!(a, Activity::Unstarted(_)) || a.runner().is_some_and(named))
+}
+
+/// Whether a program that was reached met a boundary somebody can look up.
+fn named(account: &Diagnostics) -> bool {
+    let boundary = account.boundary.as_ref();
+    boundary.is_none_or(|b| b.system.is_some() && !b.controls.is_empty())
 }
 
 /// Every attempt with an account from the runner that carried it out.

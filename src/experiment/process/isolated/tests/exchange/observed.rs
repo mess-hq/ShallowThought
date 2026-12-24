@@ -13,9 +13,9 @@ use super::super::super::policy;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use super::super::demonstration::stage::{Watched, building, distribution, prepare, running};
 use super::super::pins::reviewed;
-use super::assignment::{CONTROLS, freeze};
+use super::assignment::CONTROLS;
+use super::conduct::{attempts, conduct, report, verified};
 use super::*;
-use crate::experiment::controls::Outcome;
 use crate::experiment::escape::displayed;
 use crate::experiment::execution::Mode;
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -24,7 +24,6 @@ use crate::experiment::execution::Phase;
 /// Where the boundary has been demonstrated. The pins name no system build,
 /// because the policy text stays the same when its meaning changes.
 const SYSTEM: &str = "macOS build 25G342";
-const FILE: &str = "exchange.json";
 
 /// One exchange as it was observed there, for every host that cannot run it.
 const RECORDED: &[u8] =
@@ -66,6 +65,11 @@ fn dispatch() -> Result<(), Failed> {
 /// The decision from the file and its digest alone.
 fn reopen(bytes: &[u8], trusted: &str) -> Result<String, Failed> {
     let replay = replay(bytes, trusted)?;
+
+    if replay.findings.len() != 1 {
+        return Err(Failed::Programs);
+    }
+
     let saved = serde_json::from_slice(bytes)?;
     let report = report(&replay, &saved, trusted);
     Ok(displayed(&format!(
@@ -74,41 +78,16 @@ fn reopen(bytes: &[u8], trusted: &str) -> Result<String, Failed> {
 }
 
 fn observe(dir: &Path, out: &Path) -> Result<(), Failed> {
-    fs::create_dir(dir)?;
-    let made = host().inspect_err(|_| {
-        // Nothing was saved, so the name can be used again.
-        let _ = fs::remove_dir(dir);
-    });
-    let (mut host, mut root) = made?;
-    let program = ("trial.go", host.source.as_str());
-    let evidence = freeze(&CONTROLS, host.selection(), program, "exchange")?;
-    let result = carry_out(&mut host, &mut root, evidence);
-    let mut screen = String::new();
-
-    if host.runner.blocked().is_some() {
-        // For whoever has to look for a survivor. Never part of the evidence.
-        screen = format!("Left in place   {}\n", root.path().display());
-        fs::write(out, displayed(&screen))?;
+    // Say so before the preparation, which takes a while.
+    if dir.try_exists()? {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
     }
 
-    let exchange = result?;
-    let trusted = digest(&exchange.bytes);
-    // Keep what was seen before anything else can go wrong.
-    fs::write(dir.join(FILE), &exchange.bytes)?;
-
+    let (host, root) = host()?;
+    fs::create_dir(dir)?;
     let source = host.source.clone();
-    let reopened = Reopened::from(host, exchange);
-    let [live, _] = &reopened.replays;
-    let reached = attempts(live).any(|a| a.runner().is_some_and(|r| r.boundary.is_some()));
-
-    screen.push_str(if reached {
-        "Executed on this host inside the isolation boundary.\n\n"
-    } else {
-        "Unavailable on this host. The reviewed program was neither built nor run.\n\n"
-    });
-    screen.push_str(&report(live, &reopened.saved, &trusted));
-    fs::write(out, displayed(&screen))?;
-    verified(live)?;
+    let reopened = conduct(host, root, "trial.go", dir, out)?;
+    verified(&reopened.replays[0])?;
 
     for replay in &reopened.replays {
         passed(replay, &source);
@@ -116,39 +95,6 @@ fn observe(dir: &Path, out: &Path) -> Result<(), Failed> {
     }
 
     Ok(())
-}
-
-/// The runner keeps its files after an uncertain ending. They lie in `root`,
-/// which must not take them away. Keep it on a panic as well.
-fn carry_out<B: Backend>(
-    host: &mut Host<B>,
-    root: &mut TempDir,
-    evidence: Evidence,
-) -> Result<Exchange, Failed> {
-    root.disable_cleanup(true);
-    let result = host.exchange(evidence, &mut Ledger::default());
-    root.disable_cleanup(host.runner.blocked().is_some());
-    result
-}
-
-/// Name the attempt that kept the exchange from finishing.
-fn verified(replay: &Replay) -> Result<(), Failed> {
-    let unfinished = |a: &&Activity| !matches!(a, Activity::Recorded(r, _) if r.clean());
-
-    match finding(replay).outcome() {
-        Outcome::Passed => Ok(()),
-        Outcome::Failed => Err(Failed::NotMet),
-        Outcome::Incomplete => Err(Failed::Unverified(
-            attempts(replay)
-                .find(unfinished)
-                .map(Activity::reason)
-                .unwrap_or_default(),
-        )),
-    }
-}
-
-fn attempts(replay: &Replay) -> impl Iterator<Item = &Activity> {
-    replay.observations[&finding(replay).program].attempts()
 }
 
 /// The reviewed program, pins and limits. Nobody can choose others.
@@ -164,7 +110,8 @@ fn host() -> Result<(Host<Watched>, TempDir), Failed> {
     let reviewed = reviewed();
     let sources = reviewed.fixtures.into_values().collect();
     let runner = Runner::new(Watched::only_on(SYSTEM), toolchain, sources, root.path())?;
-    let deadline = Instant::now() + Duration::from_secs(120);
+    // Longer than all three attempts may take, so that no limit is narrowed.
+    let deadline = Instant::now() + Duration::from_secs(180);
     let mut host = Host::over(runner, TRIAL, [building(), running()], deadline);
     // Select what was reviewed. Whatever is installed has to match it.
     host.pins = reviewed.pins;
@@ -183,30 +130,6 @@ fn host() -> Result<(Host<Missing>, TempDir), Failed> {
     Err(Failed::Unverified(
         refused.map(drop).unwrap_err().to_string(),
     ))
-}
-
-/// The digest of every record, then what a researcher reads.
-fn report(replay: &Replay, saved: &Value, trusted: &str) -> String {
-    let mut out = String::new();
-
-    for activity in attempts(replay) {
-        let Activity::Recorded(record, _) = activity else {
-            continue;
-        };
-        let sha256 = &saved["captures"][&record.attempt]["recorded"]["sha256"];
-        let peak = record.peak_bytes.map_or("unknown".into(), |peak| {
-            format!("{:.1} MiB", peak as f64 / f64::from(1 << 20))
-        });
-        out.push_str(&format!(
-            "{} · {} ms · {peak} peak · record SHA-256 {}\n",
-            record.attempt,
-            record.elapsed_ms,
-            sha256.as_str().unwrap_or("missing"),
-        ));
-    }
-
-    let reproduce = format!("examples/isolated-runner/exchange.sh replay FILE {trusted}");
-    format!("{out}\n{}", render("isolated exchange", replay, &reproduce))
 }
 
 /// What only a real run can show: the reviewed identities, on the approved
@@ -286,7 +209,7 @@ fn another_system_build_launches_nothing() {
     let exchange = host.submit(&CONTROLS, "x").unwrap();
     assert_eq!(host.runner.backend().launches.get(), 0);
     let live = &exchange.live;
-    assert_eq!(finding(live).outcome(), Outcome::Incomplete);
+    assert!(matches!(verified(live), Err(Failed::Unverified(_))));
     let screen = screen(live);
 
     for reason in [
@@ -303,10 +226,13 @@ fn another_system_build_launches_nothing() {
 fn a_file_cannot_drive_the_terminal() {
     const ESCAPE: &str = "\\u001b[2J";
     let (mut host, _root) = Host::simulated(&assignment::correct());
-    let bytes = host.submit(&CONTROLS, "x\u{1b}[2J").unwrap().bytes;
+    let bytes = host.submit(&CONTROLS, "x\u{1b}[2J\nFAILED").unwrap().bytes;
     assert!(String::from_utf8_lossy(&bytes).contains(ESCAPE));
     let screen = reopen(&bytes, &digest(&bytes)).unwrap();
-    assert!(!screen.contains('\u{1b}') && screen.contains(r"x\u{1b}[2J-build"));
+    assert!(!screen.contains('\u{1b}') && screen.contains(r"x\u{1b}[2J\nFAILED-build"));
+    // No line of the file's making stands above the decision.
+    assert!(!screen.lines().any(|line| line.starts_with("FAILED")));
+    assert!(screen.contains("\nexchange · double\n") && screen.contains("simulated"));
 
     let text = String::from_utf8(RECORDED.into()).unwrap();
     let odd = text.replacen(r#""recorded""#, &format!(r#""{ESCAPE}""#), 1);
@@ -316,37 +242,12 @@ fn a_file_cannot_drive_the_terminal() {
     assert!(!shown.contains('\u{1b}') && shown.contains(r"\u{1b}[2J"));
 }
 
+/// An earlier format of the bundle may hold several programs. An exchange has
+/// one.
 #[test]
-fn an_uncertain_ending_leaves_its_files_in_place() {
-    let source = assignment::correct();
-    let (mut host, mut root) = Host::simulated(&source);
-    host.runner.backend().stuck.set(true);
-    let evidence = freeze(&CONTROLS, host.selection(), ("double", &source), "x").unwrap();
-    let exchange = carry_out(&mut host, &mut root, evidence).unwrap();
-    let account = attempts(&exchange.live).next().unwrap().runner().unwrap();
-    let left = root.path().join(account.retained.as_ref().unwrap());
-    let parent = root.path().to_owned();
-    drop((host, root));
-    assert!(left.is_dir());
-    fs::remove_dir_all(parent).unwrap();
-
-    // Nothing stays behind otherwise.
-    let (mut host, mut root) = Host::simulated(&source);
-    let evidence = freeze(&CONTROLS, host.selection(), ("double", &source), "x").unwrap();
-    carry_out(&mut host, &mut root, evidence).unwrap();
-    let parent = root.path().to_owned();
-    drop((host, root));
-    assert!(!parent.exists());
-}
-
-#[test]
-fn an_unfinished_exchange_names_the_attempt_that_stopped_it() {
-    let (mut host, _root) = Host::simulated(&assignment::acting("answer; exit 3"));
-    let live = host.submit(&CONTROLS, "x").unwrap().live;
-    let error = verified(&live).unwrap_err().to_string();
-    assert!(error.contains("unverified on this host. exit 3"), "{error}");
-
-    let (mut host, _root) = Host::simulated(&assignment::zero_is_positive());
-    let live = host.submit(&CONTROLS, "x").unwrap().live;
-    assert!(matches!(verified(&live), Err(Failed::NotMet)));
+fn evidence_of_several_programs_is_no_exchange() {
+    let bytes =
+        include_bytes!("../../../../../../examples/evaluator-controls/recorded/reversal.json");
+    let error = reopen(bytes, &digest(bytes)).unwrap_err();
+    assert!(matches!(error, Failed::Programs), "{error}");
 }

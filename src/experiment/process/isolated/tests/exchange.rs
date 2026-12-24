@@ -3,6 +3,7 @@
 //! bytes that the runner wrote. No command reaches any of this.
 
 mod assignment;
+mod conduct;
 mod decisions;
 mod integrity;
 mod observed;
@@ -55,6 +56,10 @@ enum Failed {
     Unverified(String),
     #[error("the exchange ran and the program did not meet a control")]
     NotMet,
+    #[error("the exchange is saved, but its private files could not be disposed of: {0}")]
+    Disposal(String),
+    #[error("the evidence does not hold exactly one program")]
+    Programs,
     #[error("unusable request. Run examples/isolated-runner/exchange.sh")]
     Usage,
 }

@@ -205,6 +205,18 @@ fn a_quoted_private_path_never_reaches_the_evidence() {
     let reason = built.evidence.reason.unwrap();
     assert!(reason.ends_with("exit 71. <phase>\n<library>"), "{reason}");
     assert_eq!(built.evidence.launches[1].end, reason);
+
+    // Cut in the middle, the same path would not be recognized.
+    let mut bench = Bench::new(&[source]);
+    bench.limits.stderr_bytes = at_least_one(20);
+    bench.runner.backend().unlaunched.set(Some(2));
+    let built = bench.build("b1", source);
+    let reason = built.evidence.reason.unwrap();
+    assert!(
+        reason.ends_with("its message was too long to keep"),
+        "{reason}"
+    );
+    assert_eq!(built.evidence.launches[1].end, reason);
 }
 
 #[test]

@@ -74,9 +74,12 @@ pub(in crate::experiment) struct Diagnostics {
 impl Diagnostics {
     /// Whether both can be about the same attempt. A record that passes on
     /// its own is still worth no more than the account that comes with it.
+    ///
+    /// These are the rules of `tho-isolated-1`, and evidence saved from it has
+    /// to keep passing them. Choose by `record.runner` before adding others.
     pub fn agree(&self, record: &Record) -> bool {
-        let count = self.launches.len();
         let launched = launched(&self.launches);
+        let last = self.launches.last();
 
         // The compiler and the linker, or the evaluator alone.
         let steps = match record.phase {
@@ -84,23 +87,32 @@ impl Diagnostics {
             Phase::Run => 1,
         };
 
-        let started = match record.cleanup {
-            Cleanup::NotStarted => !launched,
-            Cleanup::Confirmed => count > 0,
-            Cleanup::Unknown => true,
+        let counted = if record.clean() {
+            self.launches.len() == steps
+        } else {
+            self.launches.len() <= steps
         };
 
-        // Only a program can end in one of these ways, never its launcher.
-        let reached = launched
-            || !matches!(
-                record.status,
-                Status::Exit | Status::Signal | Status::ResourceLimit | Status::OutputLimit
-            );
+        // The linker follows only a compiler that ran to a clean end.
+        let earlier = self.launches.split_last().map_or(&[][..], |(_, rest)| rest);
+        let ordered = earlier.iter().all(|launch| launch.reached == Some(true));
 
-        let complete = if record.clean() {
-            count == steps && self.reason.is_none()
-        } else {
-            count <= steps
+        // Only a program can end in one of these ways, never its launcher.
+        // One stopped at a limit may be gone before anybody identified it.
+        let ended = match record.status {
+            Status::Exit | Status::Signal => {
+                self.reason.is_none() && last.is_some_and(|l| l.reached == Some(true))
+            }
+            Status::ResourceLimit | Status::OutputLimit => {
+                self.reason.is_none() && last.is_some_and(|l| l.reached != Some(false))
+            }
+            _ => true,
+        };
+
+        let started = match record.cleanup {
+            Cleanup::NotStarted => !launched,
+            Cleanup::Confirmed => last.is_some(),
+            Cleanup::Unknown => true,
         };
 
         let explained = self.reason.is_some()
@@ -111,7 +123,7 @@ impl Diagnostics {
             && self.effective.is_none_or(|e| e.within(&record.limits));
 
         let kept = self.retained.is_none() || record.cleanup == Cleanup::Unknown;
-        started && reached && complete && explained && held && kept
+        counted && ordered && ended && started && explained && held && kept
     }
 }
 

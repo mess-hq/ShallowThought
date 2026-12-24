@@ -58,7 +58,7 @@ This replays the [recorded exchange](recorded/exchange.json) on any host. It
 starts no runner and needs no Go. An excerpt:
 
 ```text
-isolated exchange · trial.go
+exchange · trial.go
 PASSED THE LISTED CONTROLS · 2/2
 Controls        2 planned · 2 matched · 0 wrong · 0 unreadable · 0 unfinished
 Build           exchange-build · exit 0 · cleanup confirmed
@@ -84,7 +84,9 @@ the reason alone. Both end with status 1, because **the real exchange is
 then unverified on that host**. There is no fallback to a simulation.
 
 If cleanup is uncertain, the private files stay in place and the screen says
-where. The saved evidence names only the last two directories of that path.
+where. The same holds for files that could not be removed. The decision and
+its digest are still printed, and the status is 1. The saved evidence never
+holds that path. After an uncertain cleanup it names the last two directories.
 
 Seatbelt refuses to nest, so this shows a real refusal on the same Mac:
 
@@ -105,7 +107,8 @@ assigns every attempt ID, passes on the frozen input bytes and hands the
 record to the checker as the runner encoded it. The diagnostics are saved
 beside the record and name its SHA-256. They have to agree with it. The
 checker repeats what they say about the boundary and cannot confirm it. If
-an attempt lacks them, the screen claims no boundary for any.
+an attempt lacks them, or they name no system or control for a program that
+ran, the screen claims no boundary for any.
 
 The recording stands for the boundary as reviewed today. A test compares it
 with [pins.json](pins.json), so a reviewed change there needs a new one. The

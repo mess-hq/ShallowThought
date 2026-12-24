@@ -170,8 +170,8 @@ impl Activity {
         self.ending() + &why.unwrap_or_default()
     }
 
-    /// From closed vocabularies alone. A stop cause is saved in this form and
-    /// has to come out the same on every replay.
+    /// From closed vocabularies alone. Version 2 of the bundle saves a stop
+    /// cause in this form, so other words would refuse older evidence.
     fn ending(&self) -> String {
         match self {
             Self::Recorded(record, notes) => match notes.io {

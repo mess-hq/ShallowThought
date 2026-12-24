@@ -157,7 +157,7 @@ pub(super) fn settle<B: Backend>(
                 .and_then(|watched| watched.stop.take());
 
             let end = if released.reached == Some(false) {
-                unlaunched(stop, &released, &streams.rewind(before))
+                unlaunched(stop, &released, streams.rewind(before))
             } else {
                 decide(stop, &released, budget, streams)
             };
@@ -299,13 +299,17 @@ fn release<B: Backend>(
 // Status, output and use would describe the launcher. None of it may pass for
 // the program's own, not even as a limit that the launcher exceeded. What the
 // host decided or could not do stays what it is.
-fn unlaunched(stop: Option<End>, released: &Released, said: &[u8]) -> End {
+fn unlaunched(stop: Option<End>, released: &Released, said: Option<Vec<u8>>) -> End {
+    // Half a private path could no longer be recognized and removed.
+    let said = said.map_or("its message was too long to keep".into(), |said| {
+        String::from_utf8_lossy(&said).trim().to_owned()
+    });
+
     match stop {
         Some(stop @ (End::Timeout | End::Cancelled | End::Io(_))) => stop,
         stop => End::Unlaunched(format!(
-            "{}. {}",
+            "{}. {said}",
             stop.unwrap_or_else(|| End::read(released.code, released.signal)),
-            String::from_utf8_lossy(said).trim()
         )),
     }
 }

@@ -118,8 +118,9 @@ fn an_id_that_cannot_be_used_launches_nothing() {
     assert!(host.submit(&CONTROLS, &long).is_err());
     assert_eq!((host.launches(), host.sent.len()), (0, 0));
 
-    // One trial's ID was spent by a refused run that no ledger has seen. The
-    // build's own ID is still good, so only a check of all of them helps.
+    // An earlier exchange spent every ID, and this ledger has not seen it. In
+    // the second round the build's ID is new, so checking that one alone would
+    // launch it before a trial is refused.
     let (mut host, _root) = Host::simulated(&correct());
     host.submit(&CONTROLS, "x").unwrap();
     let (launches, sent) = (host.launches(), host.sent.len());

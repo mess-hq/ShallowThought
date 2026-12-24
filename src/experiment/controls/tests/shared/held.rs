@@ -59,11 +59,20 @@ fn screen(build: Option<Diagnostics>, run: Option<Diagnostics>) -> String {
 
 #[test]
 fn a_producer_that_says_isolated_proves_no_enforcement() {
-    // One account does not vouch for the other program.
+    let without = |change: fn(&mut Boundary)| {
+        let mut account = account(1);
+        change(account.boundary.as_mut().unwrap());
+        Some(account)
+    };
+
+    // One account does not vouch for the other program, nor does one that
+    // names no control or no system.
     for (build, run) in [
         (None, None),
         (Some(account(2)), None),
         (None, Some(account(1))),
+        (Some(account(2)), without(|b| b.controls.clear())),
+        (Some(account(2)), without(|b| b.system = None)),
     ] {
         let screen = screen(build, run);
         assert!(screen.contains("producer mode only, enforcement requires runner evidence"));

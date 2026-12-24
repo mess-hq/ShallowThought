@@ -8,8 +8,10 @@ use serde_json::json;
 use super::super::at_least_one;
 use super::assignment::*;
 use super::*;
-use crate::experiment::execution::Phase;
+use crate::experiment::controls::Outcome;
+use crate::experiment::execution::{Phase, Status};
 
+const BUILD: &str = "x-build";
 const FIRST: &str = "x-trial-1";
 const SECOND: &str = "x-trial-2";
 
@@ -40,6 +42,19 @@ fn refused(bytes: &[u8], reason: &str) {
     let error = replay(bytes, &digest(bytes)).unwrap_err();
     assert!(matches!(error, controls::Error::Inconsistent(_)), "{error}");
     assert!(error.to_string().contains(reason), "{error}");
+}
+
+/// Change what the runner says about one attempt and nothing else.
+fn retold(bytes: &[u8], attempt: &str, change: impl FnOnce(&mut Value)) -> Vec<u8> {
+    tampered(bytes, |v| {
+        change(&mut v[attempt]["recorded"]["runner"]["diagnostics"]);
+    })
+}
+
+#[track_caller]
+fn contradicts(bytes: &[u8], attempt: &str, change: impl FnOnce(&mut Value)) {
+    let changed = retold(bytes, attempt, change);
+    refused(&changed, "runner diagnostics contradict execution");
 }
 
 /// Rewrite one record and renew both digests that name it.
@@ -182,75 +197,12 @@ fn diagnostics_cannot_describe_another_record_or_contradict_their_own() {
         |d: &mut Value| d["effective"] = Value::Null,
         |d: &mut Value| d["boundary"] = Value::Null,
         |d: &mut Value| d["launches"] = json!([]),
-        |d: &mut Value| d["launches"][0]["reached"] = false.into(),
+        |d: &mut Value| d["launches"][0]["reached"] = Value::Null,
         |d: &mut Value| d["reason"] = "the host has no isolation".into(),
         |d: &mut Value| d["retained"] = "left/behind".into(),
     ] {
-        let changed = tampered(&bytes, |v| {
-            change(&mut v[FIRST]["recorded"]["runner"]["diagnostics"]);
-        });
-        refused(&changed, "runner diagnostics contradict execution");
+        contradicts(&bytes, FIRST, change);
     }
-
-    // A program that ended with 3 was reached. One that had to be stopped was
-    // at least launched, and a refusal has a reason.
-    let (mut host, _root) = Host::simulated(&acting("answer; exit 3"));
-    let ended = host.submit(&CONTROLS, "x").unwrap().bytes;
-    let (mut host, _root) = Host::simulated(&correct());
-    host.runner.backend().missing.set(Some(Phase::Run));
-    let refusal = host.submit(&CONTROLS, "x").unwrap().bytes;
-    let (mut host, _root) = Host::simulated(&acting("exec /bin/sleep 60"));
-    host.run.wall_ms = at_least_one(100);
-    let late = host.submit(&CONTROLS, "x").unwrap().bytes;
-    let nobody = json!({
-        "reason": null, "boundary": null, "effective": null, "launches": [],
-        "scratch_bytes": null, "scratch_allocated": null, "retained": null
-    });
-
-    for (bytes, attempt, account) in [
-        (&ended, FIRST, nobody.clone()),
-        (&late, FIRST, nobody.clone()),
-        (&refusal, FIRST, nobody.clone()),
-        (&bytes, "x-build", nobody),
-    ] {
-        let changed = tampered(bytes, |v| {
-            v[attempt]["recorded"]["runner"]["diagnostics"] = account;
-        });
-        refused(&changed, "runner diagnostics contradict execution");
-    }
-
-    for change in [
-        // The launcher alone, and still an exit code of the program.
-        |d: &mut Value| {
-            d["launches"][0]["reached"] = false.into();
-            d["boundary"] = Value::Null;
-            d["effective"] = Value::Null;
-        },
-        // One launch too many for one instance.
-        |d: &mut Value| {
-            let launch = d["launches"][0].clone();
-            d["launches"].as_array_mut().unwrap().push(launch);
-        },
-    ] {
-        let changed = tampered(&ended, |v| {
-            change(&mut v[FIRST]["recorded"]["runner"]["diagnostics"]);
-        });
-        refused(&changed, "runner diagnostics contradict execution");
-    }
-
-    // A clean build without its linker, and a refusal that launched something.
-    let short = tampered(&bytes, |v| {
-        let account = &mut v["x-build"]["recorded"]["runner"]["diagnostics"];
-        account["launches"].as_array_mut().unwrap().pop();
-    });
-    refused(&short, "runner diagnostics contradict execution");
-    let busy = tampered(&refusal, |v| {
-        let mut account = v["x-build"]["recorded"]["runner"]["diagnostics"].clone();
-        account["launches"].as_array_mut().unwrap().pop();
-        account["reason"] = "refused".into();
-        v[FIRST]["recorded"]["runner"]["diagnostics"] = account;
-    });
-    refused(&busy, "runner diagnostics contradict execution");
 
     let extended = tampered(&bytes, |v| {
         v[FIRST]["recorded"]["runner"]["diagnostics"]["home"] = "elsewhere".into();
@@ -279,4 +231,105 @@ fn a_refusal_cannot_arrive_with_the_account_of_a_clean_run() {
     });
     let error = result.unwrap_err();
     assert!(error.to_string().contains("contradict"), "{error}");
+}
+
+/// The program and its launcher are different programs. Neither may answer
+/// for the other, and the compiler may not answer for the linker.
+#[test]
+fn an_ending_belongs_to_a_program_that_was_reached() {
+    let clean = saved();
+    let failing = "#compile exit 0\n#link exit 2";
+
+    let submit = |source: &str| {
+        let (mut host, _root) = Host::simulated(source);
+        host.submit(&CONTROLS, "x").unwrap().bytes
+    };
+
+    let (unlinked, ended) = (submit(failing), submit(&acting("answer; exit 3")));
+
+    for (bytes, launch) in [(&clean, 0), (&clean, 1), (&unlinked, 0), (&unlinked, 1)] {
+        for reached in [Value::Null, false.into()] {
+            contradicts(bytes, BUILD, |d| d["launches"][launch]["reached"] = reached);
+        }
+    }
+
+    contradicts(&ended, FIRST, |d| {
+        d["reason"] = "nothing was launched".into()
+    });
+    contradicts(&ended, FIRST, |d| {
+        d["launches"][0]["reached"] = false.into();
+        d["boundary"] = Value::Null;
+        d["effective"] = Value::Null;
+    });
+
+    // One instance has one launch, and a clean build has two.
+    contradicts(&ended, FIRST, |d| {
+        let launch = d["launches"][0].clone();
+        d["launches"].as_array_mut().unwrap().push(launch);
+    });
+    contradicts(&clean, BUILD, |d| {
+        d["launches"].as_array_mut().unwrap().pop();
+    });
+
+    // One stopped at a limit may be gone before anybody identified it.
+    let verbose = submit(&acting("printf '%05000d' 0"));
+    let unknown = |d: &mut Value| d["launches"][0]["reached"] = Value::Null;
+    let legal = retold(&verbose, FIRST, unknown);
+    let status = trial(&replay(&legal, &digest(&legal)).unwrap(), ZERO).status;
+    assert_eq!(status, Status::OutputLimit);
+    contradicts(&verbose, FIRST, |d| d["reason"] = "too much".into());
+}
+
+#[test]
+fn an_attempt_that_launched_nothing_has_a_reason_and_no_boundary() {
+    let nobody = json!({
+        "reason": null, "boundary": null, "effective": null, "launches": [],
+        "scratch_bytes": null, "scratch_allocated": null, "retained": null
+    });
+    let (mut host, _root) = Host::simulated(&correct());
+    host.runner.backend().missing.set(Some(Phase::Run));
+    let refusal = host.submit(&CONTROLS, "x").unwrap().bytes;
+    let (mut host, _root) = Host::simulated(&acting("exec /bin/sleep 60"));
+    host.run.wall_ms = at_least_one(100);
+    let late = host.submit(&CONTROLS, "x").unwrap().bytes;
+
+    for bytes in [&refusal, &late] {
+        contradicts(bytes, FIRST, |d| *d = nobody.clone());
+    }
+
+    contradicts(&refusal, FIRST, |d| {
+        let launch = json!({
+            "program": "artifact", "group": 7, "reached": true, "end": "exit 0",
+            "cleanup_ms": 0, "cpu_ms": null, "peak_bytes": null
+        });
+        d["launches"] = json!([launch]);
+        d["boundary"] = json!({"controls": [], "system": null, "components": []});
+        d["effective"] = json!({
+            "wall_ms": 1, "cpu_ms": 1, "memory_bytes": 1, "scratch_bytes": 1,
+            "processes": 1, "stdout_bytes": 1, "stderr_bytes": 1
+        });
+    });
+}
+
+/// Fixed bytes from today's runner and host, both simulated. Later rules and
+/// later wording have to leave the decisions in such files as they were.
+#[test]
+fn evidence_that_was_saved_earlier_keeps_its_decision() {
+    for (bytes, sha256, why) in [
+        (
+            &include_bytes!("saved/refused.json")[..],
+            "cb9ce77c807e540d5a8b5487a85fc5c601264aa391b154e14c3644d62d735649",
+            "build did not succeed (unavailable · cleanup not_started)",
+        ),
+        (
+            &include_bytes!("saved/uncertain.json")[..],
+            "73a05959fc4bcdf16417b06564f801b431b816eebf3868aaf99deade79a5167c",
+            "cleanup unknown after x-trial-1",
+        ),
+    ] {
+        let replay = replay(bytes, sha256).unwrap();
+        assert_eq!(finding(&replay).outcome(), Outcome::Incomplete);
+        let second = &replay.observations[&finding(&replay).program].runs[ONE];
+        assert_eq!(second.reason(), format!("unstarted · {why}"));
+    }
 }
