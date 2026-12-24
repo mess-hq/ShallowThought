@@ -89,6 +89,7 @@ fn render(value: Value, failure: Option<&Failure>, attempts: &[Settled<'_>]) -> 
         failure,
         attempts,
         None,
+        None,
     );
 
     // The caller still has to add the hint.

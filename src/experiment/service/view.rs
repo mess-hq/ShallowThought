@@ -131,6 +131,8 @@ pub(super) struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     finding: Option<Box<Finding>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    research_runtime: Option<worker::Runtime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     research: Option<Box<research::Attempt>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     turns: Vec<research::Attempt>,
@@ -161,6 +163,14 @@ impl Snapshot {
 
     pub fn read(store: &Store, executing: bool, error: Option<&String>) -> Result<Self, Error> {
         let j = &store.journal;
+        let policy = j.plan.as_ref().and_then(|p| p.effective.research());
+
+        let grant = || {
+            policy
+                .map(research::Policy::grant)
+                .ok_or(Error::ResearchApproval)
+        };
+
         let progress = recovery::progress(store)?;
         let publication = recovery::destination(store, &progress)?;
         // Freeze the budget display with the evidence. Polling a finished
@@ -332,8 +342,9 @@ impl Snapshot {
             )
         } else if required.as_deref() == Some("synthesis") {
             instruction = format!(
-                "tho resume --trust-local {} publishes without synthesis. To authorize it, add --allow-provider codex with the matching environment",
-                j.run_id
+                "tho resume --trust-local {} publishes without synthesis. To authorize it, add {} with the matching environment",
+                j.run_id,
+                grant()?
             );
             (resting, instruction.as_str())
         } else if result.is_some() {
@@ -356,7 +367,8 @@ impl Snapshot {
             ("retryable", retry.as_str())
         } else if j.needs_research_grant(finding.as_deref()) {
             instruction = format!(
-                "unstarted research turn. Only with approval and the original environment use tho resume --trust-local --allow-provider codex {}",
+                "unstarted research turn. Only with approval and the original environment use tho resume --trust-local {} {}",
+                grant()?,
                 j.run_id
             );
             (resting, instruction.as_str())
@@ -416,6 +428,7 @@ impl Snapshot {
                 })
                 .collect(),
             worker: WorkerView::read(store),
+            research_runtime: policy.map(|p| p.runtime.clone()),
             research: j.research.clone(),
             turns: j.turns.clone(),
             synthesis: j.synthesis.clone(),
@@ -607,6 +620,16 @@ impl Snapshot {
                         .unwrap_or("not granted")
                 ));
             }
+        }
+
+        if let Some(runtime) = &self.research_runtime
+            && let Some(live) = runtime.live()
+        {
+            lines.push(format!(
+                "Research     {}, CLI {} (declared)",
+                runtime.description(),
+                live.cli_version
+            ));
         }
 
         for turn in self.research.as_deref().into_iter().chain(&self.turns) {

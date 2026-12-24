@@ -1,0 +1,118 @@
+REJECTED
+Run          run-c9f610b948eb837e451e4300e4e9cc25 (deadline 1798126522506 Unix ms)
+Approved plan c5acdc2581e97c55375ca1d84419f64fb1f126f00b964e0caf7c106aa97715c3
+Build        tho 0.1.0 (670a82196fcb, 2026-12-24, rustc 1.100.1)
+Tool         "go version go1.27.4 darwin/arm64"
+Research     Codex CLI 0.179.0 (declared), model offline-double requested, read-only
+Research     attempt 8f50b390bdf58d2e628e5f16b9ade0ed (owner .tmpTQcoHGs1Sm9XaQ5mLCpzUSJO)
+Request      97fdf8e46dc1986ad3a57eee0c67150561b77b7a1d53c4bc8659e863178477c0
+Turn         propose (296871 ms remaining at handoff)
+Reply        dac102fb6ae8ff94628def3e55510f99fd7006d8495d93b3788cdf852064a8b0
+Worker       accepted research reply (209 ms, exit 0)
+Model        offline-double observed, usage unknown, billed cost unknown
+Research     attempt e9cf2e5747c15f34947b1a986091f935 (owner .tmpTQcoHGs1Sm9XaQ5mLCpzUSJO)
+Request      9d34b70ae57bd33f605d1809e18ea98638689739be07da9a7cf40e017fc761a1
+Turn         challenge (295910 ms remaining at handoff)
+Reply        ba8cd994144bea5a90e74272b8fe947a51207be5418399a49ca8d1fd3f5a59f5
+Worker       accepted research reply (31 ms, exit 0)
+Model        offline-double observed, usage unknown, billed cost unknown
+Research     attempt 6f24cd1ddd1ac909a4fcd9488c4b80df (owner .tmpTQcoHGs1Sm9XaQ5mLCpzUSJO)
+Request      f4353690a67511bc59a87abc054f58140fc8fc7c25228bf8a6c90f6614242e6c
+Turn         reopen (295026 ms remaining at handoff)
+Reply        47794cdc7556e12ebf4a517aa7c1682e188e967c3a6b963eb64d8cf882f70d93
+Worker       accepted research reply (32 ms, exit 0)
+Model        offline-double observed, usage unknown, billed cost unknown
+Synthesis    brief-v1, worker interpretation, root cause unconfirmed
+History      faef604b5a0cad63dcbc4193ff8a0461ea7004a807556bd5a932b81b31e70a93
+Synthesis    attempt 8168e816ac81dafd8b06a8135b9f86de (owner .tmpTQcoHGs1Sm9XaQ5mLCpzUSJO) after c884e804603941bd29dc328887dc5b2d
+Request      79d00abb68b984c6ba171368f5d5884eaf5d078ce7b555af4825e129020d7a34
+Stdin SHA-256 bbfaadc38c85219d5d3b332d8799fd983af43d0a7a750ee646478fc2c3ba06fc
+Model        offline-double requested, deadline 1798126288394 Unix ms
+Reply        3df21f7edf0d0ec59d7662e3e8d97f77383ae0caee800679e27ad41ae24558c2 (32 ms, exit 0)
+Model        offline-double observed, usage unknown, billed cost unknown
+
+Question     "Why did the last lookup miss a recently used plan?"
+Probe        incident (output differs from the reference)
+Input        [01, 02, 03, 01, 04, 01]
+Expected     [00, 00, 00, 01, 00, 01]
+Actual       [00, 00, 00, 01, 00, 00]
+After        [01, 02, 03, 01, 04, 01]
+Evidence     baseline.stdout and candidate.stdout
+Rule         minimax-v1 minimizes the worst-case number of survivors. Ties go to the lowest probe ID.
+
+Decision     propose after reply dac102fb6ae8ff94628def3e55510f99fd7006d8495d93b3788cdf852064a8b0
+Worker claim fifo "Hits never change insertion order."
+Worker claim key-one "Hits refresh except when the key is 1."
+Worker claim newest "Hits refresh normally, but a full miss evicts the newest resident."
+Probe score  r1 leaves at most 3 of 3
+Probe score  r2 leaves at most 2 of 3
+Probe score  r3 leaves at most 2 of 3
+Probe score  r4 leaves at most 2 of 3
+Probe score  r5 leaves at most 1 of 3
+Probe score  r6 leaves at most 2 of 3
+Probe score  r7 leaves at most 2 of 3
+Selected     r5 after incident
+Prediction   fifo  [00, 00, 00, 00, 00, 01, 00, 00]
+Prediction   key-one  [00, 00, 00, 00, 00, 01, 00, 01]
+Prediction   newest  [00, 00, 00, 00, 01, 00, 01, 01]
+Probe        r5 (output differs from the reference)
+Input        [01, 02, 03, 04, 01, 03, 02, 03]
+Expected     [00, 00, 00, 00, 00, 01, 00, 01]
+Actual       [00, 00, 00, 00, 00, 01, 00, 00]
+After        [01, 02, 03, 04, 01, 03, 02, 03]
+Evidence     follow-up-baseline.stdout and follow-up-candidate.stdout
+Still fits   fifo on r5
+Ruled out    key-one by r5. Predicted [00, 00, 00, 00, 00, 01, 00, 01], observed [00, 00, 00, 00, 00, 01, 00, 00]. First difference at byte 7.
+Ruled out    newest by r5. Predicted [00, 00, 00, 00, 01, 00, 01, 01], observed [00, 00, 00, 00, 00, 01, 00, 00]. First difference at byte 4.
+
+Decision     challenge after reply ba8cd994144bea5a90e74272b8fe947a51207be5418399a49ca8d1fd3f5a59f5
+Frozen claim fifo
+Worker claim oldest "A hit on the oldest resident skips the refresh, even before capacity."
+Probe score  r1 leaves at most 2 of 2
+Probe score  r2 leaves at most 2 of 2
+Probe score  r3 leaves at most 2 of 2
+Probe score  r4 leaves at most 1 of 2
+Probe score  r6 leaves at most 2 of 2
+Probe score  r7 leaves at most 1 of 2
+Selected     r4 after r5
+Prediction   fifo  [00, 00, 00, 01, 00, 00, 00]
+Prediction   oldest  [00, 00, 00, 01, 00, 00, 01]
+Probe        r4 (matches the reference)
+Input        [01, 02, 03, 02, 04, 05, 02]
+Expected     [00, 00, 00, 01, 00, 00, 01]
+Actual       [00, 00, 00, 01, 00, 00, 01]
+After        [01, 02, 03, 02, 04, 05, 02]
+Evidence     challenge-baseline.stdout and challenge-candidate.stdout
+Ruled out    fifo by r4. Predicted [00, 00, 00, 01, 00, 00, 00], observed [00, 00, 00, 01, 00, 00, 01]. First difference at byte 6.
+Still fits   oldest on r4
+
+Decision     reopen after reply 47794cdc7556e12ebf4a517aa7c1682e188e967c3a6b963eb64d8cf882f70d93
+Frozen claim oldest
+Worker claim full-only "Skip refresh on the oldest resident only when the cache is full."
+Probe score  r1 leaves at most 2 of 2
+Probe score  r2 leaves at most 2 of 2
+Probe score  r3 leaves at most 2 of 2
+Probe score  r6 leaves at most 1 of 2
+Probe score  r7 leaves at most 2 of 2
+Selected     r6 after r4
+Prediction   full-only  [00, 00, 01, 00, 00, 01]
+Prediction   oldest  [00, 00, 01, 00, 00, 00]
+Probe        r6 (output differs from the reference)
+Input        [02, 01, 02, 03, 04, 02]
+Expected     [00, 00, 01, 00, 00, 01]
+Actual       [00, 00, 01, 00, 00, 00]
+After        [02, 01, 02, 03, 04, 02]
+Evidence     reopen-baseline.stdout and reopen-candidate.stdout
+Ruled out    full-only by r6. Predicted [00, 00, 01, 00, 00, 01], observed [00, 00, 01, 00, 00, 00]. First difference at byte 5.
+Still fits   oldest on r6
+Consistent   oldest
+Unchecked    r1, r2, r3, r7
+Correctness  REJECTED on observed cases. The policy allows one reopening. Its test is complete.
+Scope        Only a new observation can test worker predictions. Other inputs and root cause remain open.
+
+Frozen probes and expectations in contract.json
+Predictions, decision, parent link and attempts in record.json
+Supplied claim in submission.json, implementation in candidate
+Reference in baseline, checks in evaluator and evaluate.sh
+Tool and diagnostics in version.stdout and <step>.stderr
+At most three research attempts, four probes including the incident and one optional read-only synthesis attempt. One deadline includes downtime. The CLI version is declared. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit. Citation checks do not verify the worker's interpretation or establish a root cause.

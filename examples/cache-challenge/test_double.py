@@ -6,6 +6,7 @@ import unittest
 
 import double
 import lab
+import providers
 
 
 def digits(output):
@@ -50,6 +51,15 @@ def terminal(survivors, last, required=()):
 
 
 class CacheTests(unittest.TestCase):
+    def test_independent_identity_checks_on_the_pre_change_publications(self):
+        pins = lab.HERE.parents[1] / "src/experiment/tests/portable"
+        for version in (7, 8, 9):
+            record = json.loads((pins / f"v{version}-record.json").read_bytes())
+            providers.identities(record)
+            record["investigation"]["run_id"] = "run-" + "0" * 32
+            with self.assertRaisesRegex(ValueError, "research identity"):
+                providers.identities(record)
+
     def test_oracles_and_public_rules(self):
         campaign = tomllib.loads((lab.HERE / "cache.toml").read_text())["investigation"]
         self.assertEqual(campaign["research"]["policy"], "challenge-v1")

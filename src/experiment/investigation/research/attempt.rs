@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::super::{Spec, evidence::Finding, valid_attempt_id};
-use super::{Error, LIMIT, MAX_REPLY, Proposal, Request, digest, proposal::Invalid, worker};
+use super::{
+    Delivery, Error, LIMIT, MAX_REPLY, Proposal, Request, digest, proposal::Invalid, worker,
+};
 use crate::experiment::{
     evaluate::{Contract, Evaluation, Step},
     process::Status,
@@ -129,7 +131,8 @@ impl Attempt {
             started_unix_ms,
             parent_attempt_id: spec.challenges().then(|| context.parent_attempt_id.into()),
             previous_response_id: context.previous_response_id.map(str::to_owned),
-            billed_cost: spec.challenges().then(|| "unknown".into()),
+            billed_cost: (spec.challenges() || spec.format().version == super::PORTABLE)
+                .then(|| "unknown".into()),
             parent_observation_sha256,
             request,
             request_id,
@@ -161,6 +164,10 @@ impl Attempt {
                 done.observation.observed_model.as_deref().unwrap_or("unknown"),
                 worker::Usage::describe(done.observation.usage),
             ));
+
+            if let Some(delivery) = done.delivery {
+                text.push_str(&delivery.audit(&done.observation));
+            }
         }
 
         text
@@ -214,6 +221,12 @@ impl Attempt {
 pub(in crate::experiment) struct Completion {
     pub elapsed_ms: u64,
     pub finished_unix_ms: u64,
+    #[serde(
+        default,
+        deserialize_with = "Delivery::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delivery: Option<Delivery>,
     pub status: Status,
     pub observation: worker::Observation,
     pub disposition: Disposition,
@@ -225,6 +238,7 @@ impl Completion {
         attempt: &Attempt,
         elapsed_ms: u64,
         finished_unix_ms: u64,
+        delivery: Option<Delivery>,
         status: Status,
         observation: worker::Observation,
         disposition: Disposition,
@@ -232,6 +246,7 @@ impl Completion {
         let mut result = Self {
             elapsed_ms,
             finished_unix_ms,
+            delivery,
             status,
             observation,
             disposition,
@@ -247,16 +262,25 @@ impl Completion {
         spec: &Spec,
         deadline_ms: u64,
     ) -> Result<Option<Proposal>, Error> {
-        let model = spec
-            .research
-            .as_ref()
-            .and_then(|p| p.runtime.live())
-            .ok_or_else(inconsistent)?
-            .model;
+        let runtime = &spec.research.as_ref().ok_or_else(inconsistent)?.runtime;
+        let model = runtime.live().ok_or_else(inconsistent)?.model;
 
         if self.response_id != self.identity(&attempt.request_id)?
             || self.finished_unix_ms < attempt.started_unix_ms
-            || !self.observation.valid_codex()
+            || !Delivery::valid(
+                self.delivery,
+                runtime,
+                &self.status,
+                &self.observation,
+                match self.disposition {
+                    Disposition::Failed(cause) => Some(cause),
+                    _ => None,
+                },
+                matches!(
+                    self.disposition,
+                    Disposition::Cancelled | Disposition::Expired
+                ),
+            )
             || matches!(&self.status, Status::Io(text) if text != "worker I/O failed")
         {
             return Err(inconsistent());
@@ -303,7 +327,7 @@ impl Completion {
     }
 
     fn identity(&self, request_id: &str) -> Result<String, Error> {
-        Ok(digest(&serde_json::to_vec(&(
+        let identity = (
             "tho.research.response.v1",
             request_id,
             self.elapsed_ms,
@@ -311,7 +335,14 @@ impl Completion {
             &self.status,
             &self.observation,
             &self.disposition,
-        ))?))
+        );
+
+        let bytes = match self.delivery {
+            None => serde_json::to_vec(&identity)?,
+            Some(delivery) => serde_json::to_vec(&(identity, delivery))?,
+        };
+
+        Ok(digest(&bytes))
     }
 }
 

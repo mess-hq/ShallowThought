@@ -2,6 +2,7 @@
 //! life, and everything else learns from a shared attempt whether one exists.
 
 use std::fs::{File, TryLockError};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::Error;
@@ -10,7 +11,7 @@ use super::Error;
 /// A write that assumes no other owner takes it instead of a bare path.
 pub(in crate::experiment) struct HomeLock {
     dir: PathBuf,
-    _file: File,
+    file: File,
 }
 
 impl HomeLock {
@@ -20,7 +21,7 @@ impl HomeLock {
         match file.try_lock() {
             Ok(()) => Ok(Some(Self {
                 dir: dir.into(),
-                _file: file,
+                file,
             })),
             // Another candidate won or an offline reader still holds a snapshot.
             Err(TryLockError::WouldBlock) => Ok(None),
@@ -30,6 +31,16 @@ impl HomeLock {
 
     pub(in crate::experiment) fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub(in crate::experiment) fn current(&self) -> bool {
+        let Ok(held) = self.file.metadata() else {
+            return false;
+        };
+
+        self.dir
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && (m.dev(), m.ino()) == (held.dev(), held.ino()))
     }
 
     #[cfg(test)]

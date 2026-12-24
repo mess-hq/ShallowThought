@@ -2,17 +2,21 @@
 //! the reference outputs, code, run identity and all execution authority.
 
 mod attempt;
+mod delivery;
+mod format;
 mod proposal;
 mod request;
 
 pub(in crate::experiment) use attempt::{Attempt, Completion, Context, Disposition, FailureKind};
+pub(in crate::experiment) use delivery::Delivery;
+pub(in crate::experiment) use format::{Format, PORTABLE};
 pub(in crate::experiment) use proposal::Proposal;
 pub(super) use request::difference;
 pub(in crate::experiment) use request::{Request, Stage};
 
 use serde::{Deserialize, Serialize};
 
-use super::{COUNT_LIMIT, Error, SAMPLE_LIMIT, TEXT_LIMIT, synthesis};
+use super::{COUNT_LIMIT, Error, SAMPLE_LIMIT, TEXT_LIMIT, count, synthesis};
 use crate::experiment::{
     bundle::{FILE_LIMIT, digest},
     definition::DEFINITION_LIMIT,
@@ -60,7 +64,6 @@ enum Mode {
 // The formats and ceilings one policy fixes. Every site that picks a
 // format reads them here, so a new policy has to state each of them.
 pub(in crate::experiment) struct Terms {
-    pub record_version: u32,
     pub steps: &'static [Step],
     pub request_domain: &'static str,
     pub instructions: &'static str,
@@ -72,7 +75,6 @@ pub(in crate::experiment) struct Terms {
 }
 
 const SINGLE: Terms = Terms {
-    record_version: 7,
     steps: &Step::INVESTIGATION,
     request_domain: "tho.research.request.v1",
     instructions: request::INSTRUCTIONS,
@@ -84,7 +86,6 @@ const SINGLE: Terms = Terms {
 };
 
 const CHALLENGE: Terms = Terms {
-    record_version: 8,
     steps: &Step::CHALLENGE,
     request_domain: "tho.research.request.v2",
     instructions: request::CHALLENGE_INSTRUCTIONS,
@@ -139,9 +140,9 @@ pub(in crate::experiment) struct Policy {
 
 impl Policy {
     pub(super) fn resolve(public: Public, runtime: Option<&Runtime>) -> Result<Self, Error> {
-        let Some(runtime @ Runtime::Codex { .. }) = runtime.filter(|r| r.valid()) else {
+        let Some(runtime) = runtime.filter(|r| r.research().is_some()) else {
             return Err(Error::Invalid(
-                "research requires a Codex environment. Configure environment.toml in ~/.tho (or THO_HOME) or use --environment FILE".into(),
+                "research requires an eligible Codex or Claude Code environment. Configure environment.toml in ~/.tho (or THO_HOME) or use --environment FILE".into(),
             ));
         };
 
@@ -150,7 +151,10 @@ impl Policy {
         }
 
         let terms = public.terms();
-        let synthesis = public.synthesis.map(synthesis::Terms::new);
+        let format = Format::new(&public, runtime.research());
+        let synthesis = public
+            .synthesis
+            .map(|mode| synthesis::Terms::new(mode, format.version));
 
         Ok(Self {
             public,
@@ -175,20 +179,9 @@ impl Policy {
         self.public.terms()
     }
 
-    pub fn record_version(&self) -> u32 {
-        if self.synthesis.is_some() {
-            synthesis::RECORD_VERSION
-        } else {
-            self.terms().record_version
-        }
-    }
-
     // Whether the owner keeps a chain of turns and decisions.
     pub fn challenges(&self) -> bool {
-        match self.public.policy {
-            None => false,
-            Some(Mode::ChallengeV1) => true,
-        }
+        Format::for_policy(Some(self)).challenges()
     }
 
     pub(super) fn validate(&self, question: &str) -> Result<(), Error> {
@@ -213,35 +206,59 @@ impl Policy {
         Ok(())
     }
 
+    pub fn grant(&self) -> String {
+        format!("--allow-provider {}", self.runtime.name())
+    }
+
+    fn calls(&self) -> (usize, usize) {
+        let calls = self.max_attempts + usize::from(self.synthesis.is_some());
+        let checks = self
+            .runtime
+            .policy()
+            .and_then(worker::Policy::check)
+            .map_or(0, |_| calls);
+        (calls, checks)
+    }
+
     pub fn authorization(&self, plan_id: &str) -> serde_json::Value {
+        let (calls, checks) = self.calls();
+        let live = self.runtime.live();
         let mut summary = serde_json::json!({
             "evaluation": format!("--approve-plan {plan_id}"),
-            "research": "--allow-provider codex",
+            "research": self.grant(),
+            "runtime": self.runtime,
+            "record_version": Format::for_policy(Some(self)).version,
             "sends": self.disclosure,
-            "controls": "read-only, ephemeral, no tools",
+            "controls": live.as_ref().map(|l| l.provider.info().controls),
+            "fresh_tool_free_reply": true,
             "max_experiments": self.max_probes,
-            "follow_up": "only after a verified output mismatch, unchanged input and separating predictions",
+            "max_worker_attempts": calls,
+            "max_research_attempts": self.max_attempts,
+            "max_model_calls": calls,
+            "max_login_checks": checks,
+            "max_request_bytes": self.max_request_bytes,
+            "max_reply_bytes": self.max_reply_bytes,
+            "max_explanations": self.max_explanations,
+            "max_prediction_bytes": self.max_prediction_bytes,
+            "max_prose_bytes": self.max_prose_bytes,
+            "output_bytes_per_stream": LIMIT,
+            "login_requirement": live.as_ref().map(|l| l.provider.info().login),
+            "login_check": self.runtime.policy().and_then(worker::Policy::disclosure),
             "login_checked": false, "observed_model": null,
-            "provider_retries": "no application retries, internal transport retries possible"
+            "follow_up": if self.challenges() { CONDITIONS } else { "only after a verified output mismatch, unchanged input and separating predictions" },
+            "provider_retries": "no application retries, internal transport retries possible",
+            "cost": "unknown, no billing cap",
+            "deadline": "one original deadline including downtime",
         });
 
-        if self.challenges() {
-            summary["follow_up"] = CONDITIONS.into();
-            summary["max_worker_attempts"] = self.max_attempts.into();
-            summary["cost"] = "unknown, no billing cap".into();
-            summary["deadline"] = "one original deadline including downtime".into();
-        }
-
         if let Some(terms) = &self.synthesis {
-            summary["max_worker_attempts"] = (self.max_attempts + 1).into();
-            summary["max_research_attempts"] = self.max_attempts.into();
             summary["synthesis"] = serde_json::json!(terms);
         }
 
         summary
     }
 
-    pub(super) fn preview(&self) -> Vec<String> {
+    pub fn preview(&self) -> Vec<String> {
         let (conditions, attempts, phase) = if self.challenges() {
             (
                 format!("challenge-v1. {CONDITIONS}"),
@@ -265,22 +282,38 @@ impl Policy {
                 "Limits       {attempts}, {MAX_REQUEST} request bytes, {MAX_REPLY} reply bytes, {LIMIT} bytes per stream"
             ),
             format!(
-                "Response     v{} abstention or 2–{COUNT_LIMIT} {phase}explanations with citations and exact predictions up to {SAMPLE_LIMIT} bytes each",
+                "Response     v{} abstention or 2–{COUNT_LIMIT} {phase}explanations with citations, prose up to {MAX_PROSE} bytes and exact predictions up to {SAMPLE_LIMIT} bytes each",
                 self.response_version
             ),
-            "Approval     --allow-provider codex with this environment (login unchecked)".into(),
+            format!(
+                "Approval     {} with this environment (login unchecked)",
+                self.grant()
+            ),
         ];
 
-        if self.challenges() {
-            lines.push(format!("Checks       One version check and at most {} distinct probes including the incident. One deadline includes downtime.", self.max_probes));
-            lines.push("Limits       Internal retries and billed cost unknown. No billing cap or fallback. Separate directories do not guarantee isolation.".into());
-        }
+        let (calls, checks) = self.calls();
+        lines.push(format!("Checks       One version check and at most {} distinct probes including the incident. One deadline includes downtime.", self.max_probes));
+        lines.push(format!(
+            "Provider     At most {} and {}. Evidence v{}.",
+            count(calls, "model call"),
+            count(checks, "private login check"),
+            Format::for_policy(Some(self)).version
+        ));
+        lines.push("Limits       Internal retries and billed cost unknown. No billing cap or fallback. Separate directories do not guarantee isolation.".into());
 
         if let Some(live) = self.runtime.live() {
+            let info = live.provider.info();
             lines.push(format!(
-                "Worker       Codex CLI {} (declared), model {}, read-only, ephemeral, no tools or application retries",
-                live.cli_version, live.model
+                "Worker       {}, CLI {} (declared), {}. Fresh, no tools or application retries.",
+                self.runtime.description(),
+                live.cli_version,
+                info.controls
             ));
+            lines.push(format!("Login        {} (unchecked)", info.login));
+
+            if let Some(check) = live.policy.and_then(worker::Policy::disclosure) {
+                lines.push(format!("Check        {check}"));
+            }
         }
 
         if let Some(terms) = &self.synthesis {

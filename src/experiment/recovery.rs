@@ -68,7 +68,11 @@ pub(super) fn run_local(
     cancel: &AtomicBool,
     checked: bool,
     path: &std::ffi::OsStr,
-    research: Option<(&str, &worker::Launch)>,
+    research: Option<(
+        &str,
+        &super::service::HomeLock,
+        &super::definition::ResearchGrant,
+    )>,
 ) -> Result<String, Error> {
     let mut runner = None;
     execute(
@@ -78,13 +82,14 @@ pub(super) fn run_local(
         checked,
         || process::context(path),
         |guard, phase, deadline| {
-            let Some((owner, launch)) = research else {
+            let Some((owner, home, grant)) = research else {
                 return phase.without_grant(guard);
             };
             let worker = worker::ReadOnlyWorker {
                 store,
                 owner,
-                launch,
+                home,
+                grant,
                 path,
                 cancel,
                 deadline,
@@ -163,7 +168,7 @@ pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
 
     if journal
         .investigation()
-        .is_some_and(|spec| spec.version() == 9)
+        .is_some_and(|spec| spec.format().brief())
         && journal.synthesis.as_ref().is_none_or(|s| !s.settled())
     {
         if journal.publication.is_some() {

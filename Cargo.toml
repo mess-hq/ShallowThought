@@ -25,7 +25,8 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled"] 
 rustix = { version = "1", features = ["fs", "process", "event", "net", "termios"] }
 serde = { version = "1", features = ["derive"] }
 # Preserve the exact structured response inside a provider envelope for replay.
-serde_json = { version = "1", features = ["raw_value"] }
+# A CLI estimate is part of the response ID and must survive every JSON reload.
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 sha2 = "0.11"
 signal-hook = { version = "0.3", default-features = false }
 tempfile = "3"

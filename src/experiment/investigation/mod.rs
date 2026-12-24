@@ -94,16 +94,12 @@ pub(super) struct Spec {
 }
 
 impl Spec {
-    pub fn version(&self) -> u32 {
-        self.research
-            .as_ref()
-            .map_or(6, research::Policy::record_version)
+    pub fn format(&self) -> research::Format {
+        research::Format::for_policy(self.research.as_ref())
     }
 
     pub fn challenges(&self) -> bool {
-        self.research
-            .as_ref()
-            .is_some_and(research::Policy::challenges)
+        self.format().challenges()
     }
 
     pub fn validate(&self, contract: &Contract) -> Result<(), Error> {
@@ -186,6 +182,11 @@ impl Spec {
 
 fn predictions<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Predictions>, D::Error> {
     unique::nested(de).map(Some)
+}
+
+fn count(n: usize, noun: &str) -> String {
+    let suffix = if n == 1 { "" } else { "s" };
+    format!("{n} {noun}{suffix}")
 }
 
 pub(super) fn steps(spec: Option<&Spec>) -> Vec<Step> {

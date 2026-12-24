@@ -175,6 +175,7 @@ fn cancellation_or_late_results_cannot_install_a_second_decision() {
                 s.complete_research(
                     turn,
                     Duration::from_secs(301),
+                    None,
                     Status::Exit(0),
                     Default::default(),
                     Disposition::Accepted {

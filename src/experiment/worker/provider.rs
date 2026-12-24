@@ -7,6 +7,7 @@ mod echo;
 mod profile;
 mod runtime;
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -24,7 +25,7 @@ pub(super) use contract::{Adapter, Invocation, Task, Withheld};
 pub(in crate::experiment) use contract::{Check, Policy};
 use contract::{Place, Preflight};
 pub(in crate::experiment) use profile::{Effort, Installation, Options, Profile};
-pub(in crate::experiment) use runtime::Runtime;
+pub(in crate::experiment) use runtime::{Research, Runtime};
 
 /// What one registered CLI declares before anything is bound to it.
 pub(in crate::experiment) struct Info {
@@ -32,7 +33,7 @@ pub(in crate::experiment) struct Info {
     pub label: &'static str,
     pub grant: &'static str,
     /// The account alone. `Live::login` adds any check its policy requires.
-    pub(super) login: &'static str,
+    pub login: &'static str,
     pub controls: &'static str,
     /// What a person can enter during setup, and where to find it.
     pub version_help: &'static str,
@@ -137,6 +138,36 @@ impl Launch {
         })
     }
 
+    /// Keep the client's login, grant and ceiling when targeting the
+    /// absolute executable resolved from the approved installation.
+    pub(in crate::experiment) fn at(&self, operator: Operator) -> Self {
+        Self {
+            operator,
+            ..self.clone()
+        }
+    }
+
+    /// Recheck directory identity, not directory timestamps or login
+    /// contents. A warm owner's own HOME is never an account selection.
+    pub(in crate::experiment) fn account(&self) -> Result<String, Error> {
+        let mut directories = self.private_dirs();
+        directories.push(self.login.home.clone());
+        let mut ids = Vec::new();
+
+        for directory in directories {
+            match directory.metadata() {
+                Ok(meta) if meta.is_dir() => ids.push(Some((meta.dev(), meta.ino()))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => ids.push(None),
+                _ => return Err(Error::Invalid("cannot confirm login directory".into())),
+            }
+        }
+
+        let variables = self.operator.adapter().environment(&self.login)?;
+        Ok(crate::experiment::bundle::digest(&serde_json::to_vec(&(
+            ids, variables,
+        ))?))
+    }
+
     pub(in crate::experiment) fn private_dirs(&self) -> Vec<PathBuf> {
         self.operator.adapter().private_dirs(&self.login)
     }
@@ -228,21 +259,27 @@ pub(in crate::experiment) fn authorize(
     plan: Option<&Plan>,
     launch: Option<&Launch>,
 ) -> Result<(), Error> {
+    let research = plan.and_then(|p| p.effective.research());
     let selected = plan.and_then(|p| {
         let runtime = p
             .effective
             .assignment
             .as_ref()
             .map(|a| &a.runtime)
-            .or_else(|| p.effective.research().map(|r| &r.runtime))?;
+            .or_else(|| research.map(|r| &r.runtime))?;
         Some((runtime, runtime.live()?, p.effective.max_elapsed_seconds))
     });
     match (selected, launch) {
         (None, None) => Ok(()),
         (Some((runtime, _, ceiling)), Some(request)) if request.matches(runtime, ceiling) => Ok(()),
-        (Some(_), None) if plan.is_some_and(|p| p.effective.research().is_some()) => {
-            Err(Error::ResearchApproval)
+        (Some((runtime, _, _)), None) if research.is_some() => {
+            Err(Error::ResearchGrantRequired(runtime.name()))
         }
+        (Some((runtime, live, _)), Some(_)) if research.is_some() => Err(Error::Invalid(format!(
+            "research requires the matching {} environment and --allow-provider {}",
+            live.provider.info().label,
+            runtime.name()
+        ))),
         (Some((_, live, _)), None) => Err(Error::Invalid(format!(
             "{} generation requires explicit {} and an {}",
             live.provider.info().label,

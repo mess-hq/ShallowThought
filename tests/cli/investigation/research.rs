@@ -1,5 +1,7 @@
 //! Both grants must match the offline preview before a daemon can start.
 
+#[path = "research/providers.rs"]
+mod providers;
 #[path = "research/synthesis.rs"]
 mod synthesis;
 

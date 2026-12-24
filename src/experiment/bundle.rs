@@ -28,8 +28,15 @@ const CODEX_LIMITATIONS: &str = "One Codex CLI generation attempt. The operator 
 
 const LIVE_LIMITATIONS: &str = "One CLI generation attempt. The operator declares the CLI version and requests a model. Runtime controls do not guarantee blind evaluation or a spending cap. The Go evaluator runs with local privileges without a sandbox, network isolation or memory limit. Correctness covers only the specified cases. A timing pair cannot establish a speedup.";
 
-fn investigation_limits(version: u32) -> &'static str {
-    match version {
+fn investigation_limits(format: investigation::research::Format) -> &'static str {
+    match format.version {
+        investigation::research::PORTABLE if format.brief() => SYNTHESIS_LIMITATIONS,
+        investigation::research::PORTABLE if format.challenges() => {
+            "At most three research attempts and four distinct probes, including the incident. Login checks share the original deadline. The CLI version is declared. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit."
+        }
+        investigation::research::PORTABLE => {
+            "At most one research attempt. The login check shares its deadline. The CLI version is declared. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit."
+        }
         9 => SYNTHESIS_LIMITATIONS,
         8 => CHALLENGE_LIMITATIONS,
         7 => RESEARCH_LIMITATIONS,
@@ -479,14 +486,15 @@ impl Bundle {
     }
 
     pub fn include_investigation(&mut self, evidence: InvestigationEvidence) {
-        self.record.version = self
+        let policy = self
             .record
             .plan
             .as_ref()
-            .and_then(|p| p.effective.investigation.as_ref())
-            .map_or(6, investigation::Spec::version);
+            .and_then(|p| p.effective.research());
+        let format = investigation::research::Format::for_policy(policy);
+        self.record.version = format.version;
         self.record.investigation = Some(evidence);
-        self.record.limitations = investigation_limits(self.record.version).into();
+        self.record.limitations = investigation_limits(format).into();
     }
 
     pub fn append(
@@ -697,19 +705,21 @@ impl Saved {
                     && worker::accepted(&evidence.attempts)
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
             }
-            (version @ 6..=9, Some(plan), None) => {
+            (version @ 6..=investigation::research::PORTABLE, Some(plan), None) => {
                 record.investigation.as_ref().is_some_and(|evidence| {
-                    plan.effective
-                        .investigation
-                        .as_ref()
-                        .is_some_and(|spec| spec.version() == version)
+                    let format =
+                        investigation::research::Format::for_policy(plan.effective.research());
+                    format.version == version
                         && plan.plan_id == evidence.approved_plan_id
                         && super::service::run_id(Path::new(&evidence.run_id)).is_some()
-                        && (version == 7 || evidence.research.is_none())
-                        && (version >= 8 || evidence.turns.is_empty())
-                        && (version == 9) == evidence.synthesis.is_some()
-                        && evidence.turns.len() <= investigation::research::MAX_TURNS
-                        && record.limitations == investigation_limits(version)
+                        && format.permits(
+                            evidence.research.is_some(),
+                            evidence.turns.len(),
+                            !evidence.finding.decisions.is_empty(),
+                            evidence.synthesis.is_some(),
+                            true,
+                        )
+                        && record.limitations == investigation_limits(format)
                 })
             }
             _ => false,
@@ -722,7 +732,7 @@ impl Saved {
 
         if !valid
             || record.attempts.len() > investigation::steps(spec).len()
-            || spec.is_some() != matches!(record.version, 6..=9)
+            || spec.is_some() != matches!(record.version, 6..=investigation::research::PORTABLE)
             || record.investigation.is_some() != spec.is_some()
         {
             return Err(Error::Invalid(

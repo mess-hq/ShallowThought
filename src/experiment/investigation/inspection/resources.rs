@@ -1,7 +1,7 @@
 //! Worker elapsed time excludes the local checks and time between attempts.
 
 use super::super::synthesis::Checkpoint;
-use super::{Settled, WIDTH, count};
+use super::{HEIGHT, Settled, WIDTH, count};
 use crate::experiment::worker::Usage;
 
 pub(super) fn summary(
@@ -86,6 +86,11 @@ pub(super) fn summary(
         if tokens.len() + coverage.len() < WIDTH {
             tokens.push(' ');
             tokens.push_str(&coverage);
+        } else if lines.iter().filter(|line| !line.is_empty()).count() + 3 > HEIGHT {
+            // Leave one row for the hint even when there are no spare
+            // blanks. Four attempts give at most two 20-digit totals.
+            tokens =
+                format!("Tokens ({reported} of {total} attempts) {input} input, {output} output");
         } else {
             lines.push(tokens);
             tokens = coverage;
@@ -119,5 +124,9 @@ pub(super) fn details(lines: &mut Vec<String>, attempts: &[Settled<'_>]) {
             "    Observed model {observed}. Usage {}",
             Usage::describe(done.observation.usage)
         ));
+
+        if let Some(delivery) = done.delivery {
+            lines.push(delivery.audit(&done.observation));
+        }
     }
 }

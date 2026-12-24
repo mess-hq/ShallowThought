@@ -95,14 +95,10 @@ fn a_suggestion_is_optional() {
     all_calls(&f);
 }
 
-#[test]
-fn the_widest_claim_and_partial_usage_leave_room_for_each_quoted_line() {
-    let f = enabled();
-    let id = "r".repeat(64);
+pub(super) fn wide_replies(id: &str) -> (Value, Value) {
     let [_, mut challenger, _] = answers();
     challenger["explanations"][0]["id"] = json!(id);
     challenger["explanations"][0]["explanation"] = json!("first\nsecond\t\"quoted\"");
-    reply(&f, "challenge", &challenger);
     let mut value = answer();
     value["answer"] = json!("A".repeat(240));
     value["suggestion"]["check"] = json!("B".repeat(96));
@@ -118,6 +114,15 @@ fn the_widest_claim_and_partial_usage_leave_room_for_each_quoted_line() {
         format!("matched({id},tail)")
     ]);
     value["suggestion"]["citations"] = json!(["observed(start)", "observed(tail)"]);
+    (challenger, value)
+}
+
+#[test]
+fn the_widest_claim_and_partial_usage_leave_room_for_each_quoted_line() {
+    let f = enabled();
+    let id = "r".repeat(64);
+    let (challenger, value) = wide_replies(&id);
+    reply(&f, "challenge", &challenger);
     reply(&f, "synthesis", &value);
 
     for stage in ["propose", "challenge", "reopen", "synthesis"] {

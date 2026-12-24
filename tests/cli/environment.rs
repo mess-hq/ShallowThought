@@ -199,7 +199,10 @@ fn an_explicit_file_replaces_the_default_without_merging_or_reading_it() {
     };
 
     let error = refused(&mut override_with(&["plan", "quoting"]), 1);
-    assert!(error.contains("requires a Codex environment"), "{error}");
+    assert!(
+        error.contains("requires an eligible Codex or Claude Code environment"),
+        "{error}"
+    );
     let grant = [
         "run",
         "quoting",

@@ -46,6 +46,54 @@ bytes. Only the owner chooses a probe.
 | Full only | r5, r4, r6 | full-only | 3 | 9 | 0 | 9 |
 | Planted, reordered menu and r7 renamed a7 | r5, a7, r6 | oldest | 3 | 9 | 0 | 9 |
 
+## Compare both providers
+
+From the repository root, run the same two cache candidates through
+Codex JSONL and the [Claude Code double](../research-follow-up/claude.py)
+with private login checks and structured results. Each uses the same
+[reasoning functions](double.py). An additional quoting run covers the
+single-turn contract. No real provider executable or credentials are used.
+
+```sh
+cargo build --locked --release
+out=$(mktemp -d)
+python3 -B examples/cache-challenge/run.py "$out/cache" --providers
+python3 -B examples/research-follow-up/run.py "$out/quoting" --providers
+cargo test --locked --release --lib cache_go_owner_loss -- --ignored --nocapture --test-threads=1
+cargo test --locked --lib checked::authority::brief_deadline -- --ignored --nocapture
+```
+
+Each row runs once per provider with a separate home, controlled PATH,
+reviewed plan ID and matching named grant. Model calls include the brief.
+The local count includes the Go version check.
+
+| Case | Brief | Codex logins | Claude logins | Model calls | Local checks | Verify launches | Local replay |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Planted | Off | 0 | 3 | 3 | 9 | 0 | 9 |
+| Planted | On | 0 | 4 | 4 | 9 | 0 | 9 |
+| FIFO | Off | 0 | 2 | 2 | 7 | 0 | 7 |
+| FIFO | On | 0 | 3 | 3 | 7 | 0 | 7 |
+| Quoting | Off | 0 | 1 | 1 | 5 | 0 | 5 |
+
+Compare `$out/cache/codex/planted` with `$out/cache/claude/planted` and
+their `brief/planted` siblings. The driver checks each run's identities,
+time limits, observed model, disclosure and native accounting separately.
+It then compares the proposals, predictions, probes, contradiction witnesses,
+survivors, stop, verdict and admitted citations. In the planted case the
+reference match at `r4` contradicts `fifo`. After one reopening at `r6`,
+only `oldest` survives. The FIFO control stops after `r4` with `fifo`.
+The candidate stays rejected in both cases, with or without synthesis.
+
+After removing the original project, settings, doubles and owner state,
+the driver reads each view twice and checks that verification leaves the
+files unchanged. Inspect `run.jsonl`, `summary.txt`, `details.txt`,
+`verbose.txt`, `verified.json` and `replay.jsonl`. Each brief case also
+records six refused edits in `refused.json`, covering provider, version,
+delivery, observation, parent and citation. Replay uses the saved choices
+and only the trusted local checks. These tests establish protocol behavior
+and decision equivalence for the fixture replies. They leave model quality
+and live qualification open.
+
 ## Read the planted result
 
 Start with the default view. Here is one offline run. Worker time varies

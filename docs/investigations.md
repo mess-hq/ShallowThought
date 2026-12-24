@@ -261,7 +261,7 @@ before sharing. Checksums detect damage and cannot establish authorship.
 ## Read a verified result
 
 Copy just the bundle and run `tho verify BUNDLE`. For investigation records
-(v6–v9), the default text starts with the question and the result.
+(v6–v10), the default text starts with the question and the result.
 The [offline cache example](../examples/cache-challenge/README.md#read-the-planted-result)
 shows how a check that **matched** the reference ruled out a worker's
 explanation while the original rejection stood.
@@ -294,7 +294,7 @@ even if a check started.
 
 Supplied predictions (v6) can be tested by the first observation. The
 summary shows what that check ruled out along with any mismatch. A worker
-claim (v7–v9) can only be tested by a later observation with unchanged
+claim (v7–v10) can only be tested by a later observation with unchanged
 input. A frozen choice alone tests nothing. The summary counts each
 tested explanation once. A surviving prediction establishes consistency
 on those checks. The cause remains open.
@@ -413,7 +413,7 @@ downtime. An unconfirmed launch blocks further attempts and the slot.
 JSON readers disagree about which value of a repeated key counts. Each
 prediction, finding and `input_sha256` map must therefore name a key once.
 Verification, replay and recovery refuse a repeat, even with an equal value
-or a different escape spelling. The `input_sha256` rule covers v1–v9 records.
+or a different escape spelling. The `input_sha256` rule covers v1–v10 records.
 `tho` has never written a repeated key, so its own records are unaffected.
 
 Copy just the bundle and run `tho verify BUNDLE --json`. This checks the
@@ -436,24 +436,43 @@ requirements = "Return ten times the input byte. Preserve the input."
 framing = "One unsigned byte in and one unsigned byte out."
 ```
 
+Use a supplied candidate and choose a named `worker` in your
+[private operator settings](#operator-settings). Choose either
+[Codex](#use-one-codex-worker) or [Claude Code](#use-one-claude-code-worker).
 The [offline walkthrough](../examples/research-follow-up/README.md) uses
-real Go and a separate executable double. This mode accepts only a supplied
-candidate and a Codex [operator selection](#use-one-codex-worker). Choose
-a trusted executable and review which program the submitting PATH resolves.
-The plan binds the executable selector by digest, the declared CLI version,
-requested model, controls, disclosure, schema and instruction digests.
-Preview checks neither the installed executable nor the account.
+the same campaign and real Go with both executable doubles.
 
-With the worker configured in your [private default](#operator-settings)
+Review which trusted program the submitting PATH resolves. The plan binds
+the executable selector by digest, declared CLI version, model, effective
+options, controls, disclosure, schema and instruction digests. A research
+preview and validation of a research-only project start no children.
+Project-wide validation also reads any generation assignments' pinned
+baselines with local Git. Neither command checks login. Text and JSON
+give separate maximum counts for model calls and private login checks.
 
 ```sh
+tho validate
+tho validate --json
 tho plan NAME
 tho plan NAME --json
-# Only after reviewing the plan, trusted code and disclosure and approving the provider
-tho run NAME --approve-plan ID --allow-provider codex --out BUNDLE --detach --json
+# After approving this plan and provider, use the exact grant in the preview
+tho run NAME --approve-plan ID --allow-provider PROVIDER --out BUNDLE --detach --json
 ```
 
-To select another file, add the same `--environment FILE` to all three.
+Replace `PROVIDER` with `codex` or `claude`. Add the same `--environment FILE`
+to each command for an explicit selection. Use `--foreground` in place of
+`--detach --json` to wait. To switch, change the selected worker, review the
+new plan ID, then approve a **new run** with its matching grant and output
+directory. One run keeps the same runtime through any challenge and brief.
+Planning permissions and generation grants give no research authority.
+
+Codex starts directly. Before each Claude model call the owner runs one
+private subscription check with no prompt. After confirmation the owner
+checks the run, outstanding request, original approval, executable, login
+context, pause, cancellation and time again before starting the model.
+The [dispatch rules](providers.md#campaign-dispatch-and-recovery) also apply
+to a brief. The CLI version is the operator's declaration. The check does
+not establish isolation, a spending limit or the quality of any answer.
 
 Both the client and the owner check the two approvals. This pairing
 applies only to research. The candidate generation alias `--allow-codex`
@@ -468,8 +487,11 @@ a sandbox, network isolation or memory limit.
    the question unresolved. All three stop before the worker.
 2. On a verified output mismatch with unchanged input, commit that capture
    and the request intent before launching one fresh, ephemeral CLI.
-   Its working directory starts with the [response schema](../src/experiment/investigation/research/response.schema.json).
-   Stdin is the [public JSON request](../src/experiment/investigation/research/request.rs).
+   Codex receives the [response schema](../src/experiment/investigation/research/response.schema.json)
+   as the only file in its working directory. Claude Code receives it via
+   `--json-schema` in an empty working directory. Its prompt-free login
+   check uses a separate directory. The model's stdin carries the
+   [public JSON request](../src/experiment/investigation/research/request.rs).
    It includes the question, requirements and framing (each 1–4,096
    UTF-8 bytes), first probe ID, input, expected, actual and post-call
    bytes, unused IDs and inputs, remaining time and probe count, and reply
@@ -500,7 +522,13 @@ probe. A failed second check also leaves the run unresolved. In each case
 fails, the finding reports insufficient explanations.
 
 Use `tho status RUN_ID --json` to inspect `research.request`, the completion
-and `finding`. The v7 record places these under `investigation`. Request
+and `finding`. The record places these under `investigation`. Codex retains
+v7, v8 and v9 for single, challenge and brief campaigns respectively.
+Claude Code uses [v10 for all three](providers.md#investigation-records-and-recovery).
+Status includes `research_runtime`. A settled checked turn records whether
+the login check failed, delivery was withheld or the model started. An
+authentication error from a started model still counts as a model call.
+A CLI cost estimate is separate from the unknown billed cost. Request
 and response IDs bind the run, plan, deadline, parent attempt and observation,
 worker attempt, handoff time and reply. The plan never absorbs a later
 answer. The record retains the admitted final message, elapsed time, status,
@@ -517,7 +545,7 @@ committed, a worker that cannot start spends the turn. The record says
 
 After a pause or owner loss, inspect the run with the same build. If a
 turn remains unstarted, explicitly renew both grants with
-`tho resume --trust-local --allow-provider codex RUN_ID`. The current default
+`tho resume --trust-local --allow-provider PROVIDER RUN_ID`. The current default
 must still match the approved settings. Otherwise add the original
 `--environment FILE`. After a committed choice, `tho resume --trust-local RUN_ID`
 uses saved inputs without a provider or any operator settings. An uncertain intent blocks redispatch and
@@ -531,7 +559,7 @@ disagreement without calling a worker or changing the test.
 ## Challenge the survivor
 
 For a supplied candidate, add one field to the research table and review
-the new plan. Omitting `policy` keeps the single-turn v7 contract. See
+the new plan. Omitting `policy` keeps the single-turn contract. See
 the [cache walkthrough](../examples/cache-challenge/README.md) for a
 complete offline run.
 
@@ -542,10 +570,10 @@ requirements = "Return ten times the input byte. Preserve the input."
 framing = "One unsigned byte in and one unsigned byte out."
 ```
 
-The v8 plan binds the policy, disclosure, operator selection, v2 request
+The challenge plan binds the policy, disclosure, operator selection, v2 request
 instructions, [response schema](../src/experiment/investigation/research/challenge.schema.json)
 and limits. Use the same approval commands above with the **new** plan
-ID and matching Codex grant. A single-turn approval cannot authorize a
+ID and matching provider grant. A single-turn approval cannot authorize a
 challenge. One slot and one original deadline of at most 300 seconds,
 including downtime, cover at most three sequential worker attempts and
 four distinct probes. That is one Go version check and up to four
@@ -563,8 +591,9 @@ disabled. The same local execution, isolation and cost limits apply.
    fresh explanations if both failed. Stop after the selected test,
    including when every prediction fails.
 
-Each fresh, read-only process starts with only the schema in its working
-directory. Stdin contains `first` and the subsequent verified observations
+Each turn uses a fresh, read-only process with the challenge schema
+supplied [as for one turn](#ask-for-explanations). Stdin contains
+`first` and the subsequent verified observations
 in `history.observations`, including matches. It supplies the public
 rules, unused inputs, stage, remaining limits at handoff, surviving
 claim and outstanding predictions. Each eliminated ID carries its
@@ -586,7 +615,7 @@ reply and choice together before starting a fresh baseline. Only a
 later verified observation tests those predictions.
 
 Inspect `turns` and `finding.decisions` in status JSON or under
-`investigation` in the v8 or v9 record. They preserve the chain of attempts,
+`investigation` in a challenge record. They preserve the chain of attempts,
 public requests, replies, scores, selected inputs and predictions.
 `finding.pending_research` identifies the next worker stage. A reasoned
 abstention, insufficient explanations and exhausted inputs are distinct
@@ -613,7 +642,7 @@ count. Replay repeats only the verified pairs and never calls a worker.
 After owner loss or pause, a committed choice permits
 `tho resume --trust-local RUN_ID` to finish that local pair. If another
 worker becomes necessary, the run pauses. For an unstarted turn, renew
-both grants with `tho resume --trust-local --allow-provider codex RUN_ID`
+both grants with `tho resume --trust-local --allow-provider PROVIDER RUN_ID`
 and the [matching settings](#operator-settings), by default or with the
 original `--environment FILE`. The deadline never resets. An uncertain intent blocks redispatch even
 after expiry. Verification reconstructs each turn from earlier evidence
@@ -635,12 +664,12 @@ requirements = "Return ten times the input byte. Preserve the input."
 framing = "One unsigned byte in and one unsigned byte out."
 ```
 
-Omit `synthesis` to keep v8. The opt-in requires a **new v9 approval**
-and the matching `--allow-provider codex` grant. Inspect `tho plan CAMPAIGN`
+A brief requires `challenge-v1`. Adding it requires a **new plan approval**
+and the matching `--allow-provider PROVIDER` grant. Inspect `tho plan CAMPAIGN`
 and its `--json` view. The plan ID covers the runtime, public disclosure,
 eligibility, limits, instructions and schema digests. The same slot and
 deadline cover up to three research attempts, four probes including the
-incident and one fresh, read-only Codex synthesis attempt. Research gets
+incident and one fresh, read-only synthesis attempt. Research gets
 the full budget. Synthesis gets at most 60 seconds of what remains,
 including downtime. It can consume quota. The application supplies no
 retry, alternate model, tools or further probe. Provider retries and billed
@@ -650,13 +679,14 @@ The owner finishes the assessment and commits a checkpoint first. A
 completed challenge must have tested at least one frozen prediction on
 unchanged input. There may be one, several or zero survivors. A first
 match, mutation, research abstention, incomplete research, unresolved
-result or missing usable test skips the worker. Status and the v9 record
+result or missing usable test skips the worker. Status and the saved record
 give the reason.
 
 ### What a citation means
 
-The worker starts with only the [response schema](../src/experiment/investigation/synthesis/response.schema.json)
-in its workspace. The request carries the public question and rules,
+The approved runtime receives the [brief schema](../src/experiment/investigation/synthesis/response.schema.json)
+as a file for Codex or via `--json-schema` for Claude Code.
+The request carries the public question and rules,
 checked observations in order, attributed claims and their **tested**
 predictions, survivors, the stop reason, remaining uncertainty and the
 response contract. Embedded text is data. There is no source, unchecked
@@ -692,7 +722,7 @@ have finished. The original clock continues while the client is away.
 
 | Last committed state | What happens next |
 | --- | --- |
-| Ready, no intent | A restarted owner has no grant. Use `tho resume --trust-local RUN_ID` for local publication alone. To spend the unstarted attempt, add `--allow-provider codex` with the matching operator settings. |
+| Ready, no intent | A restarted owner has no grant. Use `tho resume --trust-local RUN_ID` for local publication alone. To spend the unstarted attempt, add `--allow-provider PROVIDER` with the matching operator settings. |
 | Intent without confirmed completion | The finding remains visible. An uncertain launch blocks the slot and redispatch, even after expiry. Preserve the journal and scratch for reconciliation. |
 | Settled or publication interrupted | The owner reuses the saved outcome and reconciles the destination without launching another child. |
 
@@ -702,7 +732,7 @@ leaves the completed finding and replay eligibility intact. The summary
 shows the deterministic report and a short reason. Earlier cancellations
 and expiries still stop the investigation.
 
-The v9 record binds the checkpoint to the run, plan, local captures,
+The record binds the checkpoint to the run, plan, local captures,
 research turns and final finding. It stores the request digest, admitted
 reply, requested and observed model, elapsed time, disposition and known
 usage. Invalid messages leave a reason, byte count and digest. Verification

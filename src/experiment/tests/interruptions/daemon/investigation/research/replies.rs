@@ -361,6 +361,7 @@ fn a_worker_that_could_not_start_is_not_reported_as_a_failed_process() {
             &turn,
             done.elapsed_ms,
             done.finished_unix_ms,
+            None,
             status,
             observation,
             Disposition::Failed(FailureKind::Launch),

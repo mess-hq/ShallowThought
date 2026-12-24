@@ -4,12 +4,12 @@ import argparse
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 
 import brief
 import lab
+import providers
 from demo import calls, command, publish
 from prepare import fixture, tools
 
@@ -47,13 +47,9 @@ def check_turns(folder, status, preview, destination):
         request = json.loads(raw)
         worker = json.loads((folder / f"{stage}.json").read_bytes())
         processes.add(worker["pid"])
-        require(worker["files"] == ["response.schema.json"]
-                and worker["schema_sha256"] == policy["schema_sha256"]
-                and worker["stdin_sha256"] == fixture.sha(raw)
+        providers.worker(worker, turn["completion"], policy["runtime"], policy["schema_sha256"])
+        require(worker["stdin_sha256"] == fixture.sha(raw)
                 and request == turn["request"], "wrong handoff")
-        require({"--ephemeral", "read-only", "--no-subagents", "--ignore-user-config",
-                 "--ignore-rules", "--json", "offline-double"}.issubset(worker["argv"]),
-                "unexpected worker arguments")
         require(set(request) == {"version", "question", "requirements", "framing", "first",
                                  "unused", "history", "remaining_ms", "remaining_probes",
                                  "max_reply_bytes", "instructions"}, "unexpected disclosure")
@@ -84,8 +80,7 @@ def check_turns(folder, status, preview, destination):
         done = turn["completion"]
         decision = finding["decisions"][index]
         require(turn["parent_attempt_id"] == status["completed"][2 + 2 * index]["id"]
-                and turn["billed_cost"] == "unknown" and done["observation"]["usage"] is None
-                and done["observation"]["observed_model"] == "offline-double"
+                and turn["billed_cost"] == "unknown"
                 and decision["response_id"] == done["response_id"]
                 and json.loads(done["disposition"]["accepted"]["answer"]) == decision["proposal"],
                 "unexpected provenance")
@@ -152,25 +147,24 @@ def go_calls(preview, probes):
     return expected
 
 
-def investigate(root, control, destination, synthesis=False):
+def investigate(root, control, destination, synthesis=False, provider="codex"):
     env = lab.setup(root, control, synthesis)
+    providers.select(root, provider)
     project = root / "project"
     log = root / "tools/calls.jsonl"
 
     def tho(*args):
         return command(fixture.THO, project, env, *args)
 
-    preview = json.loads(tho("plan", "cache", "--json"))
+    preview = providers.preview(tho, "cache", provider, destination)
     policy = preview["effective"]["investigation"]["research"]
     require(preview["timing"] == "never" and not log.exists()
             and preview["environment_source"] == "home"
             and policy["max_attempts"] == 3 and policy["max_probes"] == 4
-            and policy["public"]["policy"] == "challenge-v1"
-            and policy["runtime"]["codex"]["model"] == "offline-double", "wrong preview")
-    (destination / "plan.txt").write_text(tho("plan", "cache"))
-    status = publish(root, tho, preview, destination, "--allow-provider", "codex",
+            and policy["public"]["policy"] == "challenge-v1", "wrong preview")
+    status = publish(root, tho, preview, destination, "--allow-provider", provider,
                      campaign="cache")
-    (destination / "status.json").write_text(json.dumps(status, indent=2) + "\n")
+    (destination / "status.json").write_text(json.dumps(dict(status, destination="bundle"), indent=2) + "\n")
     if control in ("ambiguous", "none"):
         probes = brief.special_outcome(control, status)
     else:
@@ -183,46 +177,20 @@ def investigate(root, control, destination, synthesis=False):
     if synthesis:
         brief.check_worker(log.parent, control, status, preview, destination)
         expected.append(dict(action="synthesis", stage="synthesis"))
-    require(calls(log) == expected, "unexpected dispatch")
+    require(calls(log) == providers.dispatch(expected, provider), "unexpected dispatch")
     shutil.copytree(root / "bundle", destination / "bundle")
     shutil.copyfile(log, destination / "run.jsonl")
     return status, local
 
 
 def check_views(binary, destination, env, status, log, control):
-    """Read every view twice before replay, with no worker or original project."""
-    bundle = destination / "bundle"
-
-    def snapshot():
-        return {path.name: path.read_bytes() for path in bundle.iterdir()}
-
-    def read(*flags):
-        result = subprocess.run([binary, "verify", "bundle", *flags], cwd=destination,
-                                env=env, capture_output=True, timeout=10)
-        require(result.returncode == 0 and not result.stderr, f"verification failed: {flags}")
-        require(not log.exists() and snapshot() == before, f"verification had effects: {flags}")
-        return result.stdout
-
-    before = snapshot()
-    for name, flags in [("summary.txt", []), ("details.txt", ["--details"]),
-                        ("verbose.txt", ["--verbose"]), ("verified.json", ["--json"])]:
-        output = read(*flags)
-        require(output == read(*flags), f"unstable verification: {name}")
-        (destination / name).write_bytes(output)
-
-    record = json.loads((destination / "verified.json").read_bytes())
+    record = providers.views(binary, destination, env, status, log)
     finding = status["finding"]
-    require(record == json.loads(before["record.json"])
-            and record["investigation"]["finding"] == finding
-            and record["investigation"]["turns"] == status["turns"], "changed record")
-    audit = "VERIFIED — saved evidence only\n".encode() + before["report.txt"].rstrip() + b"\n"
-    require((destination / "verbose.txt").read_bytes() == audit, "changed audit text")
     summary = (destination / "summary.txt").read_text()
     details = (destination / "details.txt").read_text()
     if "synthesis" in status:
         brief.check_summary(control, status, record, summary, details)
         return
-    require(record["version"] == 8, "changed evidence version")
     rows = finding["observations"]
     mismatches = sum(row["actual"] != row["expected"] for row in rows)
     survivor, = finding["survivors"]
@@ -244,7 +212,7 @@ def check_views(binary, destination, env, status, log, control):
                 f'Only "{survivor}" still fits ({tests} prediction', f'Worker claim\n  "{claim}"',
                 f"{ruled_out + 1} explanations tested · {ruled_out} ruled out · 1 still fits",
                 stop, "Root cause unconfirmed",
-                f"{len(finding['unchecked'])} inputs unchecked", "Token usage unknown",
+                f"{len(finding['unchecked'])} inputs unchecked", providers.tokens(status, len(status["turns"])),
                 f"{elapsed // 1000}.{elapsed % 1000:03} s", "Billed cost unknown",
             ]), "wrong summary or exceeds one screen")
     require(details.startswith(summary.rsplit("Use --details", 1)[0]), "changed conclusion")
@@ -265,7 +233,10 @@ def check_copy(root, control, destination, status, expected):
     env = {"HOME": str(root), "PATH": tools(root / "tools")}
     log = root / "tools/calls.jsonl"
     check_views(binary, destination, env, status, log, control)
-    require(not (root / ".tho").exists(), "verification created private state")
+    if control in ("planted", "fifo") and "synthesis" in status:
+        providers.reject_edits(binary, root, destination, env, log)
+    require(not (root / ".tho").exists() and not (root / "tools/research-double").exists(),
+            "unexpected private state or worker")
     replay = command(binary, destination, env, "replay", "--trust-local", "bundle")
     require("REPLAY AGREES" in replay and calls(log) == expected and not (root / ".tho").exists(),
             "wrong replay calls or private state")
@@ -273,19 +244,26 @@ def check_copy(root, control, destination, status, expected):
     (destination / "replay.txt").write_text(replay)
     finding = status["finding"]
     extra = int("synthesis" in status)
-    print(f"v{8 + extra} {control}  {finding['stop_reason']}  {finding['correctness']}  "
+    provider = status["research_runtime"]["runtime"]
+    logins = sum(e["action"] == "login" for e in calls(destination / "run.jsonl"))
+    print(f"{provider} {control}  {finding['stop_reason']}  {finding['correctness']}  "
           f"ruled out {finding['contradicted_by']}  fits {finding['survivors']}  "
-          f"{len(expected)} Go + {len(status['turns'])} research + {extra} synthesis / 0 verify / "
+          f"{len(expected)} Go + {logins} login + {len(status['turns'])} research + {extra} synthesis / 0 verify / "
           f"{len(expected)} Go replay", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="new directory for offline results")
-    parser.add_argument("--synthesis", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--providers", action="store_true",
+                       help="compare Codex and Claude on planted and FIFO with and without a brief")
+    modes.add_argument("--synthesis", action="store_true",
                         help="also run the v9 explanations and failure controls")
     args = parser.parse_args()
     output = args.destination.resolve()
+    if args.providers:
+        return compare_providers(output)
     original = run_cases(output, lab.CONTROLS, False)
     if args.synthesis:
         outcomes = run_cases(output / "brief", brief.CONTROLS, True)
@@ -295,7 +273,27 @@ def main():
                     f"synthesis changed the investigation for {name}")
 
 
-def run_cases(output, controls, synthesis):
+def compare_providers(output):
+    output.mkdir(mode=0o700)
+    controls = ("planted", "fifo")
+    for provider in ("codex", "claude"):
+        folder = output / provider
+        original = run_cases(folder, controls, False, provider)
+        outcomes = run_cases(folder / "brief", controls, True, provider)
+        for name in controls:
+            require(brief.comparable(outcomes[name]) == brief.comparable(original[name]),
+                    f"synthesis changed {name} for {provider}")
+    for name in controls:
+        for mode in (Path(), Path("brief")):
+            records = [json.loads((output / p / mode / name / "verified.json").read_bytes())
+                       for p in ("codex", "claude")]
+            providers.compare(*records)
+            a, b = [brief.comparable(r["investigation"]["finding"]) for r in records]
+            require(a == b, f"provider changed {name} evidence or decisions")
+    print("Both protocols agree on predictions, choices, contradictions, survivors, stops and citations.")
+
+
+def run_cases(output, controls, synthesis, provider="codex"):
     output.mkdir(mode=0o700)
     results = {}
     for control in controls:
@@ -303,7 +301,7 @@ def run_cases(output, controls, synthesis):
         destination.mkdir(mode=0o700)
         root = Path(tempfile.mkdtemp(prefix="st2e-", dir="/tmp")).resolve()
         try:
-            status, expected = investigate(root, control, destination, synthesis)
+            status, expected = investigate(root, control, destination, synthesis, provider)
         except BaseException:
             print(f"Preserved {root}. Inspect with THO_HOME={root / '.tho'} before retrying.",
                   file=sys.stderr)
@@ -314,6 +312,8 @@ def run_cases(output, controls, synthesis):
         results[control] = status["finding"]
     planted = results["planted"]
     for control, count in (("fifo", 2), ("full-only", 3)):
+        if control not in results:
+            continue
         other = results[control]
         require(planted["observations"][:count] == other["observations"][:count]
                 and [d["selection"]["probe"] for d in planted["decisions"][:count]]

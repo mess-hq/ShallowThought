@@ -159,10 +159,35 @@ fn approval_covers_the_reviewed_inputs_predictions_and_budget_before_startup() {
     let approved = plan["plan_id"].as_str().unwrap();
     let submit = [&base[..], &["--approve-plan", approved]].concat();
 
-    for flag in [&["--allow-provider", "claude"][..], &["--allow-codex"]] {
-        let args = [&submit[..], &["--environment", "unused"], flag].concat();
-        assert_eq!(offline(root, &args).status.code(), Some(2));
+    // A real, matching operator selection cannot extend a fixed-prediction plan.
+    for (provider, settings) in [
+        (
+            "claude",
+            include_str!("../../examples/research-follow-up/claude.toml"),
+        ),
+        (
+            "codex",
+            include_str!("../../examples/research-follow-up/operator.toml"),
+        ),
+    ] {
+        fs::write(root.join("operator.toml"), settings).unwrap();
+        let flags = [
+            "--environment",
+            "operator.toml",
+            "--allow-provider",
+            provider,
+        ];
+        let output = offline(root, &[&submit[..], &flags].concat());
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("only research campaigns"));
     }
+
+    assert_eq!(
+        offline(root, &[&submit[..], &["--allow-codex"]].concat())
+            .status
+            .code(),
+        Some(2)
+    );
 
     for (name, change) in [
         (

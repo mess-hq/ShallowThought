@@ -183,6 +183,12 @@ impl Observation {
             && self.usage.is_none_or(Usage::valid)
     }
 
+    pub fn valid_research(&self, runtime: &super::Runtime) -> bool {
+        self.valid_for(runtime)
+            && (!matches!(runtime, super::Runtime::Claude { .. })
+                || super::claude::reply_observation(self))
+    }
+
     pub fn cost(&self) -> String {
         self.estimated_cost_usd
             .as_ref()

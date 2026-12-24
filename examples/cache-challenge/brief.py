@@ -4,6 +4,7 @@ import json
 import shutil
 
 import lab
+import providers
 from prepare import fixture
 
 
@@ -75,9 +76,8 @@ def check_worker(folder, control, status, preview, destination):
     require(request == expected and len(raw) <= terms["max_request_bytes"]
             and fixture.sha(request["instructions"].encode()) == terms["instructions_sha256"],
             "synthesis disclosure, instructions or evidence changed")
-    require(worker["files"] == ["response.schema.json"]
-            and worker["schema_sha256"] == terms["schema_sha256"]
-            and worker["stdin_sha256"] == attempt["request_sha256"] == fixture.sha(raw)
+    providers.worker(worker, done, policy["runtime"], terms["schema_sha256"])
+    require(worker["stdin_sha256"] == attempt["request_sha256"] == fixture.sha(raw)
             and all(worker["pid"] != json.loads(path.read_bytes())["pid"]
                     for path in destination.glob("*.json") if path.stem in
                     ("propose", "challenge", "reopen"))
@@ -87,8 +87,8 @@ def check_worker(folder, control, status, preview, destination):
             and attempt["deadline_unix_ms"] == min(status["deadline_unix_ms"],
                                                   attempt["started_unix_ms"] + 60000)
             and checkpoint["recorded_unix_ms"] <= attempt["started_unix_ms"]
-            and attempt["requested_model"] == "offline-double" and attempt["billed_cost"] == "unknown"
-            and done["observation"]["usage"] is None, "wrong provenance")
+            and attempt["requested_model"] == providers.MODELS[policy["runtime"]["runtime"]]
+            and attempt["billed_cost"] == "unknown", "wrong provenance")
     result = done["disposition"]
     if control == "quota":
         require(result == {"failed": "quota"}, "missing quota failure")
@@ -107,7 +107,7 @@ def check_worker(folder, control, status, preview, destination):
 
 def check_summary(control, status, record, text, details):
     checkpoint = status["synthesis"]
-    require(record["version"] == 9 and record["investigation"]["synthesis"] == checkpoint,
+    require(record["investigation"]["synthesis"] == checkpoint,
             "synthesis changed on publication")
     attempt = checkpoint["state"]["attempt"]
     elapsed = sum(t["completion"]["elapsed_ms"] for t in [*status["turns"], attempt])
@@ -116,7 +116,7 @@ def check_summary(control, status, record, text, details):
             and details.startswith(text.rsplit("Use --details", 1)[0])
             and f"{n} research attempt" in text and "1 synthesis attempt" in text
             and f"{elapsed // 1000}.{elapsed % 1000:03} s total" in text
-            and "Billed cost unknown" in text and "Token usage unknown" in text
+            and "Billed cost unknown" in text and providers.tokens(status, n + 1) in text
             and "Candidate   REJECTED" in text and "Research    COMPLETE" in text
             and "Evidence    VERIFIED" in text and "Worker claim" in details,
             f"wrong summary, resources or screen size for {control}")
