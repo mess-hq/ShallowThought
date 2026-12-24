@@ -2,10 +2,12 @@
 
 use std::fs;
 use std::num::NonZeroU64;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
+use super::super::admission::InvalidAttempt;
+use super::super::evidence::Evidence;
 use super::super::policy::CEILINGS;
 use super::super::record::{Cleanup, Limits, Phase, Record, Status};
 use super::super::{Built, Ran};
@@ -15,28 +17,26 @@ use crate::experiment::bundle::digest;
 
 const SOURCE: &str = "exit 0";
 
-fn refused(record: &Record, refusal: Option<&String>, status: Status, reason: &str) {
+fn refused(record: &Record, evidence: &Evidence, status: Status, reason: &str) {
     assert_eq!(
         ending(record),
         (status, None, Cleanup::NotStarted),
         "{reason}"
     );
     assert_eq!((record.elapsed_ms, record.cpu_ms), (0, None));
-    assert!(refusal.unwrap().contains(reason), "{refusal:?}");
+    let refusal = evidence.refusal.as_ref().unwrap();
+    assert!(refusal.contains(reason), "{refusal}");
+    // Nothing was held to anything, so nothing may read as if it had been.
+    assert_eq!((&evidence.boundary, evidence.effective), (&None, None));
 }
 
 fn no_build(built: &Built, status: Status, reason: &str) {
-    refused(
-        &built.record,
-        built.evidence.refusal.as_ref(),
-        status,
-        reason,
-    );
+    refused(&built.record, &built.evidence, status, reason);
     assert!(built.artifact.is_none() && built.record.artifact_sha256.is_none());
 }
 
 fn no_run(ran: &Ran, status: Status, reason: &str) {
-    refused(&ran.record, ran.evidence.refusal.as_ref(), status, reason);
+    refused(&ran.record, &ran.evidence, status, reason);
 }
 
 #[test]
@@ -113,16 +113,54 @@ fn a_missing_control_refuses_its_own_phase() {
 }
 
 #[test]
+fn a_host_that_cannot_prepare_a_launch_is_unavailable() {
+    let mut bench = Bench::new(&[SOURCE]);
+    // A link where the identified toolchain had a plain file.
+    let archive = bench.root.path().join("toolchain/std/fmt.a");
+    fs::remove_file(&archive).unwrap();
+    symlink("/dev/null", &archive).unwrap();
+    let built = bench.build("b1", SOURCE);
+    no_build(&built, Status::Unavailable, "cannot prepare the launch");
+    assert_eq!(bench.launches(), 0);
+}
+
+#[test]
 fn a_launcher_that_fails_is_not_mistaken_for_the_program() {
-    let source = "echo plausible; echo 'cannot apply the policy' >&2; exit 0";
+    // Neither its answer nor its volume may count as the program's.
+    for source in [
+        "echo plausible; echo 'cannot apply the policy' >&2; exit 0",
+        "echo 'cannot apply the policy' >&2; printf '%05000d' 0",
+    ] {
+        let mut bench = Bench::new(&[source]);
+        let artifact = bench.artifact("b1", source);
+        bench.runner.backend.unlaunched.set(Some(0));
+        let ran = bench.run("r1", &artifact, "{}");
+        no_run(&ran, Status::Unavailable, "cannot apply the policy");
+        assert_eq!(
+            (&ran.record.stdout[..], ran.record.truncated),
+            (&b""[..], false)
+        );
+        assert_eq!(ran.evidence.launches[0].reached, Some(false));
+        let built = bench.build("b2", source);
+        no_build(&built, Status::Unavailable, "before the program: exit 0");
+    }
+}
+
+#[test]
+fn a_linker_that_cannot_start_leaves_the_compiler_on_record() {
+    let source = "#compile echo compiled\n#link echo no room >&2; exit 71";
     let mut bench = Bench::new(&[source]);
-    let artifact = bench.artifact("b1", source);
-    bench.runner.backend.unlaunched.set(true);
-    let ran = bench.run("r1", &artifact, "{}");
-    no_run(&ran, Status::Unavailable, "cannot apply the policy");
-    assert_eq!(ran.record.stdout, b"");
-    let built = bench.build("b2", source);
-    no_build(&built, Status::Unavailable, "before the program: exit 0");
+    bench.runner.backend.unlaunched.set(Some(2));
+    let built = bench.build("b1", source);
+    let ended = (Status::IoError, None, Cleanup::Confirmed);
+    assert_eq!(ending(&built.record), ended);
+    assert_eq!(built.record.stdout, b"compiled\n");
+    assert_eq!(built.record.stderr, b"");
+    assert!(built.artifact.is_none());
+    let reached: Vec<_> = built.evidence.launches.iter().map(|l| l.reached).collect();
+    assert_eq!(reached, [Some(true), Some(false)]);
+    let refusal = built.evidence.refusal.unwrap();
+    assert!(refusal.contains("exit 71. no room"), "{refusal}");
 }
 
 #[test]
@@ -206,20 +244,21 @@ fn unenforceable_limits_are_refused() {
 }
 
 #[test]
-fn an_attempt_id_is_spent_once() {
+fn an_attempt_id_yields_one_record_at_most() {
     let mut bench = Bench::new(&[SOURCE]);
     let artifact = bench.artifact("a1", SOURCE);
+    bench.pins.policy = "earlier".into();
+    let refused = bench.build("a2", SOURCE);
+    assert_eq!(refused.record.attempt, "a2");
+    bench.pins = bench.runner.installed();
     let launches = bench.launches();
-    no_run(
-        &bench.run("a1", &artifact, "{}"),
-        Status::Unavailable,
-        "attempt ID",
-    );
-    no_run(
-        &bench.run("", &artifact, "{}"),
-        Status::Unavailable,
-        "attempt ID",
-    );
+
+    // Used by a build, used by a refusal, and never usable at all.
+    for attempt in ["a1", "a2", "", &"a".repeat(129)] {
+        let ran = bench.run_as(attempt, &artifact, "{}", |_| {});
+        assert_eq!(ran.unwrap_err(), InvalidAttempt, "{attempt}");
+    }
+
     assert_eq!(bench.launches(), launches);
 }
 
@@ -234,16 +273,20 @@ fn only_the_named_build_and_its_exact_bytes_can_run() {
 
     // Identical bytes from another build are still another build.
     assert_eq!(first.sha256, same.sha256);
-    let ran = bench.run_as("r1", &same, "{}", |claims| claims.build = "b1".into());
+    let ran = bench
+        .run_as("r1", &same, "{}", |claims| claims.build = "b1".into())
+        .unwrap();
     no_run(&ran, Status::Unavailable, "another build");
     let sha256 = first.sha256.clone();
     let ran = bench.run_as("r2", &second, "{}", |claims| {
         claims.artifact_sha256 = sha256
     });
+    let ran = ran.unwrap();
     no_run(&ran, Status::Unavailable, "another build");
     let ran = bench.run_as("r3", &first, "{}", |claims| {
         claims.input_sha256 = digest(b"[]")
     });
+    let ran = ran.unwrap();
     no_run(&ran, Status::Unavailable, "input bytes do not match");
 
     let mut stranger = Bench::new(&[SOURCE]);

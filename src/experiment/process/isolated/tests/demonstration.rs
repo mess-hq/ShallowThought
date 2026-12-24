@@ -218,6 +218,8 @@ fn a_run_is_bounded(stage: &mut Stage) {
         ("cpu", 0, LIMITED),
         ("memory", 16, CLEAN),
         ("memory", 256, LIMITED),
+        ("reusable", 16, CLEAN),
+        ("reusable", 256, LIMITED),
     ] {
         let ran = stage.run(action, &artifact, &ask(action, count), running());
         assert_eq!(ending(&ran.record), expected, "{action} {count}");
@@ -241,6 +243,11 @@ fn a_run_is_bounded(stage: &mut Stage) {
         );
         assert_eq!(ran.evidence.scratch_bytes, Some(4096));
     }
+
+    // The length would not show reserved blocks. The disk space does.
+    let ran = stage.run("reserve", &artifact, &ask("reserve", 1 << 26), running());
+    assert_eq!(ran.record.stdout, b"reserve: operation not permitted\n");
+    assert_eq!(ran.evidence.scratch_allocated, Some(0));
 
     let ran = stage.run("fork", &artifact, &ask("fork", 0), running());
     assert_eq!(ran.record.stdout, b"fork: operation not permitted\n");

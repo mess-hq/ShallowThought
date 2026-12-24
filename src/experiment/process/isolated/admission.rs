@@ -26,8 +26,6 @@ pub(super) enum Refusal {
     Deadline,
     #[error("cleanup of attempt {0} is unknown")]
     Blocked(String),
-    #[error("the attempt ID is empty, too long or already used")]
-    Attempt,
     #[error("the {0} bytes do not match their digest")]
     Digest(&'static str),
     #[error("the {0} is too large")]
@@ -58,11 +56,16 @@ impl Refusal {
         match self {
             Self::Cancelled => Status::Cancelled,
             Self::Deadline => Status::Timeout,
-            Self::Host(_) => Status::IoError,
             _ => Status::Unavailable,
         }
     }
 }
+
+/// A request without a record. One written under a used ID would contradict
+/// the attempt that already has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("the attempt ID is empty, too long or already used")]
+pub(super) struct InvalidAttempt;
 
 /// The versions the host selected. A record repeats them even on refusal.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -89,9 +92,9 @@ impl Pins {
     }
 }
 
-pub(super) fn attempt(id: &str) -> Result<(), Refusal> {
+pub(super) fn attempt(id: &str) -> Result<(), InvalidAttempt> {
     if id.is_empty() || id.len() > MAX_ATTEMPT {
-        return Err(Refusal::Attempt);
+        return Err(InvalidAttempt);
     }
 
     Ok(())

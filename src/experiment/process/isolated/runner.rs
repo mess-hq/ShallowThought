@@ -10,11 +10,13 @@ use std::sync::Arc;
 
 use tempfile::{NamedTempFile, TempDir};
 
-use super::admission::{self, MAX_INPUT, MAX_SOURCE, Pins, RUNNER, Refusal, effective, live};
+use super::admission::{
+    self, InvalidAttempt, MAX_INPUT, MAX_SOURCE, Pins, RUNNER, Refusal, effective, live,
+};
 use super::artifact::{Artifact, Origin};
 use super::backend::Backend;
 use super::evidence::{Evidence, describe};
-use super::phase::{Attempt, Outcome, Step};
+use super::phase::{Admitted, Attempt, Outcome, Step};
 use super::record::{Cleanup, Limits, Observation, Phase, Record, Subject};
 use super::supervise::End;
 use super::toolchain::{
@@ -62,11 +64,16 @@ impl<B: Backend> Runner<B> {
     }
 
     /// Compile and link one source. Only a clean success returns a handle.
-    pub fn build(&mut self, request: &BuildRequest<'_>, control: &Control<'_>) -> Built {
+    pub fn build(
+        &mut self,
+        request: &BuildRequest<'_>,
+        control: &Control<'_>,
+    ) -> Result<Built, InvalidAttempt> {
+        self.spend(request.attempt)?;
         let source_sha256 = digest(request.source);
         let result = self
             .admit_build(request, &source_sha256, control)
-            .and_then(|limits| self.compile(request, &source_sha256, limits, control));
+            .and_then(|admitted| self.compile(request, &source_sha256, admitted, control));
         let (outcome, artifact) = result.unwrap_or_else(|refusal| (refused(&refusal), None));
         // Losing track of the build also loses whatever it produced.
         let artifact = artifact.filter(|_| outcome.observation.clean());
@@ -83,19 +90,24 @@ impl<B: Backend> Runner<B> {
             limits: request.limits,
         };
         let (record, evidence) = self.settle(subject, outcome);
-        Built {
+        Ok(Built {
             record,
             evidence,
             artifact,
-        }
+        })
     }
 
     /// Give one input to a fresh instance of the built program.
-    pub fn run(&mut self, request: &RunRequest<'_>, control: &Control<'_>) -> Ran {
+    pub fn run(
+        &mut self,
+        request: &RunRequest<'_>,
+        control: &Control<'_>,
+    ) -> Result<Ran, InvalidAttempt> {
+        self.spend(request.attempt)?;
         let input_sha256 = digest(request.input);
         let outcome = self
             .admit_run(request, &input_sha256, control)
-            .and_then(|limits| self.execute(request, limits, control))
+            .and_then(|admitted| self.execute(request, admitted, control))
             .unwrap_or_else(|refusal| refused(&refusal));
         let subject = Subject {
             phase: Phase::Run,
@@ -110,16 +122,27 @@ impl<B: Backend> Runner<B> {
             limits: request.limits,
         };
         let (record, evidence) = self.settle(subject, outcome);
-        Ran { record, evidence }
+        Ok(Ran { record, evidence })
+    }
+
+    // Even a refused attempt spends its ID, so no two records share one.
+    fn spend(&mut self, attempt: &str) -> Result<(), InvalidAttempt> {
+        admission::attempt(attempt)?;
+
+        if self.attempts.insert(attempt.into()) {
+            Ok(())
+        } else {
+            Err(InvalidAttempt)
+        }
     }
 
     fn admit_build(
-        &mut self,
+        &self,
         request: &BuildRequest<'_>,
         source_sha256: &str,
         control: &Control<'_>,
-    ) -> Result<Limits, Refusal> {
-        self.admit(request.attempt, request.pins, control)?;
+    ) -> Result<Admitted, Refusal> {
+        self.admit(request.pins, control)?;
 
         if request.source.len() > MAX_SOURCE {
             return Err(Refusal::Size("source"));
@@ -147,12 +170,12 @@ impl<B: Backend> Runner<B> {
     }
 
     fn admit_run(
-        &mut self,
+        &self,
         request: &RunRequest<'_>,
         input_sha256: &str,
         control: &Control<'_>,
-    ) -> Result<Limits, Refusal> {
-        self.admit(request.attempt, request.pins, control)?;
+    ) -> Result<Admitted, Refusal> {
+        self.admit(request.pins, control)?;
 
         if request.input.len() > MAX_INPUT {
             return Err(Refusal::Size("input"));
@@ -174,16 +197,9 @@ impl<B: Backend> Runner<B> {
     }
 
     // Checks shared by both phases, cheapest and most decisive first.
-    fn admit(&mut self, attempt: &str, pins: &Pins, control: &Control<'_>) -> Result<(), Refusal> {
+    fn admit(&self, pins: &Pins, control: &Control<'_>) -> Result<(), Refusal> {
         if let Some(earlier) = &self.blocked {
             return Err(Refusal::Blocked(earlier.clone()));
-        }
-
-        admission::attempt(attempt)?;
-
-        // A refused attempt also spends its ID.
-        if !self.attempts.insert(attempt.into()) {
-            return Err(Refusal::Attempt);
         }
 
         live(control)?;
@@ -196,20 +212,23 @@ impl<B: Backend> Runner<B> {
         phase: Phase,
         limits: &Limits,
         control: &Control<'_>,
-    ) -> Result<Limits, Refusal> {
-        self.backend.preflight(phase, self.home.path(), control)?;
+    ) -> Result<Admitted, Refusal> {
+        let boundary = self.backend.preflight(phase, self.home.path(), control)?;
         live(control)?;
-        effective(limits, control)
+        Ok(Admitted {
+            limits: effective(limits, control)?,
+            boundary,
+        })
     }
 
     fn compile(
         &self,
         request: &BuildRequest<'_>,
         source_sha256: &str,
-        limits: Limits,
+        admitted: Admitted,
         control: &Control<'_>,
     ) -> Result<(Outcome, Option<Artifact>), Refusal> {
-        let mut attempt = self.open(Phase::Build, limits, control)?;
+        let mut attempt = self.open(Phase::Build, admitted, control)?;
         attempt.put(SOURCE, request.source).map_err(host)?;
         let imports = self.toolchain.imports().map_err(host)?;
         attempt.put(IMPORTS, imports.as_bytes()).map_err(host)?;
@@ -259,10 +278,10 @@ impl<B: Backend> Runner<B> {
     fn execute(
         &self,
         request: &RunRequest<'_>,
-        limits: Limits,
+        admitted: Admitted,
         control: &Control<'_>,
     ) -> Result<Outcome, Refusal> {
-        let mut attempt = self.open(Phase::Run, limits, control)?;
+        let mut attempt = self.open(Phase::Run, admitted, control)?;
         let last = attempt.launch(Step {
             name: "artifact",
             program: request.artifact.path(),
@@ -279,10 +298,10 @@ impl<B: Backend> Runner<B> {
     fn open<'a>(
         &'a self,
         phase: Phase,
-        limits: Limits,
+        admitted: Admitted,
         control: &'a Control<'a>,
     ) -> Result<Attempt<'a, B>, Refusal> {
-        Attempt::open(&self.backend, control, phase, limits, self.home.path()).map_err(host)
+        Attempt::open(&self.backend, control, phase, admitted, self.home.path()).map_err(host)
     }
 
     // An open descriptor without a name. The program can read these bytes
@@ -295,16 +314,12 @@ impl<B: Backend> Runner<B> {
 
     // The one place that finishes a record. An unknown ending blocks here.
     fn settle(&mut self, subject: Subject, outcome: Outcome) -> (Record, Evidence) {
-        let mut evidence = outcome.evidence;
-        evidence.controls = self.backend.controls();
-        evidence.components = self.backend.components().unwrap_or_default();
-
         if outcome.observation.cleanup == Cleanup::Unknown {
             self.blocked = Some(subject.attempt.clone());
             self.home.disable_cleanup(true);
         }
 
-        (Record::new(subject, outcome.observation), evidence)
+        (Record::new(subject, outcome.observation), outcome.evidence)
     }
 }
 

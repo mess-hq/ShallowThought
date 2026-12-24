@@ -5,7 +5,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -17,7 +17,8 @@ use super::Control;
 use super::admission::{Refusal, live, wall};
 use super::backend::{Backend, Launch, PROGRAM};
 use super::confine::confine;
-use super::evidence::{self, Evidence, describe};
+use super::evidence::{self, Boundary, Evidence, describe};
+use super::policy::resources;
 use super::record::{Cleanup, Limits, Observation, Phase, Status};
 use super::streams::Streams;
 use super::supervise::{Budget, End, settle};
@@ -38,6 +39,13 @@ pub(super) struct Step<'a> {
     pub stdin: Option<File>,
 }
 
+/// A request that passed every check, with what was found out on the way.
+pub(super) struct Admitted {
+    /// As they will be enforced.
+    pub limits: Limits,
+    pub boundary: Boundary,
+}
+
 /// What the record states and what a reviewer needs beside it.
 pub(super) struct Outcome {
     pub observation: Observation,
@@ -49,6 +57,7 @@ pub(super) struct Attempt<'a, B> {
     control: &'a Control<'a>,
     phase: Phase,
     limits: Limits,
+    boundary: Boundary,
     dir: TempDir,
     streams: Streams,
     launches: Vec<evidence::Launch>,
@@ -62,16 +71,17 @@ impl<'a, B: Backend> Attempt<'a, B> {
         backend: &'a B,
         control: &'a Control<'a>,
         phase: Phase,
-        limits: Limits,
+        admitted: Admitted,
         home: &Path,
     ) -> io::Result<Self> {
         Ok(Self {
             backend,
             control,
             phase,
-            limits,
             dir: private_dir(home)?,
-            streams: Streams::new(&limits),
+            streams: Streams::new(&admitted.limits),
+            limits: admitted.limits,
+            boundary: admitted.boundary,
             launches: vec![],
             writable: vec![],
             cpu: Some(Duration::ZERO),
@@ -115,9 +125,9 @@ impl<'a, B: Backend> Attempt<'a, B> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        let used = self.used().map_err(host)?;
+        let (used, _) = self.used().map_err(host)?;
         let scratch = self.limits.scratch_bytes.get().saturating_sub(used);
-        confine(&mut command, scratch).map_err(host)?;
+        confine(&mut command, resources(scratch)).map_err(host)?;
 
         live(self.control)?;
         let start = Instant::now();
@@ -127,15 +137,17 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
     /// Release the phase directory and state what is known.
     pub fn finish(mut self, last: Result<End, Refusal>) -> Outcome {
-        let scratch_bytes = self.used().ok();
-        let mut refusal = last.as_ref().err().map(ToString::to_string);
+        let scratch = self.used().ok();
+        let name = self.dir().file_name().map(|n| n.to_string_lossy().into());
         let (mut status, mut code, mut cleanup) = self.conclude(&last);
 
-        if status == Status::Unavailable && refusal.is_none() {
-            refusal = Some(self.launcher_refusal());
-        }
+        let mut refusal = match &last {
+            Err(refusal) => Some(refusal.to_string()),
+            Ok(end @ End::Unlaunched(_)) => Some(end.to_string()),
+            Ok(_) => None,
+        };
 
-        let (launches, limits) = (self.launches, self.limits);
+        let launches = self.launches;
 
         if cleanup == Cleanup::Unknown {
             self.dir.disable_cleanup(true);
@@ -144,7 +156,9 @@ impl<'a, B: Backend> Attempt<'a, B> {
             (status, code, cleanup) = (Status::Uncertain, None, Cleanup::Unknown);
         }
 
-        let observation = if cleanup == Cleanup::NotStarted {
+        let started = cleanup != Cleanup::NotStarted;
+
+        let observation = if !started {
             Observation::refused(status)
         } else {
             Observation {
@@ -170,11 +184,12 @@ impl<'a, B: Backend> Attempt<'a, B> {
             observation,
             evidence: Evidence {
                 refusal,
-                effective: Some(limits),
+                boundary: started.then_some(self.boundary),
+                effective: started.then_some(self.limits),
                 launches,
-                scratch_bytes,
-                retained: cleanup == Cleanup::Unknown,
-                ..Evidence::default()
+                scratch_bytes: scratch.map(|(bytes, _)| bytes),
+                scratch_allocated: scratch.map(|(_, allocated)| allocated),
+                retained: name.filter(|_| cleanup == Cleanup::Unknown),
             },
         }
     }
@@ -207,15 +222,6 @@ impl<'a, B: Backend> Attempt<'a, B> {
             (true, Cleanup::NotStarted) => (status, None, Cleanup::Confirmed),
             _ => (status, code, cleanup),
         }
-    }
-
-    // The launcher's own words, without the private directory. They are not
-    // program output and stay out of the record.
-    fn launcher_refusal(&self) -> String {
-        let end = self.launches.last().map_or("", |launch| &launch.end);
-        let said = String::from_utf8_lossy(&self.streams.stderr.bytes);
-        let said = said.replace(&*self.dir().to_string_lossy(), "<phase>");
-        format!("{end}. {}", said.trim())
     }
 
     // Launch a fresh copy each time. Hash the copy, not the file it came from.
@@ -251,10 +257,17 @@ impl<'a, B: Backend> Attempt<'a, B> {
         Ok(path)
     }
 
-    fn used(&self) -> io::Result<u64> {
-        self.writable.iter().try_fold(0, |total, name| {
-            Ok(total + fs::symlink_metadata(self.dir().join(name))?.len())
-        })
+    // Bytes written and the disk space behind them.
+    fn used(&self) -> io::Result<(u64, u64)> {
+        /// What the block count of a file is measured in, on any file system.
+        const BLOCK: u64 = 512;
+
+        self.writable
+            .iter()
+            .try_fold((0, 0), |(bytes, disk), name| {
+                let meta = fs::symlink_metadata(self.dir().join(name))?;
+                Ok((bytes + meta.len(), disk + meta.blocks() * BLOCK))
+            })
     }
 
     fn settle(&mut self, name: &'static str, child: Child, now: Instant) -> End {
@@ -265,13 +278,18 @@ impl<'a, B: Backend> Attempt<'a, B> {
             cpu: Duration::from_millis(self.limits.cpu_ms.get()).saturating_sub(spent),
             memory_bytes: self.limits.memory_bytes.get(),
         };
-        let settled = settle(
+        let mut settled = settle(
             self.backend,
             child,
             &budget,
             self.control,
             &mut self.streams,
         );
+
+        // The launcher may quote its arguments back.
+        if let End::Unlaunched(reason) = &mut settled.end {
+            *reason = reason.replace(&*self.dir().to_string_lossy(), "<phase>");
+        }
 
         self.span = Some((start, settled.ended));
         self.cpu = self
@@ -280,6 +298,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             .map(|(spent, usage)| spent + usage.cpu);
         self.launches.push(evidence::Launch {
             program: name,
+            group: settled.group.as_raw_nonzero().get(),
             reached: settled.reached,
             end: settled.end.to_string(),
             cleanup_ms: millis(settled.cleanup),

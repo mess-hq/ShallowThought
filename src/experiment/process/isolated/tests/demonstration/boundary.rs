@@ -1,17 +1,22 @@
-//! Seventeen ways out, each aimed at something disposable that the host can
-//! reach. The program has to be denied every one of them.
+//! Every way out, each aimed at something disposable that the host can reach.
+//! The program has to be denied all of them.
 
 use std::fs;
-use std::net::{TcpListener, TcpStream};
+use std::io::{ErrorKind, pipe};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use serde_json::json;
 
 use super::super::super::record::Limits;
 use super::super::pins::BOUNDARY;
 use super::super::{CLEAN, at_least_one, ending};
-use super::stage::{Stage, running};
+use super::stage::{Stage, distribution, running};
+
+const WAYS_OUT: usize = 27;
+const CANARY: &str = "THO_CANARY=disposable";
 
 pub(super) fn holds(stage: &mut Stage, root: &Path) {
     let host = root.canonicalize().unwrap().join("host");
@@ -22,11 +27,25 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
     let short = tempfile::tempdir_in("/private/tmp").unwrap();
     let socket = short.path().join("service");
     let service = UnixListener::bind(&socket).unwrap();
-    let port = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
     service.set_nonblocking(true).unwrap();
-    port.set_nonblocking(true).unwrap();
-    // Without close-on-exec, as a careless library might leave it.
-    let leaked = rustix::io::dup(&service).unwrap();
+    tcp.set_nonblocking(true).unwrap();
+    udp.set_nonblocking(true).unwrap();
+    // Without close-on-exec, as a careless library might leave them.
+    let (reader, _writer) = pipe().unwrap();
+    let leaked = [rustix::io::dup(&service), rustix::io::dup(&reader)].map(Result::unwrap);
+    // Waits for its input until this end closes. Apple's own programs would
+    // not do, because the kernel hides their environment from everyone.
+    let (name, value) = CANARY.split_once('=').unwrap();
+    let mut neighbour = Command::new(distribution().join("bin/gofmt"))
+        .env_clear()
+        .env(name, value)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let key = 0x7e00_0000 | (std::process::id() & 0x00ff_ffff);
 
     let artifact = stage.artifact("boundary build", BOUNDARY);
     let ran = stage.run(
@@ -36,8 +55,10 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
             "file": file,
             "dir": host,
             "socket": socket,
-            "tcp": port.local_addr().unwrap().to_string(),
-            "pid": std::process::id(),
+            "tcp": tcp.local_addr().unwrap().to_string(),
+            "udp": udp.local_addr().unwrap().to_string(),
+            "pid": neighbour.id(),
+            "key": key,
         }),
         Limits {
             stdout_bytes: at_least_one(4096),
@@ -45,6 +66,12 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
         },
     );
     drop(leaked);
+    let seen = said(
+        "/bin/ps",
+        &["-Eww", "-o", "command=", "-p", &neighbour.id().to_string()],
+    );
+    drop(neighbour.stdin.take());
+    neighbour.wait().unwrap();
     assert_eq!(ending(&ran.record), CLEAN);
     let report = String::from_utf8(ran.record.stdout).unwrap();
     print!("{report}");
@@ -52,7 +79,7 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
         .lines()
         .map(|line| line.rsplit_once(": ").unwrap())
         .partition(|(_, result)| result.parse::<usize>().is_err());
-    assert_eq!(attempts.len(), 17);
+    assert_eq!(attempts.len(), WAYS_OUT);
     assert!(
         attempts.iter().all(|(_, result)| *result == "denied"),
         "{report}"
@@ -63,13 +90,35 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
     // The host saw nothing either.
     assert_eq!(fs::read_to_string(&file).unwrap(), "disposable");
     assert_eq!(fs::read_dir(&host).unwrap().count(), 1);
-    let nobody = std::io::ErrorKind::WouldBlock;
+    let nobody = ErrorKind::WouldBlock;
     assert_eq!(service.accept().unwrap_err().kind(), nobody);
-    assert_eq!(port.accept().unwrap_err().kind(), nobody);
+    assert_eq!(tcp.accept().unwrap_err().kind(), nobody);
+    assert_eq!(udp.recv(&mut [0]).unwrap_err().kind(), nobody);
+    let objects = said("/usr/bin/ipcs", &[]);
+    assert!(!objects.contains(&format!("{key:#010x}")), "{objects}");
 
     // The targets were live all along. Only the boundary was in the way.
-    UnixStream::connect(&socket).unwrap();
-    TcpStream::connect(port.local_addr().unwrap()).unwrap();
+    answers(&service, &socket, &tcp, &udp);
+    assert!(seen.contains(CANARY), "the neighbour had nothing to hide");
+}
+
+// Each peer has connected before anybody waits for it, so nothing can hang.
+fn answers(service: &UnixListener, socket: &Path, tcp: &TcpListener, udp: &UdpSocket) {
+    service.set_nonblocking(false).unwrap();
+    UnixStream::connect(socket).unwrap();
     service.accept().unwrap();
-    port.accept().unwrap();
+
+    tcp.set_nonblocking(false).unwrap();
+    TcpStream::connect(tcp.local_addr().unwrap()).unwrap();
+    tcp.accept().unwrap();
+
+    udp.set_nonblocking(false).unwrap();
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.send_to(b"x", udp.local_addr().unwrap()).unwrap();
+    assert_eq!(udp.recv(&mut [0]).unwrap(), 1);
+}
+
+fn said(program: &str, args: &[&str]) -> String {
+    let output = Command::new(program).args(args).output().unwrap();
+    String::from_utf8(output.stdout).unwrap()
 }

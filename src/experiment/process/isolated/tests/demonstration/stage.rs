@@ -11,13 +11,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use rustix::io::Errno;
 use rustix::process::Pid;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::super::super::admission::{Pins, Refusal};
 use super::super::super::artifact::Artifact;
 use super::super::super::backend::{Backend, Event, Launch, Usage};
-use super::super::super::evidence::{self, Evidence};
+use super::super::super::evidence::{Boundary, Evidence};
 use super::super::super::record::{Limits, Mode, Phase, Record};
 use super::super::super::runner::Runner;
 use super::super::super::seatbelt::Seatbelt;
@@ -48,15 +49,12 @@ impl Backend for Watched {
         Seatbelt.policy()
     }
 
-    fn controls(&self) -> Vec<evidence::Control> {
-        Seatbelt.controls()
-    }
-
-    fn components(&self) -> io::Result<Vec<evidence::Component>> {
-        Seatbelt.components()
-    }
-
-    fn preflight(&self, phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal> {
+    fn preflight(
+        &self,
+        phase: Phase,
+        home: &Path,
+        control: &Control<'_>,
+    ) -> Result<Boundary, Refusal> {
         Seatbelt.preflight(phase, home, control)
     }
 
@@ -70,6 +68,10 @@ impl Backend for Watched {
 
     fn usage(&self, pid: Pid) -> io::Result<Option<Usage>> {
         Seatbelt.usage(pid)
+    }
+
+    fn confirm(&self, killed: Result<(), Errno>, group: Pid) -> io::Result<()> {
+        Seatbelt.confirm(killed, group)
     }
 
     fn observe(&self, event: Event<'_>) {
@@ -133,6 +135,7 @@ impl Stage {
                 deadline: Instant::now() + self.remaining,
             },
         );
+        let built = built.unwrap();
         show(exercise, &built.record, &built.evidence);
         built
     }
@@ -169,6 +172,7 @@ impl Stage {
                 deadline: Instant::now() + self.remaining,
             },
         );
+        let ran = ran.unwrap();
         show(exercise, &ran.record, &ran.evidence);
         ran
     }
@@ -188,8 +192,9 @@ pub(super) fn building() -> Limits {
 
 pub(super) fn running() -> Limits {
     Limits {
-        wall_ms: at_least_one(10_000),
-        cpu_ms: at_least_one(2_000),
+        // A busy host has to reach the CPU limit first.
+        wall_ms: at_least_one(30_000),
+        cpu_ms: at_least_one(500),
         memory_bytes: at_least_one(64 << 20),
         scratch_bytes: at_least_one(4096),
         processes: at_least_one(1),
@@ -198,22 +203,26 @@ pub(super) fn running() -> Limits {
     }
 }
 
+// The record appears as the exact bytes a consumer would get.
 fn show(exercise: &str, record: &Record, evidence: &Evidence) {
-    println!(
-        "{}",
-        json!({ "exercise": exercise, "record": record, "evidence": evidence })
-    );
+    let record = String::from_utf8(record.encode().unwrap()).unwrap();
+    let evidence = serde_json::to_string(evidence).unwrap();
+    println!(r#"{{"exercise":"{exercise}","record":{record},"evidence":{evidence}}}"#);
+}
+
+pub(super) fn distribution() -> PathBuf {
+    DISTRIBUTIONS
+        .map(PathBuf::from)
+        .into_iter()
+        .find(|path| path.join("bin/go").is_file())
+        .expect("the pinned Go release is not installed")
 }
 
 // A trusted step outside both phases. The reviewed `go` command compiles the
 // standard library offline into a private cache. The runner then accepts the
 // result only if every byte matches the pinned identity.
 pub(super) fn prepare(root: &Path) -> Toolchain {
-    let distribution = DISTRIBUTIONS
-        .map(PathBuf::from)
-        .into_iter()
-        .find(|path| path.join("bin/go").is_file())
-        .expect("the pinned Go release is not installed");
+    let distribution = distribution();
     let version = fs::read_to_string(distribution.join("VERSION")).unwrap();
     let release = version.lines().next().unwrap();
     let listed = Command::new(distribution.join("bin/go"))

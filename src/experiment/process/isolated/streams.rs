@@ -96,6 +96,21 @@ impl Streams {
         self.stdout.truncated || self.stderr.truncated
     }
 
+    /// Where both streams stand before a launch.
+    pub fn mark(&self) -> (usize, usize) {
+        (self.stdout.bytes.len(), self.stderr.bytes.len())
+    }
+
+    /// Take back what a launch wrote that never reached its program. Returns
+    /// what it said on stderr. Earlier launches had lost nothing, or this one
+    /// would not have followed.
+    pub fn rewind(&mut self, (stdout, stderr): (usize, usize)) -> Vec<u8> {
+        self.stdout.bytes.truncate(stdout);
+        self.stdout.truncated = false;
+        self.stderr.truncated = false;
+        self.stderr.bytes.split_off(stderr)
+    }
+
     /// Reach the end of both streams once every owned process is gone. A pipe
     /// that stays open has a holder this runner cannot account for.
     pub fn close(&mut self, grace: Duration) -> io::Result<()> {

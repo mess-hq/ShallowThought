@@ -12,6 +12,50 @@
 ; dyld opens the root directory. The Go runtime needs these two values.
 (allow file-read-data (literal "/"))
 (allow sysctl-read (sysctl-name "hw.ncpu") (sysctl-name "hw.pagesize_compat"))
+; The default above does not reach process queries, system calls or kernel
+; routines. Each needs its own denial and a list of what the launcher, the
+; system libraries and the Go runtime cannot do without.
+(deny process-info*)
+(deny syscall-unix)
+(allow syscall-unix (syscall-number
+    SYS_execve SYS_posix_spawn SYS_exit SYS_shared_region_check_np
+    SYS_read SYS_read_nocancel SYS_write SYS_write_nocancel SYS_pread
+    SYS_open SYS_open_nocancel SYS_close SYS_close_nocancel SYS_pipe
+    SYS_fcntl SYS_fcntl_nocancel SYS_fstat64 SYS_stat64 SYS_lstat64
+    SYS_lseek SYS_ftruncate SYS_getdirentries64 SYS_kqueue SYS_kevent
+    SYS_mmap SYS_munmap SYS_mprotect SYS_getentropy
+    SYS_getrlimit SYS_setrlimit
+    SYS_sigaction SYS_sigaltstack SYS_sigreturn
+    SYS___pthread_sigmask SYS___pthread_kill SYS_thread_selfid
+    SYS_bsdthread_register SYS_bsdthread_create SYS_bsdthread_ctl
+    SYS_bsdthread_terminate SYS___semwait_signal SYS___semwait_signal_nocancel
+    SYS_psynch_mutexwait SYS_psynch_mutexdrop SYS_psynch_cvwait
+    SYS_psynch_cvsignal SYS_psynch_cvbroad SYS_psynch_cvclrprepost
+    SYS_ulock_wait SYS_ulock_wait2 SYS_ulock_wake))
+; Reserving disk blocks is not here. The file size limit would not count it.
+(deny system-fcntl)
+(allow system-fcntl (fcntl-command
+    F_GETFD F_SETFD F_GETFL F_SETFL F_DUPFD_CLOEXEC))
+(deny syscall-mach)
+(allow syscall-mach (machtrap-number
+    MSC_task_self_trap MSC_thread_self_trap MSC_host_self_trap
+    MSC_mach_reply_port MSC_mach_msg2_trap MSC_mach_timebase_info_trap
+    MSC__kernelrpc_mach_port_construct_trap
+    MSC__kernelrpc_mach_port_deallocate_trap
+    MSC__kernelrpc_mach_port_mod_refs_trap
+    MSC__kernelrpc_mach_vm_allocate_trap
+    MSC__kernelrpc_mach_vm_deallocate_trap
+    MSC__kernelrpc_mach_vm_map_trap
+    MSC__kernelrpc_mach_vm_protect_trap
+    MSC_semaphore_signal_trap MSC_semaphore_wait_trap
+    MSC_semaphore_timedwait_trap MSC_syscall_thread_switch MSC_swtch_pri))
+; Memory entries are not here. They keep memory the limit no longer counts.
+(deny syscall-mig)
+(allow syscall-mig (kernel-mig-routine
+    host_info host_get_clock_service semaphore_create semaphore_destroy
+    task_info_from_user task_get_special_port_from_user
+    task_restartable_ranges_register task_restartable_ranges_synchronize
+    mach_vm_map_external))
 ; This phase's own files, with one existing file open for writing. Creating,
 ; renaming and unlinking stay denied, so RLIMIT_FSIZE bounds all of scratch.
 (allow file-read* (subpath (param "PHASE")))

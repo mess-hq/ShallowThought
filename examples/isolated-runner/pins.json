@@ -2,12 +2,12 @@
   "pins": {
     "runner": "tho-isolated-1",
     "toolchain": "go1.27.4-darwin-arm64+sha256.117a6249eb6b521dd9e7b343c3370c2faff8bf35871cd30f7d77adffb145803e",
-    "policy": "macos-seatbelt-1+sha256.5b6ad7d7c6bf9be5d248937ec821f36183f9fd3fc741eb5513370ac93e76c689"
+    "policy": "macos-seatbelt-2+sha256.68b83b0defa29f031f7e12d0725a4f66f6d2a3990386bb9970bbacff5dd03cd0"
   },
   "fixtures": {
-    "boundary.go": "8de03b2c469c2d72575217636ec183ace9e6f1fb27a600e3b19291febac619e4",
+    "boundary.go": "a8b3e5de0e4e3a48b97ac1818a196b0dfac5b57436c153b48775fddda62c4580",
     "broken.go": "4a93c0ae29a6eafcfe663b83b00b8e9e1ef93adf56db5a695faa00f2f7432018",
-    "limits.go": "77c5bd94fef45a5be34378ecfd7f07a8f204247fa8b900673c20db3420febe68",
+    "limits.go": "524723a44beaea959e10c22c965f4ffc0d0fef6bd81dfec4507dc4c45d8fbf39",
     "trial.go": "9f3b419baa1ff79f2f1c3caa93e7a93c85c55d2fbd238268513286bdcffec2c5"
   }
 }

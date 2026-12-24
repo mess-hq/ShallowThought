@@ -1,18 +1,30 @@
-//! The boundary as reviewed text. Both platforms check it against its pin, so
-//! a changed rule or build flag needs a new pin before anything can run.
+//! The boundary as reviewed data: the Seatbelt rules, the arguments of the
+//! launcher, the resource limits and the ceilings. The backend launches with
+//! exactly these values and the fingerprint is taken from them, so changing
+//! one needs a new pin on both platforms before anything can run.
 
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
+
+use rustix::process::Resource;
+
+use super::backend::Launch;
 use super::evidence::Control;
 use super::record::Phase;
+use super::supervise::TICK;
 use super::toolchain::recipe;
 use crate::experiment::bundle::digest;
 
-const NAME: &str = "macos-seatbelt-1";
+/// Applies the rules, then becomes the limiter.
+pub(super) const LAUNCHER: &str = "/usr/bin/sandbox-exec";
+/// Applies the memory limit, then becomes the program.
+pub(super) const LIMITER: &str = "/usr/sbin/taskpolicy";
+
+const NAME: &str = "macos-seatbelt-2";
 const BUILD: &str = include_str!("seatbelt/build.sb");
 const RUN: &str = include_str!("seatbelt/run.sb");
-const LAUNCHER: &str = "sandbox-exec -p <profile> taskpolicy -m <MiB> ./program";
-
 const KERNEL: &str = "kernel, Seatbelt policy";
-const SUPERVISOR: &str = "supervisor, sampled every 5 ms and at exit";
+const MIB: u64 = 1024 * 1024;
 
 /// More than any reviewed phase needs: wall and CPU milliseconds, then bytes
 /// of memory and scratch.
@@ -23,18 +35,29 @@ pub(super) const CEILINGS: [(&str, u64); 4] = [
     ("scratch", 256 << 20),
 ];
 
-pub(super) const CONTROLS: &[Control] = &[
-    control("files", KERNEL),
-    control("network", KERNEL),
-    control("processes", KERNEL),
-    control("exec", KERNEL),
-    control("signals to others", KERNEL),
-    control("memory", "kernel, fatal footprint limit"),
-    control("scratch", "kernel, one writable file under RLIMIT_FSIZE"),
-    control("cpu", SUPERVISOR),
-    control("wall", SUPERVISOR),
-    control("output", "supervisor, bounded capture"),
-];
+/// Who holds a workload to each part of the boundary.
+pub(super) fn controls() -> Vec<Control> {
+    let sampled = format!("supervisor, every {} ms and at exit", TICK.as_millis());
+    [
+        ("files", KERNEL),
+        ("network", KERNEL),
+        ("processes", KERNEL),
+        ("exec", KERNEL),
+        ("signals to others", KERNEL),
+        ("queries about others", KERNEL),
+        ("system calls", KERNEL),
+        ("memory", "kernel, fatal footprint limit"),
+        ("scratch", "kernel, one writable file under RLIMIT_FSIZE"),
+        ("cpu", &sampled),
+        ("wall", &sampled),
+        ("output", "supervisor, bounded capture"),
+    ]
+    .map(|(name, enforced_by)| Control {
+        name,
+        enforced_by: enforced_by.into(),
+    })
+    .into()
+}
 
 pub(super) fn profile(phase: Phase) -> &'static str {
     match phase {
@@ -43,14 +66,60 @@ pub(super) fn profile(phase: Phase) -> &'static str {
     }
 }
 
+/// Everything the launcher is given. `program` is the one path that may be
+/// started and `name` is how the limiter finds it.
+pub(super) fn arguments(launch: &Launch<'_>, program: &Path, name: &OsStr) -> Vec<OsString> {
+    let mut paths = vec![
+        ("PROGRAM", program),
+        ("PHASE", launch.dir),
+        ("WRITABLE", launch.writable),
+    ];
+    paths.extend(launch.library.map(|library| ("STD", library)));
+
+    let mut arguments = Vec::new();
+
+    for (parameter, path) in paths {
+        let mut value = OsString::from(parameter);
+        value.push("=");
+        value.push(path);
+        arguments.extend(["-D".into(), value]);
+    }
+
+    let memory = (launch.memory_bytes / MIB).to_string();
+    arguments.extend(["-p", profile(launch.phase), LIMITER, "-m", &memory].map(OsString::from));
+    arguments.push(name.into());
+    arguments.extend(launch.args.iter().cloned());
+    arguments
+}
+
+/// Limits the kernel applies to the process itself.
+pub(super) fn resources(scratch: u64) -> [(Resource, u64); 2] {
+    [(Resource::Fsize, scratch), (Resource::Core, 0)]
+}
+
 pub(super) fn identity() -> String {
     let mut text = format!("{LAUNCHER}\n{}", recipe());
 
-    for profile in [BUILD, RUN] {
-        text.push_str(profile);
+    for phase in [Phase::Build, Phase::Run] {
+        let launch = Launch {
+            phase,
+            dir: Path::new("<phase>"),
+            args: &[],
+            writable: Path::new("<writable>"),
+            library: (phase == Phase::Build).then_some(Path::new("<library>")),
+            memory_bytes: 64 * MIB,
+        };
+
+        for argument in arguments(&launch, Path::new("<program>"), OsStr::new("<name>")) {
+            text.push_str(&format!("{}\n", argument.to_string_lossy()));
+        }
     }
 
-    for control in CONTROLS {
+    for (resource, value) in resources(4096) {
+        text.push_str(&format!("{resource:?}: {value}\n"));
+    }
+
+    for control in controls() {
         text.push_str(&format!("{}: {}\n", control.name, control.enforced_by));
     }
 
@@ -59,8 +128,4 @@ pub(super) fn identity() -> String {
     }
 
     format!("{NAME}+sha256.{}", digest(text.as_bytes()))
-}
-
-const fn control(name: &'static str, enforced_by: &'static str) -> Control {
-    Control { name, enforced_by }
 }

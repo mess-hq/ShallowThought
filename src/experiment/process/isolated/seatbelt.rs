@@ -2,7 +2,7 @@
 //! policy, `taskpolicy` adds a fatal memory limit, then the program replaces
 //! both in the same process. The supervisor holds it to CPU and wall time.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CStr, OsStr};
 use std::fs;
 use std::io;
 use std::mem::{MaybeUninit, size_of};
@@ -17,14 +17,12 @@ use rustix::process::Pid;
 use super::Control;
 use super::admission::{Refusal, live};
 use super::backend::{Backend, Launch, PROGRAM, Usage};
-use super::evidence::{self, describe};
-use super::policy;
+use super::evidence::{Boundary, Component, describe};
+use super::policy::{self, LAUNCHER, LIMITER};
 use super::record::{Mode, Phase};
 use super::toolchain::file_sha256;
 use crate::experiment::private_dir;
 
-const SANDBOX: &str = "/usr/bin/sandbox-exec";
-const LIMITER: &str = "/usr/sbin/taskpolicy";
 /// A system program that opens the files it is given and nothing else.
 const PROBE: &str = "/bin/cat";
 const PROBE_BUDGET: Duration = Duration::from_secs(10);
@@ -41,33 +39,38 @@ impl Backend for Seatbelt {
         policy::identity()
     }
 
-    fn controls(&self) -> Vec<evidence::Control> {
-        policy::CONTROLS.to_vec()
-    }
+    fn preflight(
+        &self,
+        phase: Phase,
+        home: &Path,
+        control: &Control<'_>,
+    ) -> Result<Boundary, Refusal> {
+        let lost = |what: &str, e: io::Error| {
+            Refusal::Enforcement(format!("cannot identify {what}: {}", describe(&e)))
+        };
 
-    fn components(&self) -> io::Result<Vec<evidence::Component>> {
-        [SANDBOX, LIMITER]
-            .into_iter()
-            .map(|name| {
-                Ok(evidence::Component {
-                    name,
-                    sha256: file_sha256(Path::new(name))?,
-                })
-            })
-            .collect()
-    }
-
-    fn preflight(&self, phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal> {
-        for tool in [SANDBOX, LIMITER, PROBE] {
-            let meta = fs::metadata(tool)
-                .map_err(|e| Refusal::Enforcement(format!("{tool}: {}", e.kind())))?;
+        for tool in [LAUNCHER, LIMITER, PROBE] {
+            let meta = fs::metadata(tool).map_err(|e| lost(tool, e))?;
 
             if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
                 return Err(Refusal::Enforcement(format!("{tool} is not a system file")));
             }
         }
 
-        probe(phase, home, control)
+        let mut components = Vec::new();
+
+        for name in [LAUNCHER, LIMITER] {
+            let sha256 = file_sha256(Path::new(name)).map_err(|e| lost(name, e))?;
+            components.push(Component { name, sha256 });
+        }
+
+        let system = system().map_err(|e| lost("the system build", e))?;
+        probe(phase, home, control)?;
+        Ok(Boundary {
+            controls: policy::controls(),
+            system: Some(system),
+            components,
+        })
     }
 
     fn command(&self, launch: &Launch<'_>) -> io::Result<Command> {
@@ -109,30 +112,39 @@ impl Backend for Seatbelt {
     }
 }
 
+// The kernel compares resolved paths.
 fn sandboxed(launch: &Launch<'_>, program: &Path, name: &OsStr) -> io::Result<Command> {
     let dir = launch.dir.canonicalize()?;
-    let mut paths = vec![
-        ("PROGRAM", program),
-        ("PHASE", &dir),
-        ("WRITABLE", launch.writable),
-    ];
-    paths.extend(launch.library.map(|library| ("STD", library)));
+    let launch = Launch {
+        dir: &dir,
+        ..*launch
+    };
+    let mut command = Command::new(LAUNCHER);
+    command.args(policy::arguments(&launch, program, name));
+    Ok(command)
+}
 
-    let mut command = Command::new(SANDBOX);
+fn system() -> io::Result<String> {
+    let mut build = [0_u8; 32];
+    let mut size = build.len();
+    // SAFETY: The name is a C string and the buffer has the size passed along
+    // with it. Nothing is written to the kernel.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"kern.osversion".as_ptr(),
+            build.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
 
-    for (parameter, path) in paths {
-        let mut value = OsString::from(parameter);
-        value.push("=");
-        value.push(path);
-        command.arg("-D").arg(value);
+    if status != 0 {
+        return Err(io::Error::last_os_error());
     }
 
-    command
-        .args(["-p", policy::profile(launch.phase), LIMITER, "-m"])
-        .arg((launch.memory_bytes / MIB).to_string())
-        .arg(name)
-        .args(launch.args);
-    Ok(command)
+    let build = CStr::from_bytes_until_nul(&build).map_err(io::Error::other)?;
+    Ok(format!("macOS build {}", build.to_string_lossy()))
 }
 
 // Show that the policy loads and holds on this host before trusting it with a

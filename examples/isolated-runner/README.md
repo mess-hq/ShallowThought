@@ -8,8 +8,9 @@ accepts only the four [fixtures](fixtures) named in [pins.json](pins.json).
 Start reading at [the runner](../../src/experiment/process/isolated/runner.rs).
 Each phase returns a [v1 execution record](../../src/experiment/process/isolated/record.rs)
 and separate [evidence](../../src/experiment/process/isolated/evidence.rs):
-controls in force, limits as applied, host tools by digest and the reason
-for a refusal.
+the controls that held the program, the limits as applied, the system build,
+host tools by digest and the reason for a refusal. If nothing was launched,
+the evidence lists no controls, because none held anything.
 
 ## Reproduce it
 
@@ -21,17 +22,23 @@ cargo test --locked --lib experiment::process::isolated
 ```
 
 The demonstration needs macOS on Apple silicon and Go 1.27.4 from Homebrew.
-It takes about 30 seconds, works offline in a temporary directory and prints
-one JSON line per attempt. Run it from an ordinary terminal, because
-Seatbelt refuses to nest inside another sandbox.
+It takes about 30 seconds on a quiet machine, works offline in a temporary
+directory and prints one JSON line per attempt. Run it from an ordinary
+terminal, because Seatbelt refuses to nest inside another sandbox.
 
 ```sh
 cargo test --locked --lib demonstration -- --ignored --nocapture --test-threads=1
 ```
 
+The demonstration first lets the installed `go` command compile the standard
+library. That step is trusted and **not confined**. The runner accepts its
+result only if every byte matches the pinned toolchain. Whoever calls the
+runner in 2c has to supply that directory.
+
 Another Go build, even of the same release, has another fingerprint and is
 refused. Accepting one is a reviewed change to `pins.json`. So is any change
-to a fixture, a policy file or a build flag.
+to a fixture, a policy file, a limit or a build flag. A change in the code
+that applies them needs a new runner version instead.
 
 ## The boundary
 
@@ -42,6 +49,10 @@ sandbox-exec (policy)  →  taskpolicy (memory limit)  →  ./program
 ```
 
 The kernel applies a [deny-by-default policy](../../src/experiment/process/isolated/seatbelt/run.sb).
+On its own, that default does not cover system calls, kernel routines or
+questions about other processes. The policy denies those too and lists the
+few that the launchers, the system libraries and the Go runtime need.
+
 A program sees its own directory, which holds a fresh copy of itself and one
 empty scratch file. It gets its input on stdin and no environment, arguments
 or other descriptors. A build also reads the source and the
@@ -54,13 +65,14 @@ process limit and a per-process memory limit covers the whole phase.
 
 Replacing a process image drops its memory limit. The policy therefore lets
 only `taskpolicy` start the program. The demonstration tries both ways around
-this and then exceeds the limit anyway.
+this and then exceeds the limit anyway. It also offers memory back to the
+kernel and refills it, which would otherwise hide it from the limit.
 
 | Limit | Held by | When exceeded |
 | --- | --- | --- |
-| Files, network, processes, exec, signals | Kernel, Seatbelt | The operation fails. The program may go on. |
-| Memory | Kernel, whole MiB, rounded down | `resource_limit` |
-| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file | The write fails. `resource_limit` if the signal ends the program. |
+| Files, network, processes, exec, signals, queries, system calls | Kernel, Seatbelt | The operation fails. The program may go on. |
+| Memory the program maps | Kernel, whole MiB, rounded down | `resource_limit` |
+| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks | The write fails. `resource_limit` if the signal ends the program. |
 | CPU | Supervisor, every 5 ms and at exit | `resource_limit` |
 | Wall time, shared deadline | Supervisor, every 5 ms | `timeout` |
 | Output | Supervisor, at most 65,536 bytes per stream | `output_limit` |
@@ -72,22 +84,27 @@ The [policy](../../src/experiment/process/isolated/policy.rs) also caps what a
 request may ask for at 5 minutes, 10 CPU minutes, 4 GiB and 256 MiB of scratch.
 
 Before each phase one system program must read a file inside the policy and
-fail on one outside. If it does not, nothing is launched.
+fail on one outside. If it does not, nothing is launched. This shows that a
+policy is in force. It does not try every rule again.
 
 ## What was shown where
 
 | Control or outcome | macOS, Apple silicon | Linux |
 | --- | --- | --- |
 | Build once, run twice, identical rebuild | observed | unavailable |
-| Host files, sockets, TCP, UDP, signals, `fork`, `exec` denied | observed | unavailable |
+| 27 ways out denied: files, sockets, TCP, UDP, `exec`, signals, other processes, System V objects, host and user identity | observed | unavailable |
+| `fork`, replacing the image and reserving disk space denied | observed | unavailable |
 | CPU, wall, memory, scratch and output limits | observed | wall, scratch and output simulated, CPU and memory from scripted readings |
 | Cancel a build and a run, then reuse | observed | simulated |
 | Cancel with a child of the program present | simulated, `fork` is denied for real | simulated |
-| No sandbox on this host, so nothing starts | observed | observed |
+| No sandbox on this host, so nothing starts | observed for a build | observed for a build |
 | Stale pin, changed bytes, expired deadline | observed | simulated |
 | Lost completion, unknown cleanup | simulated | simulated |
 
-**Linux has no backend.** Both phases return `unavailable` and name the
+Every target of the 27 attempts was live: the host could reach each of them
+before or after the program failed to.
+
+**Linux has no backend.** Every request returns `unavailable` and names the
 missing controls. Namespaces with cgroups could enforce the same boundary,
 but need delegated cgroups and an unprivileged user namespace that some
 distributions turn off. Containers would work on both systems and add a
@@ -98,20 +115,33 @@ that could be shown complete on a machine at hand.
 
 You trust the macOS kernel, `sandbox-exec`, `taskpolicy`, the pinned Go
 tools and this process. Apple calls `sandbox-exec` deprecated and documents
-no policy language, so the check before each phase matters.
+no policy language, and a system update can change what a rule means. The
+evidence names the system build. 2c should accept only builds on which this
+demonstration has passed.
 
+- **Memory handed to the kernel is not counted.** A program can put memory
+  into messages to itself and hold more than its limit that way. A C program
+  held 256 MiB under a limit of 64. The policy cannot forbid it, because the
+  system loader needs the same calls to start any program. Go offers no such
+  call, but `unsafe` code could construct one. The memory is released when
+  the program ends. Settle this before running a source nobody has reviewed.
 - **The host process must survive.** If it is killed, macOS keeps the
   program running, still confined but without its CPU and wall limits, and
   no record is written. The owner in 2c must save its intent first and treat
   an intent without a record as uncertain.
+- **A runner remembers only while it lives.** Its spent attempt IDs and the
+  block after an uncertain ending are gone with it. 2c must save both. The
+  evidence gives the process group and the name of the directory left behind.
 - **Some facts leak in.** A program can tell whether a path exists, list the
-  names in `/` and read its own directory path, user ID, parent process ID
-  and processor count. The author contract forbids clocks and randomness.
-  Nothing here enforces that, so a program can still use both.
+  names in `/` and learn its own directory path and process ID, the user ID,
+  the processor model and count, the memory size and the system build. The
+  author contract forbids clocks and randomness. Nothing here enforces that,
+  so a program can still use both.
 - **CPU can overshoot** by about 5 ms on each processor. Threads are not
   counted, only processes.
 - **A refused write is not a verdict.** A program that ignores one can still
-  exit 0. Compare `scratch_bytes` with its limit in the evidence.
+  exit 0. Compare `scratch_bytes` with its limit in the evidence, and
+  `scratch_allocated` for the disk space behind it.
 - **Another process of the same user** could change private files between a
   check and a launch. The launched copy is hashed last to keep that short.
 
@@ -120,10 +150,13 @@ later request and retries nothing. Earlier records stay as they are.
 
 ## Contract questions
 
-v1 is implemented as written. Two readings are worth settling together:
+v1 is implemented as written. Three readings are worth settling together:
 
 - A request refused before launch for a passed deadline or a cancellation is
   recorded as `timeout` or `cancelled` with `not_started`. The contract
   requires `not_started` only for `unavailable`.
 - A build whose compiler succeeds and whose linker cannot be started reports
-  `io_error` with `confirmed`, since something did run.
+  `io_error` with `confirmed`, since something did run. The evidence gives
+  the reason.
+- An empty, overlong or repeated attempt ID gets an error and no record. A
+  second record under the same ID would contradict the first.

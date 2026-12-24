@@ -18,7 +18,8 @@ use super::backend::{Backend, Event, Usage};
 use super::evidence::describe;
 use super::streams::Streams;
 
-const TICK: Duration = Duration::from_millis(5);
+/// How often a running program is measured. Part of the policy.
+pub(super) const TICK: Duration = Duration::from_millis(5);
 /// How long each stage of stopping may take. Giving up blocks the runner for
 /// good, so this is patient. A confirmed stop returns at once.
 pub(super) const GRACE: Duration = Duration::from_secs(5);
@@ -74,6 +75,7 @@ impl Budget {
 
 pub(super) struct Settled {
     pub end: End,
+    pub group: Pid,
     pub reached: Option<bool>,
     pub usage: Option<Usage>,
     /// When the outcome was decided. Cleanup comes after.
@@ -95,6 +97,15 @@ struct Released {
     usage: Option<Usage>,
 }
 
+impl Released {
+    fn exit(&self) -> End {
+        match (self.code, self.signal) {
+            (Some(code), _) => End::Exit(code),
+            (None, signal) => End::Signal(signal.unwrap_or_default()),
+        }
+    }
+}
+
 pub(super) fn settle<B: Backend>(
     backend: &B,
     mut child: Child,
@@ -103,6 +114,7 @@ pub(super) fn settle<B: Backend>(
     streams: &mut Streams,
 ) -> Settled {
     let pid = Pid::from_child(&child);
+    let before = streams.mark();
     backend.observe(Event::Started(pid));
 
     let mut watched = match streams.attach(&mut child) {
@@ -131,7 +143,13 @@ pub(super) fn settle<B: Backend>(
                 .as_mut()
                 .ok()
                 .and_then(|watched| watched.stop.take());
-            let end = decide(stop, &released, budget, streams);
+
+            let end = if released.reached == Some(false) {
+                unlaunched(stop, &released, &streams.rewind(before))
+            } else {
+                decide(stop, &released, budget, streams)
+            };
+
             (end, released.reached, released.usage)
         }
         Err(e) => {
@@ -144,6 +162,7 @@ pub(super) fn settle<B: Backend>(
 
     Settled {
         end,
+        group: pid,
         reached,
         usage: last.or(watched.as_ref().ok().and_then(|watched| watched.usage)),
         ended: watched.map_or(stopping, |watched| watched.ended),
@@ -265,6 +284,19 @@ fn release<B: Backend>(
     })
 }
 
+// The status and the output would describe the launcher. Neither may pass for
+// the program's own, not even as too much output.
+fn unlaunched(stop: Option<End>, released: &Released, said: &[u8]) -> End {
+    match stop {
+        Some(stop) if stop != End::Output => stop,
+        _ => End::Unlaunched(format!(
+            "{}. {}",
+            released.exit(),
+            String::from_utf8_lossy(said).trim()
+        )),
+    }
+}
+
 fn decide(stop: Option<End>, released: &Released, budget: &Budget, streams: &Streams) -> End {
     if streams.truncated() {
         return End::Output;
@@ -274,24 +306,15 @@ fn decide(stop: Option<End>, released: &Released, budget: &Budget, streams: &Str
         return stop;
     }
 
-    let exit = match (released.code, released.signal) {
-        (Some(code), _) => End::Exit(code),
-        (None, signal) => End::Signal(signal.unwrap_or_default()),
-    };
-
-    match released.reached {
-        // The status would describe the launcher and must not pass for the
-        // program's own.
-        Some(false) => return End::Unlaunched(exit.to_string()),
-        None => return End::Uncertain("cannot tell which program exited".into()),
-        Some(true) => {}
+    if released.reached.is_none() {
+        return End::Uncertain("cannot tell which program exited".into());
     }
 
     // The kernel stops a program at these limits with a signal of its own.
     let full = released
         .usage
         .is_some_and(|usage| usage.peak_bytes >= budget.memory_bytes);
-    match exit {
+    match released.exit() {
         End::Signal(libc::SIGKILL) if full => End::Memory,
         End::Signal(libc::SIGXFSZ) => End::Scratch,
         exit => exit,

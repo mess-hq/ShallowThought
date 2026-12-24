@@ -58,6 +58,18 @@ fn the_reviewed_pins_name_these_exact_bytes() {
 
 #[test]
 fn both_policies_deny_by_default_and_differ_in_the_library_alone() {
+    // The first denial does not reach these on its own.
+    for family in [
+        "process-info*",
+        "syscall-unix",
+        "system-fcntl",
+        "syscall-mach",
+        "syscall-mig",
+    ] {
+        let rule = format!("\n(deny {family})\n");
+        assert!(policy::profile(Phase::Run).contains(&rule), "{family}");
+    }
+
     let [build, run] = [Phase::Build, Phase::Run].map(policy::profile);
     let extra = build.strip_prefix(run).unwrap();
     assert!(run.starts_with("(version 1)\n(deny default)\n"));
@@ -87,6 +99,7 @@ fn a_host_without_a_backend_says_what_is_missing() {
             deadline: Instant::now() + Duration::from_secs(60),
         },
     );
+    let built = built.unwrap();
     let refused = (Status::Unavailable, None, Cleanup::NotStarted);
     assert_eq!(ending(&built.record), refused);
     assert_eq!(built.record.mode, Mode::Isolated);

@@ -91,6 +91,18 @@ fn cancelling_a_run_keeps_the_cases_before_it() {
 }
 
 #[test]
+fn cancelling_a_launcher_leaves_none_of_its_output() {
+    let source = "echo launcher; exec /bin/sleep 60";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    bench.runner.backend.unlaunched.set(Some(0));
+    bench.cancel_on_output();
+    let ran = bench.run("r1", &artifact, "{}");
+    assert_eq!(ending(&ran.record), CANCELLED);
+    assert_eq!(ran.record.stdout, b"");
+}
+
+#[test]
 fn a_cancellation_that_arrives_after_the_exit_changes_nothing() {
     let source = "echo done";
     let mut bench = Bench::new(&[source]);
@@ -125,20 +137,18 @@ fn a_lost_completion_stays_uncertain_and_blocks_the_runner() {
     assert_eq!(ending(&lost.record), UNCERTAIN);
     // What arrived is kept, and no exit status is made up for it.
     assert_eq!(lost.record.stdout, br#"{"n":1}"#);
-    assert!(lost.evidence.retained && bench.leftovers() == 1);
-    assert!(lost.evidence.launches[0].end.contains("lost the child"));
+    // Enough to look for survivors and to find what was left behind.
+    let kept = lost.evidence.retained.unwrap();
+    assert!(bench.runner.home.path().join(kept).is_dir() && bench.leftovers() == 1);
+    let launch = &lost.evidence.launches[0];
+    assert!(launch.group > 1 && launch.end.contains("lost the child"));
 
     let launches = bench.launches();
 
-    for (attempt, reason) in [
-        ("r2", "attempt r2 is unknown"),
-        ("r3", "attempt r2 is unknown"),
-    ] {
-        let next = bench.run(attempt, &artifact, "{}");
-        assert_eq!(next.record.status, Status::Unavailable);
-        assert!(next.evidence.refusal.unwrap().contains(reason));
-    }
-
+    let next = bench.run("r3", &artifact, "{}");
+    assert_eq!(next.record.status, Status::Unavailable);
+    let refusal = next.evidence.refusal.unwrap();
+    assert!(refusal.contains("attempt r2 is unknown"), "{refusal}");
     let next = bench.build("b2", source);
     assert_eq!(next.record.cleanup, Cleanup::NotStarted);
     assert_eq!(bench.launches(), launches, "nothing is retried");

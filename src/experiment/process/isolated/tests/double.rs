@@ -16,10 +16,10 @@ use rustix::io::Errno;
 use rustix::process::Pid;
 use tempfile::TempDir;
 
-use super::super::admission::{Pins, Refusal};
+use super::super::admission::{InvalidAttempt, Pins, Refusal};
 use super::super::artifact::Artifact;
 use super::super::backend::{Backend, Event, Launch, PROGRAM, Usage, group_gone};
-use super::super::evidence;
+use super::super::evidence::Boundary;
 use super::super::record::{Limits, Mode, Phase};
 use super::super::runner::Runner;
 use super::super::toolchain::Toolchain;
@@ -47,7 +47,8 @@ pub(super) struct Double {
     pub stuck: Cell<bool>,
     pub usage: Cell<Option<Usage>>,
     pub unmeasurable: Cell<bool>,
-    pub unlaunched: Cell<bool>,
+    /// The first launch whose launcher stops before its program.
+    pub unlaunched: Cell<Option<usize>>,
 }
 
 impl Backend for Double {
@@ -59,20 +60,13 @@ impl Backend for Double {
         "double-1".into()
     }
 
-    fn controls(&self) -> Vec<evidence::Control> {
-        vec![]
-    }
-
-    fn components(&self) -> io::Result<Vec<evidence::Component>> {
-        Ok(vec![])
-    }
-
-    fn preflight(&self, phase: Phase, _: &Path, _: &Control<'_>) -> Result<(), Refusal> {
+    fn preflight(&self, phase: Phase, _: &Path, _: &Control<'_>) -> Result<Boundary, Refusal> {
         if self.missing.get() == Some(phase) {
             return Err(Refusal::Enforcement(format!("no control for {phase:?}")));
         }
 
-        Ok(())
+        // Nothing is held, so nothing is listed.
+        Ok(Boundary::default())
     }
 
     fn command(&self, launch: &Launch<'_>) -> io::Result<Command> {
@@ -88,7 +82,8 @@ impl Backend for Double {
     }
 
     fn reached(&self, _: Pid) -> io::Result<bool> {
-        Ok(!self.unlaunched.get())
+        let launches = self.launches.get();
+        Ok(self.unlaunched.get().is_none_or(|first| launches < first))
     }
 
     fn usage(&self, _: Pid) -> io::Result<Option<Usage>> {
@@ -191,7 +186,7 @@ impl Bench {
             cancel: &self.cancel,
             deadline: self.deadline,
         };
-        self.runner.build(&request, &control)
+        self.runner.build(&request, &control).unwrap()
     }
 
     pub fn artifact(&mut self, attempt: &str, source: &str) -> Artifact {
@@ -201,7 +196,7 @@ impl Bench {
     }
 
     pub fn run(&mut self, attempt: &str, artifact: &Artifact, input: &str) -> Ran {
-        self.run_as(attempt, artifact, input, |_| {})
+        self.run_as(attempt, artifact, input, |_| {}).unwrap()
     }
 
     /// Run after the caller has changed what the request claims.
@@ -211,7 +206,7 @@ impl Bench {
         artifact: &Artifact,
         input: &str,
         change: impl FnOnce(&mut Claims),
-    ) -> Ran {
+    ) -> Result<Ran, InvalidAttempt> {
         let mut claims = Claims {
             build: artifact.build.clone(),
             source_sha256: artifact.source_sha256.clone(),

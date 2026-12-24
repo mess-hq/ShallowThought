@@ -13,7 +13,7 @@ use rustix::process::{Pid, test_kill_process_group};
 use super::super::{confirm_stopped, group_live};
 use super::Control;
 use super::admission::Refusal;
-use super::evidence;
+use super::evidence::Boundary;
 use super::policy;
 use super::record::{Mode, Phase};
 use super::supervise::GRACE;
@@ -54,15 +54,17 @@ pub(super) enum Event<'a> {
 pub(super) trait Backend {
     fn mode(&self) -> Mode;
 
-    /// Fingerprint of everything that shapes the boundary.
+    /// Fingerprint of the rules, arguments and numbers behind the boundary.
+    /// A change in the code that applies them needs a new runner version.
     fn policy(&self) -> String;
 
-    fn controls(&self) -> Vec<evidence::Control>;
-
-    fn components(&self) -> io::Result<Vec<evidence::Component>>;
-
     /// Confirm on this host, now, that the phase can be confined.
-    fn preflight(&self, phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal>;
+    fn preflight(
+        &self,
+        phase: Phase,
+        home: &Path,
+        control: &Control<'_>,
+    ) -> Result<Boundary, Refusal>;
 
     fn command(&self, launch: &Launch<'_>) -> io::Result<Command>;
 
@@ -95,15 +97,7 @@ impl Backend for Missing {
         policy::identity()
     }
 
-    fn controls(&self) -> Vec<evidence::Control> {
-        vec![]
-    }
-
-    fn components(&self) -> io::Result<Vec<evidence::Component>> {
-        Ok(vec![])
-    }
-
-    fn preflight(&self, _: Phase, _: &Path, _: &Control<'_>) -> Result<(), Refusal> {
+    fn preflight(&self, _: Phase, _: &Path, _: &Control<'_>) -> Result<Boundary, Refusal> {
         Err(Refusal::Enforcement(format!(
             "no backend on {}/{} enforces filesystem, network, process, memory and scratch limits",
             std::env::consts::OS,

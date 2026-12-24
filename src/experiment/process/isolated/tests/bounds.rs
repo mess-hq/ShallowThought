@@ -33,6 +33,8 @@ fn one_build_serves_separate_runs_and_is_then_disposed_of() {
         assert_eq!(ran.record.source_sha256, built.record.source_sha256);
         assert_eq!(ran.record.artifact_sha256, built.record.artifact_sha256);
         assert_eq!(ran.evidence.scratch_bytes, Some(5));
+        assert!(ran.evidence.scratch_allocated.is_some());
+        assert_eq!(ran.evidence.retained, None);
         assert_eq!(bench.leftovers(), 0);
     }
 

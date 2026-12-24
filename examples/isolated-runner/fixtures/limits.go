@@ -9,6 +9,7 @@ import (
 	"os"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 type request struct {
@@ -41,6 +42,10 @@ func main() {
 		}
 	case "memory":
 		hold(ask.Count)
+	case "reusable":
+		// Offering memory back stops the kernel from counting it, also after
+		// the program has filled it again.
+		reuse(ask.Count)
 	case "reexec":
 		// Replacing the image would drop the memory limit with it.
 		self, _ := os.Executable()
@@ -50,6 +55,9 @@ func main() {
 	case "scratch":
 		written, err := scratch(ask.Count)
 		fmt.Printf("wrote %d: %v\n", written, err)
+	case "reserve":
+		// Takes disk blocks without making the file any longer.
+		fmt.Println("reserve:", reserve(ask.Count))
 	case "fork":
 		pid, _, errno := syscall.RawSyscall(syscall.SYS_FORK, 0, 0, 0)
 		if errno == 0 && pid == 0 {
@@ -65,12 +73,45 @@ func hold(mib int) {
 	var held [][]byte
 	for range mib {
 		block := make([]byte, 1<<20)
-		for i := range block {
-			block[i] = 1
-		}
+		fill(block)
 		held = append(held, block)
 	}
 	fmt.Println("held MiB:", len(held))
+}
+
+func reuse(mib int) {
+	const offer = 7 // MADV_FREE_REUSABLE
+	size := 16 << 20
+	for held := 0; held < mib; held += 16 {
+		block, err := syscall.Mmap(-1, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+		if err != nil {
+			fmt.Println("mmap:", err)
+			return
+		}
+		fill(block)
+		syscall.Syscall(syscall.SYS_MADVISE, uintptr(unsafe.Pointer(&block[0])), uintptr(size), offer)
+		fill(block)
+	}
+	fmt.Println("reused MiB:", mib)
+}
+
+func fill(block []byte) {
+	for i := range block {
+		block[i] = 1
+	}
+}
+
+func reserve(count int) error {
+	file, err := os.OpenFile("scratch", os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	request := syscall.Fstore_t{Flags: 4, Posmode: 3, Length: int64(count)} // all of it, at the end
+	_, _, errno := syscall.Syscall(syscall.SYS_FCNTL, file.Fd(), syscall.F_PREALLOCATE, uintptr(unsafe.Pointer(&request)))
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 func scratch(count int) (int, error) {
