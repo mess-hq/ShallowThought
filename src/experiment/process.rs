@@ -1,6 +1,9 @@
 //! Local execution on Linux and macOS. A process group lets us stop
 //! the toolchain and its children together without interpreting saved argv.
 
+#[cfg(test)]
+mod isolated;
+
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
