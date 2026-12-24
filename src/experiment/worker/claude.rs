@@ -254,7 +254,11 @@ pub(in crate::experiment) struct Settings {
     pub cli_version: String,
     pub model: String,
     policy: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "effort::present"
+    )]
     pub(super) effort: Option<Effort>,
 }
 

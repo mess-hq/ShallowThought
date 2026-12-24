@@ -14,8 +14,26 @@ const HEADED: &str = "[agents.sol]\nmodel = 'm' # exact\n\n# why\n[agents.sol.op
                       [roles] # next\nplanner = 'sol'\n";
 const DOTTED: &str = "[agents.sol]\nmodel = 'm' # exact\noptions.first = 'one' # beside first\n\
                       options.second = 'two' # beside second\n";
-const SPREAD: &str = "[agents.sol]\noptions = {\n  # about first\n  first = 'one',\n  \
-                      # about second\n  second = 'two', # chosen\n}\n";
+const SPREAD: &str = "[agents.sol]\noptions = {\n  # about first\n  first = 'one', # beside first\n  \
+                      # about second\n  second = 'two', # beside second\n}\n";
+const NO_LAST_COMMA: &str = "[agents.sol]\noptions = { # mine\n  first = 'one', # beside first\n  \
+                             second = 'two' # beside second\n}\n";
+const NESTED: &str = "[agents]\nsol = {\n  model = 'm', # exact\n  # why\n  options = {\n    \
+                      first = 'one', # beside first\n    second = 'two', # beside second\n    # last\n  \
+                      }, # chosen\n  cost = 'low', # paid\n} # daily\n";
+const NESTED_DOTTED: &str = "[agents]\nsol = {\n  model = 'm', # exact\n  \
+                             options.first = 'one', # beside first\n  \
+                             options.second = 'two', # beside second\n  cost = 'low', # paid\n}\n";
+const LAYOUTS: [&str; 8] = [
+    INLINE,
+    COMMENTED,
+    HEADED,
+    DOTTED,
+    SPREAD,
+    NO_LAST_COMMA,
+    NESTED,
+    NESTED_DOTTED,
+];
 
 const FIRST: Change = ("first", Some("one"), None);
 const SECOND: Change = ("second", Some("two"), None);
@@ -39,7 +57,7 @@ fn keep<'a>(change: &Change<'a>) -> Change<'a> {
 
 #[test]
 fn clearing_either_option_preserves_the_other_and_every_unrelated_comment() {
-    for text in [INLINE, COMMENTED, HEADED, DOTTED, SPREAD] {
+    for text in LAYOUTS {
         assert_eq!(edit(text, &[keep(&FIRST), keep(&SECOND)]), text);
 
         clears(text, FIRST, SECOND);
@@ -61,11 +79,19 @@ fn clears(text: &str, cleared: Change, kept: Change) {
         let own = comment.ends_with(cleared.0);
         assert_eq!(next.contains(comment), !own, "{comment}\n{next}");
     }
+
+    // Each comment also stays on its own line. Only a last comma can go.
+    let lines = |text: &str| -> Vec<_> { text.lines().map(|l| l.replace(',', "")).collect() };
+    let left = lines(&next);
+
+    for line in lines(text).iter().filter(|line| !line.contains(cleared.0)) {
+        assert!(left.contains(line), "{line}\n{next}");
+    }
 }
 
 #[test]
 fn an_option_is_set_in_place_and_an_absent_one_joins_the_same_table() {
-    for text in [INLINE, COMMENTED, HEADED, DOTTED, SPREAD] {
+    for text in LAYOUTS {
         let changed = ("second", Some("two"), Some("2"));
         let next = edit(text, &[keep(&FIRST), changed]);
         assert_eq!(next, text.replace("'two'", "\"2\""));
@@ -84,19 +110,47 @@ fn an_option_is_set_in_place_and_an_absent_one_joins_the_same_table() {
     assert_eq!(options(&next).unwrap()["third"].as_str(), Some("3"));
 }
 
+/// Text on one line is shared, so removing a key never moves it.
+#[test]
+fn removing_a_key_keeps_the_spacing_of_its_neighbours() {
+    for (text, key, expected) in [
+        ("{ a = 1, b = 2 }", "a", "{ b = 2 }"),
+        ("{ a = 1, b = 2 }", "b", "{ a = 1 }"),
+        ("{a = 1, b = 2}", "b", "{a = 1}"),
+        ("{\n  a = 1, b = 2, # both\n}", "a", "{\n  b = 2, # both\n}"),
+        ("{\n  a = 1, b = 2, # both\n}", "b", "{\n  a = 1, # both\n}"),
+        ("{\n  a = 1, # one\n  b = 2 }", "b", "{\n  a = 1 # one\n }"),
+        (
+            "{\n  # note\n\n  a = 1,\n  b = 2,\n}",
+            "b",
+            "{\n  # note\n\n  a = 1,\n}",
+        ),
+    ] {
+        let mut doc: DocumentMut = format!("t = {text}\n").parse().unwrap();
+        let table = fields(&mut doc["t"]).unwrap();
+        assign(table, key, None::<&str>);
+        assert_eq!(doc.to_string(), format!("t = {expected}\n"));
+    }
+}
+
 /// An empty table and no table mean the same. The first can hold a comment.
 #[test]
 fn an_emptied_table_stays_only_for_its_own_comment() {
     for (text, stays) in [
         (INLINE, false),
         (DOTTED, false),
+        (NESTED_DOTTED, false),
+        (SPREAD, false),
         (COMMENTED, true),
         (HEADED, true),
-        (SPREAD, true),
+        (NO_LAST_COMMA, true),
+        (NESTED, true),
     ] {
         let next = edit(text, &[FIRST, SECOND]);
         assert_eq!(options(&next), stays.then(toml::Table::new), "{next}");
-        assert_eq!(next.contains("chosen"), stays, "{next}");
-        assert_eq!(next.contains("why"), text.contains("why"), "{next}");
+
+        for kept in ["mine", "why", "chosen", "exact", "last", "paid", "daily"] {
+            assert_eq!(next.contains(kept), text.contains(kept), "{kept}\n{next}");
+        }
     }
 }

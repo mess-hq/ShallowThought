@@ -1,7 +1,7 @@
 //! Effort as Claude Code publishes it for each model. The CLI quietly
 //! lowers a level that a model lacks, so refuse the pair before it runs.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::experiment::worker::provider::Setting;
 
@@ -46,6 +46,8 @@ impl Effort {
 
 /// Exact IDs only. Another version can support other levels, so it takes
 /// none until its own row is confirmed. It still runs without the option.
+/// Saved evidence is checked against these rows too. Add to them, but never
+/// remove a model or level. Refuse a retired one for new launches instead.
 pub(super) fn levels(model: &str) -> &'static [Effort] {
     match model {
         "claude-sonnet-4-6" | "claude-opus-4-6" => {
@@ -54,4 +56,12 @@ pub(super) fn levels(model: &str) -> &'static [Effort] {
         "claude-fable-5" => &Effort::ALL,
         _ => &[],
     }
+}
+
+/// Evidence has one spelling for no option, which is no key. Refuse a null.
+pub(super) fn present<'de, D>(input: D) -> Result<Option<Effort>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Effort::deserialize(input).map(Some)
 }

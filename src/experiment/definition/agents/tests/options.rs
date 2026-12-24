@@ -110,6 +110,70 @@ fn only_a_real_change_clears_the_rating_and_note() {
     assert!(!saved.contains("default"), "{saved}");
 }
 
+/// A person can also spread one profile over several lines.
+#[test]
+fn an_edit_in_a_multi_line_profile_leaves_each_comment_on_its_line() {
+    let spread = "careful = {\n  provider = 'claude', # mine\n  model = 'claude-sonnet-4-6',\n  \
+                  options = { effort = 'high' }, # proofs\n  cost = 'medium', # guess\n} # last\n";
+    let home = home(&format!(
+        "version = 1\n[providers.claude]\nexecutable = 'claude'\ncli_version = '2.1.353'\n\
+         [agents]\n{spread}"
+    ));
+
+    for (value, expected) in [
+        (
+            Some("max"),
+            "options = { effort = \"max\" }, # proofs\n} # last\n",
+        ),
+        (None, "options = {}, # proofs\n} # last\n"),
+    ] {
+        let mut setup = Setup::open(home.path()).unwrap();
+        request(&mut setup, "careful", value).unwrap();
+        setup.save().unwrap();
+        let saved = read(home.path());
+        assert!(saved.contains("provider = 'claude', # mine\n"), "{saved}");
+        assert!(saved.ends_with(expected), "{saved}");
+    }
+}
+
+#[test]
+fn a_hand_written_pair_that_is_not_confirmed_is_named() {
+    let home = home(&TWO.replace("'high'", "'xhigh'"));
+    let error = Setup::open(home.path()).err().unwrap().to_string();
+
+    for part in [
+        "agents.careful",
+        "claude-sonnet-4-6 is not confirmed for effort xhigh",
+        "Remove that option or choose another value",
+    ] {
+        assert!(error.contains(part), "{part}\n{error}");
+    }
+}
+
+#[test]
+fn a_draft_keeps_its_row_when_a_new_selection_is_not_confirmed() {
+    let home = home(TWO);
+    let mut selected = Preferences::load(home.path()).unwrap().selected;
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE drafts(id TEXT PRIMARY KEY); INSERT INTO drafts VALUES ('one');",
+    )
+    .unwrap();
+    storage::Stored::write(&db, "one", &selected).unwrap();
+
+    let row = || -> (i64, String) {
+        let sql = "SELECT revision, settings FROM draft_agents WHERE draft = 'one'";
+        db.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+    };
+
+    let before = row();
+    let careful = selected.agents.get_mut("careful").unwrap();
+    careful.options = toml::from_str("effort = 'xhigh'").unwrap();
+    assert!(storage::Stored::write(&db, "one", &selected).is_err());
+    assert_eq!(row(), before);
+}
+
 #[test]
 fn a_pool_refuses_an_option_that_makes_two_members_identical() {
     let home = home(TWO);

@@ -156,9 +156,10 @@ and comparisons of model quality remain separate work.
 
 **Requested effort (PROV.3).** Give one Claude model two named profiles that
 [request different effort](docs/questions.md#choose-a-model-option) and see
-each value before you approve it. A changed level needs a new approval, even
-during a login check. Records without an option keep their identities. The
-level that a CLI applies, and any effect on quality or cost, are unmeasured.
+each value before you approve it. A changed level needs a new planning, review
+or research approval, even during a login check. Records without an option keep
+their identities. A generation grant still accepts the settings at submission.
+The level that a CLI applies and any effect on quality or cost are unmeasured.
 
 **Open question.** Can a live worker invent a useful rival? The double
 supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md#open-question)

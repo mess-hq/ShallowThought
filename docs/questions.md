@@ -188,16 +188,22 @@ without failing, so a wrong pair is refused before it is saved or sent.
   is left out of the file and of the command. `tho` never writes the word
   `default` or guesses what the CLI does without an option.
 - **Clearing one option leaves the rest.** Other keys and their comments
-  stay as you wrote them. A comment on the cleared line goes with it.
+  stay as you wrote them. Comments directly above and beside the cleared
+  key go with it.
 - **Clear the option before an incompatible model change.** Setup names the
   conflict and keeps the profile as it was until you do.
 - **A change is a new configuration.** The old rating and note go, open
   previews expire, and a pool refuses two members that become identical.
 
-Every preview shows the option before you approve, and the grant covers
-that exact value. It is a **request**. The CLI, its environment or an
-account policy can apply another level, and no observation confirms which
-one ran. A higher level promises no better answer, speed or price.
+Every preview shows the option before you approve. A planning, review or
+research approval covers that exact value. Candidate generation works
+differently: `--allow-provider` accepts the settings file as it stands when
+you submit, so preview again after an edit. The accepted plan and status
+name the level that was requested.
+
+It is only a **request**. Managed settings or an account policy can apply
+another level, and no observation confirms which one ran. A higher level
+promises no better answer, speed or price.
 
 ### Rate, describe and pool profiles
 

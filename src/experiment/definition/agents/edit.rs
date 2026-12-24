@@ -1,6 +1,8 @@
 //! Turn a changed environment into edits of the text a person wrote. Only
 //! what differs is touched, so comments, order and other entries stay.
 
+mod inline;
+
 use std::path::Path;
 
 use clap::ValueEnum;
@@ -156,13 +158,13 @@ pub(super) fn rewrite(
     Ok(text)
 }
 
-fn install(entry: &mut dyn TableLike, cli: &Installation) {
+fn install(entry: &mut dyn Fields, cli: &Installation) {
     assign(entry, "executable", Some(cli.executable.as_str()));
     assign(entry, "cli_version", Some(cli.cli_version.as_str()));
     assign(entry, "sandbox", cli.sandbox.as_deref());
 }
 
-fn list(entry: &mut dyn TableLike, old: Option<&Listed>, listed: &Listed) -> Result<(), Error> {
+fn list(entry: &mut dyn Fields, old: Option<&Listed>, listed: &Listed) -> Result<(), Error> {
     let Listed { profile, note } = listed;
     assign(entry, "provider", Some(profile.provider.info().name));
     assign(entry, "model", Some(profile.model.as_str()));
@@ -189,7 +191,7 @@ fn list(entry: &mut dyn TableLike, old: Option<&Listed>, listed: &Listed) -> Res
 /// Change only the options that differ, each given as its key with the old
 /// and the new value. Explicit defaults, siblings and their comments stay.
 fn choose<'a>(
-    entry: &mut dyn TableLike,
+    entry: &mut dyn Fields,
     options: impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)>,
 ) -> Result<(), Error> {
     let changed: Vec<_> = options.filter(|(_, old, new)| old != new).collect();
@@ -198,21 +200,26 @@ fn choose<'a>(
         return Ok(());
     }
 
-    let table = child(entry, "options", || value(InlineTable::new()))?;
-
     for (key, _, new) in changed {
-        assign(table, key, new);
+        if new.is_some() {
+            let table = child(entry, "options", || value(InlineTable::new()))?;
+            assign(table, key, new);
+        } else {
+            remove(entry, &["options", key]);
+        }
     }
 
-    if table.is_empty() && !commented(entry, "options") {
-        entry.remove("options");
+    let options = entry.get("options").and_then(Item::as_table_like);
+
+    if options.is_some_and(TableLike::is_empty) && !commented(entry, "options") {
+        remove(entry, &["options"]);
     }
 
     Ok(())
 }
 
-/// Whether an entry has a comment that none of its keys owns.
-fn commented(parent: &dyn TableLike, key: &str) -> bool {
+/// Whether an emptied entry has a comment that none of its keys owned.
+fn commented(parent: &mut dyn Fields, key: &str) -> bool {
     // Text that cannot be read back might be one.
     let noted = |text: &RawString| text.as_str().is_none_or(|text| text.contains('#'));
 
@@ -223,30 +230,54 @@ fn commented(parent: &dyn TableLike, key: &str) -> bool {
             .any(noted)
     };
 
-    parent.key(key).is_some_and(|key| around(key.leaf_decor()))
-        || match parent.get(key) {
-            Some(Item::Table(table)) => around(table.decor()),
-            Some(Item::Value(value)) => {
-                around(value.decor())
-                    || value
-                        .as_inline_table()
-                        .is_some_and(|table| noted(table.trailing()))
-            }
-            _ => false,
-        }
+    let inside = match parent.get(key) {
+        Some(Item::Table(table)) => around(table.decor()),
+        Some(Item::Value(Value::InlineTable(table))) => noted(table.trailing()),
+        _ => false,
+    };
+
+    if let Some(parent) = parent.inline() {
+        return inside || inline::commented(parent, key);
+    }
+
+    let value = parent.get(key).and_then(Item::as_value);
+    inside
+        || value.is_some_and(|value| around(value.decor()))
+        || parent.key(key).is_some_and(|key| around(key.leaf_decor()))
 }
 
-fn gather(entry: &mut dyn TableLike, pool: &Pool) {
+/// Remove one key, with the comments directly above and beside it only.
+fn remove(table: &mut dyn Fields, path: &[&str]) {
+    if table
+        .inline()
+        .is_some_and(|table| inline::remove(table, path))
+    {
+        return;
+    }
+
+    match path {
+        [] => {}
+        [key] => {
+            table.remove(key);
+        }
+        [key, rest @ ..] => {
+            if let Some(table) = table.get_mut(key).and_then(fields) {
+                remove(table, rest);
+            }
+        }
+    }
+}
+
+fn gather(entry: &mut dyn Fields, pool: &Pool) {
     let agents: Array = pool.agents.iter().map(String::as_str).collect();
     assign(entry, "agents", Some(agents));
     assign(entry, "max_parallel", Some(i64::from(pool.max_parallel)));
 }
 
 /// Set one key, or drop it. An equal value keeps its own spelling.
-fn assign(table: &mut dyn TableLike, key: &str, next: Option<impl Into<Value>>) {
+fn assign(table: &mut dyn Fields, key: &str, next: Option<impl Into<Value>>) {
     let Some(next) = next else {
-        table.remove(key);
-        return;
+        return remove(table, &[key]);
     };
     let mut next = next.into();
 
@@ -274,11 +305,7 @@ fn same(old: &Value, next: &Value) -> bool {
 }
 
 /// One named entry. A new one follows the style of its neighbours.
-fn entry<'a>(
-    doc: &'a mut DocumentMut,
-    key: &str,
-    name: &str,
-) -> Result<&'a mut dyn TableLike, Error> {
+fn entry<'a>(doc: &'a mut DocumentMut, key: &str, name: &str) -> Result<&'a mut dyn Fields, Error> {
     let parent = table(doc, key)?;
     let headed = parent.iter().any(|(_, item)| item.is_table());
 
@@ -291,7 +318,7 @@ fn entry<'a>(
     })
 }
 
-fn table<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut dyn TableLike, Error> {
+fn table<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut dyn Fields, Error> {
     child(doc.as_table_mut(), key, section)
 }
 
@@ -302,18 +329,41 @@ fn section() -> Item {
 }
 
 fn child<'a>(
-    parent: &'a mut dyn TableLike,
+    parent: &'a mut dyn Fields,
     key: &str,
     new: impl FnOnce() -> Item,
-) -> Result<&'a mut dyn TableLike, Error> {
+) -> Result<&'a mut dyn Fields, Error> {
     if !parent.contains_key(key) {
         parent.insert(key, new());
     }
 
-    parent
-        .get_mut(key)
-        .and_then(Item::as_table_like_mut)
-        .ok_or_else(cannot_edit)
+    parent.get_mut(key).and_then(fields).ok_or_else(cannot_edit)
+}
+
+/// Either way of writing a table. An inline one needs more care, because
+/// it keeps comments between its keys.
+trait Fields: TableLike {
+    fn inline(&mut self) -> Option<&mut InlineTable>;
+}
+
+impl Fields for Table {
+    fn inline(&mut self) -> Option<&mut InlineTable> {
+        None
+    }
+}
+
+impl Fields for InlineTable {
+    fn inline(&mut self) -> Option<&mut InlineTable> {
+        Some(self)
+    }
+}
+
+fn fields(item: &mut Item) -> Option<&mut dyn Fields> {
+    match item {
+        Item::Table(table) => Some(table),
+        Item::Value(Value::InlineTable(table)) => Some(table),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

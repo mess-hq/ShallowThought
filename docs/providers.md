@@ -579,26 +579,32 @@ declaration, so none of them needs a change.
    letter, label, display phrase and the values confirmed for an exact model
    ID. Avoid the letters N, M, C and T, which every profile uses. Match whole
    IDs from the CLI's published table. A prefix says nothing about a new
-   version. List the setting in `INFO.options`.
+   version. Saved evidence is checked against the same rows, so add to them
+   but never remove one. To retire a level, refuse it for new launches.
+   List the setting in `INFO.options`.
 2. **Profile.** Add an optional field to `Options` with the same key. Skip it
    when absent. Saved drafts and plan IDs compare exact bytes, so a null
    would make old ones unreadable. The compiler then points at each
    adapter's `supported`, which must refuse another CLI's option.
 3. **Request.** Add the field to the private operator and the portable
-   settings, again skipped when absent, and to `Live::options`. Validate it
-   with the model in the settings' `valid`. A policy kept for replay must
-   refuse an option that it could never have sent. The grant compares
-   the whole typed runtime, so it covers the value without new code.
+   settings, again skipped when absent. The compiler asks for it in
+   `Runtime::live`, which feeds previews and reports. Validate it with the model in
+   the settings' `valid`. A policy kept for replay must refuse an option
+   that it could never have sent. The grant compares the whole typed
+   runtime, so it covers the value without new code. These types travel to
+   the local service, so bump its [protocol](../src/experiment/service/mod.rs).
 4. **Command.** Add the native arguments in the adapter's `turn` only. A
    login check never receives an option.
 5. **Reports.** Set `reported` before any evidence with the option exists and
    never change it. Replay compares saved reports byte for byte. Claude
    reports name the effort. Codex reports have always left it out, although
    the record, previews and status include it.
-6. **Tests.** Add each model and its values to the
-   [option contract](../src/experiment/worker/provider/contract/tests/options.rs),
-   which compares every command with its option-free form. Pin a saved record
-   from before the change and never regenerate it.
+6. **Tests.** Add the key and its values to each exact model in the
+   [option contract](../src/experiment/worker/provider/contract/tests/options.rs)
+   and state its native arguments. The contract tries every value. It fails
+   if a layer drops the option, a preview omits it, a login check receives it
+   or any other argument changes. Pin a saved record from before the change
+   and never regenerate it.
 
 ## Development history
 
@@ -643,8 +649,9 @@ and billed until reconciled, even when the owner disappeared during login.
 No reader infers a grant from a version, consults today's operator file
 or retries an attempt. Unknown or inconsistent combinations fail closed.
 
-The [pre-change fixtures](../src/experiment/tests/portable.rs) retain
-records and reports from `670a82196fcb`. The tests restore inputs and raw
+The [pre-change fixtures](../src/experiment/tests/portable.rs) retain v7–v9
+records and reports from `670a82196fcb` and a v10 pair from `f760058cfcb5`,
+before Claude Code had an effort. The tests restore inputs and raw
 streams, check the original hashes and bytes, read all four views and
 exercise the trusted replay schedule without an installed CLI.
 
@@ -674,8 +681,10 @@ grant to launch that earlier assignment.
 a paused journal and exact publication bytes from `f220b6a`. The daemon
 [protocol](../src/experiment/service/mod.rs) moved to 8 for planning and
 cancellation messages. Protocol 14 carries a managed research renewal's
-selected settings file and reports the frozen runtime in status. Planning
-submissions have a 256 KiB frame limit.
+selected settings file and reports the frozen runtime in status. Protocol
+15 lets a Claude launch and that runtime carry a requested effort. An older
+build refuses a record or settings file with one, so read it with the build
+that wrote it or a later one. Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of
 supported offline evidence is possible. Resumption still requires the

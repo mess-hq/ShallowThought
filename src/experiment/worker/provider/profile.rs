@@ -135,7 +135,8 @@ impl Profile {
 
         let mut next = self.clone();
         (setting.set)(&mut next.options, value);
-        Some(next)
+        // An unknown word would clear the option instead of setting it.
+        ((setting.get)(&next.options) == value).then_some(next)
     }
 
     /// The first option, with its value, that alone keeps this profile from

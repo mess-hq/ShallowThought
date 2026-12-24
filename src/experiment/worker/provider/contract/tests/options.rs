@@ -1,28 +1,23 @@
 //! Every option that an adapter declares, against the command it prepares.
 
 use super::*;
+use crate::experiment::worker::Setting;
 
 const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// The levels that each exact model takes, stated apart from the adapter.
-const SUPPORTED: [(Provider, &str, &[&str]); 11] = [
-    (Provider::Codex, "test-model", &["low", "medium", "high"]),
-    (
-        Provider::Codex,
-        "claude-fable-5",
-        &["low", "medium", "high"],
-    ),
-    (
-        Provider::Claude,
-        "claude-sonnet-4-6",
-        &["low", "medium", "high", "max"],
-    ),
-    (
-        Provider::Claude,
-        "claude-opus-4-6",
-        &["low", "medium", "high", "max"],
-    ),
-    (Provider::Claude, "claude-fable-5", &LEVELS),
+/// One option, by its key, with the values that one exact model takes.
+type Choice = (&'static str, &'static [&'static str]);
+
+const REASONING: Choice = ("reasoning_effort", &["low", "medium", "high"]);
+const FOUR: Choice = ("effort", &["low", "medium", "high", "max"]);
+
+/// What each exact model takes, stated apart from the adapter.
+const SUPPORTED: [(Provider, &str, &[Choice]); 11] = [
+    (Provider::Codex, "test-model", &[REASONING]),
+    (Provider::Codex, "claude-fable-5", &[REASONING]),
+    (Provider::Claude, "claude-sonnet-4-6", &[FOUR]),
+    (Provider::Claude, "claude-opus-4-6", &[FOUR]),
+    (Provider::Claude, "claude-fable-5", &[("effort", &LEVELS)]),
     // Close to a confirmed ID is not confirmed.
     (Provider::Claude, "claude-fable-5-2", &[]),
     (Provider::Claude, "claude-fable-5-20260101", &[]),
@@ -64,55 +59,71 @@ fn commands(launch: &Launch, task: Task<'_>) -> (Vec<String>, Vec<String>) {
     }
 }
 
-/// How each CLI receives one level. Nothing else may differ.
-fn native(provider: Provider, level: &str) -> [String; 2] {
-    match provider {
-        Provider::Codex => ["-c".into(), format!("model_reasoning_effort=\"{level}\"")],
-        _ => ["--effort".into(), level.into()],
+/// How a CLI receives one value. Nothing else may differ.
+fn native(key: &str, value: &str) -> [String; 2] {
+    match key {
+        "reasoning_effort" => ["-c".into(), format!("model_reasoning_effort=\"{value}\"")],
+        "effort" => ["--effort".into(), value.into()],
+        _ => panic!("state how {key} reaches its CLI"),
     }
 }
 
 #[test]
-fn an_exact_model_takes_only_its_confirmed_levels() {
-    for (provider, model, levels) in SUPPORTED {
+fn an_exact_model_takes_only_its_confirmed_values() {
+    for (provider, model, choices) in SUPPORTED {
         let plain = profile(provider, model, &json!({})).unwrap();
         assert!(plain.valid() && plain.options.empty(), "{model}");
-        let offered: Vec<_> = plain.settings().map(|s| (s.choices)(model)).collect();
-
-        let expected = if levels.is_empty() {
-            vec![]
-        } else {
-            vec![levels]
-        };
-
-        assert_eq!(offered, expected, "{model}");
+        let offered: Vec<_> = plain
+            .settings()
+            .map(|setting| (setting.key, (setting.choices)(model)))
+            .collect();
+        let stated: Vec<_> = choices
+            .iter()
+            .map(|(key, all)| (*key, all.to_vec()))
+            .collect();
+        assert_eq!(offered, stated, "{model}");
 
         for setting in provider.info().options {
+            let known = choices.iter().find(|(key, _)| *key == setting.key);
             let taken = LEVELS.map(|level| plain.with(setting, Some(level)).is_some());
-            assert_eq!(
-                taken,
-                LEVELS.map(|level| levels.contains(&level)),
-                "{model}"
-            );
+            let stated = LEVELS.map(|level| known.is_some_and(|(_, all)| all.contains(&level)));
+            assert_eq!(taken, stated, "{model} {}", setting.key);
         }
     }
 }
 
+/// Setup gives N, M, C and T to every profile. A clash hides an option.
 #[test]
-fn each_confirmed_level_adds_one_pair_to_the_model_command_alone() {
-    for (provider, model, levels) in SUPPORTED {
+fn every_option_of_one_cli_has_its_own_key_and_letter() {
+    for provider in [Provider::Codex, Provider::Claude, Provider::Echo] {
+        let mut seen: Vec<_> = ["n", "m", "c", "t"].to_vec();
+
+        for setting in provider.info().options {
+            assert!(!seen.contains(&setting.letter), "{}", setting.key);
+            assert!(!seen.contains(&setting.key), "{}", setting.key);
+            seen.extend([setting.letter, setting.key]);
+        }
+    }
+}
+
+/// Every value of every option reaches the command and the text that a
+/// person approves. A field that one layer forgets fails here.
+#[test]
+fn each_confirmed_value_is_shown_and_adds_one_pair_to_the_model_command_alone() {
+    for (provider, model, _) in SUPPORTED {
         let plain = profile(provider, model, &json!({})).unwrap();
 
-        for &level in levels {
-            sends(&plain, level);
+        for setting in plain.settings() {
+            for value in (setting.choices)(model) {
+                sends(&plain, setting, value);
+            }
         }
     }
 }
 
-fn sends(plain: &Profile, level: &str) {
-    let setting = plain.settings().next().unwrap();
-    let options = json!({setting.key: level});
-    let chosen = plain.with(setting, Some(level)).unwrap();
+fn sends(plain: &Profile, setting: &Setting, value: &str) {
+    let options = json!({setting.key: value});
+    let chosen = plain.with(setting, Some(value)).unwrap();
     assert!(chosen.valid(), "{options}");
     assert_eq!(json!(chosen)["options"], options);
     assert_eq!(
@@ -121,11 +132,15 @@ fn sends(plain: &Profile, level: &str) {
     );
     assert_eq!(chosen.with(setting, None).as_ref(), Some(plain));
 
+    let runtime = bound(&chosen).operator.runtime().unwrap();
+    assert_eq!(runtime.description(), chosen.describe());
+    assert!(chosen.describe().ends_with(value), "{options}");
+
     for task in TASKS {
         let before = commands(&bound(plain), task);
         let after = commands(&bound(&chosen), task);
         assert_eq!(before.0, after.0, "the login check changed");
-        assert_added(&before.1, &after.1, &native(plain.provider, level));
+        assert_added(&before.1, &after.1, &native(setting.key, value));
     }
 }
 
@@ -218,12 +233,16 @@ fn a_loose_or_foreign_option_never_becomes_a_profile() {
 /// A launch names the whole typed selection. No digest takes part here.
 #[test]
 fn a_launch_matches_only_the_runtime_with_its_own_option() {
-    for (provider, model, _) in SUPPORTED.into_iter().filter(|(_, _, l)| !l.is_empty()) {
+    for (provider, model, _) in SUPPORTED {
         let plain = profile(provider, model, &json!({})).unwrap();
-        let setting = plain.settings().next().unwrap();
-        let all: Vec<_> = [None, Some("low"), Some("high")]
+        let chosen = plain.settings().flat_map(|setting| {
+            let values = (setting.choices)(model).into_iter();
+            values.map(|value| plain.with(setting, Some(value)).unwrap())
+        });
+        let all: Vec<_> = [plain.clone()]
             .into_iter()
-            .map(|level| bound(&plain.with(setting, level).unwrap()))
+            .chain(chosen)
+            .map(|profile| bound(&profile))
             .collect();
 
         for launch in &all {
@@ -265,7 +284,7 @@ fn saved_settings_accept_an_effort_only_as_the_current_policy_could_send_it() {
         assert!(edited.research().is_none(), "{field}");
     }
 
-    for value in [json!("ultracode"), json!("default"), json!(1)] {
+    for value in [json!("ultracode"), json!("default"), json!(1), json!(null)] {
         let mut edited = json!(runtime);
         edited["provider"]["effort"] = value;
         assert!(serde_json::from_value::<Runtime>(edited).is_err());

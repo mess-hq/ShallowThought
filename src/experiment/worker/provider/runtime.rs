@@ -83,9 +83,10 @@ impl Runtime {
                 provider: Provider::Codex,
                 cli_version: &s.cli_version,
                 model: &s.model,
+                // Name every option, so a new one cannot be left out here.
                 options: Options {
                     reasoning_effort: s.reasoning_effort,
-                    ..Options::default()
+                    effort: None,
                 },
                 policy: Some(codex::LAUNCH),
             },
@@ -94,8 +95,8 @@ impl Runtime {
                 cli_version: &s.cli_version,
                 model: &s.model,
                 options: Options {
+                    reasoning_effort: None,
                     effort: s.effort,
-                    ..Options::default()
                 },
                 policy: s.launch(),
             },
