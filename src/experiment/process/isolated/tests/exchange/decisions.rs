@@ -5,17 +5,12 @@ use std::cell::Cell;
 
 use rustix::process::{WaitId, WaitIdOptions, waitid};
 
-use super::super::super::backend::{Event, Missing};
-use super::super::super::toolchain::Toolchain;
+use super::super::super::backend::Event;
 use super::super::at_least_one;
-use super::super::pins::TRIAL;
 use super::assignment::*;
 use super::*;
-use crate::experiment::controls::{Judgment, Kind, Outcome};
+use crate::experiment::controls::{Kind, Outcome};
 use crate::experiment::execution::{Cleanup, Mode, Phase, Status};
-
-const FAILS: &[u8] = br#"{"checks":[{"name":"positive","status":"fails","observations":["n"]}]}"#;
-const HOLDS: &[u8] = br#"{"checks":[{"name":"positive","status":"holds","observations":["n"]}]}"#;
 
 fn decided(reopened: &Reopened, outcome: Outcome, decisive: Option<&str>) {
     for replay in &reopened.replays {
@@ -36,24 +31,8 @@ fn a_correct_program_passes_both_controls_from_one_build() {
     decided(&reopened, Outcome::Passed, None);
 
     for replay in &reopened.replays {
-        let build = build(replay);
-        assert!(build.clean() && build.artifact_sha256.is_some());
-        assert_eq!(build.source_sha256, digest(correct().as_bytes()));
-
-        for (case, input, stdout) in [(ZERO, r#"{"n":0}"#, FAILS), (ONE, r#"{"n": 1}"#, HOLDS)] {
-            let run = trial(replay, case);
-            assert_eq!(finding(replay).judgments[case], Judgment::Matched);
-            assert_eq!(run.input_sha256, Some(digest(input.as_bytes())));
-            assert_eq!(run.artifact_sha256, build.artifact_sha256);
-            assert_eq!(run.source_sha256, build.source_sha256);
-            assert_eq!(run.stdout, stdout);
-            assert_eq!(run.stderr, b"scratch held 0 bytes");
-        }
-
-        let screen = screen(replay);
-        assert!(screen.contains("PASSED THE LISTED CONTROLS · 2/2"));
-        assert!(screen.contains("Cases met       n-is-0, n-is-1"));
-        assert!(screen.contains("a test double stood in and isolated nothing"));
+        passed(replay, &correct());
+        assert!(screen(replay).contains("a test double stood in and isolated nothing"));
     }
 }
 
@@ -192,11 +171,7 @@ fn a_failed_or_refused_build_launches_no_trial() {
 /// What every Linux host does today with the reviewed program.
 #[test]
 fn a_host_without_isolation_refuses_the_reviewed_program() {
-    let bench = Bench::new(&[]);
-    let toolchain = Toolchain::open(&bench.root.path().join("toolchain")).unwrap();
-    let reviewed = [digest(TRIAL.as_bytes())].into();
-    let runner = Runner::new(Missing, toolchain, reviewed, bench.root.path()).unwrap();
-    let mut host = Host::over(runner, TRIAL, [bench.limits; 2], bench.deadline);
+    let (mut host, _root) = Host::unavailable();
     let exchange = host.submit(&CONTROLS, "x").unwrap();
     assert_eq!(host.sent.len(), 1);
     let reopened = Reopened::from(host, exchange);

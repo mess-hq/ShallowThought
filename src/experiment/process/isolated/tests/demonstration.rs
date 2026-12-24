@@ -3,7 +3,7 @@
 //! Each exercise prints one JSON line with the record and its evidence.
 
 mod boundary;
-mod stage;
+pub(super) mod stage;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

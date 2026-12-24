@@ -5,6 +5,7 @@
 mod assignment;
 mod decisions;
 mod integrity;
+mod observed;
 mod readings;
 
 use std::fs;
@@ -18,16 +19,22 @@ use thiserror::Error;
 
 use super::super::admission::{InvalidAttempt, Pins};
 use super::super::artifact::Artifact;
-use super::super::backend::{Backend, Event};
+use super::super::backend::{Backend, Event, Missing};
 use super::super::runner::Runner;
+use super::super::toolchain::Toolchain;
 use super::super::{self as isolated, BuildRequest, RunRequest};
 use super::double::{Bench, Double};
+use super::pins::TRIAL;
 use crate::experiment::bundle::digest;
 use crate::experiment::controls::{
-    self, Activity, Delivery, Evidence, Finding, Ledger, Notes, Replay, Request, render, replay,
+    self, Activity, Delivery, Evidence, Finding, Judgment, Ledger, Notes, Replay, Request, render,
+    replay,
 };
 use crate::experiment::execution::{Limits, Record};
-use assignment::Control;
+use assignment::{Control, ONE, ZERO};
+
+const FAILS: &[u8] = br#"{"checks":[{"name":"positive","status":"fails","observations":["n"]}]}"#;
+const HOLDS: &[u8] = br#"{"checks":[{"name":"positive","status":"holds","observations":["n"]}]}"#;
 
 /// Why an exchange has no result. None of these is a verdict.
 #[derive(Debug, Error)]
@@ -42,6 +49,12 @@ enum Failed {
     Handle,
     #[error("an earlier program could not be disposed of")]
     Closed,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("the real exchange is unverified on this host. {0}")]
+    Unverified(String),
+    #[error("unusable request. Run examples/isolated-runner/exchange.sh")]
+    Usage,
 }
 
 /// The evidence stays valid if the program could not be disposed of.
@@ -207,6 +220,19 @@ impl Host<Double> {
     }
 }
 
+impl Host<Missing> {
+    /// Any host without a backend, asked for the reviewed program. The shell
+    /// tools behind it only lend the toolchain an identity.
+    fn unavailable() -> (Self, tempfile::TempDir) {
+        let bench = Bench::new(&[]);
+        let toolchain = Toolchain::open(&bench.root.path().join("toolchain")).unwrap();
+        let reviewed = [digest(TRIAL.as_bytes())].into();
+        let runner = Runner::new(Missing, toolchain, reviewed, bench.root.path()).unwrap();
+        let host = Self::over(runner, TRIAL, [bench.limits; 2], bench.deadline);
+        (host, bench.root)
+    }
+}
+
 /// A finished exchange, reopened by somebody who has only the file and its
 /// digest. The runner, its files and the first copy are gone by then.
 struct Reopened {
@@ -257,6 +283,29 @@ fn finding(replay: &Replay) -> &Finding {
         panic!("expected one program");
     };
     finding
+}
+
+/// One build of this source, one fresh instance per input and both answers
+/// right.
+#[track_caller]
+fn passed(replay: &Replay, source: &str) {
+    let build = build(replay);
+    assert!(build.clean() && build.artifact_sha256.is_some());
+    assert_eq!(build.source_sha256, digest(source.as_bytes()));
+
+    for (case, input, stdout) in [(ZERO, r#"{"n":0}"#, FAILS), (ONE, r#"{"n": 1}"#, HOLDS)] {
+        let run = trial(replay, case);
+        assert_eq!(finding(replay).judgments[case], Judgment::Matched);
+        assert_eq!(run.input_sha256, Some(digest(input.as_bytes())));
+        assert_eq!(run.artifact_sha256, build.artifact_sha256);
+        assert_eq!(run.source_sha256, build.source_sha256);
+        assert_eq!(run.stdout, stdout);
+        assert_eq!(run.stderr, b"scratch held 0 bytes");
+    }
+
+    let screen = screen(replay);
+    assert!(screen.contains("PASSED THE LISTED CONTROLS · 2/2"));
+    assert!(screen.contains("Cases met       n-is-0, n-is-1"));
 }
 
 fn screen(replay: &Replay) -> String {

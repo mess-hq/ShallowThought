@@ -9,7 +9,7 @@ use rustix::process::{WaitId, WaitIdOptions, waitid};
 
 use super::assignment::*;
 use super::*;
-use crate::experiment::controls::{Judgment, Outcome};
+use crate::experiment::controls::Outcome;
 use crate::experiment::execution::{Cleanup, Status};
 
 #[test]

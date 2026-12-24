@@ -88,6 +88,8 @@ exact simulated [build](../../src/experiment/controls/tests/b1.json) and
 [run](../../src/experiment/controls/tests/r1.json) bytes. Neither file ends
 with a newline. The checker verifies the two hashes and the link from
 `r1` to `b1`. It reads the answer twice, on arrival and from the saved bytes.
+The [isolated runner](../isolated-runner/README.md#let-the-checker-judge-it)
+writes these very bytes through the same [record type](../../src/experiment/execution/record.rs).
 
 For input `{"n":0}`, the field `n` supports the check. The evaluator writes
 `{"checks":[{"name":"positive","status":"fails","observations":["n"]}]}`.
@@ -153,7 +155,9 @@ On a fixture I/O failure, the host saves the operation and a safe cause
 beside the attempt, such as `prepare build: not found` or `launch: permission
 denied`. Unrecognized messages become `other I/O error`. The diagnostic
 leaves the v1 record and both captured streams unchanged. An older record
-without this detail still reports its original status.
+without this detail still reports its original status. The account of an
+isolated runner is kept the same way. It names the SHA-256 of the record it
+describes, and a contradiction between the two prevents a conclusion.
 
 If the executable becomes unreadable between trials, the host records
 the failed verification and keeps earlier results. Each later trial
@@ -244,10 +248,16 @@ every answer. Active human time was not measured.
   and supervises the process group. CPU time equal to the wall limit,
   1 GiB each of memory and scratch, and 64 processes are **unenforced**
   policy targets. File and network access are unrestricted. Never use this
-  path for a saved draft. ST.2j.2b owns the isolated runner.
-  ST.2j.2c connects it to the checker and owns the separate grant and
-  draft qualification. A real exchange with the isolated runner remains
-  outstanding. Checker conformance alone cannot demonstrate isolation.
+  path for a saved draft.
+- **One exchange with the isolated runner was demonstrated.** On macOS build
+  `25G342` with Go 1.27.4 it built the reviewed `trial.go` once and ran it on
+  `{"n":0}` and `{"n": 1}`. This checker passed both, live and from the
+  [saved evidence](../isolated-runner/recorded/exchange.json), which replays
+  on Linux and macOS. The [wrong answer, interruptions and invalid output](../isolated-runner/README.md#let-the-checker-judge-it)
+  were simulated. The programs in this directory never ran in isolation.
+  A passing exchange grants no authority. ST.2j.2c still owns the separate
+  grant and draft qualification. Hidden memory, a lost owner and a backend
+  for Linux [remain open](../isolated-runner/README.md#trusted-and-open).
 - **Real runs happened on macOS arm64 only.** Linux CI replays that recording
   and tests the supervisor with `/bin/sh`. A Go run on Linux is still open.
 - **Three readings of the plan are ours.** Samples that could belong to either

@@ -131,7 +131,8 @@ fn sandboxed(launch: &Launch<'_>, program: &Path, name: &OsStr) -> io::Result<Co
     Ok(command)
 }
 
-fn system() -> io::Result<String> {
+/// The system build, which decides what the policy text means.
+pub(super) fn system() -> io::Result<String> {
     let mut build = [0_u8; 32];
     let mut size = build.len();
     // SAFETY: The name is a C string and the buffer has the size passed along
