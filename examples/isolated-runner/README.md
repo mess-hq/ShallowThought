@@ -9,8 +9,8 @@ Start reading at [the runner](../../src/experiment/process/isolated/runner.rs).
 Each phase returns a [v1 execution record](../../src/experiment/process/isolated/record.rs)
 and separate [evidence](../../src/experiment/process/isolated/evidence.rs):
 the controls that held the program, the limits as applied, the system build,
-host tools by digest and the reason for a refusal. If nothing was launched,
-the evidence lists no controls, because none held anything.
+host tools by digest and the reason if something did not run. If no program
+was reached, the evidence lists no controls, because none held anything.
 
 ## Reproduce it
 
@@ -33,7 +33,10 @@ cargo test --locked --lib demonstration -- --ignored --nocapture --test-threads=
 The demonstration first lets the installed `go` command compile the standard
 library. That step is trusted and **not confined**. The runner accepts its
 result only if every byte matches the pinned toolchain. Whoever calls the
-runner in 2c has to supply that directory.
+runner in 2c has to supply that directory: `VERSION` with the release and
+platform, the `compile` and `link` tools and `std/<import path>.a` for each
+package. [The demonstration](../../src/experiment/process/isolated/tests/demonstration/stage.rs)
+shows how to make it.
 
 Another Go build, even of the same release, has another fingerprint and is
 refused. Accepting one is a reviewed change to `pins.json`. So is any change
@@ -50,13 +53,18 @@ sandbox-exec (policy)  →  taskpolicy (memory limit)  →  ./program
 
 The kernel applies a [deny-by-default policy](../../src/experiment/process/isolated/seatbelt/run.sb).
 On its own, that default does not cover system calls, kernel routines or
-questions about other processes. The policy denies those too and lists the
-few that the launchers, the system libraries and the Go runtime need.
+questions about other processes. The policy denies those too and lists what
+the launchers, the system libraries and the Go runtime need.
 
 A program sees its own directory, which holds a fresh copy of itself and one
-empty scratch file. It gets its input on stdin and no environment, arguments
-or other descriptors. A build also reads the source and the
+empty scratch file. It gets its input on stdin and no arguments or other
+descriptors. A build also reads the source and the
 [precompiled standard library](../../src/experiment/process/isolated/seatbelt/build.sb).
+
+The environment holds one fixed variable, `MallocProbGuard=0`. macOS picks a
+few processes at random for an extra memory check, and that check needs a
+call the policy denies. Without the variable, 20 of 14,000 launches crashed.
+With it, none of 14,000 did.
 
 The Go compiler and linker run directly, one after the other. The `go`
 command would have to start them as children, and macOS has no hard limit
@@ -65,15 +73,19 @@ process limit and a per-process memory limit covers the whole phase.
 
 Replacing a process image drops its memory limit. The policy therefore lets
 only `taskpolicy` start the program. The demonstration tries both ways around
-this and then exceeds the limit anyway. It also offers memory back to the
-kernel and refills it, which would otherwise hide it from the limit.
+this and then exceeds the limit anyway.
+
+The kernel counts only memory a program has mapped and may access. The
+policy therefore denies the calls that hide memory while keeping it:
+protecting it, offering it back, wrapping it in an entry or remapping it.
 
 | Limit | Held by | When exceeded |
 | --- | --- | --- |
-| Files, network, processes, exec, signals, queries, system calls | Kernel, Seatbelt | The operation fails. The program may go on. |
+| Files, network, processes, exec, signals, system calls, names, arguments and environment of others | Kernel, Seatbelt | The operation fails. The program may go on. |
 | Memory the program maps | Kernel, whole MiB, rounded down | `resource_limit` |
 | Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks | The write fails. `resource_limit` if the signal ends the program. |
 | CPU | Supervisor, every 5 ms and at exit | `resource_limit` |
+| Descriptors | Kernel, 256 | The call fails. |
 | Wall time, shared deadline | Supervisor, every 5 ms | `timeout` |
 | Output | Supervisor, at most 65,536 bytes per stream | `output_limit` |
 
@@ -92,8 +104,9 @@ policy is in force. It does not try every rule again.
 | Control or outcome | macOS, Apple silicon | Linux |
 | --- | --- | --- |
 | Build once, run twice, identical rebuild | observed | unavailable |
-| 27 ways out denied: files, sockets, TCP, UDP, `exec`, signals, other processes, System V objects, host and user identity | observed | unavailable |
-| `fork`, replacing the image and reserving disk space denied | observed | unavailable |
+| 28 ways out denied: files, sockets, pipes, TCP, UDP, `exec`, signals, names and environment of other processes, System V objects, host and user identity | observed | unavailable |
+| Watching another process start and end | **not denied**, observed | unavailable |
+| `fork`, replacing the image, protecting memory and reserving disk space denied | observed | unavailable |
 | CPU, wall, memory, scratch and output limits | observed | wall, scratch and output simulated, CPU and memory from scripted readings |
 | Cancel a build and a run, then reuse | observed | simulated |
 | Cancel with a child of the program present | simulated, `fork` is denied for real | simulated |
@@ -101,42 +114,55 @@ policy is in force. It does not try every rule again.
 | Stale pin, changed bytes, expired deadline | observed | simulated |
 | Lost completion, unknown cleanup | simulated | simulated |
 
-Every target of the 27 attempts was live: the host could reach each of them
-before or after the program failed to.
+The host could reach the file, the directory, the socket, both ports and the
+other process at the time. The demonstration checks that. For the remaining
+attempts it checks only that the program was refused.
 
 **Linux has no backend.** Every request returns `unavailable` and names the
 missing controls. Namespaces with cgroups could enforce the same boundary,
 but need delegated cgroups and an unprivileged user namespace that some
 distributions turn off. Containers would work on both systems and add a
 privileged daemon and an image to trust. Seatbelt was the smallest option
-that could be shown complete on a machine at hand.
+that could be tried out on a machine at hand.
 
 ## Trusted and open
 
 You trust the macOS kernel, `sandbox-exec`, `taskpolicy`, the pinned Go
 tools and this process. Apple calls `sandbox-exec` deprecated and documents
 no policy language, and a system update can change what a rule means. The
-evidence names the system build. 2c should accept only builds on which this
-demonstration has passed.
+evidence names the system build, but only after a launch. 2c should check it
+before, and accept only builds on which this demonstration has passed.
 
 - **Memory handed to the kernel is not counted.** A program can put memory
   into messages to itself and hold more than its limit that way. A C program
   held 256 MiB under a limit of 64. The policy cannot forbid it, because the
-  system loader needs the same calls to start any program. Go offers no such
-  call, but `unsafe` code could construct one. The memory is released when
-  the program ends. Settle this before running a source nobody has reviewed.
+  system loader needs the same calls to start any program. Go's standard
+  library has no such call, but `unsafe` code could construct one. Event
+  queues also store a little per entry. All of it is released when the
+  program ends.
+- **Other ways around the memory limit may exist.** Review found several
+  after the first version. The policy denies every one known apart from
+  messages, and nobody has shown that the list is complete. Settle both
+  points before running a source nobody has reviewed.
 - **The host process must survive.** If it is killed, macOS keeps the
   program running, still confined but without its CPU and wall limits, and
-  no record is written. The owner in 2c must save its intent first and treat
-  an intent without a record as uncertain.
+  no record is written. The kernel's own CPU limit does not help: it sends
+  one signal, and Go programs ignore it. The owner in 2c must save its intent
+  first, add the process group as soon as a launch starts, and treat an
+  intent without a record as uncertain.
 - **A runner remembers only while it lives.** Its spent attempt IDs and the
   block after an uncertain ending are gone with it. 2c must save both. The
-  evidence gives the process group and the name of the directory left behind.
-- **Some facts leak in.** A program can tell whether a path exists, list the
-  names in `/` and learn its own directory path and process ID, the user ID,
-  the processor model and count, the memory size and the system build. The
-  author contract forbids clocks and randomness. Nothing here enforces that,
-  so a program can still use both.
+  evidence gives the process group and the names of the directories left
+  behind. A group ID can be reused, so compare before signalling one.
+- **Other processes can be watched.** Go timers need event queues, and those
+  also report which process IDs exist and when they fork, start a program,
+  end and with what status. Names, arguments and environments stay hidden.
+- **Some facts leak in.** A program can tell whether a path exists and
+  whether it is a directory or executable. It can list the names in `/` and
+  learn its own directory path and process ID, the user ID, the processor
+  model and count, the memory size and the system build. The author contract
+  forbids clocks and randomness. Nothing here enforces that, so a program can
+  still use both.
 - **CPU can overshoot** by about 5 ms on each processor. Threads are not
   counted, only processes.
 - **A refused write is not a verdict.** A program that ignores one can still

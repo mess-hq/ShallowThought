@@ -152,7 +152,7 @@ impl Bench {
     }
 
     pub fn launches(&self) -> usize {
-        self.runner.backend.launches.get()
+        self.runner.backend().launches.get()
     }
 
     /// Request cancellation as soon as the program has written a whole line.
@@ -166,7 +166,7 @@ impl Bench {
     }
 
     pub fn hook(&self, hook: impl Fn(Event<'_>) + 'static) {
-        self.runner.backend.hook.replace(Some(Box::new(hook)));
+        self.runner.backend().hook.replace(Some(Box::new(hook)));
     }
 
     pub fn build(&mut self, attempt: &str, source: &str) -> Built {
@@ -208,9 +208,9 @@ impl Bench {
         change: impl FnOnce(&mut Claims),
     ) -> Result<Ran, InvalidAttempt> {
         let mut claims = Claims {
-            build: artifact.build.clone(),
-            source_sha256: artifact.source_sha256.clone(),
-            artifact_sha256: artifact.sha256.clone(),
+            build: artifact.build().into(),
+            source_sha256: artifact.source_sha256().into(),
+            artifact_sha256: artifact.sha256().into(),
             input_sha256: digest(input.as_bytes()),
         };
         change(&mut claims);
@@ -234,7 +234,7 @@ impl Bench {
 
     /// Private files the runner still holds, apart from sealed artifacts.
     pub fn leftovers(&self) -> usize {
-        fs::read_dir(self.runner.home.path())
+        fs::read_dir(self.runner.home())
             .unwrap()
             .filter(|entry| !entry.as_ref().unwrap().path().join("artifact").exists())
             .count()

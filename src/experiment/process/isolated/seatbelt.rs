@@ -175,6 +175,7 @@ fn probe(phase: Phase, home: &Path, control: &Control<'_>) -> Result<(), Refusal
     command
         .current_dir(dir.path())
         .env_clear()
+        .envs(policy::ENVIRONMENT)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

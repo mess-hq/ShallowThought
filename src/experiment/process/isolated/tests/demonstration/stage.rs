@@ -109,15 +109,15 @@ impl Stage {
     }
 
     pub fn hook(&self, hook: impl Fn(Event<'_>) + 'static) {
-        self.runner.backend.hook.replace(Some(Box::new(hook)));
+        self.runner.backend().hook.replace(Some(Box::new(hook)));
     }
 
     pub fn unhook(&self) {
-        self.runner.backend.hook.replace(None);
+        self.runner.backend().hook.replace(None);
     }
 
     pub fn launches(&self) -> usize {
-        self.runner.backend.launches.get()
+        self.runner.backend().launches.get()
     }
 
     pub fn build(&mut self, exercise: &str, source: &str, limits: Limits) -> Built {
@@ -159,9 +159,9 @@ impl Stage {
             &RunRequest {
                 attempt: &format!("run-{}", self.next),
                 artifact,
-                build: &artifact.build,
-                source_sha256: &artifact.source_sha256,
-                artifact_sha256: &artifact.sha256,
+                build: artifact.build(),
+                source_sha256: artifact.source_sha256(),
+                artifact_sha256: artifact.sha256(),
                 input: input.as_bytes(),
                 input_sha256: &digest(input.as_bytes()),
                 pins: &self.pins,

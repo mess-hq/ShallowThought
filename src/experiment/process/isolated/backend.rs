@@ -34,7 +34,8 @@ pub(super) struct Launch<'a> {
     pub memory_bytes: u64,
 }
 
-/// Cumulative use of one process, including the launcher it replaced.
+/// What one process used so far. The CPU time includes the launcher that the
+/// program replaced. The memory peak starts over with each image.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Usage {
     pub cpu: Duration,

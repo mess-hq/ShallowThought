@@ -120,9 +120,10 @@ pub(super) fn link_args() -> Vec<OsString> {
     LINK_ARGS.iter().map(OsString::from).collect()
 }
 
-/// The build recipe as text, for the policy fingerprint.
+/// The arguments of both steps as text, for the policy fingerprint.
 pub(super) fn recipe() -> String {
-    format!("{COMPILE_ARGS:?} -trimpath <phase>=>. {SOURCE}\n{LINK_ARGS:?}\n")
+    let compile = compile_args(Path::new("<phase>"));
+    format!("{compile:?}\n{:?}\n", link_args())
 }
 
 pub(super) fn file_sha256(path: &Path) -> io::Result<String> {

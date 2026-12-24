@@ -49,8 +49,10 @@ pub(super) struct Launch {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Evidence {
-    pub refusal: Option<String>,
-    /// Absent when no program was launched, because then nothing was held.
+    /// Why nothing ran, why the linker could not follow the compiler or why
+    /// cleanup is unknown. `launches` tells which programs ran regardless.
+    pub reason: Option<String>,
+    /// Absent when no program was reached, because then nothing was held.
     pub boundary: Option<Boundary>,
     /// The request narrowed by the shared deadline, the stream cap and the
     /// granularity of the memory control. Absent like the boundary.
@@ -60,7 +62,8 @@ pub(super) struct Evidence {
     pub scratch_bytes: Option<u64>,
     /// Disk blocks behind those bytes, in case a program reserved more.
     pub scratch_allocated: Option<u64>,
-    /// Name of the private directory left in place by an unknown cleanup.
+    /// What an unknown cleanup left in place: the runner's private directory
+    /// and the one inside it, both by name.
     pub retained: Option<String>,
 }
 

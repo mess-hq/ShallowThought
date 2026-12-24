@@ -52,6 +52,11 @@ func main() {
 		fmt.Println("self:", syscall.Exec(self, []string{self}, nil))
 		fmt.Println("launcher:", syscall.Exec("/usr/sbin/taskpolicy", []string{"taskpolicy", "-m", "1024", self}, nil))
 		hold(ask.Count)
+	case "protect":
+		// Memory without access rights is not counted either.
+		fmt.Println("protect:", protect(ask.Count))
+	case "files":
+		fmt.Println("files:", files(ask.Count))
 	case "scratch":
 		written, err := scratch(ask.Count)
 		fmt.Printf("wrote %d: %v\n", written, err)
@@ -93,6 +98,30 @@ func reuse(mib int) {
 		fill(block)
 	}
 	fmt.Println("reused MiB:", mib)
+}
+
+func protect(mib int) error {
+	size := 16 << 20
+	for held := 0; held < mib; held += 16 {
+		block, err := syscall.Mmap(-1, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+		if err != nil {
+			return err
+		}
+		fill(block)
+		if err := syscall.Mprotect(block, syscall.PROT_NONE); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func files(count int) error {
+	for range count {
+		if _, err := syscall.Open("scratch", syscall.O_RDONLY, 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func fill(block []byte) {

@@ -284,14 +284,15 @@ fn release<B: Backend>(
     })
 }
 
-// The status and the output would describe the launcher. Neither may pass for
-// the program's own, not even as too much output.
+// Status, output and use would describe the launcher. None of it may pass for
+// the program's own, not even as a limit that the launcher exceeded. What the
+// host decided or could not do stays what it is.
 fn unlaunched(stop: Option<End>, released: &Released, said: &[u8]) -> End {
     match stop {
-        Some(stop) if stop != End::Output => stop,
-        _ => End::Unlaunched(format!(
+        Some(stop @ (End::Timeout | End::Cancelled | End::Io(_))) => stop,
+        stop => End::Unlaunched(format!(
             "{}. {}",
-            released.exit(),
+            stop.unwrap_or_else(|| released.exit()),
             String::from_utf8_lossy(said).trim()
         )),
     }

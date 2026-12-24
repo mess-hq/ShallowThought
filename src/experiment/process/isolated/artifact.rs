@@ -23,9 +23,9 @@ pub(super) struct Origin<'a> {
 }
 
 pub(super) struct Artifact {
-    pub build: String,
-    pub source_sha256: String,
-    pub sha256: String,
+    build: String,
+    source_sha256: String,
+    sha256: String,
     pins: Pins,
     owner: Arc<()>,
     dir: TempDir,
@@ -53,6 +53,18 @@ impl Artifact {
             owner: Arc::clone(origin.owner),
             dir,
         })
+    }
+
+    pub fn build(&self) -> &str {
+        &self.build
+    }
+
+    pub fn source_sha256(&self) -> &str {
+        &self.source_sha256
+    }
+
+    pub fn sha256(&self) -> &str {
+        &self.sha256
     }
 
     pub fn path(&self) -> PathBuf {

@@ -18,7 +18,7 @@ use super::admission::{Refusal, live, wall};
 use super::backend::{Backend, Launch, PROGRAM};
 use super::confine::confine;
 use super::evidence::{self, Boundary, Evidence, describe};
-use super::policy::resources;
+use super::policy::{ENVIRONMENT, resources};
 use super::record::{Cleanup, Limits, Observation, Phase, Status};
 use super::streams::Streams;
 use super::supervise::{Budget, End, settle};
@@ -121,6 +121,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
         command
             .current_dir(self.dir())
             .env_clear()
+            .envs(ENVIRONMENT)
             .stdin(step.stdin.map_or_else(Stdio::null, Stdio::from))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -138,10 +139,11 @@ impl<'a, B: Backend> Attempt<'a, B> {
     /// Release the phase directory and state what is known.
     pub fn finish(mut self, last: Result<End, Refusal>) -> Outcome {
         let scratch = self.used().ok();
-        let name = self.dir().file_name().map(|n| n.to_string_lossy().into());
+        let left = self.left_behind();
+        let launched = self.launched();
         let (mut status, mut code, mut cleanup) = self.conclude(&last);
 
-        let mut refusal = match &last {
+        let mut reason = match &last {
             Err(refusal) => Some(refusal.to_string()),
             Ok(end @ End::Unlaunched(_)) => Some(end.to_string()),
             Ok(_) => None,
@@ -152,13 +154,11 @@ impl<'a, B: Backend> Attempt<'a, B> {
         if cleanup == Cleanup::Unknown {
             self.dir.disable_cleanup(true);
         } else if let Err(e) = self.dir.close() {
-            refusal = Some(format!("cannot release scratch: {}", describe(&e)));
+            reason = Some(format!("cannot release scratch: {}", describe(&e)));
             (status, code, cleanup) = (Status::Uncertain, None, Cleanup::Unknown);
         }
 
-        let started = cleanup != Cleanup::NotStarted;
-
-        let observation = if !started {
+        let observation = if cleanup == Cleanup::NotStarted {
             Observation::refused(status)
         } else {
             Observation {
@@ -183,21 +183,29 @@ impl<'a, B: Backend> Attempt<'a, B> {
         Outcome {
             observation,
             evidence: Evidence {
-                refusal,
-                boundary: started.then_some(self.boundary),
-                effective: started.then_some(self.limits),
+                reason,
+                boundary: launched.then_some(self.boundary),
+                effective: launched.then_some(self.limits),
                 launches,
                 scratch_bytes: scratch.map(|(bytes, _)| bytes),
                 scratch_allocated: scratch.map(|(_, allocated)| allocated),
-                retained: name.filter(|_| cleanup == Cleanup::Unknown),
+                retained: left.filter(|_| cleanup == Cleanup::Unknown),
             },
         }
     }
 
-    fn conclude(&self, last: &Result<End, Refusal>) -> (Status, Option<i32>, Cleanup) {
-        // A launcher that never reached its program is no launch at all.
-        let launched = self.launches.iter().any(|l| l.reached != Some(false));
+    // A launcher that never reached its program is no launch at all.
+    fn launched(&self) -> bool {
+        self.launches.iter().any(|l| l.reached != Some(false))
+    }
 
+    fn left_behind(&self) -> Option<String> {
+        let home = self.dir().parent()?.parent()?;
+        let path = self.dir().strip_prefix(home).ok()?;
+        Some(path.to_string_lossy().into())
+    }
+
+    fn conclude(&self, last: &Result<End, Refusal>) -> (Status, Option<i32>, Cleanup) {
         let (status, code, cleanup) = match last {
             Ok(End::Exit(code)) => (Status::Exit, Some(*code), Cleanup::Confirmed),
             Ok(End::Signal(signal)) => (Status::Signal, Some(*signal), Cleanup::Confirmed),
@@ -213,7 +221,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             Err(refusal) => (refusal.status(), None, Cleanup::NotStarted),
         };
 
-        match (launched, cleanup) {
+        match (self.launched(), cleanup) {
             // The first launch of a build ran and is over. Refusing only the
             // second no longer makes this phase unavailable.
             (true, Cleanup::NotStarted) if status == Status::Unavailable => {

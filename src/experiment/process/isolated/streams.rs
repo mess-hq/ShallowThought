@@ -163,7 +163,8 @@ mod tests {
             let (mut streams, mut stdout, stderr) = capture(4);
             stdout.write_all(&vec![0xff; written]).unwrap();
             drop((stdout, stderr));
-            streams.close(Duration::ZERO).unwrap();
+            // Another test's child holds a copy between its fork and exec.
+            streams.close(Duration::from_secs(10)).unwrap();
             assert_eq!(streams.stdout.bytes, [0xff; 4]);
             assert_eq!(streams.truncated(), truncated);
         }

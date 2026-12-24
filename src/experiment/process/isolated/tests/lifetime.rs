@@ -95,11 +95,16 @@ fn cancelling_a_launcher_leaves_none_of_its_output() {
     let source = "echo launcher; exec /bin/sleep 60";
     let mut bench = Bench::new(&[source]);
     let artifact = bench.artifact("b1", source);
-    bench.runner.backend.unlaunched.set(Some(0));
+    bench.runner.backend().unlaunched.set(Some(0));
     bench.cancel_on_output();
     let ran = bench.run("r1", &artifact, "{}");
     assert_eq!(ending(&ran.record), CANCELLED);
     assert_eq!(ran.record.stdout, b"");
+    // The program was never there to be held to anything.
+    assert_eq!(
+        (ran.evidence.boundary, ran.evidence.effective),
+        (None, None)
+    );
 }
 
 #[test]
@@ -139,7 +144,13 @@ fn a_lost_completion_stays_uncertain_and_blocks_the_runner() {
     assert_eq!(lost.record.stdout, br#"{"n":1}"#);
     // Enough to look for survivors and to find what was left behind.
     let kept = lost.evidence.retained.unwrap();
-    assert!(bench.runner.home.path().join(kept).is_dir() && bench.leftovers() == 1);
+    let kept = bench.root.path().join(kept);
+    assert!(kept.is_dir() && kept.starts_with(bench.root.path()) && bench.leftovers() == 1);
+    assert_eq!(
+        kept.parent().unwrap().file_name(),
+        bench.runner.home().file_name()
+    );
+    assert_eq!(bench.runner.blocked(), Some("r2"));
     let launch = &lost.evidence.launches[0];
     assert!(launch.group > 1 && launch.end.contains("lost the child"));
 
@@ -147,8 +158,8 @@ fn a_lost_completion_stays_uncertain_and_blocks_the_runner() {
 
     let next = bench.run("r3", &artifact, "{}");
     assert_eq!(next.record.status, Status::Unavailable);
-    let refusal = next.evidence.refusal.unwrap();
-    assert!(refusal.contains("attempt r2 is unknown"), "{refusal}");
+    let reason = next.evidence.reason.unwrap();
+    assert!(reason.contains("attempt r2 is unknown"), "{reason}");
     let next = bench.build("b2", source);
     assert_eq!(next.record.cleanup, Cleanup::NotStarted);
     assert_eq!(bench.launches(), launches, "nothing is retried");
@@ -160,14 +171,14 @@ fn a_lost_completion_stays_uncertain_and_blocks_the_runner() {
 fn a_build_with_unknown_cleanup_yields_no_handle() {
     let source = "exit 0";
     let mut bench = Bench::new(&[source]);
-    bench.runner.backend.stuck.set(true);
+    bench.runner.backend().stuck.set(true);
     let built = bench.build("b1", source);
     assert_eq!(ending(&built.record), UNCERTAIN);
     assert!(built.artifact.is_none() && built.record.artifact_sha256.is_none());
     assert_eq!(bench.launches(), 1, "the linker never follows");
 
     // The obstacle is gone, but nobody has accounted for the first attempt.
-    bench.runner.backend.stuck.set(false);
+    bench.runner.backend().stuck.set(false);
     let next = bench.build("b2", source);
     assert_eq!(next.record.status, Status::Unavailable);
     assert_eq!(bench.launches(), 1);

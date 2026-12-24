@@ -1,5 +1,5 @@
-//! The boundary as reviewed data: the Seatbelt rules, the arguments of the
-//! launcher, the resource limits and the ceilings. The backend launches with
+//! The boundary as reviewed data: the Seatbelt rules, the arguments and the
+//! environment of the launcher, the resource limits and the ceilings. The backend launches with
 //! exactly these values and the fingerprint is taken from them, so changing
 //! one needs a new pin on both platforms before anything can run.
 
@@ -20,7 +20,12 @@ pub(super) const LAUNCHER: &str = "/usr/bin/sandbox-exec";
 /// Applies the memory limit, then becomes the program.
 pub(super) const LIMITER: &str = "/usr/sbin/taskpolicy";
 
-const NAME: &str = "macos-seatbelt-2";
+/// All a program finds in its environment. macOS checks the memory use of a few
+/// processes at random and needs a call for it that the policy denies. Without
+/// this switch about one launch in 700 would crash.
+pub(super) const ENVIRONMENT: [(&str, &str); 1] = [("MallocProbGuard", "0")];
+
+const NAME: &str = "macos-seatbelt-3";
 const BUILD: &str = include_str!("seatbelt/build.sb");
 const RUN: &str = include_str!("seatbelt/run.sb");
 const KERNEL: &str = "kernel, Seatbelt policy";
@@ -44,9 +49,10 @@ pub(super) fn controls() -> Vec<Control> {
         ("processes", KERNEL),
         ("exec", KERNEL),
         ("signals to others", KERNEL),
-        ("queries about others", KERNEL),
+        ("names, arguments and environment of others", KERNEL),
         ("system calls", KERNEL),
-        ("memory", "kernel, fatal footprint limit"),
+        ("descriptors", "kernel, RLIMIT_NOFILE"),
+        ("memory", "kernel, fatal limit on what the program maps"),
         ("scratch", "kernel, one writable file under RLIMIT_FSIZE"),
         ("cpu", &sampled),
         ("wall", &sampled),
@@ -92,13 +98,18 @@ pub(super) fn arguments(launch: &Launch<'_>, program: &Path, name: &OsStr) -> Ve
     arguments
 }
 
-/// Limits the kernel applies to the process itself.
-pub(super) fn resources(scratch: u64) -> [(Resource, u64); 2] {
-    [(Resource::Fsize, scratch), (Resource::Core, 0)]
+/// Limits the kernel applies to the process itself. `RLIMIT_CPU` would add
+/// nothing: it sends one signal, and Go programs ignore that one.
+pub(super) fn resources(scratch: u64) -> [(Resource, u64); 3] {
+    [
+        (Resource::Fsize, scratch),
+        (Resource::Core, 0),
+        (Resource::Nofile, 256),
+    ]
 }
 
 pub(super) fn identity() -> String {
-    let mut text = format!("{LAUNCHER}\n{}", recipe());
+    let mut text = format!("{LAUNCHER}\n{ENVIRONMENT:?}\n{}", recipe());
 
     for phase in [Phase::Build, Phase::Run] {
         let launch = Launch {

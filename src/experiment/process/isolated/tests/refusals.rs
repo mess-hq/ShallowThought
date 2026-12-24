@@ -4,9 +4,10 @@ use std::fs;
 use std::num::NonZeroU64;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::super::admission::InvalidAttempt;
+use super::super::backend::Usage;
 use super::super::evidence::Evidence;
 use super::super::policy::CEILINGS;
 use super::super::record::{Cleanup, Limits, Phase, Record, Status};
@@ -24,8 +25,8 @@ fn refused(record: &Record, evidence: &Evidence, status: Status, reason: &str) {
         "{reason}"
     );
     assert_eq!((record.elapsed_ms, record.cpu_ms), (0, None));
-    let refusal = evidence.refusal.as_ref().unwrap();
-    assert!(refusal.contains(reason), "{refusal}");
+    let said = evidence.reason.as_ref().unwrap();
+    assert!(said.contains(reason), "{said}");
     // Nothing was held to anything, so nothing may read as if it had been.
     assert_eq!((&evidence.boundary, evidence.effective), (&None, None));
 }
@@ -100,12 +101,12 @@ fn stale_versions_and_changed_tools_are_refused_with_the_selection_recorded() {
 #[test]
 fn a_missing_control_refuses_its_own_phase() {
     let mut bench = Bench::new(&[SOURCE]);
-    bench.runner.backend.missing.set(Some(Phase::Build));
+    bench.runner.backend().missing.set(Some(Phase::Build));
     let built = bench.build("b1", SOURCE);
     no_build(&built, Status::Unavailable, "no control for Build");
     assert_eq!(bench.launches(), 0);
 
-    bench.runner.backend.missing.set(Some(Phase::Run));
+    bench.runner.backend().missing.set(Some(Phase::Run));
     let artifact = bench.artifact("b2", SOURCE);
     let ran = bench.run("r1", &artifact, "{}");
     no_run(&ran, Status::Unavailable, "no control for Run");
@@ -133,7 +134,7 @@ fn a_launcher_that_fails_is_not_mistaken_for_the_program() {
     ] {
         let mut bench = Bench::new(&[source]);
         let artifact = bench.artifact("b1", source);
-        bench.runner.backend.unlaunched.set(Some(0));
+        bench.runner.backend().unlaunched.set(Some(0));
         let ran = bench.run("r1", &artifact, "{}");
         no_run(&ran, Status::Unavailable, "cannot apply the policy");
         assert_eq!(
@@ -147,10 +148,33 @@ fn a_launcher_that_fails_is_not_mistaken_for_the_program() {
 }
 
 #[test]
+fn a_launcher_over_a_limit_is_not_mistaken_for_the_program() {
+    let source = "exec /bin/sleep 60";
+    let limits = super::limits();
+
+    for (cpu, peak_bytes, reason) in [
+        (11_000, 1, "CPU limit exceeded"),
+        (1, limits.memory_bytes.get() + 1, "memory limit exceeded"),
+    ] {
+        let mut bench = Bench::new(&[source]);
+        let artifact = bench.artifact("b1", source);
+        let double = bench.runner.backend();
+        double.unlaunched.set(Some(0));
+        double.usage.set(Some(Usage {
+            cpu: Duration::from_millis(cpu),
+            peak_bytes,
+        }));
+        let ran = bench.run("r1", &artifact, "{}");
+        no_run(&ran, Status::Unavailable, reason);
+        assert_eq!(ran.record.peak_bytes, None);
+    }
+}
+
+#[test]
 fn a_linker_that_cannot_start_leaves_the_compiler_on_record() {
     let source = "#compile echo compiled\n#link echo no room >&2; exit 71";
     let mut bench = Bench::new(&[source]);
-    bench.runner.backend.unlaunched.set(Some(2));
+    bench.runner.backend().unlaunched.set(Some(2));
     let built = bench.build("b1", source);
     let ended = (Status::IoError, None, Cleanup::Confirmed);
     assert_eq!(ending(&built.record), ended);
@@ -159,8 +183,10 @@ fn a_linker_that_cannot_start_leaves_the_compiler_on_record() {
     assert!(built.artifact.is_none());
     let reached: Vec<_> = built.evidence.launches.iter().map(|l| l.reached).collect();
     assert_eq!(reached, [Some(true), Some(false)]);
-    let refusal = built.evidence.refusal.unwrap();
-    assert!(refusal.contains("exit 71. no room"), "{refusal}");
+    let reason = built.evidence.reason.unwrap();
+    assert!(reason.contains("exit 71. no room"), "{reason}");
+    // The compiler was held to them.
+    assert!(built.evidence.boundary.is_some() && built.evidence.effective.is_some());
 }
 
 #[test]
@@ -272,12 +298,12 @@ fn only_the_named_build_and_its_exact_bytes_can_run() {
     let launches = bench.launches();
 
     // Identical bytes from another build are still another build.
-    assert_eq!(first.sha256, same.sha256);
+    assert_eq!(first.sha256(), same.sha256());
     let ran = bench
         .run_as("r1", &same, "{}", |claims| claims.build = "b1".into())
         .unwrap();
     no_run(&ran, Status::Unavailable, "another build");
-    let sha256 = first.sha256.clone();
+    let sha256 = first.sha256().into();
     let ran = bench.run_as("r2", &second, "{}", |claims| {
         claims.artifact_sha256 = sha256
     });

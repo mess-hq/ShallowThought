@@ -27,14 +27,14 @@ use crate::experiment::{bundle::digest, private_dir};
 
 /// Owns every process and private file of its phases, one phase at a time.
 pub(super) struct Runner<B> {
-    pub backend: B,
+    backend: B,
     toolchain: Toolchain,
     reviewed: BTreeSet<String>,
-    pub home: TempDir,
+    home: TempDir,
     owner: Arc<()>,
     attempts: BTreeSet<String>,
     /// The attempt whose cleanup is unknown. Nothing launches after it.
-    pub blocked: Option<String>,
+    blocked: Option<String>,
 }
 
 impl<B: Backend> Runner<B> {
@@ -53,6 +53,19 @@ impl<B: Backend> Runner<B> {
             attempts: BTreeSet::new(),
             blocked: None,
         })
+    }
+
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    pub fn home(&self) -> &Path {
+        self.home.path()
+    }
+
+    /// The attempt that has to be accounted for before anything else may run.
+    pub fn blocked(&self) -> Option<&str> {
+        self.blocked.as_deref()
     }
 
     pub fn installed(&self) -> Pins {
@@ -82,7 +95,7 @@ impl<B: Backend> Runner<B> {
             mode: self.backend.mode(),
             attempt: request.attempt.into(),
             source_sha256,
-            artifact_sha256: artifact.as_ref().map(|artifact| artifact.sha256.clone()),
+            artifact_sha256: artifact.as_ref().map(|artifact| artifact.sha256().into()),
             input_sha256: None,
             runner: request.pins.runner.clone(),
             toolchain: request.pins.toolchain.clone(),
@@ -113,8 +126,8 @@ impl<B: Backend> Runner<B> {
             phase: Phase::Run,
             mode: self.backend.mode(),
             attempt: request.attempt.into(),
-            source_sha256: request.artifact.source_sha256.clone(),
-            artifact_sha256: Some(request.artifact.sha256.clone()),
+            source_sha256: request.artifact.source_sha256().into(),
+            artifact_sha256: Some(request.artifact.sha256().into()),
             input_sha256: Some(input_sha256),
             runner: request.pins.runner.clone(),
             toolchain: request.pins.toolchain.clone(),
@@ -285,7 +298,7 @@ impl<B: Backend> Runner<B> {
         let last = attempt.launch(Step {
             name: "artifact",
             program: request.artifact.path(),
-            sha256: &request.artifact.sha256,
+            sha256: request.artifact.sha256(),
             origin: "artifact",
             args: vec![],
             writable: "scratch",
@@ -331,7 +344,7 @@ fn refused(refusal: &Refusal) -> Outcome {
     Outcome {
         observation: Observation::refused(refusal.status()),
         evidence: Evidence {
-            refusal: Some(refusal.to_string()),
+            reason: Some(refusal.to_string()),
             ..Evidence::default()
         },
     }

@@ -62,6 +62,7 @@ func main() {
 	note("listen", listen())
 	_, err = syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	note("make a pair of sockets", err)
+	note("make a pipe", syscall.Pipe(make([]int, 2)))
 
 	_, err = syscall.ForkExec("/usr/bin/true", []string{"true"}, nil)
 	note("start a process", err)
@@ -69,6 +70,8 @@ func main() {
 	note("signal another process", syscall.Kill(at.Pid, 0))
 	note("list processes", processes())
 	note("read another process's environment", environment(at.Pid))
+	// Known to be open: whether it exists and when it starts, forks and ends.
+	note("watch another process", watch(at.Pid))
 
 	// These would outlive the program and carry data to the next one.
 	const create = 0o1000 | 0o600
@@ -96,7 +99,7 @@ func main() {
 	for _, name := range names {
 		fmt.Printf("%s: %s\n", name, results[name])
 	}
-	fmt.Printf("environment variables: %d\n", len(os.Environ()))
+	fmt.Printf("environment: %v\n", os.Environ())
 	fmt.Printf("arguments: %d\n", len(os.Args)-1)
 	fmt.Printf("inherited descriptors: %d\n", inherited())
 }
@@ -155,6 +158,17 @@ func processes() error {
 		return errno
 	}
 	return nil
+}
+
+func watch(pid int) error {
+	queue, err := syscall.Kqueue()
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(queue)
+	event := syscall.Kevent_t{Ident: uint64(pid), Filter: syscall.EVFILT_PROC, Flags: syscall.EV_ADD, Fflags: syscall.NOTE_EXIT}
+	_, err = syscall.Kevent(queue, []syscall.Kevent_t{event}, nil, nil)
+	return err
 }
 
 func environment(pid int) error {

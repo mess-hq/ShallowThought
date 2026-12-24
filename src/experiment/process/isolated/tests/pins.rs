@@ -58,6 +58,8 @@ fn the_reviewed_pins_name_these_exact_bytes() {
 
 #[test]
 fn both_policies_deny_by_default_and_differ_in_the_library_alone() {
+    let [build, run] = [Phase::Build, Phase::Run].map(policy::profile);
+
     // The first denial does not reach these on its own.
     for family in [
         "process-info*",
@@ -67,10 +69,15 @@ fn both_policies_deny_by_default_and_differ_in_the_library_alone() {
         "syscall-mig",
     ] {
         let rule = format!("\n(deny {family})\n");
-        assert!(policy::profile(Phase::Run).contains(&rule), "{family}");
+        assert!(run.contains(&rule), "{family}");
     }
 
-    let [build, run] = [Phase::Build, Phase::Run].map(policy::profile);
+    // Memory hidden by any of these would escape its limit.
+    for call in ["protect", "madvise", "memory_entry", "remap", "purgable"] {
+        let mut rules = build.lines().filter(|line| !line.starts_with(';'));
+        assert!(!rules.any(|rule| rule.contains(call)), "{call}");
+    }
+
     let extra = build.strip_prefix(run).unwrap();
     assert!(run.starts_with("(version 1)\n(deny default)\n"));
     assert!(!run.contains("STD") && !run.contains("(allow default)"));
@@ -105,6 +112,6 @@ fn a_host_without_a_backend_says_what_is_missing() {
     assert_eq!(built.record.mode, Mode::Isolated);
     assert_eq!(built.record.policy, Missing.policy());
     assert!(built.artifact.is_none());
-    let reason = built.evidence.refusal.unwrap();
+    let reason = built.evidence.reason.unwrap();
     assert!(reason.contains("isolation is unavailable"), "{reason}");
 }

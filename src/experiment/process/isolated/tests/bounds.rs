@@ -18,8 +18,8 @@ fn one_build_serves_separate_runs_and_is_then_disposed_of() {
     let artifact = built.artifact.unwrap();
     assert_eq!(ending(&built.record), CLEAN);
     assert_eq!(
-        built.record.artifact_sha256.as_ref(),
-        Some(&artifact.sha256)
+        built.record.artifact_sha256.as_deref(),
+        Some(artifact.sha256())
     );
     assert_eq!(built.record.input_sha256, None);
     assert_eq!(built.evidence.launches.len(), 2);
@@ -175,7 +175,7 @@ fn measured_use_beyond_a_limit_stops_the_program() {
     ] {
         let mut bench = Bench::new(&[hang, compile]);
         let artifact = bench.artifact("b1", hang);
-        bench.runner.backend.usage.set(used);
+        bench.runner.backend().usage.set(used);
         let built = bench.build("b2", compile);
         let ran = bench.run("r1", &artifact, "{}");
         assert!(built.artifact.is_none());
@@ -193,7 +193,7 @@ fn both_launches_of_a_build_draw_on_one_cpu_budget() {
     let source = "exit 0";
     let mut bench = Bench::new(&[source]);
     // Six of ten seconds each. Neither launch exceeds the limit alone.
-    bench.runner.backend.usage.set(Some(Usage {
+    bench.runner.backend().usage.set(Some(Usage {
         cpu: Duration::from_secs(6),
         peak_bytes: 1,
     }));
@@ -208,7 +208,7 @@ fn losing_a_required_measurement_stops_the_program() {
     let source = "exec /bin/sleep 60";
     let mut bench = Bench::new(&[source]);
     let artifact = bench.artifact("b1", source);
-    bench.runner.backend.unmeasurable.set(true);
+    bench.runner.backend().unmeasurable.set(true);
     let ran = bench.run("r1", &artifact, "{}");
     assert_eq!(ending(&ran.record), (Status::IoError, None, CONFIRMED));
     assert_eq!(ran.record.cpu_ms, None);

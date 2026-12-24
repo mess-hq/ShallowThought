@@ -53,7 +53,7 @@ fn reviewed_fixtures_build_and_run_inside_the_boundary() {
     a_run_is_bounded(&mut stage);
     refusals_launch_nothing(&mut stage);
     cancellation_reaches_both_phases(&mut stage);
-    assert!(stage.runner.blocked.is_none());
+    assert!(stage.runner.blocked().is_none());
 }
 
 /// Seatbelt cannot be nested, so inside any other sandbox this host really
@@ -85,7 +85,7 @@ fn a_host_that_cannot_apply_the_policy_launches_nothing() {
     assert_eq!(ending(&built.record), REFUSED);
     assert!(built.artifact.is_none());
     assert_eq!(stage.launches(), 0);
-    let reason = built.evidence.refusal.unwrap();
+    let reason = built.evidence.reason.unwrap();
     assert!(reason.contains("the policy probe ended with"), "{reason}");
 }
 
@@ -100,7 +100,10 @@ fn one_build_and_two_trials(stage: &mut Stage) {
             ran.record.input_sha256,
             Some(digest(input.to_string().as_bytes()))
         );
-        assert_eq!(ran.record.artifact_sha256.as_ref(), Some(&artifact.sha256));
+        assert_eq!(
+            ran.record.artifact_sha256.as_deref(),
+            Some(artifact.sha256())
+        );
         let expected = format!(
             r#"{{"checks":[{{"name":"positive","status":"{status}","observations":["n"]}}]}}"#
         );
@@ -111,7 +114,7 @@ fn one_build_and_two_trials(stage: &mut Stage) {
 
     // The same bytes come out again, under another handle.
     let again = stage.artifact("the same build again", TRIAL);
-    assert_eq!(again.sha256, artifact.sha256);
+    assert_eq!(again.sha256(), artifact.sha256());
     again.dispose().unwrap();
     artifact.dispose().unwrap();
 }
@@ -248,6 +251,23 @@ fn a_run_is_bounded(stage: &mut Stage) {
     let ran = stage.run("reserve", &artifact, &ask("reserve", 1 << 26), running());
     assert_eq!(ran.record.stdout, b"reserve: operation not permitted\n");
     assert_eq!(ran.evidence.scratch_allocated, Some(0));
+
+    let ran = stage.run("protect", &artifact, &ask("protect", 256), running());
+    assert_eq!(ran.record.stdout, b"protect: operation not permitted\n");
+
+    // Every descriptor holds some memory of the kernel's.
+    let ran = stage.run("files", &artifact, &ask("files", 1000), running());
+    let said = String::from_utf8(ran.record.stdout).unwrap();
+    assert!(said.ends_with(": too many open files\n"), "{said}");
+
+    // A launcher that needs more than the limit has not run the program.
+    let tight = Limits {
+        memory_bytes: at_least_one(1 << 20),
+        ..running()
+    };
+    let ran = stage.run("launcher memory", &artifact, &ask("exit", 0), tight);
+    assert_eq!(ending(&ran.record), REFUSED);
+    assert_eq!((ran.evidence.boundary, ran.record.peak_bytes), (None, None));
 
     let ran = stage.run("fork", &artifact, &ask("fork", 0), running());
     assert_eq!(ran.record.stdout, b"fork: operation not permitted\n");

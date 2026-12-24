@@ -1,5 +1,5 @@
-//! Every way out, each aimed at something disposable that the host can reach.
-//! The program has to be denied all of them.
+//! Every way out, each aimed at something disposable where it needs a target.
+//! The program has to be denied all of them but the ones known to be open.
 
 use std::fs;
 use std::io::{ErrorKind, pipe};
@@ -15,7 +15,9 @@ use super::super::pins::BOUNDARY;
 use super::super::{CLEAN, at_least_one, ending};
 use super::stage::{Stage, distribution, running};
 
-const WAYS_OUT: usize = 27;
+const DENIED: usize = 28;
+/// Go timers need event queues, and those can also watch other processes.
+const OPEN: [&str; 1] = ["watch another process"];
 const CANARY: &str = "THO_CANARY=disposable";
 
 pub(super) fn holds(stage: &mut Stage, root: &Path) {
@@ -75,17 +77,20 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
     assert_eq!(ending(&ran.record), CLEAN);
     let report = String::from_utf8(ran.record.stdout).unwrap();
     print!("{report}");
-    let (attempts, counts): (Vec<_>, Vec<_>) = report
-        .lines()
-        .map(|line| line.rsplit_once(": ").unwrap())
-        .partition(|(_, result)| result.parse::<usize>().is_err());
-    assert_eq!(attempts.len(), WAYS_OUT);
-    assert!(
-        attempts.iter().all(|(_, result)| *result == "denied"),
-        "{report}"
-    );
-    assert_eq!(counts.len(), 3);
-    assert!(counts.iter().all(|(_, count)| *count == "0"), "{report}");
+
+    let results = |wanted: &str| -> Vec<_> {
+        let lines = report.lines().map(|line| line.rsplit_once(": ").unwrap());
+        lines
+            .filter(|(_, result)| *result == wanted)
+            .map(|(name, _)| name)
+            .collect()
+    };
+
+    assert_eq!(results("denied").len(), DENIED, "{report}");
+    assert_eq!(results("ALLOWED"), OPEN);
+    assert_eq!(results("0"), ["arguments", "inherited descriptors"]);
+    assert_eq!(results("[MallocProbGuard=0]"), ["environment"]);
+    assert_eq!(report.lines().count(), DENIED + OPEN.len() + 3);
 
     // The host saw nothing either.
     assert_eq!(fs::read_to_string(&file).unwrap(), "disposable");
@@ -97,7 +102,7 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
     let objects = said("/usr/bin/ipcs", &[]);
     assert!(!objects.contains(&format!("{key:#010x}")), "{objects}");
 
-    // The targets were live all along. Only the boundary was in the way.
+    // Whoever was named as a target was there all along.
     answers(&service, &socket, &tcp, &udp);
     assert!(seen.contains(CANARY), "the neighbour had nothing to hide");
 }
