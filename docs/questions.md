@@ -487,7 +487,73 @@ critique stays with that exact plan. An older receipt without a critique
 remains readable and protects against unconfirmed edits. Withdraw it,
 use `request`, then approve again if supported before any later handoff.
 Design approval spends nothing. It cannot authorize code generation,
-experiments, adoption of a result or `tho run --approve-plan`.
+experiments, adoption of a result or `tho run --approve-plan`. Withdrawing
+also retires any [evaluator draft](#prepare-an-evaluator-draft) made for
+that approval. The prompt names each one.
+
+### Prepare an evaluator draft
+
+An approved plan says what to compare. `prepare` asks the planner, once, to
+write the program that would check the collected observations. The result is
+a **draft you can read**. Nothing compiles, runs, formats or exports it.
+
+1. Open the approved plan with `review` or `tho --review proposal-…` and type
+   `prepare`. Read who the author is, what is sent, the one-call maximum and
+   the exact plan, assessment and approval. **I** shows the exact input.
+2. Type the fresh code. It authorizes one call and no experiment. You can
+   close the terminal. A change to the approval, plan, draft, profile or
+   limits before you confirm needs a new preview.
+3. Come back whenever you like and type `evaluator`. This works without the
+   service, a login, your settings or the checkout.
+
+| Type | To read |
+| --- | --- |
+| `evaluator` | What the author proposes to check and answer, then the limits, open permissions and review requirement from the approved record |
+| `evaluator source` | The exact Go source with line numbers and its SHA-256 |
+| `evaluator refs` | Each approved control, measurement, correctness check and the stop rule beside the lines, or the duty of the experiment owner, that the author assigns to it |
+| `evaluator history` | Every attempt, with timing, observed model, usage and possible charge |
+
+Add a number to read an earlier one, as in `evaluator 1 source`.
+
+The author receives the saved brief, selected excerpts, approved plan with
+its corrections, the methodology review's limits and fixed instructions.
+It gets no private notes, discussion, other agents' answers, unselected
+files or checkout.
+
+**A draft proves nothing yet.** `tho` checks that the reply has the right
+shape, accounts for every approved text it was given and cites lines that
+exist. It does not check that those lines do what the author says, or that
+the file is valid Go. A program that always says "pass" would get this far.
+The view keeps saying `Behavior unchecked`, and says whether you asked to
+review the evaluator before later use.
+
+**When there is no draft,** `evaluator` says what is missing and names one
+next step. The author may answer that the plan cannot support an evaluator
+and name the smallest missing fact. Nothing is retried. Another attempt
+needs a new preview and code, and may be billed. Once an approval has a
+draft, `prepare` opens it and sends nothing.
+
+If the owner disappears before starting an attempt, type `prepare` to
+preview a fresh request. Confirming it closes the abandoned preparation.
+If an attempt had started, [account for the lost call](#account-for-a-lost-call)
+first. A damaged preparation history still allows **A** when the active
+attempt can be verified independently. If the attempt itself is missing
+or cannot be verified, preserve the private home. The slot stays blocked.
+
+**Withdrawing retires future use and keeps the record.**
+
+| When you withdraw | What happens |
+| --- | --- |
+| Before you confirm `prepare` | The old code is refused. Nothing starts. |
+| Before the prompt is sent | Nothing is sent. A login check that already ran carried no prompt. |
+| After the prompt may have been sent | The call is asked to stop. It cannot be recalled and may be billed. A late reply is kept as history. |
+| After a draft exists | The draft becomes historical and stays readable. |
+
+Saving a draft edit or requesting a new plan has the same effect, even if
+that request later fails. Approving the same plan again is a new decision.
+It needs its own `prepare` and never brings an old draft back. Asking a
+question, asking for perspectives or changing a profile leaves a settled
+draft as it is.
 
 ## Save a reusable copy
 
@@ -613,9 +679,10 @@ separate planning records, including the frozen briefs, selected source
 bytes, exact requests, bounded replies or failure classifications and
 accounting. Separate review events keep your messages, agent responses,
 call records and local decisions. Perspectives rounds have records of
-their own with one attempt per agent. A separate reference names the latest
+their own with one attempt per agent. So has each evaluator preparation,
+including the exact program its author returned. A separate reference names the latest
 request of each draft. Keep that database private. A write upgrades older
-storage to version 6 in a transaction, preserving the original planning
+storage to version 8 in a transaction, preserving the original planning
 and review bytes. While an earlier owner still has a call in the slot, you
 can save drafts and the upgrade waits until that call settles or you
 account for it. New review grants and decisions wait for that upgrade. Reading alone
@@ -645,14 +712,13 @@ stop the owner, close all clients and preserve the evidence. Follow the
 
 If the owner dies while a call is running, or cannot save its result, the
 request reads `Do not retry`. A lost perspectives round marks each such
-agent `owner lost`. The call may have reached the provider and may have
+agent `owner lost`, and a lost preparation says so under `evaluator`. The call may have reached the provider and may have
 been billed, and its worker may still be running. Until someone accounts
 for it, the execution slot refuses every new planning request, review call,
-round and run, and
-each refusal names the draft.
+round, preparation and run, and each refusal names the draft.
 
-1. Reopen that draft and read **V** for planning, `history` for review or
-   `perspectives N` for a round. The lost call shows no settlement,
+1. Reopen that draft and read **V** for planning, `history` for review,
+   `perspectives N` for a round or `evaluator history` for a preparation. The lost call shows no settlement,
    usage or observed model.
 2. Check for a surviving worker yourself. Neither a PID, lock release nor
    an elapsed deadline proves it stopped. Never signal a remembered PID.

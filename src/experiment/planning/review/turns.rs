@@ -180,6 +180,12 @@ impl Review {
             ));
         }
 
+        if self.preparations.blocks(self.offline) {
+            return Err(invalid(
+                "an evaluator is being prepared. Reload to check settlement",
+            ));
+        }
+
         if role == Role::Change && self.approved() {
             return Err(invalid(
                 "withdraw the approval before requesting a correction",

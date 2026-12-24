@@ -4,16 +4,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::{Error, Review, Stamp, invalid},
+    super::{
+        Error, Review, Stamp,
+        attempt::{Attempt, Exposure},
+        invalid,
+    },
     contract::{Basis, GRANT, Material, Reply, Request, Validation},
     terms::{Assignment, Terms},
 };
 use crate::experiment::{
-    investigation::research::FailureKind,
-    planning::{
-        Grant, digest, hash, hex,
-        record::{Completion, Stop},
-    },
+    planning::{Grant, digest, hash, hex, record::Stop},
     worker::ReadOnlyReply,
 };
 
@@ -67,7 +67,7 @@ pub(super) struct Record {
     pub accepted_ms: u64,
     pub deadline_ms: u64,
     /// Attempt N belongs to assignment N. A missing one never started.
-    pub attempts: Vec<Attempt>,
+    pub attempts: Vec<Attempt<Validation>>,
     pub stop: Option<Stop>,
 }
 
@@ -124,14 +124,8 @@ impl Record {
             return Err(damaged());
         }
 
-        // Without a login check, launching the process sends the prompt.
-        let checked = self.inputs.terms.assignments[index].checks_login();
-        self.attempts.push(Attempt {
-            started_ms: now,
-            sent_ms: (!checked).then_some(now),
-            completion: None,
-            late: false,
-        });
+        let runtime = &self.inputs.terms.assignments[index].recipient.runtime;
+        self.attempts.push(Attempt::begin(runtime, now));
         Ok(())
     }
 
@@ -161,18 +155,8 @@ impl Record {
         let validation = reply.message.as_ref().map_or(Validation::Failed, |text| {
             request.material().validate(text).0
         });
-        let done = Completion {
-            elapsed_ms,
-            settled_ms: now,
-            status: reply.status,
-            observation: reply.observation,
-            preflight_confirmed: reply.preflight_confirmed,
-            message: reply.message,
-            validation,
-        };
-        let expired = expired || done.late(attempt.started_ms, deadline);
+        let expired = attempt.complete(reply, validation, elapsed_ms, now, deadline) || expired;
         attempt.late = stopped || expired;
-        attempt.completion = Some(done);
 
         if expired && !stopped {
             self.stop = Some(Stop::Expired);
@@ -181,7 +165,7 @@ impl Record {
         Ok(())
     }
 
-    fn open(&mut self, index: usize) -> Result<&mut Attempt, Error> {
+    fn open(&mut self, index: usize) -> Result<&mut Attempt<Validation>, Error> {
         self.attempts
             .get_mut(index)
             .filter(|a| a.completion.is_none())
@@ -218,7 +202,8 @@ impl Record {
                 .iter()
                 .zip(&terms.assignments)
                 .all(|(attempt, assignment)| {
-                    attempt.consistent(assignment, self.accepted_ms, self.deadline_ms)
+                    let runtime = &assignment.recipient.runtime;
+                    attempt.consistent(runtime, self.accepted_ms, self.deadline_ms)
                 })
             && match self.stop {
                 Some(Stop::Uncertain | Stop::Accounted) => self.outstanding(),
@@ -277,20 +262,7 @@ impl Record {
     }
 
     pub fn exposure(&self, index: usize) -> Exposure {
-        let Some(attempt) = self.attempts.get(index) else {
-            return Exposure::Unstarted;
-        };
-
-        let launched = attempt
-            .completion
-            .as_ref()
-            .is_none_or(|done| !matches!(done.message, Err(FailureKind::Launch)));
-
-        if attempt.sent_ms.is_some() && launched {
-            Exposure::Possible
-        } else {
-            Exposure::Unsent
-        }
+        Exposure::of(self.attempts.get(index))
     }
 }
 
@@ -299,66 +271,12 @@ fn schema_sha256(basis: Basis) -> String {
 }
 
 impl Assignment {
-    pub fn checks_login(&self) -> bool {
-        self.recipient
-            .runtime
-            .read_only()
-            .is_some_and(|info| info.login_check.is_some())
-    }
-
     pub fn model(&self) -> &str {
         self.recipient
             .runtime
             .live()
             .map_or("unknown", |live| live.model)
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Attempt {
-    pub started_ms: u64,
-    /// Saved before the prompt can leave. Without it, a lost attempt got no
-    /// further than its login check.
-    pub sent_ms: Option<u64>,
-    pub completion: Option<Completion<Validation>>,
-    /// Settled after cancellation or expiry. Kept, but never counted.
-    pub late: bool,
-}
-
-impl Attempt {
-    fn consistent(&self, assignment: &Assignment, accepted: u64, deadline: u64) -> bool {
-        let checked = assignment.checks_login();
-
-        if !(accepted..deadline).contains(&self.started_ms)
-            || (!checked && self.sent_ms != Some(self.started_ms))
-        {
-            return false;
-        }
-
-        let Some(done) = &self.completion else {
-            return !self.late;
-        };
-
-        let confirmed = done.preflight_confirmed == Some(true);
-        let launch = matches!(done.message, Err(FailureKind::Launch));
-        let sent = !checked
-            || match self.sent_ms {
-                Some(_) => confirmed,
-                None => !confirmed || launch,
-            };
-
-        sent && done.consistent(&assignment.recipient.runtime)
-            && (self.late || !done.late(self.started_ms, deadline))
-    }
-}
-
-/// What one assignment may have cost, from the durable record alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Exposure {
-    Unstarted,
-    Unsent,
-    Possible,
 }
 
 pub(super) fn unsettled() -> Error {

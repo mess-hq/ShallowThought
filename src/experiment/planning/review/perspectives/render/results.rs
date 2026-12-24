@@ -4,7 +4,7 @@
 use super::{
     super::{
         contract::{Basis, Citation, GRANT, Material, Reply, Validation},
-        record::{Exposure, Record},
+        record::Record,
     },
     plural,
 };
@@ -13,7 +13,7 @@ use crate::experiment::{
     planning::{
         record::Stop,
         render::{field, short},
-        review::Review,
+        review::{Review, attempt::Exposure},
     },
     worker::Usage,
 };

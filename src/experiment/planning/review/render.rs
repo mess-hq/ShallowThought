@@ -11,8 +11,7 @@ use super::{
 };
 use crate::experiment::escape::{diagnostic, displayed};
 
-const BOUNDARY: &str = "Design only. No evaluator has been created. No experiment has run.\n\
-This grants no authority to generate code, run tests, adopt a result or use tho run --approve-plan.";
+const AUTHORITY: &str = "This grants no authority to generate code, run tests, adopt a result or use tho run --approve-plan.";
 
 impl Review {
     pub fn summary(&self) -> String {
@@ -83,14 +82,26 @@ impl Review {
                 "{} · assessment SHA-256 {}",
                 receipt.assessment.review, receipt.assessment.sha256
             ));
-            lines.push(BOUNDARY.into());
+            lines.push(self.boundary());
         } else if let Ok((decision, link)) = self.receipt() {
             lines.push(format!("Legacy approval {} · decision SHA-256 {}\nNo methodology review. Withdraw, request review and approve again before handoff.", decision.id, link.sha256));
         }
 
         lines.extend(self.latest_exchange(approved.is_ok()));
         lines.extend(self.latest_round());
+        lines.extend(self.latest_preparation());
         lines.join("\n")
+    }
+
+    // An approval settles the design, whether or not a draft exists.
+    fn boundary(&self) -> String {
+        let evaluator = if self.has_draft() {
+            "An evaluator draft exists as text. Its behavior is unchecked."
+        } else {
+            "No evaluator has been created."
+        };
+
+        format!("Design only. {evaluator} No experiment has run.\n{AUTHORITY}")
     }
 
     // The receipt stays visible after approval. Past corrections and their
@@ -220,17 +231,21 @@ impl Review {
                 requirement(*evaluator_review_required),
                 self.source.review_required,
                 review_flag,
-                BOUNDARY
+                self.boundary()
             ),
             Action::Withdraw {
                 approval,
                 approval_sha256,
-            } => format!(
-                "Withdraw approval of plan v{n} · plan SHA-256 {}\n\
-                {approval} · decision SHA-256 {approval_sha256}\n\
-                Keep this receipt as history. Handoff will require fresh approval, even if a correction fails.",
-                self.latest().sha256
-            ),
+            } => {
+                let mut lines = vec![format!(
+                    "Withdraw approval of plan v{n} · plan SHA-256 {}\n\
+                    {approval} · decision SHA-256 {approval_sha256}\n\
+                    Keep this receipt as history. Handoff will require fresh approval, even if a correction fails.",
+                    self.latest().sha256
+                )];
+                lines.extend(self.retired_work(approval));
+                lines.join("\n")
+            }
         }
     }
 
@@ -325,7 +340,7 @@ impl Preview {
     }
 }
 
-fn requirement(required: bool) -> &'static str {
+pub(super) fn requirement(required: bool) -> &'static str {
     if required {
         "Evaluator review requested and required before any later execution."
     } else {

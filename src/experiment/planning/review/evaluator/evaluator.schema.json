@@ -1,0 +1,161 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "answer"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "answer": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source",
+            "checks",
+            "can_answer",
+            "inputs",
+            "missing_data",
+            "coverage"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "evaluator"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "checks": {
+              "type": "string"
+            },
+            "can_answer": {
+              "type": "string"
+            },
+            "inputs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "unit",
+                  "description"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "missing_data": {
+              "type": "string"
+            },
+            "coverage": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "plan",
+                  "by"
+                ],
+                "properties": {
+                  "plan": {
+                    "type": "string"
+                  },
+                  "by": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "first",
+                          "last"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "source"
+                            ]
+                          },
+                          "first": {
+                            "type": "integer"
+                          },
+                          "last": {
+                            "type": "integer"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "duty"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "owner"
+                            ]
+                          },
+                          "duty": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason",
+            "missing"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "inability"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "missing": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

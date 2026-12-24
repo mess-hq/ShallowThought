@@ -253,5 +253,5 @@ fn a_busy_earlier_home_upgrades_only_once_idle() {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 8);
 }

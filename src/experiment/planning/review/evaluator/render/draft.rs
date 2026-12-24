@@ -1,0 +1,303 @@
+//! Read a saved preparation. The author's words are proposals. Limits,
+//! permissions and the review requirement come from the approved record.
+
+use super::{
+    super::{
+        contract::{By, Draft, references},
+        record::Record,
+    },
+    author,
+};
+use crate::experiment::{
+    escape::diagnostic,
+    planning::{
+        render::{field, numbered},
+        review::Review,
+    },
+};
+
+const UNCHECKED: &str = "Behavior unchecked · Nothing has run against the project";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::experiment) enum Part {
+    Summary,
+    Source,
+    References,
+    History,
+}
+
+impl Review {
+    pub(in crate::experiment::planning::review) fn has_draft(&self) -> bool {
+        self.preparations.list.iter().any(|r| r.draft.is_some())
+    }
+
+    pub fn has_preparations(&self) -> bool {
+        !self.preparations.list.is_empty() || self.preparations.problem.is_some()
+    }
+
+    /// Reading a saved preparation needs no service, settings or checkout.
+    pub fn evaluator(&self, number: Option<usize>, part: Part) -> String {
+        let list = &self.preparations.list;
+        let problem = self.preparations.problem.as_deref();
+
+        if part == Part::History {
+            return self.preparations_read();
+        }
+
+        let record = match number {
+            Some(n) => n.checked_sub(1).and_then(|index| list.get(index)),
+            // A lost newest record leaves nothing that can stand for it.
+            None => list.last().filter(|_| problem.is_none()),
+        };
+
+        let Some(record) = record else {
+            return match problem {
+                Some(reason) => diagnostic(reason, 512),
+                None if list.is_empty() => {
+                    "No evaluator has been prepared. Approve a supported plan, then type prepare."
+                        .into()
+                }
+                None => {
+                    "No such evaluator preparation. Type evaluator history to list them.".into()
+                }
+            };
+        };
+
+        let mut lines = vec![record.title(self.offline), self.standing(record)];
+
+        // The digests above were checked against these bytes on this read.
+        match (record.evaluator(self), part) {
+            (Some(draft), Part::Source) => lines.push(record.source(&draft)),
+            (Some(draft), Part::References) => self.mapping(record, &draft, &mut lines),
+            (Some(draft), _) => self.claims(record, &draft, &mut lines),
+            (None, _) => lines.extend(record.shortfall(self)),
+        }
+
+        lines.extend(problem.map(|reason| diagnostic(reason, 512)));
+        lines.join("\n")
+    }
+
+    /// A few lines under the plan.
+    pub(in crate::experiment::planning::review) fn latest_preparation(&self) -> Option<String> {
+        let mut lines = match &self.preparations.problem {
+            Some(reason) => vec![diagnostic(reason, 512)],
+            None => {
+                let record = self.preparations.list.last()?;
+                vec![
+                    format!("Evaluator · {}", record.headline(self)),
+                    self.standing(record),
+                    "Type evaluator to read it.".into(),
+                ]
+            }
+        };
+
+        if self.preparations.unsettled(self.offline).is_some() {
+            lines.push(
+                "Its call is unsettled. Account for the process and cost. Do not retry.".into(),
+            );
+        }
+
+        Some(lines.join("\n"))
+    }
+
+    pub(in crate::experiment::planning::review) fn preparation_history(&self) -> Vec<String> {
+        let mut lines: Vec<_> = self
+            .preparations
+            .list
+            .iter()
+            .flat_map(|record| record.accounting(self))
+            .collect();
+
+        if let Some(active) = self.preparations.unlisted() {
+            lines.push(active.pending_cost(self));
+        }
+
+        lines.extend(
+            self.preparations
+                .problem
+                .iter()
+                .map(|reason| diagnostic(reason, 512)),
+        );
+        lines
+    }
+
+    fn preparations_read(&self) -> String {
+        let mut lines = self.preparation_history();
+
+        for record in &self.preparations.list {
+            if let (Some(Err(_)), Some(Ok(text))) = (record.reply(self), record.message()) {
+                lines.push(field(
+                    &format!("{} · refused reply as received", record.name()),
+                    text,
+                ));
+            }
+        }
+
+        if lines.is_empty() {
+            return "No evaluator has been prepared.".into();
+        }
+
+        lines.join("\n")
+    }
+
+    /// Whether the approval behind this record stands right now.
+    pub(super) fn standing(&self, record: &Record) -> String {
+        let basis = &record.basis;
+
+        if let Some(loss) = basis.loss(self) {
+            return format!(
+                "Historical · {}. Kept for reading. It can never be used again.",
+                loss.describe()
+            );
+        }
+
+        if record.draft.is_some() && !record.counted() {
+            return "Historical · it arrived after its call was stopped. It can never be used."
+                .into();
+        }
+
+        format!("For approved plan v{} · {}", basis.revision, basis.decision)
+    }
+
+    fn claims(&self, record: &Record, draft: &Draft, lines: &mut Vec<String>) {
+        lines.extend([
+            "Proposed by the author · nobody has checked these claims".into(),
+            field("Checks", &draft.checks),
+            field("Can answer", &draft.can_answer),
+        ]);
+        let inputs: Vec<_> = draft
+            .inputs
+            .iter()
+            .map(|i| format!("{} ({}) · {}", i.0.name, i.0.unit, i.0.description))
+            .collect();
+        lines.push(field("Expected inputs", &inputs.join("\n")));
+        lines.push(field("Missing data", &draft.missing_data));
+
+        if let (Some(approved), Some(critique)) = (
+            self.revision(record.basis.revision),
+            self.assessment(record.basis.revision),
+        ) {
+            let plan = &approved.plan;
+            lines.extend([
+                format!(
+                    "From approved plan v{} · the author cannot change these",
+                    record.basis.revision
+                ),
+                field(
+                    "Still open · methodology limits",
+                    &critique.assessment.limits,
+                ),
+                field("Still open · unknowns", &plan.unknowns),
+                field("Constraints", &plan.constraints),
+                field("Assumptions", &plan.assumptions),
+                field("Resources", &plan.resources),
+                format!("Before use    {}", record.before_use()),
+                field(
+                    "Before run    A separate grant, a budget and these permissions",
+                    &plan.permissions,
+                ),
+            ]);
+        }
+
+        lines.extend(record.identity());
+        lines.push(
+            "Local · evaluator source   evaluator refs   evaluator history   (add a number for an earlier one)".into(),
+        );
+    }
+
+    fn mapping(&self, record: &Record, draft: &Draft, lines: &mut Vec<String>) {
+        let Some(approved) = self.revision(record.basis.revision) else {
+            return;
+        };
+
+        for (path, text) in references(&approved.plan) {
+            lines.push(field(&format!("{path} · approved text"), text));
+
+            for entry in draft.coverage.iter().filter(|c| c.0.plan == path) {
+                lines.push(match &entry.0.by.0 {
+                    By::Source { first, last } => {
+                        let cited: String = draft
+                            .source
+                            .split_inclusive('\n')
+                            .skip(first - 1)
+                            .take(last - first + 1)
+                            .collect();
+                        format!(
+                            "  Author points to source lines {first}–{last}{}",
+                            numbered(&cited, *first)
+                        )
+                    }
+                    By::Owner { duty } => {
+                        field("  Author leaves this to the experiment owner", duty)
+                    }
+                });
+            }
+        }
+
+        lines.push(
+            "A reference shows where the author claims to handle a text. It does not show that the lines do so."
+                .into(),
+        );
+    }
+}
+
+impl Record {
+    fn headline(&self, review: &Review) -> String {
+        if self.draft.is_some() {
+            self.title(review.offline)
+        } else {
+            self.outcome(review)
+        }
+    }
+
+    fn title(&self, offline: bool) -> String {
+        let name = self.name();
+
+        if self.draft.is_some() {
+            format!("{name} · {UNCHECKED}")
+        } else if self.blocks(offline) {
+            format!("{name} · No evaluator draft yet")
+        } else {
+            format!("{name} · No evaluator draft")
+        }
+    }
+
+    fn before_use(&self) -> &'static str {
+        if self.basis.evaluator_review_required {
+            "Independent checks and your requested evaluator review"
+        } else {
+            "Independent checks. Evaluator review is optional because you did not request it"
+        }
+    }
+
+    fn identity(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "Author {} · {}",
+            author(&self.inputs.settings),
+            self.inputs.id
+        )];
+        lines.extend(self.draft.as_ref().map(|digests| {
+            format!(
+                "Source SHA-256 {}\nSubmission SHA-256 {}",
+                digests.source_sha256, digests.submission_sha256
+            )
+        }));
+        lines
+    }
+
+    fn source(&self, draft: &Draft) -> String {
+        let mut shown = format!(
+            "Go source as text · {} lines · {} B\n{}",
+            draft.lines(),
+            draft.source.len(),
+            self.identity().join("\n")
+        );
+        shown.push_str(&numbered(&draft.source, 1));
+
+        if !draft.source.ends_with('\n') {
+            shown.push_str("\n      [no final newline]");
+        }
+
+        shown
+    }
+}

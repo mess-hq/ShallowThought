@@ -1,6 +1,7 @@
 //! Stop the real service path at deterministic boundaries. The pause points
 //! only exist in the test executable. The client talks through a PTY.
 
+mod evaluator;
 mod methodology;
 mod perspectives;
 

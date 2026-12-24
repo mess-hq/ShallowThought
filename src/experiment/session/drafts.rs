@@ -16,7 +16,7 @@ use super::super::{
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 6;
+const FORMAT: i64 = 8;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
@@ -349,6 +349,13 @@ pub(in crate::experiment) fn prepare(db: &Connection) -> Result<(), Error> {
     if format(db)? == 5 && planning::idle(db)? {
         planning::review::perspectives::migrate(db)?;
         db.execute_batch("PRAGMA user_version=6;")?;
+    }
+
+    // Protocol 12 cannot see preparations. Format 7 owners update only
+    // the preparation, so wait for an idle slot before tracking it separately.
+    if matches!(format(db)?, 6 | 7) && planning::idle(db)? {
+        planning::review::evaluator::migrate(db)?;
+        db.execute_batch("PRAGMA user_version=8;")?;
     }
 
     Ok(())

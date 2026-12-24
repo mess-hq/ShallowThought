@@ -248,13 +248,28 @@ starts from an empty home, cancels midway, resumes the same draft and races
 two terminals. The next question needs no setup. Whether this saves active
 human time is unmeasured, and no live login or model was checked.
 
+**Prepare an evaluator from an approved plan (ST.2j.1).** From review of a
+current approved plan, [`prepare`](docs/questions.md#prepare-an-evaluator-draft)
+asks the planner once, under its own grant, for one Go program that would
+check the collected observations. Close the terminal, then read the exact
+source, proposed checks, limits and open permissions offline with
+`evaluator`. The draft is inert text. Nothing compiles, runs or exports it,
+and its behavior stays unchecked. Withdrawing retires future use and keeps
+the record. Approving the same plan again never revives an old draft.
+
+The [offline Sweep #92 rehearsal](examples/planning/evaluator-92/) adds
+exactly one author call to the five planning and correction calls. List
+reversal uses the same contract without files. Live draft quality, cost and
+time saved are unmeasured.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2j | Prepare an evaluator under separate authority. Preserve the approved constraints, outstanding permissions and evaluator review requirement. Admission derives the approval again in its own write transaction and checks that the evaluator implements the exact design and records the source, decision and assessment IDs and digests, and plan SHA-256. A legacy approval first needs withdrawal, methodology review and fresh approval. A withdrawal, draft edit or newer request between preview and admission must refuse it with no provider call. Decide first what `withdraw` means once an evaluator exists. |
+| ST.2j.2 | Challenge the draft. Under a separate qualification grant and reviewed isolation, run the frozen program on synthetic inputs whose expected results were fixed independently and withheld from its author. Include plausible wrong programs that keep every declared reference. Make the cost of writing those controls visible. |
+| ST.2j.3 | Review and correct. Bind review to the tested bytes and the current decision, and honor a required evaluator review. A correction makes a new revision with fresh checks. A design change returns to plan review. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep. |
 

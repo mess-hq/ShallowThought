@@ -125,7 +125,9 @@ ID. Opening a saved draft leaves its review preference alone.
 
 The receipt settles the design only. Later evaluator review is required
 if the frozen question requested it or you used `--review` to approve.
-Code generation and experimental execution still need separate permission.
+Experimental execution still needs separate permission. From an approved
+plan, `prepare` previews [one more call](docs/questions.md#prepare-an-evaluator-draft)
+that drafts an evaluator. `evaluator` opens the draft offline. Nothing runs it.
 Use `back` to return to the draft, or `q` to leave. Editing that draft or
 requesting a new proposal retires the approval for good. `tho` names the
 decision first, and an edit needs its own code.
@@ -164,6 +166,7 @@ two terminals and recovery.
 | Proposal | An agent suggestion with a `proposal-` ID and frozen sources | Local review. It starts unapproved. |
 | Question, correction or missing review | A code for the displayed operation, revision, context, recipients and deadline | One read-only call plus a conditional reviewer only for a correction that changes the plan. |
 | Design approval | A local human receipt for the plan and methodology assessment digests | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
+| Evaluator draft | One Go program as text, written for one design approval under its own code | Reading. Its behavior is unchecked and nothing can run it. Withdrawing the approval retires it. |
 | Campaign plan approval | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
 | Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
 

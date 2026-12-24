@@ -13,7 +13,7 @@ const CHANGED: &str = "The approval changed in another terminal.\n\
 Nothing was saved or started. Press L to reload and try again";
 
 /// One decision on one plan. Withdrawing and approving the same plan again
-/// changes only the last two fields.
+/// changes only the decision and the work that depends on it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Receipt {
@@ -22,6 +22,8 @@ pub(in crate::experiment) struct Receipt {
     plan_sha256: String,
     decision: String,
     decision_sha256: String,
+    /// Evaluator preparations that end with this approval.
+    preparations: Vec<String>,
 }
 
 impl std::fmt::Display for Receipt {
@@ -30,7 +32,17 @@ impl std::fmt::Display for Receipt {
             f,
             "approval {} of plan v{} · plan SHA-256 {}",
             self.decision, self.revision, self.plan_sha256
-        )
+        )?;
+
+        if !self.preparations.is_empty() {
+            write!(
+                f,
+                " · and its evaluator work {}",
+                self.preparations.join(", ")
+            )?;
+        }
+
+        Ok(())
     }
 }
 
@@ -82,6 +94,7 @@ impl Standing {
                 plan_sha256: review.latest().sha256.clone(),
                 decision: decision.id.clone(),
                 decision_sha256: link.sha256.clone(),
+                preparations: review.dependents(&decision.id),
             })),
             // Unapproved work becomes historical too, like any proposal
             // after an edit, and needs no warning of its own.
