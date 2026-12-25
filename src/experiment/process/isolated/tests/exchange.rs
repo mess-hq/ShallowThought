@@ -9,12 +9,14 @@ mod integrity;
 mod observed;
 mod readings;
 
+use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use rustix::process::{WaitId, WaitIdOptions, waitid};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -107,7 +109,7 @@ impl<B: Backend> Host<B> {
     }
 
     /// Freeze these controls for this host's program, then carry them out.
-    fn submit(&mut self, controls: &[Control], prefix: &str) -> Result<Exchange, Failed> {
+    fn submit(&mut self, controls: &[Control<'_>], prefix: &str) -> Result<Exchange, Failed> {
         let program = ("double", self.source.as_str());
         let evidence = assignment::freeze(controls, self.selection(), program, prefix)?;
         self.exchange(evidence, &mut Ledger::default())
@@ -217,6 +219,20 @@ impl Host<Double> {
 
     fn hook(&self, hook: impl Fn(Event<'_>) + 'static) {
         self.runner.backend().hook.replace(Some(Box::new(hook)));
+    }
+
+    /// Let somebody else take the exit status of one launch.
+    fn lose(&self, launch: usize) {
+        let started = Cell::new(0);
+        self.hook(move |event| {
+            if let Event::Started(pid) = event {
+                started.set(started.get() + 1);
+
+                if started.get() == launch {
+                    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED).unwrap();
+                }
+            }
+        });
     }
 
     fn launches(&self) -> usize {

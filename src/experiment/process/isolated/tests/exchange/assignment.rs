@@ -1,12 +1,14 @@
 //! What the host fixes before anything is built: one question, its controls
 //! with their answers, and the programs that stand in for a compiled one.
 
+use serde_json::Value;
+
 use crate::experiment::controls::{Error, Evidence, Format, Pins, Suite};
 use crate::experiment::execution::Phase;
 
 /// A control's name, the exact bytes on stdin and the required answer. The
 /// space in the second input belongs to it.
-pub(super) type Control = (&'static str, &'static str, &'static str);
+pub(super) type Control<'a> = (&'a str, &'a str, &'a str);
 
 pub(super) const ZERO: &str = "n-is-0";
 pub(super) const ONE: &str = "n-is-1";
@@ -54,7 +56,7 @@ fn double(rule: &str, ending: &str) -> String {
 
 /// Name every attempt here, because the host and not the runner assigns them.
 pub(super) fn freeze(
-    controls: &[Control],
+    controls: &[Control<'_>],
     pins: Pins,
     program: (&str, &str),
     prefix: &str,
@@ -63,7 +65,7 @@ pub(super) fn freeze(
 }
 
 pub(super) fn freeze_as(
-    controls: &[Control],
+    controls: &[Control<'_>],
     pins: Pins,
     program: (&str, &str),
     build: &str,
@@ -89,12 +91,13 @@ pub(super) fn freeze_as(
 }
 
 // Write the inputs as text. A JSON value would lose their exact spelling.
-fn suite(controls: &[Control]) -> Result<Suite, Error> {
+fn suite(controls: &[Control<'_>]) -> Result<Suite, Error> {
     let cases: Vec<_> = controls
         .iter()
         .map(|(id, input, status)| {
+            let id = Value::from(*id);
             format!(
-                r#"{{"id":"{id}","reason":"Only a number above zero is positive.","exercises":[{{"plan":"plan.question","quote":"greater than zero"}}],"target":"positive","input":{input},"expected":[{{"name":"positive","status":"{status}","observations":["n"]}}]}}"#
+                r#"{{"id":{id},"reason":"Only a number above zero is positive.","exercises":[{{"plan":"plan.question","quote":"greater than zero"}}],"target":"positive","input":{input},"expected":[{{"name":"positive","status":"{status}","observations":["n"]}}]}}"#
             )
         })
         .collect();

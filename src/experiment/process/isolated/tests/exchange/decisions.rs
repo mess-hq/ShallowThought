@@ -1,11 +1,6 @@
 //! What the checker concludes from records this runner really wrote. A shell
 //! double stands in for the program, so every record says `simulated`.
 
-use std::cell::Cell;
-
-use rustix::process::{WaitId, WaitIdOptions, waitid};
-
-use super::super::super::backend::Event;
 use super::super::at_least_one;
 use super::assignment::*;
 use super::*;
@@ -219,18 +214,8 @@ fn a_lost_second_trial_stops_the_third_and_never_hides_the_first() {
         (correct(), Outcome::Incomplete, ONE),
     ] {
         let (mut host, _root) = Host::simulated(&source);
-        let started = Cell::new(0);
-        host.hook(move |event| {
-            if let Event::Started(pid) = event {
-                started.set(started.get() + 1);
-
-                // Two launches built the program and the third ran it once.
-                if started.get() == 4 {
-                    // Somebody else takes the exit status.
-                    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED).unwrap();
-                }
-            }
-        });
+        // Two launches built the program and the third ran it once.
+        host.lose(4);
         let exchange = host.submit(&THREE, "x").unwrap();
         assert_eq!(host.dispatched(), ["x-build", "x-trial-1", "x-trial-2"]);
         assert_eq!(host.launches(), 4);

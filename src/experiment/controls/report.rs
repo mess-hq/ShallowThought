@@ -199,19 +199,20 @@ fn attempts(observed: &Observed, decisive: Option<&str>) -> String {
             Activity::Recorded(run, _) if !run.clean() || Some(id.as_str()) == decisive => {
                 let label = if run.clean() { "Trial" } else { "Incomplete" };
                 out.push_str(&format!(
-                    "{label:<16}{id} · {} · {}\n",
+                    "{label:<16}{} · {} · {}\n",
+                    name(id),
                     diagnostic(&run.attempt, 128),
                     activity.reason()
                 ));
             }
-            Activity::Unstarted(why) => unstarted.push((id.as_str(), why)),
+            Activity::Unstarted(why) => unstarted.push((name(id), why)),
             _ => {}
         }
     }
 
     // A program stops once, so every remaining slot has the same cause.
     if let Some((_, cause)) = unstarted.first() {
-        let ids = unstarted.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let ids: Vec<_> = unstarted.iter().map(|(id, _)| id.as_str()).collect();
         out.push_str(&format!("Unstarted       {} · {cause}\n", ids.join(", ")));
     }
 

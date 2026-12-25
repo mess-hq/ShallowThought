@@ -248,6 +248,47 @@ fn a_file_cannot_drive_the_terminal() {
     assert!(!shown.contains(['\u{1b}', '\n']) && shown.contains(r"\u{1b}[2J\nError: "));
 }
 
+/// A case may have any name. None may end its row or start one of its own.
+#[test]
+fn a_case_id_stays_on_the_row_that_names_it() {
+    let long = format!("d\n\t{}", "d".repeat(200));
+    let [failed, lost, skipped] = ["a\nPASSED\tall", "b\nTrial\tb", "c\nBuild\tc"];
+    let controls = [
+        (failed, r#"{"n":0}"#, "fails"),
+        (lost, r#"{"n":1}"#, "holds"),
+        (skipped, r#"{"n":2}"#, "holds"),
+        (&long, r#"{"n":3}"#, "holds"),
+    ];
+    let (mut host, _root) = Host::simulated(&assignment::zero_is_positive());
+    // Two launches built the program and the third ran it once.
+    host.lose(4);
+    let exchange = host.submit(&controls, "x").unwrap();
+    let reopened = Reopened::from(host, exchange);
+    // The escapes count towards the 128 bytes that a label may take.
+    let cut = format!(r"d\n\t{}…", "d".repeat(128 - r"d\n\t".len()));
+    let rows = [
+        r"Trial           a\nPASSED\tall · x-trial-1 · exit 0 · cleanup confirmed".into(),
+        r"Incomplete      b\nTrial\tb · x-trial-2 · uncertain · cleanup unknown · ".into(),
+        format!(r"Unstarted       c\nBuild\tc, {cut} · cleanup unknown after x-trial-2"),
+        r"Decisive case   a\nPASSED\tall · 1 observation".into(),
+    ];
+
+    for replay in &reopened.replays {
+        // Only the screen shortens a name.
+        assert!(finding(replay).judgments.contains_key(&*long));
+        assert_eq!(finding(replay).decisive.as_deref(), Some(failed));
+        let screen = screen(replay);
+
+        for row in &rows {
+            let found = screen.lines().filter(|line| line.starts_with(row));
+            assert_eq!(found.count(), 1, "{row}\n{screen}");
+        }
+
+        assert!(!screen.contains('\t'), "{screen}");
+        assert!(!screen.lines().any(|line| line.starts_with("PASSED")));
+    }
+}
+
 /// An earlier format of the bundle may hold several programs. An exchange has
 /// one.
 #[test]
