@@ -112,14 +112,15 @@ pub(super) struct Settled {
     pub group: Pid,
     pub reached: Option<bool>,
     pub usage: Option<Usage>,
-    /// When the outcome was decided. Cleanup comes after.
+    /// When the program was seen to have ended or had to be stopped. Cleanup
+    /// comes after.
     pub ended: Instant,
     pub cleanup: Duration,
 }
 
 struct Watched {
-    /// `None` when the leader exited first. What it left in scratch is still to
-    /// be measured.
+    /// `None` when the leader exited and nothing else was exceeded or lost. What
+    /// it left in scratch is still to be measured.
     stop: Option<End>,
     usage: Option<Usage>,
     ended: Instant,

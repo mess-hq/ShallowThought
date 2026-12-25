@@ -298,10 +298,11 @@ demonstration has passed. The runner itself does not, so another caller has to.
   descriptor, and appending writes elsewhere. A program gets past it by opening
   the file again or seeking back before each write. The supervisor stops it at
   the next check and the record says `resource_limit`, whatever the program
-  would have exited with. Until then the disk takes what it writes. Checked at
-  this rate outside the runner, a C program on one Mac left 6 MB under a limit
-  of 4 KiB and 560 MB under the ceiling of 256 MiB. Another disk gives other
-  numbers. Cleanup removes the file.
+  would have exited with. Until then the disk takes what it writes, and a write
+  that has begun still finishes. Checked at this rate outside the runner, C
+  programs on one Mac left up to 6 MB under a limit of 4 KiB. Under the ceiling
+  of 256 MiB one thread left 560 to 805 MB, and 16 threads on a busy machine
+  1.9 GB. None of this is a worst case. Cleanup removes the file.
 
   A program that shortens the file again between two checks is not noticed. If
   it does so after a check and before it is dead, the recorded size can be
