@@ -317,12 +317,25 @@ Show that a replaceable director can replan in response to evidence, stop
 when appropriate and recover from session loss. Compare the outcome and
 effort with the fixed plan.
 
+**Keep the best result while exploring.** Rehearse a case where a slower
+but correct revision exposes a useful next step. Let the director explore
+it within a fixed budget while the evaluator retains the best eligible
+result. Record the parent revision, fresh observations and reason to
+continue or stop. After an interruption, replay the choice without an
+agent. A failed correctness check rules out that path.
+
 **Decision** — Does adaptive direction earn its extra complexity?
 
 ## ST.4 · Test diversity
 
 Compare runtimes and optional model pools against the best single-agent
 run. ST.1h supplies the second runtime. Account for the extra effort and cost.
+
+**Isolate the value of specialization.** Give one planner and a team of
+specialists the same model, evidence, allowed changes and evaluation rules.
+Match token, candidate and time budgets. Repeat the search and compare the
+results on withheld inputs. Count failed attempts and human preparation.
+Vary the model pool separately.
 
 **Decision** — Which combinations, if any, improve results enough to keep?
 
@@ -364,7 +377,44 @@ checkable findings to justify its cost and a live pilot?
 
 ## Later · Forge
 
-Qualify native execution and containment separately. Demonstrate that work
-runs correctly and that its effects stay within the agreed limits.
+The [Forge experiments](https://github.com/RecastIR/forge/issues/166)
+remain unscheduled. Sweep stays first. Qualify native execution and
+containment separately and set a budget before the first pilot. Record
+[what was built](https://github.com/RecastIR/forge/issues/167) and test
+[one Adler-32 recipe](https://github.com/RecastIR/forge/issues/171).
+Shallow Thought may propose a recipe through files. The evaluator fixes the
+inputs, Windows reference, limits and decision rule, checks correctness
+before timing and saves enough evidence for independent replay.
+
+**What should guide the next attempt?** [IRCompass](https://arxiv.org/abs/2612.32574)
+compares search strategies on 31 x86-64 cBench programs (Tables VIII–IX).
+The full approach achieved a geometric-mean speedup of 1.129× over LLVM
+`-O3`. Using one agent to generate passes yielded 1.036×. Restarting from
+the original IR yielded 1.062×, changing both the analysis and the starting
+program. Test the division of work in
+[EXP.7](https://github.com/RecastIR/forge/issues/176) and isolate the value
+of fresh analysis in [EXP.8](https://github.com/RecastIR/forge/issues/177).
+The PATHFINDER example first beat `-O3` in round four (Table XIII).
+Use that pattern for the ST.3 rehearsal. Whether it helps lifted code on
+Apple Silicon remains open.
+
+**Who checks a claim?** [Interactive Translation Validation](https://arxiv.org/abs/2612.31446)
+separates proof search from independent replay. In
+[EXP.9](https://github.com/RecastIR/forge/issues/178), let a worker propose
+a proof and have a separate checker replay it against the exact pair of
+functions and entry assumptions.
+Record verified, refuted or unknown separately from native observations.
+A timeout leaves the claim open. The paper covers LLVM optimizations
+within functions. Cross-function inlining, the original lift and native
+code generation need separate evidence.
+
+**What is worth keeping?** On a Raspberry Pi 5, IRCompass reports a
+1.085× speedup with 43.2% larger code across 70 programs (Table V and
+Figure 6). The authors timed the same inputs used for tuning. Use
+[EXP.10](https://github.com/RecastIR/forge/issues/179) to weigh runtime
+gains against code size and compilation cost. In
+[EXP.11](https://github.com/RecastIR/forge/issues/180), freeze the recipe
+before testing new inputs and then a new application. Report regressions
+and the cost of finding the recipe, even when the original build wins.
 
 **Decision** — Is it safe and worthwhile to commit scarce machine time?
