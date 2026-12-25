@@ -460,7 +460,31 @@ impl Store {
         }
 
         let guard = lock(&dir, read_only)?;
-        Self::load(out, dir, guard, read_only)
+        let store = Self::load(out, dir, guard, read_only)?;
+
+        #[cfg(test)]
+        if read_only && store.journal.publication.is_none() {
+            super::tests::checkpoint("pre-intent");
+        }
+
+        Ok(store)
+    }
+
+    pub fn reopen_for_inspection(&self) -> Result<Self, Error> {
+        let fresh = Self::open(&self.out, true)?;
+
+        // The database inode, registered run and frozen submission must
+        // survive the gap between the two read-only transactions.
+        if fresh.out != self.out
+            || fresh.identity != self.identity
+            || fresh.journal.run_id != self.journal.run_id
+            || fresh.journal.managed.is_some() != self.journal.managed.is_some()
+            || fresh.identity()? != self.identity()?
+        {
+            return Err(Error::Invalid("run changed during inspection".into()));
+        }
+
+        Ok(fresh)
     }
 
     fn load(
@@ -476,6 +500,19 @@ impl Store {
             super::tests::checkpoint("snapshot");
         }
 
+        // Check the source path before and after reading, even when SQLite
+        // recovers a disposable copy. Publication can update the same inode.
+        let database_identity = || {
+            let meta = dir.join(DATABASE).symlink_metadata()?;
+
+            if read_only && !meta.is_file() {
+                return Err(Error::Invalid("invalid run database".into()));
+            }
+
+            Ok((meta.dev(), meta.ino()))
+        };
+
+        let source = read_only.then(database_identity).transpose()?;
         let (mut db, snapshot) = open_database(&dir, DATABASE, read_only, !active)?;
         // Acceptance adds two input rows. Never combine a pre-acceptance
         // journal with post-acceptance bytes during concurrent inspection.
@@ -511,9 +548,22 @@ impl Store {
 
         let material = load_material(&tx, &journal)?;
         tx.commit()?;
-        let meta = dir.join(DATABASE).symlink_metadata()?;
+
+        #[cfg(test)]
+        if read_only && journal.publication.is_none() {
+            super::tests::checkpoint("read-committed");
+        }
+
+        let identity = database_identity()?;
+
+        if source.is_some_and(|before| before != identity) {
+            return Err(Error::Invalid(
+                "run database changed during inspection".into(),
+            ));
+        }
+
         Ok(Self {
-            identity: (meta.dev(), meta.ino()),
+            identity,
             out,
             dir,
             active,

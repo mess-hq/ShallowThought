@@ -634,7 +634,22 @@ fn inspection_is_read_only_and_resumption_requires_consent() {
             .unwrap()
             .contains("cancelled")
     );
-    assert_eq!(std::fs::read(db).unwrap(), before);
+    assert!(fs::read(&db).unwrap() == before, "run database changed");
+
+    let saved = dir.path().join("saved");
+    fs::rename(&db, &saved).unwrap();
+    let missing = bin(&["status", path, "--json"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    assert!(!db.try_exists().unwrap());
+
+    std::os::unix::fs::symlink(&saved, &db).unwrap();
+    let linked = bin(&["status", path, "--json"]);
+    assert_eq!(linked.status.code(), Some(1));
+    assert!(linked.stdout.is_empty());
+    assert!(linked.stderr == b"tho: invalid run database\n");
+    assert!(db.symlink_metadata().unwrap().is_symlink());
+    assert!(fs::read(saved).unwrap() == before, "link target changed");
 }
 
 #[test]

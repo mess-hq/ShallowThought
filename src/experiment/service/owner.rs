@@ -549,9 +549,9 @@ impl Owner {
     }
 
     fn inspect(&self, entry: &Entry) -> Result<Snapshot, Error> {
-        let store = entry.open(true)?;
+        let inspection = recovery::Inspection::read(entry.open(true)?)?;
         let executing = self.worker.as_ref().is_some_and(|w| w.id == entry.id);
-        Snapshot::read(&store, executing, self.errors.get(&entry.id))
+        Snapshot::read(inspection, executing, self.errors.get(&entry.id))
     }
 
     // Only the request that holds the slot can be accounted for, and only

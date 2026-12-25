@@ -39,6 +39,8 @@ pub(in crate::experiment) fn foreground(
             cancelled = true;
         }
 
+        #[cfg(test)]
+        super::super::tests::checkpoint("foreground-poll");
         let Reply::Status(view) = client::inspect(&status)? else {
             return Err(invalid(format!("inspect tho status {run_id}")));
         };

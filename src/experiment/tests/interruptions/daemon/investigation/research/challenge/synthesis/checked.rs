@@ -5,6 +5,7 @@ mod authority;
 mod failures;
 mod integrity;
 mod lifecycle;
+mod publication;
 
 use super::*;
 

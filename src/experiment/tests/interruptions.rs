@@ -5,6 +5,7 @@ mod daemon;
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixDatagram;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -35,10 +36,30 @@ pub(in crate::experiment) fn checkpoint(point: &str) {
         writeln!(log, "published").unwrap();
     }
 
-    if std::env::var("THO_TEST_POINT").is_ok_and(|points| points.split(',').any(|p| p == point)) {
-        eprintln!("ready {point}");
-        std::io::stdin().read_exact(&mut [0]).unwrap();
+    if !std::env::var("THO_TEST_POINT").is_ok_and(|points| points.split(',').any(|p| p == point)) {
+        return;
     }
+
+    // The worker may already be waiting on stdin. Give the first
+    // pre-intent reader its own release in this fixture only.
+    if matches!(point, "read-committed" | "pre-intent") {
+        let root = std::env::var_os("THO_TEST_WORKER_DIR").unwrap();
+        let path = Path::new(&root).join("reader.sock");
+
+        if path.exists() {
+            return;
+        }
+
+        let gate = UnixDatagram::bind(path).unwrap();
+        gate.set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        eprintln!("ready {point}");
+        assert_eq!(gate.recv(&mut [0]).unwrap(), 1);
+        return;
+    }
+
+    eprintln!("ready {point}");
+    std::io::stdin().read_exact(&mut [0]).unwrap();
 }
 
 fn command(root: &Path, mode: &str) -> Command {
@@ -73,6 +94,13 @@ fn pause_with_stdout(cmd: &mut Command, point: &str, stdout: Stdio) -> Child {
 // A blocked run never reaches its checkpoint, and an idle service keeps the
 // pipe open. Without a limit one lost checkpoint would hang the whole suite.
 fn announced(child: &mut Child, point: &str) {
+    assert!(
+        announcement(child, point) == format!("ready {point}\n"),
+        "unexpected response at checkpoint {point}"
+    );
+}
+
+fn announcement(child: &mut Child, point: &str) -> String {
     let until = Instant::now() + Duration::from_secs(60);
     let pipe = child.stderr.as_mut().unwrap();
     let mut line = Vec::new();
@@ -84,17 +112,16 @@ fn announced(child: &mut Child, point: &str) {
             Some(&left.try_into().unwrap()),
         )
         .unwrap();
-        let text = String::from_utf8_lossy(&line);
-        assert!(ready > 0, "no checkpoint {point} in 60 s. Got {text:?}");
+        assert!(ready > 0, "no checkpoint {point} in 60 s");
         let mut byte = [0];
         assert!(
             pipe.read(&mut byte).unwrap() > 0,
-            "exited before checkpoint {point}. Got {text:?}"
+            "exited before checkpoint {point}"
         );
         line.push(byte[0]);
     }
 
-    assert_eq!(line, format!("ready {point}\n").into_bytes());
+    String::from_utf8(line).map_err(|e| e.utf8_error()).unwrap()
 }
 
 fn kill(mut child: Child) {
@@ -232,6 +259,14 @@ impl Fixture {
         self.root.path().join(".result.tho/run.sqlite3")
     }
 
+    #[track_caller]
+    fn assert_database_unchanged(&self, before: &[u8], phase: &str) {
+        assert!(
+            fs::read(self.database()).unwrap() == before,
+            "run database changed during {phase}"
+        );
+    }
+
     // Commit edited text with a valid checksum, as a buggy owner or a later
     // code path that skipped the control checks could have saved it.
     fn rewrite_journal(&self, edit: impl FnOnce(&str) -> String) {
@@ -251,7 +286,7 @@ impl Fixture {
     fn snapshot(&self) -> Value {
         let before = fs::read(self.database()).unwrap();
         let text = status(&self.out, "inspection", true).unwrap();
-        assert_eq!(fs::read(self.database()).unwrap(), before);
+        self.assert_database_unchanged(&before, "path inspection");
         serde_json::from_str(&text).unwrap()
     }
 
@@ -352,13 +387,21 @@ fn status_reads_a_hot_journal_without_repairing_it() {
     let before = f.snapshot();
     kill(pause(&mut f.cmd("transaction"), "transaction"));
     let rollback = f.database().with_file_name("run.sqlite3-journal");
+    let db = fs::read(f.database()).unwrap();
     let bytes = fs::read(&rollback).unwrap();
     assert_eq!(f.snapshot(), before);
+
+    // Each reader recovers its own copy, but both inspect the same source.
+    let first = Store::open(&f.out, true).unwrap();
+    first.reopen_for_inspection().unwrap();
+    drop(first);
+
     // macOS uses a symlinked temporary parent by default.
     let tmp = f.root.path().join("tmp");
     std::os::unix::fs::symlink(f.root.path(), &tmp).unwrap();
     finish(f.cmd("inspect").env("TMPDIR", tmp), "");
-    assert_eq!(fs::read(rollback).unwrap(), bytes);
+    f.assert_database_unchanged(&db, "hot journal inspection");
+    assert!(fs::read(rollback).unwrap() == bytes, "hot journal changed");
     finish(&mut f.cmd("resume"), "");
     f.calls(&ALL);
 }
