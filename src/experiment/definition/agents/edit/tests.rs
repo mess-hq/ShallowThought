@@ -194,6 +194,52 @@ fn removing_a_key_keeps_the_spacing_of_its_neighbours() {
     }
 }
 
+/// A row added below a last line without a comma gets a comma of its own, so
+/// a comment can sit on either side of it.
+#[test]
+fn a_comment_before_a_comma_goes_only_with_its_own_row() {
+    for (text, key, expected) in [
+        // The new row takes the place of the old one, below the note.
+        (
+            "{\n  a = 1,\n  b = 2 # two\n\n  # note\n\n, c = 3 }",
+            "b",
+            "{\n  a = 1,\n\n  # note\n\n  c = 3 }",
+        ),
+        (
+            "{\n  a = 1,\n  b = 2 # two\n  # below\n, c = 3 }",
+            "b",
+            "{\n  a = 1,\n  # below\n\n  c = 3 }",
+        ),
+        (
+            "{\n  a = 1 # one\n, b = 2 # two\n, c = 3 }",
+            "b",
+            "{\n  a = 1 # one\n, c = 3 }",
+        ),
+        (
+            "{\n  a = 1 # one\n, b = 2 # two\n}",
+            "b",
+            "{\n  a = 1 # one\n}",
+        ),
+        (
+            "{\n  a = 1\n, b = 2 # two\n  # last\n}",
+            "b",
+            "{\n  a = 1\n\n  # last\n}",
+        ),
+        (
+            "{\n  a = 1\n, # about b\n  b = 2 }",
+            "a",
+            "{\n # about b\n  b = 2 }",
+        ),
+        ("{\n  a = 1\n, b = 2 }", "a", "{\n  b = 2 }"),
+        ("{\n  # about a\n  a = 1\n, b = 2 }", "a", "{\n  b = 2 }"),
+        ("{ a = 1 , b = 2 }", "a", "{ b = 2 }"),
+    ] {
+        let mut doc: DocumentMut = format!("t = {text}\n").parse().unwrap();
+        table(&mut doc, "t").unwrap().remove(key);
+        assert_eq!(doc.to_string(), format!("t = {expected}\n"));
+    }
+}
+
 /// An empty table and no table mean the same. The first can hold a comment.
 #[test]
 fn an_emptied_table_stays_only_for_its_own_comment() {

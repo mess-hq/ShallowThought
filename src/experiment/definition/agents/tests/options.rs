@@ -197,6 +197,41 @@ fn a_standalone_comment_outlives_a_row_added_below_it() {
     }
 }
 
+/// Without a last comma, the note belongs to the row above it. That row can
+/// go in the same save that adds one below the note.
+#[test]
+fn a_standalone_comment_outlives_the_last_row_of_an_inline_profile() {
+    let comment = "# Agreed with the team in December.";
+    let profile = "[agents]\ncareful = {\n  provider = 'claude',\n  model = 'claude-sonnet-4-6',\n";
+
+    for (row, end) in [
+        ("cost = 'medium'", "\n"),
+        ("cost = 'medium'", ""),
+        ("cost = 'medium',", "\n"),
+        ("cost = 'medium', description = 'Deep' # why", "\n"),
+    ] {
+        let home = home(&format!(
+            "version = 1\n\n{profile}  {row}\n\n  {comment}\n{end}}}\n"
+        ));
+
+        for (value, cost) in [
+            (Some("max"), Cost::Unknown),
+            (None, Cost::Low),
+            (Some("high"), Cost::Unknown),
+            (None, Cost::Unknown),
+        ] {
+            let mut setup = Setup::open(home.path()).unwrap();
+            request(&mut setup, "careful", value).unwrap();
+            setup.rate("careful", cost).unwrap();
+            setup.save().unwrap();
+            let saved = read(home.path());
+            assert_eq!(saved.matches(comment).count(), 1, "{saved}");
+            assert_eq!(saved.contains("cost"), cost != Cost::Unknown, "{saved}");
+            assert!(!saved.contains("why"), "{saved}");
+        }
+    }
+}
+
 #[test]
 fn a_hand_written_pair_that_is_not_confirmed_is_named() {
     let text = TWO.replace("'high'", "'xhigh'");

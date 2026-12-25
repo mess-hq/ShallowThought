@@ -63,8 +63,7 @@ fn headed_comment(table: &Table, path: &[&str]) -> Option<bool> {
     let rows = table.get_values();
     let (keys, value) = &rows[position(&rows, path)?];
     let lead = lead(keys, "");
-    let suffix = text(value.decor().suffix(), "");
-    Some(noted(&lead[apart(&lead).len()..]) || noted(&suffix))
+    Some(noted(&lead[apart(&lead).len()..]) || noted(&suffix(value)))
 }
 
 /// Under a header each row owns its line. Only a note set apart above it
@@ -78,7 +77,7 @@ fn cut_headed(table: &mut Table, path: &[&str]) -> bool {
     let mut note = apart(&lead(keys, "")).to_owned();
 
     // The last row also holds a note that an earlier removal left below it.
-    if let Some((_, below)) = text(value.decor().suffix(), "").split_once('\n') {
+    if let Some((_, below)) = suffix(value).split_once('\n') {
         note = format!("{note}{below}\n");
     }
 
@@ -131,7 +130,10 @@ fn cut_inline(table: &mut InlineTable, path: &[&str]) -> bool {
 /// parser files the rest of the line under the next key, so a plain removal
 /// would take the previous line's comment and leave the row's own behind.
 struct Gap {
-    before: String,
+    /// The rest of the line above. None if the row shares its line with an
+    /// earlier key.
+    start: Option<String>,
+    above: String,
     after: String,
     next: Option<Path>,
 }
@@ -140,40 +142,56 @@ impl Gap {
     fn find(table: &InlineTable, path: &[&str]) -> Option<Self> {
         let rows = table.get_values();
         let at = position(&rows, path)?;
+        let (keys, value) = &rows[at];
+        let before = lead(keys, " ");
+
+        let (start, above) = match before.split_once('\n') {
+            Some((line, above)) => (Some(format!("{line}\n")), above),
+            None => {
+                // A line can also end ahead of the comma that starts this one.
+                let previous = at.checked_sub(1).map(|at| suffix(rows[at].1));
+                let ended = previous.is_some_and(|text| text.contains('\n'));
+                (ended.then(String::new), before.as_str())
+            }
+        };
+
         let next = rows.get(at + 1);
 
         Some(Self {
-            before: lead(&rows[at].0, " "),
-            after: next.map_or_else(|| tail(table, rows[at].1), |(keys, _)| lead(keys, " ")),
+            after: next.map_or_else(
+                || tail(table, value),
+                |(keys, _)| between(value, above, &lead(keys, " ")),
+            ),
             next: next.map(|(keys, _)| names(keys)),
+            above: above.to_owned(),
+            start,
         })
     }
 
     /// What stays between the neighbours once the row is gone.
     fn closed(&self) -> String {
         // It shares the line with an earlier key, so that line stays whole.
-        let Some((previous, above)) = self.before.split_once('\n') else {
+        let Some(start) = &self.start else {
             return self.after.clone();
         };
-        let note = apart(above);
+        let note = apart(&self.above);
 
         match self.after.split_once('\n') {
-            Some((_, below)) => format!("{previous}\n{note}{below}"),
+            // On the comma's line, it would pass for a comment on a later row.
+            Some((_, below)) if start.is_empty() && noted(below) => format!("\n{below}"),
+            Some((_, below)) => format!("{start}{note}{below}"),
             // The next key moves up to the start of the same line.
-            None if self.next.is_some() => self.before.clone(),
-            None if noted(previous) || !note.is_empty() => {
-                format!("{previous}\n{note}{}", self.after)
-            }
+            None if self.next.is_some() => format!("{start}{}", self.above),
+            None if noted(start) || !note.is_empty() => format!("{start}{note}{}", self.after),
             None => self.after.clone(),
         }
     }
 
     /// Whether the row itself has a comment above or beside it.
     fn owned(&self) -> bool {
-        self.before.split_once('\n').is_some_and(|(_, above)| {
-            let beside = self.after.split('\n').next();
-            noted(&above[apart(above).len()..]) || beside.is_some_and(noted)
-        })
+        let beside = self.after.split('\n').next();
+        let above = &self.above[apart(&self.above).len()..];
+        self.start.is_some() && (noted(above) || beside.is_some_and(noted))
     }
 }
 
@@ -252,10 +270,38 @@ fn lead(keys: &[&Key], usual: &str) -> String {
     text(prefix, usual)
 }
 
+/// The text from a value to the next key, without their comma. A row added
+/// below a last line without one leaves the end of that line ahead of it.
+fn between(value: &Value, above: &str, lead: &str) -> String {
+    let own = suffix(value);
+
+    let Some((_, below)) = own.split_once('\n') else {
+        return lead.to_owned();
+    };
+
+    if lead.contains('\n') {
+        return own + lead;
+    }
+
+    // The next key followed the comma. It now starts the line, like the old
+    // row did, and must not adopt a comment that was there before it.
+    let indent = above.rsplit('\n').next().unwrap_or(lead);
+
+    if noted(below) {
+        format!("{}\n\n{indent}", own.trim_end())
+    } else {
+        own + indent
+    }
+}
+
 /// Without a last comma, the value itself keeps what follows it.
 fn tail(table: &InlineTable, last: &Value) -> String {
     let usual = if table.trailing_comma() { "" } else { " " };
     text(last.decor().suffix(), usual) + &text(Some(table.trailing()), "")
+}
+
+fn suffix(value: &Value) -> String {
+    text(value.decor().suffix(), "")
 }
 
 fn text(raw: Option<&RawString>, usual: &str) -> String {
