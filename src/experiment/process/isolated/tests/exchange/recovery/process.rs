@@ -57,6 +57,10 @@ impl Guard {
 
     fn disconnect_observer(&mut self, dir: &Path) {
         assert_eq!(self.line(), "build committed\n");
+        // Ordinary inspection must stay out of a live owner's database.
+        assert!(matches!(Snapshot::inspect(dir), Err(Error::Held)));
+        // Only this observer has a barrier. Drop its connection before
+        // letting the owner advance.
         let mut db =
             Connection::open_with_flags(dir.join(journal::NAME), OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .unwrap();

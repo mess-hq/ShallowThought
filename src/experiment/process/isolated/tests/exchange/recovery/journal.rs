@@ -72,12 +72,12 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     pub fn inspect(dir: &Path) -> Result<Self> {
-        // A dead writer can leave a hot rollback journal. Under a shared
-        // lock, let SQLite recover a disposable copy, leaving both source
-        // files untouched. Observe live writers only through read-only SQL.
-        let guard = DirectoryLock::acquire(dir, false)?;
-        let (mut db, _copy) = open_database(&dir.canonicalize()?, NAME, true, guard.is_some())
-            .map_err(|_| Error::Damaged)?;
+        // Even a read-only transaction could block the owner's next commit.
+        // Hold a shared lock throughout inspection. If an interrupted write
+        // left a hot rollback journal, recover only a disposable copy.
+        let _guard = DirectoryLock::acquire(dir, false)?;
+        let (mut db, _copy) =
+            open_database(&dir.canonicalize()?, NAME, true, true).map_err(|_| Error::Damaged)?;
         let tx = db.transaction()?;
         Self::read(&tx)
     }
@@ -173,7 +173,7 @@ pub(super) enum SimulatedCleanup {
 struct DirectoryLock(File);
 
 impl DirectoryLock {
-    fn acquire(dir: &Path, exclusive: bool) -> Result<Option<Self>> {
+    fn acquire(dir: &Path, exclusive: bool) -> Result<Self> {
         let lock = File::open(dir)?;
 
         let held = if exclusive {
@@ -183,8 +183,8 @@ impl DirectoryLock {
         };
 
         match held {
-            Ok(()) => Ok(Some(Self(lock))),
-            Err(TryLockError::WouldBlock) => Ok(None),
+            Ok(()) => Ok(Self(lock)),
+            Err(TryLockError::WouldBlock) => Err(Error::Held),
             Err(TryLockError::Error(e)) => Err(e.into()),
         }
     }
@@ -209,7 +209,7 @@ pub(super) struct Writer {
 
 impl Writer {
     pub fn open(dir: &Path) -> Result<Self> {
-        let lock = DirectoryLock::acquire(dir, true)?.ok_or(Error::Held)?;
+        let lock = DirectoryLock::acquire(dir, true)?;
         let mut db = connect(dir)?;
         let version = data_version(&db)?;
         let snapshot = Snapshot::read(&db.transaction()?)?;

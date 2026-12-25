@@ -236,9 +236,10 @@ that could be tried out on a machine at hand.
 ## After the owner dies
 
 **Recovery.** The [test owner](../../src/experiment/process/isolated/tests/exchange/recovery.rs)
-uses a private SQLite journal outside the runner tree. Drop the observer
-after the build and the check still finishes. Two fresh processes replay
-the same 2/2 from one bundle. In a second test, kill the owner with
+uses a private SQLite journal outside the runner tree. The observer reads
+at a build pause and disconnects. Other readers get `Held` while the owner
+works, so they cannot block its commits. Two fresh processes replay the
+same 2/2 from one bundle. In a second test, kill the owner with
 `SIGKILL` after the second trial has been reaped, before its receipt is
 durable. The owner really dies. The workloads are fixed shell doubles.
 
