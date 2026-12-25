@@ -28,7 +28,7 @@ const SYSTEM: &str = "macOS build 25G342";
 /// One exchange as it was observed there, for every host that cannot run it.
 pub(super) const RECORDED: &[u8] =
     include_bytes!("../../../../../../examples/isolated-runner/recorded/exchange.json");
-const RECORDED_SHA256: &str = "ffc4ebcfb9be4153ace9e40db633f7ac65de2d554af1c94fc6551ca543861e4f";
+const RECORDED_SHA256: &str = "a22606016e101dcaa61e0a1254595f73f543324b336e3afc27ded8361db5dfb2";
 
 /// The same exchange as `tho-isolated-1` observed it.
 pub(super) const EARLIER: &[u8] = include_bytes!("saved/isolated-1.json");

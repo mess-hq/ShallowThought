@@ -56,10 +56,10 @@ impl Scratch {
         Ok(self.limit.saturating_sub(self.used()?.bytes))
     }
 
-    /// Whether more was written than the phase may keep. The kernel's own limit
-    /// does not settle this. macOS compares it with the offset of a descriptor,
-    /// and whatever is appended lands somewhere else.
-    pub fn exceeded(&self) -> io::Result<bool> {
-        Ok(self.used()?.bytes > self.limit)
+    /// Whether this is more than the phase may keep. The kernel's own limit does
+    /// not settle that. macOS compares it with the offset of a descriptor, and
+    /// whatever is appended lands somewhere else.
+    pub fn exceeded(&self, used: &Used) -> bool {
+        used.bytes > self.limit
     }
 }

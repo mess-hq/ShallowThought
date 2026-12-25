@@ -17,7 +17,7 @@ use super::admission::{Refusal, live, wall};
 use super::backend::{Backend, Launch, PROGRAM};
 use super::confine::confine;
 use super::policy::{ENVIRONMENT, resources};
-use super::scratch::Scratch;
+use super::scratch::{Scratch, Used};
 use super::streams::Streams;
 use super::supervise::{Budget, End, settle};
 use super::toolchain::file_sha256;
@@ -63,6 +63,8 @@ pub(super) struct Attempt<'a, B> {
     streams: Streams,
     launches: Vec<diagnostics::Launch>,
     scratch: Scratch,
+    /// As measured after the last launch.
+    used: Option<Used>,
     cpu: Option<Duration>,
     span: Option<(Instant, Instant)>,
 }
@@ -85,6 +87,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             limits: admitted.limits,
             boundary: admitted.boundary,
             launches: vec![],
+            used: Some(Used::default()),
             cpu: Some(Duration::ZERO),
             span: None,
         })
@@ -140,7 +143,6 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
     /// Release the phase directory and state what is known.
     pub fn finish(mut self, last: Result<End, Refusal>) -> Outcome {
-        let scratch = self.scratch.used().ok();
         let left = self.left_behind();
         let launched = self.launched();
         let (mut status, mut code, mut cleanup) = self.conclude(&last);
@@ -193,8 +195,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 boundary: launched.then_some(self.boundary),
                 effective: launched.then_some(self.limits),
                 launches,
-                scratch_bytes: scratch.map(|used| used.bytes),
-                scratch_allocated: scratch.map(|used| used.allocated),
+                scratch_bytes: self.used.map(|used| used.bytes),
+                scratch_allocated: self.used.map(|used| used.allocated),
                 retained: left.filter(|_| cleanup == Cleanup::Unknown),
             },
         }
@@ -286,6 +288,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
         }
 
         self.span = Some((start, settled.ended));
+        self.used = settled.scratch;
 
         // A launcher that never reached its program measures nothing.
         if settled.reached != Some(false) {

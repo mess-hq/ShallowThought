@@ -1,11 +1,16 @@
 //! How each ending and each limit is recorded, for both phases.
 
+use std::fs;
 use std::time::Duration;
 
+use super::super::Control;
 use super::super::backend::Usage;
+use super::super::phase::{Admitted, Attempt, Step};
 use super::double::Bench;
 use super::{CLEAN, at_least_one, ending};
-use crate::experiment::execution::{Cleanup, Status};
+use crate::experiment::bundle::digest;
+use crate::experiment::execution::diagnostics::Boundary;
+use crate::experiment::execution::{Cleanup, Phase, Status};
 
 const CONFIRMED: Cleanup = Cleanup::Confirmed;
 const LIMITED: (Status, Option<u32>, Cleanup) = (Status::ResourceLimit, None, CONFIRMED);
@@ -322,4 +327,46 @@ fn scratch_that_cannot_be_measured_is_no_clean_exit() {
         let reason = ran.evidence.reason.unwrap();
         assert!(reason.contains("cannot measure scratch"), "{reason}");
     }
+}
+
+/// The size on record is the one that was held to the limit. A file that is
+/// lost afterwards takes nothing away from it.
+#[test]
+fn a_clean_exit_states_the_scratch_it_was_checked_with() {
+    let source = b"echo used > scratch";
+    let bench = Bench::new(&[]);
+    let control = Control {
+        cancel: &bench.cancel,
+        deadline: bench.deadline,
+    };
+    let admitted = Admitted {
+        limits: bench.limits,
+        boundary: Boundary::default(),
+    };
+    let runner = &bench.runner;
+    let mut attempt = Attempt::open(
+        runner.backend(),
+        &control,
+        Phase::Run,
+        admitted,
+        runner.home(),
+    )
+    .unwrap();
+    attempt.put("built", source).unwrap();
+    let last = attempt.launch(Step {
+        name: "artifact",
+        program: attempt.dir().join("built"),
+        sha256: &digest(source),
+        origin: "artifact",
+        args: vec![],
+        writable: "scratch",
+        library: None,
+        stdin: None,
+    });
+    fs::remove_file(attempt.dir().join("scratch")).unwrap();
+
+    let outcome = attempt.finish(last);
+    assert_eq!(outcome.observation.status, Status::Exit);
+    assert_eq!(outcome.evidence.scratch_bytes, Some(5));
+    assert!(outcome.evidence.scratch_allocated.is_some());
 }

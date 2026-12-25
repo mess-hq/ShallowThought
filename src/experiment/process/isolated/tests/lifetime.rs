@@ -134,6 +134,8 @@ fn a_cancellation_between_the_steps_of_a_build_keeps_the_linker_from_starting() 
     assert_eq!(ending(&built.record), CANCELLED);
     assert!(built.artifact.is_none());
     assert_eq!(built.evidence.launches.len(), 1);
+    // What the compiler left still counts, although the next step was refused.
+    assert_eq!(built.evidence.scratch_bytes, Some(source.len() as u64));
 }
 
 #[test]
