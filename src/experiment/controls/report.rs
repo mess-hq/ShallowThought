@@ -38,15 +38,17 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
         } => format!(
             "Historical fixture runs, synthetic records\n\
              Provenance      No attempt IDs, artifact digests or cleanup records\n\
-             Toolchain       {toolchain}\n\
-             Build recipe    SHA-256 {recipe_sha256}\n\
+             Toolchain       {}\n\
+             Build recipe    SHA-256 {}\n\
              Limits          {} s per build · {} s per run · {} s in total · {} KiB per stream\n\
              Not enforced    {}",
+            line(toolchain),
+            line(recipe_sha256),
             limits.build_ms / 1000,
             limits.run_ms / 1000,
             limits.total_ms / 1000,
             limits.stream_bytes / 1024,
-            limits.not_enforced.join(", "),
+            line(&limits.not_enforced.join(", ")),
         ),
         Execution::Linked { revision, pins } => {
             let explained = pins.mode == Mode::Isolated && held::explained(replay);
@@ -131,7 +133,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
         out.push_str(&format!(
             "Cases met       {}\nSource          SHA-256 {}\n",
             ids.join(", "),
-            finding.source_sha256
+            line(&finding.source_sha256)
         ));
         return out;
     };
@@ -166,7 +168,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
 
     out.push_str(&format!(
         "Source          SHA-256 {}\n",
-        finding.source_sha256
+        line(&finding.source_sha256)
     ));
     out
 }
@@ -174,6 +176,12 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
 /// A case on one line, whatever the file calls it.
 fn name(case: &str) -> String {
     diagnostic(case, 128)
+}
+
+/// Any other text of the file, also on one line. Nobody writes this much for
+/// a person to read, so an ordinary text is never cut.
+fn line(text: &str) -> String {
+    diagnostic(text, 64 * 1024)
 }
 
 fn attempts(observed: &Observed, decisive: Option<&str>) -> String {
@@ -221,11 +229,15 @@ fn attempts(observed: &Observed, decisive: Option<&str>) -> String {
 }
 
 fn example(case: &Case, judgment: &Judgment, format: &Format) -> String {
-    let mut out = format!("Why it matters  {}\n", case.reason);
+    let mut out = format!("Why it matters  {}\n", line(&case.reason));
 
     for (i, Object(q)) in case.exercises.iter().enumerate() {
         let label = if i == 0 { "Approved text" } else { "" };
-        out.push_str(&format!("{label:<16}{} · \"{}\"\n", q.plan, q.quote));
+        out.push_str(&format!(
+            "{label:<16}{} · \"{}\"\n",
+            line(&q.plan),
+            line(&q.quote)
+        ));
     }
 
     if let Judgment::Unstarted(why) = judgment {
@@ -234,16 +246,20 @@ fn example(case: &Case, judgment: &Judgment, format: &Format) -> String {
     }
 
     match format {
-        Format::SharedV1 { .. } => out.push_str(&format!("Record          {}\n", case.input)),
+        Format::SharedV1 { .. } => {
+            out.push_str(&format!("Record          {}\n", line(&case.input)));
+        }
         Format::QuantitiesV1 => out.push_str(&record(&case.input)),
     }
 
     match judgment {
         Judgment::Matched | Judgment::Unstarted(_) => {}
         Judgment::Rejected(problem) => {
-            out.push_str(&format!("Output refused  {problem}\n"));
+            out.push_str(&format!("Output refused  {}\n", line(problem)));
         }
-        Judgment::Incomplete(problem) => out.push_str(&format!("No answer       {problem}\n")),
+        Judgment::Incomplete(problem) => {
+            out.push_str(&format!("No answer       {}\n", line(problem)));
+        }
         Judgment::Mismatch(differences) => {
             if let Some(d) = differences.first() {
                 out.push_str(&difference(d));
@@ -266,7 +282,7 @@ fn record(input: &str) -> String {
         .enumerate()
         .map(|(i, row)| {
             let label = if i == 0 { "Record" } else { "" };
-            format!("{label:<16}{}\n", row.get())
+            format!("{label:<16}{}\n", line(row.get()))
         })
         .collect()
 }
@@ -274,14 +290,14 @@ fn record(input: &str) -> String {
 fn difference(d: &Difference) -> String {
     format!(
         "Required check  {}\nExpected        {}\nObserved        {}\n",
-        d.check,
+        line(&d.check),
         answer(&d.expected),
         answer(&d.observed)
     )
 }
 
 fn answer(answer: &Answer) -> String {
-    let cited: Vec<_> = answer.observations.iter().map(String::as_str).collect();
+    let cited: Vec<_> = answer.observations.iter().map(|id| line(id)).collect();
     let mut out = format!("{} · cites {}", answer.state, cited.join(" "));
 
     if cited.is_empty() {
@@ -289,7 +305,8 @@ fn answer(answer: &Answer) -> String {
     }
 
     for (name, amount) in &answer.quantities {
-        out.push_str(&format!(" · {name} {} {}", amount.value, amount.unit));
+        let (name, unit) = (line(name), line(&amount.unit));
+        out.push_str(&format!(" · {name} {} {unit}", amount.value));
     }
 
     out

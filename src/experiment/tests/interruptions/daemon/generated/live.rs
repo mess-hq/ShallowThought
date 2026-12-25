@@ -5,6 +5,7 @@ mod auth;
 mod authority;
 mod evidence;
 mod hold;
+mod options;
 mod protocol;
 mod requirements;
 mod selection;
@@ -40,6 +41,16 @@ impl Cli {
             Codex => "test-model",
             Claude => MODEL,
         }
+    }
+
+    /// One more line for the profile that ends its settings file.
+    fn option(self, level: &str) -> String {
+        let key = match self {
+            Codex => "reasoning_effort",
+            Claude => "effort",
+        };
+
+        format!("options = {{ {key} = \"{level}\" }}\n")
     }
 
     fn verb(self) -> &'static str {

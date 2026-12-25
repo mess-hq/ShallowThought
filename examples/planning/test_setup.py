@@ -166,6 +166,50 @@ class Setup(unittest.TestCase):
         self.assertNotIn(ALLOW, shown)
         self.untouched()
 
+    def test_two_efforts_of_one_claude_model_from_setup_to_a_copy(self):
+        self.fresh(("claude",))
+        lab = self.lab
+        sonnet = "claude-sonnet-4-6"
+        window = self.direct("2.1.353", sonnet, "a", "4", "1", "n", "quick")
+        menu = window.enter("4") + window.enter("quick", "[M] Model ID")
+        self.assertIn("[E] Effort", menu)
+        self.assertNotIn("[R] Reasoning effort", menu)
+        self.assertIn("Type low, medium, high, max or default.", window.enter("e", "Effort › "))
+        self.assertIn("Not changed", window.enter("xhigh"))
+        dialogue(window, ["4", "quick", "e", "low", "3", "1", sonnet])
+        dialogue(window, ["4", "claude-sonnet", "n", "careful", "4", "careful", "e", "high"])
+        summary = window.enter("", "[Y] Save defaults")
+        self.assertIn("requested effort low", summary)
+        self.assertIn("requested effort high", summary)
+        self.assertIn(SAVED, window.finish("y")[0])
+        profiles = {name: {"provider": "claude", "model": sonnet, "options": {"effort": level}}
+                    for name, level in (("quick", "low"), ("careful", "high"))}
+        self.assertEqual(tomllib.loads(lab.config.read_text())["agents"], profiles)
+
+        # Enter keeps the level, and an unchanged save keeps the bytes.
+        before = lab.config.read_bytes()
+        window = self.direct("a", "4", "careful", "e", "", "")
+        self.assertIn("Nothing changed", window.finish("y")[0])
+        self.assertEqual(lab.config.read_bytes(), before)
+
+        # A draft and its copy carry the option, and the copy opens again.
+        window = lab.open()
+        window.draft("Which build is slower?")
+        choose(window, "reviewer", "careful")
+        window.enter("1", "Back to draft")
+        copy, data = save(window, "m", "both")
+        self.assertEqual(data["agents"], profiles)
+        self.configured("a", "4", "careful", "e", "default", "")
+        saved = tomllib.loads(lab.config.read_text())["agents"]
+        self.assertEqual(saved, {**profiles, "careful": {"provider": "claude", "model": sonnet}})
+        window = lab.open()
+        window.enter("/open both", "New draft saved")
+        shown = window.preview("b")
+        self.assertIn("requested effort low", shown)
+        self.assertIn("requested effort high", shown)
+        self.assertEqual(tomllib.loads(copy.read_text()), data)
+        self.untouched()
+
     # Fresh home and conflicting edits.
 
     def test_two_creators_leave_one_complete_file(self):

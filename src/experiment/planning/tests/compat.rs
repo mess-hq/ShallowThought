@@ -4,12 +4,16 @@
 //! 368dbe6 when `accounted` joined v1. Never regenerate them. If one stops
 //! loading, stored v1 records stopped reading: restore the reader, or give
 //! the new format its own version.
+//!
+//! `v2/profiles.json` follows the same rule. It holds the same turns under
+//! two named profiles, serialized by f760058 before Claude Code had options.
 
 use super::*;
 use crate::experiment::process;
 
 const PROPOSAL: &str = include_str!("v1/proposal.json");
 const ACCOUNTED: &str = include_str!("v1/accounted.json");
+const PROFILES: &str = include_str!("v2/profiles.json");
 
 fn store(lab: &Lab, body: &[u8], held: bool) -> (String, String) {
     let seen: serde_json::Value = serde_json::from_slice(body).unwrap();
@@ -32,7 +36,7 @@ fn load(lab: &Lab, draft: &str) -> Result<History, Error> {
 }
 
 #[test]
-fn pinned_v1_records_load_reserialize_and_render() {
+fn pinned_records_load_reserialize_and_render() {
     for (raw, status, shown) in [
         (
             PROPOSAL,
@@ -52,6 +56,15 @@ fn pinned_v1_records_load_reserialize_and_render() {
             &[
                 "Recorded attempts · 1",
                 "Settlement, usage and observed model unknown",
+            ][..],
+        ),
+        (
+            PROFILES,
+            "awaiting review",
+            &[
+                "Planner               careful · Codex · offline · reasoning effort high\n",
+                "Methodology reviewer  claude · Claude Code · claude-sonnet-4-6\n",
+                "requested offline",
             ][..],
         ),
     ] {

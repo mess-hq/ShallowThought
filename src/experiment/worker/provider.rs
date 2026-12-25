@@ -4,6 +4,7 @@
 mod contract;
 #[cfg(test)]
 mod echo;
+mod options;
 mod profile;
 mod runtime;
 
@@ -24,7 +25,8 @@ use crate::experiment::{
 pub(super) use contract::{Adapter, Invocation, Task, Withheld};
 pub(in crate::experiment) use contract::{Check, Policy};
 use contract::{Place, Preflight};
-pub(in crate::experiment) use profile::{Effort, Installation, Options, Profile};
+pub(in crate::experiment) use options::{Options, Setting};
+pub(in crate::experiment) use profile::{Installation, Profile};
 pub(in crate::experiment) use runtime::{Research, Runtime};
 
 /// What one registered CLI declares before anything is bound to it.
@@ -40,8 +42,11 @@ pub(in crate::experiment) struct Info {
     pub model_help: &'static str,
     /// The sandbox setting that an installation must carry, if any.
     pub(super) sandbox: Option<&'static str>,
+    /// The optional settings its models can take, in setup order.
+    pub options: &'static [Setting],
     pub(super) installation: fn(&Installation) -> bool,
-    pub(super) profile: fn(&Profile) -> bool,
+    /// Whether this is an exact model ID that the CLI could take.
+    pub(super) model: fn(&str) -> bool,
 }
 
 #[derive(
@@ -56,14 +61,14 @@ pub(crate) enum Provider {
 }
 
 impl Provider {
-    fn describe(self, model: &str, effort: Option<Effort>) -> String {
-        let mut text = format!("{} · {model}", self.info().label);
-
-        if let Some(effort) = effort {
-            text.push_str(&format!(" · reasoning effort {}", effort.name()));
-        }
-
-        text
+    fn describe(self, model: &str, options: &Options) -> String {
+        let info = self.info();
+        let chosen = info.options.iter().filter_map(|s| s.describe(options));
+        [info.label.to_owned(), model.to_owned()]
+            .into_iter()
+            .chain(chosen)
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 
     pub(in crate::experiment) fn info(self) -> &'static Info {

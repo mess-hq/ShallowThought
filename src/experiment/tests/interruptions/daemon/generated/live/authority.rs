@@ -34,6 +34,7 @@ fn lost_dispatch_needs_fresh_generation_consent_for_the_same_selection() {
         for other in [
             selection.replace(cli.model(), "claude-opus-4-6"),
             selection.replace("fixture-cli", "different"),
+            format!("{selection}{}", cli.option("low")),
             format!("max_elapsed_seconds=10\n{selection}"),
             selection
                 .replace("2.1.353", "2.1.354")

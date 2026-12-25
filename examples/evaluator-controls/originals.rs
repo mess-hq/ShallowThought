@@ -12,6 +12,7 @@ use serde_json::{Value, value::RawValue};
 
 use super::super::bundle::digest;
 use super::super::controls::{Capture, Execution, Exit, Ledger, Stream};
+use super::super::escape::{diagnostic, displayed};
 use super::domain::{Pinned, checked};
 use super::rehearse::verify_recorded_recipe;
 use super::{Error, Result};
@@ -171,7 +172,7 @@ impl Comparison {
             .iter()
             .map(|(name, state)| {
                 let state = state.as_deref().unwrap_or("not reported");
-                format!("{name} {state}")
+                format!("{name} {}", line(state))
             })
             .collect();
 
@@ -279,21 +280,27 @@ pub(super) fn render(readings: &[Reading]) -> String {
 
         match &reading.comparison {
             Ok(comparison) => out.push_str(&comparison.render()),
-            Err(reason) => out.push_str(&format!("Not compared    {reason}\n")),
+            Err(reason) => out.push_str(&format!("Not compared    {}\n", line(reason))),
         }
 
         out.push_str(&format!(
             "References      Unavailable. {}\nRaw output      {}\n",
             reading.support,
             match &reading.output {
-                Some(Stream::Text(text)) => text.trim_end().to_owned(),
+                Some(Stream::Text(text)) => line(text.trim_end()),
                 Some(Stream::Hex(_)) => "not text".into(),
                 None => "unstarted".into(),
             },
         ));
     }
 
-    super::super::escape::displayed(&out)
+    displayed(&out)
+}
+
+/// Text of a saved file, on the row that names it. A stream of ordinary text
+/// fits whole, and the evidence keeps any other.
+fn line(text: &str) -> String {
+    diagnostic(text, 64 * 1024)
 }
 
 // Sweep lists named checks. Reversal writes bare statuses.

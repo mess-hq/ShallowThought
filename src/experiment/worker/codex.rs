@@ -1,5 +1,6 @@
 //! One Codex exec turn. The CLI owns authentication and inference.
 
+mod effort;
 mod events;
 
 use std::ffi::OsString;
@@ -11,10 +12,12 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::provider::{
-    Adapter, Effort, Info, Installation, Login, Policy, Profile, Task, executable, identifier,
+    Adapter, Info, Installation, Login, Policy, Profile, Task, executable, identifier,
     selector_digest,
 };
 use super::{Error, Observation, Proposal, Runtime, digest, live::ProtocolError};
+
+pub(in crate::experiment) use effort::Effort;
 
 pub(super) const INFO: Info = Info {
     name: "codex",
@@ -25,8 +28,9 @@ pub(super) const INFO: Info = Info {
     version_help: "Enter the number alone, such as 0.179.0.",
     model_help: "Enter one exact model ID that your account offers. In codex, /model lists them.",
     sandbox: Some(SANDBOX),
+    options: &[effort::SETTING],
     installation: |cli| version(&cli.cli_version),
-    profile: |profile| identifier(&profile.model),
+    model: identifier,
 };
 /// Codex reads its login itself, so starting it sends the prompt. Saved
 /// Codex settings carry no policy version, so a different policy here would

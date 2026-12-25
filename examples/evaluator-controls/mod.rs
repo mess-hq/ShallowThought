@@ -13,6 +13,7 @@ use std::path::Path;
 
 use super::bundle::digest;
 use super::controls::{self, Delivery, Evidence, Execution, Format, Ledger, Pins, Replay, Request};
+use super::escape::diagnostic;
 use domain::{DOMAINS, Domain};
 use originals::Reading;
 use rehearse::{Go, verify_recorded_recipe};
@@ -219,12 +220,14 @@ fn verify(dir: &Path, trusted: &str) -> Result<String> {
 
     for (domain, replay) in &saved.replays {
         for finding in &replay.findings {
+            // Both names come from the file. The report cuts them here too.
+            let decisive = finding.decisive.as_deref().unwrap_or_default();
             let row = format!(
                 "{:<10}{:<17}{:<28}{}",
                 domain.name,
-                finding.program,
+                diagnostic(&finding.program, 128),
                 finding.outcome().to_string(),
-                finding.decisive.as_deref().unwrap_or_default(),
+                diagnostic(decisive, 128),
             );
             out.push_str(row.trim_end());
             out.push('\n');

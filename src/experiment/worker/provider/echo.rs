@@ -15,10 +15,11 @@ pub(super) const INFO: Info = Info {
     version_help: "Enter 1.0.0.",
     model_help: "Enter fixture.",
     sandbox: None,
+    options: &[],
     installation: |cli| {
         Path::new(&cli.executable).ends_with("fixture-echo") && cli.cli_version == "1.0.0"
     },
-    profile: |profile| profile.model == "fixture" && profile.options.empty(),
+    model: |model| model == "fixture",
 };
 pub(super) const LAUNCH: Policy = Policy::Direct;
 

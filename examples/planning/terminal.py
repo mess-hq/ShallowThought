@@ -218,6 +218,15 @@ class Lab:
         self.config.write_text(header + roles)
         return tomllib.loads(header)["agents"]
 
+    def efforted(self, quick="low", careful="high"):
+        """One Claude model twice. Only the requested effort tells them apart."""
+        header = (HERE / "agents.toml").read_text().split("[agents]")[0]
+        self.config.write_text(header.replace('worker = "codex-sol"\n', "") + "".join(
+            f'[agents.{name}]\nprovider = "claude"\nmodel = "claude-sonnet-4-6"\n'
+            + (f'options = {{ effort = "{level}" }}\n' if level else "")
+            for name, level in (("quick", quick), ("careful", careful))
+        ) + '[roles]\nplanner = "quick"\nmethodology_reviewer = "careful"\n')
+
     def pooled(self, edit=lambda text: text):
         """The example pool. An edit stands for the operator's own change."""
         self.config.write_text(edit((HERE / "perspectives-92" / "agents.toml").read_text()))
@@ -230,6 +239,17 @@ class Lab:
     def checks(self):
         return [json.loads(p.read_bytes()) for p in sorted(
             self.login.glob("*.auth"), key=lambda p: int(p.stem)
+        )]
+
+    def efforts(self):
+        """What each Claude model call was asked for, in call order."""
+        return [json.loads(p.read_bytes()) for p in sorted(
+            self.login.glob("*.effort"), key=lambda p: int(p.stem)
+        )]
+
+    def logins(self):
+        return [json.loads(p.read_bytes()) for p in sorted(
+            self.login.glob("*.login"), key=lambda p: int(p.stem)
         )]
 
     def mode(self, name, model=None):

@@ -552,9 +552,10 @@ impl Snapshot {
         if let Some(worker) = &self.worker {
             let kind = match worker.runtime.live() {
                 Some(settings) => format!(
-                    "CLI {} declared, requested {}, {}",
+                    "CLI {} declared, requested {}{}, {}",
                     settings.cli_version,
                     settings.model,
+                    settings.requested(),
                     settings.provider.info().controls
                 ),
                 None => "scripted fixture".into(),
