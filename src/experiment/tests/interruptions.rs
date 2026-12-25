@@ -5,6 +5,7 @@ mod daemon;
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixDatagram;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -35,10 +36,30 @@ pub(in crate::experiment) fn checkpoint(point: &str) {
         writeln!(log, "published").unwrap();
     }
 
-    if std::env::var("THO_TEST_POINT").is_ok_and(|points| points.split(',').any(|p| p == point)) {
-        eprintln!("ready {point}");
-        std::io::stdin().read_exact(&mut [0]).unwrap();
+    if !std::env::var("THO_TEST_POINT").is_ok_and(|points| points.split(',').any(|p| p == point)) {
+        return;
     }
+
+    // The worker may already be waiting on stdin. Give the first
+    // pre-intent reader its own release in this fixture only.
+    if point == "pre-intent" {
+        let root = std::env::var_os("THO_TEST_WORKER_DIR").unwrap();
+        let path = Path::new(&root).join("reader.sock");
+
+        if path.exists() {
+            return;
+        }
+
+        let gate = UnixDatagram::bind(path).unwrap();
+        gate.set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        eprintln!("ready {point}");
+        assert_eq!(gate.recv(&mut [0]).unwrap(), 1);
+        return;
+    }
+
+    eprintln!("ready {point}");
+    std::io::stdin().read_exact(&mut [0]).unwrap();
 }
 
 fn command(root: &Path, mode: &str) -> Command {
@@ -73,6 +94,10 @@ fn pause_with_stdout(cmd: &mut Command, point: &str, stdout: Stdio) -> Child {
 // A blocked run never reaches its checkpoint, and an idle service keeps the
 // pipe open. Without a limit one lost checkpoint would hang the whole suite.
 fn announced(child: &mut Child, point: &str) {
+    assert_eq!(announcement(child, point), format!("ready {point}\n"));
+}
+
+fn announcement(child: &mut Child, point: &str) -> String {
     let until = Instant::now() + Duration::from_secs(60);
     let pipe = child.stderr.as_mut().unwrap();
     let mut line = Vec::new();
@@ -94,7 +119,7 @@ fn announced(child: &mut Child, point: &str) {
         line.push(byte[0]);
     }
 
-    assert_eq!(line, format!("ready {point}\n").into_bytes());
+    String::from_utf8(line).unwrap()
 }
 
 fn kill(mut child: Child) {

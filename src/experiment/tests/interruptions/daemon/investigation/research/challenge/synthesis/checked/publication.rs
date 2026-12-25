@@ -1,0 +1,241 @@
+//! Stop the foreground client's first status request between its SQLite
+//! snapshot and the destination check. Only the worker reads daemon stdin.
+
+use super::*;
+
+fn start_wait(f: &Fixture, owner: &mut Daemon) -> Daemon {
+    let mut client = f.observer(&format!("{} --foreground", submit(f)), "negotiating");
+    client.checkpoint("negotiating"); // Submission
+    client.release();
+    owner.checkpoint("synthesis-committed");
+    client.checkpoint("negotiating"); // First status request
+    client.release();
+    owner.checkpoint("pre-intent");
+    assert_eq!(f.snapshot()["publication"], "unpublished");
+    assert!(!f.out.exists());
+    f.calls(FULL);
+    client
+}
+
+// Another request proves the client consumed the last reply and decided to
+// keep watching. Merely checking whether the process is alive cannot do that.
+fn next_poll(client: &mut Daemon) -> Result<(), String> {
+    let line = announcement(&mut client.0, "negotiating");
+
+    if line == "ready negotiating\n" {
+        return Ok(());
+    }
+
+    assert!(line.starts_with("tho: UNRESOLVED") && line.ends_with("    blocked\n"));
+    let until = Instant::now() + Duration::from_secs(15);
+    let mut diagnostic = Vec::new();
+
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero() && client.announces_within(left));
+        let mut buf = [0; 4096];
+        let n = client.0.stderr.as_mut().unwrap().read(&mut buf).unwrap();
+
+        if n == 0 {
+            break;
+        }
+
+        diagnostic.extend_from_slice(&buf[..n]);
+    }
+
+    assert_eq!(client.exit_status().code(), Some(1));
+    let text = String::from_utf8(diagnostic).unwrap();
+    let publication = text
+        .lines()
+        .find_map(|s| s.strip_prefix("Publication  "))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    Err(format!(
+        "foreground exit 1: UNRESOLVED, blocked, publication {publication}"
+    ))
+}
+
+#[test]
+fn foreground_observes_publication_in_order() {
+    wait_through_cleanup("pre-intent");
+}
+
+#[test]
+fn foreground_waits_when_rename_overtakes_the_reader() {
+    wait_through_cleanup("rename");
+}
+
+#[test]
+fn foreground_waits_when_acknowledgement_overtakes_the_reader() {
+    wait_through_cleanup("cleanup");
+}
+
+fn wait_through_cleanup(first_read: &str) {
+    let f = fixture_for("brief");
+    let mut owner = f.serve("synthesis-committed,pre-intent,prepared,rename,cleanup");
+    let mut client = start_wait(&f, &mut owner);
+    let mut watching = false;
+    let id = f.snapshot()["run_id"].as_str().unwrap().to_owned();
+
+    for (phase, publication, state) in [
+        ("pre-intent", "unpublished", "publishing"),
+        ("prepared", "prepared", "publishing"),
+        ("rename", "unacknowledged", "publishing"),
+        ("cleanup", "published", "settling"),
+    ] {
+        if phase != "pre-intent" {
+            owner.release();
+            owner.checkpoint(phase);
+        }
+
+        if matches!(phase, "rename" | "cleanup") {
+            once(&f);
+            verify(&f.out, false).unwrap();
+        } else {
+            assert!(!f.out.exists());
+        }
+
+        let db = fs::read(f.database()).unwrap();
+        let path = f.snapshot();
+        assert_eq!(path["publication"], publication);
+        assert_eq!(path["state"], state);
+
+        if phase == first_read {
+            f.release_reader();
+            watching = true;
+        } else if watching {
+            client.release();
+        } else {
+            continue;
+        }
+
+        next_poll(&mut client).unwrap();
+        let view = f.json(&format!("tho status {id} --json"));
+        assert_eq!(view["state"], state);
+        assert_eq!(view["publication"], publication);
+        assert_eq!(fs::read(f.database()).unwrap(), db);
+    }
+
+    owner.release();
+    let end = f.wait_state(&id, "finished");
+    client.release();
+    client.exited();
+    owner.stop(&f);
+
+    let text = fs::read_to_string(f.root.path().join("view")).unwrap();
+    assert!(text.contains(&format!("{id}    finished")), "{text}");
+    assert_eq!(end["result"], "rejected");
+    assert_eq!(end["cleanup"], "confirmed");
+    assert_eq!(f.record()["version"], 10);
+    verify(&f.out, false).unwrap();
+    f.calls(FULL);
+    once(&f);
+}
+
+#[test]
+fn path_inspection_rebuilds_the_whole_view_after_publication() {
+    let f = fixture_for("brief");
+    let mut owner = f.serve("synthesis-handoff");
+    let id = begin(&f);
+    owner.checkpoint("synthesis-handoff");
+    let reader = f.hold_path_reader();
+    let before = f.snapshot();
+    assert_eq!(before["outstanding"]["step"], "synthesis");
+    assert_eq!(before["cleanup"], "owned");
+    owner.release();
+    f.wait_state(&id, "finished");
+    owner.stop(&f);
+    once(&f);
+    let after = f.finish_read(reader);
+    assert_eq!(after["publication"], "published");
+    assert_eq!(after["state"], "finished");
+    assert!(after["outstanding"].is_null());
+    assert_eq!(after, f.snapshot());
+    f.calls(FULL);
+}
+
+#[test]
+fn foreground_still_blocks_a_foreign_destination_before_intent() {
+    let f = fixture_for("brief");
+    let mut owner = f.serve("synthesis-committed,pre-intent,cleanup");
+    let mut client = start_wait(&f, &mut owner);
+    fs::create_dir(&f.out).unwrap();
+    fs::write(f.out.join("other"), "competitor").unwrap();
+    let db = fs::read(f.database()).unwrap();
+    f.release_reader();
+    let failure = next_poll(&mut client).unwrap_err();
+    assert!(failure.contains("publication Conflict"));
+    assert_eq!(fs::read(f.database()).unwrap(), db);
+    owner.release();
+    owner.checkpoint("cleanup");
+    assert_eq!(fs::read(f.database()).unwrap(), db);
+    owner.crash();
+
+    let id = f.snapshot()["run_id"].as_str().unwrap().to_owned();
+    let offline = f.json(&format!("tho status {id} --json"));
+    assert_eq!(offline["state"], "blocked");
+    assert_eq!(offline["publication"], "conflict");
+    let mut fresh = f.serve("");
+    finish(
+        &mut f.client(&format!("tho resume --trust-local {id}")),
+        "conflicting destination",
+    );
+    fresh.stop(&f);
+    assert_eq!(fs::read(f.database()).unwrap(), db);
+    assert_eq!(f.file("other"), "competitor");
+    assert!(!f.root.path().join("publications").exists());
+    f.calls(FULL);
+}
+
+#[test]
+fn only_the_intended_bytes_can_be_acknowledged_after_a_rename() {
+    let f = fixture_for("brief");
+    let mut owner = f.serve("synthesis-committed,pre-intent,rename");
+    let mut client = start_wait(&f, &mut owner);
+    owner.release();
+    owner.checkpoint("rename");
+    once(&f);
+    let db = fs::read(f.database()).unwrap();
+    let report = f.file("report.txt");
+    fs::write(f.out.join("report.txt"), "altered").unwrap();
+    f.release_reader();
+    let failure = next_poll(&mut client).unwrap_err();
+    assert!(failure.contains("publication Conflict"));
+    owner.crash();
+
+    let id = f.snapshot()["run_id"].as_str().unwrap().to_owned();
+    let resume = format!("tho resume --trust-local {id}");
+    let mut fresh = f.serve("");
+    finish(&mut f.client(&resume), "conflicting destination");
+    assert_eq!(f.file("report.txt"), "altered");
+    assert_eq!(fs::read(f.database()).unwrap(), db);
+
+    fs::write(f.out.join("report.txt"), report).unwrap();
+    assert_eq!(f.snapshot()["publication"], "unacknowledged");
+    assert_eq!(fs::read(f.database()).unwrap(), db);
+    finish(&mut f.client(&resume), "");
+    assert_eq!(f.snapshot()["publication"], "published");
+    verify(&f.out, false).unwrap();
+
+    let acknowledged = fs::read(f.database()).unwrap();
+    fs::rename(&f.out, f.root.path().join("away")).unwrap();
+    let view = f.json(&format!("tho status {id} --json"));
+    assert_eq!(view["state"], "blocked");
+    assert_eq!(view["publication"], "missing");
+    finish(&mut f.client(&resume), "published destination missing");
+    fresh.stop(&f);
+    assert_eq!(f.snapshot()["publication"], "missing");
+    assert!(!f.out.exists());
+    assert_eq!(fs::read(f.database()).unwrap(), acknowledged);
+    f.calls(FULL);
+    once(&f);
+}
+
+fn once(f: &Fixture) {
+    assert_eq!(
+        fs::read_to_string(f.root.path().join("publications")).unwrap(),
+        "published\n"
+    );
+}

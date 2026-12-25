@@ -9,6 +9,7 @@ use crate::experiment::service::owner_absent;
 
 mod environment;
 mod generated;
+mod inspection;
 mod investigation;
 mod named;
 mod planning;
@@ -290,14 +291,18 @@ impl Daemon {
     }
 
     fn exited(&mut self) {
+        let exit = self.exit_status();
+        assert!(exit.success(), "{exit:?}");
+    }
+
+    fn exit_status(&mut self) -> std::process::ExitStatus {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
             if let Some(exit) = self.0.try_wait().unwrap() {
-                assert!(exit.success(), "{exit:?}");
-                return;
+                return exit;
             }
 
-            assert!(Instant::now() < until, "owner failed to exit");
+            assert!(Instant::now() < until, "child failed to exit");
             std::thread::sleep(Duration::from_millis(20));
         }
     }

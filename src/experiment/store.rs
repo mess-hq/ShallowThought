@@ -460,7 +460,14 @@ impl Store {
         }
 
         let guard = lock(&dir, read_only)?;
-        Self::load(out, dir, guard, read_only)
+        let store = Self::load(out, dir, guard, read_only)?;
+
+        #[cfg(test)]
+        if read_only && store.journal.publication.is_none() {
+            super::tests::checkpoint("pre-intent");
+        }
+
+        Ok(store)
     }
 
     fn load(
