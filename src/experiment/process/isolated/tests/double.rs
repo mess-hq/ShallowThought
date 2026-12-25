@@ -5,8 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
-use std::path::Path;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +45,9 @@ pub(super) struct Double {
     pub missing: Cell<Option<Phase>>,
     /// Report every group as still present.
     pub stuck: Cell<bool>,
+    /// Let five more bytes reach scratch while the group is being stopped.
+    pub late: Cell<bool>,
+    writable: RefCell<PathBuf>,
     pub usage: Cell<Option<Usage>>,
     pub unmeasurable: Cell<bool>,
     /// The first launch whose launcher stops before its program.
@@ -78,6 +81,7 @@ impl Backend for Double {
         assert_eq!(launch.library.is_some(), launch.phase == Phase::Build);
         assert_eq!(launch.memory_bytes, 64 << 20);
         self.launches.set(self.launches.get() + 1);
+        self.writable.replace(launch.writable.into());
         let mut command = Command::new("/bin/sh");
         command.arg(Path::new(".").join(PROGRAM)).args(launch.args);
         Ok(command)
@@ -102,6 +106,13 @@ impl Backend for Double {
 
     fn confirm(&self, killed: Result<(), Errno>, group: Pid) -> io::Result<()> {
         group_gone(killed, group)?;
+
+        if self.late.get() {
+            let mut scratch = fs::OpenOptions::new()
+                .append(true)
+                .open(&*self.writable.borrow())?;
+            scratch.write_all(b"late\n")?;
+        }
 
         if self.stuck.get() {
             return Err(io::Error::other("the group is still present"));

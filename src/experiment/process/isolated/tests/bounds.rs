@@ -1,12 +1,11 @@
 //! How each ending and each limit is recorded, for both phases.
 
 use std::fs;
-use std::path::Path;
 use std::time::Duration;
 
 use super::super::Control;
 use super::super::backend::Usage;
-use super::super::phase::{Admitted, Attempt, Outcome, Step};
+use super::super::phase::{Admitted, Attempt, Step};
 use super::double::Bench;
 use super::{CLEAN, at_least_one, ending};
 use crate::experiment::bundle::digest;
@@ -330,8 +329,11 @@ fn scratch_that_cannot_be_measured_is_no_clean_exit() {
     }
 }
 
-/// One run that lets the test look at scratch between its end and the record.
-fn run_then(source: &str, meanwhile: impl FnOnce(&Path)) -> Outcome {
+/// The size on record is the one that was held to the limit. A file that is
+/// lost afterwards takes nothing away from it.
+#[test]
+fn a_clean_exit_states_the_scratch_it_was_checked_with() {
+    let source = b"echo used > scratch";
     let bench = Bench::new(&[]);
     let control = Control {
         cancel: &bench.cancel,
@@ -341,46 +343,47 @@ fn run_then(source: &str, meanwhile: impl FnOnce(&Path)) -> Outcome {
         limits: bench.limits,
         boundary: Boundary::default(),
     };
-    let backend = bench.runner.backend();
-    let home = bench.runner.home();
-    let mut attempt = Attempt::open(backend, &control, Phase::Run, admitted, home).unwrap();
-    attempt.put("built", source.as_bytes()).unwrap();
+    let runner = &bench.runner;
+    let mut attempt = Attempt::open(
+        runner.backend(),
+        &control,
+        Phase::Run,
+        admitted,
+        runner.home(),
+    )
+    .unwrap();
+    attempt.put("built", source).unwrap();
     let last = attempt.launch(Step {
         name: "artifact",
         program: attempt.dir().join("built"),
-        sha256: &digest(source.as_bytes()),
+        sha256: &digest(source),
         origin: "artifact",
         args: vec![],
         writable: "scratch",
         library: None,
         stdin: None,
     });
-    meanwhile(&attempt.dir().join("scratch"));
-    attempt.finish(last)
-}
+    fs::remove_file(attempt.dir().join("scratch")).unwrap();
 
-/// The size on record is the one that was held to the limit. A file that is
-/// lost afterwards takes nothing away from it.
-#[test]
-fn a_clean_exit_states_the_scratch_it_was_checked_with() {
-    let outcome = run_then("echo used > scratch", |scratch| {
-        fs::remove_file(scratch).unwrap();
-    });
+    let outcome = attempt.finish(last);
     assert_eq!(outcome.observation.status, Status::Exit);
     assert_eq!(outcome.evidence.scratch_bytes, Some(5));
     assert!(outcome.evidence.scratch_allocated.is_some());
 }
 
-/// Until its group is stopped, a program that has exited can leave a child
-/// that is still writing.
+/// Until its group is gone, a program that has exited can leave a child that is
+/// still writing. The verdict and the size on record both wait for that.
 #[test]
-fn scratch_is_measured_once_nothing_can_write_any_more() {
-    let source = "while :; do echo x; done >> scratch &
-        while [ ! -s scratch ]; do :; done; exit 0";
-    let mut left = 0;
-    let outcome = run_then(source, |scratch| {
-        left = fs::metadata(scratch).unwrap().len()
-    });
-    assert_eq!(outcome.observation.status, Status::Exit);
-    assert_eq!(outcome.evidence.scratch_bytes, Some(left));
+fn scratch_is_measured_only_after_the_group_is_gone() {
+    let source = "echo used > scratch";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    bench.runner.backend().late.set(true);
+
+    for (attempt, limit, expected) in [("r1", 10, CLEAN), ("r2", 9, LIMITED)] {
+        bench.limits.scratch_bytes = at_least_one(limit);
+        let ran = bench.run(attempt, &artifact, "{}");
+        assert_eq!(ending(&ran.record), expected);
+        assert_eq!(ran.evidence.scratch_bytes, Some(10));
+    }
 }
