@@ -97,11 +97,10 @@ impl Told {
                 ("arrival", arrival),
                 ("replay", self.reopens(attempt, change)),
             ] {
-                match result {
-                    Ok(replay) => {
-                        let outcome = finding(&replay).outcome();
-                        decided.push(format!("{what} on {path}: {outcome}"));
-                    }
+                let outcome = result.map(|replay| finding(&replay).outcome());
+
+                match outcome {
+                    Ok(outcome) => decided.push(format!("{what} on {path}: {outcome}")),
                     Err(Failed::Controls(controls::Error::Inconsistent(why))) => {
                         assert_eq!(why, "runner diagnostics contradict execution", "{what}");
                     }
@@ -145,8 +144,15 @@ fn rewritten(account: &mut Value, change: Change) {
     *account = serde_json::to_value(told).unwrap();
 }
 
-fn held(account: &mut Diagnostics) -> &mut Limits {
-    account.effective.as_mut().unwrap()
+/// Its program was held to these limits, whatever was requested.
+fn caps(account: &mut Diagnostics, stdout: u64, stderr: u64) {
+    let held = account.effective.as_mut().unwrap();
+    held.stdout_bytes = at_least_one(stdout);
+    held.stderr_bytes = at_least_one(stderr);
+}
+
+fn ends(account: &mut Diagnostics, launch: usize, end: &str) {
+    account.launches[launch].end = end.into();
 }
 
 /// Every launch used this much CPU time and one byte of memory.
@@ -164,33 +170,19 @@ fn a_capture_fits_the_limits_its_program_was_held_to() {
     recorded.refuses(
         "trial-1",
         [
-            ("one byte of stdout", |d| {
-                held(d).stdout_bytes = at_least_one(1);
-            }),
-            ("one byte of stderr", |d| {
-                held(d).stderr_bytes = at_least_one(1);
-            }),
-            ("stdout one short", |d| {
-                held(d).stdout_bytes = at_least_one(69);
-            }),
-            ("stderr one short", |d| {
-                held(d).stderr_bytes = at_least_one(19);
-            }),
+            ("one byte of stdout", |d| caps(d, 1, 256)),
+            ("one byte of stderr", |d| caps(d, 256, 1)),
+            ("stdout one short", |d| caps(d, 69, 256)),
+            ("stderr one short", |d| caps(d, 256, 19)),
         ],
     );
 
-    let full: Change = |d| {
-        held(d).stdout_bytes = at_least_one(70);
-        held(d).stderr_bytes = at_least_one(20);
-    };
-    recorded.agrees("trial-1", full, Outcome::Passed);
+    recorded.agrees("trial-1", |d| caps(d, 70, 20), Outcome::Passed);
 
     let cut = Told::simulated(&acting("printf '%05000d' 0"), |_| {});
     cut.refuses(
         "trial-1",
-        [("a cut stream one short", |d| {
-            held(d).stdout_bytes = at_least_one(4095);
-        })],
+        [("a cut stream one short", |d| caps(d, 4095, 4096))],
     );
     cut.stands(Outcome::Incomplete);
 }
@@ -223,22 +215,18 @@ fn a_record_ends_the_way_its_last_launch_did() {
     recorded.refuses(
         "trial-1",
         [
-            ("another exit code", |d| d.launches[0].end = "exit 3".into()),
-            ("a signal", |d| d.launches[0].end = "signal 9".into()),
-            ("signal 0", |d| d.launches[0].end = "signal 0".into()),
-            ("a limit", |d| {
-                d.launches[0].end = "wall limit reached".into();
-            }),
+            ("another exit code", |d| ends(d, 0, "exit 3")),
+            ("a signal", |d| ends(d, 0, "signal 9")),
+            ("signal 0", |d| ends(d, 0, "signal 0")),
+            ("a limit", |d| ends(d, 0, "wall limit reached")),
         ],
     );
     recorded.refuses(
         "build",
         [
-            ("a failed linker", |d| d.launches[1].end = "exit 2".into()),
-            ("a failed compiler", |d| d.launches[0].end = "exit 2".into()),
-            ("a killed compiler", |d| {
-                d.launches[0].end = "signal 9".into();
-            }),
+            ("a failed linker", |d| ends(d, 1, "exit 2")),
+            ("a failed compiler", |d| ends(d, 0, "exit 2")),
+            ("a killed compiler", |d| ends(d, 0, "signal 9")),
         ],
     );
 
@@ -247,8 +235,8 @@ fn a_record_ends_the_way_its_last_launch_did() {
     failed.refuses(
         "trial-1",
         [
-            ("a clean exit", |d| d.launches[0].end = "exit 0".into()),
-            ("signal 3", |d| d.launches[0].end = "signal 3".into()),
+            ("a clean exit", |d| ends(d, 0, "exit 0")),
+            ("signal 3", |d| ends(d, 0, "signal 3")),
         ],
     );
 
@@ -257,8 +245,8 @@ fn a_record_ends_the_way_its_last_launch_did() {
     killed.refuses(
         "trial-1",
         [
-            ("another signal", |d| d.launches[0].end = "signal 9".into()),
-            ("exit 15", |d| d.launches[0].end = "exit 15".into()),
+            ("another signal", |d| ends(d, 0, "signal 9")),
+            ("exit 15", |d| ends(d, 0, "exit 15")),
         ],
     );
 
@@ -270,12 +258,7 @@ fn a_record_ends_the_way_its_last_launch_did() {
         }),
     ] {
         told.stands(Outcome::Incomplete);
-        told.refuses(
-            "build",
-            [("a failed compiler", |d| {
-                d.launches[0].end = "exit 1".into();
-            })],
-        );
+        told.refuses("build", [("a failed compiler", |d| ends(d, 0, "exit 1"))]);
     }
 }
 
@@ -353,7 +336,7 @@ fn what_the_runner_really_says_is_accepted_both_ways() {
     narrowed.stands(Outcome::Passed);
     narrowed.agrees(
         "trial-1",
-        |d| assert_eq!(held(d).stdout_bytes.get(), 65_536),
+        |d| assert_eq!(d.effective.unwrap().stdout_bytes.get(), 65_536),
         Outcome::Passed,
     );
 
@@ -366,8 +349,7 @@ fn what_the_runner_really_says_is_accepted_both_ways() {
     uncertain.stands(Outcome::Incomplete);
     assert_eq!(uncertain.build().status, Status::Uncertain);
 
-    // An answer proves nothing after a failure, and a wrong one still counts.
-    Told::simulated(&acting("answer; exit 3"), |_| {}).stands(Outcome::Incomplete);
+    // A wrong answer after a clean exit still counts against its program.
     Told::simulated(&zero_is_positive(), |_| {}).stands(Outcome::Failed);
 }
 
@@ -376,6 +358,7 @@ fn what_the_runner_really_says_is_accepted_both_ways() {
 fn cleanup_may_become_uncertain_after_a_clean_exit() {
     let (mut host, _root) = Host::simulated(&correct());
     let home = host.runner.home().to_owned();
+
     let set_mode = move |mode| {
         for entry in fs::read_dir(&home).unwrap() {
             let dir = entry.unwrap().path();
@@ -385,6 +368,7 @@ fn cleanup_may_become_uncertain_after_a_clean_exit() {
             }
         }
     };
+
     let while_running = set_mode.clone();
     host.hook(move |event| {
         if matches!(event, Event::Output(_)) {

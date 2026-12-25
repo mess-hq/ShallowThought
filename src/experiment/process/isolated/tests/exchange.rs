@@ -226,12 +226,14 @@ impl Host<Double> {
     fn lose(&self, launch: usize) {
         let started = Cell::new(0);
         self.hook(move |event| {
-            if let Event::Started(pid) = event {
-                started.set(started.get() + 1);
+            let Event::Started(pid) = event else {
+                return;
+            };
 
-                if started.get() == launch {
-                    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED).unwrap();
-                }
+            started.set(started.get() + 1);
+
+            if started.get() == launch {
+                waitid(WaitId::Pid(pid), WaitIdOptions::EXITED).unwrap();
             }
         });
     }

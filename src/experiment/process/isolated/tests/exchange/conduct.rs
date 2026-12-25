@@ -211,59 +211,66 @@ fn a_saved_exchange_replays_from_a_copy_of_its_own_file() {
     assert!(screen.ends_with(report), "{screen}\n{again}");
 }
 
-/// Whoever has to clean up learns where, also if there is no saved file.
 #[test]
 fn a_failed_disposal_hides_neither_the_decision_nor_its_digest() {
-    for saved in [true, false] {
-        let (host, root) = Host::simulated(&assignment::correct());
-        let home = host.runner.home().to_owned();
-        let parent = root.path().to_owned();
+    conducted_without_disposal(true);
+}
 
-        // Whatever holds the sealed program.
-        let sealed = move || {
-            let mut entries = fs::read_dir(&home).unwrap().map(|e| e.unwrap().path());
-            entries.find(|dir| dir.join("artifact").exists())
-        };
+/// Whoever has to clean up learns where, also if there is no saved file.
+#[test]
+fn a_failed_disposal_is_shown_even_if_nothing_was_saved() {
+    conducted_without_disposal(false);
+}
 
-        let set_mode = |dir: &Path, mode| {
-            fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
-        };
+fn conducted_without_disposal(saved: bool) {
+    let (host, root) = Host::simulated(&assignment::correct());
+    let home = host.runner.home().to_owned();
+    let parent = root.path().to_owned();
 
-        let while_running = sealed.clone();
-        host.hook(move |event| {
-            if matches!(event, Event::Output(_))
-                && let Some(dir) = while_running()
-            {
-                set_mode(&dir, 0o500);
-            }
-        });
+    // Whatever holds the sealed program.
+    let sealed = move || {
+        let mut entries = fs::read_dir(&home).unwrap().map(|e| e.unwrap().path());
+        entries.find(|dir| dir.join("artifact").exists())
+    };
 
-        let to = tempfile::tempdir().unwrap();
-        let out = to.path().join("screen");
-        let dir = to.path().join(if saved { "" } else { "gone" });
-        let error = conduct(host, root, "double", &dir, &out).err().unwrap();
-        assert_eq!(matches!(error, Failed::Disposal(_)), saved, "{error}");
-        assert_eq!(matches!(error, Failed::Io(_)), !saved, "{error}");
-        let shown = error.to_string();
-        assert!(!shown.contains(parent.to_str().unwrap()), "{shown}");
+    let set_mode = |dir: &Path, mode| {
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+    };
 
-        let screen = fs::read_to_string(out).unwrap();
-        assert!(screen.starts_with(&format!("Left in place   {}\n", parent.display())));
-        assert!(screen.contains("PASSED THE LISTED CONTROLS · 2/2"));
-        assert_eq!(
-            screen.contains("Evidence was saved as exchange.json."),
-            saved
-        );
-        assert_eq!(screen.contains("exchange.sh replay FILE"), saved);
-
-        if saved {
-            let trusted = digest(&fs::read(dir.join(FILE)).unwrap());
-            assert_eq!(shown_digest(&screen), trusted);
+    let while_running = sealed.clone();
+    host.hook(move |event| {
+        if matches!(event, Event::Output(_))
+            && let Some(dir) = while_running()
+        {
+            set_mode(&dir, 0o500);
         }
+    });
 
-        set_mode(&sealed().unwrap(), 0o700);
-        fs::remove_dir_all(parent).unwrap();
+    let to = tempfile::tempdir().unwrap();
+    let out = to.path().join("screen");
+    let dir = to.path().join(if saved { "" } else { "gone" });
+    let error = conduct(host, root, "double", &dir, &out).err().unwrap();
+    assert_eq!(matches!(error, Failed::Disposal(_)), saved, "{error}");
+    assert_eq!(matches!(error, Failed::Io(_)), !saved, "{error}");
+    let shown = error.to_string();
+    assert!(!shown.contains(parent.to_str().unwrap()), "{shown}");
+
+    let screen = fs::read_to_string(out).unwrap();
+    assert!(screen.starts_with(&format!("Left in place   {}\n", parent.display())));
+    assert!(screen.contains("PASSED THE LISTED CONTROLS · 2/2"));
+    assert_eq!(
+        screen.contains("Evidence was saved as exchange.json."),
+        saved
+    );
+    assert_eq!(screen.contains("exchange.sh replay FILE"), saved);
+
+    if saved {
+        let trusted = digest(&fs::read(dir.join(FILE)).unwrap());
+        assert_eq!(shown_digest(&screen), trusted);
     }
+
+    set_mode(&sealed().unwrap(), 0o700);
+    fs::remove_dir_all(parent).unwrap();
 }
 
 #[test]
