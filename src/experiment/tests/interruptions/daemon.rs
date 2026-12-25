@@ -220,7 +220,11 @@ impl Fixture {
                 return view;
             }
 
-            assert!(Instant::now() < until, "expected {state}, got {view}");
+            assert!(
+                Instant::now() < until,
+                "expected {state}, got {}",
+                view["state"]
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }

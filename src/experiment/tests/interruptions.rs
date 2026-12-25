@@ -94,7 +94,10 @@ fn pause_with_stdout(cmd: &mut Command, point: &str, stdout: Stdio) -> Child {
 // A blocked run never reaches its checkpoint, and an idle service keeps the
 // pipe open. Without a limit one lost checkpoint would hang the whole suite.
 fn announced(child: &mut Child, point: &str) {
-    assert_eq!(announcement(child, point), format!("ready {point}\n"));
+    assert!(
+        announcement(child, point) == format!("ready {point}\n"),
+        "unexpected response at checkpoint {point}"
+    );
 }
 
 fn announcement(child: &mut Child, point: &str) -> String {
@@ -109,17 +112,16 @@ fn announcement(child: &mut Child, point: &str) -> String {
             Some(&left.try_into().unwrap()),
         )
         .unwrap();
-        let text = String::from_utf8_lossy(&line);
-        assert!(ready > 0, "no checkpoint {point} in 60 s. Got {text:?}");
+        assert!(ready > 0, "no checkpoint {point} in 60 s");
         let mut byte = [0];
         assert!(
             pipe.read(&mut byte).unwrap() > 0,
-            "exited before checkpoint {point}. Got {text:?}"
+            "exited before checkpoint {point}"
         );
         line.push(byte[0]);
     }
 
-    String::from_utf8(line).unwrap()
+    String::from_utf8(line).map_err(|e| e.utf8_error()).unwrap()
 }
 
 fn kill(mut child: Child) {
