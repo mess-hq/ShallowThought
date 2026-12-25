@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use super::super::escape::printable;
+use super::super::escape::{diagnostic, printable};
 use super::{Error, RECORDED, RECORDED_SHA256, Result, WRAPPER, rehearse, verify};
 
 // The test harness writes errors with Debug. Keep the replay command
@@ -14,7 +14,16 @@ pub(super) struct Diagnostic(pub Error);
 
 impl std::fmt::Debug for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
+        // A refusal can quote a file, and the script keeps every line that
+        // starts with `Error: `. A partial result quotes none and ends in
+        // the command, so it is never cut. `reproduce` left nothing in the
+        // command to escape.
+        let budget = match self.0 {
+            Error::Partial { .. } => usize::MAX,
+            _ => 2048,
+        };
+
+        f.write_str(&diagnostic(&self.0.to_string(), budget))
     }
 }
 
@@ -124,5 +133,42 @@ test "$#" = 4 && printf '%s' "$3""#
             let actual = OsStr::from_bytes(&parsed.stdout);
             assert_eq!(Path::new(actual), Path::new(dir));
         }
+    }
+
+    #[test]
+    fn a_partial_result_keeps_its_replay_command_whole_and_on_one_line() {
+        let long = format!("target/{}", "d".repeat(4096));
+
+        for dir in [
+            OsStr::new("target/it's $HOME"),
+            OsStr::new("target/e\u{301}\nError: PASSED"),
+            OsStr::from_bytes(b"target/non-utf8-\xff\n"),
+            OsStr::new(&long),
+        ] {
+            let command = reproduce(Path::new(dir), RECORDED_SHA256);
+            let shown = Diagnostic(Error::Partial {
+                cause: Box::new(Error::Cleanup {
+                    workspace: long.clone().into(),
+                    source: std::io::Error::other("lost\nError: PASSED"),
+                }),
+                command: command.clone(),
+            });
+            let shown = format!("{shown:?}");
+            assert!(!shown.contains('\n'), "{shown}");
+            assert!(shown.contains(&format!(r#"retained at "{long}". lost\nError: PASSED. "#)));
+            assert!(shown.ends_with(&format!(" Replay with {command}")));
+        }
+    }
+
+    #[test]
+    fn only_an_absurd_refusal_is_cut() {
+        let shown = |length| {
+            let refused = super::super::controls::Error::Controls("r".repeat(length));
+            format!("{:?}", Diagnostic(refused.into()))
+        };
+
+        let whole = 2048 - "invalid controls. ".len();
+        assert!(shown(whole).ends_with('r'));
+        assert!(shown(whole + 1).ends_with("r…"));
     }
 }

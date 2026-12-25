@@ -70,7 +70,8 @@ unchanged on eight small records of their own. They read an older format and
 cite no scan, so the screen shows their raw output **outside** the contract and
 compares states by name. Only a successful build and a successful run with a
 readable answer allow that comparison. Otherwise the report says
-`Not compared`, gives the reason and still shows the captured output.
+`Not compared`, gives the reason and still shows the captured output. A line
+break inside that output appears as `\n`, so it cannot add a row.
 References remain unavailable. The Sweep original has a second flaw. It
 answers `fails` when polling and construction have equal counts, although
 separate labels already tell them apart. The reversal original agrees by
