@@ -1,6 +1,7 @@
 //! The suites, the reviewed programs and the conclusions of the committed
 //! recording. None of these tests needs Go.
 
+mod rows;
 mod scripted;
 
 use std::collections::{BTreeMap, BTreeSet};

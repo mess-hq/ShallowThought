@@ -44,6 +44,28 @@ fn reindexing_swapped_domains_cannot_relabel_either_generation() {
     swap_and_reindex(&dir);
 }
 
+/// Only its length limits an attempt ID, and a file can choose the prefix.
+#[test]
+fn a_line_break_in_an_attempt_adds_no_row() {
+    let screen = |prefix: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("linked");
+        let pins = simulated();
+        let trusted = record(&dir, &pins, prefix, |request, _| {
+            Output::not_started(Status::Timeout).encode(&pins, request, None)
+        })
+        .unwrap();
+        verify(&dir, &trusted).unwrap()
+    };
+
+    let forged = screen("x\u{1b}[2J\nPASSED THE LISTED CONTROLS · ");
+    assert_eq!(forged.lines().count(), screen("x").lines().count());
+    assert!(!forged.contains('\u{1b}'));
+    assert!(forged.contains(
+        "\nBuild           x\\u{1b}[2J\\nPASSED THE LISTED CONTROLS · originals-b1 · timeout"
+    ));
+}
+
 #[test]
 fn a_copy_distinguishes_preparation_from_launch_failure() {
     let copy = tempfile::tempdir().unwrap();

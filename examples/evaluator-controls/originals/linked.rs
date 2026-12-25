@@ -146,7 +146,7 @@ fn describe(activity: &Activity) -> String {
     };
     format!(
         "{} · {} · {}",
-        record.attempt,
+        diagnostic(&record.attempt, 128),
         activity.reason(),
         record.artifact_sha256.as_deref().unwrap_or("no artifact")
     )

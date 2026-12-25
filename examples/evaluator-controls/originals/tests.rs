@@ -69,3 +69,56 @@ fn an_unreadable_answer_has_no_named_comparison() {
     let readings = again(&kept).unwrap();
     assert!(render(&readings[..1]).contains("Not compared    unreadable output"));
 }
+
+/// The stop reason, the reported state and the raw output are all free text.
+#[test]
+fn a_line_break_in_an_original_answer_adds_no_row() {
+    const FORGED: &str = "\u{1b}[2J\nPASSED THE LISTED CONTROLS";
+    const ESCAPED: &str = r"\u{1b}[2J\nPASSED THE LISTED CONTROLS";
+
+    let screen = |exit: Exit, stdout: String| {
+        let mut kept = recorded();
+        let output = &mut kept.programs[1].runs[0].output;
+        output.exit = exit;
+        output.stdout = Stream::Text(stdout);
+        render(&again(&kept).unwrap())
+    };
+
+    let answer = |state: &str| serde_json::json!({ "mirrored": state }).to_string();
+    let stopped = |why: &str| Exit::Stopped(why.into());
+
+    for (forged, clean, row) in [
+        (
+            screen(stopped(&format!("signal 9{FORGED}")), answer("holds")),
+            screen(stopped("signal 9"), answer("holds")),
+            format!("Not compared    run did not succeed (stopped, signal 9{ESCAPED})"),
+        ),
+        (
+            screen(Exit::Code(0), answer(&format!("holds{FORGED}"))),
+            screen(Exit::Code(0), answer("holds")),
+            format!("mirrored holds{ESCAPED}"),
+        ),
+        (
+            screen(Exit::Code(0), format!("{}{FORGED}\n", answer("holds"))),
+            screen(Exit::Code(0), "no answer\n".into()),
+            format!("Raw output      {{\"mirrored\":\"holds\"}}{ESCAPED}"),
+        ),
+    ] {
+        assert_eq!(forged.lines().count(), clean.lines().count(), "{forged}");
+        assert!(forged.lines().any(|line| line.ends_with(&row)), "{forged}");
+        assert!(!forged.contains('\u{1b}'));
+    }
+}
+
+#[test]
+fn a_full_stream_of_ordinary_text_is_shown_whole() {
+    let screen = |length: usize| {
+        let mut kept = recorded();
+        kept.programs[0].runs[0].output.stdout = Stream::Text("r".repeat(length));
+        render(&again(&kept).unwrap()[..1])
+    };
+
+    let whole = "r".repeat(64 * 1024);
+    assert!(screen(whole.len()).ends_with(&format!("Raw output      {whole}\n")));
+    assert!(screen(whole.len() + 1).ends_with(&format!("Raw output      {whole}…\n")));
+}
