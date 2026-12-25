@@ -110,7 +110,7 @@ fn losing_the_artifact_after_the_build_cannot_restart_the_budget() {
     assert_eq!(check.groups[0].len(), 2);
     assert_eq!(check.records.len(), 1);
     assert!(check.bundle.is_none() && check.held());
-    assert!(check.trace().contains("x-trial-1 · never started"));
+    assert!(saved.trace().contains("x-trial-1 · never started"));
     assert!(matches!(run(dir, &THREE, "x"), Err(Error::Held)));
     assert!(matches!(run(dir, &THREE, "y"), Err(Error::Held)));
 
@@ -174,7 +174,7 @@ fn a_failed_intent_launches_nothing_for_that_attempt() {
     assert!(check.held() && check.bundle.is_none());
     assert_eq!(check.records.len(), 2);
     assert_eq!(check.groups.len(), 2);
-    assert!(check.trace().contains("x-trial-2 · never started"));
+    assert!(saved.trace().contains("x-trial-2 · never started"));
 }
 
 #[test]
@@ -204,13 +204,13 @@ fn the_same_intent_can_mean_either_side_of_spawn() {
         assert_eq!(cancel.load(Ordering::Acquire), spawned);
         let saved = Snapshot::inspect(dir).unwrap();
         let check = saved.current().unwrap();
-        assert_eq!(saved.unresolved(), Some(SECOND));
+        assert_eq!(check.unresolved(), Some(SECOND));
         assert!(check.held() && check.bundle.is_none());
         assert_eq!(check.records.len(), 2);
         assert_eq!(check.groups.len(), 3);
         assert!(check.groups[2].is_empty());
         assert!(
-            check
+            saved
                 .trace()
                 .contains("x-trial-2 · intent · launch possible")
         );
@@ -248,7 +248,14 @@ fn a_failed_compiler_checkpoint_cancels_before_the_linker() {
     assert!(matches!(failed, Err(Error::Sql(_))));
     assert!(immediate.get());
     assert_eq!(starts(dir).len(), 1);
-    assert_eq!(Snapshot::inspect(dir).unwrap().unresolved(), Some(BUILD));
+    assert_eq!(
+        Snapshot::inspect(dir)
+            .unwrap()
+            .current()
+            .unwrap()
+            .unresolved(),
+        Some(BUILD)
+    );
 }
 
 #[test]
@@ -268,9 +275,9 @@ fn an_actual_uncertain_receipt_preserves_the_first_mismatch() {
     let second = trial(replay, ONE);
     assert_eq!(second.status, Status::Uncertain);
     assert_eq!(second.cleanup, Cleanup::Unknown);
-    assert_eq!(saved.unresolved(), Some(SECOND));
+    assert_eq!(check.unresolved(), Some(SECOND));
     assert!(
-        check
+        saved
             .trace()
             .contains("x-trial-2 · uncertain · record verified")
     );

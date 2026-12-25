@@ -257,9 +257,12 @@ Cleanup unconfirmed · new work blocked · simulated
 
 The compiler and linker account for two starts. The journal keeps the
 assignment, owner, deadline, private home, dispatches, groups and exact
-records with their digests and diagnostics. An intent alone can mean a
-process survived between spawn and the group checkpoint. Reopening
-signals nothing, deletes nothing and cannot restore an artifact handle.
+records with their digests and diagnostics. Committed claims live in the
+primary file. After an interrupted write, inspection recovers a copy.
+Damaged history leaves later launches unknown and any slot hint unverified.
+An intent alone can mean a process survived between spawn and the group
+checkpoint. Reopening signals nothing, deletes nothing and cannot restore
+an artifact handle.
 A missing receipt leaves the verdict open. A recorded `uncertain` can
 still leave a complete bundle showing an earlier mismatch.
 

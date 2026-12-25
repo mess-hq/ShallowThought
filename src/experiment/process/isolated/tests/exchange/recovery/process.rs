@@ -109,13 +109,14 @@ fn worker() {
     let dir = Path::new(".");
 
     match role.as_str() {
-        "owner" | "interrupt" => own(dir, role == "interrupt"),
+        "owner" | "interrupt" | "writing" => own(dir, &role),
         "complete" | "interrupted" => reopen(dir, role == "interrupted"),
         _ => panic!("unknown test role"),
     }
 }
 
-fn own(dir: &Path, interrupt: bool) {
+fn own(dir: &Path, role: &str) {
+    let interrupt = role != "owner";
     let (host, _root) = fixture(dir, &correct());
     let controls = if interrupt { &THREE[..] } else { &CONTROLS[..] };
     let evidence = assignment(&host, controls, "x");
@@ -130,6 +131,7 @@ fn own(dir: &Path, interrupt: bool) {
             Point::Returned(owner, "x-trial-2", receipt) if interrupt => {
                 // The finite double has been reaped. The owner has not
                 // committed this record. No child is unwatched at the gate.
+                let _pending = (role == "writing").then(|| interrupted_write(dir));
                 eprintln!("{}", serde_json::to_string(&(owner, &digests, receipt))?);
                 pause();
                 panic!("the owner should have been killed");
@@ -144,6 +146,20 @@ fn own(dir: &Path, interrupt: bool) {
 
     passed(&live, &correct());
     eprintln!("{}", screen(&live));
+}
+
+// Force a dirty page out while the transaction is still open. The last
+// committed slot now has to come from the rollback journal.
+fn interrupted_write(dir: &Path) -> Connection {
+    let db = Connection::open_with_flags(
+        dir.join(journal::NAME),
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .unwrap();
+    db.execute_batch("BEGIN IMMEDIATE; UPDATE slot SET sha='unfinished'")
+        .unwrap();
+    db.cache_flush().unwrap();
+    db
 }
 
 fn reopen(dir: &Path, interrupted: bool) {
@@ -168,9 +184,9 @@ fn reopen(dir: &Path, interrupted: bool) {
     assert_eq!(check.bundle.is_none(), interrupted);
 
     if interrupted {
-        assert_eq!(saved.unresolved(), Some("x-trial-2"));
+        assert_eq!(check.unresolved(), Some("x-trial-2"));
         assert!(check.disposal.is_none() && check.cleanup.is_none());
-        eprintln!("{}", check.trace());
+        eprintln!("{}", saved.trace());
         assert!(matches!(run(dir, &THREE, "x"), Err(Error::Held)));
         assert!(matches!(run(dir, &THREE, "y"), Err(Error::Held)));
     } else {
@@ -232,6 +248,39 @@ fn an_observer_can_leave_and_replay_the_only_bundle_cold() {
 }
 
 #[test]
+fn inspection_of_an_interrupted_write_leaves_both_files_intact() {
+    let root = new_slot();
+    let dir = root.path();
+    let mut owner = Guard::spawn(dir, "writing");
+    owner.disconnect_observer(dir);
+    owner.crash();
+    four_starts_and_no_survivors(dir);
+    let database = dir.join(journal::NAME);
+    let rollback = dir.join(format!("{}-journal", journal::NAME));
+    let bytes = fs::read(&database).unwrap();
+    let undo = fs::read(&rollback).unwrap();
+    assert!(!undo.is_empty());
+    assert!(
+        bytes
+            .windows(b"unfinished".len())
+            .any(|s| s == b"unfinished")
+    );
+    let saved = Snapshot::inspect(dir).unwrap();
+    assert!(!saved.damaged);
+    assert_eq!(saved.current().unwrap().unresolved(), Some("x-trial-2"));
+    assert_eq!(Snapshot::inspect(dir).unwrap().tip, saved.tip);
+    assert_eq!(fs::read(database).unwrap(), bytes);
+    assert_eq!(fs::read(rollback).unwrap(), undo);
+
+    // The next writer can recover the original but cannot repeat any work.
+    assert_eq!(
+        Guard::spawn(dir, "interrupted").finish(),
+        format!("{}\n", saved.trace())
+    );
+    four_starts_and_no_survivors(dir);
+}
+
+#[test]
 fn abrupt_owner_loss_preserves_the_prefix_and_blocks_both_assignments() {
     let root = new_slot();
     let dir = root.path();
@@ -240,7 +289,23 @@ fn abrupt_owner_loss_preserves_the_prefix_and_blocks_both_assignments() {
     let (old, digests, late) = owner.crash();
     four_starts_and_no_survivors(dir);
 
+    // Take only the primary database at the crash barrier, before any
+    // reopening can checkpoint a sidecar. It must still exclude dispatch.
+    let primary = private_dir(dir).unwrap();
+
+    for name in [journal::NAME, "starts"] {
+        fs::copy(dir.join(name), primary.path().join(name)).unwrap();
+    }
+
+    let alone = Snapshot::inspect(primary.path()).unwrap();
+    assert!(
+        alone.current().is_some_and(history::Check::held),
+        "lost claim"
+    );
+    let isolated = Guard::spawn(primary.path(), "interrupted").finish();
+    four_starts_and_no_survivors(primary.path());
     let first = Guard::spawn(dir, "interrupted").finish();
+    assert_eq!(first, isolated);
     assert_eq!(Guard::spawn(dir, "interrupted").finish(), first);
     assert_eq!(
         first,

@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::experiment::escape::diagnostic;
 use crate::experiment::execution::diagnostics::Diagnostics;
 use crate::experiment::execution::{Cleanup, Status};
 
@@ -159,13 +158,22 @@ impl Check {
     }
 
     pub fn unresolved(&self) -> Option<&str> {
-        if self.held() {
+        if self.held() && (self.groups.len() > self.records.len() || !self.settled()) {
             self.groups
                 .len()
                 .checked_sub(1)
                 .map(|i| self.ids[i].as_str())
         } else {
             None
+        }
+    }
+
+    pub fn observed(&self, index: usize) -> Option<&'static str> {
+        match (self.records.get(index), self.groups.get(index)) {
+            (Some(receipt), _) => Some(receipt.status()),
+            (None, Some(groups)) if groups.is_empty() => Some("intent · launch possible"),
+            (None, Some(_)) => Some("launch recorded · no completion record"),
+            (None, None) => None,
         }
     }
 
@@ -258,32 +266,5 @@ impl Check {
             Ok(_) => Err(Error::Damaged),
             Err(e) => Err(e),
         }
-    }
-
-    pub fn trace(&self) -> String {
-        let mut lines = vec![];
-
-        for (i, id) in self.ids.iter().enumerate() {
-            let state = match (self.records.get(i), self.groups.get(i)) {
-                (Some(receipt), _) => receipt.status(),
-                (None, Some(groups)) if groups.is_empty() => "intent · launch possible",
-                (None, Some(_)) => "launch recorded · no completion record",
-                (None, None) => "never started",
-            };
-
-            lines.push(format!("{} · {state}", diagnostic(id, 128)));
-        }
-
-        if let Some((_, decision)) = &self.bundle {
-            lines.push(screen(decision));
-        }
-
-        if self.cleared {
-            lines.push("Cleanup independently confirmed · IDs remain spent · simulated".into());
-        } else if self.held() {
-            lines.push("Cleanup unconfirmed · new work blocked · simulated".into());
-        }
-
-        lines.join("\n")
     }
 }

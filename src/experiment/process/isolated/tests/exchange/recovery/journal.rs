@@ -9,6 +9,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use super::history::{Check, Fact, History};
 use super::*;
+use crate::experiment::{escape::diagnostic, store::open_database};
 
 pub(super) const NAME: &str = "rehearsal.sqlite3";
 
@@ -22,6 +23,17 @@ pub(super) struct Tip {
 }
 
 impl Tip {
+    fn scan(&mut self, db: &Transaction<'_>, history: &mut History) -> Result<()> {
+        let mut query = db.prepare("SELECT number,body,sha FROM facts ORDER BY number")?;
+        let mut rows = query.query([])?;
+
+        while let Some(row) = rows.next()? {
+            self.extend(row, history)?;
+        }
+
+        Ok(())
+    }
+
     fn extend(&mut self, row: &rusqlite::Row<'_>, history: &mut History) -> Result<()> {
         let body: Vec<u8> = row.get(1)?;
         let fact = serde_json::from_slice(&body)?;
@@ -60,7 +72,12 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     pub fn inspect(dir: &Path) -> Result<Self> {
-        let mut db = connect(dir, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        // A dead writer can leave a hot rollback journal. Under a shared
+        // lock, let SQLite recover a disposable copy, leaving both source
+        // files untouched. Observe live writers only through read-only SQL.
+        let guard = DirectoryLock::acquire(dir, false)?;
+        let (mut db, _copy) = open_database(&dir.canonicalize()?, NAME, true, guard.is_some())
+            .map_err(|_| Error::Damaged)?;
         let tx = db.transaction()?;
         Self::read(&tx)
     }
@@ -69,14 +86,48 @@ impl Snapshot {
         self.history.checks.last()
     }
 
-    pub fn unresolved(&self) -> Option<&str> {
-        let check = self.current();
+    /// An incomplete attempt in the verified prefix and a later slot hint
+    /// can both be relevant. Never treat a damaged suffix as proof of absence.
+    pub fn trace(&self) -> String {
+        let mut lines = self
+            .current()
+            .map(|check| self.describe(check))
+            .unwrap_or_default();
 
-        if self.damaged && check.is_none_or(|c| c.records.len() == c.groups.len()) {
-            return self.hint.as_deref().or(self.tip.attempt.as_deref());
+        if let (true, Some(id)) = (self.damaged, &self.hint) {
+            lines.push(format!("Unverified slot · {}", diagnostic(id, 128)));
         }
 
-        check.and_then(Check::unresolved)
+        if self.damaged {
+            lines.push("Journal damaged · new work blocked · simulated".into());
+        } else if self.current().is_some_and(|check| check.cleared) {
+            lines.push("Cleanup independently confirmed · IDs remain spent · simulated".into());
+        } else if self.current().is_some_and(Check::held) {
+            lines.push("Cleanup unconfirmed · new work blocked · simulated".into());
+        }
+
+        lines.join("\n")
+    }
+
+    fn describe(&self, check: &Check) -> Vec<String> {
+        let absent = if self.damaged {
+            "unknown · journal damaged"
+        } else {
+            "never started"
+        };
+
+        let mut lines = vec![];
+
+        for (i, id) in check.ids.iter().enumerate() {
+            let state = check.observed(i).unwrap_or(absent);
+            lines.push(format!("{} · {state}", diagnostic(id, 128)));
+        }
+
+        if let Some((_, decision)) = &check.bundle {
+            lines.push(screen(decision));
+        }
+
+        lines
     }
 
     pub fn read(db: &Transaction<'_>) -> Result<Self> {
@@ -97,16 +148,12 @@ impl Snapshot {
             .ok();
         let mut history = History::default();
         let mut tip = Tip::default();
-        let mut damaged = false;
-        let mut query = db.prepare("SELECT number,body,sha FROM facts ORDER BY number")?;
-        let mut rows = query.query([])?;
-
-        while !damaged && let Some(row) = rows.next()? {
-            damaged = tip.extend(row, &mut history).is_err();
-        }
-
+        // Conversely, a surviving slot can still name the last dispatch
+        // when even the facts table is unavailable.
+        let damaged = tip.scan(db, &mut history).is_err();
+        let mode: String = db.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
         Ok(Self {
-            damaged: damaged || slot.as_ref() != Some(&tip),
+            damaged: damaged || slot.as_ref() != Some(&tip) || mode != "delete",
             hint: slot.and_then(|s| s.attempt),
             history,
             tip,
@@ -124,6 +171,24 @@ pub(super) enum SimulatedCleanup {
 }
 
 struct DirectoryLock(File);
+
+impl DirectoryLock {
+    fn acquire(dir: &Path, exclusive: bool) -> Result<Option<Self>> {
+        let lock = File::open(dir)?;
+
+        let held = if exclusive {
+            lock.try_lock()
+        } else {
+            lock.try_lock_shared()
+        };
+
+        match held {
+            Ok(()) => Ok(Some(Self(lock))),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
 
 impl Drop for DirectoryLock {
     fn drop(&mut self) {
@@ -144,13 +209,8 @@ pub(super) struct Writer {
 
 impl Writer {
     pub fn open(dir: &Path) -> Result<Self> {
-        let lock = File::open(dir)?;
-        lock.try_lock().map_err(|e| match e {
-            TryLockError::WouldBlock => Error::Held,
-            TryLockError::Error(e) => Error::Io(e),
-        })?;
-        let lock = DirectoryLock(lock);
-        let mut db = connect(dir, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let lock = DirectoryLock::acquire(dir, true)?.ok_or(Error::Held)?;
+        let mut db = connect(dir)?;
         let version = data_version(&db)?;
         let snapshot = Snapshot::read(&db.transaction()?)?;
 
@@ -273,9 +333,11 @@ pub(super) fn create(dir: &Path) -> Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(dir.join(NAME))?;
-    let db = connect(dir, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let db = connect(dir)?;
+    // Every committed reservation and checkpoint belongs in the primary
+    // file. Losing a WAL must never reveal an earlier, apparently free slot.
     db.execute_batch(
-        "PRAGMA journal_mode=WAL;
+        "PRAGMA journal_mode=DELETE;
          BEGIN IMMEDIATE;
          CREATE TABLE slot (
              singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -290,8 +352,9 @@ pub(super) fn create(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn connect(dir: &Path, flags: OpenFlags) -> Result<Connection> {
-    let db = Connection::open_with_flags(dir.join(NAME), flags)?;
+fn connect(dir: &Path) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let db = Connection::open_with_flags(dir.canonicalize()?.join(NAME), flags)?;
     // A conflicting writer must cause cancellation at Started immediately.
     db.busy_timeout(Duration::ZERO)?;
     db.pragma_update(None, "synchronous", "FULL")?;

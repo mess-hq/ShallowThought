@@ -33,12 +33,60 @@ fn a_missing_or_inconsistent_slot_never_authorizes_work() {
         db.execute_batch(damage).unwrap();
         let saved = Snapshot::inspect(dir).unwrap();
         assert!(saved.damaged, "{damage}");
-        assert_eq!(saved.unresolved(), Some(SECOND));
-        assert_eq!(saved.current().unwrap().records.len(), 2);
+        let check = saved.current().unwrap();
+        assert_eq!(check.records.len(), 2);
+        let trace = saved.trace();
+        assert!(!trace.contains("never started"), "{damage}\n{trace}");
+        assert!(trace.contains("Journal damaged · new work blocked"));
+        assert!(
+            check.unresolved() == Some(SECOND) || trace.contains("Unverified slot · x-trial-2")
+        );
+        assert!(matches!(run(dir, &THREE, "x"), Err(Error::Damaged)));
         assert!(matches!(run(dir, &THREE, "y"), Err(Error::Damaged)));
         assert!(matches!(Writer::open(dir), Err(Error::Damaged)));
         assert_eq!(starts(dir).len(), 4);
     }
+}
+
+#[test]
+fn a_gap_before_the_active_attempt_keeps_both_leads() {
+    let root = new_slot();
+    let dir = root.path();
+    let (host, _root) = fixture(dir, &correct());
+    let evidence = assignment(&host, &THREE, "x");
+
+    let lost = execute(dir, host, evidence, |point| match point {
+        Point::Returned(_, SECOND, _) => Err(Error::Interrupted),
+        _ => Ok(()),
+    });
+
+    assert!(matches!(lost, Err(Error::Interrupted)));
+    let db = Connection::open(dir.join(journal::NAME)).unwrap();
+    db.execute(
+        "DELETE FROM facts WHERE number=(SELECT number-2 FROM slot)",
+        [],
+    )
+    .unwrap();
+    let saved = Snapshot::inspect(dir).unwrap();
+    assert!(saved.damaged);
+    let trace = saved.trace();
+    assert_eq!(saved.current().unwrap().unresolved(), Some("x-trial-1"));
+    assert!(trace.contains("x-build · completed · record verified"));
+    assert!(trace.contains("x-trial-1 · launch recorded"));
+    assert!(trace.contains("Unverified slot · x-trial-2"), "{trace}");
+    assert!(trace.contains("x-trial-2 · unknown · journal damaged"));
+    assert!(!trace.contains("never started"));
+    assert!(matches!(run(dir, &THREE, "x"), Err(Error::Damaged)));
+    assert!(matches!(run(dir, &THREE, "y"), Err(Error::Damaged)));
+
+    // The other direction also matters. If no facts can be read, the
+    // surviving slot is only a lead and can never prove completion.
+    db.execute_batch("DROP TABLE facts").unwrap();
+    let missing = Snapshot::inspect(dir).unwrap();
+    assert!(missing.damaged && missing.current().is_none());
+    assert!(missing.trace().contains("Unverified slot · x-trial-2"));
+    assert!(matches!(run(dir, &THREE, "y"), Err(Error::Damaged)));
+    assert_eq!(starts(dir).len(), 4);
 }
 
 #[test]
@@ -64,7 +112,7 @@ fn a_live_writer_cannot_advance_over_a_deleted_checkpoint() {
     assert!(matches!(refused, Err(Error::Damaged)));
     let saved = Snapshot::inspect(dir).unwrap();
     assert!(saved.damaged);
-    assert_eq!(saved.unresolved(), Some("x-trial-1"));
+    assert_eq!(saved.current().unwrap().unresolved(), Some("x-trial-1"));
     assert_eq!(saved.current().unwrap().records.len(), 1);
     assert_eq!(starts(dir).len(), 3);
 }
@@ -120,7 +168,7 @@ fn a_replaced_receipt_still_has_to_pass_the_checker() {
         replace_tail(&db, &Fact::Received(Box::new(last)));
         let damaged = Snapshot::inspect(dir).unwrap();
         assert!(damaged.damaged, "{change}");
-        assert_eq!(damaged.unresolved(), Some(SECOND));
+        assert_eq!(damaged.current().unwrap().unresolved(), Some(SECOND));
         assert_eq!(damaged.current().unwrap().records.len(), 2);
         assert!(matches!(run(dir, &THREE, "y"), Err(Error::Damaged)));
     }
