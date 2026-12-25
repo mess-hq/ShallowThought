@@ -20,7 +20,8 @@ struct Rows {
     observations: Vec<Box<RawValue>>,
 }
 
-/// `reproduce` is the command that reaches the same result without a rerun.
+/// `reproduce` is the command that reaches the same result without a rerun,
+/// or the reason why there is none.
 pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &str) -> String {
     let mut out = String::new();
 

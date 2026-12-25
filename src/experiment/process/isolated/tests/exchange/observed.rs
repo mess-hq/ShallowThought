@@ -64,7 +64,7 @@ fn dispatch() -> Result<(), Failed> {
 }
 
 /// The decision from the file and its digest alone.
-fn reopen(bytes: &[u8], trusted: &str) -> Result<String, Failed> {
+pub(super) fn reopen(bytes: &[u8], trusted: &str) -> Result<String, Failed> {
     let replay = replay(bytes, trusted)?;
 
     // The first version of the bundle holds no observations at all.
@@ -73,7 +73,7 @@ fn reopen(bytes: &[u8], trusted: &str) -> Result<String, Failed> {
     }
 
     let saved = serde_json::from_slice(bytes)?;
-    let report = report(&replay, &saved, trusted);
+    let report = report(&replay, &saved, trusted, true);
     Ok(displayed(&format!(
         "Replayed offline. Nothing was launched.\n\n{report}"
     )))

@@ -89,6 +89,11 @@ its digest are still printed, and the status is 1. The diagnostics never hold
 that path. After an uncertain cleanup they name the last two directories. The
 record keeps output as it arrived, and a program can print its own directory.
 
+The exchange is saved as `exchange.json` and read back once. If either fails,
+the decision and its digest are printed too, with `Evidence could not be
+saved` in place of the replay command, and the status is 1. What was observed
+stays true, but nobody can check it again.
+
 Seatbelt refuses to nest, so this shows a real refusal on the same Mac:
 
 ```sh

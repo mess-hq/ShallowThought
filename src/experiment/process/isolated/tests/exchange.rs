@@ -12,6 +12,7 @@ mod readings;
 use std::cell::Cell;
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -257,8 +258,8 @@ impl Host<Missing> {
     }
 }
 
-/// A finished exchange, reopened by somebody who has only the file and its
-/// digest. The runner, its files and the first copy are gone by then.
+/// A finished exchange, reopened by somebody who has only a copy of the file
+/// and its digest. The runner and its files are gone by then.
 struct Reopened {
     /// The decision on arrival, then the one from the copy.
     replays: [Replay; 2],
@@ -267,16 +268,22 @@ struct Reopened {
 
 impl Reopened {
     fn from<B: Backend>(host: Host<B>, exchange: Exchange) -> Self {
+        let first = tempfile::tempdir().unwrap();
+        let file = first.path().join("saved");
+        fs::write(&file, &exchange.bytes).unwrap();
+        Self::at(&file, host, exchange)
+    }
+
+    /// The same for an exchange whose host has already saved it. Whatever it
+    /// wrote there has to do.
+    fn at<B: Backend>(file: &Path, host: Host<B>, exchange: Exchange) -> Self {
         exchange.disposed.unwrap();
         let sent = host.sent;
         let home = host.runner.home().to_string_lossy().into_owned();
         let trusted = digest(&exchange.bytes);
-        let first = tempfile::tempdir().unwrap();
         let clean = tempfile::tempdir().unwrap();
-        fs::write(first.path().join("saved"), &exchange.bytes).unwrap();
-        drop(host.runner);
-        fs::copy(first.path().join("saved"), clean.path().join("copy")).unwrap();
-        drop((first, exchange.bytes));
+        drop((host.runner, exchange.bytes));
+        fs::copy(file, clean.path().join("copy")).unwrap();
 
         let bytes = fs::read(clean.path().join("copy")).unwrap();
         let again = replay(&bytes, &trusted).unwrap();
