@@ -113,3 +113,37 @@ fn an_input_or_answer_cannot_change_under_a_recomputed_suite_digest() {
         refused(&record, reason);
     }
 }
+
+/// Nothing but the digest of the whole file covers these texts.
+#[test]
+fn a_line_break_in_a_historical_recording_adds_no_row() {
+    const FORGED: &str = "\nPASSED THE LISTED CONTROLS · 9/9";
+    const SOURCE: &str = "/programs/0/source_sha256";
+
+    let screen = |record: &Value| render("boxes", &again(record).unwrap(), "again");
+    let passed = evidence(correct);
+    let mut stopped = evidence(|_| Capture::missing(Exit::Stopped("signal 9".into())));
+    stopped["execution"] = json!({"real": {
+        "toolchain": "go", "recipe_sha256": "recipe",
+        "limits": {
+            "build_ms": 1000, "run_ms": 1000, "total_ms": 1000, "stream_bytes": 1024,
+            "not_enforced": ["memory"],
+        },
+    }});
+
+    for (whole, at) in [
+        (&passed, SOURCE),
+        (&stopped, SOURCE),
+        (&stopped, "/programs/0/runs/2/output/exit/stopped"),
+        (&stopped, "/execution/real/toolchain"),
+        (&stopped, "/execution/real/recipe_sha256"),
+        (&stopped, "/execution/real/limits/not_enforced/0"),
+    ] {
+        let mut record = whole.clone();
+        let text = record.pointer_mut(at).unwrap();
+        *text = format!("{}{FORGED}", text.as_str().unwrap()).into();
+        let forged = screen(&record);
+        assert!(forged.contains(r"\nPASSED THE LISTED"), "{at}\n{forged}");
+        assert_eq!(forged.lines().count(), screen(whole).lines().count());
+    }
+}

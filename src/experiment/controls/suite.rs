@@ -10,6 +10,9 @@ use super::Error;
 use super::contract::{Answers, Contract, Format};
 use crate::experiment::{bundle::digest, evaluate::Object, unique};
 
+/// The parser refuses a plan with more levels. An input gets the same bound.
+const LEVELS: usize = 127;
+
 /// The exact text of one suite. Evidence carries it so that a replay needs
 /// nothing else.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -48,7 +51,7 @@ impl Suite {
     pub(super) fn for_format(&self, format: &Format) -> Result<Controls, Error> {
         // Value keeps the last spelling of a repeated key. Check every
         // object first so quotes and observations have only one meaning.
-        fields(self.plan.get())?;
+        fields(&self.plan)?;
         let plan: Value = serde_json::from_str(self.plan.get())?;
         let contract = Contract::read(self.contract.get(), format).map_err(Error::Controls)?;
         let Object(written) = serde_json::from_str::<Object<Cases>>(self.cases.get())?;
@@ -149,14 +152,13 @@ impl Written {
             return Err(format!("{} is not in the contract", self.target));
         }
 
-        let input = self.input.get();
-        let record = record(input, &contract.format)?;
+        let record = record(&self.input, &contract.format)?;
         let expected = contract.expected(self.expected.get(), &record)?;
         Ok(Case {
             reason: self.reason,
             exercises: self.exercises,
             target: self.target,
-            input: input.into(),
+            input: self.input.get().into(),
             record,
             expected,
         })
@@ -183,8 +185,13 @@ struct Fields<'a>(
 
 /// Return the literal names on the input and reject ambiguous keys at any
 /// depth, even in the domain-specific rows the checker does not interpret.
-fn fields(input: &str) -> Result<BTreeSet<String>, serde_json::Error> {
-    let Fields(top) = serde_json::from_str(input)?;
+fn fields(input: &RawValue) -> Result<BTreeSet<String>, serde_json::Error> {
+    // Every level below is parsed again with all that it holds.
+    if levels(input) > LEVELS {
+        return Err(serde::de::Error::custom("nested too deeply"));
+    }
+
+    let Fields(top) = serde_json::from_str(input.get())?;
     let mut pending: Vec<_> = top.values().copied().collect();
 
     while let Some(value) = pending.pop() {
@@ -201,7 +208,30 @@ fn fields(input: &str) -> Result<BTreeSet<String>, serde_json::Error> {
     Ok(top.into_keys().collect())
 }
 
-fn record(input: &str, format: &Format) -> Result<BTreeSet<String>, String> {
+/// How deep the objects and arrays go, in one pass. The parser has already
+/// accepted this text, so they are balanced and only a string has escapes.
+fn levels(json: &RawValue) -> usize {
+    let (mut open, mut deepest) = (0, 0);
+    let (mut quoted, mut escaped) = (false, false);
+
+    for byte in json.get().bytes() {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => quoted = !quoted,
+            b'{' | b'[' if !quoted => {
+                open += 1;
+                deepest = deepest.max(open);
+            }
+            b'}' | b']' if !quoted => open -= 1,
+            _ => {}
+        }
+    }
+
+    deepest
+}
+
+fn record(input: &RawValue, format: &Format) -> Result<BTreeSet<String>, String> {
     let present = fields(input).map_err(|e| e.to_string())?;
 
     if let Format::SharedV1 { fields } = format {
@@ -212,7 +242,8 @@ fn record(input: &str, format: &Format) -> Result<BTreeSet<String>, String> {
         return Ok(present);
     }
 
-    let Object(record): Object<Record> = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let Object(record): Object<Record> =
+        serde_json::from_str(input.get()).map_err(|e| e.to_string())?;
     let count = record.observations.len();
     let ids: BTreeSet<_> = record
         .observations

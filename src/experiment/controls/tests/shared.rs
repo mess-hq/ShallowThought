@@ -3,7 +3,9 @@
 
 mod held;
 mod integrity;
+mod nesting;
 mod outcomes;
+mod rows;
 
 use std::num::NonZeroU64;
 
