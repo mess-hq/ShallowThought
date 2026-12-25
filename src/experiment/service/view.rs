@@ -12,7 +12,7 @@ use super::super::{
     Error, Step, Verdict,
     investigation::{Finding, research, synthesis},
     process::Status,
-    recovery::{self, Destination, Progress},
+    recovery::{self, Destination, Inspection, Progress},
     store::{Intent, Managed, Store, now_ms},
     worker,
 };
@@ -153,15 +153,25 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(super) fn by_path(store: &Store) -> Result<Self, Error> {
+    pub(super) fn by_path(inspection: Inspection) -> Result<Self, Error> {
         // The directory lock tells us whether an owner holds this run.
         // A path inspection never contacts the service to check its health.
-        let mut view = Self::read(store, store.active, None)?;
+        let executing = inspection.store.active;
+        let mut view = Self::read(inspection, executing, None)?;
         view.service_health = "unknown".into();
         Ok(view)
     }
 
-    pub fn read(store: &Store, executing: bool, error: Option<&String>) -> Result<Self, Error> {
+    pub fn read(
+        inspection: Inspection,
+        executing: bool,
+        error: Option<&String>,
+    ) -> Result<Self, Error> {
+        let Inspection {
+            ref store,
+            progress,
+            publication,
+        } = inspection;
         let j = &store.journal;
         let policy = j.plan.as_ref().and_then(|p| p.effective.research());
 
@@ -171,8 +181,6 @@ impl Snapshot {
                 .ok_or(Error::ResearchApproval)
         };
 
-        let progress = recovery::progress(store)?;
-        let publication = recovery::destination(store, &progress)?;
         // Freeze the budget display with the evidence. Polling a finished
         // run tomorrow must not add a day to its execution time.
         let worker_failure = j.worker_failed();
@@ -746,8 +754,8 @@ pub(super) fn discover(
 
 pub(super) fn history(index: Option<&Registry>, request: &Request) -> Result<Reply, Error> {
     discover(index, request, |entry| {
-        let store = entry.open(true)?;
-        Ok(Snapshot::read(&store, false, None)?.offline())
+        let inspection = Inspection::read(entry.open(true)?)?;
+        Ok(Snapshot::read(inspection, false, None)?.offline())
     })
 }
 

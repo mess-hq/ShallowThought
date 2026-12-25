@@ -138,7 +138,7 @@ pub(super) enum Progress {
     Done(Box<Outcome>),
 }
 
-pub(super) fn progress(store: &Store) -> Result<Progress, Error> {
+fn progress(store: &Store) -> Result<Progress, Error> {
     let journal = &store.journal;
     let Material::Ready(experiment) = &store.material else {
         return Ok(Progress::Awaiting);
@@ -266,7 +266,40 @@ pub(super) enum Destination {
     Conflict,
 }
 
-pub(super) fn destination(store: &Store, progress: &Progress) -> Result<Destination, Error> {
+/// Keep the journal and both derived observations together when a reader
+/// has to replace its snapshot.
+pub(super) struct Inspection {
+    pub store: Store,
+    pub progress: Progress,
+    pub publication: Destination,
+}
+
+impl Inspection {
+    pub fn read(store: Store) -> Result<Self, Error> {
+        let view = Self::observe(store)?;
+
+        // The owner commits intent before rename. If our first transaction
+        // predates intent but we saw the output, a new transaction must see
+        // that intent for a legitimate rename. Verify the bytes as usual.
+        if view.publication == Destination::Conflict && view.store.journal.publication.is_none() {
+            return Self::observe(view.store.reopen_for_inspection()?);
+        }
+
+        Ok(view)
+    }
+
+    fn observe(store: Store) -> Result<Self, Error> {
+        let progress = progress(&store)?;
+        let publication = destination(&store, &progress)?;
+        Ok(Self {
+            store,
+            progress,
+            publication,
+        })
+    }
+}
+
+fn destination(store: &Store, progress: &Progress) -> Result<Destination, Error> {
     use Destination::*;
     let intent = &store.journal.publication;
     match store.out.symlink_metadata() {
@@ -300,17 +333,18 @@ pub(super) const MISSING: &str = "published destination missing. Restore the ori
 
 /// Inspect one snapshot without executing retained code or repairing state.
 pub fn status(out: &Path, build: &str, json: bool) -> Result<String, Error> {
-    let store = Store::open(out, true)?;
+    let inspection = Inspection::read(Store::open(out, true)?)?;
+    let store = &inspection.store;
     let journal = &store.journal;
 
     if journal.assignment().is_some() || journal.investigation().is_some() {
-        return super::service::managed_status(&store, json);
+        return super::service::managed_status(inspection, json);
     }
 
-    let progress = progress(&store)?;
-    let publication = destination(&store, &progress)?;
+    let publication = inspection.publication;
     let expired = now_ms()? >= journal.deadline_ms;
-    let (next, result) = match &progress {
+
+    let (next, result) = match &inspection.progress {
         Progress::Awaiting | Progress::Research(_) | Progress::Synthesis(_) => {
             return Err(Error::Invalid("missing assignment".into()));
         }

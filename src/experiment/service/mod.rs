@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Source, planning, process, store};
+use super::{Error, Source, planning, process, recovery::Inspection, store};
 use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
@@ -174,8 +174,8 @@ impl Request {
     }
 }
 
-pub(super) fn managed_status(store: &store::Store, json: bool) -> Result<String, Error> {
-    let view = Snapshot::by_path(store)?;
+pub(super) fn managed_status(inspection: Inspection, json: bool) -> Result<String, Error> {
+    let view = Snapshot::by_path(inspection)?;
     view::render(Reply::Status(Box::new(view)), json, false)
 }
 

@@ -470,6 +470,23 @@ impl Store {
         Ok(store)
     }
 
+    pub fn reopen_for_inspection(&self) -> Result<Self, Error> {
+        let fresh = Self::open(&self.out, true)?;
+
+        // The database inode, registered run and frozen submission must
+        // survive the gap between the two read-only transactions.
+        if fresh.out != self.out
+            || fresh.identity != self.identity
+            || fresh.journal.run_id != self.journal.run_id
+            || fresh.journal.managed.is_some() != self.journal.managed.is_some()
+            || fresh.identity()? != self.identity()?
+        {
+            return Err(Error::Invalid("run changed during inspection".into()));
+        }
+
+        Ok(fresh)
+    }
+
     fn load(
         out: PathBuf,
         dir: PathBuf,
