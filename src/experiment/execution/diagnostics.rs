@@ -50,6 +50,17 @@ pub(in crate::experiment) struct Launch {
     pub peak_bytes: Option<u64>,
 }
 
+impl Launch {
+    /// Whether it ended by itself in this way, in the words the runner uses.
+    fn ended(&self, status: Status, code: Option<u32>) -> bool {
+        match (status, code) {
+            (Status::Exit, Some(code)) => self.end == format!("exit {code}"),
+            (Status::Signal, Some(signal)) => self.end == format!("signal {signal}"),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Diagnostics {
@@ -93,15 +104,19 @@ impl Diagnostics {
             self.launches.len() <= steps
         };
 
-        // The linker follows only a compiler that was reached.
+        // The linker follows only a compiler that was reached and succeeded.
         let earlier = self.launches.split_last().map_or(&[][..], |(_, rest)| rest);
-        let ordered = earlier.iter().all(|launch| launch.reached == Some(true));
+        let ordered = earlier
+            .iter()
+            .all(|launch| launch.reached == Some(true) && launch.ended(Status::Exit, Some(0)));
 
         // Only a program can end in one of these ways, never its launcher.
         // One stopped at a limit may be gone before anybody identified it.
+        // Any other status can come from the host after a clean exit.
         let ended = match record.status {
             Status::Exit | Status::Signal => {
-                self.reason.is_none() && last.is_some_and(|l| l.reached == Some(true))
+                let same = |l: &Launch| l.ended(record.status, record.code);
+                self.reason.is_none() && last.is_some_and(|l| l.reached == Some(true) && same(l))
             }
             Status::ResourceLimit | Status::OutputLimit => {
                 self.reason.is_none() && last.is_some_and(|l| l.reached != Some(false))
@@ -122,18 +137,23 @@ impl Diagnostics {
             && self.effective.is_some() == launched
             && self.effective.is_none_or(|e| e.within(&record.limits));
 
-        let measured = peak(&self.launches) == record.peak_bytes;
+        // Whatever a launcher wrote was taken back, so a capture needs a program.
+        let captured = match &self.effective {
+            Some(limits) => limits.fit(&record.stdout, &record.stderr),
+            None => record.stdout.is_empty() && record.stderr.is_empty(),
+        };
+
+        let measured =
+            peak(&self.launches) == record.peak_bytes && adds_up(&self.launches, record.cpu_ms);
         let kept = self.retained.is_none() || record.cleanup == Cleanup::Unknown;
-        counted && ordered && ended && started && explained && held && measured && kept
+        counted && ordered && ended && started && explained && held && captured && measured && kept
     }
 }
 
 /// The most memory any program of a phase held. One unmeasured program leaves
 /// it unknown, and a launcher does not count.
 pub(in crate::experiment) fn peak(launches: &[Launch]) -> Option<u64> {
-    launches
-        .iter()
-        .filter(|launch| launch.reached != Some(false))
+    programs(launches)
         .map(|launch| launch.peak_bytes)
         .reduce(|a, b| Some(a?.max(b?)))
         .flatten()
@@ -142,5 +162,28 @@ pub(in crate::experiment) fn peak(launches: &[Launch]) -> Option<u64> {
 /// Whether any program of a phase may have run. A launcher that never reached
 /// its program is no launch at all.
 pub(in crate::experiment) fn launched(launches: &[Launch]) -> bool {
-    launches.iter().any(|launch| launch.reached != Some(false))
+    programs(launches).next().is_some()
+}
+
+/// Whether a phase can have used this much CPU time. One unmeasured program
+/// leaves it unknown. Each part is rounded down to a millisecond and so is the
+/// total, so the parts of a build may add up to one less. A single program has
+/// no such slack.
+fn adds_up(launches: &[Launch], total: Option<u64>) -> bool {
+    let parts: Option<Vec<_>> = programs(launches).map(|launch| launch.cpu_ms).collect();
+
+    match (parts, total) {
+        (Some(parts), Some(total)) => {
+            let least: u128 = parts.iter().copied().map(u128::from).sum();
+            (least..least + parts.len() as u128).contains(&u128::from(total))
+        }
+        (parts, None) => parts.is_none_or(|parts| parts.is_empty()),
+        (None, Some(_)) => false,
+    }
+}
+
+fn programs(launches: &[Launch]) -> impl Iterator<Item = &Launch> {
+    launches
+        .iter()
+        .filter(|launch| launch.reached != Some(false))
 }

@@ -27,7 +27,8 @@ pub(super) const GRACE: Duration = Duration::from_secs(5);
 const KILLED: u32 = libc::SIGKILL.unsigned_abs();
 const FILE_TOO_LARGE: u32 = libc::SIGXFSZ.unsigned_abs();
 
-/// Why one launch stopped.
+/// Why one launch stopped. The checker compares the words of an exit and a
+/// signal with the record, in evidence saved earlier too.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub(super) enum End {
     #[error("exit {0}")]

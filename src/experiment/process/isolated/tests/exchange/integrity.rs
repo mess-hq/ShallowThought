@@ -1,6 +1,8 @@
 //! Runner-made evidence that somebody changed afterwards. The outer digest
 //! is computed again each time, so the checks inside have to notice.
 
+mod accounts;
+
 use std::sync::atomic::Ordering;
 
 use serde_json::json;

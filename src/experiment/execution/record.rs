@@ -98,6 +98,16 @@ impl Limits {
             .zip(asked.each())
             .all(|(held, asked)| *held <= asked)
     }
+
+    /// Whether both streams could be kept under these limits. A full one may
+    /// be complete, and a truncated one is held to the same number.
+    pub fn fit(&self, stdout: &[u8], stderr: &[u8]) -> bool {
+        [(stdout, self.stdout_bytes), (stderr, self.stderr_bytes)]
+            .iter()
+            .all(|(kept, limit)| {
+                u64::try_from(kept.len()).is_ok_and(|n| n <= limit.get().min(STREAM_CAP))
+            })
+    }
 }
 
 /// Which bytes and pinned versions a record speaks for.
@@ -223,15 +233,9 @@ impl Record {
     pub fn decode(bytes: &[u8]) -> Result<Self, Invalid> {
         let Object(record) = serde_json::from_slice::<Object<Self>>(bytes)?;
 
-        let fits = |stream: &[u8], limit: NonZeroU64| {
-            u64::try_from(stream.len()).is_ok_and(|length| length <= limit.get().min(STREAM_CAP))
-        };
-
         if record.version != VERSION {
             Err(Invalid::Version)
-        } else if !fits(&record.stdout, record.limits.stdout_bytes)
-            || !fits(&record.stderr, record.limits.stderr_bytes)
-        {
+        } else if !record.limits.fit(&record.stdout, &record.stderr) {
             Err(Invalid::Oversized)
         } else if !record.valid_status() || !record.valid_digests() {
             Err(Invalid::Contradiction)
