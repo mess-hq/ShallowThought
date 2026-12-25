@@ -3,6 +3,8 @@
 //! change here is told twice, on arrival and in a saved copy, and leaves the
 //! record alone both times.
 
+mod told;
+
 use std::cell::Cell;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
@@ -11,150 +13,7 @@ use std::time::Duration;
 use super::super::super::super::backend::{PROGRAM, Usage};
 use super::*;
 use crate::experiment::execution::Cleanup;
-use crate::experiment::execution::diagnostics::Diagnostics;
-
-type Change = fn(&mut Diagnostics);
-
-/// A finished exchange with what its host needs to hand it in once more.
-struct Told {
-    program: &'static str,
-    source: String,
-    prefix: &'static str,
-    bytes: Vec<u8>,
-}
-
-impl Told {
-    /// The one that was really observed, so its programs were measured.
-    fn recorded() -> Self {
-        Self {
-            program: "trial.go",
-            source: TRIAL.into(),
-            prefix: "exchange",
-            bytes: RECORDED.into(),
-        }
-    }
-
-    fn simulated(source: &str, prepare: impl FnOnce(&mut Host<Double>)) -> Self {
-        let (mut host, _root) = Host::simulated(source);
-        prepare(&mut host);
-        Self::by(&mut host)
-    }
-
-    fn by(host: &mut Host<Double>) -> Self {
-        Self {
-            program: "double",
-            source: host.source.clone(),
-            prefix: "x",
-            bytes: host.submit(&CONTROLS, "x").unwrap().bytes,
-        }
-    }
-
-    /// The same records arrive again and one account is changed on the way.
-    fn arrives(&self, attempt: &str, change: Change) -> Result<(Vec<u8>, Replay), Failed> {
-        let saved: Value = serde_json::from_slice(&self.bytes).unwrap();
-        let pins = serde_json::from_value(saved["manifest"]["index"]["pins"].clone()).unwrap();
-        let program = (self.program, self.source.as_str());
-        let evidence = freeze(&CONTROLS, pins, program, self.prefix).unwrap();
-        evidence.submit(&mut Ledger::default(), |request, _| {
-            let entry = &saved["captures"][request.attempt]["recorded"];
-            let mut account = entry["runner"]["diagnostics"].clone();
-
-            if request.attempt == self.named(attempt) {
-                rewritten(&mut account, change);
-            }
-
-            Ok::<_, Failed>(Delivery {
-                bytes: entry["raw"].as_str().unwrap().into(),
-                notes: Notes {
-                    io: None,
-                    runner: Some(serde_json::from_value(account).unwrap()),
-                },
-            })
-        })
-    }
-
-    /// One account is changed in a copy, under a new outer digest.
-    fn reopens(&self, attempt: &str, change: Change) -> Result<Replay, Failed> {
-        let copy = retold(&self.bytes, &self.named(attempt), |account| {
-            rewritten(account, change);
-        });
-        Ok(replay(&copy, &digest(&copy))?)
-    }
-
-    fn named(&self, attempt: &str) -> String {
-        format!("{}-{attempt}", self.prefix)
-    }
-
-    /// Neither path may reach a decision. Name every contradiction that does.
-    #[track_caller]
-    fn refuses<const N: usize>(&self, attempt: &str, changes: [(&str, Change); N]) {
-        let mut decided = vec![];
-
-        for (what, change) in changes {
-            let arrival = self.arrives(attempt, change).map(|(_, live)| live);
-
-            for (path, result) in [
-                ("arrival", arrival),
-                ("replay", self.reopens(attempt, change)),
-            ] {
-                let outcome = result.map(|replay| finding(&replay).outcome());
-
-                match outcome {
-                    Ok(outcome) => decided.push(format!("{what} on {path}: {outcome}")),
-                    Err(Failed::Controls(controls::Error::Inconsistent(why))) => {
-                        assert_eq!(why, "runner diagnostics contradict execution", "{what}");
-                    }
-                    Err(other) => panic!("{what} on {path}: {other}"),
-                }
-            }
-        }
-
-        assert!(decided.is_empty(), "decided anyway: {decided:#?}");
-    }
-
-    /// Both paths reach this decision.
-    #[track_caller]
-    fn agrees(&self, attempt: &str, change: Change, outcome: Outcome) {
-        let (_, live) = self.arrives(attempt, change).unwrap();
-        let again = self.reopens(attempt, change).unwrap();
-
-        for replay in [&live, &again] {
-            assert_eq!(finding(replay).outcome(), outcome);
-        }
-
-        assert_eq!(screen(&live), screen(&again));
-    }
-
-    /// Handing in what the runner said reproduces the saved bytes.
-    #[track_caller]
-    fn stands(&self, outcome: Outcome) {
-        self.agrees("build", |_| {}, outcome);
-        let (bytes, _) = self.arrives("build", |_| {}).unwrap();
-        assert!(bytes == self.bytes, "the same account was saved otherwise");
-    }
-
-    fn build(&self) -> Record {
-        build(&replay(&self.bytes, &digest(&self.bytes)).unwrap()).clone()
-    }
-}
-
-fn rewritten(account: &mut Value, change: Change) {
-    let mut told = serde_json::from_value(account.take()).unwrap();
-    change(&mut told);
-    *account = serde_json::to_value(told).unwrap();
-}
-
-/// Its program was held to these limits, whatever was requested.
-fn caps(account: &mut Diagnostics, stdout: u64, stderr: u64) {
-    let held = account.effective.as_mut().unwrap();
-    held.stdout_bytes = at_least_one(stdout);
-    held.stderr_bytes = at_least_one(stderr);
-}
-
-fn ends(account: &mut Diagnostics, launch: usize, end: &str) {
-    account.launches[launch].end = end.into();
-}
-
+use told::{Told, caps, ends, held};
 /// Every launch used this much CPU time and one byte of memory.
 fn using(cpu: Duration) -> impl FnOnce(&mut Host<Double>) {
     move |host| {
@@ -185,6 +44,38 @@ fn a_capture_fits_the_limits_its_program_was_held_to() {
         [("a cut stream one short", |d| caps(d, 4095, 4096))],
     );
     cut.stands(Outcome::Incomplete);
+}
+
+/// Going past one of these stops a program, and then its record says so.
+#[test]
+fn a_program_that_ended_by_itself_stayed_within_its_limits() {
+    // Its first trial took 188 ms, 11 ms of CPU time and 2,785,640 bytes.
+    let recorded = Told::recorded();
+    recorded.refuses(
+        "trial-1",
+        [
+            ("less time", |d| held(d).wall_ms = at_least_one(187)),
+            ("less CPU time", |d| held(d).cpu_ms = at_least_one(10)),
+            ("less memory", |d| {
+                held(d).memory_bytes = at_least_one(2_785_639);
+            }),
+        ],
+    );
+    recorded.refuses(
+        "build",
+        [("less than both launches used", |d| {
+            held(d).cpu_ms = at_least_one(107);
+        })],
+    );
+    recorded.agrees(
+        "trial-1",
+        |d| {
+            held(d).wall_ms = at_least_one(188);
+            held(d).cpu_ms = at_least_one(11);
+            held(d).memory_bytes = at_least_one(2_785_640);
+        },
+        Outcome::Passed,
+    );
 }
 
 /// What a launcher wrote is taken back, so a capture is a program's.
@@ -241,7 +132,12 @@ fn a_record_ends_the_way_its_last_launch_did() {
     );
 
     let killed = Told::simulated(&acting("answer; kill -TERM $$"), |_| {});
-    killed.stands(Outcome::Incomplete);
+    // Saved evidence keeps these words, so rewording them would disown it.
+    killed.agrees(
+        "trial-1",
+        |d| assert_eq!(d.launches[0].end, "signal 15"),
+        Outcome::Incomplete,
+    );
     killed.refuses(
         "trial-1",
         [
@@ -336,7 +232,7 @@ fn what_the_runner_really_says_is_accepted_both_ways() {
     narrowed.stands(Outcome::Passed);
     narrowed.agrees(
         "trial-1",
-        |d| assert_eq!(d.effective.unwrap().stdout_bytes.get(), 65_536),
+        |d| assert_eq!(held(d).stdout_bytes.get(), 65_536),
         Outcome::Passed,
     );
 
