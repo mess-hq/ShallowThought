@@ -1,6 +1,7 @@
 //! macOS on Apple silicon. `sandbox-exec` applies a deny-by-default Seatbelt
 //! policy, `taskpolicy` adds a fatal memory limit, then the program replaces
-//! both in the same process. The supervisor holds it to CPU and wall time.
+//! both in the same process. The supervisor holds it to CPU and wall time and
+//! measures its scratch file.
 
 use std::ffi::{CStr, OsStr};
 use std::fs;

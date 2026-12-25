@@ -14,6 +14,7 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, wa
 use thiserror::Error;
 
 use super::backend::{Backend, Event, Usage};
+use super::scratch::Scratch;
 use super::streams::Streams;
 use super::{Control, describe};
 use crate::experiment::execution::{Status, number};
@@ -74,13 +75,15 @@ impl End {
 
 /// What remains of the phase budget for this launch.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Budget {
+pub(super) struct Budget<'a> {
     pub deadline: Instant,
     pub cpu: Duration,
     pub memory_bytes: u64,
+    /// Not only what remains. Earlier files count towards its limit.
+    pub scratch: &'a Scratch,
 }
 
-impl Budget {
+impl Budget<'_> {
     // The memory of the launcher is not the program's and is gone with it.
     fn exceeded(&self, usage: Option<Usage>, running: bool) -> Option<End> {
         let usage = usage?;
@@ -91,6 +94,15 @@ impl Budget {
             Some(End::Memory)
         } else {
             None
+        }
+    }
+
+    // Nobody can vouch for a file that cannot be measured.
+    fn overfilled(&self) -> Option<End> {
+        match self.scratch.exceeded() {
+            Ok(false) => None,
+            Ok(true) => Some(End::Scratch),
+            Err(e) => Some(End::Io(format!("cannot measure scratch: {}", describe(&e)))),
         }
     }
 }
@@ -122,7 +134,7 @@ struct Released {
 pub(super) fn settle<B: Backend>(
     backend: &B,
     mut child: Child,
-    budget: &Budget,
+    budget: &Budget<'_>,
     control: &Control<'_>,
     streams: &mut Streams,
 ) -> Settled {
@@ -187,7 +199,7 @@ pub(super) fn settle<B: Backend>(
 fn watch<B: Backend>(
     backend: &B,
     pid: Pid,
-    budget: &Budget,
+    budget: &Budget<'_>,
     control: &Control<'_>,
     streams: &mut Streams,
 ) -> Result<Watched, Errno> {
@@ -227,7 +239,11 @@ fn watch<B: Backend>(
             )))
         } else if let Some(end) = budget.exceeded(known, running) {
             Some(end)
-        } else if !done && control.cancel.load(Ordering::Relaxed) {
+        } else if done {
+            None
+        } else if let Some(end) = budget.overfilled() {
+            Some(end)
+        } else if control.cancel.load(Ordering::Relaxed) {
             Some(End::Cancelled)
         } else {
             None
@@ -315,7 +331,7 @@ fn unlaunched(stop: Option<End>, released: &Released, said: Option<Vec<u8>>) -> 
     }
 }
 
-fn decide(stop: Option<End>, released: &Released, budget: &Budget, streams: &Streams) -> End {
+fn decide(stop: Option<End>, released: &Released, budget: &Budget<'_>, streams: &Streams) -> End {
     if streams.truncated() {
         return End::Output;
     }
@@ -326,6 +342,11 @@ fn decide(stop: Option<End>, released: &Released, budget: &Budget, streams: &Str
 
     if released.reached.is_none() {
         return End::Uncertain("cannot tell which program exited".into());
+    }
+
+    // The whole group is gone, so its files are as long as they will ever be.
+    if let Some(end) = budget.overfilled() {
+        return end;
     }
 
     // The kernel stops a program at these limits with a signal of its own.

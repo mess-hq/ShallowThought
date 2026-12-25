@@ -94,27 +94,26 @@ fn a_program_that_ended_by_itself_stayed_within_its_limits() {
     );
 }
 
-/// No account is changed here. macOS lets a program append past its limit if it
-/// opens the file again each time, and the runner measures only afterwards.
+/// macOS lets a program append past this limit. The runner notices, so its
+/// record can be saved, says why and supports no verdict.
 #[test]
 fn a_program_that_got_past_its_scratch_limit_reaches_no_verdict() {
     let append = "answer; for i in 1 2 3; do printf '%0600d' 0 >> scratch; done";
-    let (mut host, _root) = Host::simulated(&acting(append));
-    host.run.scratch_bytes = at_least_one(2000);
-    let within = host.submit(&CONTROLS, "x").unwrap();
-    assert_eq!(finding(&within.live).outcome(), Outcome::Passed);
 
-    let (mut host, _root) = Host::simulated(&acting(append));
-    host.run.scratch_bytes = at_least_one(1000);
+    let under = |limit| {
+        Told::simulated(&acting(append), |host| {
+            host.run.scratch_bytes = at_least_one(limit);
+        })
+    };
 
-    match host.submit(&CONTROLS, "x") {
-        Err(Failed::Controls(controls::Error::Inconsistent(_))) => {}
-        Err(other) => panic!("{other}"),
-        // Another kernel stops the program in time.
-        Ok(stopped) => {
-            assert_eq!(finding(&stopped.live).outcome(), Outcome::Incomplete);
-        }
-    }
+    under(2000).stands(Outcome::Passed);
+
+    let past = under(1000);
+    past.stands(Outcome::Incomplete);
+    let replay = replay(&past.bytes, &digest(&past.bytes)).unwrap();
+    let record = trial(&replay, ZERO);
+    assert_eq!(record.status, Status::ResourceLimit);
+    assert_eq!(record.stdout, FAILS);
 }
 
 /// What a launcher wrote is taken back, so a capture is a program's.
@@ -328,9 +327,9 @@ fn cleanup_may_become_uncertain_after_a_clean_exit() {
 /// A digest kept apart from the file notices any change by itself.
 #[test]
 fn a_retold_bundle_fails_its_original_digest() {
-    let copy = retold(RECORDED, "exchange-trial-1", |account| {
+    let copy = retold(EARLIER, "exchange-trial-1", |account| {
         account["launches"][0]["end"] = "exit 3".into();
     });
-    let error = replay(&copy, &digest(RECORDED)).unwrap_err();
+    let error = replay(&copy, &digest(EARLIER)).unwrap_err();
     assert!(matches!(error, controls::Error::Untrusted), "{error}");
 }

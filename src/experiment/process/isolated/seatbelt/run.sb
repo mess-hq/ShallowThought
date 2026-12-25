@@ -59,6 +59,7 @@
     task_restartable_ranges_register task_restartable_ranges_synchronize
     mach_vm_map_external))
 ; This phase's own files, with one existing file open for writing. Creating,
-; renaming and unlinking stay denied, so RLIMIT_FSIZE bounds all of scratch.
+; renaming and unlinking stay denied, so that file is all of scratch. Appending
+; can get past RLIMIT_FSIZE, so the supervisor measures the file as well.
 (allow file-read* (subpath (param "PHASE")))
 (allow file-write-data (literal (param "WRITABLE")))

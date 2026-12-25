@@ -5,7 +5,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -17,6 +17,7 @@ use super::admission::{Refusal, live, wall};
 use super::backend::{Backend, Launch, PROGRAM};
 use super::confine::confine;
 use super::policy::{ENVIRONMENT, resources};
+use super::scratch::Scratch;
 use super::streams::Streams;
 use super::supervise::{Budget, End, settle};
 use super::toolchain::file_sha256;
@@ -61,7 +62,7 @@ pub(super) struct Attempt<'a, B> {
     dir: TempDir,
     streams: Streams,
     launches: Vec<diagnostics::Launch>,
-    writable: Vec<&'static str>,
+    scratch: Scratch,
     cpu: Option<Duration>,
     span: Option<(Instant, Instant)>,
 }
@@ -80,10 +81,10 @@ impl<'a, B: Backend> Attempt<'a, B> {
             phase,
             dir: private_dir(home)?,
             streams: Streams::new(&admitted.limits),
+            scratch: Scratch::new(admitted.limits.scratch_bytes.get()),
             limits: admitted.limits,
             boundary: admitted.boundary,
             launches: vec![],
-            writable: vec![],
             cpu: Some(Duration::ZERO),
             span: None,
         })
@@ -105,7 +106,9 @@ impl<'a, B: Backend> Attempt<'a, B> {
     pub fn launch(&mut self, mut step: Step<'_>) -> Result<End, Refusal> {
         let host = |e: io::Error| Refusal::Host(describe(&e));
         self.stage(&step)?;
-        let writable = self.scratch(step.writable).map_err(host)?;
+        let dir = self.dir().canonicalize().map_err(host)?;
+        let writable = dir.join(step.writable);
+        self.scratch.create(writable.clone()).map_err(host)?;
 
         let mut command = self
             .backend
@@ -126,9 +129,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        let (used, _) = self.used().map_err(host)?;
-        let scratch = self.limits.scratch_bytes.get().saturating_sub(used);
-        confine(&mut command, resources(scratch)).map_err(host)?;
+        let left = self.scratch.left().map_err(host)?;
+        confine(&mut command, resources(left)).map_err(host)?;
 
         live(self.control)?;
         let start = Instant::now();
@@ -138,7 +140,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
     /// Release the phase directory and state what is known.
     pub fn finish(mut self, last: Result<End, Refusal>) -> Outcome {
-        let scratch = self.used().ok();
+        let scratch = self.scratch.used().ok();
         let left = self.left_behind();
         let launched = self.launched();
         let (mut status, mut code, mut cleanup) = self.conclude(&last);
@@ -191,8 +193,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 boundary: launched.then_some(self.boundary),
                 effective: launched.then_some(self.limits),
                 launches,
-                scratch_bytes: scratch.map(|(bytes, _)| bytes),
-                scratch_allocated: scratch.map(|(_, allocated)| allocated),
+                scratch_bytes: scratch.map(|used| used.bytes),
+                scratch_allocated: scratch.map(|used| used.allocated),
                 retained: left.filter(|_| cleanup == Cleanup::Unknown),
             },
         }
@@ -257,30 +259,6 @@ impl<'a, B: Backend> Attempt<'a, B> {
         }
     }
 
-    fn scratch(&mut self, name: &'static str) -> io::Result<PathBuf> {
-        let path = self.dir().canonicalize()?.join(name);
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
-        self.writable.push(name);
-        Ok(path)
-    }
-
-    // Bytes written and the disk space behind them.
-    fn used(&self) -> io::Result<(u64, u64)> {
-        /// What the block count of a file is measured in, on any file system.
-        const BLOCK: u64 = 512;
-
-        self.writable
-            .iter()
-            .try_fold((0, 0), |(bytes, disk), name| {
-                let meta = fs::symlink_metadata(self.dir().join(name))?;
-                Ok((bytes + meta.len(), disk + meta.blocks() * BLOCK))
-            })
-    }
-
     fn settle(&mut self, step: &Step<'_>, child: Child, now: Instant) -> End {
         let start = self.span.map_or(now, |(start, _)| start);
         let spent = self.cpu.unwrap_or_default();
@@ -288,6 +266,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             deadline: self.control.deadline.min(start + wall(&self.limits)),
             cpu: Duration::from_millis(self.limits.cpu_ms.get()).saturating_sub(spent),
             memory_bytes: self.limits.memory_bytes.get(),
+            scratch: &self.scratch,
         };
         let mut settled = settle(
             self.backend,

@@ -26,9 +26,13 @@ use crate::experiment::execution::Phase;
 const SYSTEM: &str = "macOS build 25G342";
 
 /// One exchange as it was observed there, for every host that cannot run it.
-pub(super) const RECORDED: &[u8] =
+const RECORDED: &[u8] =
     include_bytes!("../../../../../../examples/isolated-runner/recorded/exchange.json");
-const RECORDED_SHA256: &str = "baf4ca60353895fe5fa01dcbb0a6319611828a2b1aa25dede3a6bc2f4a8d71a2";
+const RECORDED_SHA256: &str = "ffc4ebcfb9be4153ace9e40db633f7ac65de2d554af1c94fc6551ca543861e4f";
+
+/// The same exchange as `tho-isolated-1` observed it.
+pub(super) const EARLIER: &[u8] = include_bytes!("saved/isolated-1.json");
+const EARLIER_SHA256: &str = "baf4ca60353895fe5fa01dcbb0a6319611828a2b1aa25dede3a6bc2f4a8d71a2";
 
 /// A test prints its error with `Debug`. This one reads like a sentence.
 struct Shown(Failed);
@@ -177,16 +181,38 @@ fn the_recorded_exchange_passes_without_a_runner() {
     assert!(error.to_string().contains("trusted SHA-256"), "{error}");
 }
 
-/// It is public. The only paths belong to the system.
+/// A new runner version or policy must not disown what an older one saved.
 #[test]
-fn the_recorded_exchange_names_no_private_path() {
-    let replay = replay(RECORDED, RECORDED_SHA256).unwrap();
-    let mut texts = vec![String::from_utf8(RECORDED.into()).unwrap()];
+fn an_earlier_recording_keeps_its_decision() {
+    let replay = replay(EARLIER, EARLIER_SHA256).unwrap();
+    passed(&replay, TRIAL);
 
     for activity in attempts(&replay) {
         let record = recorded(activity);
-        texts.push(String::from_utf8(record.stdout.clone()).unwrap());
-        texts.push(String::from_utf8(record.stderr.clone()).unwrap());
+        assert_eq!(record.runner, "tho-isolated-1");
+        assert_ne!(record.policy, reviewed().pins.policy);
+    }
+
+    let screen = reopen(EARLIER, EARLIER_SHA256).unwrap();
+    assert!(
+        screen.contains("PASSED THE LISTED CONTROLS · 2/2"),
+        "{screen}"
+    );
+}
+
+/// They are public. The only paths belong to the system.
+#[test]
+fn a_recorded_exchange_names_no_private_path() {
+    let mut texts = vec![];
+
+    for (bytes, sha256) in [(RECORDED, RECORDED_SHA256), (EARLIER, EARLIER_SHA256)] {
+        texts.push(String::from_utf8(bytes.into()).unwrap());
+
+        for activity in attempts(&replay(bytes, sha256).unwrap()) {
+            let record = recorded(activity);
+            texts.push(String::from_utf8(record.stdout.clone()).unwrap());
+            texts.push(String::from_utf8(record.stderr.clone()).unwrap());
+        }
     }
 
     for text in texts {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"syscall"
 	"time"
@@ -64,6 +65,14 @@ func main() {
 	case "scratch":
 		written, err := scratch(ask.Count)
 		fmt.Printf("wrote %d: %v\n", written, err)
+	case "append":
+		// The kernel looks at where the descriptor stands, and appending ends
+		// up elsewhere. A new descriptor stands at the start again.
+		fmt.Println("append:", appendTo(ask.Count, true))
+	case "rewind":
+		// So does one that went back. This program then waits to be stopped.
+		fmt.Println("rewind:", appendTo(ask.Count, false))
+		time.Sleep(time.Hour)
 	case "reserve":
 		// Takes disk blocks without making the file any longer.
 		fmt.Println("reserve:", reserve(ask.Count))
@@ -169,4 +178,23 @@ func scratch(count int) (int, error) {
 		return 0, err
 	}
 	return file.Write(bytes.Repeat([]byte{'x'}, count))
+}
+
+func appendTo(count int, reopen bool) error {
+	var file *os.File
+	for range count {
+		if file == nil || reopen {
+			var err error
+			if file, err = os.OpenFile("scratch", os.O_WRONLY|os.O_APPEND, 0); err != nil {
+				return err
+			}
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := file.Write(bytes.Repeat([]byte{'x'}, 3000)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

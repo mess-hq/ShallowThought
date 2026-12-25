@@ -86,8 +86,9 @@ impl Diagnostics {
     /// Whether both can be about the same attempt. A record that passes on
     /// its own is still worth no more than the account that comes with it.
     ///
-    /// These are the rules of `tho-isolated-1`, and evidence saved from it has
-    /// to keep passing them. Choose by `record.runner` before adding others.
+    /// These are the rules of `tho-isolated-1` and `tho-isolated-2`, and evidence
+    /// saved from either has to keep passing them. Choose by `record.runner`
+    /// before adding others.
     pub fn agree(&self, record: &Record) -> bool {
         let launched = launched(&self.launches);
         let last = self.launches.last();
@@ -138,8 +139,8 @@ impl Diagnostics {
             && self.effective.is_none_or(|e| e.within(&record.limits));
 
         // Whoever ended by itself kept to its limits, or one of them did not
-        // hold. The supervisor makes sure of time, CPU time and memory. Only
-        // the kernel watches scratch, and on macOS a program can get past it.
+        // hold. The supervisor makes sure of all four. In `tho-isolated-1` it
+        // left scratch to the kernel, and on macOS a program can get past that.
         let allowed = !matches!(record.status, Status::Exit | Status::Signal)
             || self
                 .effective

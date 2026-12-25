@@ -12,7 +12,7 @@ use super::policy::CEILINGS;
 use crate::experiment::execution::{Limits, STREAM_CAP, Status, valid_attempt};
 
 /// The interface version this runner implements.
-pub(super) const RUNNER: &str = "tho-isolated-1";
+pub(super) const RUNNER: &str = "tho-isolated-2";
 pub(super) const MAX_SOURCE: usize = 64 * 1024;
 pub(super) const MAX_INPUT: usize = 1024 * 1024;
 const MIB: u64 = 1024 * 1024;

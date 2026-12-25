@@ -22,7 +22,7 @@ impl Told {
             program: "trial.go",
             source: TRIAL.into(),
             prefix: "exchange",
-            bytes: RECORDED.into(),
+            bytes: EARLIER.into(),
         }
     }
 

@@ -3,6 +3,7 @@
 //! Each exercise prints one JSON line with the record and its evidence.
 
 mod boundary;
+mod scratch;
 pub(super) mod stage;
 
 use std::fs;
@@ -239,23 +240,7 @@ fn a_run_is_bounded(stage: &mut Stage) {
         }
     }
 
-    // Denied operations are the program's to handle. The record says what the
-    // program did next, and scratch never holds more than its limit.
-    for (count, said) in [(4096, "wrote 4096: <nil>\n"), (4097, "file too large\n")] {
-        let ran = stage.run("scratch", &artifact, &ask("scratch", count), running());
-        assert_eq!(ending(&ran.record), CLEAN);
-        assert!(
-            String::from_utf8(ran.record.stdout)
-                .unwrap()
-                .ends_with(said)
-        );
-        assert_eq!(ran.evidence.scratch_bytes, Some(4096));
-    }
-
-    // The length would not show reserved blocks. The disk space does.
-    let ran = stage.run("reserve", &artifact, &ask("reserve", 1 << 26), running());
-    assert_eq!(ran.record.stdout, b"reserve: operation not permitted\n");
-    assert_eq!(ran.evidence.scratch_allocated, Some(0));
+    scratch::holds(stage, &artifact);
 
     let ran = stage.run("protect", &artifact, &ask("protect", 256), running());
     assert_eq!(ran.record.stdout, b"protect: operation not permitted\n");
