@@ -8,19 +8,20 @@ use super::*;
 const PLAN: &str = r#""plan":{"#;
 const CASE: &str = r#""input":{"n":0"#;
 
-/// This many arrays inside the object that opens the plan or the input.
+/// This many arrays inside the object that opens the plan or the input. The
+/// string before them ends in an escape, which must not hide what follows.
 fn nested(place: &str, levels: usize) -> String {
     let arrays = "[".repeat(levels) + &"]".repeat(levels);
 
     if place == PLAN {
-        format!(r#"{place}"deep":{arrays},"#)
+        format!(r#"{place}"text":"\\","deep":{arrays},"#)
     } else {
-        place.replace('0', &arrays)
+        format!(r#""input":{{"m":"\\","n":{arrays}"#)
     }
 }
 
-/// The common pair with a changed plan or input. Its own digests are renewed,
-/// so that only the nesting can be wrong with it.
+/// The common pair with a changed plan or input under renewed digests. Only
+/// the one of the input in the index is left, because nesting is refused first.
 fn crafted(place: &str, levels: usize) -> Vec<u8> {
     let (whole, _) = pair(BUILD, RUN).unwrap();
     let text = String::from_utf8(whole).unwrap();
