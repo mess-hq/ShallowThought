@@ -16,6 +16,8 @@ from prepare import fixture, tools
 require = fixture.require
 STAGES = ("propose", "challenge", "reopen")
 PUBLIC = {"probe", "input", "expected", "actual", "after"}
+# One Claude case asks for an explicit effort. The other stays option-free.
+EFFORTS = {("claude", "planted"): "high"}
 
 
 def check_history(request, finding, index):
@@ -149,14 +151,15 @@ def go_calls(preview, probes):
 
 def investigate(root, control, destination, synthesis=False, provider="codex"):
     env = lab.setup(root, control, synthesis)
-    providers.select(root, provider)
+    effort = EFFORTS.get((provider, control))
+    providers.select(root, provider, effort)
     project = root / "project"
     log = root / "tools/calls.jsonl"
 
     def tho(*args):
         return command(fixture.THO, project, env, *args)
 
-    preview = providers.preview(tho, "cache", provider, destination)
+    preview = providers.preview(tho, "cache", provider, destination, effort)
     policy = preview["effective"]["investigation"]["research"]
     require(preview["timing"] == "never" and not log.exists()
             and preview["environment_source"] == "home"
@@ -246,7 +249,9 @@ def check_copy(root, control, destination, status, expected):
     extra = int("synthesis" in status)
     provider = status["research_runtime"]["runtime"]
     logins = sum(e["action"] == "login" for e in calls(destination / "run.jsonl"))
-    print(f"{provider} {control}  {finding['stop_reason']}  {finding['correctness']}  "
+    effort = providers.requested(status["research_runtime"])
+    print(f"{provider} {control}  {f'effort {effort}  ' if effort else ''}"
+          f"{finding['stop_reason']}  {finding['correctness']}  "
           f"ruled out {finding['contradicted_by']}  fits {finding['survivors']}  "
           f"{len(expected)} Go + {logins} login + {len(status['turns'])} research + {extra} synthesis / 0 verify / "
           f"{len(expected)} Go replay", flush=True)

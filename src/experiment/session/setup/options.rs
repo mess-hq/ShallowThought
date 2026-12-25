@@ -8,11 +8,10 @@ use super::{
 };
 use crate::experiment::{
     definition::agents::{Cost, Pool},
-    worker::Effort,
+    worker::Setting,
 };
 
 const COSTS: [Cost; 4] = [Cost::Low, Cost::Medium, Cost::High, Cost::Unknown];
-const EFFORTS: [Effort; 3] = [Effort::Low, Effort::Medium, Effort::High];
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     pub(super) fn options(&mut self, setup: &mut Setup, pinned: &Pinned) -> Step<()> {
@@ -93,9 +92,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
 
         prompt.push_str("\n[M] Model ID");
+        let settings = setup.settings(&name);
 
-        if setup.takes_effort(&name) {
-            prompt.push_str("\n[R] Reasoning effort");
+        for setting in &settings {
+            let letter = setting.letter.to_ascii_uppercase();
+            prompt.push_str(&format!("\n[{letter}] {}", setting.label));
         }
 
         prompt.push_str("\n[C] Cost rating\n[T] Private note\n[Enter] Back");
@@ -108,10 +109,12 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         {
             "n" if setup.renamable(&name) => self.rename(setup, &name),
             "m" => self.change_model(setup, &name),
-            "r" if setup.takes_effort(&name) => self.change_effort(setup, &name),
             "c" => self.rate(setup, &name),
             "t" => self.annotate(setup, &name),
-            _ => Ok(()),
+            letter => match settings.iter().find(|setting| setting.letter == letter) {
+                Some(setting) => self.change_option(setup, &name, setting),
+                None => Ok(()),
+            },
         }
     }
 
@@ -142,24 +145,26 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         self.apply(setup.reassign(name, profile))
     }
 
-    fn change_effort(&mut self, setup: &mut Setup, name: &str) -> Step<()> {
-        let Some(mut profile) = setup.profile(name).cloned() else {
+    fn change_option(&mut self, setup: &mut Setup, name: &str, setting: &Setting) -> Step<()> {
+        let Some(profile) = setup.profile(name).cloned() else {
             return Ok(());
         };
+        let choices = (setting.choices)(&profile.model).join(", ");
         let answer = self.ask(
-            "Type low, medium, high or default. A change starts without a rating or note.",
-            "Reasoning effort › ",
+            &format!("Type {choices} or default. A change starts without a rating or note."),
+            &format!("{} › ", setting.label),
         )?;
 
-        profile.options.reasoning_effort = match answer.trim() {
+        let value = match answer.trim() {
             "" => return Ok(()),
             "default" => None,
-            word => match EFFORTS.into_iter().find(|effort| effort.name() == word) {
-                Some(effort) => Some(effort),
-                None => return self.show("Not changed. That is not one of the choices.\n"),
-            },
+            word => Some(word),
         };
-        self.apply(setup.reassign(name, profile))
+
+        match profile.with(setting, value) {
+            Some(profile) => self.apply(setup.reassign(name, profile)),
+            None => self.show("Not changed. That is not one of the choices.\n"),
+        }
     }
 
     fn rate(&mut self, setup: &mut Setup, name: &str) -> Step<()> {

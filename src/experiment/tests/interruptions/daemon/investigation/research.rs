@@ -195,6 +195,27 @@ fn worker_sees_only_public_inputs_after_the_first_observation() {
     }
 }
 
+/// Published reports never named this option, and replay compares them byte
+/// for byte. The record, the status and the command carry it instead.
+#[test]
+fn a_codex_effort_is_saved_and_sent_but_not_added_to_the_report() {
+    let f = setup("narrow");
+    let option = "options = { reasoning_effort = \"high\" }\n";
+    fs::write(
+        f.root.path().join("operator.toml"),
+        format!("{OPERATOR}{option}"),
+    )
+    .unwrap();
+    let view = complete(&f);
+    f.calls(ALL);
+    let argv = fs::read_to_string(f.root.path().join("argv")).unwrap();
+    assert_eq!(argv.matches("model_reasoning_effort=\"high\"").count(), 1);
+    let runtime = &f.record()["plan"]["effective"]["investigation"]["research"]["runtime"];
+    assert_eq!(runtime["codex"]["reasoning_effort"], "high");
+    assert_eq!(&view["research_runtime"], runtime);
+    assert!(!f.file("report.txt").contains("effort"));
+}
+
 fn check_disclosure(f: &Fixture, view: &Value) {
     let root = f.root.path();
     let read = |name| fs::read_to_string(root.join(name)).unwrap();

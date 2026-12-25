@@ -279,10 +279,11 @@ pub(in crate::experiment) fn report(
         && let Some(live) = policy.runtime.live()
     {
         turn.push_str(&format!(
-            "\nResearch     {} CLI {} (declared), model {} requested, {}",
+            "\nResearch     {} CLI {} (declared), model {} requested{}, {}",
             live.provider.info().label,
             live.cli_version,
             live.model,
+            live.reported(),
             live.provider.info().controls
         ));
 

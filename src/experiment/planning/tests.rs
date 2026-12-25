@@ -1,6 +1,7 @@
 //! Admission and replay with injected paths. No ambient settings or tools.
 
 mod compat;
+mod options;
 mod recovery;
 mod responses;
 

@@ -288,7 +288,22 @@ These are [illustrative offline identifiers](examples/planning/agents.toml).
 Use only installed CLIs, approved logins and models you have checked.
 Give each profile its own lowercase name, even if models coincide.
 Codex accepts optional `reasoning_effort` of `low`, `medium` or `high`.
-Claude Code takes a full versioned model ID and no extra options.
+Claude Code takes a full versioned model ID and, for three exact models,
+an optional [`effort`](docs/questions.md#choose-a-model-option). Two profiles
+can share a model and differ only in what they request:
+
+```toml
+[agents.quick]
+provider = "claude"
+model = "claude-sonnet-4-6"
+options = { effort = "low" }
+
+[agents.careful]
+provider = "claude"
+model = "claude-sonnet-4-6"
+options = { effort = "high" }
+```
+
 Omit `methodology_reviewer` for a fresh process following the planner.
 Omit `planner` to use the named `worker` or resolve it at the preview.
 A saved question carries just its selected profiles and assignments.

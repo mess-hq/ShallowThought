@@ -3,6 +3,7 @@
 
 mod double;
 mod managed;
+mod options;
 
 use std::collections::BTreeMap;
 use std::fs;

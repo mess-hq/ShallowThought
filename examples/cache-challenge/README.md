@@ -65,7 +65,10 @@ cargo test --locked --lib checked::authority::brief_deadline -- --ignored --noca
 
 Each row runs once per provider with a separate home, controlled PATH,
 reviewed plan ID and matching named grant. Model calls include the brief.
-The local count includes the Go version check.
+The local count includes the Go version check. The planted Claude case also
+asks for an explicit `high` [effort](../../docs/questions.md#choose-a-model-option).
+The driver finds it in the preview, on each model command and in the report,
+and never on a login check. The FIFO and quoting cases set no option.
 
 | Case | Brief | Codex logins | Claude logins | Model calls | Local checks | Verify launches | Local replay |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -88,8 +91,8 @@ After removing the original project, settings, doubles and owner state,
 the driver reads each view twice and checks that verification leaves the
 files unchanged. Inspect `run.jsonl`, `summary.txt`, `details.txt`,
 `verbose.txt`, `verified.json` and `replay.jsonl`. Each brief case also
-records six refused edits in `refused.json`, covering provider, version,
-delivery, observation, parent and citation. Replay uses the saved choices
+records its refused edits in `refused.json`, covering provider, version,
+delivery, observation, parent, citation and effort. Replay uses the saved choices
 and only the trusted local checks. These tests establish protocol behavior
 and decision equivalence for the fixture replies. They leave model quality
 and live qualification open.
