@@ -74,6 +74,8 @@ pub(in crate::experiment) struct Diagnostics {
     pub effective: Option<Limits>,
     /// Includes a launcher that stopped before its program.
     pub launches: Vec<Launch>,
+    /// What was left once everything had stopped. A file can shrink, so this
+    /// may be less than the size that ended a program at its limit.
     pub scratch_bytes: Option<u64>,
     /// Disk blocks behind those bytes, in case a program reserved more.
     pub scratch_allocated: Option<u64>,

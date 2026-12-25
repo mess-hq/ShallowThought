@@ -257,10 +257,11 @@ demonstration has passed. The runner itself does not, so another caller has to.
   virtual machine. **Decide that before running a source nobody has
   reviewed.**
 - **The host process must survive.** If it is killed, macOS keeps the
-  program running, still confined but without its CPU and wall limits, and
-  no record is written. The kernel's own CPU limit does not help: it sends
-  one signal, and Go programs ignore it. Settle this too before running a
-  source nobody has reviewed. The owner in 2c must:
+  program running, still confined but without its CPU and wall limits. Nobody
+  measures its scratch either, so it can fill the disk by appending. No record
+  is written. The kernel's own CPU limit does not help: it sends one signal,
+  and Go programs ignore it. Settle this too before running a source nobody
+  has reviewed. The owner in 2c must:
   1. Save its intent and the path of `Runner::home` before the first launch.
      A new runner gets another directory, so the path cannot be worked out
      later.
@@ -298,12 +299,15 @@ demonstration has passed. The runner itself does not, so another caller has to.
   the file again or seeking back before each write. The supervisor stops it at
   the next check and the record says `resource_limit`, whatever the program
   would have exited with. Until then the disk takes what it writes. Checked at
-  this rate outside the runner, a C program left 6 MB under a limit of 4 KiB
-  and 560 MB under the ceiling of 256 MiB. Cleanup removes it.
+  this rate outside the runner, a C program on one Mac left 6 MB under a limit
+  of 4 KiB and 560 MB under the ceiling of 256 MiB. Another disk gives other
+  numbers. Cleanup removes the file.
 
-  A program that shortens the file again between two checks is not noticed. A
-  hard bound needs a volume of fixed size or a virtual machine. **Decide that
-  before running a source nobody has reviewed.**
+  A program that shortens the file again between two checks is not noticed. If
+  it does so after a check and before it is dead, the recorded size can be
+  within the limit although the record says `resource_limit`. A hard bound
+  needs a volume of fixed size or a virtual machine. **Decide that before
+  running a source nobody has reviewed.**
 - **A refused write is not a verdict.** A program that ignores one can still
   exit 0. `scratch_allocated` in the diagnostics gives the disk space behind
   its file.

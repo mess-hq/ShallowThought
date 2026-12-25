@@ -256,8 +256,8 @@ every answer. Active human time was not measured.
   on Linux and macOS. The [wrong answer, interruptions and invalid output](../isolated-runner/README.md#let-the-checker-judge-it)
   were simulated. The programs in this directory never ran in isolation.
   A passing exchange grants no authority. ST.2j.2c still owns the separate
-  grant and draft qualification. Hidden memory, a lost owner and a backend
-  for Linux [remain open](../isolated-runner/README.md#trusted-and-open).
+  grant and draft qualification. Hidden memory, a hard bound on scratch, a
+  lost owner and a backend for Linux [remain open](../isolated-runner/README.md#trusted-and-open).
 - **Real runs happened on macOS arm64 only.** Linux CI replays that recording
   and tests the supervisor with `/bin/sh`. A Go run on Linux is still open.
 - **Three readings of the plan are ours.** Samples that could belong to either

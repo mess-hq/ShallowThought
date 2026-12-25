@@ -26,7 +26,7 @@ use crate::experiment::execution::Phase;
 const SYSTEM: &str = "macOS build 25G342";
 
 /// One exchange as it was observed there, for every host that cannot run it.
-const RECORDED: &[u8] =
+pub(super) const RECORDED: &[u8] =
     include_bytes!("../../../../../../examples/isolated-runner/recorded/exchange.json");
 const RECORDED_SHA256: &str = "ffc4ebcfb9be4153ace9e40db633f7ac65de2d554af1c94fc6551ca543861e4f";
 

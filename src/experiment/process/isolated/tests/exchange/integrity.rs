@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::super::at_least_one;
 use super::assignment::*;
-use super::observed::EARLIER;
+use super::observed::{EARLIER, RECORDED};
 use super::*;
 use crate::experiment::controls::Outcome;
 use crate::experiment::execution::{Phase, Status};

@@ -118,7 +118,8 @@ pub(super) struct Settled {
 }
 
 struct Watched {
-    /// `None` when the leader exited within its limits.
+    /// `None` when the leader exited first. What it left in scratch is still to
+    /// be measured.
     stop: Option<End>,
     usage: Option<Usage>,
     ended: Instant,

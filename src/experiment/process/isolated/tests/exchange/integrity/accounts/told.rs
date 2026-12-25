@@ -16,7 +16,8 @@ pub(super) struct Told {
 }
 
 impl Told {
-    /// The one that was really observed, so its programs were measured.
+    /// One that was really observed, so its programs were measured. The tests
+    /// name its numbers, and a new recording has others.
     pub fn recorded() -> Self {
         Self {
             program: "trial.go",

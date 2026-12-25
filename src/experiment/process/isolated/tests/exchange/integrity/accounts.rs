@@ -114,6 +114,13 @@ fn a_program_that_got_past_its_scratch_limit_reaches_no_verdict() {
     let record = trial(&replay, ZERO);
     assert_eq!(record.status, Status::ResourceLimit);
     assert_eq!(record.stdout, FAILS);
+
+    // It may have shortened the file after the check that stopped it.
+    past.agrees(
+        "trial-1",
+        |d| d.scratch_bytes = Some(0),
+        Outcome::Incomplete,
+    );
 }
 
 /// What a launcher wrote is taken back, so a capture is a program's.
@@ -257,7 +264,10 @@ fn the_cpu_time_of_a_build_can_come_from_its_two_launches() {
 
 #[test]
 fn what_the_runner_really_says_is_accepted_both_ways() {
-    Told::recorded().stands(Outcome::Passed);
+    let mut recorded = Told::recorded();
+    recorded.stands(Outcome::Passed);
+    recorded.bytes = RECORDED.into();
+    recorded.stands(Outcome::Passed);
 
     // Full to the last byte, and a request that the contract's cap narrows.
     let full = Told::simulated(&correct(), |host| {
@@ -279,6 +289,9 @@ fn what_the_runner_really_says_is_accepted_both_ways() {
     let unsealed = Told::simulated("#link exit 0", |_| {});
     unsealed.stands(Outcome::Incomplete);
     assert_eq!(unsealed.build().status, Status::IoError);
+
+    let unmeasured = Told::simulated(&acting("answer; /bin/rm scratch"), |_| {});
+    unmeasured.stands(Outcome::Incomplete);
 
     let uncertain = Told::simulated(&correct(), |host| host.runner.backend().stuck.set(true));
     uncertain.stands(Outcome::Incomplete);
