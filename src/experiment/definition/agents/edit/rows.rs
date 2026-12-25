@@ -130,8 +130,9 @@ fn cut_inline(table: &mut InlineTable, path: &[&str]) -> bool {
 /// parser files the rest of the line under the next key, so a plain removal
 /// would take the previous line's comment and leave the row's own behind.
 struct Gap {
-    /// The rest of the line above. Empty if a comma starts this one, None if
-    /// the row shares its line with an earlier key.
+    /// The rest of the line above. Empty if a comma starts this one. None if
+    /// what follows the row can belong to an earlier key: they share a line,
+    /// or a comma starts this one and a last comma ends the table.
     start: Option<String>,
     above: String,
     after: String,
@@ -171,14 +172,14 @@ impl Gap {
 
     /// What stays between the neighbours once the row is gone.
     fn closed(&self) -> String {
-        // It shares the line with an earlier key, so that line stays whole.
+        // What follows can belong to an earlier key, so it stays whole.
         let Some(start) = &self.start else {
             return self.after.clone();
         };
         let note = apart(&self.above);
 
         match self.after.split_once('\n') {
-            // Only a comma is left on that line. A note moved up beside it
+            // At most a comma is left on that line. A note moved up beside it
             // would pass for a comment on a row added there later.
             Some((_, below)) if start.is_empty() && noted(below) => format!("\n{below}"),
             Some((_, below)) => format!("{start}{note}{below}"),
