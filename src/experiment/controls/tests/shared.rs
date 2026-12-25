@@ -3,6 +3,7 @@
 
 mod held;
 mod integrity;
+mod nesting;
 mod outcomes;
 mod rows;
 
