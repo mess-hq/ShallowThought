@@ -1096,6 +1096,11 @@ claude -p --restricted --safe-mode --tools "" --strict-mcp-config
   --json-schema '{"type":"object","properties":{"claim":{"type":"string"},"source":{"type":"string"}},"required":["claim","source"],"additionalProperties":false}'
 ```
 
+A profile with an [effort](questions.md#choose-a-model-option) adds one pair,
+such as `--effort high`, after the model. The login check stays the same.
+The preview, status and report call it a requested effort, because managed
+settings or an account policy can change what the CLI applies.
+
 [The adapter](../src/experiment/worker/claude.rs) clears the environment.
 It supplies the caller's PATH, HOME and optional absolute
 `CLAUDE_CONFIG_DIR`, a private TMPDIR and fixed

@@ -53,15 +53,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 14 carries the operator file for
-// renewed research grants and the frozen runtime in status snapshots.
+// of a Request, Reply or Snapshot changes. Version 15 lets a Claude launch and
+// the frozen runtime in status snapshots carry a requested effort.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
         return 0;
     }
 
-    14
+    15
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

@@ -521,6 +521,79 @@ class Dispatch(unittest.TestCase):
         if error.exists():
             self.fail(error.read_text())
 
+    def test_one_model_in_two_roles_requests_each_profiles_own_effort(self):
+        lab = self.lab
+        lab.efforted()
+        window = lab.open()
+        draft = window.draft(REVERSAL)
+        grant = window.preview("b")
+        for shown in (
+            "quick · Claude Code · claude-sonnet-4-6 · requested effort low",
+            "careful · Claude Code · claude-sonnet-4-6 · requested effort high",
+            "up to 2 calls",
+        ):
+            self.assertIn(shown, grant)
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+        window.grant(grant)
+        record = lab.assessed(draft)
+        lab.check_wire(record)
+        self.assertEqual([c["role"] for c in lab.calls()], ["propose", "methodology"])
+        self.assertEqual(lab.recipients(), [["claude", "claude-sonnet-4-6"]] * 2)
+        self.assertEqual(lab.efforts(), [["low"], ["high"]])
+
+        # Each call has its own fresh login. Neither saw the option or a prompt.
+        logins = lab.logins()
+        self.assertEqual(len(logins), 2)
+        for login in logins:
+            self.assertFalse([arg for arg in login["arguments"] if "effort" in arg])
+            self.assertEqual(login["stdin"], 0)
+        runtimes = (record["inputs"]["runtime"], record["inputs"]["reviewer"]["runtime"])
+        self.assertEqual([r["provider"]["effort"] for r in runtimes], ["low", "high"])
+        self.assertFalse(any(b"effort" in p.read_bytes() for p in lab.login.glob("*.stdin")))
+
+        # History needs neither the settings nor a CLI, and starts neither.
+        window.close()
+        lab.stop()
+        lab.config.unlink()
+        for cli in ("codex", "claude"):
+            (lab.bin / cli).unlink()
+        back = lab.open(lab.empty)
+        back.enter(draft, "Draft reopened")
+        history = back.enter("v")
+        for shown in ("requested effort low", "requested effort high"):
+            self.assertIn(shown, history)
+        self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 2))
+
+    def test_changing_only_the_effort_voids_the_code_on_screen(self):
+        lab = self.lab
+        lab.efforted()
+        window = lab.open()
+        draft = window.draft(REVERSAL)
+        for change in (dict(quick="max"), dict(careful="medium"), dict(quick=None)):
+            old = window.preview("b")
+            lab.efforted(**change)
+            window.enter(code(old), "settings or preview changed")
+            # The draft kept its own copy, so the file alone moves nothing.
+            self.assertIn("requested effort low", window.preview("b"))
+            window.enter("")
+            lab.efforted()
+
+        # The same model at another effort is another assignment, even when
+        # the settings file has not moved.
+        old = window.preview("b")
+        other = lab.open()
+        other.enter(draft, "Draft reopened")
+        choose(other, "planner", "careful")
+        other.enter("2", "settings saved")
+        window.enter(code(old), "settings or preview changed")
+        self.assertEqual((lab.calls(), lab.checks()), ([], []))
+        new = window.preview("b")
+        self.assertEqual(new.count("requested effort high"), 2)
+        self.assertNotIn("requested effort low", new)
+        window.grant(new)
+        lab.assessed(draft)
+        self.assertEqual(lab.efforts(), [["high"], ["high"]])
+
     def test_ask_and_no_op_change_use_one_call_and_do_not_resample_a_blocker(self):
         lab = self.lab
         lab.mode("causal")

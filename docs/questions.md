@@ -166,6 +166,45 @@ that already names an agent keeps it, whatever you save as defaults.
 Setup never replaces a file it cannot read, one in an earlier format or a
 symlink. Correct the named line, or move the file aside and start again.
 
+### Choose a model option
+
+A profile can request one option from its CLI. Under **More options**, choose
+**4** and the profile. **E** sets the effort for Claude Code and **R** the
+reasoning effort for Codex. Setup offers it only where the exact model has
+confirmed values.
+
+| Provider | Exact model ID | Option | Values |
+| --- | --- | --- | --- |
+| Codex | Any accepted ID | `reasoning_effort` | `low`, `medium`, `high` |
+| Claude Code | `claude-sonnet-4-6`, `claude-opus-4-6` | `effort` | `low`, `medium`, `high`, `max` |
+| Claude Code | `claude-fable-5` | `effort` | `low`, `medium`, `high`, `xhigh`, `max` |
+
+Any other Claude model runs without an effort. A newer version may support
+one, but `tho` refuses the pair until its row is confirmed. Claude Code
+itself [lowers a level that a model lacks](https://code.claude.com/docs/en/model-config#adjust-effort-level)
+without failing, so a wrong pair is refused before it is saved or sent.
+
+- **Enter keeps the current value. `default` clears it.** A cleared option
+  is left out of the file and of the command. `tho` never writes the word
+  `default` or guesses what the CLI does without an option.
+- **Clearing one option leaves the rest.** Other keys and their comments
+  stay as you wrote them. If the cleared key has its own line, comments
+  directly above and beside it go too. One set apart by a blank line stays.
+- **Clear the option before an incompatible model change.** Setup names the
+  conflict and keeps the profile as it was until you do.
+- **A change is a new configuration.** The old rating and note go, open
+  previews expire, and a pool refuses two members that become identical.
+
+Every preview shows the option before you approve. A planning, review or
+research approval covers that exact value. Candidate generation works
+differently: `--allow-provider` accepts the settings file as it stands when
+you submit, so preview again after an edit. The accepted plan and status
+name the level that was requested.
+
+It is only a **request**. Managed settings or an account policy can apply
+another level, and no observation confirms which one ran. A higher level
+promises no better answer, speed or price.
+
 ### Rate, describe and pool profiles
 
 **Rate and describe your profiles.** A profile can carry an optional

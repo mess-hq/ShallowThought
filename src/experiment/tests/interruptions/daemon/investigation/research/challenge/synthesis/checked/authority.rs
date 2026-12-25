@@ -88,10 +88,16 @@ fn a_held_check_cannot_cross_pause_cancel_expiry_or_a_changed_selection() {
             "cancel",
             "expire",
             "settings",
+            "effort",
             "executable",
             "account",
         ] {
-            let f = fixture_for("brief");
+            let f = if action == "effort" {
+                fixture_requesting("brief", "low")
+            } else {
+                fixture_for("brief")
+            };
+
             let root = f.root.path();
             let hold = root.join(format!("hold-{phase}"));
             File::create(&hold).unwrap();
@@ -128,6 +134,11 @@ fn a_held_check_cannot_cross_pause_cancel_expiry_or_a_changed_selection() {
                     .unwrap();
                     "changed"
                 }
+                "effort" => {
+                    // The same profile, model and CLI ask for another level.
+                    fs::write(root.join("operator.toml"), requesting("high")).unwrap();
+                    "changed"
+                }
                 "executable" => {
                     let command = root.join("research-double");
                     let replacement = root.join("replacement");
@@ -144,6 +155,9 @@ fn a_held_check_cannot_cross_pause_cancel_expiry_or_a_changed_selection() {
 
             fs::remove_file(hold).unwrap();
             withheld(&f, &id, phase, &before, reason, count);
+            // Only the turns before the change ran, at the approved level.
+            let earlier = usize::from(action == "effort" && phase == "synthesis") * 3;
+            assert_eq!(efforts(&f), vec!["low"; earlier]);
             owner.stop(&f);
         }
     }
