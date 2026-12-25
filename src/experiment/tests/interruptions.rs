@@ -387,13 +387,21 @@ fn status_reads_a_hot_journal_without_repairing_it() {
     let before = f.snapshot();
     kill(pause(&mut f.cmd("transaction"), "transaction"));
     let rollback = f.database().with_file_name("run.sqlite3-journal");
+    let db = fs::read(f.database()).unwrap();
     let bytes = fs::read(&rollback).unwrap();
     assert_eq!(f.snapshot(), before);
+
+    // Each reader recovers its own copy, but both inspect the same source.
+    let first = Store::open(&f.out, true).unwrap();
+    first.reopen_for_inspection().unwrap();
+    drop(first);
+
     // macOS uses a symlinked temporary parent by default.
     let tmp = f.root.path().join("tmp");
     std::os::unix::fs::symlink(f.root.path(), &tmp).unwrap();
     finish(f.cmd("inspect").env("TMPDIR", tmp), "");
-    assert_eq!(fs::read(rollback).unwrap(), bytes);
+    f.assert_database_unchanged(&db, "hot journal inspection");
+    assert!(fs::read(rollback).unwrap() == bytes, "hot journal changed");
     finish(&mut f.cmd("resume"), "");
     f.calls(&ALL);
 }
