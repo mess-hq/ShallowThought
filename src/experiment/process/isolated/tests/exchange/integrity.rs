@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::super::at_least_one;
 use super::assignment::*;
-use super::observed::RECORDED;
+use super::observed::{EARLIER, RECORDED};
 use super::*;
 use crate::experiment::controls::Outcome;
 use crate::experiment::execution::{Phase, Status};
@@ -196,7 +196,7 @@ fn diagnostics_cannot_describe_another_record_or_contradict_their_own() {
 
     // The same mix-up with each account naming the record it was put beside.
     // Two clean trials look alike, but not in what they measured.
-    let swapped = tampered(RECORDED, |v| {
+    let swapped = tampered(EARLIER, |v| {
         let [first, second] = ["exchange-trial-1", "exchange-trial-2"];
         let mut account = |id: &str| v[id]["recorded"]["runner"]["diagnostics"].take();
         let accounts = [account(first), account(second)];

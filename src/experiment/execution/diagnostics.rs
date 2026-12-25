@@ -74,6 +74,11 @@ pub(in crate::experiment) struct Diagnostics {
     pub effective: Option<Limits>,
     /// Includes a launcher that stopped before its program.
     pub launches: Vec<Launch>,
+    /// What was left after the last program. A file can shrink, so this may be
+    /// less than the size that ended a program at its limit. After an unknown
+    /// cleanup a survivor may still change it. Absent if it could not be
+    /// measured or no launch was attempted. `tho-isolated-2` never reports a
+    /// clean ending without it.
     pub scratch_bytes: Option<u64>,
     /// Disk blocks behind those bytes, in case a program reserved more.
     pub scratch_allocated: Option<u64>,
@@ -86,8 +91,9 @@ impl Diagnostics {
     /// Whether both can be about the same attempt. A record that passes on
     /// its own is still worth no more than the account that comes with it.
     ///
-    /// These are the rules of `tho-isolated-1`, and evidence saved from it has
-    /// to keep passing them. Choose by `record.runner` before adding others.
+    /// These are the rules of `tho-isolated-1` and `tho-isolated-2`, and evidence
+    /// saved from either has to keep passing them. Choose by `record.runner`
+    /// before adding others.
     pub fn agree(&self, record: &Record) -> bool {
         let launched = launched(&self.launches);
         let last = self.launches.last();
@@ -138,8 +144,8 @@ impl Diagnostics {
             && self.effective.is_none_or(|e| e.within(&record.limits));
 
         // Whoever ended by itself kept to its limits, or one of them did not
-        // hold. The supervisor makes sure of time, CPU time and memory. Only
-        // the kernel watches scratch, and on macOS a program can get past it.
+        // hold. The supervisor makes sure of all four. In `tho-isolated-1` it
+        // left scratch to the kernel, and on macOS a program can get past that.
         let allowed = !matches!(record.status, Status::Exit | Status::Signal)
             || self
                 .effective

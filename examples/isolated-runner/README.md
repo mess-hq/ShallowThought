@@ -43,7 +43,9 @@ shows how to make it.
 Another Go build, even of the same release, has another fingerprint and is
 refused. Accepting one is a reviewed change to `pins.json`. So is any change
 to a fixture, a policy file, a limit or a build flag. A change in the code
-that applies them needs a new runner version instead.
+that applies them needs a new runner version instead. `tho-isolated-2` is the
+first that stops a program over its scratch limit. `tho-isolated-1` only
+measured the file afterwards.
 
 ## Let the checker judge it
 
@@ -121,8 +123,10 @@ system or control for a program that ran, the screen claims no boundary for
 any.
 
 The recording stands for the boundary as reviewed today. A test compares it
-with [pins.json](pins.json), so a reviewed change there needs a new one. The
-old file would still replay with its own digest.
+with [pins.json](pins.json), so a reviewed change there needs a new one. The old
+file still replays with its own digest, as the
+[one from `tho-isolated-1`](../../src/experiment/process/isolated/tests/exchange/saved/isolated-1.json)
+does in a test.
 
 The wrong answer, the interruptions and the invalid output come from
 [shell doubles](../../src/experiment/process/isolated/tests/exchange/decisions.rs)
@@ -182,7 +186,7 @@ limit catches a program that uses too much, **not one that hides it**. See
 | --- | --- | --- |
 | Files, network, processes, exec, signals, system calls, names, arguments and environment of others | Kernel, Seatbelt | The operation fails. The program may go on. |
 | Memory the program maps | Kernel, whole MiB, rounded down | `resource_limit` |
-| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks | The write fails. `resource_limit` if the signal ends the program. Appending can [get past it](#trusted-and-open). |
+| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks. Supervisor, every 5 ms and at exit | The write fails. `resource_limit` if the signal ends the program or if appending [got past the kernel](#trusted-and-open). |
 | CPU | Supervisor, every 5 ms and at exit | `resource_limit` |
 | Descriptors | Kernel, 256 | The call fails. |
 | Wall time, shared deadline | Supervisor, every 5 ms | `timeout` |
@@ -191,6 +195,8 @@ limit catches a program that uses too much, **not one that hides it**. See
 Limits cover a whole build. The linker gets what the compiler left of the
 CPU, scratch and output budgets. `processes` must be 1. Any other value is
 refused, because the boundary would enforce something else than it states.
+An attempt whose CPU time, memory or scratch cannot be measured is an
+`io_error`.
 The [policy](../../src/experiment/process/isolated/policy.rs) also caps what a
 request may ask for at 5 minutes, 10 CPU minutes, 4 GiB and 256 MiB of scratch.
 
@@ -208,6 +214,7 @@ policy is in force. It does not try every rule again.
 | Filling 128 MiB under a limit of 64 and unmapping most of each block | **not stopped**, observed | unavailable |
 | `fork`, replacing the image, protecting memory and reserving disk space denied | observed | unavailable |
 | CPU, wall, memory, scratch and output limits | observed | wall, scratch and output simulated, CPU and memory from scripted readings |
+| Appending past the kernel's scratch limit | observed | the kernel stops it, simulated |
 | Cancel a build and a run, then reuse | observed | simulated |
 | Cancel with a child of the program present | simulated, `fork` is denied for real | simulated |
 | No sandbox on this host, so nothing starts | observed for a build | observed for a build |
@@ -250,10 +257,11 @@ demonstration has passed. The runner itself does not, so another caller has to.
   virtual machine. **Decide that before running a source nobody has
   reviewed.**
 - **The host process must survive.** If it is killed, macOS keeps the
-  program running, still confined but without its CPU and wall limits, and
-  no record is written. The kernel's own CPU limit does not help: it sends
-  one signal, and Go programs ignore it. Settle this too before running a
-  source nobody has reviewed. The owner in 2c must:
+  program running, still confined but without its CPU and wall limits. Nobody
+  measures its scratch either, so it can fill the disk by appending. No record
+  is written. The kernel's own CPU limit does not help: it sends one signal,
+  and Go programs ignore it. Settle this too before running a source nobody
+  has reviewed. The owner in 2c must:
   1. Save its intent and the path of `Runner::home` before the first launch.
      A new runner gets another directory, so the path cannot be worked out
      later.
@@ -286,12 +294,21 @@ demonstration has passed. The runner itself does not, so another caller has to.
   in the user's `~/Library/Logs/DiagnosticReports`, written by macOS.
 - **CPU can overshoot** by about 5 ms on each processor. Threads are not
   counted, only processes.
-- **The scratch limit can be passed.** On macOS nothing stops a program that
-  opens its file again to append before each write. One left 15,000 bytes
-  under a limit of 8,192 and exited with 0. The checker sees the size in the
-  diagnostics and refuses to decide, but the disk is not protected and that
-  evidence is not saved. Settle this too before running a source nobody has
-  reviewed.
+- **Scratch can overshoot.** macOS compares its limit with the offset of a
+  descriptor, and appending writes elsewhere. A program gets past it by opening
+  the file again or seeking back before each write. The supervisor stops it at
+  the next check and the record says `resource_limit`, whatever the program
+  would have exited with. Until then the disk takes what it writes, and a write
+  that has begun still finishes. Checked at this rate outside the runner, C
+  programs on one Mac left up to 6 MB under a limit of 4 KiB. Under the ceiling
+  of 256 MiB one thread left 560 to 805 MB, and 16 threads on a busy machine
+  1.9 GB. None of this is a worst case. Cleanup removes the file.
+
+  A program that shortens the file again between two checks is not noticed. If
+  it does so after a check and before it is dead, the recorded size can be
+  within the limit although the record says `resource_limit`. A hard bound
+  needs a volume of fixed size or a virtual machine. **Decide that before
+  running a source nobody has reviewed.**
 - **A refused write is not a verdict.** A program that ignores one can still
   exit 0. `scratch_allocated` in the diagnostics gives the disk space behind
   its file.

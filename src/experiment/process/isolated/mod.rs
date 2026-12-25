@@ -13,6 +13,7 @@ mod confine;
 mod phase;
 mod policy;
 mod runner;
+mod scratch;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod seatbelt;
 mod streams;

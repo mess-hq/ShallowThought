@@ -1,11 +1,16 @@
 //! How each ending and each limit is recorded, for both phases.
 
+use std::fs;
 use std::time::Duration;
 
+use super::super::Control;
 use super::super::backend::Usage;
+use super::super::phase::{Admitted, Attempt, Step};
 use super::double::Bench;
 use super::{CLEAN, at_least_one, ending};
-use crate::experiment::execution::{Cleanup, Status};
+use crate::experiment::bundle::digest;
+use crate::experiment::execution::diagnostics::Boundary;
+use crate::experiment::execution::{Cleanup, Phase, Status};
 
 const CONFIRMED: Cleanup = Cleanup::Confirmed;
 const LIMITED: (Status, Option<u32>, Cleanup) = (Status::ResourceLimit, None, CONFIRMED);
@@ -250,4 +255,135 @@ fn the_kernel_bounds_scratch_for_the_whole_phase() {
     assert_eq!(ending(&built.record), LIMITED);
     assert_eq!(built.evidence.launches.len(), 2);
     assert_eq!(built.evidence.scratch_bytes, Some(1000));
+}
+
+/// macOS compares this limit with the offset of the descriptor, and appending
+/// starts elsewhere. Linux stops the same programs itself.
+#[test]
+fn appending_past_the_scratch_limit_is_no_clean_exit() {
+    let append =
+        |ending: &str| format!("for i in 1 2 3; do printf '%0600d' 0 >> scratch; done; {ending}");
+    let endings = ["exit 0", "exit 3", "kill -TERM $$"].map(append);
+    let mut bench = Bench::new(&endings.each_ref().map(String::as_str));
+
+    for (i, source) in endings.iter().enumerate() {
+        let artifact = bench.artifact(&format!("b{i}"), source);
+        bench.limits.scratch_bytes = at_least_one(1000);
+        let ran = bench.run(&format!("r{i}"), &artifact, "{}");
+        assert_eq!(ending(&ran.record), LIMITED, "{source}");
+        assert_eq!(ran.evidence.launches[0].end, "scratch limit exceeded");
+        assert!(ran.evidence.scratch_bytes.unwrap() >= 1000);
+        bench.limits.scratch_bytes = at_least_one(1 << 20);
+    }
+
+    // The last byte of the limit is still the program's.
+    let artifact = bench.artifact("exact", &endings[0]);
+    bench.limits.scratch_bytes = at_least_one(1800);
+    let ran = bench.run("full", &artifact, "{}");
+    assert_eq!(ending(&ran.record), CLEAN);
+    assert_eq!(ran.evidence.scratch_bytes, Some(1800));
+}
+
+/// Waiting for its exit would leave the disk to the program until then.
+#[test]
+fn a_program_past_its_scratch_limit_does_not_run_on() {
+    let source = "for i in 1 2 3; do printf '%0600d' 0 >> scratch; done; exec /bin/sleep 60";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    bench.limits.scratch_bytes = at_least_one(1000);
+    let ran = bench.run("r1", &artifact, "{}");
+    assert_eq!(ending(&ran.record), LIMITED);
+    assert_eq!(ran.evidence.launches[0].end, "scratch limit exceeded");
+}
+
+#[test]
+fn both_launches_of_a_build_are_held_to_one_scratch_limit() {
+    let append = |file: &str| format!("for i in 1 2 3; do printf '%0300d' 0 >> {file}; done");
+    let compile = format!("#compile {}; exit 0", append("main.a"));
+    // 900 bytes each. Neither launch exceeds the limit alone.
+    let link = format!("{compile}\n#link {}; exit 0", append("linked"));
+    let mut bench = Bench::new(&[&compile, &link]);
+
+    for (attempt, source, limit, launches) in [("b1", &compile, 800, 1), ("b2", &link, 1300, 2)] {
+        bench.limits.scratch_bytes = at_least_one(limit);
+        let built = bench.build(attempt, source);
+        assert_eq!(ending(&built.record), LIMITED, "{source}");
+        assert!(built.artifact.is_none());
+        assert_eq!(built.evidence.launches.len(), launches);
+        assert!(built.evidence.scratch_bytes.unwrap() >= limit);
+    }
+}
+
+/// Nobody can say that such a program kept to its limit.
+#[test]
+fn scratch_that_cannot_be_measured_is_no_clean_exit() {
+    for ends in ["exit 0", "exec /bin/sleep 60"] {
+        let source = format!("/bin/rm scratch; {ends}");
+        let mut bench = Bench::new(&[&source]);
+        let artifact = bench.artifact("b1", &source);
+        let ran = bench.run("r1", &artifact, "{}");
+        assert_eq!(ending(&ran.record), (Status::IoError, None, CONFIRMED));
+        assert_eq!(ran.evidence.scratch_bytes, None);
+        let reason = ran.evidence.reason.unwrap();
+        assert!(reason.contains("cannot measure scratch"), "{reason}");
+    }
+}
+
+/// The size on record is the one that was held to the limit. A file that is
+/// lost afterwards takes nothing away from it.
+#[test]
+fn a_clean_exit_states_the_scratch_it_was_checked_with() {
+    let source = b"echo used > scratch";
+    let bench = Bench::new(&[]);
+    let control = Control {
+        cancel: &bench.cancel,
+        deadline: bench.deadline,
+    };
+    let admitted = Admitted {
+        limits: bench.limits,
+        boundary: Boundary::default(),
+    };
+    let runner = &bench.runner;
+    let mut attempt = Attempt::open(
+        runner.backend(),
+        &control,
+        Phase::Run,
+        admitted,
+        runner.home(),
+    )
+    .unwrap();
+    attempt.put("built", source).unwrap();
+    let last = attempt.launch(Step {
+        name: "artifact",
+        program: attempt.dir().join("built"),
+        sha256: &digest(source),
+        origin: "artifact",
+        args: vec![],
+        writable: "scratch",
+        library: None,
+        stdin: None,
+    });
+    fs::remove_file(attempt.dir().join("scratch")).unwrap();
+
+    let outcome = attempt.finish(last);
+    assert_eq!(outcome.observation.status, Status::Exit);
+    assert_eq!(outcome.evidence.scratch_bytes, Some(5));
+    assert!(outcome.evidence.scratch_allocated.is_some());
+}
+
+/// Until its group is gone, a program that has exited can leave a child that is
+/// still writing. The verdict and the size on record both wait for that.
+#[test]
+fn scratch_is_measured_only_after_the_group_is_gone() {
+    let source = "echo used > scratch";
+    let mut bench = Bench::new(&[source]);
+    let artifact = bench.artifact("b1", source);
+    bench.runner.backend().late.set(true);
+
+    for (attempt, limit, expected) in [("r1", 10, CLEAN), ("r2", 9, LIMITED)] {
+        bench.limits.scratch_bytes = at_least_one(limit);
+        let ran = bench.run(attempt, &artifact, "{}");
+        assert_eq!(ending(&ran.record), expected);
+        assert_eq!(ran.evidence.scratch_bytes, Some(10));
+    }
 }

@@ -44,6 +44,7 @@ pub(super) const CEILINGS: [(&str, u64); 4] = [
 /// Who holds a workload to each part of the boundary.
 pub(super) fn controls() -> Vec<Control> {
     let sampled = format!("supervisor, every {} ms and at exit", TICK.as_millis());
+    let scratch = format!("kernel, one writable file under RLIMIT_FSIZE, and {sampled}");
     [
         ("files", KERNEL),
         ("network", KERNEL),
@@ -54,7 +55,7 @@ pub(super) fn controls() -> Vec<Control> {
         ("system calls", KERNEL),
         ("descriptors", "kernel, RLIMIT_NOFILE"),
         ("memory", "kernel, fatal limit on what the program maps"),
-        ("scratch", "kernel, one writable file under RLIMIT_FSIZE"),
+        ("scratch", &scratch),
         ("cpu", &sampled),
         ("wall", &sampled),
         ("output", "supervisor, bounded capture"),
