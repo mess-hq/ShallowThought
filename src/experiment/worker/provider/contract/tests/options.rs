@@ -11,8 +11,12 @@ type Choice = (&'static str, &'static [&'static str]);
 const REASONING: Choice = ("reasoning_effort", &["low", "medium", "high"]);
 const FOUR: Choice = ("effort", &["low", "medium", "high", "max"]);
 
+/// One exact model with the choices it takes. With an empty list it still
+/// runs, but only without an option.
+type Row = (Provider, &'static str, &'static [Choice]);
+
 /// What each exact model takes, stated apart from the adapter.
-const SUPPORTED: [(Provider, &str, &[Choice]); 11] = [
+const SUPPORTED: [Row; 11] = [
     (Provider::Codex, "test-model", &[REASONING]),
     (Provider::Codex, "claude-fable-5", &[REASONING]),
     (Provider::Claude, "claude-sonnet-4-6", &[FOUR]),
@@ -106,18 +110,102 @@ fn an_exact_model_takes_only_its_confirmed_values() {
     }
 }
 
-/// Setup gives N, M, C and T to every profile. A clash hides an option.
-#[test]
-fn every_option_of_one_cli_has_its_own_key_and_letter() {
-    for provider in [Provider::Codex, Provider::Claude, Provider::Echo] {
-        let mut seen: Vec<_> = ["n", "m", "c", "t"].to_vec();
+/// The registered options that no exact model above is stated to take. The
+/// other tests only try stated models, so they would pass over these.
+fn uncovered(rows: &[Row]) -> Vec<String> {
+    let mut missing = Vec::new();
 
+    for provider in Provider::value_variants() {
         for setting in provider.info().options {
-            assert!(!seen.contains(&setting.letter), "{}", setting.key);
-            assert!(!seen.contains(&setting.key), "{}", setting.key);
-            seen.extend([setting.letter, setting.key]);
+            let stated = rows.iter().filter(|(owner, ..)| owner == provider);
+            let mut choices = stated.flat_map(|(_, _, choices)| *choices);
+
+            if !choices.any(|(key, values)| *key == setting.key && !values.is_empty()) {
+                missing.push(format!("{} {}", provider.info().name, setting.key));
+            }
         }
     }
+
+    missing
+}
+
+#[test]
+fn every_registered_option_has_a_confirmed_model_of_its_own() {
+    let missing = uncovered(&SUPPORTED);
+    assert!(
+        missing.is_empty(),
+        "state a model with its values for: {missing:?}"
+    );
+}
+
+#[test]
+fn a_negative_empty_or_foreign_row_covers_no_option() {
+    let mut rows = SUPPORTED.to_vec();
+    rows.retain(|(provider, _, choices)| *provider != Provider::Claude || choices.is_empty());
+    assert!(rows.iter().any(|(owner, ..)| *owner == Provider::Claude));
+    assert_eq!(uncovered(&rows), ["claude effort"]);
+
+    rows.push((Provider::Claude, "claude-sonnet-4-6", &[("effort", &[])]));
+    rows.push((Provider::Claude, "claude-opus-4-6", &[REASONING]));
+    rows.push((Provider::Codex, "test-model", &[FOUR]));
+    assert_eq!(uncovered(&rows), ["claude effort"]);
+
+    rows.push((Provider::Claude, "claude-opus-4-6", &[FOUR]));
+    assert!(uncovered(&rows).is_empty());
+}
+
+/// Setup gives N, M, C and T to every profile. A clash hides an option, and
+/// so does a letter that setup's own reading of an answer never yields.
+fn hidden(options: &[Setting]) -> Option<&'static str> {
+    let mut seen: Vec<_> = ["n", "m", "c", "t"].to_vec();
+
+    for setting in options {
+        let typed = setting.letter.trim().to_ascii_lowercase();
+
+        // An empty answer goes back.
+        if typed.is_empty() || typed != setting.letter {
+            return Some(setting.key);
+        }
+
+        if seen.contains(&setting.letter) || seen.contains(&setting.key) {
+            return Some(setting.key);
+        }
+
+        seen.extend([setting.letter, setting.key]);
+    }
+
+    None
+}
+
+#[test]
+fn every_option_of_one_cli_has_its_own_key_and_letter() {
+    for provider in Provider::value_variants() {
+        assert_eq!(hidden(provider.info().options), None, "{provider:?}");
+    }
+}
+
+#[test]
+fn an_option_that_setup_could_not_open_is_refused() {
+    let declared = |key, letter| Setting {
+        key,
+        letter,
+        ..Provider::Claude.info().options[0]
+    };
+
+    for letter in ["n", "m", "c", "t", "E", "C", "", " e"] {
+        let options = [declared("first", "f"), declared("wrong", letter)];
+        assert_eq!(hidden(&options), Some("wrong"), "{letter:?}");
+    }
+
+    for (key, letter) in [("second", "f"), ("first", "s")] {
+        let options = [declared("first", "f"), declared(key, letter)];
+        assert_eq!(hidden(&options), Some(key), "{key} {letter}");
+    }
+
+    assert_eq!(
+        hidden(&[declared("first", "f"), declared("second", "s")]),
+        None
+    );
 }
 
 /// Every value of every option reaches the command and the text that a

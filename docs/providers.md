@@ -577,7 +577,8 @@ declaration, so none of them needs a change.
 1. **Values.** Beside the adapter, define an enum and one
    [`Setting`](../src/experiment/worker/provider/options.rs): its key, setup
    letter, label, display phrase and the values confirmed for an exact model
-   ID. Avoid the letters N, M, C and T, which every profile uses. Match whole
+   ID. Declare the letter in lowercase, because setup lowercases the answer.
+   Avoid N, M, C and T, which every profile uses. Match whole
    IDs from the CLI's published table. A prefix says nothing about a new
    version. Saved evidence is checked against the same rows, so add to them
    but never remove one. To retire a level, refuse it for new launches.
@@ -604,7 +605,9 @@ declaration, so none of them needs a change.
    the record, previews and status include it.
 6. **Tests.** Add the key and its values to each exact model in the
    [option contract](../src/experiment/worker/provider/contract/tests/options.rs)
-   and state its native arguments. The contract tries every value. It fails
+   and state its native arguments. Every registered option needs at least one
+   model with values there, stated for its own provider. Until then the suite
+   fails and names it. The contract tries every value. It also fails
    if a layer drops the option, a preview omits it, a login check receives it
    or any other argument changes. Pin a saved record from before the change
    and never regenerate it.
