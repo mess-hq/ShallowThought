@@ -72,6 +72,21 @@ pub(super) fn freeze_as(
     prefix: &str,
 ) -> Result<Evidence, Error> {
     let mut runs = 0;
+    freeze_with(controls, pins, program, |phase| match phase {
+        Phase::Build => build.into(),
+        Phase::Run => {
+            runs += 1;
+            format!("{prefix}-trial-{runs}")
+        }
+    })
+}
+
+pub(super) fn freeze_with(
+    controls: &[Control<'_>],
+    pins: Pins,
+    program: (&str, &str),
+    fresh: impl FnMut(Phase) -> String,
+) -> Result<Evidence, Error> {
     Evidence::freeze(
         suite(controls)?,
         1,
@@ -80,13 +95,7 @@ pub(super) fn freeze_as(
         },
         pins,
         [program],
-        |phase| match phase {
-            Phase::Build => build.into(),
-            Phase::Run => {
-                runs += 1;
-                format!("{prefix}-trial-{runs}")
-            }
-        },
+        fresh,
     )
 }
 

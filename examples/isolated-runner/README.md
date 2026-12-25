@@ -233,6 +233,63 @@ distributions turn off. Containers would work on both systems and add a
 privileged daemon and an image to trust. Seatbelt was the smallest option
 that could be tried out on a machine at hand.
 
+## After the owner dies
+
+**Recovery.** The [test owner](../../src/experiment/process/isolated/tests/exchange/recovery.rs)
+uses a private SQLite journal outside the runner tree. Drop the observer
+after the build and the check still finishes. Two fresh processes replay
+the same 2/2 from one bundle. In a second test, kill the owner with
+`SIGKILL` after the second trial has been reaped, before its receipt is
+durable. The owner really dies. The workloads are fixed shell doubles.
+
+```sh
+cargo test --locked --lib experiment::process::isolated::tests::exchange::recovery -- --nocapture
+```
+
+```text
+x-build · completed · record verified
+x-trial-1 · completed · record verified
+x-trial-2 · launch recorded · no completion record
+x-trial-3 · never started
+Cleanup unconfirmed · new work blocked · simulated
+4 starts before reopen · 4 after both reopens · late receipt refused
+```
+
+The compiler and linker account for two starts. The journal keeps the
+assignment, owner, deadline, private home, dispatches, groups and exact
+records with their digests and diagnostics. An intent alone can mean a
+process survived between spawn and the group checkpoint. Reopening
+signals nothing, deletes nothing and cannot restore an artifact handle.
+A missing receipt leaves the verdict open. A recorded `uncertain` can
+still leave a complete bundle showing an earlier mismatch.
+
+The owner lock must be free and the history intact. Independent confirmation
+that all processes and private files are gone (simulated here) can clear
+the cleanup hold for that exact history. Even unused reservations stay
+spent. A new assignment needs fresh IDs and its own budget. The journal
+assumes a trusted local directory.
+
+**Containment.** [Earlier observations](#what-was-shown-where) leave saved
+draft execution **on hold**. This rehearsal measures no isolation.
+
+| Resource | macOS after owner loss | Linux |
+| --- | --- | --- |
+| Memory | The kernel mapping limit remains. Partial unmaps and queued messages can escape accounting. | No backend. Scripted readings only. |
+| Scratch | The kernel file limit remains. Appends can bypass it and the supervisor's 5 ms checks stop. | The kernel stopped appends in a double. No confined bound demonstrated. |
+| CPU and wall time | Both depend on the supervisor. Neither deadline is enforced after death. | Scripted CPU and simulated timeout only. |
+| Cleanup | Seatbelt remains, but nobody guarantees group termination, reaping or file removal. Group numbers can be reused. | Simulated cleanup only. |
+
+Next, on one local Linux test host with delegated cgroups, user namespaces
+and a size-limited scratch volume, try only reviewed resource probes. Put
+the limits and an independent timer outside the owner before launch. Kill
+the owner on both sides of the group checkpoint. Require external readings
+within the declared memory, scratch, cumulative CPU and wall budgets, an
+empty group and no private files left. Each enabled platform still needs a
+reviewed boundary, including process visibility, and proof of those bounds
+through owner loss. A [separate transactional grant](../../docs/providers.md#review-a-frozen-proposal)
+must bind the current decision, preparation, submission, manifest, runner
+and budget before any saved draft can run.
+
 ## Trusted and open
 
 You trust the macOS kernel, `sandbox-exec`, `taskpolicy`, the pinned Go
@@ -261,24 +318,16 @@ demonstration has passed. The runner itself does not, so another caller has to.
   measures its scratch either, so it can fill the disk by appending. No record
   is written. The kernel's own CPU limit does not help: it sends one signal,
   and Go programs ignore it. Settle this too before running a source nobody
-  has reviewed. The owner in 2c must:
-  1. Save its intent and the path of `Runner::home` before the first launch.
-     A new runner gets another directory, so the path cannot be worked out
-     later.
-  2. Add the process group at [`Event::Started`](../../src/experiment/process/isolated/backend.rs)
-     and cancel if that fails.
-  3. Treat an intent without a record as uncertain. A survivor is a process
-     whose path lies in the saved directory, also if no group was saved.
-     `proc_pidpath` gives that path. `ps` shows only `./program`.
+  has reviewed. The [recovery test](#after-the-owner-dies) saves intent
+  before dispatch and the group at [`Event::Started`](../../src/experiment/process/isolated/backend.rs).
+  A saved path or group alone cannot establish who owns a survivor.
 - **The host has two duties of its own.** The [host in the test](../../src/experiment/process/isolated/tests/exchange.rs)
   checks every assigned ID with `Runner::unused` before the first launch. It
   also dispatches nothing more once a program could not be disposed of,
-  because the runner does not learn of that. 2c needs both.
+  because the runner does not learn of that.
 - **A runner remembers only while it lives.** Its spent attempt IDs and the
-  block after an uncertain ending are gone with it. 2c must save both. The
-  diagnostics give the process group and the names of the directories left
-  behind. A group ID can be reused, so compare the path as above before
-  signalling one.
+  block after an uncertain ending are gone with it. Only the test owner
+  above has a durable record of both.
 - **Other processes can be watched.** Go timers need event queues, and those
   also report which process IDs exist and when they fork, start a program,
   end and with what status. Names, arguments and environments stay hidden.

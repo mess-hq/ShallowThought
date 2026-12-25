@@ -79,6 +79,39 @@ impl Evidence {
         self.manifest.index.attempts()
     }
 
+    /// The private runner rehearsal needs the assignment before it has a
+    /// bundle. Keep the raw control inputs, including their exact spelling.
+    #[cfg(test)]
+    pub fn frozen(&self, pins: &Pins, source: &str) -> Result<String, Error> {
+        let index = &self.manifest.index;
+
+        if index.pins != *pins
+            || !matches!(&index.programs[..], [p] if p.source_sha256 == digest(source.as_bytes()))
+        {
+            return Err(Error::Inconsistent("different host or program".into()));
+        }
+
+        Ok(serde_json::to_string(&self.manifest)?)
+    }
+
+    #[cfg(test)]
+    pub fn from_frozen(text: &str) -> Result<Self, Error> {
+        let manifest: Manifest = serde_json::from_str(text)?;
+        let controls = manifest.suite.for_format(&manifest.format)?;
+        manifest.check(&controls)?;
+        let manifest_sha256 = manifest.sha256()?;
+
+        if manifest_sha256 != digest(text.as_bytes()) {
+            return Err(Error::Inconsistent("changed frozen manifest".into()));
+        }
+
+        Ok(Self {
+            manifest,
+            manifest_sha256,
+            controls,
+        })
+    }
+
     /// The host callback returns one exact record, including on refusal or
     /// uncertain cleanup. Only the current input belongs on the child's stdin.
     pub fn submit<E: From<Error>, T: Into<Delivery>>(
