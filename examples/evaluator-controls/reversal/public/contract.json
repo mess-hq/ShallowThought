@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "checks": [
+    {"name": "reversal_valid"},
+    {"name": "first_item_preserved"},
+    {"name": "universal_claim"}
+  ]
+}

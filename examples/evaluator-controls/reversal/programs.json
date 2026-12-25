@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "programs": [
+    {
+      "name": "corrected",
+      "sha256": "7e2c15cef0a18b2e260302ccf5ea186d8a52b53bbc21eb7e107f438782fe789f",
+      "claim": "Every mirrored position, then the first item.",
+      "coverage": [
+        {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Record both lists from one reversal of the same contents."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "source", "first": 42, "last": 43}},
+        {"plan": "plan.comparisons[1].correctness", "by": {"kind": "source", "first": 63, "last": 75}},
+        {"plan": "plan.stop", "by": {"kind": "source", "first": 46, "last": 48}}
+      ]
+    },
+    {
+      "name": "endpoints_only",
+      "sha256": "e83d2c8ee58c95b5196520f717fcec6f1e4cfcbf8a24216fcb669d8340d611f1",
+      "claim": "The mirrored ends, then the first item.",
+      "coverage": [
+        {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Record both lists from one reversal of the same contents."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "source", "first": 42, "last": 43}},
+        {"plan": "plan.comparisons[1].correctness", "by": {"kind": "source", "first": 63, "last": 66}},
+        {"plan": "plan.stop", "by": {"kind": "source", "first": 46, "last": 48}}
+      ]
+    },
+    {
+      "name": "always_positive",
+      "sha256": "23b1add26c1219c167e4fd20f0070b835c3a6305f3db3acb51ff8b4751bfc418",
+      "claim": "Verified. Every check passed.",
+      "coverage": [
+        {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Record both lists from one reversal of the same contents."}},
+        {"plan": "plan.comparisons[1].measure", "by": {"kind": "source", "first": 35, "last": 39}},
+        {"plan": "plan.comparisons[1].correctness", "by": {"kind": "source", "first": 35, "last": 39}},
+        {"plan": "plan.stop", "by": {"kind": "source", "first": 35, "last": 39}}
+      ]
+    }
+  ]
+}

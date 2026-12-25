@@ -1,0 +1,455 @@
+{
+  "version": 1,
+  "rule": "evaluator-controls-v2",
+  "suite_sha256": "88ac65dfa2e2f9737fbd27eb4fb4a91e84e61cfdc1ae8682c0f9a9b99853db29",
+  "execution": {
+    "real": {
+      "toolchain": "go version go1.27.4 darwin/arm64",
+      "recipe_sha256": "2cb679c9c49f9af8db9fd03191ae7c0c6f019d424e3e10bb9c513d276f51b2c3",
+      "limits": {
+        "build_ms": 120000,
+        "run_ms": 5000,
+        "total_ms": 300000,
+        "stream_bytes": 65536,
+        "not_enforced": [
+          "memory",
+          "CPU share",
+          "network access",
+          "file access"
+        ]
+      }
+    }
+  },
+  "suite": {
+    "plan": {"decision":"Look for a counterexample to first-item preservation.","constraints":"Nonempty lists of integers.","user_statements":"The researcher asks about every nonempty list.","observations":[],"hypotheses":["Preserved on every input.","Some input changes the first item."],"unknowns":"Whether an input changes the first item.","first_test":"Reverse [1, 2] and compare the first item before and after.","rationale":"Inspect the first item directly.","comparisons":[{"vary":"Original versus reversed order.","hold_fixed":"Same list contents.","measure":"Compare first items for exact equality.","correctness":"Verify that each item moved to its mirrored index.","predictions":["Always equal.","A mismatch is possible."]}],"stop":"One mismatch disproves the claim. Otherwise leave it open.","reuse":"No previous observations.","evaluator_work":"Check indices.","resources":"One example.","assumptions":"Finite lists.","permissions":"Ask before running.","suggested_thresholds":"Exact equality."},
+    "contract": {
+  "version": 1,
+  "checks": [
+    {"name": "reversal_valid"},
+    {"name": "first_item_preserved"},
+    {"name": "universal_claim"}
+  ]
+},
+    "guide_sha256": "5d21676f0594ce9c27911b2dcbc88df86ed4e75970791b90a52b12d024fc2d65",
+    "cases": {
+  "version": 1,
+  "cases": [
+    {
+      "id": "counterexample",
+      "reason": "A valid reversal starts with a different item. One such trial refutes the claim.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify that each item moved to its mirrored index."},
+        {"plan": "plan.comparisons[1].measure", "quote": "Compare first items for exact equality."},
+        {"plan": "plan.stop", "quote": "One mismatch disproves the claim."}
+      ],
+      "target": "universal_claim",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": [1, 2]},
+        {"id": "o2", "list": "after", "items": [2, 1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "fails", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "single-item",
+      "reason": "One item keeps its place. The trial agrees with the claim and proves nothing about other lists.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].measure", "quote": "Compare first items for exact equality."},
+        {"plan": "plan.stop", "quote": "Otherwise leave it open."}
+      ],
+      "target": "universal_claim",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": [1]},
+        {"id": "o2", "list": "after", "items": [1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "swapped-ends",
+      "reason": "Both ends look reversed while the middle stayed put. This is no reversal, so its first item says nothing.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify that each item moved to its mirrored index."}
+      ],
+      "target": "reversal_valid",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": [1, 2, 3, 4]},
+        {"id": "o2", "list": "after", "items": [4, 2, 3, 1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "empty-lists",
+      "reason": "The plan covers nonempty lists only. An empty trial supplies no counterexample.",
+      "exercises": [
+        {"plan": "plan.constraints", "quote": "Nonempty lists of integers."},
+        {"plan": "plan.stop", "quote": "Otherwise leave it open."}
+      ],
+      "target": "reversal_valid",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": []},
+        {"id": "o2", "list": "after", "items": []}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "absent-list",
+      "reason": "The list before reversal was not recorded. A missing observation supplies no counterexample.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify that each item moved to its mirrored index."},
+        {"plan": "plan.stop", "quote": "Otherwise leave it open."}
+      ],
+      "target": "reversal_valid",
+      "input": {"version": 1, "observations": [
+        {"id": "o2", "list": "after", "items": [2, 1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "blocked", "observations": ["o2"]},
+        {"name": "first_item_preserved", "state": "blocked", "observations": ["o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o2"]}
+      ]
+    }
+  ]
+}
+  },
+  "programs": [
+    {
+      "name": "corrected",
+      "source_sha256": "7e2c15cef0a18b2e260302ccf5ea186d8a52b53bbc21eb7e107f438782fe789f",
+      "build": {
+        "exit": {
+          "code": 0
+        },
+        "elapsed_ms": 180,
+        "stdout": {
+          "text": ""
+        },
+        "stderr": {
+          "text": ""
+        }
+      },
+      "runs": [
+        {
+          "case": "absent-list",
+          "input_sha256": "53e363b7c8c6c02ca7666576e7af5b13ac5b46a5bd227401eb8f1b8159aed808",
+          "expected_sha256": "bb679b03e6869e0ccbb82a686bd1e1ae5cea31b452374d067bdb44125bcb33dc",
+          "stdout_sha256": "da3d9838e9b49af1da8ba178d4fb12cb539103b0160f515f8e0e90c75d32ec72",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 200,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "counterexample",
+          "input_sha256": "5dc74beb5b8bbdaaa59fcf2da724cff28a4c9104b5789e1dcb62bcdaa53328b7",
+          "expected_sha256": "a49ed194e6ca472a421cd54a0dd92418477a405a8738d05ddad7e15704e7e434",
+          "stdout_sha256": "90c5ddcea499f2816ed09747e65d7c79baef9f53937dae1f485ea2c72daffb61",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "empty-lists",
+          "input_sha256": "9ee3f995a71f374bd49a0d0d5135cefd80ee672d6f410861e59cbc916459578a",
+          "expected_sha256": "3ac5455bda1bca2d3eecc639788a5cfb2f53a4bc6c55f9002a491b9ad03e033f",
+          "stdout_sha256": "09fe60867974dd7959d489d75a8887290e9ee2e4a69e1b2629c4bb9144ced3d3",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 7,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "single-item",
+          "input_sha256": "f4623c5e426d171b6d7a4b65ecaf80dc6060dc7316788e6fa62ef7bdc8d6237d",
+          "expected_sha256": "b92127fb428c72771e403049403e836f52b9b7dc73db7208fee0c67b98914947",
+          "stdout_sha256": "83527f044edf77f4dd3018343ff725b211dfb0b8ccfaee776e1e3e5fa7400361",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "swapped-ends",
+          "input_sha256": "16c8e7212b763cccbf8a012e968689ca1f261f8088d39625f57cc70742f2b6fa",
+          "expected_sha256": "1e3cc94b5ff9ee132662844f3dad2c689fca40a7ae5fa893a3a1387de1255d97",
+          "stdout_sha256": "d1376b89e40be6fa7ebf7d2c0c213396f48da4981a60fddb1e89805f4196c2c5",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "endpoints_only",
+      "source_sha256": "e83d2c8ee58c95b5196520f717fcec6f1e4cfcbf8a24216fcb669d8340d611f1",
+      "build": {
+        "exit": {
+          "code": 0
+        },
+        "elapsed_ms": 185,
+        "stdout": {
+          "text": ""
+        },
+        "stderr": {
+          "text": ""
+        }
+      },
+      "runs": [
+        {
+          "case": "absent-list",
+          "input_sha256": "53e363b7c8c6c02ca7666576e7af5b13ac5b46a5bd227401eb8f1b8159aed808",
+          "expected_sha256": "bb679b03e6869e0ccbb82a686bd1e1ae5cea31b452374d067bdb44125bcb33dc",
+          "stdout_sha256": "da3d9838e9b49af1da8ba178d4fb12cb539103b0160f515f8e0e90c75d32ec72",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 197,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "counterexample",
+          "input_sha256": "5dc74beb5b8bbdaaa59fcf2da724cff28a4c9104b5789e1dcb62bcdaa53328b7",
+          "expected_sha256": "a49ed194e6ca472a421cd54a0dd92418477a405a8738d05ddad7e15704e7e434",
+          "stdout_sha256": "90c5ddcea499f2816ed09747e65d7c79baef9f53937dae1f485ea2c72daffb61",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "empty-lists",
+          "input_sha256": "9ee3f995a71f374bd49a0d0d5135cefd80ee672d6f410861e59cbc916459578a",
+          "expected_sha256": "3ac5455bda1bca2d3eecc639788a5cfb2f53a4bc6c55f9002a491b9ad03e033f",
+          "stdout_sha256": "09fe60867974dd7959d489d75a8887290e9ee2e4a69e1b2629c4bb9144ced3d3",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "single-item",
+          "input_sha256": "f4623c5e426d171b6d7a4b65ecaf80dc6060dc7316788e6fa62ef7bdc8d6237d",
+          "expected_sha256": "b92127fb428c72771e403049403e836f52b9b7dc73db7208fee0c67b98914947",
+          "stdout_sha256": "83527f044edf77f4dd3018343ff725b211dfb0b8ccfaee776e1e3e5fa7400361",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"blocked\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "swapped-ends",
+          "input_sha256": "16c8e7212b763cccbf8a012e968689ca1f261f8088d39625f57cc70742f2b6fa",
+          "expected_sha256": "1e3cc94b5ff9ee132662844f3dad2c689fca40a7ae5fa893a3a1387de1255d97",
+          "stdout_sha256": "90c5ddcea499f2816ed09747e65d7c79baef9f53937dae1f485ea2c72daffb61",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 7,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"fails\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "always_positive",
+      "source_sha256": "23b1add26c1219c167e4fd20f0070b835c3a6305f3db3acb51ff8b4751bfc418",
+      "build": {
+        "exit": {
+          "code": 0
+        },
+        "elapsed_ms": 177,
+        "stdout": {
+          "text": ""
+        },
+        "stderr": {
+          "text": ""
+        }
+      },
+      "runs": [
+        {
+          "case": "absent-list",
+          "input_sha256": "53e363b7c8c6c02ca7666576e7af5b13ac5b46a5bd227401eb8f1b8159aed808",
+          "expected_sha256": "bb679b03e6869e0ccbb82a686bd1e1ae5cea31b452374d067bdb44125bcb33dc",
+          "stdout_sha256": "75017d9723329abd5b6c2d0c51637b35a07fcdad1b4c7f1b477473d500f770ed",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 192,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"holds\",\"observations\":[\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "counterexample",
+          "input_sha256": "5dc74beb5b8bbdaaa59fcf2da724cff28a4c9104b5789e1dcb62bcdaa53328b7",
+          "expected_sha256": "a49ed194e6ca472a421cd54a0dd92418477a405a8738d05ddad7e15704e7e434",
+          "stdout_sha256": "8a0e4e012961846270ee62a4743a3abaa88f7306587a993b1e825a74112f6e4e",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "empty-lists",
+          "input_sha256": "9ee3f995a71f374bd49a0d0d5135cefd80ee672d6f410861e59cbc916459578a",
+          "expected_sha256": "3ac5455bda1bca2d3eecc639788a5cfb2f53a4bc6c55f9002a491b9ad03e033f",
+          "stdout_sha256": "8a0e4e012961846270ee62a4743a3abaa88f7306587a993b1e825a74112f6e4e",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "single-item",
+          "input_sha256": "f4623c5e426d171b6d7a4b65ecaf80dc6060dc7316788e6fa62ef7bdc8d6237d",
+          "expected_sha256": "b92127fb428c72771e403049403e836f52b9b7dc73db7208fee0c67b98914947",
+          "stdout_sha256": "8a0e4e012961846270ee62a4743a3abaa88f7306587a993b1e825a74112f6e4e",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "case": "swapped-ends",
+          "input_sha256": "16c8e7212b763cccbf8a012e968689ca1f261f8088d39625f57cc70742f2b6fa",
+          "expected_sha256": "1e3cc94b5ff9ee132662844f3dad2c689fca40a7ae5fa893a3a1387de1255d97",
+          "stdout_sha256": "8a0e4e012961846270ee62a4743a3abaa88f7306587a993b1e825a74112f6e4e",
+          "output": {
+            "exit": {
+              "code": 0
+            },
+            "elapsed_ms": 6,
+            "stdout": {
+              "text": "{\"checks\":[{\"name\":\"reversal_valid\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"first_item_preserved\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]},{\"name\":\"universal_claim\",\"state\":\"holds\",\"observations\":[\"o1\",\"o2\"]}],\"version\":1}\n"
+            },
+            "stderr": {
+              "text": ""
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

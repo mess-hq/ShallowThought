@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "counterexample",
+      "reason": "A valid reversal starts with a different item. One such trial refutes the claim.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify that each item moved to its mirrored index."},
+        {"plan": "plan.comparisons[1].measure", "quote": "Compare first items for exact equality."},
+        {"plan": "plan.stop", "quote": "One mismatch disproves the claim."}
+      ],
+      "target": "universal_claim",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": [1, 2]},
+        {"id": "o2", "list": "after", "items": [2, 1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "fails", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "single-item",
+      "reason": "One item keeps its place. The trial agrees with the claim and proves nothing about other lists.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].measure", "quote": "Compare first items for exact equality."},
+        {"plan": "plan.stop", "quote": "Otherwise leave it open."}
+      ],
+      "target": "universal_claim",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": [1]},
+        {"id": "o2", "list": "after", "items": [1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "holds", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "swapped-ends",
+      "reason": "Both ends look reversed while the middle stayed put. This is no reversal, so its first item says nothing.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify that each item moved to its mirrored index."}
+      ],
+      "target": "reversal_valid",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": [1, 2, 3, 4]},
+        {"id": "o2", "list": "after", "items": [4, 2, 3, 1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "fails", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "empty-lists",
+      "reason": "The plan covers nonempty lists only. An empty trial supplies no counterexample.",
+      "exercises": [
+        {"plan": "plan.constraints", "quote": "Nonempty lists of integers."},
+        {"plan": "plan.stop", "quote": "Otherwise leave it open."}
+      ],
+      "target": "reversal_valid",
+      "input": {"version": 1, "observations": [
+        {"id": "o1", "list": "before", "items": []},
+        {"id": "o2", "list": "after", "items": []}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "first_item_preserved", "state": "blocked", "observations": ["o1", "o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o1", "o2"]}
+      ]
+    },
+    {
+      "id": "absent-list",
+      "reason": "The list before reversal was not recorded. A missing observation supplies no counterexample.",
+      "exercises": [
+        {"plan": "plan.comparisons[1].correctness", "quote": "Verify that each item moved to its mirrored index."},
+        {"plan": "plan.stop", "quote": "Otherwise leave it open."}
+      ],
+      "target": "reversal_valid",
+      "input": {"version": 1, "observations": [
+        {"id": "o2", "list": "after", "items": [2, 1]}
+      ]},
+      "expected": [
+        {"name": "reversal_valid", "state": "blocked", "observations": ["o2"]},
+        {"name": "first_item_preserved", "state": "blocked", "observations": ["o2"]},
+        {"name": "universal_claim", "state": "blocked", "observations": ["o2"]}
+      ]
+    }
+  ]
+}
