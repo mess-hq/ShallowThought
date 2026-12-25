@@ -42,7 +42,7 @@ pub(in crate::experiment) fn checkpoint(point: &str) {
 
     // The worker may already be waiting on stdin. Give the first
     // pre-intent reader its own release in this fixture only.
-    if point == "pre-intent" {
+    if matches!(point, "read-committed" | "pre-intent") {
         let root = std::env::var_os("THO_TEST_WORKER_DIR").unwrap();
         let path = Path::new(&root).join("reader.sock");
 

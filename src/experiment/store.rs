@@ -535,6 +535,12 @@ impl Store {
 
         let material = load_material(&tx, &journal)?;
         tx.commit()?;
+
+        #[cfg(test)]
+        if read_only && journal.publication.is_none() {
+            super::tests::checkpoint("read-committed");
+        }
+
         let meta = dir.join(DATABASE).symlink_metadata()?;
         Ok(Self {
             identity: (meta.dev(), meta.ino()),

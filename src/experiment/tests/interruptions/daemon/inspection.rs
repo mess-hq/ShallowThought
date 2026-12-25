@@ -18,9 +18,9 @@ impl Fixture {
         )
     }
 
-    pub(super) fn hold_path_reader(&self) -> Daemon {
-        let mut reader = self.observer("tho status result --json", "pre-intent");
-        reader.checkpoint("pre-intent");
+    pub(super) fn hold_path_reader(&self, point: &str) -> Daemon {
+        let mut reader = self.observer("tho status result --json", point);
+        reader.checkpoint(point);
         reader
     }
 
@@ -45,7 +45,7 @@ impl Fixture {
 fn local_status_refreshes_the_completed_steps_and_result_together() {
     let f = Fixture::new();
     f.crash("candidate");
-    let reader = f.hold_path_reader();
+    let reader = f.hold_path_reader("pre-intent");
     f.calls(&ALL[..3]);
     finish(&mut f.cmd("resume"), "");
     let after = f.finish_read(reader);
@@ -65,7 +65,7 @@ fn a_matching_bundle_cannot_redirect_inspection_to_another_run_or_database() {
     for change_id in [true, false] {
         let f = Fixture::new();
         f.crash("candidate");
-        let mut reader = f.hold_path_reader();
+        let mut reader = f.hold_path_reader("pre-intent");
         finish(&mut f.cmd("resume"), "");
 
         if change_id {

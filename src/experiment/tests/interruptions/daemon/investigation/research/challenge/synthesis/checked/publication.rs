@@ -1,6 +1,8 @@
 //! Stop the foreground client's first status request between its SQLite
 //! snapshot and the destination check. Only the worker reads daemon stdin.
 
+use std::os::unix::fs::MetadataExt;
+
 use super::*;
 
 fn start_wait(f: &Fixture, owner: &mut Daemon) -> Daemon {
@@ -137,27 +139,98 @@ fn wait_through_cleanup(first_read: &str) {
 
 #[test]
 fn path_inspection_rebuilds_the_whole_view_after_publication() {
+    inspect_publication("pre-intent", false);
+}
+
+#[test]
+fn publication_on_the_same_inode_after_read_commit_is_visible() {
+    inspect_publication("read-committed", false);
+}
+
+#[test]
+fn database_replacement_after_read_commit_is_refused() {
+    inspect_publication("read-committed", true);
+}
+
+fn database_identity(path: &Path) -> (u64, u64) {
+    let meta = path.symlink_metadata().unwrap();
+    assert!(meta.is_file());
+    (meta.dev(), meta.ino())
+}
+
+fn inspect_publication(point: &str, replace: bool) {
     let f = fixture_for("brief");
     let mut owner = f.serve("synthesis-handoff");
     let id = begin(&f);
     owner.checkpoint("synthesis-handoff");
-    let reader = f.hold_path_reader();
+    let original = database_identity(&f.database());
+    let reader = f.hold_path_reader(point);
     let before = f.snapshot();
+    assert_eq!(before["publication"], "unpublished");
     assert_eq!(before["outstanding"]["step"], "synthesis");
     assert_eq!(before["cleanup"], "owned");
     owner.release();
-    f.wait_state(&id, "finished");
+    let end = f.wait_state(&id, "finished");
+    assert_eq!(end["cleanup"], "confirmed");
+    assert_eq!(end["publication"], "published");
+    verify(&f.out, false).unwrap();
     owner.stop(&f);
-    once(&f);
-    let after = f.finish_read(reader);
-    assert_eq!(after["publication"], "published");
-    assert_eq!(after["state"], "finished");
-    assert!(after["outstanding"].is_null());
-    assert!(
-        after == f.snapshot(),
-        "managed inspection retained stale fields"
-    );
+    assert_eq!(database_identity(&f.database()), original);
+    let published = f.snapshot();
+    assert_eq!(published["run_id"], id);
+    assert_eq!(published["publication"], "published");
+    assert_eq!(published["state"], "finished");
+    assert!(published["outstanding"].is_null());
+
+    if replace {
+        replace_after_commit(&f, reader, &published);
+    } else {
+        assert!(
+            f.finish_read(reader) == published,
+            "managed inspection retained stale fields"
+        );
+    }
+
+    // A published view checks every bundle file against the frozen evidence.
+    assert!(f.snapshot() == published, "published evidence changed");
     f.calls(FULL);
+    once(&f);
+}
+
+fn replace_after_commit(f: &Fixture, mut reader: Daemon, published: &Value) {
+    let db = fs::read(f.database()).unwrap();
+    let copy = f.root.path().join("completed-copy");
+    fs::copy(f.database(), &copy).unwrap();
+    let replacement = database_identity(&copy);
+    assert_ne!(replacement.1, database_identity(&f.database()).1);
+    fs::rename(copy, f.database()).unwrap();
+    assert_eq!(database_identity(&f.database()), replacement);
+    f.assert_database_unchanged(&db, "database replacement");
+    assert!(
+        f.snapshot() == *published,
+        "independent inspection disagreed"
+    );
+
+    f.release_reader();
+    let exit = reader.exit_status();
+    f.assert_database_unchanged(&db, "paused path inspection");
+    assert_eq!(database_identity(&f.database()), replacement);
+    let output = fs::read_to_string(f.root.path().join("view")).unwrap();
+
+    if exit.success() {
+        let line = output.lines().find(|s| s.starts_with('{')).unwrap();
+        let view: Value = serde_json::from_str(line).unwrap();
+        assert!(view == *published, "unexpected successful view");
+        panic!("status exited 0 with the complete published view from a replacement database");
+    }
+
+    assert_eq!(exit.code(), Some(1));
+    assert!(!output.contains('{'), "status emitted a payload on failure");
+    let error = std::io::read_to_string(reader.0.stderr.as_mut().unwrap()).unwrap();
+    assert!(
+        error.trim() == "tho: run database changed during inspection",
+        "reader did not report the database identity change"
+    );
 }
 
 #[test]
