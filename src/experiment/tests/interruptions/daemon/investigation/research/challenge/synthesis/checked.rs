@@ -26,6 +26,11 @@ set -eu
 for file in * .[!.]* ..?*; do
     [ ! -e "$file" ] || exit 92
 done
+previous=
+for argument in "$@"; do
+    [ "$previous" != --effort ] || echo "$argument" >> "$PATH/efforts"
+    previous=$argument
+done
 case "$*" in
     *"auth status --json")
         echo login >> "$PATH/calls"
@@ -124,6 +129,24 @@ fn fixture_for(mode: &str) -> Fixture {
     f
 }
 
+/// The same profile under the same name, with one option added.
+fn requesting(level: &str) -> String {
+    format!("{CLAUDE}options = {{ effort = \"{level}\" }}\n")
+}
+
+fn fixture_requesting(mode: &str, level: &str) -> Fixture {
+    let f = fixture_for(mode);
+    fs::write(f.root.path().join("operator.toml"), requesting(level)).unwrap();
+    f
+}
+
+/// The value of every `--effort` that any process received, login checks
+/// included.
+fn efforts(f: &Fixture) -> Vec<String> {
+    let text = fs::read_to_string(f.root.path().join("efforts")).unwrap_or_default();
+    text.lines().map(str::to_owned).collect()
+}
+
 fn submit(f: &Fixture) -> String {
     args(f).replace("--allow-provider codex", "--allow-provider claude")
 }
@@ -144,7 +167,21 @@ fn done(f: &Fixture) -> Value {
 
 #[test]
 fn the_widest_brief_still_fits_with_its_worker_and_partial_usage() {
-    let f = fixture_for("brief");
+    for (f, worker) in [
+        (
+            fixture_for("brief"),
+            "Worker      Claude Code · claude-sonnet-4-6 · CLI 2.1.353 declared\n",
+        ),
+        (
+            fixture_requesting("brief", "medium"),
+            "Worker      claude-sonnet-4-6, requested effort medium · CLI 2.1.353 declared\n",
+        ),
+    ] {
+        widest(&f, worker);
+    }
+}
+
+fn widest(f: &Fixture, worker: &str) {
     let id = "r".repeat(64);
     let (challenger, brief) = super::bounds::wide_replies(&id);
     let [first, _, last] = answers();
@@ -162,12 +199,12 @@ fn the_widest_brief_still_fits_with_its_worker_and_partial_usage() {
             json!({"input_tokens":u64::MAX, "cache_read_input_tokens":0,
                    "cache_creation_input_tokens":0, "output_tokens":u64::MAX})
         };
-        write(&f, stage, data);
+        write(f, stage, data);
     }
 
-    done(&f);
-    let text = summary(&f);
-    assert!(text.contains("Claude Code · claude-sonnet-4-6 · CLI 2.1.353 declared"));
+    done(f);
+    let text = summary(f);
+    assert!(text.contains(worker), "{text}");
     assert!(text.contains(&format!("Still fits  {id}")));
     assert!(text.contains("55340232221128654845 input, 55340232221128654845 output"));
     assert!(text.contains("3 of 4 attempts"));
@@ -231,6 +268,71 @@ fn all_modes_use_one_approved_runtime_with_a_private_check_per_call() {
         );
         verification::check_views(&f.out);
     }
+}
+
+/// One explicit value reaches each model call once, whatever its role. The
+/// login check runs first with its own fixed arguments.
+#[test]
+fn a_requested_effort_belongs_to_the_model_calls_alone() {
+    for (mode, calls, count) in [("single", 1, 8), ("chain", 3, 18), ("brief", 4, 21)] {
+        let plain = fixture_for(mode);
+        let f = fixture_requesting(mode, "high");
+        assert_ne!(submit(&f), submit(&plain), "the plan has to change");
+        let command = "tho plan choose --project source/tho.toml --environment operator.toml";
+        let preview = String::from_utf8(f.client(command).output().unwrap().stdout).unwrap();
+        assert!(
+            preview.contains("Claude Code · claude-sonnet-4-6 · requested effort high, CLI"),
+            "{preview}"
+        );
+
+        let view = done(&f);
+        assert_eq!(efforts(&f), vec!["high"; calls]);
+        f.calls(&FULL[..count]);
+
+        let record = f.record();
+        let policy = &record["plan"]["effective"]["investigation"]["research"];
+        assert_eq!(record["version"], 10);
+        assert_eq!(policy["runtime"]["provider"]["effort"], "high");
+        assert_eq!(view["research_runtime"], policy["runtime"]);
+        assert!(f.file("report.txt").contains(
+            "Claude Code CLI 2.1.353 (declared), model claude-sonnet-4-6 requested, requested effort high, restricted"
+        ));
+        verification::check_views(&f.out);
+
+        // Nothing but the choice itself differs from an option-free run.
+        done(&plain);
+        assert!(efforts(&plain).is_empty());
+        let mut other = plain.record();
+        let runtime = "/plan/effective/investigation/research/runtime/provider";
+        let provider = other.pointer_mut(runtime).unwrap().as_object_mut().unwrap();
+        assert!(!provider.contains_key("effort"));
+        provider.insert("effort".into(), json!("high"));
+        assert_eq!(
+            other["plan"]["effective"], record["plan"]["effective"],
+            "{mode}"
+        );
+    }
+}
+
+/// The provider, profile and grant all stay the same. Only the level that
+/// the person saw has changed since the preview.
+#[test]
+fn an_effort_edit_retires_a_research_plan_that_was_not_submitted() {
+    let f = fixture_requesting("brief", "low");
+    let seen = submit(&f);
+    fs::write(f.root.path().join("operator.toml"), requesting("high")).unwrap();
+    let mut owner = f.serve("");
+
+    for flag in ["--foreground", "--detach"] {
+        let output = f.client(&format!("{seen} {flag}")).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(!f.database().exists());
+        f.calls(&[]);
+    }
+
+    owner.stop(&f);
+    done(&f);
+    assert_eq!(efforts(&f), ["high"; 4]);
 }
 
 #[test]

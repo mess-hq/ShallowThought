@@ -70,11 +70,15 @@ pub(in crate::experiment) fn inspect(
         .filter(|_| spec.format().version == super::research::PORTABLE)
         .and_then(|policy| {
             let live = policy.runtime.live()?;
-            let label = format!(
-                "Worker      {} · CLI {} declared",
-                policy.runtime.description(),
-                live.cli_version
-            );
+
+            // This view has one line to spare. The model ID implies the
+            // provider, so an option takes the room of its label.
+            let selected = match live.requested() {
+                none if none.is_empty() => policy.runtime.description(),
+                options => format!("{}{options}", live.model),
+            };
+
+            let label = format!("Worker      {selected} · CLI {} declared", live.cli_version);
             Some(excerpt(&label, WIDTH - 1))
         });
     let mut lines = summary::lines(

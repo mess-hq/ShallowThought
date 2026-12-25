@@ -198,6 +198,87 @@ fn several_or_no_installations_always_need_a_choice() {
 }
 
 #[test]
+fn setup_offers_only_the_levels_confirmed_for_the_exact_model() {
+    let lab = Lab::new();
+    lab.program("bin", "claude");
+    let text = lab.set_up(&[
+        "2.1.353",
+        "claude-sonnet-4-6",
+        "a",
+        "4",
+        "1",
+        "e",
+        "xhigh", // Not for this model.
+        "4",
+        "1",
+        "e",
+        "max",
+        "4",
+        "1",
+        "c",
+        "low",
+        "4",
+        "1",
+        "e",
+        "", // Keeps the level and its rating.
+        "",
+        "y",
+    ]);
+    contains(
+        &text,
+        &[
+            "[E] Effort",
+            "Type low, medium, high, max or default.",
+            "Not changed. That is not one of the choices.",
+            "requested effort max · cost low",
+            "Defaults saved.",
+        ],
+    );
+    assert!(!text.contains("Reasoning effort") && !text.contains("xhigh, max"));
+    let saved = lab.settings().unwrap();
+    assert!(saved.contains(r#"effort = "max""#), "{saved}");
+
+    // Fable has one more level. Haiku has no confirmed one, so the set level
+    // blocks the change until a person clears it.
+    let text = lab.set_up(&["a", "4", "1", "m", "claude-haiku-4-5", "", "y"]);
+    contains(
+        &text,
+        &[
+            "claude-haiku-4-5 is not confirmed for effort max.",
+            "First choose Effort and type default to clear it, then change the model",
+            "Nothing changed",
+        ],
+    );
+    assert_eq!(lab.settings().unwrap(), saved);
+    let text = lab.set_up(&[
+        "a",
+        "4",
+        "1",
+        "m",
+        "claude-fable-5",
+        "4",
+        "1",
+        "e",
+        "default",
+        "4",
+        "1",
+        "m",
+        "claude-haiku-4-5",
+        "4",
+        "1",
+        "e", // No longer offered, so it only goes back.
+        "",
+        "y",
+    ]);
+    contains(&text, &["Type low, medium, high, xhigh, max or default."]);
+    let menu = text.rsplit("[M] Model ID").next().unwrap();
+    assert!(!menu.contains("[E] Effort"), "{menu}");
+    let cleared = lab.settings().unwrap();
+    assert!(cleared.contains("claude-haiku-4-5"), "{cleared}");
+    assert!(!cleared.contains("options") && !cleared.contains("default"));
+}
+
+#[test]
 fn options_reach_one_reviewed_save() {
     let lab = Lab::new();
     lab.program("bin", "codex");

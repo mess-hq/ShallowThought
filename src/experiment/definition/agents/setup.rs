@@ -19,7 +19,7 @@ use super::{
 };
 use crate::experiment::{
     process::{self, BUDGET},
-    worker::{Effort, Installation, Profile, Provider},
+    worker::{Installation, Profile, Provider, Setting},
 };
 
 /// Whether a provider's configured CLI can be found. Its declared version,
@@ -239,9 +239,7 @@ impl Setup {
     /// written for the old assignment, so they go.
     pub fn reassign(&mut self, name: &str, profile: Profile) -> Result<(), Error> {
         if !profile.valid() {
-            return Err(invalid(
-                "check the exact model ID and the options its CLI supports",
-            ));
+            return Err(refused(&profile));
         }
 
         self.revise(name, |listed| {
@@ -251,13 +249,11 @@ impl Setup {
         })
     }
 
-    /// Whether this profile's CLI has the one supported model option.
-    pub fn takes_effort(&self, name: &str) -> bool {
-        self.profile(name).is_some_and(|profile| {
-            let mut profile = profile.clone();
-            profile.options.reasoning_effort = Some(Effort::High);
-            profile.valid()
-        })
+    /// The options that this profile's exact model takes.
+    pub fn settings(&self, name: &str) -> Vec<&'static Setting> {
+        self.profile(name)
+            .map(|profile| profile.settings().collect())
+            .unwrap_or_default()
     }
 
     pub fn rate(&mut self, name: &str, cost: Cost) -> Result<(), Error> {
@@ -387,6 +383,20 @@ impl Setup {
 
         self.original.publish(&self.text()?)
     }
+}
+
+/// An option can block an otherwise usable model. Clearing it is a choice
+/// for the person who set it, so say how and change nothing.
+fn refused(profile: &Profile) -> Error {
+    let Some((setting, value)) = profile.conflict() else {
+        return invalid("check the exact model ID and the options its CLI supports");
+    };
+    invalid(format!(
+        "{} is not confirmed for {} {value}. First choose {} and type default to clear it, then change the model",
+        profile.model,
+        setting.label.to_ascii_lowercase(),
+        setting.label
+    ))
 }
 
 fn unknown(name: &str) -> Error {

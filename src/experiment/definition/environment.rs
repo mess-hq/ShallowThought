@@ -140,6 +140,27 @@ impl Environment {
         }
 
         for (name, listed) in &self.agents {
+            if profile_name(name)
+                && let Some((setting, value)) = listed.profile.conflict()
+            {
+                let model = &listed.profile.model;
+
+                let other = if (setting.choices)(model).is_empty() {
+                    ""
+                } else {
+                    " or choose another value"
+                };
+
+                return Err(invalid(
+                    file,
+                    &format!("agents.{name}"),
+                    format!(
+                        "{} is not confirmed for {} {value}. Remove that option{other}",
+                        listed.profile.model, setting.key
+                    ),
+                ));
+            }
+
             if !profile_name(name) || !listed.valid() {
                 return Err(invalid(
                     file,

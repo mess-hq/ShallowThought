@@ -1,6 +1,7 @@
 //! One local Claude Code print session. Authentication belongs to the CLI.
 
 mod auth;
+mod effort;
 mod result;
 
 use std::ffi::OsString;
@@ -15,6 +16,8 @@ use super::provider::{
 };
 use super::{Error, Observation, Proposal, Runtime, digest, live::ProtocolError};
 
+pub(in crate::experiment) use effort::Effort;
+
 pub(super) const INFO: Info = Info {
     name: "claude",
     label: "Claude Code",
@@ -25,8 +28,9 @@ pub(super) const INFO: Info = Info {
     version_help: "Enter the number alone. Use 2.1.353 or a later 2.1 release.",
     model_help: "Enter a full model ID with its version, such as claude-fable-5. An alias such as opus is refused.",
     sandbox: None,
+    options: &[effort::SETTING],
     installation: |cli| version(&cli.cli_version),
-    profile: |profile| model_id(&profile.model) && profile.options.empty(),
+    model: model_id,
 };
 const CHECK: Check = Check {
     disclosure: "Before each Claude Code call, a private subscription check runs without the prompt. No API key or fallback model is allowed.",
@@ -56,6 +60,8 @@ pub(in crate::experiment) struct Operator {
     executable: String,
     cli_version: String,
     model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<Effort>,
 }
 
 impl Operator {
@@ -64,6 +70,7 @@ impl Operator {
             executable: cli.executable.clone(),
             cli_version: cli.cli_version.clone(),
             model: profile.model.clone(),
+            effort: profile.options.effort,
         }
     }
 
@@ -77,6 +84,7 @@ impl Operator {
             cli_version: self.cli_version.clone(),
             model: self.model.clone(),
             policy: POLICY.into(),
+            effort: self.effort,
         }
     }
 }
@@ -206,11 +214,13 @@ impl Adapter for Operator {
             prompt,
             "--model",
             &self.model,
-            "--output-format",
-            "json",
-            "--json-schema",
-            task.schema(),
         ]);
+
+        if let Some(effort) = self.effort {
+            cmd.args(["--effort", effort.name()]);
+        }
+
+        cmd.args(["--output-format", "json", "--json-schema", task.schema()]);
         Ok(())
     }
 
@@ -243,6 +253,12 @@ pub(in crate::experiment) struct Settings {
     pub cli_version: String,
     pub model: String,
     policy: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "effort::present"
+    )]
+    pub(super) effort: Option<Effort>,
 }
 
 impl Settings {
@@ -258,6 +274,10 @@ impl Settings {
             // Old v5 evidence remains readable. Operator::settings only
             // emits the checked policy, so an old selection cannot launch.
             && matches!(self.policy.as_str(), "restricted-print-v1" | POLICY)
+            // No launch under v1 could request an effort. Name v1, so that a
+            // later policy does not make this check refuse today's evidence.
+            && (self.effort.is_none() || self.policy != "restricted-print-v1")
+            && self.effort.is_none_or(|e| effort::levels(&self.model).contains(&e))
     }
 }
 
