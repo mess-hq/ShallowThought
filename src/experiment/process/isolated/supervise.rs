@@ -165,7 +165,8 @@ pub(super) fn settle<B: Backend>(
     };
 
     let cleanup = stopping.elapsed();
-    // Measured once, so the size on record is the one held to the limit.
+    // Only now can a stopped group write no more. A finished program is held to
+    // this size, and the same size goes on record.
     let scratch = budget.scratch.used();
 
     let (end, reached, last) = match released {

@@ -76,7 +76,9 @@ pub(in crate::experiment) struct Diagnostics {
     pub launches: Vec<Launch>,
     /// What was left after the last program. A file can shrink, so this may be
     /// less than the size that ended a program at its limit. After an unknown
-    /// cleanup a survivor may still change it.
+    /// cleanup a survivor may still change it. Absent if it could not be
+    /// measured or nothing was prepared. `tho-isolated-2` never reports a clean
+    /// ending without it.
     pub scratch_bytes: Option<u64>,
     /// Disk blocks behind those bytes, in case a program reserved more.
     pub scratch_allocated: Option<u64>,
