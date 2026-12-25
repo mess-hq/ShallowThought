@@ -29,7 +29,9 @@ const ALL_DOTTED: &str = "agents = {\n  sol.model = 'm', # exact\n  sol.options.
 const DOTTED_ENTRY: &str = "agents = {\n  sol.model = 'm', # exact\n  \
                             sol.options = { first = 'one', second = 'two' }, # chosen\n  \
                             luna.model = 'n', # paid\n}\n";
-const LAYOUTS: [&str; 10] = [
+const COMMA_FIRST: &str = "[agents]\nsol = {\n  model = 'm' # exact\n, \
+                           options = { first = 'one', second = 'two' } # chosen\n, cost = 'low' # paid\n}\n";
+const LAYOUTS: [&str; 11] = [
     INLINE,
     COMMENTED,
     HEADED,
@@ -40,6 +42,7 @@ const LAYOUTS: [&str; 10] = [
     NESTED_DOTTED,
     ALL_DOTTED,
     DOTTED_ENTRY,
+    COMMA_FIRST,
 ];
 
 const FIRST: Change = ("first", Some("one"), None);
@@ -230,7 +233,34 @@ fn a_comment_before_a_comma_goes_only_with_its_own_row() {
             "a",
             "{\n # about b\n  b = 2 }",
         ),
+        (
+            "{\n  a = 1\n  # below\n, # about b\n  b = 2 }",
+            "a",
+            "{\n  # below\n\n # about b\n  b = 2 }",
+        ),
+        // It can have been there before b, which then joined its line.
+        (
+            "{\n  a = 1\n, b = 2, # last\n}",
+            "b",
+            "{\n  a = 1\n, # last\n}",
+        ),
         ("{\n  a = 1\n, b = 2 }", "a", "{\n  b = 2 }"),
+        // The line's end can be indented too. That must not add up.
+        (
+            "{\n    a = 1\n  , b = 2\n  , c = 3\n}",
+            "b",
+            "{\n    a = 1\n  , c = 3\n}",
+        ),
+        (
+            "{\n    a = 1\n  , b = 2\n  , c = 3\n}",
+            "a",
+            "{\n    b = 2\n  , c = 3\n}",
+        ),
+        (
+            "{\n  a = 1,\n  b = 2\n  ,\n  c = 3\n}",
+            "b",
+            "{\n  a = 1,\n\n  c = 3\n}",
+        ),
         ("{\n  # about a\n  a = 1\n, b = 2 }", "a", "{\n  b = 2 }"),
         ("{ a = 1 , b = 2 }", "a", "{ b = 2 }"),
     ] {
@@ -254,6 +284,7 @@ fn an_emptied_table_stays_only_for_its_own_comment() {
         (NO_LAST_COMMA, true),
         (NESTED, true),
         (DOTTED_ENTRY, true),
+        (COMMA_FIRST, true),
     ] {
         let next = edit(text, &[FIRST, SECOND]);
         assert_eq!(options(&next), stays.then(toml::Table::new), "{next}");

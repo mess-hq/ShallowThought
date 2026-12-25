@@ -130,8 +130,8 @@ fn cut_inline(table: &mut InlineTable, path: &[&str]) -> bool {
 /// parser files the rest of the line under the next key, so a plain removal
 /// would take the previous line's comment and leave the row's own behind.
 struct Gap {
-    /// The rest of the line above. None if the row shares its line with an
-    /// earlier key.
+    /// The rest of the line above. Empty if a comma starts this one, None if
+    /// the row shares its line with an earlier key.
     start: Option<String>,
     above: String,
     after: String,
@@ -143,6 +143,7 @@ impl Gap {
         let rows = table.get_values();
         let at = position(&rows, path)?;
         let (keys, value) = &rows[at];
+        let next = rows.get(at + 1);
         let before = lead(keys, " ");
 
         let (start, above) = match before.split_once('\n') {
@@ -151,11 +152,11 @@ impl Gap {
                 // A line can also end ahead of the comma that starts this one.
                 let previous = at.checked_sub(1).map(|at| suffix(rows[at].1));
                 let ended = previous.is_some_and(|text| text.contains('\n'));
-                (ended.then(String::new), before.as_str())
+                // What follows a last comma can be older than this row.
+                let own = next.is_some() || !table.trailing_comma();
+                ((ended && own).then(String::new), before.as_str())
             }
         };
-
-        let next = rows.get(at + 1);
 
         Some(Self {
             after: next.map_or_else(
@@ -177,7 +178,8 @@ impl Gap {
         let note = apart(&self.above);
 
         match self.after.split_once('\n') {
-            // On the comma's line, it would pass for a comment on a later row.
+            // Only a comma is left on that line. A note moved up beside it
+            // would pass for a comment on a row added there later.
             Some((_, below)) if start.is_empty() && noted(below) => format!("\n{below}"),
             Some((_, below)) => format!("{start}{note}{below}"),
             // The next key moves up to the start of the same line.
@@ -270,8 +272,9 @@ fn lead(keys: &[&Key], usual: &str) -> String {
     text(prefix, usual)
 }
 
-/// The text from a value to the next key, without their comma. A row added
-/// below a last line without one leaves the end of that line ahead of it.
+/// The text from a value to the next key, as it should read without the row
+/// and its comma. A row added below a last line without a comma leaves the
+/// end of that line ahead of its own.
 fn between(value: &Value, above: &str, lead: &str) -> String {
     let own = suffix(value);
 
@@ -279,18 +282,20 @@ fn between(value: &Value, above: &str, lead: &str) -> String {
         return lead.to_owned();
     };
 
-    if lead.contains('\n') {
-        return own + lead;
-    }
-
-    // The next key followed the comma. It now starts the line, like the old
-    // row did, and must not adopt a comment that was there before it.
-    let indent = above.rsplit('\n').next().unwrap_or(lead);
+    // If the next key followed the comma, it now starts the line, like the
+    // old row did.
+    let rest = if lead.contains('\n') {
+        lead
+    } else {
+        above.rsplit('\n').next().unwrap_or(lead)
+    };
 
     if noted(below) {
-        format!("{}\n\n{indent}", own.trim_end())
+        // Set it apart, so that the next key does not adopt it.
+        let rest = rest.strip_prefix('\n').unwrap_or(rest);
+        format!("{}\n\n{rest}", own.trim_end())
     } else {
-        own + indent
+        format!("{}{rest}", own.trim_end_matches([' ', '\t']))
     }
 }
 
