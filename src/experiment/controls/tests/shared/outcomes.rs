@@ -142,7 +142,10 @@ fn host_diagnostics_must_agree_with_the_phase_status_and_cleanup() {
                     None => BUILD.to_vec().into(),
                     Some(_) => Delivery {
                         bytes: run.to_vec(),
-                        io: Some(detail),
+                        notes: Notes {
+                            io: Some(detail),
+                            runner: None,
+                        },
                     },
                 })
             },

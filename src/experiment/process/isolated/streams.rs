@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::super::nonblocking;
-use super::record::Limits;
+use crate::experiment::execution::Limits;
 
 /// Bytes taken from one stream before the caller looks at its limits again.
 const TURN: usize = 256 * 1024;
@@ -106,13 +106,14 @@ impl Streams {
     }
 
     /// Take back what a launch wrote that never reached its program. Returns
-    /// what it said on stderr. Earlier launches had lost nothing, or this one
-    /// would not have followed.
-    pub fn rewind(&mut self, (stdout, stderr): (usize, usize)) -> Vec<u8> {
+    /// what it said on stderr, unless its end is missing. Earlier launches had
+    /// lost nothing, or this one would not have followed.
+    pub fn rewind(&mut self, (stdout, stderr): (usize, usize)) -> Option<Vec<u8>> {
         self.stdout.bytes.truncate(stdout);
         self.stdout.truncated = false;
-        self.stderr.truncated = false;
-        self.stderr.bytes.split_off(stderr)
+        let said = self.stderr.bytes.split_off(stderr);
+        let cut = std::mem::take(&mut self.stderr.truncated);
+        (!cut).then_some(said)
     }
 
     /// Reach the end of both streams once every owned process is gone. A pipe

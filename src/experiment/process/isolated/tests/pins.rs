@@ -9,13 +9,13 @@ use serde::Deserialize;
 
 use super::super::admission::{Pins, RUNNER};
 use super::super::backend::{Backend, Missing};
-use super::super::record::{Cleanup, Mode, Phase, Status};
 use super::super::runner::Runner;
 use super::super::toolchain::Toolchain;
 use super::super::{BuildRequest, Control, policy};
 use super::double::Bench;
 use super::{ending, limits};
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::{Cleanup, Mode, Phase, Status};
 
 pub(super) const TRIAL: &str =
     include_str!("../../../../../examples/isolated-runner/fixtures/trial.go");

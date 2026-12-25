@@ -19,13 +19,13 @@ use tempfile::TempDir;
 use super::super::admission::{InvalidAttempt, Pins, Refusal};
 use super::super::artifact::Artifact;
 use super::super::backend::{Backend, Event, Launch, PROGRAM, Usage, group_gone};
-use super::super::evidence::Boundary;
-use super::super::record::{Limits, Mode, Phase};
 use super::super::runner::Runner;
 use super::super::toolchain::Toolchain;
 use super::super::{BuildRequest, Built, Control, Ran, RunRequest};
 use super::limits;
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::diagnostics::{Boundary, Diagnostics};
+use crate::experiment::execution::{Limits, Mode, Phase, Record};
 
 /// A first line `#compile <commands>` acts as the compiler, `#link` as the
 /// linker. The rest is the program.
@@ -192,7 +192,9 @@ impl Bench {
             cancel: &self.cancel,
             deadline: self.deadline,
         };
-        self.runner.build(&request, &control).unwrap()
+        let built = self.runner.build(&request, &control).unwrap();
+        admissible(&built.record, &built.evidence);
+        built
     }
 
     pub fn artifact(&mut self, attempt: &str, source: &str) -> Artifact {
@@ -235,7 +237,9 @@ impl Bench {
             cancel: &self.cancel,
             deadline: self.deadline,
         };
-        self.runner.run(&request, &control)
+        let ran = self.runner.run(&request, &control)?;
+        admissible(&ran.record, &ran.evidence);
+        Ok(ran)
     }
 
     /// Private files the runner still holds, apart from sealed artifacts.
@@ -245,6 +249,15 @@ impl Bench {
             .filter(|entry| !entry.as_ref().unwrap().path().join("artifact").exists())
             .count()
     }
+}
+
+/// The checker discards evidence that fails either of these, so whatever the
+/// runner reports has to pass both.
+#[track_caller]
+fn admissible(record: &Record, evidence: &Diagnostics) {
+    let read = Record::decode(&record.encode().unwrap()).unwrap();
+    assert_eq!(&read, record);
+    assert!(evidence.agree(record), "{record:?}\n{evidence:?}");
 }
 
 /// What a run request says about its handle and input.

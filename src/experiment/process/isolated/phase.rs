@@ -13,16 +13,16 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
-use super::Control;
 use super::admission::{Refusal, live, wall};
 use super::backend::{Backend, Launch, PROGRAM};
 use super::confine::confine;
-use super::evidence::{self, Boundary, Evidence, describe};
 use super::policy::{ENVIRONMENT, resources};
-use super::record::{Cleanup, Limits, Observation, Phase, Status};
 use super::streams::Streams;
 use super::supervise::{Budget, End, settle};
 use super::toolchain::file_sha256;
+use super::{Control, describe};
+use crate::experiment::execution::diagnostics::{self, Boundary, Diagnostics};
+use crate::experiment::execution::{Cleanup, Limits, Observation, Phase, Status};
 use crate::experiment::private_dir;
 
 /// One program to stage and launch.
@@ -49,7 +49,7 @@ pub(super) struct Admitted {
 /// What the record states and what a reviewer needs beside it.
 pub(super) struct Outcome {
     pub observation: Observation,
-    pub evidence: Evidence,
+    pub evidence: Diagnostics,
 }
 
 pub(super) struct Attempt<'a, B> {
@@ -60,7 +60,7 @@ pub(super) struct Attempt<'a, B> {
     boundary: Boundary,
     dir: TempDir,
     streams: Streams,
-    launches: Vec<evidence::Launch>,
+    launches: Vec<diagnostics::Launch>,
     writable: Vec<&'static str>,
     cpu: Option<Duration>,
     span: Option<(Instant, Instant)>,
@@ -102,7 +102,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
     /// Run one program to its end. A refusal means that this step launched
     /// nothing. An earlier step of the same phase may have.
-    pub fn launch(&mut self, step: Step<'_>) -> Result<End, Refusal> {
+    pub fn launch(&mut self, mut step: Step<'_>) -> Result<End, Refusal> {
         let host = |e: io::Error| Refusal::Host(describe(&e));
         self.stage(&step)?;
         let writable = self.scratch(step.writable).map_err(host)?;
@@ -122,7 +122,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             .current_dir(self.dir())
             .env_clear()
             .envs(ENVIRONMENT)
-            .stdin(step.stdin.map_or_else(Stdio::null, Stdio::from))
+            .stdin(step.stdin.take().map_or_else(Stdio::null, Stdio::from))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
@@ -133,7 +133,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
         live(self.control)?;
         let start = Instant::now();
         let child = command.spawn().map_err(host)?;
-        Ok(self.settle(step.name, child, start))
+        Ok(self.settle(&step, child, start))
     }
 
     /// Release the phase directory and state what is known.
@@ -178,12 +178,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 // One unmeasured launch leaves the whole phase unknown. Without
                 // a program there is nothing to measure.
                 cpu_ms: self.cpu.filter(|_| launched).map(millis),
-                peak_bytes: launches
-                    .iter()
-                    .filter(|launch| launch.reached != Some(false))
-                    .map(|launch| launch.peak_bytes)
-                    .reduce(|a, b| Some(a?.max(b?)))
-                    .flatten(),
+                peak_bytes: diagnostics::peak(&launches),
                 stdout: self.streams.stdout.bytes,
                 stderr: self.streams.stderr.bytes,
             }
@@ -191,7 +186,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
 
         Outcome {
             observation,
-            evidence: Evidence {
+            evidence: Diagnostics {
                 reason,
                 boundary: launched.then_some(self.boundary),
                 effective: launched.then_some(self.limits),
@@ -203,9 +198,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
         }
     }
 
-    // A launcher that never reached its program is no launch at all.
     fn launched(&self) -> bool {
-        self.launches.iter().any(|l| l.reached != Some(false))
+        diagnostics::launched(&self.launches)
     }
 
     fn left_behind(&self) -> Option<String> {
@@ -214,7 +208,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
         Some(path.to_string_lossy().into())
     }
 
-    fn conclude(&self, last: &Result<End, Refusal>) -> (Status, Option<i32>, Cleanup) {
+    fn conclude(&self, last: &Result<End, Refusal>) -> (Status, Option<u32>, Cleanup) {
         let (status, code, cleanup) = match last {
             Ok(End::Exit(code)) => (Status::Exit, Some(*code), Cleanup::Confirmed),
             Ok(End::Signal(signal)) => (Status::Signal, Some(*signal), Cleanup::Confirmed),
@@ -287,7 +281,7 @@ impl<'a, B: Backend> Attempt<'a, B> {
             })
     }
 
-    fn settle(&mut self, name: &'static str, child: Child, now: Instant) -> End {
+    fn settle(&mut self, step: &Step<'_>, child: Child, now: Instant) -> End {
         let start = self.span.map_or(now, |(start, _)| start);
         let spent = self.cpu.unwrap_or_default();
         let budget = Budget {
@@ -306,6 +300,10 @@ impl<'a, B: Backend> Attempt<'a, B> {
         // The launcher may quote its arguments back.
         if let End::Unlaunched(reason) = &mut settled.end {
             *reason = reason.replace(&*self.dir().to_string_lossy(), "<phase>");
+
+            if let Some(library) = step.library {
+                *reason = reason.replace(&*library.to_string_lossy(), "<library>");
+            }
         }
 
         self.span = Some((start, settled.ended));
@@ -318,8 +316,8 @@ impl<'a, B: Backend> Attempt<'a, B> {
                 .map(|(spent, usage)| spent + usage.cpu);
         }
 
-        self.launches.push(evidence::Launch {
-            program: name,
+        self.launches.push(diagnostics::Launch {
+            program: step.name.into(),
             group: settled.group.as_raw_nonzero().get(),
             reached: settled.reached,
             end: settled.end.to_string(),

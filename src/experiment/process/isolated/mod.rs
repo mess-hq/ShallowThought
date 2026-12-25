@@ -1,5 +1,5 @@
 //! Build one reviewed Go program and run it on separate inputs, confined by
-//! the host kernel. Each phase yields an [execution record](record) of what
+//! the host kernel. Each phase yields an [execution record](Record) of what
 //! was launched, what came back and whether all of it stopped. The checker
 //! that reads the record owns the verdict.
 //!
@@ -10,10 +10,8 @@ mod admission;
 mod artifact;
 mod backend;
 mod confine;
-mod evidence;
 mod phase;
 mod policy;
-mod record;
 mod runner;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod seatbelt;
@@ -21,13 +19,15 @@ mod streams;
 mod supervise;
 mod toolchain;
 
+use std::io;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use admission::Pins;
 use artifact::Artifact;
-use evidence::Evidence;
-use record::{Limits, Record};
+
+use crate::experiment::execution::diagnostics::Diagnostics;
+use crate::experiment::execution::{Limits, Record};
 
 /// The host's say over a phase while it runs.
 struct Control<'a> {
@@ -60,7 +60,7 @@ struct RunRequest<'a> {
 #[derive(Debug)]
 struct Built {
     record: Record,
-    evidence: Evidence,
+    evidence: Diagnostics,
     /// Present only after a clean success.
     artifact: Option<Artifact>,
 }
@@ -68,7 +68,17 @@ struct Built {
 #[derive(Debug)]
 struct Ran {
     record: Record,
-    evidence: Evidence,
+    evidence: Diagnostics,
+}
+
+/// The cause of an I/O error without the path some libraries wrap around it.
+fn describe(error: &io::Error) -> String {
+    match (error.raw_os_error(), error.kind()) {
+        (Some(code), _) => io::Error::from_raw_os_error(code).to_string(),
+        // Written in this module or by the standard library, without paths.
+        (None, io::ErrorKind::Other) => error.to_string(),
+        (None, kind) => kind.to_string(),
+    }
 }
 
 #[cfg(test)]

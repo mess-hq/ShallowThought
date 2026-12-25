@@ -13,10 +13,10 @@ use rustix::process::{Pid, test_kill_process_group};
 use super::super::{confirm_stopped, group_live};
 use super::Control;
 use super::admission::Refusal;
-use super::evidence::Boundary;
 use super::policy;
-use super::record::{Mode, Phase};
 use super::supervise::GRACE;
+use crate::experiment::execution::diagnostics::Boundary;
+use crate::experiment::execution::{Mode, Phase};
 
 /// The file name every staged program runs under.
 pub(super) const PROGRAM: &str = "program";

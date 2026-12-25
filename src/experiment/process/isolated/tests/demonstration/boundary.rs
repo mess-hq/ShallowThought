@@ -10,10 +10,10 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
-use super::super::super::record::Limits;
 use super::super::pins::BOUNDARY;
 use super::super::{CLEAN, at_least_one, ending};
 use super::stage::{Stage, distribution, running};
+use crate::experiment::execution::Limits;
 
 const DENIED: usize = 28;
 /// Go timers need event queues, and those can also watch other processes.
@@ -40,7 +40,7 @@ pub(super) fn holds(stage: &mut Stage, root: &Path) {
     // Waits for its input until this end closes. Apple's own programs would
     // not do, because the kernel hides their environment from everyone.
     let (name, value) = CANARY.split_once('=').unwrap();
-    let mut neighbour = Command::new(distribution().join("bin/gofmt"))
+    let mut neighbour = Command::new(distribution().unwrap().join("bin/gofmt"))
         .env_clear()
         .env(name, value)
         .stdin(Stdio::piped())

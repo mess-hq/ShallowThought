@@ -16,6 +16,16 @@ mod controls;
 pub(crate) mod definition;
 pub(crate) mod escape;
 mod evaluate;
+// Written by a runner and read by the controls, so it waits for both.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "ST.2j.2c connects draft qualification"
+    )
+)]
+mod execution;
 mod investigation;
 mod plan;
 mod planning;

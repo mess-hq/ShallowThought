@@ -310,6 +310,10 @@ fn the_comparison_names_no_domain() {
         include_str!("../../src/experiment/controls/io.rs"),
         include_str!("../../src/experiment/controls/legacy.rs"),
         include_str!("../../src/experiment/controls/report.rs"),
+        include_str!("../../src/experiment/controls/report/held.rs"),
+        include_str!("../../src/experiment/execution/mod.rs"),
+        include_str!("../../src/experiment/execution/record.rs"),
+        include_str!("../../src/experiment/execution/diagnostics.rs"),
     ] {
         let source = source.to_lowercase();
 

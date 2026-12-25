@@ -14,15 +14,15 @@ use std::time::{Duration, Instant};
 
 use rustix::process::Pid;
 
-use super::Control;
 use super::admission::{Refusal, live};
 use super::backend::{Backend, Launch, PROGRAM, Usage};
-use super::evidence::{Boundary, Component, describe};
 use super::policy::{self, LAUNCHER, LIMITER};
-use super::record::{Mode, Phase};
 use super::streams::Streams;
 use super::supervise::GRACE;
 use super::toolchain::file_sha256;
+use super::{Control, describe};
+use crate::experiment::execution::diagnostics::{Boundary, Component};
+use crate::experiment::execution::{Mode, Phase};
 use crate::experiment::private_dir;
 
 /// A system program that opens the files it is given and nothing else.
@@ -65,7 +65,10 @@ impl Backend for Seatbelt {
 
         for name in [LAUNCHER, LIMITER] {
             let sha256 = file_sha256(Path::new(name)).map_err(|e| lost(name, e))?;
-            components.push(Component { name, sha256 });
+            components.push(Component {
+                name: name.into(),
+                sha256,
+            });
         }
 
         let system = system().map_err(|e| lost("the system build", e))?;
@@ -128,7 +131,8 @@ fn sandboxed(launch: &Launch<'_>, program: &Path, name: &OsStr) -> io::Result<Co
     Ok(command)
 }
 
-fn system() -> io::Result<String> {
+/// The system build, which decides what the policy text means.
+pub(super) fn system() -> io::Result<String> {
     let mut build = [0_u8; 32];
     let mut size = build.len();
     // SAFETY: The name is a C string and the buffer has the size passed along

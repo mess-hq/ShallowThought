@@ -2,15 +2,17 @@
 
 An internal rehearsal of the execution half of ST.2j.2. It builds one
 reviewed Go program, runs it on separate inputs and writes down what
-happened. It never reads an answer. No `tho` command reaches it, and it
-accepts only the four [fixtures](fixtures) named in [pins.json](pins.json).
+happened. It never reads an answer. The [checker](../evaluator-controls/README.md)
+does, and [one exchange](#let-the-checker-judge-it) between the two was
+observed. No `tho` command reaches either, and the runner accepts only the
+four [fixtures](fixtures) named in [pins.json](pins.json).
 
 Start reading at [the runner](../../src/experiment/process/isolated/runner.rs).
-Each phase returns a [v1 execution record](../../src/experiment/process/isolated/record.rs)
-and separate [evidence](../../src/experiment/process/isolated/evidence.rs):
+Each phase returns a [v1 execution record](../../src/experiment/execution/record.rs)
+and separate [diagnostics](../../src/experiment/execution/diagnostics.rs):
 the controls that held the program, the limits as applied, the system build,
 host tools by digest and the reason if something did not run. If no program
-was reached, the evidence lists no controls, because none held anything.
+was reached, the diagnostics list no controls, because none held anything.
 
 ## Reproduce it
 
@@ -42,6 +44,99 @@ Another Go build, even of the same release, has another fingerprint and is
 refused. Accepting one is a reviewed change to `pins.json`. So is any change
 to a fixture, a policy file, a limit or a build flag. A change in the code
 that applies them needs a new runner version instead.
+
+## Let the checker judge it
+
+Two controls were fixed before anything was built. Zero is not positive and
+one is. [exchange.sh](exchange.sh) shows what came of it.
+
+```sh
+examples/isolated-runner/exchange.sh check
+```
+
+This replays the [recorded exchange](recorded/exchange.json) on any host. It
+starts no runner and needs no Go. An excerpt:
+
+```text
+exchange · trial.go
+PASSED THE LISTED CONTROLS · 2/2
+Controls        2 planned · 2 matched · 0 wrong · 0 unreadable · 0 unfinished
+Build           exchange-build · exit 0 · cleanup confirmed
+Cases met       n-is-0, n-is-1
+Evidence        isolated · as the runner reported it beside each record
+Applied         as requested, to every program that was reached
+```
+
+To observe it yourself, meet the requirements of the demonstration above and
+name a directory that does not exist yet. It builds [trial.go](fixtures/trial.go)
+once, runs a fresh instance for each input and accepts no other program.
+
+```sh
+work=$(mktemp -d)
+examples/isolated-runner/exchange.sh observe "$work/result"
+```
+
+The trusted preparation above comes first and is **not confined**. After it,
+the reviewed program is neither built nor run unless the system build is
+`25G342`, where the demonstration passed. Such a refusal is printed with its
+reason and saved as evidence. A host without Go or without any backend gets
+the reason alone. Both end with status 1, because **the real exchange is
+then unverified on that host**. There is no fallback to a simulation.
+
+If cleanup is uncertain, the private files stay in place and the screen says
+where. The same holds for files that could not be removed. The decision and
+its digest are still printed, and the status is 1. The diagnostics never hold
+that path. After an uncertain cleanup they name the last two directories. The
+record keeps output as it arrived, and a program can print its own directory.
+
+The exchange is saved as `exchange.json` and read back once. If either fails,
+the decision and its digest are printed too, with `Evidence could not be
+saved` in place of the replay command, and the status is 1. What was observed
+stays true, but nobody can check it again.
+
+Seatbelt refuses to nest, so this shows a real refusal on the same Mac:
+
+```sh
+sandbox-exec -p '(version 1)(allow default)' \
+  examples/isolated-runner/exchange.sh observe "$work/refused"
+```
+
+Keep the printed digest apart from the file. A copy and that digest are
+enough to reach the same decision elsewhere.
+
+```sh
+examples/isolated-runner/exchange.sh replay FILE TRUSTED-SHA256
+```
+
+The [host in the test](../../src/experiment/process/isolated/tests/exchange.rs)
+assigns every attempt ID, passes on the frozen input bytes and hands the
+record to the checker as the runner encoded it. The diagnostics are saved
+beside the record and name its SHA-256. They have to agree with it on the exit
+code or signal of the last program and on the CPU time and peak memory of the
+phase. The output has to fit the limits as applied, and so do the wall and CPU
+time, memory and scratch of a program that ended by itself. Otherwise there is
+no decision, on arrival or on replay. The checker repeats what they say about
+the boundary and cannot confirm it. If an attempt lacks them, or they name no
+system or control for a program that ran, the screen claims no boundary for
+any.
+
+The recording stands for the boundary as reviewed today. A test compares it
+with [pins.json](pins.json), so a reviewed change there needs a new one. The
+old file would still replay with its own digest.
+
+The wrong answer, the interruptions and the invalid output come from
+[shell doubles](../../src/experiment/process/isolated/tests/exchange/decisions.rs)
+that nothing confines. Their records say `simulated`.
+
+| Program and event | Decision | Evidence |
+| --- | --- | --- |
+| `trial.go`, both answers right | Passed, 2/2 | observed on macOS, recorded, replayed on Linux and macOS |
+| Treats zero as positive | Failed on `{"n":0}`, expected `fails`, observed `holds` | simulated |
+| Convincing answer, then exit 3 or a timeout | Incomplete, answer kept and not judged | simulated |
+| Clean exit with the byte 255 | Failed for invalid output, byte kept | simulated |
+| Compiler fails | Incomplete, no trial | simulated |
+| No boundary on this host | Incomplete with the reason, no trial | observed inside another sandbox, and with no backend on both platforms |
+| Second trial's cleanup unknown | Failed if the first was wrong, otherwise incomplete. The third never starts. | simulated |
 
 ## The boundary
 
@@ -87,7 +182,7 @@ limit catches a program that uses too much, **not one that hides it**. See
 | --- | --- | --- |
 | Files, network, processes, exec, signals, system calls, names, arguments and environment of others | Kernel, Seatbelt | The operation fails. The program may go on. |
 | Memory the program maps | Kernel, whole MiB, rounded down | `resource_limit` |
-| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks | The write fails. `resource_limit` if the signal ends the program. |
+| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks | The write fails. `resource_limit` if the signal ends the program. Appending can [get past it](#trusted-and-open). |
 | CPU | Supervisor, every 5 ms and at exit | `resource_limit` |
 | Descriptors | Kernel, 256 | The call fails. |
 | Wall time, shared deadline | Supervisor, every 5 ms | `timeout` |
@@ -117,6 +212,7 @@ policy is in force. It does not try every rule again.
 | Cancel with a child of the program present | simulated, `fork` is denied for real | simulated |
 | No sandbox on this host, so nothing starts | observed for a build | observed for a build |
 | Stale pin, changed bytes, expired deadline | observed | simulated |
+| The checker passes two trials of one build | observed | simulated, and the recording replays |
 | Lost completion, unknown cleanup | simulated | simulated |
 
 The host could reach the file, the directory, the socket, both ports and the
@@ -135,9 +231,9 @@ that could be tried out on a machine at hand.
 You trust the macOS kernel, `sandbox-exec`, `taskpolicy`, the pinned Go
 tools and this process. Apple calls `sandbox-exec` deprecated and documents
 no policy language, and a system update can change what a rule means. The
-evidence names the system build, but only after a launch or a failed probe.
-2c should check it before, and accept only builds on which this demonstration
-has passed.
+diagnostics name the system build, but only after a launch or a failed probe.
+The exchange checks it before and accepts only the one on which this
+demonstration has passed. The runner itself does not, so another caller has to.
 
 - **The memory limit can be evaded.** Both ways need only calls that every
   program on macOS needs, so the policy cannot deny them. The memory is
@@ -166,9 +262,13 @@ has passed.
   3. Treat an intent without a record as uncertain. A survivor is a process
      whose path lies in the saved directory, also if no group was saved.
      `proc_pidpath` gives that path. `ps` shows only `./program`.
+- **The host has two duties of its own.** The [host in the test](../../src/experiment/process/isolated/tests/exchange.rs)
+  checks every assigned ID with `Runner::unused` before the first launch. It
+  also dispatches nothing more once a program could not be disposed of,
+  because the runner does not learn of that. 2c needs both.
 - **A runner remembers only while it lives.** Its spent attempt IDs and the
   block after an uncertain ending are gone with it. 2c must save both. The
-  evidence gives the process group and the names of the directories left
+  diagnostics give the process group and the names of the directories left
   behind. A group ID can be reused, so compare the path as above before
   signalling one.
 - **Other processes can be watched.** Go timers need event queues, and those
@@ -186,24 +286,35 @@ has passed.
   in the user's `~/Library/Logs/DiagnosticReports`, written by macOS.
 - **CPU can overshoot** by about 5 ms on each processor. Threads are not
   counted, only processes.
+- **The scratch limit can be passed.** On macOS nothing stops a program that
+  opens its file again to append before each write. One left 15,000 bytes
+  under a limit of 8,192 and exited with 0. The checker sees the size in the
+  diagnostics and refuses to decide, but the disk is not protected and that
+  evidence is not saved. Settle this too before running a source nobody has
+  reviewed.
 - **A refused write is not a verdict.** A program that ignores one can still
-  exit 0. Compare `scratch_bytes` with its limit in the evidence, and
-  `scratch_allocated` for the disk space behind it.
+  exit 0. `scratch_allocated` in the diagnostics gives the disk space behind
+  its file.
 - **Another process of the same user** could change private files between a
   check and a launch. The launched copy is hashed last to keep that short.
 
 After an uncertain ending the runner keeps the private files, refuses every
 later request and retries nothing. Earlier records stay as they are.
 
-## Contract questions
+## Contract readings
 
-v1 is implemented as written. Three readings are worth settling together:
+v1 is implemented as written, once, for the runner and the checker. Three
+readings are settled and [tested on both sides](../../src/experiment/process/isolated/tests/exchange/readings.rs):
 
 - A request refused before launch for a passed deadline or a cancellation is
   recorded as `timeout` or `cancelled` with `not_started`. The contract
   requires `not_started` only for `unavailable`.
 - A build whose compiler succeeds and whose linker cannot be started reports
-  `io_error` with `confirmed`, since something did run. The evidence gives
+  `io_error` with `confirmed`, since something did run. The diagnostics give
   the reason.
 - An empty, overlong or repeated attempt ID gets an error and no record. A
-  second record under the same ID would contradict the first.
+  second record under the same ID would contradict the first. The host checks
+  every ID before the first launch, so one bad ID means that nothing runs.
+
+An exit code or signal that the record cannot state, such as a negative one,
+is an `io_error` with a reason and never another number.

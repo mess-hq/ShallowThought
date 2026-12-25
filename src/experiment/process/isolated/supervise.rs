@@ -13,10 +13,10 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use thiserror::Error;
 
-use super::Control;
 use super::backend::{Backend, Event, Usage};
-use super::evidence::describe;
 use super::streams::Streams;
+use super::{Control, describe};
+use crate::experiment::execution::{Status, number};
 
 /// How often a running program is measured. Part of the policy.
 pub(super) const TICK: Duration = Duration::from_millis(5);
@@ -24,13 +24,17 @@ pub(super) const TICK: Duration = Duration::from_millis(5);
 /// good, so this is patient. A confirmed stop returns at once.
 pub(super) const GRACE: Duration = Duration::from_secs(5);
 
-/// Why one launch stopped.
+const KILLED: u32 = libc::SIGKILL.unsigned_abs();
+const FILE_TOO_LARGE: u32 = libc::SIGXFSZ.unsigned_abs();
+
+/// Why one launch stopped. The checker compares the words of an exit and a
+/// signal with the record, in evidence saved earlier too.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub(super) enum End {
     #[error("exit {0}")]
-    Exit(i32),
+    Exit(u32),
     #[error("signal {0}")]
-    Signal(i32),
+    Signal(u32),
     #[error("wall limit reached")]
     Timeout,
     #[error("CPU limit exceeded")]
@@ -49,6 +53,23 @@ pub(super) enum End {
     Unlaunched(String),
     #[error("uncertain: {0}")]
     Uncertain(String),
+}
+
+impl End {
+    /// An ending the record cannot state is the host's failure to read one.
+    pub fn read(code: Option<i32>, signal: Option<i32>) -> Self {
+        let ended = match (code, signal) {
+            (Some(code), _) => number(Status::Exit, code).map(Self::Exit),
+            (None, Some(signal)) => number(Status::Signal, signal).map(Self::Signal),
+            (None, None) => None,
+        };
+
+        ended.unwrap_or_else(|| {
+            Self::Io(format!(
+                "unreadable exit status: code {code:?}, signal {signal:?}"
+            ))
+        })
+    }
 }
 
 /// What remains of the phase budget for this launch.
@@ -98,15 +119,6 @@ struct Released {
     usage: Option<Usage>,
 }
 
-impl Released {
-    fn exit(&self) -> End {
-        match (self.code, self.signal) {
-            (Some(code), _) => End::Exit(code),
-            (None, signal) => End::Signal(signal.unwrap_or_default()),
-        }
-    }
-}
-
 pub(super) fn settle<B: Backend>(
     backend: &B,
     mut child: Child,
@@ -146,7 +158,7 @@ pub(super) fn settle<B: Backend>(
                 .and_then(|watched| watched.stop.take());
 
             let end = if released.reached == Some(false) {
-                unlaunched(stop, &released, &streams.rewind(before))
+                unlaunched(stop, &released, streams.rewind(before))
             } else {
                 decide(stop, &released, budget, streams)
             };
@@ -288,13 +300,17 @@ fn release<B: Backend>(
 // Status, output and use would describe the launcher. None of it may pass for
 // the program's own, not even as a limit that the launcher exceeded. What the
 // host decided or could not do stays what it is.
-fn unlaunched(stop: Option<End>, released: &Released, said: &[u8]) -> End {
+fn unlaunched(stop: Option<End>, released: &Released, said: Option<Vec<u8>>) -> End {
+    // Half a private path could no longer be recognized and removed.
+    let said = said.map_or("its message was too long to keep".into(), |said| {
+        String::from_utf8_lossy(&said).trim().to_owned()
+    });
+
     match stop {
         Some(stop @ (End::Timeout | End::Cancelled | End::Io(_))) => stop,
         stop => End::Unlaunched(format!(
-            "{}. {}",
-            stop.unwrap_or_else(|| released.exit()),
-            String::from_utf8_lossy(said).trim()
+            "{}. {said}",
+            stop.unwrap_or_else(|| End::read(released.code, released.signal)),
         )),
     }
 }
@@ -316,9 +332,9 @@ fn decide(stop: Option<End>, released: &Released, budget: &Budget, streams: &Str
     let full = released
         .usage
         .is_some_and(|usage| usage.peak_bytes >= budget.memory_bytes);
-    match released.exit() {
-        End::Signal(libc::SIGKILL) if full => End::Memory,
-        End::Signal(libc::SIGXFSZ) => End::Scratch,
+    match End::read(released.code, released.signal) {
+        End::Signal(KILLED) if full => End::Memory,
+        End::Signal(FILE_TOO_LARGE) => End::Scratch,
         exit => exit,
     }
 }

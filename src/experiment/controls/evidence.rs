@@ -9,9 +9,9 @@ use super::contract::Format;
 use super::index::{Captures, Index, Ledger, Observations, Program, Request, Trial};
 use super::io::Delivery;
 use super::legacy::{self, Limits};
-use super::record::{Phase, Pins};
+use super::record::Pins;
 use super::suite::{Controls, Suite};
-use crate::experiment::{bundle::digest, evaluate::Object};
+use crate::experiment::{bundle::digest, evaluate::Object, execution::Phase};
 
 // The host bundle and comparison rule evolve independently of the wire version.
 const VERSION: u32 = 2;
@@ -71,6 +71,12 @@ impl Evidence {
             manifest_sha256,
             controls,
         })
+    }
+
+    /// Every ID this assignment will spend, so that a host can refuse a bad
+    /// one before it launches anything.
+    pub fn attempts(&self) -> impl Iterator<Item = &str> {
+        self.manifest.index.attempts()
     }
 
     /// The host callback returns one exact record, including on refusal or

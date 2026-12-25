@@ -6,8 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::Error;
-use super::io::{Delivery, IoFailure};
-use super::record::{Phase, Pins, Record, Status, valid_hash};
+use super::io::{Delivery, IoFailure, Notes};
+use super::record::{Pins, reason};
+use crate::experiment::execution::diagnostics::Diagnostics;
+use crate::experiment::execution::{Phase, Record, Status, valid_attempt, valid_hash};
 use crate::experiment::{bundle::digest, escape::diagnostic, unique};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -18,6 +20,10 @@ pub(in crate::experiment) struct Index {
 }
 
 impl Index {
+    pub fn attempts(&self) -> impl Iterator<Item = &str> {
+        self.programs.iter().flat_map(Program::attempts)
+    }
+
     pub fn check(&self) -> Result<(), Error> {
         self.pins.check()?;
         let mut names = BTreeSet::new();
@@ -49,8 +55,8 @@ impl Index {
             }
 
             for id in program.attempts() {
-                if id.is_empty() || !attempts.insert(id) {
-                    return Err(Error::Controls("empty or repeated attempt".into()));
+                if !valid_attempt(id) || !attempts.insert(id) {
+                    return Err(Error::Controls("invalid or repeated attempt".into()));
                 }
             }
         }
@@ -134,24 +140,53 @@ enum Entry {
         raw: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         io: Option<IoFailure>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runner: Option<Box<Account>>,
     },
     Unstarted {
         because: String,
     },
 }
 
+/// A runner's diagnostics stay tied to the one record they describe.
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Account {
+    record_sha256: String,
+    diagnostics: Diagnostics,
+}
+
 #[derive(Debug)]
 pub(in crate::experiment) enum Activity {
-    Recorded(Box<Record>, Option<IoFailure>),
+    Recorded(Box<Record>, Box<Notes>),
     Unstarted(String),
 }
 
 impl Activity {
+    /// For a reader. The runner's own words are quoted and may be cut.
     pub fn reason(&self) -> String {
+        let why = self.runner().and_then(|r| r.reason.as_deref());
+        let why = why.map(|why| format!(" · {}", diagnostic(why.trim(), 256)));
+        self.ending() + &why.unwrap_or_default()
+    }
+
+    /// From closed vocabularies alone. Version 2 of the bundle saves a stop
+    /// cause in this form, so other words would refuse older evidence.
+    fn ending(&self) -> String {
         match self {
-            Self::Recorded(record, Some(io)) => format!("{} · {io}", record.reason()),
-            Self::Recorded(record, None) => record.reason(),
+            Self::Recorded(record, notes) => match notes.io {
+                Some(io) => format!("{} · {io}", reason(record)),
+                None => reason(record),
+            },
             Self::Unstarted(why) => format!("unstarted · {why}"),
+        }
+    }
+
+    /// What the runner said about this attempt, if one was involved.
+    pub fn runner(&self) -> Option<&Diagnostics> {
+        match self {
+            Self::Recorded(_, notes) => notes.runner.as_ref(),
+            Self::Unstarted(_) => None,
         }
     }
 }
@@ -160,6 +195,12 @@ impl Activity {
 pub(in crate::experiment) struct Observed {
     pub build: Activity,
     pub runs: BTreeMap<String, Activity>,
+}
+
+impl Observed {
+    pub fn attempts(&self) -> impl Iterator<Item = &Activity> {
+        std::iter::once(&self.build).chain(self.runs.values())
+    }
 }
 
 pub(in crate::experiment) type Observations = BTreeMap<String, Observed>;
@@ -185,7 +226,7 @@ impl Ledger {
             return Err(Error::Inconsistent("mixed execution provenance".into()).into());
         }
 
-        for id in index.programs.iter().flat_map(Program::attempts) {
+        for id in index.attempts() {
             if !self.assigned.insert(id.to_owned()) {
                 return Err(Error::Inconsistent("repeated attempt".into()).into());
             }
@@ -212,7 +253,7 @@ impl Ledger {
 
             let failed = artifact
                 .is_none()
-                .then(|| format!("build did not succeed ({})", build.reason()));
+                .then(|| format!("build did not succeed ({})", build.ending()));
             let mut runs = BTreeMap::new();
 
             for trial in &program.runs {
@@ -240,7 +281,13 @@ impl Ledger {
 
     pub fn reopen(&mut self, index: &Index, saved: &Captures) -> Result<Observations, Error> {
         let (rebuilt, observations) = self.capture(index, |request, _| {
-            let Some(Entry::Recorded { sha256, raw, io }) = saved.0.get(request.attempt) else {
+            let Some(Entry::Recorded {
+                sha256,
+                raw,
+                io,
+                runner,
+            }) = saved.0.get(request.attempt)
+            else {
                 return Err(Error::Inconsistent("missing execution record".into()));
             };
 
@@ -248,9 +295,18 @@ impl Ledger {
                 return Err(Error::Inconsistent("changed execution record".into()));
             }
 
+            if runner.as_ref().is_some_and(|r| r.record_sha256 != *sha256) {
+                return Err(Error::Inconsistent(
+                    "runner diagnostics of another record".into(),
+                ));
+            }
+
             Ok(Delivery {
                 bytes: raw.as_bytes().to_vec(),
-                io: *io,
+                notes: Notes {
+                    io: *io,
+                    runner: runner.as_ref().map(|r| r.diagnostics.clone()),
+                },
             })
         })?;
 
@@ -285,14 +341,11 @@ impl Ledger {
             return Ok(Activity::Unstarted(why.into()));
         }
 
-        let Delivery { bytes, io } = receive(request)?;
+        let Delivery { bytes, notes } = receive(request)?;
         let sha256 = digest(&bytes);
-        let record = Record::read(&bytes, pins)?;
+        let record = pins.admit(&bytes)?;
         request.check(&record)?;
-
-        if io.is_some_and(|failure| !failure.matches(&record)) {
-            return Err(Error::Inconsistent("I/O diagnostic contradicts execution".into()).into());
-        }
+        notes.check(&record)?;
 
         if record.status == Status::Uncertain {
             self.stopped = Some(format!("cleanup unknown after {}", diagnostic(&id, 128)));
@@ -300,7 +353,18 @@ impl Ledger {
 
         let raw = String::from_utf8(bytes)
             .map_err(|_| Error::Inconsistent("execution record is not UTF-8".into()))?;
-        captures.0.insert(id, Entry::Recorded { sha256, raw, io });
-        Ok(Activity::Recorded(Box::new(record), io))
+        let entry = Entry::Recorded {
+            raw,
+            io: notes.io,
+            runner: notes.runner.clone().map(|diagnostics| {
+                Box::new(Account {
+                    record_sha256: sha256.clone(),
+                    diagnostics,
+                })
+            }),
+            sha256,
+        };
+        captures.0.insert(id, entry);
+        Ok(Activity::Recorded(Box::new(record), Box::new(notes)))
     }
 }

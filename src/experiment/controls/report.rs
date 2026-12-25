@@ -1,5 +1,7 @@
 //! Lead with the result, then the one example that settles it.
 
+mod held;
+
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -7,10 +9,10 @@ use super::compare::{Difference, Finding, Judgment, Outcome};
 use super::contract::{Answer, Format};
 use super::evidence::{Execution, Replay};
 use super::index::{Activity, Observed};
-use super::record::Mode;
 use super::suite::Case;
 use crate::experiment::escape::{diagnostic, displayed};
 use crate::experiment::evaluate::Object;
+use crate::experiment::execution::Mode;
 
 /// The rows of the smallest example, exactly as the program received them.
 #[derive(Deserialize)]
@@ -18,7 +20,8 @@ struct Rows {
     observations: Vec<Box<RawValue>>,
 }
 
-/// `reproduce` is the command that reaches the same result without a rerun.
+/// `reproduce` is the command that reaches the same result without a rerun,
+/// or the reason why there is none.
 pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &str) -> String {
     let mut out = String::new();
 
@@ -46,25 +49,38 @@ pub(in crate::experiment) fn render(title: &str, replay: &Replay, reproduce: &st
             limits.not_enforced.join(", "),
         ),
         Execution::Linked { revision, pins } => {
+            let explained = pins.mode == Mode::Isolated && held::explained(replay);
+
             let mode = match pins.mode {
-                Mode::Simulated => "simulated · no program ran",
+                Mode::Simulated => "simulated · a test double stood in and isolated nothing",
                 Mode::ReviewedFixture => {
                     "reviewed_fixture · synthetic inputs, trusted programs only\n\
                     Not enforced    CPU, memory, scratch, process count, network or file access"
+                }
+                Mode::Isolated if explained => {
+                    "isolated · as the runner reported it beside each record"
                 }
                 Mode::Isolated => {
                     "isolated · producer mode only, enforcement requires runner evidence"
                 }
             };
 
+            // Only an isolating runner can hold more than the clock.
+            let limits = if explained {
+                held::describe(replay, pins)
+            } else {
+                format!(
+                    "Limits          {} ms per build · {} ms per run (wall)",
+                    pins.build.wall_ms, pins.run.wall_ms
+                )
+            };
+
             format!(
                 "{mode}\nPlan revision   {revision}\nRunner          {}\nToolchain       {}\nPolicy          {}\n\
-                 Limits          {} ms per build · {} ms per run (wall)",
+                 {limits}",
                 diagnostic(&pins.runner, 128),
                 diagnostic(&pins.toolchain, 128),
                 diagnostic(&pins.policy, 256),
-                pins.build.wall_ms,
-                pins.run.wall_ms
             )
         }
         Execution::Simulated => "Simulated outputs and synthetic records. No program ran".into(),
@@ -89,12 +105,18 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
     let count =
         |test: fn(&Judgment) -> bool| finding.judgments.values().filter(|j| test(j)).count();
     let outcome = finding.outcome();
+    let matched = count(|j| matches!(j, Judgment::Matched));
+
+    let score = match outcome {
+        Outcome::Passed => format!(" · {matched}/{}", replay.controls.len()),
+        _ => String::new(),
+    };
+
     let mut out = format!(
-        "{title} · {}\n{outcome}\n\
-         Controls        {} planned · {} matched · {} wrong · {} unreadable · {} unfinished\n",
-        finding.program,
+        "{title} · {}\n{outcome}{score}\n\
+         Controls        {} planned · {matched} matched · {} wrong · {} unreadable · {} unfinished\n",
+        diagnostic(&finding.program, 128),
         replay.controls.len(),
-        count(|j| matches!(j, Judgment::Matched)),
         count(|j| matches!(j, Judgment::Mismatch(_))),
         count(|j| matches!(j, Judgment::Rejected(_))),
         count(|j| matches!(j, Judgment::Incomplete(_) | Judgment::Unstarted(_))),
@@ -105,8 +127,10 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
     }
 
     let Some(id) = &finding.decisive else {
+        let ids: Vec<_> = finding.judgments.keys().map(|id| name(id)).collect();
         out.push_str(&format!(
-            "Source          SHA-256 {}\n",
+            "Cases met       {}\nSource          SHA-256 {}\n",
+            ids.join(", "),
             finding.source_sha256
         ));
         return out;
@@ -119,7 +143,11 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
             _ => "Unfinished case",
         };
 
-        out.push_str(&format!("{label:<16}{id} · {}\n", size(case.record.len())));
+        out.push_str(&format!(
+            "{label:<16}{} · {}\n",
+            name(id),
+            size(case.record.len())
+        ));
         out.push_str(&example(case, judgment, &replay.controls.contract.format));
     }
 
@@ -129,7 +157,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
         .filter(|(other, judgment)| {
             *other != id && matches!(judgment, Judgment::Mismatch(_) | Judgment::Rejected(_))
         })
-        .map(|(other, _)| other.as_str())
+        .map(|(other, _)| name(other))
         .collect();
 
     if !others.is_empty() {
@@ -141,6 +169,11 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
         finding.source_sha256
     ));
     out
+}
+
+/// A case on one line, whatever the file calls it.
+fn name(case: &str) -> String {
+    diagnostic(case, 128)
 }
 
 fn attempts(observed: &Observed, decisive: Option<&str>) -> String {
@@ -167,19 +200,20 @@ fn attempts(observed: &Observed, decisive: Option<&str>) -> String {
             Activity::Recorded(run, _) if !run.clean() || Some(id.as_str()) == decisive => {
                 let label = if run.clean() { "Trial" } else { "Incomplete" };
                 out.push_str(&format!(
-                    "{label:<16}{id} · {} · {}\n",
+                    "{label:<16}{} · {} · {}\n",
+                    name(id),
                     diagnostic(&run.attempt, 128),
                     activity.reason()
                 ));
             }
-            Activity::Unstarted(why) => unstarted.push((id.as_str(), why)),
+            Activity::Unstarted(why) => unstarted.push((name(id), why)),
             _ => {}
         }
     }
 
     // A program stops once, so every remaining slot has the same cause.
     if let Some((_, cause)) = unstarted.first() {
-        let ids = unstarted.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let ids: Vec<_> = unstarted.iter().map(|(id, _)| id.as_str()).collect();
         out.push_str(&format!("Unstarted       {} · {cause}\n", ids.join(", ")));
     }
 

@@ -8,17 +8,17 @@ use std::time::{Duration, Instant};
 
 use super::super::admission::InvalidAttempt;
 use super::super::backend::Usage;
-use super::super::evidence::Evidence;
 use super::super::policy::CEILINGS;
-use super::super::record::{Cleanup, Limits, Phase, Record, Status};
 use super::super::{Built, Ran};
 use super::double::Bench;
 use super::{at_least_one, ending};
 use crate::experiment::bundle::digest;
+use crate::experiment::execution::diagnostics::Diagnostics;
+use crate::experiment::execution::{Cleanup, Limits, Phase, Record, Status};
 
 const SOURCE: &str = "exit 0";
 
-fn refused(record: &Record, evidence: &Evidence, status: Status, reason: &str) {
+fn refused(record: &Record, evidence: &Diagnostics, status: Status, reason: &str) {
     assert_eq!(
         ending(record),
         (status, None, Cleanup::NotStarted),
@@ -193,6 +193,30 @@ fn a_linker_that_cannot_start_leaves_the_compiler_on_record() {
     assert!(reason.contains("exit 71. no room"), "{reason}");
     // The compiler was held to them.
     assert!(built.evidence.boundary.is_some() && built.evidence.effective.is_some());
+}
+
+/// A launcher may quote any argument. The evidence is saved and shared.
+#[test]
+fn a_quoted_private_path_never_reaches_the_evidence() {
+    let source = "#link pwd -P >&2; cd ../../toolchain/std; pwd -P >&2; exit 71";
+    let mut bench = Bench::new(&[source]);
+    bench.runner.backend().unlaunched.set(Some(2));
+    let built = bench.build("b1", source);
+    let reason = built.evidence.reason.unwrap();
+    assert!(reason.ends_with("exit 71. <phase>\n<library>"), "{reason}");
+    assert_eq!(built.evidence.launches[1].end, reason);
+
+    // Cut in the middle, the same path would not be recognized.
+    let mut bench = Bench::new(&[source]);
+    bench.limits.stderr_bytes = at_least_one(20);
+    bench.runner.backend().unlaunched.set(Some(2));
+    let built = bench.build("b1", source);
+    let reason = built.evidence.reason.unwrap();
+    assert!(
+        reason.ends_with("its message was too long to keep"),
+        "{reason}"
+    );
+    assert_eq!(built.evidence.launches[1].end, reason);
 }
 
 #[test]

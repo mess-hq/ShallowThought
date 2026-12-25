@@ -139,15 +139,16 @@ fn losing_the_executable_between_trials_keeps_the_first_mismatch() {
     assert_eq!(first.outcome(), Outcome::Failed);
     assert_eq!(first.decisive.as_deref(), Some("baseline"));
     let runs = &replay.observations["corrected"].runs;
-    let Activity::Recorded(baseline, None) = &runs["baseline"] else {
+    let Activity::Recorded(baseline, notes) = &runs["baseline"] else {
         panic!("missing first trial");
     };
+    assert_eq!(notes.io, None);
 
     for case in ["reordered", "tree-absent-label"] {
-        let Activity::Recorded(record, io) = &runs[case] else {
+        let Activity::Recorded(record, notes) = &runs[case] else {
             panic!("missing refused trial");
         };
-        assert_eq!(*io, Some(IoFailure::VerifyArtifact(IoCause::NotFound)));
+        assert_eq!(notes.io, Some(IoFailure::VerifyArtifact(IoCause::NotFound)));
         assert_eq!(record.artifact_sha256, baseline.artifact_sha256);
         assert_eq!(record.cleanup, Cleanup::NotStarted);
         assert_eq!(record.status, Status::IoError);
@@ -181,10 +182,10 @@ fn missing_build_artifact_keeps_the_build_streams_and_prevents_trials() {
 
     let saved = Saved::open(&dir, &trusted).unwrap();
     let build = &saved.replays[0].1.observations["corrected"].build;
-    let Activity::Recorded(record, io) = build else {
+    let Activity::Recorded(record, notes) = build else {
         panic!("expected a completed compiler invocation");
     };
-    assert_eq!(*io, Some(IoFailure::ReadArtifact(IoCause::NotFound)));
+    assert_eq!(notes.io, Some(IoFailure::ReadArtifact(IoCause::NotFound)));
     assert_eq!(record.stdout, b"progress");
     assert_eq!(record.stderr, b"note");
     assert!(record.artifact_sha256.is_none());
@@ -223,10 +224,10 @@ fn collection_failure_retains_raw_prefixes_and_redacts_unknown_messages() {
             .all(|f| f.outcome() == Outcome::Incomplete)
     );
     let trial = &replay.observations["corrected"].runs["baseline"];
-    let Activity::Recorded(record, io) = trial else {
+    let Activity::Recorded(record, notes) = trial else {
         panic!("expected a recorded trial");
     };
-    assert_eq!(*io, Some(IoFailure::Collect(IoCause::Other)));
+    assert_eq!(notes.io, Some(IoFailure::Collect(IoCause::Other)));
     assert_eq!(record.stdout, [255]);
     assert_eq!(record.stderr, [0, 1]);
     assert!(

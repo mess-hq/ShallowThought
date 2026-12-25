@@ -201,7 +201,7 @@ fn phase_limits_can_differ_but_no_record_may_choose_them() {
     let long_build = edit(BUILD, |b| b["limits"]["wall_ms"] = 30_000.into());
     refused(&long_build, RUN);
     let mut selected = pins();
-    selected.build.wall_ms = 30_000;
+    selected.build.wall_ms = positive(30_000);
     let bundle = frozen(&[case("zero")], selected)
         .submit::<Error, _>(&mut Ledger::default(), |_, input| {
             Ok(if input.is_some() {
@@ -222,8 +222,8 @@ fn phase_limits_can_differ_but_no_record_may_choose_them() {
     for stream in ["stdout", "stderr"] {
         refused(BUILD, &edit(RUN, |r| r[stream] = json!(vec![0; 4097])));
         let mut selected = pins();
-        selected.run.stdout_bytes = 70_000;
-        selected.run.stderr_bytes = 70_000;
+        selected.run.stdout_bytes = positive(70_000);
+        selected.run.stderr_bytes = positive(70_000);
         let oversized = edit(RUN, |r| {
             r["limits"] = json!(selected.run);
             r[stream] = json!(vec![0; 65_537]);

@@ -15,14 +15,14 @@ use super::admission::{
 };
 use super::artifact::{Artifact, Origin};
 use super::backend::Backend;
-use super::evidence::{Evidence, describe};
 use super::phase::{Admitted, Attempt, Outcome, Step};
-use super::record::{Cleanup, Limits, Observation, Phase, Record, Subject};
 use super::supervise::End;
 use super::toolchain::{
     COMPILE, IMPORTS, LINK, LINKED, OBJECT, SOURCE, Toolchain, compile_args, link_args,
 };
-use super::{BuildRequest, Built, Control, Ran, RunRequest};
+use super::{BuildRequest, Built, Control, Ran, RunRequest, describe};
+use crate::experiment::execution::diagnostics::Diagnostics;
+use crate::experiment::execution::{Cleanup, Limits, Observation, Phase, Record, Subject};
 use crate::experiment::{bundle::digest, private_dir};
 
 /// Owns every process and private file of its phases, one phase at a time.
@@ -74,6 +74,17 @@ impl<B: Backend> Runner<B> {
             toolchain: self.toolchain.identity().into(),
             policy: self.backend.policy(),
         }
+    }
+
+    /// Whether an ID can still name an attempt. Asking does not spend it.
+    pub fn unused(&self, attempt: &str) -> Result<(), InvalidAttempt> {
+        admission::attempt(attempt)?;
+
+        if self.attempts.contains(attempt) {
+            return Err(InvalidAttempt);
+        }
+
+        Ok(())
     }
 
     /// Compile and link one source. Only a clean success returns a handle.
@@ -140,13 +151,9 @@ impl<B: Backend> Runner<B> {
 
     // Even a refused attempt spends its ID, so no two records share one.
     fn spend(&mut self, attempt: &str) -> Result<(), InvalidAttempt> {
-        admission::attempt(attempt)?;
-
-        if self.attempts.insert(attempt.into()) {
-            Ok(())
-        } else {
-            Err(InvalidAttempt)
-        }
+        self.unused(attempt)?;
+        self.attempts.insert(attempt.into());
+        Ok(())
     }
 
     fn admit_build(
@@ -326,7 +333,7 @@ impl<B: Backend> Runner<B> {
     }
 
     // The one place that finishes a record. An unknown ending blocks here.
-    fn settle(&mut self, subject: Subject, outcome: Outcome) -> (Record, Evidence) {
+    fn settle(&mut self, subject: Subject, outcome: Outcome) -> (Record, Diagnostics) {
         if outcome.observation.cleanup == Cleanup::Unknown {
             self.blocked = Some(subject.attempt.clone());
             self.home.disable_cleanup(true);
@@ -343,9 +350,9 @@ fn host(error: io::Error) -> Refusal {
 fn refused(refusal: &Refusal) -> Outcome {
     Outcome {
         observation: Observation::refused(refusal.status()),
-        evidence: Evidence {
+        evidence: Diagnostics {
             reason: Some(refusal.to_string()),
-            ..Evidence::default()
+            ..Diagnostics::default()
         },
     }
 }
