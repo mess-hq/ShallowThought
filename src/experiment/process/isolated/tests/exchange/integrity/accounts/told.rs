@@ -149,3 +149,10 @@ pub(super) fn caps(account: &mut Diagnostics, stdout: u64, stderr: u64) {
 pub(super) fn ends(account: &mut Diagnostics, launch: usize, end: &str) {
     account.launches[launch].end = end.into();
 }
+
+/// Its only launch never got as far as its program, so nothing was held.
+pub(super) fn unreached(account: &mut Diagnostics) {
+    account.launches[0].reached = Some(false);
+    account.boundary = None;
+    account.effective = None;
+}

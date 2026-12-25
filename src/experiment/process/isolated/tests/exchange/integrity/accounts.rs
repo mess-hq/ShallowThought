@@ -13,7 +13,7 @@ use std::time::Duration;
 use super::super::super::super::backend::{PROGRAM, Usage};
 use super::*;
 use crate::experiment::execution::Cleanup;
-use told::{Told, caps, ends, held};
+use told::{Told, caps, ends, held, unreached};
 
 /// Every launch used this much CPU time and one byte of memory.
 fn using(cpu: Duration) -> impl FnOnce(&mut Host<Double>) {
@@ -47,7 +47,7 @@ fn a_capture_fits_the_limits_its_program_was_held_to() {
     cut.stands(Outcome::Incomplete);
 }
 
-/// Going past one of these stops a program, and then its record says so.
+/// A limit that did not hold supports no verdict, whoever got it wrong.
 #[test]
 fn a_program_that_ended_by_itself_stayed_within_its_limits() {
     // Its first trial took 188 ms, 11 ms of CPU time and 2,785,640 bytes of
@@ -94,6 +94,29 @@ fn a_program_that_ended_by_itself_stayed_within_its_limits() {
     );
 }
 
+/// No account is changed here. macOS lets a program append past its limit if it
+/// opens the file again each time, and the runner measures only afterwards.
+#[test]
+fn a_program_that_got_past_its_scratch_limit_reaches_no_verdict() {
+    let append = "answer; for i in 1 2 3; do printf '%0600d' 0 >> scratch; done";
+    let (mut host, _root) = Host::simulated(&acting(append));
+    host.run.scratch_bytes = at_least_one(2000);
+    let within = host.submit(&CONTROLS, "x").unwrap();
+    assert_eq!(finding(&within.live).outcome(), Outcome::Passed);
+
+    let (mut host, _root) = Host::simulated(&acting(append));
+    host.run.scratch_bytes = at_least_one(1000);
+
+    match host.submit(&CONTROLS, "x") {
+        Err(Failed::Controls(controls::Error::Inconsistent(_))) => {}
+        Err(other) => panic!("{other}"),
+        // Another kernel stops the program in time.
+        Ok(stopped) => {
+            assert_eq!(finding(&stopped.live).outcome(), Outcome::Incomplete);
+        }
+    }
+}
+
 /// What a launcher wrote is taken back, so a capture is a program's.
 #[test]
 fn nothing_is_captured_from_a_program_that_was_never_reached() {
@@ -106,14 +129,7 @@ fn nothing_is_captured_from_a_program_that_was_never_reached() {
         });
     });
     cancelled.stands(Outcome::Incomplete);
-    cancelled.refuses(
-        "trial-1",
-        [("an answer without a program", |d| {
-            d.launches[0].reached = Some(false);
-            d.boundary = None;
-            d.effective = None;
-        })],
-    );
+    cancelled.refuses("trial-1", [("an answer without a program", unreached)]);
 }
 
 #[test]
@@ -159,8 +175,16 @@ fn a_record_ends_the_way_its_last_launch_did() {
         [
             ("another signal", |d| ends(d, 0, "signal 9")),
             ("exit 15", |d| ends(d, 0, "exit 15")),
+            ("an unknown program", |d| d.launches[0].reached = None),
+            ("a reason of the host", |d| d.reason = Some("lost".into())),
         ],
     );
+
+    // A launcher that never reached its program used up none of its limits.
+    // This one says nothing, because output alone would already give it away.
+    let limited = Told::simulated("kill -XFSZ $$", |_| {});
+    limited.stands(Outcome::Incomplete);
+    limited.refuses("trial-1", [("only a launcher", unreached)]);
 
     // Nothing links after a compiler that failed, however the linker ended.
     for told in [

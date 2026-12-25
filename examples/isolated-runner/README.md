@@ -113,11 +113,12 @@ assigns every attempt ID, passes on the frozen input bytes and hands the
 record to the checker as the runner encoded it. The diagnostics are saved
 beside the record and name its SHA-256. They have to agree with it on the exit
 code or signal of the last program and on the CPU time and peak memory of the
-phase. The output has to fit the limits as applied, and so do the time, memory
-and scratch of a program that ended by itself. Otherwise there is no decision,
-on arrival or on replay. The checker repeats what they say about the boundary
-and cannot confirm it. If an attempt lacks them, or they name no system or
-control for a program that ran, the screen claims no boundary for any.
+phase. The output has to fit the limits as applied, and so do the wall and CPU
+time, memory and scratch of a program that ended by itself. Otherwise there is
+no decision, on arrival or on replay. The checker repeats what they say about
+the boundary and cannot confirm it. If an attempt lacks them, or they name no
+system or control for a program that ran, the screen claims no boundary for
+any.
 
 The recording stands for the boundary as reviewed today. A test compares it
 with [pins.json](pins.json), so a reviewed change there needs a new one. The
@@ -181,7 +182,7 @@ limit catches a program that uses too much, **not one that hides it**. See
 | --- | --- | --- |
 | Files, network, processes, exec, signals, system calls, names, arguments and environment of others | Kernel, Seatbelt | The operation fails. The program may go on. |
 | Memory the program maps | Kernel, whole MiB, rounded down | `resource_limit` |
-| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks | The write fails. `resource_limit` if the signal ends the program. |
+| Scratch | Kernel, `RLIMIT_FSIZE` on the only writable file, no reserving of blocks | The write fails. `resource_limit` if the signal ends the program. Appending can [get past it](#trusted-and-open). |
 | CPU | Supervisor, every 5 ms and at exit | `resource_limit` |
 | Descriptors | Kernel, 256 | The call fails. |
 | Wall time, shared deadline | Supervisor, every 5 ms | `timeout` |
@@ -285,9 +286,15 @@ demonstration has passed. The runner itself does not, so another caller has to.
   in the user's `~/Library/Logs/DiagnosticReports`, written by macOS.
 - **CPU can overshoot** by about 5 ms on each processor. Threads are not
   counted, only processes.
+- **The scratch limit can be passed.** On macOS nothing stops a program that
+  opens its file again to append before each write. One left 15,000 bytes
+  under a limit of 8,192 and exited with 0. The checker sees the size in the
+  diagnostics and refuses to decide, but the disk is not protected and that
+  evidence is not saved. Settle this too before running a source nobody has
+  reviewed.
 - **A refused write is not a verdict.** A program that ignores one can still
-  exit 0. Compare `scratch_bytes` with its limit in the diagnostics, and
-  `scratch_allocated` for the disk space behind it.
+  exit 0. `scratch_allocated` in the diagnostics gives the disk space behind
+  its file.
 - **Another process of the same user** could change private files between a
   check and a launch. The launched copy is hashed last to keep that short.
 

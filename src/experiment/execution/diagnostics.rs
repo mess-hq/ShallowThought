@@ -137,7 +137,9 @@ impl Diagnostics {
             && self.effective.is_some() == launched
             && self.effective.is_none_or(|e| e.within(&record.limits));
 
-        // Going past a limit stops a program and changes the status.
+        // Whoever ended by itself kept to its limits, or one of them did not
+        // hold. The supervisor makes sure of time, CPU time and memory. Only
+        // the kernel watches scratch, and on macOS a program can get past it.
         let allowed = !matches!(record.status, Status::Exit | Status::Signal)
             || self
                 .effective
@@ -165,7 +167,7 @@ impl Diagnostics {
     }
 
     /// Whether everything that was measured stayed within these limits. What
-    /// nobody could measure is no contradiction.
+    /// nobody could measure contradicts nothing.
     fn spent_within(&self, limits: &Limits, record: &Record) -> bool {
         [
             (Some(record.elapsed_ms), limits.wall_ms),
