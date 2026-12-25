@@ -257,6 +257,14 @@ impl Fixture {
         self.root.path().join(".result.tho/run.sqlite3")
     }
 
+    #[track_caller]
+    fn assert_database_unchanged(&self, before: &[u8], phase: &str) {
+        assert!(
+            fs::read(self.database()).unwrap() == before,
+            "run database changed during {phase}"
+        );
+    }
+
     // Commit edited text with a valid checksum, as a buggy owner or a later
     // code path that skipped the control checks could have saved it.
     fn rewrite_journal(&self, edit: impl FnOnce(&str) -> String) {
@@ -276,7 +284,7 @@ impl Fixture {
     fn snapshot(&self) -> Value {
         let before = fs::read(self.database()).unwrap();
         let text = status(&self.out, "inspection", true).unwrap();
-        assert_eq!(fs::read(self.database()).unwrap(), before);
+        self.assert_database_unchanged(&before, "path inspection");
         serde_json::from_str(&text).unwrap()
     }
 

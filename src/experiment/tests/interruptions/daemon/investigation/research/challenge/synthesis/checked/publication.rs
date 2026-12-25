@@ -4,11 +4,9 @@
 use super::*;
 
 fn start_wait(f: &Fixture, owner: &mut Daemon) -> Daemon {
-    let mut client = f.observer(&format!("{} --foreground", submit(f)), "negotiating");
-    client.checkpoint("negotiating"); // Submission
-    client.release();
+    let mut client = f.observer(&format!("{} --foreground", submit(f)), "foreground-poll");
+    client.checkpoint("foreground-poll");
     owner.checkpoint("synthesis-committed");
-    client.checkpoint("negotiating"); // First status request
     client.release();
     owner.checkpoint("pre-intent");
     assert_eq!(f.snapshot()["publication"], "unpublished");
@@ -17,12 +15,12 @@ fn start_wait(f: &Fixture, owner: &mut Daemon) -> Daemon {
     client
 }
 
-// Another request proves the client consumed the last reply and decided to
-// keep watching. Merely checking whether the process is alive cannot do that.
+// Only another foreground iteration proves that the client consumed a
+// watching reply. Transport retries stay inside the same iteration.
 fn next_poll(client: &mut Daemon) -> Result<(), String> {
-    let line = announcement(&mut client.0, "negotiating");
+    let line = announcement(&mut client.0, "foreground-poll");
 
-    if line == "ready negotiating\n" {
+    if line == "ready foreground-poll\n" {
         return Ok(());
     }
 
@@ -115,7 +113,7 @@ fn wait_through_cleanup(first_read: &str) {
         let view = f.json(&format!("tho status {id} --json"));
         assert_eq!(view["state"], state);
         assert_eq!(view["publication"], publication);
-        assert_eq!(fs::read(f.database()).unwrap(), db);
+        f.assert_database_unchanged(&db, phase);
     }
 
     owner.release();
@@ -125,7 +123,10 @@ fn wait_through_cleanup(first_read: &str) {
     owner.stop(&f);
 
     let text = fs::read_to_string(f.root.path().join("view")).unwrap();
-    assert!(text.contains(&format!("{id}    finished")), "{text}");
+    assert!(
+        text.contains(&format!("{id}    finished")),
+        "foreground did not finish after {first_read}"
+    );
     assert_eq!(end["result"], "rejected");
     assert_eq!(end["cleanup"], "confirmed");
     assert_eq!(f.record()["version"], 10);
@@ -152,7 +153,10 @@ fn path_inspection_rebuilds_the_whole_view_after_publication() {
     assert_eq!(after["publication"], "published");
     assert_eq!(after["state"], "finished");
     assert!(after["outstanding"].is_null());
-    assert_eq!(after, f.snapshot());
+    assert!(
+        after == f.snapshot(),
+        "managed inspection retained stale fields"
+    );
     f.calls(FULL);
 }
 
@@ -167,10 +171,10 @@ fn foreground_still_blocks_a_foreign_destination_before_intent() {
     f.release_reader();
     let failure = next_poll(&mut client).unwrap_err();
     assert!(failure.contains("publication Conflict"));
-    assert_eq!(fs::read(f.database()).unwrap(), db);
+    f.assert_database_unchanged(&db, "foreign destination inspection");
     owner.release();
     owner.checkpoint("cleanup");
-    assert_eq!(fs::read(f.database()).unwrap(), db);
+    f.assert_database_unchanged(&db, "foreign destination cleanup");
     owner.crash();
 
     let id = f.snapshot()["run_id"].as_str().unwrap().to_owned();
@@ -183,8 +187,8 @@ fn foreground_still_blocks_a_foreign_destination_before_intent() {
         "conflicting destination",
     );
     fresh.stop(&f);
-    assert_eq!(fs::read(f.database()).unwrap(), db);
-    assert_eq!(f.file("other"), "competitor");
+    f.assert_database_unchanged(&db, "foreign destination recovery");
+    assert!(f.file("other") == "competitor", "foreign output changed");
     assert!(!f.root.path().join("publications").exists());
     f.calls(FULL);
 }
@@ -209,12 +213,12 @@ fn only_the_intended_bytes_can_be_acknowledged_after_a_rename() {
     let resume = format!("tho resume --trust-local {id}");
     let mut fresh = f.serve("");
     finish(&mut f.client(&resume), "conflicting destination");
-    assert_eq!(f.file("report.txt"), "altered");
-    assert_eq!(fs::read(f.database()).unwrap(), db);
+    assert!(f.file("report.txt") == "altered", "altered report changed");
+    f.assert_database_unchanged(&db, "altered bundle recovery");
 
     fs::write(f.out.join("report.txt"), report).unwrap();
     assert_eq!(f.snapshot()["publication"], "unacknowledged");
-    assert_eq!(fs::read(f.database()).unwrap(), db);
+    f.assert_database_unchanged(&db, "unacknowledged bundle inspection");
     finish(&mut f.client(&resume), "");
     assert_eq!(f.snapshot()["publication"], "published");
     verify(&f.out, false).unwrap();
@@ -228,7 +232,7 @@ fn only_the_intended_bytes_can_be_acknowledged_after_a_rename() {
     fresh.stop(&f);
     assert_eq!(f.snapshot()["publication"], "missing");
     assert!(!f.out.exists());
-    assert_eq!(fs::read(f.database()).unwrap(), acknowledged);
+    f.assert_database_unchanged(&acknowledged, "missing bundle recovery");
     f.calls(FULL);
     once(&f);
 }

@@ -35,7 +35,7 @@ impl Fixture {
         let db = fs::read(self.database()).unwrap();
         self.release_reader();
         reader.exited();
-        assert_eq!(fs::read(self.database()).unwrap(), db);
+        self.assert_database_unchanged(&db, "paused path inspection");
         let text = fs::read_to_string(self.root.path().join("view")).unwrap();
         serde_json::from_str(text.lines().find(|s| s.starts_with('{')).unwrap()).unwrap()
     }
@@ -53,7 +53,10 @@ fn local_status_refreshes_the_completed_steps_and_result_together() {
     assert_eq!(after["completed"].as_array().unwrap().len(), ALL.len());
     assert!(after["required"].is_null());
     assert_eq!(after["result"], "passed");
-    assert_eq!(after, f.snapshot());
+    assert!(
+        after == f.snapshot(),
+        "local inspection retained stale fields"
+    );
     f.calls(&ALL);
 }
 
@@ -66,11 +69,7 @@ fn a_matching_bundle_cannot_redirect_inspection_to_another_run_or_database() {
         finish(&mut f.cmd("resume"), "");
 
         if change_id {
-            let mut store = Store::open(&f.out, false).unwrap();
-            let id = &mut store.journal.run_id;
-            let first = if id.starts_with('a') { "b" } else { "a" };
-            id.replace_range(..1, first);
-            store.save().unwrap();
+            replace_run_id(&f);
         } else {
             let copy = f.root.path().join("copy");
             fs::copy(f.database(), &copy).unwrap();
@@ -83,8 +82,19 @@ fn a_matching_bundle_cannot_redirect_inspection_to_another_run_or_database() {
         f.release_reader();
         assert_eq!(reader.exit_status().code(), Some(1));
         let error = std::io::read_to_string(reader.0.stderr.as_mut().unwrap()).unwrap();
-        assert!(error.contains("run changed during inspection"), "{error}");
-        assert_eq!(fs::read(f.database()).unwrap(), db);
+        assert!(
+            error.contains("run changed during inspection"),
+            "reader did not report the identity change"
+        );
+        f.assert_database_unchanged(&db, "identity check");
         f.calls(&ALL);
     }
+}
+
+fn replace_run_id(f: &Fixture) {
+    let mut store = Store::open(&f.out, false).unwrap();
+    let id = &mut store.journal.run_id;
+    let first = if id.starts_with('a') { "b" } else { "a" };
+    id.replace_range(..1, first);
+    store.save().unwrap();
 }
