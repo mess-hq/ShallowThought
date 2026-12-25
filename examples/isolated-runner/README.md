@@ -113,11 +113,11 @@ assigns every attempt ID, passes on the frozen input bytes and hands the
 record to the checker as the runner encoded it. The diagnostics are saved
 beside the record and name its SHA-256. They have to agree with it on the exit
 code or signal of the last program and on the CPU time and peak memory of the
-phase. The output has to fit the limits as applied, and so do the time and
-memory of a program that ended by itself. Otherwise there is no decision, on
-arrival or on replay. The checker repeats what they say about the boundary and
-cannot confirm it. If an attempt lacks them, or they name no system or control
-for a program that ran, the screen claims no boundary for any.
+phase. The output has to fit the limits as applied, and so do the time, memory
+and scratch of a program that ended by itself. Otherwise there is no decision,
+on arrival or on replay. The checker repeats what they say about the boundary
+and cannot confirm it. If an attempt lacks them, or they name no system or
+control for a program that ran, the screen claims no boundary for any.
 
 The recording stands for the boundary as reviewed today. A test compares it
 with [pins.json](pins.json), so a reviewed change there needs a new one. The

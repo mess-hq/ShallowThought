@@ -139,7 +139,9 @@ impl Diagnostics {
 
         // Going past a limit stops a program and changes the status.
         let allowed = !matches!(record.status, Status::Exit | Status::Signal)
-            || self.effective.is_some_and(|e| allows(&e, record));
+            || self
+                .effective
+                .is_some_and(|e| self.spent_within(&e, record));
 
         // Whatever a launcher wrote was taken back, so a capture needs a program.
         let captured = match &self.effective {
@@ -161,6 +163,19 @@ impl Diagnostics {
             && measured
             && kept
     }
+
+    /// Whether everything that was measured stayed within these limits. What
+    /// nobody could measure is no contradiction.
+    fn spent_within(&self, limits: &Limits, record: &Record) -> bool {
+        [
+            (Some(record.elapsed_ms), limits.wall_ms),
+            (record.cpu_ms, limits.cpu_ms),
+            (record.peak_bytes, limits.memory_bytes),
+            (self.scratch_bytes, limits.scratch_bytes),
+        ]
+        .iter()
+        .all(|(used, limit)| used.is_none_or(|used| used <= limit.get()))
+    }
 }
 
 /// The most memory any program of a phase held. One unmeasured program leaves
@@ -176,16 +191,6 @@ pub(in crate::experiment) fn peak(launches: &[Launch]) -> Option<u64> {
 /// its program is no launch at all.
 pub(in crate::experiment) fn launched(launches: &[Launch]) -> bool {
     programs(launches).next().is_some()
-}
-
-/// Whether a phase could use this much and still end by itself. What nobody
-/// could measure is no contradiction.
-fn allows(limits: &Limits, record: &Record) -> bool {
-    record.elapsed_ms <= limits.wall_ms.get()
-        && record.cpu_ms.is_none_or(|ms| ms <= limits.cpu_ms.get())
-        && record
-            .peak_bytes
-            .is_none_or(|bytes| bytes <= limits.memory_bytes.get())
 }
 
 /// Whether a phase can have used this much CPU time. One unmeasured program

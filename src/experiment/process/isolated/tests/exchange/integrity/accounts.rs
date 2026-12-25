@@ -14,6 +14,7 @@ use super::super::super::super::backend::{PROGRAM, Usage};
 use super::*;
 use crate::experiment::execution::Cleanup;
 use told::{Told, caps, ends, held};
+
 /// Every launch used this much CPU time and one byte of memory.
 fn using(cpu: Duration) -> impl FnOnce(&mut Host<Double>) {
     move |host| {
@@ -49,7 +50,8 @@ fn a_capture_fits_the_limits_its_program_was_held_to() {
 /// Going past one of these stops a program, and then its record says so.
 #[test]
 fn a_program_that_ended_by_itself_stayed_within_its_limits() {
-    // Its first trial took 188 ms, 11 ms of CPU time and 2,785,640 bytes.
+    // Its first trial took 188 ms, 11 ms of CPU time and 2,785,640 bytes of
+    // memory. It wrote 7 bytes.
     let recorded = Told::recorded();
     recorded.refuses(
         "trial-1",
@@ -59,6 +61,8 @@ fn a_program_that_ended_by_itself_stayed_within_its_limits() {
             ("less memory", |d| {
                 held(d).memory_bytes = at_least_one(2_785_639);
             }),
+            ("less scratch", |d| held(d).scratch_bytes = at_least_one(6)),
+            ("more written", |d| d.scratch_bytes = Some(4097)),
         ],
     );
     recorded.refuses(
@@ -73,8 +77,20 @@ fn a_program_that_ended_by_itself_stayed_within_its_limits() {
             held(d).wall_ms = at_least_one(188);
             held(d).cpu_ms = at_least_one(11);
             held(d).memory_bytes = at_least_one(2_785_640);
+            held(d).scratch_bytes = at_least_one(7);
         },
         Outcome::Passed,
+    );
+
+    // A signal of its own ends a program just as well.
+    let killed = Told::simulated(
+        &acting("answer; kill -TERM $$"),
+        using(Duration::from_millis(2)),
+    );
+    killed.stands(Outcome::Incomplete);
+    killed.refuses(
+        "trial-1",
+        [("less CPU time", |d| held(d).cpu_ms = at_least_one(1))],
     );
 }
 
