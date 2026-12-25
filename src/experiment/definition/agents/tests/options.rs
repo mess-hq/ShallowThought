@@ -136,6 +136,54 @@ fn an_edit_in_a_multi_line_profile_leaves_each_comment_on_its_line() {
     }
 }
 
+/// The first option takes the place of the rating it resets. No comment
+/// on the rating may pass for one on the option.
+#[test]
+fn a_first_option_never_adopts_the_comment_of_the_rating_it_resets() {
+    let start = "version = 1\n\n[providers.claude]\nexecutable = 'claude'\ncli_version = '2.1.353'\n\n\
+                 [agents]\ncareful = {\n  provider = 'claude', # provider note\n  \
+                 model = 'claude-sonnet-4-6', # model note\n";
+    let end = "} # profile note\n";
+
+    for (note, rating) in [
+        ("", "  cost = 'low', # old rating\n"),
+        (
+            "\n  # Agreed with the team.\n\n",
+            "  cost = 'low', # old rating\n",
+        ),
+        ("", "  # why\n  cost = 'low', # old rating\n"),
+        ("", "  description = 'Deep', cost = 'low', # old rating\n"),
+    ] {
+        let home = home(&[start, note, rating, end].concat());
+
+        for (value, options, described) in [
+            (
+                Some("high"),
+                "  options = { effort = \"high\" } ,\n",
+                "careful · Claude Code · claude-sonnet-4-6 · requested effort high · cost unknown",
+            ),
+            (
+                None,
+                "",
+                "careful · Claude Code · claude-sonnet-4-6 · cost unknown",
+            ),
+        ] {
+            let mut setup = Setup::open(home.path()).unwrap();
+            request(&mut setup, "careful", value).unwrap();
+            assert!(setup.save().unwrap());
+            let saved = read(home.path());
+            assert_eq!(saved, [start, note, options, end].concat());
+
+            // The same choice again, from the file as it was read back.
+            let mut setup = Setup::open(home.path()).unwrap();
+            assert_eq!(setup.describe("careful"), described);
+            request(&mut setup, "careful", value).unwrap();
+            assert!(!setup.save().unwrap());
+            assert_eq!(read(home.path()), saved);
+        }
+    }
+}
+
 /// A new selection drops the rating and note too, so one save removes
 /// several rows. The person's own comment belongs to none of them.
 #[test]

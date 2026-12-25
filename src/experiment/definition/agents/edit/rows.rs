@@ -111,6 +111,8 @@ fn cut_headed(table: &mut Table, path: &[&str]) -> bool {
 }
 
 fn cut_inline(table: &mut InlineTable, path: &[&str]) -> bool {
+    settle(table, path);
+
     let Some(gap) = Gap::find(table, path) else {
         return false;
     };
@@ -124,6 +126,48 @@ fn cut_inline(table: &mut InlineTable, path: &[&str]) -> bool {
     }
 
     true
+}
+
+/// A row added in the same save has no leading text yet, and the end of the
+/// line above it still follows it. Before that line goes, put its end back
+/// and start a line for the new row. A line that written rows share stays.
+fn settle(table: &mut InlineTable, path: &[&str]) -> Option<()> {
+    let rows = table.get_values();
+    let at = position(&rows, path)?;
+    let (keys, value) = &rows[at];
+    let above = lead(keys, "");
+    let (_, indent) = above.rsplit_once('\n')?;
+
+    // Without a last comma, the end of the line is still beside the value.
+    if suffix(value).contains('\n') {
+        return None;
+    }
+
+    let (added, _) = rows.get(at + 1).filter(|(keys, _)| fresh(keys))?;
+    let written = rows[at + 1..].iter().find(|(keys, _)| !fresh(keys));
+
+    let after = match written {
+        Some((keys, _)) => lead(keys, ""),
+        None => text(Some(table.trailing()), ""),
+    };
+
+    let (line, below) = match after.split_once('\n') {
+        Some((line, below)) => (line, format!("\n{below}")),
+        None if written.is_some() => return None,
+        None => ("", after.clone()),
+    };
+
+    let start = format!("{line}\n{indent}");
+    let added = names(added);
+    let written = written.map(|(keys, _)| names(keys));
+    prefix(table, &added, |_| start);
+
+    match written {
+        Some(written) => prefix(table, &written, |_| below),
+        None => table.set_trailing(below),
+    }
+
+    Some(())
 }
 
 /// The text on either side of one row of an inline table. After a comma the
@@ -231,6 +275,12 @@ fn position(rows: &[(Vec<&Key>, &Value)], path: &[&str]) -> Option<usize> {
         .position(|(keys, _)| keys.iter().map(|key| key.get()).eq(path.iter().copied()))
 }
 
+/// Whether the row was added since the file was read.
+fn fresh(keys: &[&Key]) -> bool {
+    keys.last()
+        .is_some_and(|key| key.leaf_decor().prefix().is_none())
+}
+
 fn names(keys: &[&Key]) -> Path {
     keys.iter().map(|key| key.get().to_owned()).collect()
 }
@@ -249,7 +299,12 @@ fn prefix(table: &mut dyn TableLike, path: &[String], change: impl FnOnce(&str) 
 
     if let Some(mut key) = table.key_mut(name) {
         let own = text(key.leaf_decor().prefix(), "");
-        key.leaf_decor_mut().set_prefix(change(&own));
+        let next = change(&own);
+
+        // The usual space is no text of its own, so an added row stays fresh.
+        if key.leaf_decor().prefix().is_some() || next != " " {
+            key.leaf_decor_mut().set_prefix(next);
+        }
     }
 }
 

@@ -120,6 +120,40 @@ fn an_option_is_set_in_place_and_an_absent_one_joins_the_same_table() {
     assert_eq!(options(&next).unwrap()["third"].as_str(), Some("3"));
 }
 
+/// An added row lands between the last comma and the text after it, or ahead
+/// of the next entry's row. That text can belong to a row that then goes.
+#[test]
+fn an_added_option_never_adopts_the_comments_of_one_that_goes() {
+    let third = ("third", None, Some("3"));
+
+    for text in LAYOUTS {
+        for changes in [[keep(&FIRST), third, SECOND], [third, FIRST, SECOND]] {
+            let next = edit(text, &changes);
+            let left: Vec<_> = changes
+                .iter()
+                .filter_map(|(key, _, new)| Some((*key, (*new)?)))
+                .collect();
+            let all = options(&next).unwrap();
+            let all: Vec<_> = all
+                .iter()
+                .map(|(k, v)| (&**k, v.as_str().unwrap()))
+                .collect();
+            assert_eq!(all, left, "{next}");
+
+            for (_, comment) in text.lines().filter_map(|line| line.split_once('#')) {
+                let gone = changes
+                    .iter()
+                    .any(|(key, _, new)| new.is_none() && comment.ends_with(key));
+                assert_eq!(
+                    next.matches(comment).count(),
+                    usize::from(!gone),
+                    "{comment}\n{next}"
+                );
+            }
+        }
+    }
+}
+
 /// A blank line sets a note apart, so it is about more than the next key.
 #[test]
 fn a_note_set_apart_by_a_blank_line_outlives_the_key_below_it() {
