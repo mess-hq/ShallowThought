@@ -470,6 +470,10 @@ A lost owner's queued agents never start.
 
 ## Add one more built-in
 
+For local models and API-only services, see the [PROV.4 architecture
+decision](provider-architecture.md). It proposes an offline test of Pi.
+Neither Pi nor OpenCode is available in `tho`.
+
 [Echo](../src/experiment/worker/provider/echo.rs) is a test-only third
 protocol. Its fixed fixture executable returns a bare JSON object. It
 has no login, model observation or usage report. The test goes through
