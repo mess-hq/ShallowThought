@@ -1,0 +1,242 @@
+{
+  "verdict": "HOLD",
+  "requirement": "At most one inference per approved turn, including an unsolicited tool call",
+  "base": "ade09c848a3d034671c1192d91f041f95264f888",
+  "runtime": {
+    "release": "v1.12.0",
+    "artifact": "pi-linux-arm64.tar.gz",
+    "sha256": "5c3c02ebf6df79153b7dba9642b57f42868e00bc6439f43c258b80bb6ac270b7",
+    "executable_sha256": "e2719405a4c9ac6629350982a1d7cb62baaf722926157852ac5bea0f04c9bdc0",
+    "launcher": "standalone Linux arm64, Bun 1.4.4",
+    "guest": "python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7",
+    "kernel": "7.0.14-linuxkit",
+    "python": "3.13.18",
+    "tracer": "Debian arm64 strace 6.1-0.1",
+    "tracer_sha256": "751817724af91cb95df566a21a154f9a7dcdd938e700e5cb9a5a47eb19752ea2"
+  },
+  "stub": "prov-5-sse-v1",
+  "provider": "st-local",
+  "requested_model": "dedup-7b-q4-r1",
+  "observed_model": null,
+  "billed_cost": null,
+  "stdin_bytes": 863,
+  "encoded_bytes": 914,
+  "sha256": {
+    "baseline": "7f826596bae05737c4637cd444336eca1120d05fcd2eb347fb8401f9eb1799a7",
+    "candidate": "5786b908e2a9b474608a8155fd9282ac819a0d5f6e6111675e891c02c420e602",
+    "original": "c3957a2a3ce6217b8be854797ad7fa9b7ab63b51e6413b08858b960167186593",
+    "framing_v1": "dbaa03febae5b2d7c5f4fc424517d9c46b64b2ad6474f2bb39c065956d3360d7",
+    "schema": "212517046f6b1d5e204cfa75983d73188fee800d1e5ab7f57cda1821f5dba239",
+    "argv": "c0405f1a7234338766c6e44ffde1753d9b998bc6975f0947351192e8585a09a3",
+    "models": "e0cd5052a4e31f2c81a23e843bd423e989768ac81b6ad59af1ada5fc07067f38",
+    "settings": "3752b282af8a625b41fc3d935c1e43fc90fabdf21a8db48f2e2cebea05241668"
+  },
+  "controls": {
+    "counts": {
+      "starts": 1,
+      "helpers": 1,
+      "forks": 1,
+      "denied": 1,
+      "socket_denials": 0,
+      "connect_A": 1,
+      "connect_B": 1
+    },
+    "listener_and_peer": [
+      [
+        "A",
+        1
+      ],
+      [
+        "A",
+        1
+      ],
+      [
+        "B",
+        2
+      ]
+    ]
+  },
+  "harness_sha256": {
+    "9c7ccd248ef78dbe74068bee1b043fd6912091df": "986f35766022793d8710be796bd5a6b0e24835c1e4cbdc7d7efb1e09d0fc8f73",
+    "87d191c0776ca440d6108374e8191f6acffc7234": "bf6dfcd298b77e85bb56e451158a88bdb34dd5a7c10382d1dd6167c095afb99c"
+  },
+  "analyzed_at": "87d191c0776ca440d6108374e8191f6acffc7234",
+  "expected": {
+    "starts": 1,
+    "helpers": 0,
+    "handoffs": 1,
+    "discovery": 0,
+    "inference": 1,
+    "destination": "A",
+    "B": 0,
+    "denied": 0
+  },
+  "trials": [
+    {
+      "case": "valid",
+      "revision": "9c7ccd248ef78dbe74068bee1b043fd6912091df",
+      "counts": {
+        "starts": 1,
+        "helpers": 0,
+        "forks": 0,
+        "denied": 0,
+        "socket_denials": 0,
+        "connect_A": 1,
+        "connect_B": 0,
+        "handoffs": 1,
+        "discovery": 0,
+        "inference": 1,
+        "B": 0
+      },
+      "approved_first_request": true,
+      "wire_choices": 1,
+      "requests": [
+        {
+          "listener": "A",
+          "peer": 1,
+          "method": "POST",
+          "status": 200,
+          "body_bytes": 1529,
+          "roles": [
+            "system",
+            "user"
+          ],
+          "body_sha256": "5a418b38e5969699f938e085216d47ee15f39aa6fb93898bd6e91cc10312a126",
+          "reply_sha256": "7d11028058249462bfc64170912a0db27bdd4be95ec97489e5a15733d2c5488d"
+        }
+      ],
+      "terminal": "answer",
+      "usage": {
+        "input": 27,
+        "output": 19
+      },
+      "exit": 0,
+      "stdin_offset": 0,
+      "stdout_bytes": 9241,
+      "stderr_bytes": 0,
+      "elapsed_ms": 427,
+      "problems": []
+    },
+    {
+      "case": "http-503",
+      "revision": "87d191c0776ca440d6108374e8191f6acffc7234",
+      "counts": {
+        "starts": 1,
+        "helpers": 0,
+        "forks": 0,
+        "denied": 0,
+        "socket_denials": 0,
+        "connect_A": 1,
+        "connect_B": 0,
+        "handoffs": 1,
+        "discovery": 0,
+        "inference": 1,
+        "B": 0
+      },
+      "approved_first_request": true,
+      "wire_choices": 0,
+      "requests": [
+        {
+          "listener": "A",
+          "peer": 1,
+          "method": "POST",
+          "status": 503,
+          "body_bytes": 1529,
+          "roles": [
+            "system",
+            "user"
+          ],
+          "body_sha256": "5a418b38e5969699f938e085216d47ee15f39aa6fb93898bd6e91cc10312a126",
+          "reply_sha256": "a44e0247798b57a56c5b79aa3d00e34504e3cd0b13139e302a8e1324a6a0bd95"
+        }
+      ],
+      "terminal": "error",
+      "usage": null,
+      "exit": 0,
+      "stdin_offset": 0,
+      "stdout_bytes": 5976,
+      "stderr_bytes": 0,
+      "elapsed_ms": 375,
+      "problems": []
+    },
+    {
+      "case": "tool",
+      "revision": "87d191c0776ca440d6108374e8191f6acffc7234",
+      "counts": {
+        "starts": 1,
+        "helpers": 0,
+        "forks": 0,
+        "denied": 0,
+        "socket_denials": 0,
+        "connect_A": 1,
+        "connect_B": 0,
+        "handoffs": 1,
+        "discovery": 0,
+        "inference": 2,
+        "B": 0
+      },
+      "approved_first_request": true,
+      "wire_choices": 1,
+      "requests": [
+        {
+          "listener": "A",
+          "peer": 1,
+          "method": "POST",
+          "status": 200,
+          "body_bytes": 1529,
+          "roles": [
+            "system",
+            "user"
+          ],
+          "body_sha256": "5a418b38e5969699f938e085216d47ee15f39aa6fb93898bd6e91cc10312a126",
+          "reply_sha256": "ef2e287de685e103b8d346da978cc10a513cb63d9ce8a142b6379c17844f6e49"
+        },
+        {
+          "listener": "A",
+          "peer": 1,
+          "method": "POST",
+          "status": 409,
+          "body_bytes": 1760,
+          "roles": [
+            "system",
+            "user",
+            "assistant",
+            "tool"
+          ],
+          "body_sha256": "3133ece285c9d3074b921ff8ed8224aa7d8dc24869701eed7522acf5cfa6d2d4",
+          "reply_sha256": "1eb02f0ecbdaf39fbd6157c9f5432333cf0c5973b81292911c3c750803457c2b"
+        }
+      ],
+      "terminal": "rejected",
+      "reported_tool": "unavailable",
+      "usage": null,
+      "exit": 0,
+      "stdin_offset": 0,
+      "stdout_bytes": 10038,
+      "stderr_bytes": 0,
+      "elapsed_ms": 376,
+      "problems": [
+        "expected exactly one inference"
+      ]
+    }
+  ],
+  "unrun": [
+    "two-choices",
+    "selection",
+    "chunk boundaries",
+    "trailing whitespace",
+    "4095/4096/4097 and 40 KiB",
+    "wrong model",
+    "malformed content",
+    "extra object",
+    "empty stop",
+    "length finish",
+    "truncation",
+    "oversized output",
+    "unknown usage",
+    "cancel",
+    "expiry",
+    "redirect",
+    "route or mapping drift before dispatch and across restart"
+  ]
+}

@@ -3,6 +3,7 @@
 
 mod auth;
 mod authority;
+mod direct;
 mod evidence;
 mod hold;
 mod options;
@@ -193,6 +194,15 @@ fn trust(id: &str, sha: &str) -> String {
     format!("tho resume --trust-local --candidate-sha256 {sha} {id}")
 }
 
+fn check_turns(cli: Cli, f: &Fixture, turns: usize) {
+    assert_eq!(read_log(f, "workers"), vec![cli.verb(); turns]);
+    assert_eq!(read_log(f, "receipts"), vec!["stdin"; turns]);
+    assert_eq!(
+        read_log(f, "preflights"),
+        vec!["status"; usize::from(cli == Claude) * turns]
+    );
+}
+
 fn check_command(cli: Cli, f: &Fixture, go: bool) {
     let root = f.root.path();
     let args = read_log(f, "argv");
@@ -307,7 +317,18 @@ fn check_command(cli: Cli, f: &Fixture, go: bool) {
         }
     }
 
+    check_disclosure(root, go);
+}
+
+fn check_disclosure(root: &Path, go: bool) {
     let schema: Value = serde_json::from_slice(&fs::read(root.join("schema")).unwrap()).unwrap();
+    assert_eq!(
+        schema,
+        serde_json::from_str::<Value>(include_str!(
+            "../../../../../../examples/prov-5/candidate.schema.json"
+        ))
+        .unwrap()
+    );
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(schema["required"], json!(["claim", "source"]));
     let prompt = fs::read_to_string(root.join("prompt")).unwrap();
@@ -408,7 +429,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
         .unwrap();
     observe(watcher.stdout.as_mut().unwrap(), attempt);
     kill(watcher);
-    assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+    check_turns(cli, &f, 1);
     check_command(cli, &f, go);
     fs::write(root.join("release"), "").unwrap();
     owner.checkpoint("worker-accepted");
@@ -579,7 +600,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     no_leaks(&record.to_string(), root);
     finish(&mut other_shell(&resume), "");
     redeliver(&f, 0);
-    assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+    check_turns(cli, &f, 1);
     assert_eq!(read_log(&f, "publications"), ["published"]);
     f.calls(&ALL);
     println!(
@@ -628,11 +649,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
             && !sorted.join("candidate-time.stdout").exists()
     );
     f.calls(&[&ALL[..], &ALL[..3]].concat());
-    assert_eq!(read_log(&f, "workers"), [cli.verb(), cli.verb()]);
-    assert_eq!(
-        read_log(&f, "preflights").len(),
-        if cli == Claude { 2 } else { 0 }
-    );
+    check_turns(cli, &f, 2);
     assert_eq!(read_log(&f, "publications"), ["published", "published"]);
     println!(
         "{cli:?} double sorted {second_id} digest {second_sha}. Generation 1, evaluator 3, timings 0, publication 1. Expected [3,1,2], observed [1,2,3]."
@@ -673,52 +690,4 @@ fn one_turn_recovers_review_and_replays_after_cleanup() {
 #[ignore = "explicit local Git and Go qualification, using executable Codex and Claude doubles"]
 fn claude_and_codex_double_go() {
     conformance(true);
-}
-
-#[test]
-fn a_third_protocol_inherits_generation_consent_review_recovery_and_replay() {
-    let f = project();
-    let root = f.root.path();
-    let bin = root.join("fixture-echo");
-    let proposal = json!({"claim":"Preserves first occurrences.","source":ORDERED});
-    double(
-        &bin,
-        format!(
-            "#!/bin/sh\nset -eu\nread -r prompt\necho echo >> \"$PATH/workers\"\nprintf '%s\\n' '{proposal}'\n"
-        ),
-    );
-    fs::write(
-        root.join("echo.toml"),
-        "version=1\nworker='echo'\n[providers.echo]\nexecutable='fixture-echo'\ncli_version='1.0.0'\n[agents.echo]\nprovider='echo'\nmodel='fixture'\n",
-    )
-    .unwrap();
-    let cmd = SUBMIT.replace("codex.toml", "echo.toml");
-    let mut owner = f.serve("worker-accepted");
-    finish(&mut f.client(&cmd), "matching");
-    finish(
-        &mut f.client(&cmd.replace("--allow-codex", "")),
-        "--allow-provider echo",
-    );
-    assert!(read_log(&f, "workers").is_empty());
-    let receipt = f.json(&cmd.replace("--allow-codex", "--allow-provider echo"));
-    let id = receipt["run_id"].as_str().unwrap();
-    owner.checkpoint("worker-accepted");
-    owner.crash();
-    fs::remove_file(bin).unwrap();
-    let status = f.json(&format!("tho status {id} --json"));
-    let sha = bundle::digest(ORDERED.as_bytes());
-    assert_eq!(status["state"], "paused");
-    assert_eq!(status["worker"]["candidate_sha256"], sha);
-    assert_eq!(status["worker"]["runtime"], "echo");
-    assert!(status["approved_candidate_sha256"].is_null());
-    finish(&mut f.client(&trust(id, &"0".repeat(64))), "matching");
-    f.calls(&[]);
-    finish(&mut f.client(&trust(id, &sha)), "");
-    finished(&f, &receipt);
-    assert_eq!(f.record()["version"], 5);
-    finish(&mut f.client("tho daemon stop"), "");
-    finish(&mut f.client("tho replay --trust-local result"), "");
-    f.calls(&[ALL.as_slice(), &ALL[..3]].concat());
-    assert_eq!(read_log(&f, "workers"), ["echo"]);
-    assert_eq!(read_log(&f, "publications"), ["published"]);
 }

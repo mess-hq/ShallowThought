@@ -275,7 +275,7 @@ fn check_failure(cli: Cli, f: &Fixture, n: usize, fault: &str, reason: &str) {
         "UNRESOLVED",
     );
     finish(&mut f.client(&format!("tho candidate {id}")), "no accepted");
-    assert_eq!(read_log(f, "workers").len(), n + 1);
+    check_turns(cli, f, n + 1);
     f.calls(&[]);
     println!(
         "{cli:?} {fault}: {}. 1 launch, 0 candidates, 0 checks. {action}",

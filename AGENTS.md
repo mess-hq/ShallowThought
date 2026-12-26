@@ -80,6 +80,7 @@ python3 -B examples/ferret/test_rehearsal.py
 python3 -B examples/follow-up/test_demo.py
 python3 -B examples/research-follow-up/test_double.py
 python3 -B examples/cache-challenge/test_double.py
+python3 -B examples/prov-5/test_trial.py
 cargo build --locked --release
 python3 -B examples/planning/test_workflow.py target/release/tho
 python3 -B examples/planning/test_review.py target/release/tho
