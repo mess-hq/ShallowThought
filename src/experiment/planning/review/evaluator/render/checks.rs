@@ -1,7 +1,7 @@
 //! What the reviewed controls could challenge. The author has no say in
 //! selecting them, and a plan match alone says nothing about compatibility.
 
-use super::{CURRENT_PLAN, Record, interface};
+use super::{super::Action, CURRENT_PLAN, Record, interface};
 use crate::experiment::{
     escape::diagnostic, planning::review::Review, reviewed_controls::Reviewed,
 };
@@ -10,8 +10,11 @@ const READ: &str = "This read    No grant issued · 0 builds · 0 trials · 0 mo
 
 impl Review {
     pub(super) fn missing_checks(&self) -> String {
-        let next = match self.check_prepare() {
-            Ok(()) => format!(
+        let next = match self.checks_action(false) {
+            Ok(Action::Preview(_)) => format!(
+                "{CURRENT_PLAN}\nType prepare checks to preview one contract designer. Sending the two author requests needs separate confirmation after design.\nType prepare to preview one generic author call instead."
+            ),
+            Ok(_) => format!(
                 "{CURRENT_PLAN}\nType prepare to preview one author call. Sending it needs separate confirmation."
             ),
             Err(error) => format!(

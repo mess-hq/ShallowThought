@@ -1,5 +1,7 @@
 //! One authorized preparation. It names the exact approval it came from,
-//! has at most one attempt and never changes after that attempt settles.
+//! has at most one attempt per assignment and never changes after settlement.
+
+mod replay;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +12,8 @@ use super::{
         invalid,
     },
     basis::{Basis, Loss},
-    contract::{Draft, Refusal, Reply, Request, SCHEMA, Validation},
+    contract::{Assignment, Draft, Refusal, Reply, Request, Validation},
+    generated::{self, Products, Stage},
     inputs::Inputs,
 };
 use crate::experiment::{
@@ -54,18 +57,36 @@ pub(super) struct Record {
     pub draft: Option<Digests>,
     pub stop: Option<Stop>,
     pub retired: Option<Retired>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub products: Option<Products>,
 }
 
 impl Record {
+    pub fn second(&self) -> Option<&Attempt<Validation>> {
+        self.products.as_ref()?.second.as_ref()
+    }
+
+    pub fn next(&self) -> Option<usize> {
+        if self.stop.is_some() || self.retired.is_some() {
+            None
+        } else if self.attempt.is_none() {
+            Some(0)
+        } else if self.inputs.stage() == Some(Stage::Both) && self.second().is_none() {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
     pub fn outstanding(&self) -> bool {
         self.attempt
-            .as_ref()
-            .is_some_and(|a| a.completion.is_none())
+            .iter()
+            .chain(self.second())
+            .any(|a| a.completion.is_none())
     }
 
     pub fn held(&self) -> bool {
-        self.stop != Some(Stop::Accounted)
-            && (self.outstanding() || (self.attempt.is_none() && self.stop.is_none()))
+        self.stop != Some(Stop::Accounted) && (self.outstanding() || self.next().is_some())
     }
 
     /// A fresh confirmation starts a successor, which closes an abandoned
@@ -124,21 +145,33 @@ impl Record {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn begin(&mut self, now: u64) -> Result<(), Error> {
-        if self.attempt.is_some() || self.stop.is_some() || now >= self.deadline_ms {
+        self.begin_at(0, now)
+    }
+
+    pub fn begin_at(&mut self, index: usize, now: u64) -> Result<(), Error> {
+        if self.next() != Some(index) || now >= self.deadline_ms {
             return Err(damaged());
         }
 
-        self.attempt = Some(Attempt::begin(&self.inputs.settings.runtime, now));
+        if index == 0 {
+            self.attempt = Some(Attempt::begin(&self.inputs.settings.runtime, now));
+        } else {
+            let second = self.inputs.settings.reviewer.as_ref().ok_or_else(damaged)?;
+            self.products.as_mut().ok_or_else(damaged)?.second =
+                Some(Attempt::begin(&second.runtime, now));
+        }
+
         Ok(())
     }
 
-    pub fn sent(&mut self, now: u64) -> Result<(), Error> {
+    pub fn sent(&mut self, index: usize, now: u64) -> Result<(), Error> {
         if self.stop.is_some() {
             return Err(damaged());
         }
 
-        let attempt = self.open()?;
+        let attempt = self.open(index)?;
 
         if attempt.sent_ms.is_some() {
             return Err(damaged());
@@ -150,6 +183,7 @@ impl Record {
 
     /// Keep every reply. Only one that settled in time, under a grant and an
     /// approval that both still stood, can be offered as the current draft.
+    #[cfg(test)]
     pub fn complete(
         &mut self,
         request: &Request,
@@ -157,7 +191,18 @@ impl Record {
         timing: Timing,
         loss: Option<Loss>,
     ) -> Result<(), Error> {
-        self.verify_request(request)?;
+        self.complete_at(0, request, reply, timing, loss)
+    }
+
+    pub fn complete_at(
+        &mut self,
+        index: usize,
+        request: &Request,
+        reply: ReadOnlyReply,
+        timing: Timing,
+        loss: Option<Loss>,
+    ) -> Result<(), Error> {
+        self.verify_at(index, request)?;
         let deadline = self.deadline_ms;
 
         if let (None, Some(reason)) = (self.retired, loss) {
@@ -165,11 +210,15 @@ impl Record {
                 at_ms: timing.now,
                 reason,
             });
+
+            if self.version == 3 {
+                self.stop = self.stop.or(Some(Stop::Cancelled));
+            }
         }
 
         let stopped = self.stop.is_some();
         let retired = self.retired.is_some();
-        let attempt = self.open()?;
+        let attempt = self.open(index)?;
         let validation = judge(request, &reply.message);
         let expired = attempt.complete(reply, validation, timing.elapsed_ms, timing.now, deadline)
             || timing.expired;
@@ -179,88 +228,30 @@ impl Record {
             self.stop = Some(Stop::Expired);
         }
 
-        self.draft = self.digests(request)?;
+        if request.role == Assignment::Evaluator {
+            self.draft = self.digests(request)?;
+        } else {
+            self.generated_artifacts(request)?;
+        }
+
+        if self.products.is_some() {
+            let receipt = self.receipt(index)?;
+            self.products.as_mut().ok_or_else(damaged)?.receipts[index] = receipt;
+        }
+
         Ok(())
     }
 
-    fn open(&mut self) -> Result<&mut Attempt<Validation>, Error> {
-        self.attempt
-            .as_mut()
+    fn open(&mut self, index: usize) -> Result<&mut Attempt<Validation>, Error> {
+        let attempt = match index {
+            0 => self.attempt.as_mut(),
+            1 => self.products.as_mut().and_then(|p| p.second.as_mut()),
+            _ => None,
+        };
+
+        attempt
             .filter(|a| a.completion.is_none())
             .ok_or_else(damaged)
-    }
-
-    /// Everything the record can establish about itself.
-    pub fn check(&self) -> Result<(), Error> {
-        if !matches!(self.version, 1 | 2) {
-            return Err(invalid(
-                "unsupported evaluator record version. Use the tho build that wrote it",
-            ));
-        }
-
-        let inputs = &self.inputs;
-        let settings = &inputs.settings;
-        let stopped = self.stop.is_some() || self.retired.is_some();
-
-        let sound = inputs.consistent(self.version, &self.basis)?
-            && self.grant == inputs.grant(&self.basis)?
-            && !self.owner.is_empty()
-            && !self.build.is_empty()
-            && self.deadline_ms.checked_sub(self.accepted_ms) == settings.seconds.checked_mul(1000)
-            && self.attempt.as_ref().is_none_or(|attempt| {
-                attempt.consistent(&settings.runtime, self.accepted_ms, self.deadline_ms)
-                    && (attempt.completion.is_none() || attempt.late == stopped)
-            })
-            && match self.stop {
-                Some(Stop::Uncertain | Stop::Accounted) => self.outstanding(),
-                Some(Stop::Interrupted) => self.attempt.is_none(),
-                Some(Stop::Cancelled | Stop::Expired) => true,
-                None => self.retired.is_none() || self.message().is_some(),
-            };
-
-        if sound { Ok(()) } else { Err(damaged()) }
-    }
-
-    /// Rebuild the request from the approved plan and judge the reply again,
-    /// independent of today's settings and of whether the approval stands.
-    pub fn belongs(&self, review: &Review) -> Result<(), Error> {
-        let request = self.rebuild(review)?;
-        self.verify_request(&request)?;
-
-        let judged = self
-            .attempt
-            .as_ref()
-            .and_then(|a| a.completion.as_ref())
-            .is_none_or(|done| done.validation == judge(&request, &done.message));
-
-        if self.basis.recorded(review) && judged && self.draft == self.digests(&request)? {
-            Ok(())
-        } else {
-            Err(damaged())
-        }
-    }
-
-    pub(super) fn rebuild(&self, review: &Review) -> Result<Request, Error> {
-        Request::recorded(
-            review,
-            self.basis.revision,
-            self.version,
-            self.inputs.binding.as_ref(),
-        )
-    }
-
-    /// Verify the actual object that will be serialized, even after the
-    /// prompt-free login check and before accepting any reply.
-    pub fn verify_request(&self, request: &Request) -> Result<(), Error> {
-        if self.version != request.version
-            || self.inputs.binding.as_ref() != request.binding()
-            || self.inputs.stdin_sha256 != hash(request)?
-            || self.inputs.schema_sha256 != digest(SCHEMA.as_bytes())
-        {
-            return Err(damaged());
-        }
-
-        Ok(())
     }
 
     pub fn message(&self) -> Option<&Result<String, FailureKind>> {
@@ -273,6 +264,10 @@ impl Record {
 
     /// The checked reply, or why it was refused. Nothing if none arrived.
     pub fn reply(&self, review: &Review) -> Option<Result<Reply, Refusal>> {
+        if matches!(self.inputs.stage(), Some(Stage::Design | Stage::Controls)) {
+            return None;
+        }
+
         let text = self.message()?.as_ref().ok()?;
         Some(self.rebuild(review).ok()?.validate(text))
     }
@@ -295,7 +290,21 @@ impl Record {
         Exposure::of(self.attempt.as_ref())
     }
 
+    pub(super) fn submission_digest(&self) -> Result<String, Error> {
+        hash(&(
+            self.version,
+            &self.basis,
+            &self.inputs,
+            &self.grant,
+            &self.attempt,
+        ))
+    }
+
     fn digests(&self, request: &Request) -> Result<Option<Digests>, Error> {
+        if request.role != Assignment::Evaluator {
+            return Ok(None);
+        }
+
         let Some(Ok(text)) = self.message() else {
             return Ok(None);
         };
@@ -306,13 +315,7 @@ impl Record {
         Ok(Some(Digests {
             version: self.version,
             source_sha256: digest(draft.source.as_bytes()),
-            submission_sha256: hash(&(
-                self.version,
-                &self.basis,
-                &self.inputs,
-                &self.grant,
-                &self.attempt,
-            ))?,
+            submission_sha256: self.submission_digest()?,
         }))
     }
 }
@@ -326,9 +329,9 @@ pub(super) struct Timing {
 }
 
 fn judge<E>(request: &Request, message: &Result<String, E>) -> Validation {
-    message.as_ref().map_or(Validation::Failed, |text| {
-        Validation::of(&request.validate(text))
-    })
+    message
+        .as_ref()
+        .map_or(Validation::Failed, |text| generated::judge(request, text))
 }
 
 pub(super) fn unsettled() -> Error {

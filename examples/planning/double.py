@@ -263,6 +263,9 @@ def propose(request, mode):
     elif "reversing a list" in request["brief"]:
         assert not files
         answer = reversal()
+    elif "complete export is split across pages" in request["brief"]:
+        assert not files
+        answer = page_plan()
     elif "first scan" in request["brief"]:
         assert not files
         answer = first_scan()
@@ -322,6 +325,9 @@ def review(request, mode):
             stop="Stop if totals differ or checks fail. Report whether frames are distinguishable and leave residual CPU unattributed. Hold tuning.",
         )
         return {"kind": "revision", "summary": "Author-only summary of the correction.", "plan": plan}
+    elif plan["decision"] == PAGE_ORDER:
+        plan.update(stop="A confirmed mismatch refutes preservation. Otherwise leave the claim open.")
+        return {"kind": "revision", "summary": "REVIEW_ONLY · limit the inference.", "plan": plan}
     elif plan["decision"] == UNIVERSAL:
         assert request["methodology"]["outcome"] == "revision_needed"
         plan.update(
@@ -417,6 +423,8 @@ def emit(kind, **fields):
 
 def response(request, mode, model):
     role = request["role"]
+    if request["version"] == 3:
+        return {"version": 1, "answer": page_assignment(request, mode)}
     if role == "select":
         result = select(request)
         if mode == "tool-request":
@@ -451,6 +459,12 @@ def response(request, mode, model):
 def check_version(request):
     """Both CLIs check the role and plan independently of any claimed interface."""
     role = request["role"]
+    if role in ("contract_designer", "control_author") or (
+        role == "evaluator" and request["plan"]["decision"] == PAGE_ORDER and "public_contract" in request
+    ):
+        assert request["version"] == 3
+        assert ("public_contract" in request) == (role != "contract_designer")
+        return
     if role == "evaluator":
         plan = json.dumps(request["plan"], ensure_ascii=False, separators=(",", ":")).encode()
         expected = 2 if hashlib.sha256(plan).hexdigest() in REVIEWED_PLANS else 1
@@ -475,7 +489,7 @@ def main():
     assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
     schema = Path("response.schema.json").read_bytes()
     (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
-    if role == "evaluator":
+    if role == "evaluator" or request["version"] == 3:
         publish(home / f"{n}.schema-bytes", schema)
     assert args[:3] == ["exec", "--sandbox", "read-only"]
     assert "--ephemeral" in args and "--ignore-user-config" in args

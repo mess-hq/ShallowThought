@@ -3,6 +3,7 @@
 //! the write transaction that records it. A withdrawal uses the same
 //! database lock, so exactly one of the two comes first.
 
+mod outcome;
 mod slot;
 
 use std::path::{Path, PathBuf};
@@ -96,6 +97,7 @@ impl Journal {
             draft: None,
             stop: None,
             retired: None,
+            products: job.inputs.generated.as_ref().map(|_| Default::default()),
         };
         record.belongs(&review)?;
         let (bytes, sha256) = encode(&record)?;
@@ -167,6 +169,11 @@ fn loss(db: &Connection, record: &Record) -> Result<Option<Loss>, Error> {
         Ok(review) => Ok(record.basis.loss(&review).or_else(|| {
             let current = review.preparations.pending();
             let verified = review.preparations.problem.is_none()
+                && record
+                    .inputs
+                    .generated
+                    .as_ref()
+                    .is_none_or(|terms| review.tip.as_ref() == Some(&terms.review_head))
                 && current.is_some_and(|r| r.inputs.id == record.inputs.id);
             (!verified).then_some(Loss::Preparation)
         })),
@@ -189,6 +196,7 @@ fn replace(db: &Transaction<'_>, record: &Record, previous: &str) -> Result<Stri
     }
 
     slot::advance(db, record, previous, &sha256)?;
+    outcome::save(db, record, &sha256)?;
     Ok(sha256)
 }
 
@@ -278,9 +286,15 @@ impl Preparations {
 
             if record.held() {
                 slot::verify(db, Some((&record, &sha)))?;
+            } else if record.version == 3 {
+                outcome::verify(db, &record, &sha)?;
             }
 
-            record.belongs(review)?;
+            if let Some(terms) = &record.inputs.generated {
+                terms.verify_head(db, review, &record.basis)?;
+            }
+
+            record.verify_history(review, &self.list)?;
             self.list.push(record);
         }
 

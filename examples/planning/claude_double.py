@@ -60,7 +60,7 @@ def claude_main():
     ]).encode())
     publish(home / f"{n}.stdin", raw)
     (home / f"{n}.schema").write_text(hashlib.sha256(args[-1].encode()).hexdigest())
-    if request["role"] == "evaluator":
+    if request["role"] == "evaluator" or request["version"] == 3:
         publish(home / f"{n}.schema-bytes", args[-1].encode())
     publish(home / f"{n}.process", json.dumps([os.getpid(), str(Path.cwd())]).encode())
     if mode == f"block-{request['role']}":

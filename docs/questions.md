@@ -530,6 +530,73 @@ experiments, adoption of a result or `tho run --approve-plan`. Withdrawing
 also retires any [evaluator draft](#prepare-an-evaluator-draft) made for
 that approval. The prompt names each one.
 
+### Design checks for a new question
+
+When no reviewed controls match your approved plan, type **`prepare checks`**
+in `review` or `tho --review proposal-…`. The [page-order rehearsal](../examples/planning/page-order/)
+starts with an ordinary question and an approved plan. The researcher
+supplies no schema, examples, expected answers or code.
+
+1. **Authorize the design.** Read the planner profile, cost rating and limits.
+   **I** shows the exact approved material and reply schema. One fresh
+   code allows one contract designer call. You can disconnect now.
+2. **Inspect the proposal locally.** Reopen the same plan. Type
+   `evaluator contract` to see what to record, what each check means, how
+   missing evidence is handled, what the collector must establish and
+   which conclusions remain open. The designer's words are untrusted.
+   A complete list of references cannot establish that the checks answer
+   your question.
+3. **Decide whether to use this interface for drafting.** Type
+   `prepare checks` again. Inspect the exact contract and both assignments.
+   The planner writes the evaluator and the configured methodology reviewer
+   proposes private controls. Each gets a fresh process and workspace.
+   Use `agents` to change the planner or reviewer. **I** shows each
+   recipient, stdin and schema. One fresh code accepts this interface for
+   drafting and allows only those two calls. You can disconnect again.
+4. **Read the result.** `evaluator checks` shows what arrived, possible
+   charges, remaining work and one next action. Once both replies count,
+   `prepare checks` opens that result without a call. Use `evaluator`,
+   `evaluator source` or `evaluator refs` to inspect the author's claims,
+   exact source and mapping. The program stays inert text.
+
+At either preview, Enter, EOF or an old code spends nothing. Inspection
+and agent changes replace the code. Declining the second preview leaves
+the proposal readable. For a different design, use `prepare checks redesign`
+and confirm a new design call before either author has a counted result.
+If the designer needs a missing research decision, use `withdraw` and
+`change` to clarify the plan, then review and approve it again.
+
+**Proposed controls · independent validation pending.** Only
+`evaluator controls` shows the private cases, reasons and proposed answers.
+An answer may be structurally valid and wrong. `evaluator blind` shows
+the input reserved for a future independent review, with neutral handles,
+approved requirements, the public interface and observations. No reviewer
+is called. Neither confirmation grants qualification, authorizes an
+experiment or changes whether you must review the evaluator.
+
+**Public means shared with these authors.** The host withholds each
+author's work from the other. Both can still make the same mistake,
+especially when they use the same model. The [provider guide](providers.md#generate-a-contract-and-propose-controls)
+describes this boundary and the limits on each call. Exporting a reusable
+question omits the contract, drafts and controls.
+
+**Partial work stays saved.** `evaluator history` accounts for every
+preparation. Numbers select preparations, including design attempts.
+For example, `evaluator 1 history` shows the first designer's request
+and `evaluator 2 history` shows the pair. A draft has its own ordinal.
+After settlement and any [required accounting](#account-for-a-lost-call),
+`prepare checks` previews only a missing author. Keep the original
+recipient or explicitly choose a replacement with `agents`. Each new
+code covers one call on the same public inputs. Nothing resends a
+successful sibling. If both are missing, request the evaluator first.
+Reopening alone never spends or restores an old approval. Withdrawal,
+edits and supersession [retire the work](#prepare-an-evaluator-draft).
+
+On either exact reviewed plan, `prepare checks` offers the existing
+one-call path below. A broken match blocks preparation. For other
+plans, plain `prepare` still offers one generic draft before you start
+the pair. A saved generic draft keeps its original interface.
+
 ### Prepare an evaluator draft
 
 An approved plan says what to compare. `prepare` asks the planner, once, to

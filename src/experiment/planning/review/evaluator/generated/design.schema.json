@@ -1,0 +1,195 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "answer"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "answer": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "fields",
+            "checks",
+            "collector",
+            "limits"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "contract"
+              ]
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "kind",
+                  "required",
+                  "description",
+                  "unit",
+                  "missing"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "integer",
+                      "boolean",
+                      "text",
+                      "integers",
+                      "booleans",
+                      "texts"
+                    ]
+                  },
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "missing": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "depends_on",
+                  "holds",
+                  "fails",
+                  "blocked",
+                  "citations",
+                  "quantities",
+                  "covers"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "depends_on": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "holds": {
+                    "type": "string"
+                  },
+                  "fails": {
+                    "type": "string"
+                  },
+                  "blocked": {
+                    "type": "string"
+                  },
+                  "citations": {
+                    "type": "string"
+                  },
+                  "quantities": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "name",
+                        "unit"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "unit": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "covers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "collector": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "duty",
+                  "covers"
+                ],
+                "properties": {
+                  "duty": {
+                    "type": "string"
+                  },
+                  "covers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "limits": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason",
+            "missing"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "inability"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "missing": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -14,12 +14,12 @@ use super::{
 };
 
 const CANCELLED: &str = "Planning cancelled. No request sent";
-const UNRECORDED: &str = "Nothing recorded. The call stays unsettled";
+const UNRECORDED: &str = "Nothing recorded. The request stays unsettled";
 const ACCOUNT: &str = "\
-This call has no recorded result. It may have reached the provider and may have been billed.
-Record this only after you have checked for a surviving process and accept that
-its disclosure and cost stay unknown. Nothing is retried. The call stays unsettled
-in this draft's history, and the execution slot is released.";
+One or more attempts have no recorded result. Each may have reached a provider and been billed.
+Record this only after you have checked every outstanding process and accepted
+any unknown disclosure and cost. Nothing is retried. This releases the execution
+slot and leaves each missing result unknown in the draft's history.";
 
 /// What the draft view shows and can act on for its latest request.
 pub(super) struct Planning {
@@ -114,7 +114,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
 
         Ok(match service::settle_planning(id) {
-            Ok(()) => "Accounting recorded. The call stays unsettled and its cost unknown".into(),
+            Ok(()) => "Accounting recorded. Missing results and their costs stay unknown".into(),
             Err(e) => problem("Cannot confirm the record", &e),
         })
     }

@@ -1,5 +1,5 @@
-//! Prepare one evaluator draft from the approved plan. The preview and
-//! every later reading stay local. One fresh code authorizes one call.
+//! Prepare a draft alone or design an interface and request separate
+//! authors. Each preview names the exact calls one fresh code authorizes.
 
 use std::io::Write;
 
@@ -10,15 +10,14 @@ use crate::experiment::{
         Task,
         review::{
             Review,
-            evaluator::{Part, Preview},
+            evaluator::{Action, Part, Preview, Stage},
         },
     },
 };
 
 const CANCELLED: &str = "Cancelled. No request sent.";
 const UNAVAILABLE: &str = "Evaluator preparation unavailable";
-const USAGE: &str =
-    "Use evaluator, optionally with a number and one of checks, source, refs or history.";
+const USAGE: &str = "Use evaluator, optionally with a number and one of checks, contract, controls, blind, source, refs or history.";
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     pub(super) fn prepare(&mut self, review: &Review) -> Step<String> {
@@ -26,38 +25,70 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             return Ok(problem(UNAVAILABLE, &error));
         }
 
+        self.prepare_stage(review, None)
+    }
+
+    pub(super) fn prepare_checks(&mut self, review: &Review, redesign: bool) -> Step<String> {
+        match review.checks_action(redesign) {
+            Ok(Action::Read) => Ok(review.evaluator(None, Part::Checks)),
+            Ok(Action::Ordinary) => self.prepare(review),
+            Ok(Action::Preview(stage)) => self.prepare_stage(review, Some(stage)),
+            Err(error) => Ok(problem(UNAVAILABLE, &error)),
+        }
+    }
+
+    fn prepare_stage(&mut self, review: &Review, stage: Option<Stage>) -> Step<String> {
         let mut edit = false;
+        let need = stage.map_or(Need::Planner, Stage::need);
 
         loop {
-            if !self.agents(review.draft(), Some(Need::Planner), edit, UNAVAILABLE)? {
+            if !self.agents(review.draft(), Some(need), edit, UNAVAILABLE)? {
                 return Ok(CANCELLED.into());
             }
 
-            let preview = match Preview::prepare(review, &self.library.home) {
+            let home = &self.library.home;
+
+            let preview = match stage {
+                Some(stage) => Preview::checks(review, home, stage),
+                None => Preview::prepare(review, home),
+            };
+
+            let preview = match preview {
                 Ok(preview) => preview,
                 Err(error) => return Ok(problem(UNAVAILABLE, &error)),
             };
 
-            match self.permit(&preview)? {
-                Response::Confirm => return self.hand_over(preview),
+            match self.permit(&preview, stage)? {
+                Response::Confirm => return self.hand_over(preview, stage),
                 Response::Agents => edit = true,
                 _ => return Ok(CANCELLED.into()),
             }
         }
     }
 
-    fn permit(&mut self, preview: &Preview) -> Step<Response> {
+    fn permit(&mut self, preview: &Preview, stage: Option<Stage>) -> Step<Response> {
+        let purpose = match stage {
+            Some(Stage::Both) => "accept this contract for drafting and allow these two calls",
+            Some(Stage::Design) => "allow one contract design call",
+            Some(_) => "allow only this one replacement call",
+            None => "allow this one call",
+        };
+
         loop {
-            match self.review_code(&preview.summary(), "allow this one call")? {
+            match self.review_code(&preview.summary(), purpose)? {
                 Response::Inspect => self.show(&format!("{}\n", preview.inspect()?))?,
                 answer => return Ok(answer),
             }
         }
     }
 
-    fn hand_over(&mut self, preview: Preview) -> Step<String> {
+    fn hand_over(&mut self, preview: Preview, stage: Option<Stage>) -> Step<String> {
         let request = Task::Prepare(Box::new(preview.grant()?));
         Ok(match service::plan(request, self.cancel) {
+            Ok(()) if stage.is_some() => {
+                "Checks requested. You can close this terminal. Type evaluator checks to return."
+                    .into()
+            }
             Ok(()) => {
                 "Evaluator requested. You can close this terminal. Type L or evaluator to check."
                     .into()
@@ -75,6 +106,9 @@ pub(super) fn read(review: &Review, argument: &str) -> String {
     for word in argument.split_whitespace() {
         let wanted = match word {
             "checks" => Part::Checks,
+            "contract" => Part::Contract,
+            "controls" => Part::Controls,
+            "blind" => Part::Blind,
             "source" => Part::Source,
             "refs" => Part::References,
             "history" => Part::History,

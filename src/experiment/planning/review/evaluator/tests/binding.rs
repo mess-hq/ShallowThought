@@ -26,6 +26,9 @@ fn an_invalid_match_never_reaches_consent() {
     let review = lab.read();
     let request = Request::new(&review, 2).unwrap();
     let before = lab.saved();
+    assert_eq!(review.checks_action(false).unwrap(), Action::Ordinary);
+    assert!(super::checks::show(&lab, Stage::Design).is_err());
+    assert!(super::checks::show(&lab, Stage::Both).is_err());
     assert_eq!(
         reviewed_controls::matching(&hash(&request.plan).unwrap()),
         Some(&REVERSAL)

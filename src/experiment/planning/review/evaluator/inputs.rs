@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Basis, Error, Request, contract::SCHEMA};
+use super::{Basis, Error, Request, contract::SCHEMA, generated::Terms};
 use crate::experiment::{
     definition::agents::Need,
     planning::{Grant, Settings, digest, hash, hex},
@@ -24,6 +24,12 @@ pub(super) struct Inputs {
         deserialize_with = "binding"
     )]
     pub binding: Option<Identity>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "generated"
+    )]
+    pub generated: Option<Terms>,
 }
 
 impl Inputs {
@@ -33,19 +39,38 @@ impl Inputs {
         request: &Request,
         settings: Settings,
     ) -> Result<Self, Error> {
+        Self::bound(basis, number, request, settings, None)
+    }
+
+    pub fn bound(
+        basis: &Basis,
+        number: i64,
+        request: &Request,
+        settings: Settings,
+        generated: Option<Terms>,
+    ) -> Result<Self, Error> {
         let mut inputs = Self {
             id: String::new(),
             number,
             stdin_sha256: hash(request)?,
-            schema_sha256: digest(SCHEMA.as_bytes()),
+            schema_sha256: digest(request.schema.as_bytes()),
             settings,
             binding: request.binding().cloned(),
+            generated,
         };
         inputs.id = inputs.identity(basis)?;
         Ok(inputs)
     }
 
     pub fn consistent(&self, version: u32, basis: &Basis) -> Result<bool, Error> {
+        if let Some(terms) = &self.generated {
+            return Ok(version == 3
+                && self.binding.is_none()
+                && self.number >= 1
+                && terms.consistent(&self.settings)
+                && self.id == self.identity(basis)?);
+        }
+
         let supported = match (version, &self.binding) {
             // Original v1 IDs were random, including on plans now reviewed.
             (1, None) => self
@@ -65,7 +90,9 @@ impl Inputs {
     }
 
     pub fn grant_name(&self) -> &'static str {
-        if self.binding.is_some() {
+        if let Some(terms) = &self.generated {
+            terms.stage.grant()
+        } else if self.binding.is_some() {
             "evaluator-author-v2"
         } else {
             "evaluator-author-v1"
@@ -82,6 +109,19 @@ impl Inputs {
     // The owner can derive this ID too. Two simultaneous confirmations
     // for the same terms and number compete for one preparation.
     fn identity(&self, basis: &Basis) -> Result<String, Error> {
+        if let Some(terms) = &self.generated {
+            let key = hash(&(
+                3,
+                basis,
+                self.number,
+                &self.stdin_sha256,
+                &self.schema_sha256,
+                &self.settings,
+                terms,
+            ))?;
+            return Ok(format!("prepare-{key:.32}"));
+        }
+
         let key = hash(&(
             basis,
             self.number,
@@ -98,4 +138,8 @@ impl Inputs {
 // contain the complete v2 identity.
 fn binding<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Identity>, D::Error> {
     Identity::deserialize(input).map(Some)
+}
+
+fn generated<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Terms>, D::Error> {
+    Terms::deserialize(input).map(Some)
 }

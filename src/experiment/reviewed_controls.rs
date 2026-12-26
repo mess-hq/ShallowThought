@@ -95,10 +95,11 @@ impl Reviewed {
 
 /// The whole addition to the author's stdin. In particular, the controls
 /// description, case count and host-side identities are not serialized.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Public {
-    pub declaration: &'static str,
-    pub guide: &'static str,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Public<T = &'static str> {
+    pub declaration: T,
+    pub guide: T,
     pub format: Format,
 }
 

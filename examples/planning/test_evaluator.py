@@ -111,6 +111,20 @@ class Case(unittest.TestCase):
 
 
 class Examples(Case):
+    def test_prepare_checks_keeps_the_reviewed_one_call_path(self):
+        window = self.reversal()
+        prompt = window.enter("prepare checks", "to allow this one call")
+        self.assertIn("evaluator-author-v2", prompt)
+        self.assertIn("List reversal v1 contract and guide", prompt)
+        self.assertNotIn("Contract designer", prompt)
+        start(window, prompt)
+        record = finished(self.lab, self.proposal)
+        self.assertEqual(record["version"], 2)
+        self.assertNotIn("generated", record["inputs"])
+        self.assertTrue(record["draft"])
+        window.enter("prepare checks", "5 synthetic cases match")
+        self.assertEqual(self.spent(), (1, 0))
+
     def check_control_plan(self, domain, request):
         pinned = HERE.parent / "evaluator-controls" / domain / "plan.json"
         self.assertEqual(request["revision"], 2)

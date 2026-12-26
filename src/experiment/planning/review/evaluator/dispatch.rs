@@ -9,21 +9,25 @@ use std::sync::{
     Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
 };
+use std::thread;
 use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
 
 use super::{
     super::{Error, invalid},
-    Submission,
-    contract::{Request, SCHEMA},
+    Record, Submission,
+    contract::Request,
     journal::Journal,
-    record::Timing,
+    record::{Timing, damaged},
 };
 use crate::experiment::{
-    planning::{Launches, record::Stop, settings::Binding},
+    definition::agents::DraftSettings,
+    planning::{Launches, Settings, record::Stop, settings::Binding},
     process::{BUDGET, Status},
     service::HomeLock,
     store::now_ms,
-    worker::{ReadOnlyReply, ReadOnlyWorkspace},
+    worker::{Launch, ReadOnlyReply, ReadOnlyWorkspace},
 };
 
 /// How soon a running call learns that its approval ended.
@@ -41,7 +45,8 @@ pub(in crate::experiment::planning) struct Job {
     deadline: Instant,
     until: u64,
     binding: Binding,
-    request: Request,
+    requests: Vec<Request>,
+    parallel: bool,
     launch: Launches,
     path: OsString,
 }
@@ -57,6 +62,18 @@ impl Job {
     ) -> Result<Self, Error> {
         let binding = job.binding(lock.dir());
         let (journal, request) = Journal::admit(lock.dir(), &job, owner, build)?;
+        let mut requests = vec![request];
+        let mut parallel = false;
+
+        if let Some(terms) = &job.inputs.generated
+            && terms.second.is_some()
+        {
+            let second = requests[0].clone().controls()?;
+            journal.record.verify_at(1, &second)?;
+            requests.push(second);
+            parallel = terms.parallel == 2;
+        }
+
         Ok(Self {
             draft: binding.draft.clone(),
             deadline: start + Duration::from_secs(binding.approved.seconds),
@@ -67,7 +84,8 @@ impl Job {
             }),
             cancel: AtomicBool::new(false),
             binding,
-            request,
+            requests,
+            parallel,
             launch: job.launch,
             path: OsString::from_vec(job.path),
         })
@@ -121,11 +139,48 @@ impl Job {
         #[cfg(test)]
         crate::experiment::tests::checkpoint("evaluator-admitted");
 
+        if self.parallel {
+            return thread::scope(|scope| {
+                let other = thread::Builder::new()
+                    .name("checks-author".into())
+                    .spawn_scoped(scope, || self.work())?;
+                let here = self.work();
+                let there = other
+                    .join()
+                    .map_err(|_| invalid("an author was interrupted"))?;
+                here.and(there)
+            });
+        }
+
+        for _ in &self.requests {
+            self.work()?;
+        }
+
+        Ok(())
+    }
+
+    fn work(&self) -> Result<(), Error> {
         let mut state = self.lock()?;
+        let Some(index) = state.journal.record.next() else {
+            return Ok(());
+        };
+        let request = self.requests.get(index).ok_or_else(damaged)?;
+
+        let (launch, runtime) = if index == 0 {
+            (self.launch.primary.as_ref(), &self.binding.approved.runtime)
+        } else {
+            let recipient = self
+                .binding
+                .approved
+                .reviewer
+                .as_ref()
+                .ok_or_else(damaged)?;
+            (self.launch.reviewer()?, &recipient.runtime)
+        };
 
         // Launching a provider without a login check already sends the
         // prompt, so its attempt and its dispatch are one step.
-        if !self.pass(&mut state, |record, now| record.begin(now))? {
+        if !self.pass(&mut state, index, |record, now| record.begin_at(index, now))? {
             return Ok(());
         }
 
@@ -135,19 +190,16 @@ impl Job {
         // Hold the lock across the spawn. No cancellation can then fall
         // between the saved intent and the process it describes.
         let started = Instant::now();
-        let launch = &self.launch.primary;
-        let child = self.workspace().and_then(|w| w.start(&self.request));
+        let child = self
+            .workspace(launch, &request.schema)
+            .and_then(|w| w.start(request));
         drop(state);
 
-        let model = self
-            .binding
-            .approved
-            .runtime
-            .live()
-            .map_or("unknown", |live| live.model);
+        let model = runtime.live().map_or("unknown", |live| live.model);
         // A collection error leaves the intent open for a person. Nothing
         // here may repeat it.
-        let reply = ReadOnlyReply::collect(child, model, launch, || self.send())?;
+        let reply = ReadOnlyReply::collect(child, model, launch, || self.send(index))
+            .inspect_err(|_| self.cancel.store(true, Ordering::Release))?;
 
         #[cfg(test)]
         crate::experiment::tests::checkpoint("evaluator-replied");
@@ -158,13 +210,21 @@ impl Job {
             now: now_ms()?,
             expired: self.expired()?,
         };
-        state
-            .journal
-            .update(|record, _, loss| record.complete(&self.request, reply, timing, loss))
+        state.journal.update(|record, db, loss| {
+            self.check_assignments(record, db);
+
+            record.complete_at(index, request, reply, timing, loss)
+        })?;
+
+        if state.journal.record.stop.is_some() {
+            self.cancel.store(true, Ordering::Release);
+        }
+
+        Ok(())
     }
 
     // The login check can outlive the approval, the settings or the client.
-    fn send(&self) -> Result<MutexGuard<'_, State>, Status> {
+    fn send(&self, index: usize) -> Result<MutexGuard<'_, State>, Status> {
         #[cfg(test)]
         crate::experiment::tests::checkpoint("evaluator-login");
 
@@ -175,7 +235,7 @@ impl Job {
         }
 
         if self
-            .pass(&mut state, |record, now| record.sent(now))
+            .pass(&mut state, index, |record, now| record.sent(index, now))
             .map_err(unavailable)?
         {
             return Ok(state);
@@ -193,9 +253,10 @@ impl Job {
     fn pass(
         &self,
         state: &mut State,
+        index: usize,
         step: impl FnOnce(&mut super::Record, u64) -> Result<(), Error>,
     ) -> Result<bool, Error> {
-        if state.journal.record.stop.is_some() {
+        if state.journal.record.stop.is_some() || self.cancel.load(Ordering::Acquire) {
             return Ok(false);
         }
 
@@ -213,8 +274,14 @@ impl Job {
                 return Ok(false);
             }
 
-            record.verify_request(&self.request)?;
-            self.binding.check(db, &self.launch, &self.path)?;
+            record.verify_at(index, self.requests.get(index).ok_or_else(damaged)?)?;
+
+            if record.version < 3 {
+                self.binding.check(db, &self.launch, &self.path)?;
+            } else if !self.check_assignments(record, db) {
+                return Ok(false);
+            }
+
             step(record, now).map(|()| true)
         })?;
 
@@ -225,16 +292,40 @@ impl Job {
         Ok(open)
     }
 
-    fn workspace(&self) -> Result<ReadOnlyWorkspace<'_>, Status> {
+    // A profile edit can also lower the allowed parallelism. Close the
+    // reservation in the same transaction, even before the first launch.
+    fn check_assignments(&self, record: &mut Record, db: &Connection) -> bool {
+        let Some(terms) = &record.inputs.generated else {
+            return true;
+        };
+        let binding = &self.binding;
+        let valid = DraftSettings::load(&binding.home, db, &binding.draft).is_ok_and(|assigned| {
+            terms.unchanged(&binding.approved, &assigned)
+                && Settings::bind(&assigned, binding.need, &self.launch, &self.path)
+                    .is_ok_and(|s| s == binding.approved)
+        });
+
+        if !valid {
+            record.stop = record.stop.or(Some(Stop::Cancelled));
+
+            if let Some(products) = &mut record.products {
+                products.settings_changed = true;
+            }
+        }
+
+        valid
+    }
+
+    fn workspace(&self, launch: &Launch, schema: &str) -> Result<ReadOnlyWorkspace<'_>, Status> {
         let now = now_ms().map_err(|_| Status::Timeout)?;
         let left = Duration::from_millis(self.until.saturating_sub(now));
         let end = self.deadline.min(Instant::now() + left.min(BUDGET));
         Ok(ReadOnlyWorkspace::prepare(
-            &self.launch.primary,
+            launch,
             &self.path,
             &self.cancel,
             end,
-            SCHEMA,
+            schema,
         )?)
     }
 

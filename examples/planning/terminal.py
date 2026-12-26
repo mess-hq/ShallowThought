@@ -190,6 +190,7 @@ class Lab:
         client = f"#!{sys.executable} -I\nREVIEWED_PLANS = {plans!r}\n".encode() + b"".join(
             (HERE / name).read_bytes() for name in (
                 "methodology_double.py", "evaluator_double.py", "evaluator_v2_double.py",
+                "page_order_double.py", "page_controls_double.py",
                 "claude_double.py", "double.py",
             )
         )
