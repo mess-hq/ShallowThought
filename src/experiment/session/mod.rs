@@ -22,6 +22,8 @@ pub(crate) mod setup;
 mod share;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::review::scripted_consent;
 
 use std::ffi::OsString;
 use std::hash::{BuildHasher, RandomState};

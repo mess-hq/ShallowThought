@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use super::super::reviewed_controls;
 use super::controls::{Judgment, Kind, Outcome};
 use super::domain::{By, checked};
 use super::*;
@@ -46,6 +47,17 @@ const CONCLUSIONS: [(&str, &str, Wrong); 5] = [
 
 fn recorded() -> Saved {
     Saved::open(Path::new(RECORDED), RECORDED_SHA256).unwrap()
+}
+
+#[test]
+fn public_descriptions_match_the_checked_suites() {
+    for domain in &DOMAINS {
+        let suite = domain.suite().unwrap();
+        let reviewed = reviewed_controls::matching(&suite.plan_sha256()).unwrap();
+        assert_eq!(reviewed.count, suite.controls().unwrap().len());
+        assert_eq!(reviewed.suite_sha256, suite.sha256().unwrap());
+        assert_eq!(reviewed.contract_sha256, domain.contract.sha256);
+    }
 }
 
 fn cases(domain: &Domain) -> BTreeMap<String, Value> {

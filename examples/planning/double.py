@@ -329,6 +329,8 @@ def review(request, mode):
             first_test="Reverse [1, 2] and compare the first item before and after.",
             stop="One mismatch disproves the claim. Otherwise leave it open.",
         )
+        if mode == "different-permission":
+            plan["permissions"] = "Ask before collecting or running."
     else:
         userspace(plan)
     # Deliberately omit the changed predictions and permissions from this summary.

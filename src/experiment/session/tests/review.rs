@@ -3,6 +3,39 @@
 
 use super::*;
 use crate::experiment::planning::{fixture, review::Review};
+use crate::experiment::session::review::Response;
+
+/// Use the same input, discard, inspection and fresh-code path as review.
+/// The simulation has no command, dispatcher or service request.
+pub(in crate::experiment) fn scripted_consent(
+    home: &std::path::Path,
+    summary: &str,
+    details: &str,
+    lines: &[&str],
+    cancel: &AtomicBool,
+    waiting: impl FnOnce(),
+) -> (bool, String) {
+    let lab = Lab::new();
+    let mut setting = lab.setting(0);
+    setting.home = home.into();
+    let mut moves = vec![Move::Meanwhile(Box::new(waiting))];
+    moves.extend(typed(lines));
+    let input = Input::new(Script(moves.into()));
+    let mut out = Vec::new();
+    let mut terminal = Session::new(input, &mut out, &lab.runs, setting, cancel);
+
+    let confirmed = loop {
+        match terminal.review_code(summary, "allow this simulation once") {
+            Ok(Response::Confirm) => break true,
+            Ok(Response::Inspect) => assert!(terminal.show(details).is_ok()),
+            Ok(Response::Agents | Response::Cancel) | Err(Leave::Quit) => break false,
+            Err(_) => panic!("unexpected terminal failure"),
+        }
+    };
+
+    assert!(lab.runs.calls.borrow().is_empty());
+    (confirmed, String::from_utf8(out).unwrap())
+}
 
 fn original(lab: &Lab) -> String {
     fixture::reviewed(&lab.path("home")).1

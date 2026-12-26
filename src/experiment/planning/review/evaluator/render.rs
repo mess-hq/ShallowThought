@@ -2,6 +2,7 @@
 //! Nothing here comes from the author.
 
 mod attempt;
+mod checks;
 mod draft;
 
 use super::{

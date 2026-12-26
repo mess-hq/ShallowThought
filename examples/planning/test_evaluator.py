@@ -87,6 +87,7 @@ class Examples(Case):
         pinned = HERE.parent / "evaluator-controls" / domain / "plan.json"
         self.assertEqual(request["revision"], 2)
         self.assertEqual(canonical(request["plan"]), pinned.read_bytes())
+        self.assert_withheld(domain, request)
 
     def test_sweep_sends_the_corrected_plan_to_exactly_one_author(self):
         evidence = exercise(self.lab)
@@ -102,6 +103,9 @@ class Examples(Case):
         for excerpt in excerpts:
             for line in excerpt.split("\n```")[0].splitlines():
                 self.assertIn(line, lines)
+        guide = (HERE.parents[1] / "docs/questions.md").read_text()
+        checks = guide.split("### Inspect evaluator checks\n")[1].split("```text\n")[1]
+        self.assertIn(checks.split("\n```")[0], self.lab.public_transcript())
 
     def test_sweep_counts_a_claude_login_check_apart_from_the_call(self):
         evidence = exercise(self.lab, "claude-opus", "codex-sol")
@@ -110,7 +114,7 @@ class Examples(Case):
         preview = self.lab.public_transcript().split("Evaluator preparation 1")[1]
         self.assertIn("a private subscription check runs without the prompt", preview.split("Will send")[0])
 
-    def test_list_reversal_needs_no_files_and_refuses_what_does_not_match(self):
+    def reversal(self, mode="ok"):
         lab = self.lab
         window = lab.open()
         draft = window.draft(REVERSAL)
@@ -119,12 +123,19 @@ class Examples(Case):
         window.enter("l", "Type review to open")
         window.enter("review", "One passing input cannot establish")
         window.enter("prepare", "Evaluator preparation unavailable")
+        lab.mode(mode)
         submit(window, preview(window, "change", "Apply the suggested correction."))
         settled(lab, self.proposal, 6)
         window.enter("l", "Ready for your decision")
         window.enter("prepare", "Evaluator preparation unavailable")
         confirm(window)
         self.baseline()
+        window.enter("evaluator checks", "No evaluator has been prepared")
+        return window
+
+    def test_list_reversal_needs_no_files_and_refuses_what_does_not_match(self):
+        lab = self.lab
+        window = self.reversal()
 
         for number, (mode, validation, missing) in enumerate((
             ("evaluator-inability", "inability", "How one trial is written down."),
@@ -145,6 +156,8 @@ class Examples(Case):
                 self.assertEqual(record["attempt"]["completion"]["validation"], validation)
                 shown = window.enter("evaluator", f"Preparation {number} · No evaluator draft")
                 self.assertIn(missing, shown)
+                checks = window.enter("evaluator checks", missing)
+                self.assertNotIn("synthetic cases match", checks)
                 self.assertEqual(shown.count("Next · "), 1)
                 self.assertIn("No evaluator has been created", window.enter("l"))
                 self.assertEqual(self.spent(), (number, 0))
@@ -158,6 +171,9 @@ class Examples(Case):
         self.assertIn("counterexample", request["plan"]["decision"])
         self.assertNotIn("Sweep", json.dumps(request))
         view = window.enter("evaluator", f"Draft 10 · {UNCHECKED}")
+        checks = window.enter("evaluator checks 10", "5 synthetic cases match this plan")
+        self.assertIn("did not bind this draft", checks)
+        self.assertNotIn("Every check passed", checks)
         claims = view.index("nobody has checked these claims")
         self.assertLess(claims, view.index("Verified. Every check passed."))
         self.assertIn("Evaluator review is optional because you did not request it", view)
@@ -172,9 +188,78 @@ class Examples(Case):
         record = finished(lab, self.proposal, 11)
         request, _ = check_draft(lab, record, self.calls + 11, self.approval())
         self.check_control_plan("reversal", request)
+        window.enter("evaluator 11 checks", "1 build and up to 5 trials")
+        old = window.enter("evaluator 10 checks", "a later decision replaced it")
+        self.assertLess(old.index("Historical"), old.index("Draft 10"))
         view = window.enter("evaluator refs", "Record both lists from one reversal.")
         self.assertIn("in.Before[i] != in.After[len(in.After)-1-i]", view)
         self.assertEqual(self.spent(), (11, 0))
+
+    def test_checks_use_exact_content_in_a_copy_with_only_the_binary_and_database(self):
+        for mode in ("ok", "different-permission"):
+            with self.subTest(mode=mode):
+                self.fresh()
+                lab = self.lab
+                window = self.reversal(mode)
+                record = self.drafted(window)
+                request, _ = check_draft(lab, record, self.calls + 1, self.approval())
+                pinned = HERE.parent / "evaluator-controls/reversal/plan.json"
+                plan = json.loads(pinned.read_bytes())
+                changed = {k for k in plan if plan[k] != request["plan"][k]}
+                self.assertEqual(changed, set() if mode == "ok" else {"permissions"})
+                window.enter("help", "evaluator checks")
+                live = window.enter("evaluator checks 1", "Behavior unchecked")
+                if changed:
+                    self.assertIn("No reviewed controls match this exact plan", live)
+                    self.assertNotIn("synthetic cases match", live)
+                else:
+                    self.assertIn("5 synthetic cases", live)
+                    self.assertIn("endpoints", live)
+                    self.assertIn("both lists from the same reversal", live)
+                    self.assertIn("input and output contract", live)
+                self.assertIn("Evaluator review is optional", live)
+                self.assertIn("evaluator 1 for constraints and open permissions", live)
+                confirm(window, "withdraw")
+                window.close()
+                lab.stop()
+                lab.config.unlink()
+                shutil.rmtree(lab.project)
+                for cli in ("codex", "claude"):
+                    (lab.bin / cli).unlink()
+
+                isolated = lab.base / "copy"
+                isolated.mkdir(mode=0o700)
+                binary = sha(lab.binary.read_bytes())
+                lab.binary = Path(shutil.copy2(lab.binary, lab.bin / "tho"))
+                lab.env["THO_HOME"] = str(isolated)
+                database = Path(shutil.copy2(lab.database, isolated))
+                before = database.read_bytes()
+                back = self.reopen()
+                for key in ("evaluator 1 checks", "evaluator checks 1", "evaluator checks"):
+                    old = back.enter(key, "its approval was withdrawn")
+                    self.assertLess(old.index("Historical"), old.index("Draft 1"))
+                    self.assertIn("No grant issued · 0 builds · 0 trials · 0 model calls", old)
+                    self.assertEqual("5 synthetic cases" in old, not changed)
+                for key in ("evaluator 0 checks", "evaluator checks source", "evaluator qualify"):
+                    back.enter(key, "Use evaluator, optionally")
+                back.enter("qualify", "Use a verb from the menu")
+                back.close()
+                self.assertEqual(list(isolated.iterdir()), [database])
+                self.assertEqual(database.read_bytes(), before)
+                self.assertEqual(sha(lab.binary.read_bytes()), binary)
+                self.assertEqual(self.spent(), (1, 0))
+
+    def assert_withheld(self, domain, request):
+        folder = HERE.parent / "evaluator-controls" / domain
+        cases = json.loads((folder / "withheld/cases.json").read_bytes())["cases"]
+        for data in (BINARY.read_bytes(), canonical(request)):
+            for source in (folder / "programs").glob("*.go"):
+                self.assertFalse(source.read_bytes() in data, source.name)
+            for case in cases:
+                self.assertFalse(case["reason"].encode() in data, case["id"])
+                self.assertFalse(canonical(case["input"]) in data, case["id"])
+                self.assertFalse(canonical(case["expected"]) in data, case["id"])
+            self.assertFalse(b"simulated-qualification" in data)
 
 
 class Terminals(Case):
@@ -509,6 +594,7 @@ class Recovery(Case):
             self.assertIn("asked. Waiting for the reply", back.transcript)
         back.enter("l", "Do not retry")
         back.enter("evaluator", "Its result and cost are unknown")
+        back.enter("evaluator checks", "owner lost")
         back.enter("prepare", "Evaluator preparation unavailable")
         self.assertEqual(lab.daemon("start").returncode, 0)
         (lab.login / "release").touch()
@@ -690,6 +776,9 @@ class Offline(Case):
                 self.assertIn("Plan v1 · approved", back.transcript)
                 view = back.enter("evaluator", "Preserve the private")
                 self.assertNotIn(UNCHECKED, view)
+                checks = back.enter("evaluator checks", "Preserve the private")
+                self.assertNotIn("Draft 1 ·", checks)
+                back.enter("evaluator checks 1", "Draft 1 · Approved plan")
                 back.enter("prepare", "Evaluator preparation unavailable")
                 back.close()
                 lab.database.write_bytes(good)

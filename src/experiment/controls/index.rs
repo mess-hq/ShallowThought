@@ -12,6 +12,7 @@ use crate::experiment::execution::diagnostics::Diagnostics;
 use crate::experiment::execution::{Phase, Record, Status, valid_attempt, valid_hash};
 use crate::experiment::{bundle::digest, escape::diagnostic, unique};
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Index {
@@ -65,6 +66,7 @@ impl Index {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Program {
@@ -80,6 +82,7 @@ impl Program {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Trial {

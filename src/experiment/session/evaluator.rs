@@ -17,7 +17,8 @@ use crate::experiment::{
 
 const CANCELLED: &str = "Cancelled. No request sent.";
 const UNAVAILABLE: &str = "Evaluator preparation unavailable";
-const USAGE: &str = "Use evaluator, optionally with a number and one of source, refs or history.";
+const USAGE: &str =
+    "Use evaluator, optionally with a number and one of checks, source, refs or history.";
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     pub(super) fn prepare(&mut self, review: &Review) -> Step<String> {
@@ -66,13 +67,14 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     }
 }
 
-/// Reads `evaluator [N] [source|refs|history]` in either order.
+/// Reads `evaluator [N] [checks|source|refs|history]` in either order.
 pub(super) fn read(review: &Review, argument: &str) -> String {
     let mut number = None;
     let mut part = None;
 
     for word in argument.split_whitespace() {
         let wanted = match word {
+            "checks" => Part::Checks,
             "source" => Part::Source,
             "refs" => Part::References,
             "history" => Part::History,

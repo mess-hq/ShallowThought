@@ -1,0 +1,241 @@
+//! These tables exist only inside the simulated home. A claim, all of its
+//! attempt IDs and the shared slot commit together. Consumption outlives
+//! the slot. There is no production migration or service message.
+
+use super::*;
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum End {
+    Lost,
+    Cancelled,
+    Expired,
+    Retired,
+    Published { bundle_sha256: String },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Receipt {
+    pub at_ms: u64,
+    pub raw: String,
+    pub late: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Intent {
+    pub attempt: String,
+    pub at_ms: u64,
+    pub receipt: Option<Receipt>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct State {
+    pub consent: Consent,
+    pub owner: String,
+    pub admitted_ms: u64,
+    pub manifest: String,
+    pub intents: Vec<Intent>,
+    pub end: Option<End>,
+}
+
+impl State {
+    pub fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        let terms = &self.consent.terms;
+        let bytes = serde_json::to_vec(self)?;
+        let sha = digest(&bytes);
+        tx.execute(
+            "INSERT INTO simulations(id,preparation,held,body,sha256) VALUES(?,?,1,?,?)",
+            (&terms.id, &terms.preparation, bytes, &sha),
+        )?;
+        tx.execute(
+            "INSERT INTO simulation_slot VALUES(1,?,?)",
+            (&terms.id, sha),
+        )?;
+        let claim = self.claim()?;
+
+        for (position, id) in terms.assignment.attempts().enumerate() {
+            tx.execute(
+                "INSERT INTO reservations VALUES(?,?,?,?,?)",
+                (id, &terms.id, position as i64, &terms.preparation, &claim),
+            )?;
+        }
+
+        Ok(())
+    }
+
+    pub fn load(db: &Connection, preparation: &str, id: &str) -> Result<Self> {
+        let (body, sha, held): (Vec<u8>, String, bool) = db.query_row(
+            "SELECT body,sha256,held FROM simulations WHERE id=? AND preparation=?",
+            (id, preparation),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        require(digest(&body) == sha, "journal checksum")?;
+        let state: Self = serde_json::from_slice(&body)?;
+        let terms = &state.consent.terms;
+        require(
+            terms.id == id
+                && terms.preparation == preparation
+                && state.held() == held
+                && hash(terms)? == state.consent.sha256
+                && digest(state.manifest.as_bytes()) == terms.manifest_sha256,
+            "claim identity",
+        )?;
+        state.check_attempts(db)?;
+
+        if held {
+            let matches: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM simulation_slot WHERE id=? AND sha256=?)",
+                (id, sha),
+                |r| r.get(0),
+            )?;
+            require(matches, "lost reservation")?;
+        }
+
+        Ok(state)
+    }
+
+    pub fn held(&self) -> bool {
+        self.end.is_none() || self.pending()
+    }
+
+    pub fn pending(&self) -> bool {
+        self.intents.last().is_some_and(|i| i.receipt.is_none())
+    }
+
+    pub fn save(&self, tx: &rusqlite::Transaction<'_>, bundle: Option<&[u8]>) -> Result<()> {
+        self.check_attempts(tx)?;
+        let id = &self.consent.terms.id;
+        let bytes = serde_json::to_vec(self)?;
+        let sha = digest(&bytes);
+        let changed = tx.execute(
+            "UPDATE simulations SET body=?,sha256=?,held=?,bundle=? WHERE id=? AND held=1
+             AND sha256=(SELECT sha256 FROM simulation_slot WHERE id=?)",
+            (bytes, &sha, self.held(), bundle, id, id),
+        )?;
+        require(changed == 1, "lost slot")?;
+
+        let changed = if self.held() {
+            tx.execute("UPDATE simulation_slot SET sha256=? WHERE id=?", (sha, id))?
+        } else {
+            tx.execute("DELETE FROM simulation_slot WHERE id=?", [id])?
+        };
+
+        require(changed == 1, "lost slot")
+    }
+
+    fn claim(&self) -> Result<String> {
+        Ok(hash(&(
+            &self.owner,
+            self.admitted_ms,
+            &self.consent.sha256,
+        ))?)
+    }
+
+    fn check_attempts(&self, db: &Connection) -> Result<()> {
+        let terms = &self.consent.terms;
+        let mut query = db.prepare(
+            "SELECT position,attempt FROM reservations
+             WHERE grant_id=? AND preparation=? AND claim_sha256=? ORDER BY position",
+        )?;
+        let reserved = query
+            .query_map((&terms.id, &terms.preparation, self.claim()?), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let expected = terms.assignment.attempts().enumerate();
+        require(
+            expected.eq(reserved.iter().map(|(n, id)| (*n as usize, id.as_str())))
+                && terms.budget.builds.checked_add(terms.budget.trials) == Some(reserved.len())
+                && self.intents.len() <= reserved.len(),
+            "changed reservations",
+        )?;
+
+        self.check_times(&reserved)
+    }
+
+    fn check_times(&self, reserved: &[(i64, String)]) -> Result<()> {
+        let deadline = self.consent.terms.budget.deadline_ms;
+        let mut last = self.admitted_ms;
+        require(last < deadline, "late admission")?;
+
+        for (i, intent) in self.intents.iter().enumerate() {
+            require(
+                intent.attempt == reserved[i].1 && intent.at_ms >= last && intent.at_ms < deadline,
+                "invalid intent",
+            )?;
+
+            if let Some(receipt) = &intent.receipt {
+                require(
+                    receipt.at_ms >= intent.at_ms && (receipt.late || receipt.at_ms < deadline),
+                    "invalid settlement",
+                )?;
+                last = receipt.at_ms;
+            } else {
+                require(i + 1 == self.intents.len(), "gap in observations")?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+pub(super) fn install(db: &Connection) {
+    db.execute_batch(
+        "CREATE TABLE simulations(
+            id TEXT PRIMARY KEY, preparation TEXT NOT NULL, held INTEGER NOT NULL,
+            body BLOB NOT NULL, sha256 TEXT NOT NULL, bundle BLOB
+         ) STRICT;
+         CREATE UNIQUE INDEX one_simulation ON simulations(held) WHERE held=1;
+         CREATE TABLE reservations(
+            attempt TEXT PRIMARY KEY, grant_id TEXT NOT NULL, position INTEGER NOT NULL,
+            preparation TEXT NOT NULL, claim_sha256 TEXT NOT NULL,
+            UNIQUE(grant_id,position)
+         ) STRICT;
+         CREATE TABLE simulation_slot(
+            one INTEGER PRIMARY KEY CHECK(one=1), id TEXT NOT NULL, sha256 TEXT NOT NULL
+         ) STRICT;",
+    )
+    .unwrap();
+}
+
+/// The same predicate guards preparation, planning, questions and rounds.
+/// Other test homes have no simulation schema.
+pub(in super::super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
+    let installed: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('simulations','simulation_slot'))",
+        [],
+        |r| r.get(0),
+    )?;
+
+    Ok(installed && db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM simulation_slot) OR EXISTS(SELECT 1 FROM simulations WHERE held=1)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+pub(super) fn latest(db: &Connection, preparation: &str) -> Result<Option<String>> {
+    // The reservations never change. Losing a settlement must not make a
+    // competing preview of the earlier state admissible again.
+    let (latest, reserved): (Option<String>, Option<String>) = db.query_row(
+        "SELECT (SELECT id FROM simulations WHERE preparation=?1 ORDER BY rowid DESC LIMIT 1),
+                (SELECT grant_id FROM reservations WHERE preparation=?1 ORDER BY rowid DESC LIMIT 1)",
+        [preparation],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    require(latest == reserved, "lost qualification history")?;
+    Ok(latest)
+}
+
+pub(super) fn previous(db: &Connection, preparation: &str) -> Result<Option<String>> {
+    latest(db, preparation)?
+        .map(|id| {
+            let prior = State::load(db, preparation, &id)?;
+            require(!prior.held(), "previous qualification unsettled")?;
+            Ok(hash(&prior)?)
+        })
+        .transpose()
+}

@@ -32,6 +32,7 @@ mod planning;
 mod process;
 mod recovery;
 mod review;
+mod reviewed_controls;
 pub(crate) mod service;
 pub(crate) mod session;
 mod store;
