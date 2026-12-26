@@ -1,7 +1,6 @@
-//! Run one preparation on its owner. The last step before a prompt can
-//! leave is a write transaction that derives the approval again and saves
-//! that the prompt may have left. A withdrawal that commits first sends
-//! nothing. One that commits later cannot recall what may have been sent.
+//! Run one preparation on its owner. A write transaction rechecks approval
+//! and records possible delivery. A withdrawal that commits first sends
+//! nothing. Peer cleanup can still veto a launch after that transaction.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
@@ -200,8 +199,8 @@ impl Job {
         #[cfg(test)]
         crate::experiment::tests::checkpoint("evaluator-intent");
 
-        // Hold the lock across the spawn. No cancellation can then fall
-        // between the saved intent and the process it describes.
+        // The lock orders cancellation with spawn. Peer cleanup loss is
+        // published without it, even while the worker stages the prompt.
         let started = Instant::now();
         let workspace = self.workspace(launch, request.schema);
         #[cfg(test)]
@@ -209,7 +208,7 @@ impl Job {
             w.after_rewind = state.after_rewind.take();
             w
         });
-        let child = workspace.and_then(|w| w.start(request));
+        let child = workspace.and_then(|w| w.start_guarded(request, || self.check_cleanup()));
         drop(state);
 
         let model = runtime.live().map_or("unknown", |live| live.model);
@@ -223,8 +222,8 @@ impl Job {
         started: Instant,
         reply: Result<ReadOnlyReply, Error>,
     ) -> Result<(), Error> {
-        // A login gate may hold the mutex while waiting for the journal
-        // writer. Publish cleanup loss before trying to take that mutex.
+        // A peer can hold the mutex through commit and input staging.
+        // Publish cleanup loss before trying to take that mutex.
         if reply.is_err() {
             self.uncertain.store(true, Ordering::Release);
         }
@@ -382,9 +381,8 @@ impl Job {
         Ok(workspace)
     }
 
-    // A reader may delay COMMIT after the in-transaction check. Refuse
-    // both handoffs on cleanup loss. Collection records this committed
-    // intent as an unsent launch failure, even with a delivery marker.
+    // COMMIT can wait on a reader and staging can wait on I/O. Recheck
+    // after each. A saved launch failure overrides the delivery marker.
     fn check_cleanup(&self) -> Result<(), Status> {
         if self.uncertain.load(Ordering::Acquire) {
             return Err(Status::Cancelled);

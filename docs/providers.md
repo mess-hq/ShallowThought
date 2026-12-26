@@ -533,15 +533,21 @@ The owner checks authority, history, assignments and time again before
 disclosure, including after a private login check, and at settlement.
 Waiting to acquire the journal writer and verify the approval consumes
 the same deadline. No transaction spans a provider wait. Cancellation,
-expiry or owner loss stops queued work. A collection failure signals
-uncertainty even while the other author waits for the journal writer.
-The owner checks this signal before recording delivery and again after
-commit, before handing off a direct command or releasing a login gate.
-If cleanup became uncertain during commit, the launch failure records
-that the prompt stayed unsent even though the intent was saved.
-If the owner cannot save a receipt, it closes both disclosure gates
-before releasing the lock. A sibling that already received its prompt
-can still finish.
+expiry or owner loss stops queued work.
+
+A collection failure signals uncertain cleanup without waiting for the
+dispatch lock. The owner checks this signal before recording possible
+delivery and again after commit. A direct prompt stays local while the
+worker serializes it, writes the private input file and rewinds it. The
+worker checks cleanup once more under the lock immediately before handing
+the command to the launcher. A checked provider has a separate gate after
+its prompt-free login. From either handoff the prompt may have left.
+A sibling that already received its prompt can still finish.
+
+If the gate refuses launch, a saved launch-failure receipt establishes
+that the prompt was unsent even with a delivery marker. If saving the
+receipt fails, the owner closes both gates before releasing the lock.
+The marker alone still counts as a possible charge on replay.
 The owner reconciles unsent reservations after a failed send or
 cancellation checkpoint. An unaccounted attempt keeps the slot.
 A late reply or possible charge stays visible. A refused sibling leaves a
@@ -550,6 +556,12 @@ role can receive a fresh grant. Use `agents` to explicitly change its
 recipient. Nothing automatically retries or switches providers.
 Withdrawal, a newer proposal, edits and replacement approval retire
 dependent work even when the plan text matches.
+
+The `Work` line in `evaluator checks` counts possible deliveries in the
+verified preparation history for that approval, through the selected
+preparation. A generic `prepare` that returned an inability still counts.
+Unsent prompts, login checks and other approvals do not. The billed amount
+remains unknown.
 
 **Private replay.** The [journal](../src/experiment/planning/review/evaluator/journal.rs)
 retains each raw reply, observation, validation and receipt. Its

@@ -125,6 +125,41 @@ pub(super) fn complete() -> Lab {
 }
 
 #[test]
+fn authoring_calls_count_possible_deliveries_only_under_this_approval() {
+    let lab = designed();
+    lab.decide(Choice::Withdraw);
+    lab.decide(Choice::Approve);
+    let mut unsent = failed();
+    unsent.status = Status::Cancelled;
+    unsent.message = Err(FailureKind::Launch);
+    run(&lab, unsent);
+    run(&lab, reply(&inability()));
+    let (mut journal, request) = admit(&lab, &permit(&lab, Stage::Design)).unwrap();
+    begin(&mut journal);
+    settle(&mut journal, &request, reply(&design()));
+
+    // The earlier design used identical plan bytes under a different approval.
+    // The generic launch failure has a marker but never delivered a prompt.
+    let saved = lab.saved();
+
+    for _ in 0..2 {
+        let review = lab.read();
+        let old = review.evaluator(Some(1), Part::Checks);
+        assert!(
+            old.contains("1 authoring call · 0 builds · 0 trials"),
+            "{old}"
+        );
+        let current = review.evaluator(None, Part::Checks);
+        assert!(
+            current.contains("2 authoring calls · 0 builds · 0 trials"),
+            "{current}"
+        );
+        assert!(current.contains("Billed amount unknown"));
+        assert!(lab.saved() == saved);
+    }
+}
+
+#[test]
 fn a_shared_interface_and_independent_preparations_remain_inert() {
     let lab = complete();
     let review = lab.read();

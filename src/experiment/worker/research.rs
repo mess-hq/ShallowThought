@@ -55,7 +55,18 @@ impl<'a> Workspace<'a> {
         })
     }
 
-    pub fn start(mut self, request: &impl serde::Serialize) -> Result<Pending<'a>, Status> {
+    pub fn start(self, request: &impl serde::Serialize) -> Result<Pending<'a>, Status> {
+        self.start_guarded(request, || Ok(()))
+    }
+
+    /// A direct command can receive the prompt as soon as we hand it to
+    /// the launcher. Decide after all local input preparation. A checked
+    /// command still waits for the separate gate in `Reply::collect`.
+    pub fn start_guarded(
+        mut self,
+        request: &impl serde::Serialize,
+        before_direct: impl FnOnce() -> Result<(), Status>,
+    ) -> Result<Pending<'a>, Status> {
         let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
         self.desk.input.write_all(&bytes)?;
         self.desk.input.rewind()?;
@@ -67,6 +78,7 @@ impl<'a> Workspace<'a> {
 
         match self.invocation {
             Invocation::Direct(command) => {
+                before_direct()?;
                 let (local, child) = self.desk.send(command)?;
                 Ok(Pending::Sent(local, child))
             }

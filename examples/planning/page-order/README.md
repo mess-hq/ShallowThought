@@ -73,7 +73,7 @@ Controls          4 proposed · independent validation pending
 Collector
   │ Confirm both captures came from the same snapshot.
 Work              3 authoring calls · 0 builds · 0 trials
-Includes possible deliveries. Billed amount unknown. Qualification unavailable. No experiment authorized.
+Counts possible deliveries for this approval. Billed amount unknown. Qualification unavailable. No experiment authorized.
 Before use        Independent checks and your requested evaluator review
 Next              Type evaluator contract to inspect the interface.
 ```
@@ -101,6 +101,8 @@ same transaction rules.
 | Blind review | A deliberately false expectation survives as a proposal. Changing it or changing private labels, reasons, targets and order preserves the exact blind JSON. Nobody sees a verdict. |
 | Partial work | An invalid design spends one call. A refused control reply leaves a draft. Only a fresh one-call confirmation sends a missing assignment. Selecting the successful author's model as a replacement warns about correlated mistakes. |
 | Races | Race confirmations and a perspectives round. Redesign or withdraw under a pending code. Withdraw before dispatch, during login and after delivery. Detach, lose the owner, account and reopen twice. |
+| [Prompt delivery](../../../src/experiment/planning/review/evaluator/dispatch/tests/staging.rs) | Lose peer cleanup during commit or after the direct prompt is staged. Check process starts separately from stdin. A saved launch failure means unsent. A missing receipt leaves the possible charge visible. An author already given its input can finish. |
+| Authoring total | Start with a generic `prepare` that returns inability, then approve the design and both authors. Reopen twice with only the binary and database. The same approval shows four possible calls instead of the usual three, still with zero builds and trials. |
 | Settlement | Hold the journal writer across the deadline. The late receipt stays historical. Refuse one receipt during the other author's login and verify that the prompt stays unsent until accounting and fresh consent. |
 | Replay | Recompute identities with changed settings, then reopen using a copied binary and private database without either CLI. Break the link or newest row and verify that only numbered history remains. |
 

@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from evaluator import finished, guard, inert, preparations, shown_source
+from evaluator import ask, finished, guard, inert, preparations, shown_source, start
 from generated import (
     QUESTION, ROLES, approve, author, captures, design, exercise, grant, quoted, verify_preparations,
 )
@@ -464,6 +464,8 @@ class Retry(Case):
         self.assertIsNone(pair["products"]["second"]["sent_ms"])
         self.assertIsNone(pair["draft"])
         self.assertEqual(self.spent(), (2, 1))
+        status = window.enter("evaluator checks", "no prompt sent")
+        self.assertIn("2 authoring calls · 0 builds · 0 trials", status)
         lab.mode("ok", SOL)
         self.assertTrue(self.retry(window)["draft"])
         self.assertEqual(self.spent(), (3, 1))
@@ -877,14 +879,14 @@ class Recovery(Case):
 
 
 class Replay(Case):
-    def copy(self, window):
+    def copy(self, window, pair_number=2):
         lab = self.lab
         window.close()
         lab.stop()
         lab.config.write_text("unreadable settings")
         back = self.reopen()
         back.enter("evaluator checks", "4 proposed")
-        back.enter("evaluator 2 history", "control_author")
+        back.enter(f"evaluator {pair_number} history", "control_author")
         back.close()
         home = lab.base / "replay"
         home.mkdir(mode=0o700)
@@ -905,6 +907,44 @@ class Replay(Case):
         lab.env.pop("CLAUDE_CONFIG_DIR")
         self.assertEqual(list(home.iterdir()), [lab.database])
 
+    def test_generic_inability_counts_toward_the_same_approval(self):
+        window = self.fresh()
+        lab = self.lab
+        lab.mode("evaluator-inability")
+        start(window, ask(window, version=1))
+        generic = self.saved(1)
+        self.assertIsNotNone(generic["attempt"]["sent_ms"])
+        self.assertEqual(generic["attempt"]["completion"]["validation"], "inability")
+        self.assertIsNone(generic["draft"])
+        self.assertEqual(self.spent(), (1, 0))
+
+        lab.mode("ok")
+        grant(window, window.enter("prepare checks", "one contract design call"))
+        designer = self.saved(2)
+        self.assertTrue(designer["products"]["contract"])
+        grant(window, pair_prompt(window))
+        pair = self.saved(3)
+        self.assertTrue(pair["draft"] and pair["products"]["proposed"])
+        self.assertEqual(generic["basis"], designer["basis"])
+        self.assertEqual(designer["basis"], pair["basis"])
+        self.assertEqual(self.spent(), (4, 1))
+        status = window.enter("evaluator checks", "4 proposed")
+        self.assertIn("4 authoring calls · 0 builds · 0 trials", status)
+        self.assertIn("Billed amount unknown", status)
+
+        self.copy(window, pair_number=3)
+        before = lab.database.read_bytes()
+        for _ in range(2):
+            back = self.reopen()
+            view = back.enter("evaluator checks", "4 proposed")
+            self.assertIn("4 authoring calls · 0 builds · 0 trials", view)
+            self.assertIn("Billed amount unknown", view)
+            earlier = back.enter("evaluator 2 checks", "Generated from approved plan")
+            self.assertIn("2 authoring calls · 0 builds · 0 trials", earlier)
+            back.close()
+            self.assertEqual(lab.database.read_bytes(), before)
+            self.assertEqual(self.spent(), (4, 1))
+
     def test_binary_and_private_database_are_sufficient_for_exact_replay(self):
         window = self.designed()
         lab = self.lab
@@ -916,7 +956,9 @@ class Replay(Case):
         for _ in range(2):
             verify_preparations(lab, self.proposal, wire)
             back = self.reopen()
-            back.enter("prepare checks", "independent validation pending")
+            status = back.enter("prepare checks", "independent validation pending")
+            self.assertIn("3 authoring calls · 0 builds · 0 trials", status)
+            self.assertIn("Billed amount unknown", status)
             self.assertEqual(blind(back), original)
             self.assertEqual(sha(shown_source(back.enter("evaluator source")).encode()),
                              pair["draft"]["source_sha256"])

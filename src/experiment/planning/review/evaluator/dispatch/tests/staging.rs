@@ -194,6 +194,22 @@ fn recover(lab: &Lab, job: Job, owner: HomeLock) {
 }
 
 #[test]
+fn cleanup_loss_after_rewind_withholds_a_direct_prompt() {
+    let lab = designed();
+    let owner = HomeLock::held(&lab.home);
+    let job = offline(&lab, &owner, Delivery::Direct);
+    staged(&lab, &job, true).unwrap();
+    check_delivery(&lab, &job, false);
+    let review = lab.read();
+    let record = review.preparation(None).unwrap();
+    withheld(record);
+    let status = review.evaluator(None, Part::Checks);
+    assert!(status.contains("no prompt sent"));
+    assert!(status.contains("2 authoring calls · 0 builds · 0 trials"));
+    recover(&lab, job, owner);
+}
+
+#[test]
 fn healthy_cleanup_after_rewind_sends_exactly_one_approved_prompt() {
     let lab = designed();
     let owner = HomeLock::held(&lab.home);
@@ -208,6 +224,36 @@ fn healthy_cleanup_after_rewind_sends_exactly_one_approved_prompt() {
     assert_eq!(planning::reconcile(&owner), None);
     assert!(planning::idle(&lab.db()).unwrap());
     check_delivery(&lab, &job, true);
+}
+
+#[test]
+fn a_lost_launch_failure_receipt_keeps_the_possible_charge() {
+    let lab = designed();
+    let owner = HomeLock::held(&lab.home);
+    let job = offline(&lab, &owner, Delivery::Direct);
+    let db = lab.db();
+    db.execute_batch(
+        "CREATE TRIGGER reject_receipt BEFORE UPDATE ON preparations
+         WHEN json_extract(CAST(NEW.body AS TEXT), '$.products.receipts[1]') IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'offline receipt failure'); END;",
+    )
+    .unwrap();
+    let error = staged(&lab, &job, true).unwrap_err();
+    check_delivery(&lab, &job, false);
+    assert!(
+        error.to_string().contains("offline receipt failure"),
+        "{error}"
+    );
+    db.execute_batch("DROP TRIGGER reject_receipt").unwrap();
+    let review = lab.read();
+    let record = review.preparation(None).unwrap();
+    assert!(record.second().unwrap().completion.is_none());
+    assert!(record.products.as_ref().unwrap().receipts[1].is_none());
+    assert_eq!(Exposure::of(record.second()), Exposure::Possible);
+    let status = review.evaluator(None, Part::Checks);
+    assert!(status.contains("3 authoring calls · 0 builds · 0 trials"));
+    assert!(!status.contains("no prompt sent"));
+    recover(&lab, job, owner);
 }
 
 #[test]

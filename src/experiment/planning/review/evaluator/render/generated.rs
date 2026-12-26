@@ -120,12 +120,15 @@ impl Review {
 
         let calls: usize = prefix
             .iter()
-            .filter(|r| r.basis == record.basis && r.version == 3)
+            .filter(|r| r.basis == record.basis)
             .map(Record::billed)
             .sum();
+        let work = count(calls, "authoring call");
         lines.extend([
-            format!("Work              {} · 0 builds · 0 trials", count(calls,"authoring call")),
-            "Includes possible deliveries. Billed amount unknown. Qualification unavailable. No experiment authorized.".into(),
+            format!("Work              {work} · 0 builds · 0 trials"),
+            "Counts possible deliveries for this approval. Billed amount unknown. \
+             Qualification unavailable. No experiment authorized."
+                .into(),
             format!("Before use        {}", record.before_use()),
         ]);
         lines.extend(record.assignments(self));

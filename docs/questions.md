@@ -582,8 +582,13 @@ question omits the contract, drafts and controls.
 
 **Partial work stays saved.** `evaluator history` accounts for every
 preparation. Numbers select preparations, including design attempts.
-For example, `evaluator 1 history` shows the first designer's request
-and `evaluator 2 history` shows the pair. A draft has its own ordinal.
+In the usual two-step flow, `evaluator 1 history` shows the
+designer's request and `evaluator 2 history` shows the pair. A draft has
+its own ordinal. The `Work` total counts possible authoring calls for this
+approval through the selected preparation. An earlier `prepare` that
+reached the author but returned no draft brings the usual three calls
+to four. Unsent prompts and login checks add nothing.
+
 After settlement and any [required accounting](#account-for-a-lost-call),
 `prepare checks` previews only a missing author. Keep the original
 recipient or explicitly choose a replacement with `agents`. The preview
