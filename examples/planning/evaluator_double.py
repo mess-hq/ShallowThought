@@ -234,7 +234,8 @@ def program(request):
 
 def author(request, mode):
     """Refuse an input that carries anything beyond the approved material."""
-    assert set(request) == {
+    extra = {"public_contract"} if request["version"] == 2 else set()
+    assert set(request) == extra | {
         "version", "role", "instructions", "brief", "revision", "plan", "corrections",
         "excerpts", "methodology_limits", "references",
     }
@@ -248,6 +249,12 @@ def author(request, mode):
         return {"kind": "inability", "reason": "The plan names no format for a recorded trial.",
                 "missing": "How one trial is written down."}
     answer = program(request)
+    if request["version"] == 2 and mode != "evaluator-original":
+        answer = bound_program(request, answer)
+    if mode == "evaluator-claims-contract":
+        answer["compatible"] = True
+    if mode == "evaluator-claims-digest":
+        answer["contract_sha256"] = "0" * 64
     if mode == "evaluator-unicode":
         # A combining mark and its literal escape must remain distinguishable.
         answer["source"] += "//\tcafe\u0301 and cafe\\u{301}"

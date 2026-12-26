@@ -337,6 +337,14 @@ pub(in crate::experiment) struct Amount {
     pub unit: String,
 }
 
+/// Let authoring use the same declaration parser without exposing answers.
+pub(in crate::experiment) fn declaration_summary(
+    text: &str,
+    format: &Format,
+) -> Result<(u32, usize), String> {
+    Ok((VERSION, Contract::read(text, format)?.checks.len()))
+}
+
 fn shared(checks: Vec<Object<SharedCheck>>) -> Vec<Object<Check>> {
     checks
         .into_iter()

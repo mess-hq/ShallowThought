@@ -537,8 +537,11 @@ write the program that would check the collected observations. The result is
 a **draft you can read**. Nothing compiles, runs, formats or exports it.
 
 1. Open the approved plan with `review` or `tho --review proposal-…` and type
-   `prepare`. Read who the author is, what is sent, the one-call maximum and
-   the exact plan, assessment and approval. **I** shows the exact input.
+   `prepare`. Read who the author is, which interface goes with the plan,
+   the one-call maximum and the exact plan, assessment and approval.
+   **I** shows the serialized input and reply schema with both SHA-256
+   digests. Inspecting rotates the code. Use `agents` to change the
+   recipient and preview again, or press Enter to cancel at no cost.
 2. Type the fresh code. It authorizes one call and no experiment. You can
    close the terminal. A change to the approval, plan, draft, profile or
    limits before you confirm needs a new preview.
@@ -551,14 +554,19 @@ a **draft you can read**. Nothing compiles, runs, formats or exports it.
 | `evaluator checks` | Which independent controls match the plan, how much work they would take and what still blocks use |
 | `evaluator source` | The exact Go source with line numbers and its SHA-256 |
 | `evaluator refs` | Each approved control, measurement, correctness check and the stop rule beside the lines, or the duty of the experiment owner, that the author assigns to it |
-| `evaluator history` | Every attempt, with timing, observed model, usage and possible charge |
+| `evaluator history` | Every attempt, its author request and grant versions, interface and digests, delivery status, observed model, timing, usage and possible charge |
+| `evaluator 1 history` | The first preparation alone, including the exact reconstructed input and response schema you could inspect before sending |
 
 Add a number to read an earlier one, as in `evaluator 1 source`.
 
 The author receives the saved brief, selected excerpts, approved plan with
 its corrections, the methodology review's limits and fixed instructions.
-It gets no private notes, discussion, other agents' answers, unselected
-files or checkout.
+Only two exact plans have reviewed interfaces today. For Sweep #92 or list
+reversal the v2 request also includes the matching public declaration and
+guide. You supply no schema. Other plans keep the generic v1 request.
+A recognized plan with an invalid interface stops before confirmation.
+Neither request includes private notes, discussion, other agents' answers,
+unselected files, the checkout, withheld cases or their answers.
 
 **A draft proves nothing yet.** `tho` checks that the reply has the right
 shape, accounts for every approved text it was given and cites lines that
@@ -606,26 +614,36 @@ why the author’s references alone cannot settle the question.
 › evaluator checks
 
 Draft 1 · Approved plan v2 · Behavior unchecked
+Author request   Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
 Controls     17 synthetic cases match this plan · would need 1 build and up to 17 trials
 Challenge    Duplicate scans can invalidate a pair even when the last scan succeeded.
 Limit        The collector must establish matched sampling conditions. Keep tuning on hold.
-Gap          The v1 author request did not bind this draft to the controls’ input and output contract.
 Execution    Unavailable. Isolation after owner loss is unproven.
 Before use   Independent checks and your requested evaluator review
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
-Next         Type evaluator 1 refs for the author’s mapping or evaluator 1 for constraints and open permissions.
+Next         Type evaluator 1 history for the recorded request and schema.
 ```
 
-The exact plan determines the match. The reviewed reversal plan has five
-cases. Even a change to one permission can leave a plan with no matching
-controls. A match says nothing about whether the saved source understands
-the inputs or returns answers in the required format. The original request
-left that open. Reading never converts the draft or asks for a replacement.
+The 13 checks describe what the program should report. The 17 cases
+challenge it with different inputs. List reversal has three checks and
+five cases. Changing even one permission can remove the match.
+
+The original scripted Sweep author chose `user_s` and `system_s` in
+seconds. With the guide it describes `user_us`, `system_us` and `wall_us`
+in microseconds. The recorded input establishes what the author was given.
+Whether the program follows it still needs independent checks.
+
+An older v1 request keeps its missing-contract warning even if a v2
+author later returns identical source. If the public interface changes,
+the screen distinguishes the original from today's selection and does
+not assign today's cases to the draft. History distinguishes an unsent
+request, possible delivery, a reply and a counted draft. Reading never
+converts a draft or asks for a replacement.
 
 Use `evaluator 1 checks` or `evaluator checks 1` for an earlier preparation.
 Withdrawal or a new approval leaves that draft historical. If the latest
-record cannot be verified, the unnumbered command stops there. Use
-`evaluator history` to see which attempts can still be read.
+record cannot be verified, unnumbered reads stop and tell you which
+numbered records can still be read. Preserve the private history.
 
 **Qualification is unavailable.** A workload can outlive its owner. Resource
 limits and cleanup remain unproven on macOS, and Linux lacks an isolation

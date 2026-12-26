@@ -105,7 +105,7 @@ impl Home {
         change(&mut plan, &mut answer);
         approve(&lab, &plan);
 
-        // Exercise the original author request, validation and settlement.
+        // Exercise real author selection, validation and settlement.
         // Even a byte-identical reply elsewhere has no such registration.
         let id = run(&lab, reply(&answer));
         let saved = lab.read();
@@ -168,7 +168,7 @@ fn simulated_runner() -> Double {
 
 /// The reversal plan cites no files. Submit a question with no excerpts
 /// through the planning journal before asking for the actual correction.
-fn proposed(mut initial: Value) -> Lab {
+pub(super) fn proposed(mut initial: Value) -> Lab {
     use crate::experiment::{
         planning::contract::Role as Step,
         session::{Brief, Drafts, Origin, drafts::Local},
@@ -202,7 +202,7 @@ fn proposed(mut initial: Value) -> Lab {
     lab
 }
 
-fn approve(lab: &Lab, plan: &Value) {
+pub(super) fn approve(lab: &Lab, plan: &Value) {
     let review = lab.send(
         Role::Change,
         "Check first-item preservation under list reversal.",
@@ -231,12 +231,14 @@ fn approve(lab: &Lab, plan: &Value) {
 }
 
 #[test]
-fn no_ordinary_preparation_has_an_input_and_output_binding() {
+fn the_registered_reversal_preparations_have_the_reviewed_author_binding() {
     for name in [CORRECTED, ENDPOINTS] {
         let home = Home::new(name);
         let view = home.lab.read().evaluator(None, Part::Checks);
-        assert!(view.contains("5 synthetic cases") && view.contains("did not bind"));
-        assert!(home.preview().is_ok());
+        assert!(view.contains("5 synthetic cases") && view.contains("3 required checks"));
+        assert!(view.contains("Included the List reversal v1 contract and guide"));
+        let terms = home.preview().unwrap();
+        assert_eq!(terms.draft.version, 2);
         assert_eq!(home.counts(), (0, 0, 0));
     }
 }

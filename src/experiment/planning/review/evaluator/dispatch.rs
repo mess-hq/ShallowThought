@@ -213,6 +213,7 @@ impl Job {
                 return Ok(false);
             }
 
+            record.verify_request(&self.request)?;
             self.binding.check(db, &self.launch, &self.path)?;
             step(record, now).map(|()| true)
         })?;

@@ -131,7 +131,9 @@ The receipt settles the design only. Later evaluator review is required
 if the frozen question requested it or you used `--review` to approve.
 Experimental execution still needs separate permission. From an approved
 plan, `prepare` previews [one more call](docs/questions.md#prepare-an-evaluator-draft)
-that drafts an evaluator. `evaluator` opens the draft offline. Type
+that drafts an evaluator. Only the exact Sweep #92 and list reversal
+plans include a reviewed public contract and guide. Use **I** to inspect
+the request and `evaluator 1 history` to reopen it offline. Type
 [`evaluator checks`](docs/questions.md#inspect-evaluator-checks) to see which
 synthetic cases match the plan, what they would cost and what blocks use.
 Nothing runs the draft.

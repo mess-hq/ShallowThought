@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import methodology
+from evaluator_evidence import check_draft, check_history, check_inspection, generic
 from review import canonical, events, save
 from terminal import Lab, code, sha, until
 
@@ -36,15 +37,22 @@ def inert(lab):
         assert b"func main()" not in path.read_bytes(), path.relative_to(lab.base)
 
 
-def ask(window):
+def ask(window, version=None):
     """The preview names every identity that the grant will bind."""
     prompt = window.enter("prepare", "to allow this one call")
     for marker in (
         "Author        ", "Will send     ", "Not sent      ", "Maximum       1 model call · ",
         "no experiments", "Design        Plan SHA-256 ", "Assessment    review-",
-        "Approval      decision-", "evaluator-author-v1 · input SHA-256 ",
+        "Approval      decision-", "Interface     ", "control cases or answers",
     ):
         assert marker in prompt, (marker, prompt)
+    if version is None:
+        version = 1 if "Generic v1" in prompt else 2
+    assert f"evaluator-author-v{version} · input SHA-256 " in prompt
+    if version == 1:
+        assert "No reviewed contract matches this exact plan" in prompt
+    else:
+        assert "contract and guide" in prompt and "required checks · quantities_v1" in prompt
     return prompt
 
 
@@ -70,30 +78,6 @@ def finished(lab, proposal, number=1):
     return until(check)
 
 
-def check_draft(lab, record, call, approval):
-    """Recompute every digest from the wire, the receipt and the raw reply."""
-    basis, inputs = record["basis"], record["inputs"]
-    raw = (lab.login / f"{call}.stdin").read_bytes()
-    assert sha(raw) == inputs["stdin_sha256"]
-    assert (lab.login / f"{call}.schema").read_text() == inputs["schema_sha256"]
-    decision = approval["entry"]["decision"]
-    assert basis["source"] == approval["stamp"]["source"]
-    assert basis["plan_sha256"] == approval["stamp"]["plan_sha256"] == decision["plan_sha256"]
-    assert basis["decision"] == decision["id"]
-    assert basis["decision_sha256"] == sha(canonical(approval))
-    assert basis["assessment"] == decision["action"]["approve"]["assessment"]
-    assert record["grant"] == {
-        "name": "evaluator-author-v1", "inputs_sha256": sha(canonical([basis, inputs])),
-    }
-    answer = json.loads(record["attempt"]["completion"]["message"]["Ok"])["answer"]
-    assert record["draft"] == {
-        "version": 1,
-        "source_sha256": sha(answer["source"].encode()),
-        "submission_sha256": sha(canonical([1, basis, inputs, record["grant"], record["attempt"]])),
-    }
-    return json.loads(raw), answer
-
-
 def shown_source(text):
     """Rebuild the program from the numbered lines a person sees."""
     rows = re.findall(r"^ +(\d+) │ (.*)$", text, re.M)
@@ -115,9 +99,10 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     lab.install()
     lab.profiles(planner, reviewer)
     window = lab.open(lab.empty, ("--review", proposal))
-    prompt = ask(window)
+    prompt = ask(window, 2)
     decision = approval["entry"]["decision"]
     for marker in (
+        "Sweep #92 v1 contract and guide · 13 required checks",
         "approved plan v2 and 1 correction", "4 selected excerpts", "300 s",
         decision["id"], decision["plan_sha256"], sha(canonical(approval)),
         decision["action"]["approve"]["assessment"]["sha256"],
@@ -135,7 +120,14 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     assert preparations(lab, proposal)[0][0]
     (lab.login / "release").touch()
     record = finished(lab, proposal)
-    request, answer = check_draft(lab, record, planned + 1, approval)
+    request, answer = check_draft(lab, record, planned + 1, approval, exact)
+    assert sha(generic(request)) == "4381f17b2d420e9f7fd98ca2fd324762f6be4b3829ccac357a1870896b432788"
+    units = {item["name"]: item["unit"] for item in answer["inputs"]}
+    guide = request["public_contract"]["guide"]
+    assert "`user_us`, `system_us`, `wall_us` | µs" in guide
+    for name in ("user_us", "system_us", "wall_us"):
+        assert units[name] == "microseconds" and f'json:"{name}"' in answer["source"]
+    assert "user_s" not in units and "system_s" not in units
     assert request["plan"] == evidence["after"]["plan"] and request["revision"] == 2
     assert request["corrections"] == evidence["after"]["corrections"] == [methodology.CORRECTION]
     assert "user-space stacks only" in request["plan"]["comparisons"][0]["measure"]
@@ -161,11 +153,12 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     for marker in (
         "Draft 1 · Approved plan v2 · Behavior unchecked", "1 build and up to 17 trials",
         "Duplicate scans", "matched sampling conditions", "Keep tuning on hold",
-        "did not bind this draft", "Isolation after owner loss is unproven",
+        "Included the Sweep #92 v1 contract and guide · 13 required checks", "Isolation after owner loss is unproven",
         "No grant issued · 0 builds · 0 trials · 0 model calls",
         "Independent checks and your requested evaluator review",
     ):
         assert marker in checks_view, marker
+    assert "SHA-256" not in checks_view and "did not bind" not in checks_view
     back.enter("qualify", "Use a verb from the menu")
     back.enter("evaluator qualify", "Use evaluator, optionally")
     for marker in (
@@ -180,6 +173,9 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     assert "It does not show that the lines do so." in references
     history = back.enter("evaluator history", record["draft"]["submission_sha256"])
     assert "Potentially billed 1" in history
+    check_history(history, record)
+    details = back.enter("evaluator 1 history", "Response schema · SHA-256")
+    check_inspection(details, (lab.login / "6.stdin").read_bytes(), (lab.login / "6.schema-bytes").read_bytes())
     assert "No request sent" in back.enter("prepare", "already has a draft")
     back.close()
     assert lab.database.read_bytes() == before
@@ -204,8 +200,18 @@ def main():
     lab = Lab(args.binary)
     try:
         evidence = exercise(lab, args.planner, args.reviewer)
-        save(args.output, lab, evidence)
         record = evidence["preparation"]
+        raw = (lab.login / "6.stdin").read_bytes()
+        schema = (lab.login / "6.schema-bytes").read_bytes()
+        before = generic(evidence["request"])
+        save(args.output, lab, dict(evidence, request=raw, response_schema=schema,
+                                    preparation=canonical(record), approval=canonical(evidence["approval"])))
+        print(f"Author stdin {len(before)} B v1 → {len(raw)} B v2 · 13 checks · 17 cases")
+        print("Binding", record["inputs"]["binding"])
+        print("Stdin", sha(raw))
+        print("Schema", sha(schema))
+        print("Grant inputs", record["grant"]["inputs_sha256"])
+        print("Submission", record["draft"]["submission_sha256"])
         print("Scripted Sweep #92. One evaluator draft. Nothing compiled or ran it.")
         print("Plan", record["basis"]["plan_sha256"])
         print("Decision", record["basis"]["decision"])

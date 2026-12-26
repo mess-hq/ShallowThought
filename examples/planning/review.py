@@ -260,7 +260,9 @@ def save(output, lab, evidence):
         transcript = transcript.replace(f"› {value}\n", "› <code>\n")
     files = {"terminal.txt": "\n".join(line.rstrip() for line in transcript.splitlines()) + "\n"}
     for name, data in evidence.items():
-        files[f"{name}.json"] = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        files[f"{name}.json"] = (
+            data.decode() if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        )
     for name, content in files.items():
         assert str(lab.base) not in content and "UNSELECTED" not in content
         assert "PRIVATE_DIAGNOSTIC" not in content

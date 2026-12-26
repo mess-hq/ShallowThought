@@ -10,48 +10,14 @@ use super::{
         invalid,
     },
     basis::{Basis, Loss},
-    contract::{Draft, GRANT, Refusal, Reply, Request, SCHEMA, Validation},
+    contract::{Draft, Refusal, Reply, Request, SCHEMA, Validation},
+    inputs::Inputs,
 };
 use crate::experiment::{
-    definition::agents::Need,
     investigation::research::FailureKind,
-    planning::{Grant, Settings, digest, hash, hex, record::Stop},
+    planning::{Grant, digest, hash, record::Stop},
     worker::ReadOnlyReply,
 };
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Inputs {
-    pub id: String,
-    pub number: i64,
-    pub stdin_sha256: String,
-    pub schema_sha256: String,
-    pub settings: Settings,
-}
-
-impl Inputs {
-    pub fn new(
-        id: String,
-        number: i64,
-        request: &Request,
-        settings: Settings,
-    ) -> Result<Self, Error> {
-        Ok(Self {
-            id,
-            number,
-            stdin_sha256: hash(request)?,
-            schema_sha256: digest(SCHEMA.as_bytes()),
-            settings,
-        })
-    }
-
-    pub fn grant(&self, basis: &Basis) -> Result<Grant, Error> {
-        Ok(Grant {
-            name: GRANT.into(),
-            inputs_sha256: hash(&(basis, self))?,
-        })
-    }
-}
 
 /// When the owner saw that the approval had ended. A later withdrawal
 /// leaves a settled record alone and is derived on reading instead.
@@ -66,7 +32,7 @@ pub(super) struct Retired {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Digests {
-    version: u32,
+    pub version: u32,
     /// The decoded source alone, so any SHA-256 tool gives the same value.
     pub source_sha256: String,
     /// The approval, grant, author, attempt and complete reply together.
@@ -191,6 +157,7 @@ impl Record {
         timing: Timing,
         loss: Option<Loss>,
     ) -> Result<(), Error> {
+        self.verify_request(request)?;
         let deadline = self.deadline_ms;
 
         if let (None, Some(reason)) = (self.retired, loss) {
@@ -225,7 +192,7 @@ impl Record {
 
     /// Everything the record can establish about itself.
     pub fn check(&self) -> Result<(), Error> {
-        if self.version != 1 {
+        if !matches!(self.version, 1 | 2) {
             return Err(invalid(
                 "unsupported evaluator record version. Use the tho build that wrote it",
             ));
@@ -235,13 +202,7 @@ impl Record {
         let settings = &inputs.settings;
         let stopped = self.stop.is_some() || self.retired.is_some();
 
-        let sound = inputs
-            .id
-            .strip_prefix("prepare-")
-            .is_some_and(|id| hex(id, 32))
-            && inputs.number >= 1
-            && settings.consistent(Need::Planner, false)
-            && inputs.schema_sha256 == digest(SCHEMA.as_bytes())
+        let sound = inputs.consistent(self.version, &self.basis)?
             && self.grant == inputs.grant(&self.basis)?
             && !self.owner.is_empty()
             && !self.build.is_empty()
@@ -263,7 +224,8 @@ impl Record {
     /// Rebuild the request from the approved plan and judge the reply again,
     /// independent of today's settings and of whether the approval stands.
     pub fn belongs(&self, review: &Review) -> Result<(), Error> {
-        let request = Request::new(review, self.basis.revision).ok_or_else(damaged)?;
+        let request = self.rebuild(review)?;
+        self.verify_request(&request)?;
 
         let judged = self
             .attempt
@@ -271,15 +233,34 @@ impl Record {
             .and_then(|a| a.completion.as_ref())
             .is_none_or(|done| done.validation == judge(&request, &done.message));
 
-        if self.basis.recorded(review)
-            && self.inputs.stdin_sha256 == hash(&request)?
-            && judged
-            && self.draft == self.digests(&request)?
-        {
+        if self.basis.recorded(review) && judged && self.draft == self.digests(&request)? {
             Ok(())
         } else {
             Err(damaged())
         }
+    }
+
+    pub(super) fn rebuild(&self, review: &Review) -> Result<Request, Error> {
+        Request::recorded(
+            review,
+            self.basis.revision,
+            self.version,
+            self.inputs.binding.as_ref(),
+        )
+    }
+
+    /// Verify the actual object that will be serialized, even after the
+    /// prompt-free login check and before accepting any reply.
+    pub fn verify_request(&self, request: &Request) -> Result<(), Error> {
+        if self.version != request.version
+            || self.inputs.binding.as_ref() != request.binding()
+            || self.inputs.stdin_sha256 != hash(request)?
+            || self.inputs.schema_sha256 != digest(SCHEMA.as_bytes())
+        {
+            return Err(damaged());
+        }
+
+        Ok(())
     }
 
     pub fn message(&self) -> Option<&Result<String, FailureKind>> {
@@ -293,7 +274,7 @@ impl Record {
     /// The checked reply, or why it was refused. Nothing if none arrived.
     pub fn reply(&self, review: &Review) -> Option<Result<Reply, Refusal>> {
         let text = self.message()?.as_ref().ok()?;
-        Some(Request::new(review, self.basis.revision)?.validate(text))
+        Some(self.rebuild(review).ok()?.validate(text))
     }
 
     pub fn evaluator(&self, review: &Review) -> Option<Box<Draft>> {
@@ -323,9 +304,15 @@ impl Record {
         };
 
         Ok(Some(Digests {
-            version: 1,
+            version: self.version,
             source_sha256: digest(draft.source.as_bytes()),
-            submission_sha256: hash(&(1, &self.basis, &self.inputs, &self.grant, &self.attempt))?,
+            submission_sha256: hash(&(
+                self.version,
+                &self.basis,
+                &self.inputs,
+                &self.grant,
+                &self.attempt,
+            ))?,
         }))
     }
 }

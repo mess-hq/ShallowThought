@@ -108,6 +108,7 @@ fn assert_scope(screen: &str, consent: &Consent) {
 
     for marker in [
         "SIMULATION ONLY",
+        "Author request v2 · independent fixture association",
         "Type 4824821",
         "Type 4824822",
         "single use",

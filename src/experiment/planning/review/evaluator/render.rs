@@ -5,18 +5,16 @@ mod attempt;
 mod checks;
 mod draft;
 
-use super::{
-    Preview, Record,
-    contract::{GRANT, SCHEMA},
-};
+use super::{Inputs, Preview, Record, Request, contract::SCHEMA};
 use crate::experiment::{
     Error,
-    escape::diagnostic,
+    escape::{diagnostic, printable},
     planning::{
         Settings,
         render::{quote, short},
-        review::{Review, render::requirement},
+        review::{Review, attempt::Exposure, render::requirement},
     },
+    reviewed_controls::Identity,
     worker::Policy,
 };
 
@@ -59,7 +57,11 @@ impl Preview {
                 basis.revision,
                 count(request.corrections.len(), "correction"),
             ),
-            "Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout".into(),
+            match &self.inputs.binding {
+                Some(binding) => format!("Interface     {}", interface(binding)),
+                None => "Interface     Generic v1. No reviewed contract matches this exact plan.".into(),
+            },
+            "Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers".into(),
             format!(
                 "Maximum       1 model call · {} s · no experiments",
                 settings.seconds
@@ -75,7 +77,7 @@ impl Preview {
                 basis.decision, basis.decision_sha256
             ),
             requirement(basis.evaluator_review_required).into(),
-            format!("{GRANT} · input SHA-256 {}", self.inputs.stdin_sha256),
+            format!("{} · input SHA-256 {}", self.inputs.grant_name(), self.inputs.stdin_sha256),
             "Usage may be billed. Billed amount unknown. No tools authorized. CLI isolation is not guaranteed.".into(),
             "[I] Inspect exact inputs   agents · change assignments   [Enter] Cancel".into(),
         ]);
@@ -83,18 +85,7 @@ impl Preview {
     }
 
     pub fn inspect(&self) -> Result<String, Error> {
-        Ok(format!(
-            "Exact {} stdin · SHA-256 {}\n{}\nResponse schema · SHA-256 {}\n{}",
-            self.inputs
-                .settings
-                .runtime
-                .live()
-                .map_or("provider", |live| live.provider.info().label),
-            self.inputs.stdin_sha256,
-            quote(&serde_json::to_string(&self.request)?),
-            self.inputs.schema_sha256,
-            quote(SCHEMA)
-        ))
+        inspect(&self.inputs, &self.request)
     }
 }
 
@@ -128,6 +119,16 @@ impl Review {
 }
 
 impl Record {
+    fn delivery(&self) -> &'static str {
+        match self.exposure() {
+            Exposure::Unstarted | Exposure::Unsent => "Unsent",
+            Exposure::Possible if !matches!(self.message(), Some(Ok(_))) => "Delivery possible",
+            Exposure::Possible if !self.counted() => "Reply received · not counted",
+            Exposure::Possible if self.draft.is_some() => "Reply received · counted draft",
+            Exposure::Possible => "Reply received · no draft",
+        }
+    }
+
     fn retirement(&self) -> String {
         let name = self.name();
         let id = &self.inputs.id;
@@ -150,6 +151,44 @@ impl Record {
 
         format!("{kind} {}", self.inputs.number)
     }
+}
+
+/// The numbered history and the terminal preview use the same presentation.
+/// In particular, never turn a saved string into terminal control sequences.
+fn inspect(inputs: &Inputs, request: &Request) -> Result<String, Error> {
+    let label = inputs
+        .settings
+        .runtime
+        .live()
+        .map_or("provider", |live| live.provider.info().label);
+    let stdin = serde_json::to_string(request)?;
+    Ok(format!(
+        "Exact {label} stdin · SHA-256 {}\n{}\nResponse schema · SHA-256 {}\n{}",
+        inputs.stdin_sha256,
+        exact(&stdin),
+        inputs.schema_sha256,
+        quote(SCHEMA)
+    ))
+}
+
+// If the display needs to escape a character, double literal backslashes
+// too. Otherwise a literal escape and the character would look identical.
+fn exact(stdin: &str) -> String {
+    if stdin.chars().all(printable) {
+        return quote(stdin);
+    }
+
+    format!(
+        "Display escapes · double backslashes are literal, other escapes name Unicode characters\n{}",
+        quote(&stdin.replace('\\', "\\\\"))
+    )
+}
+
+fn interface(binding: &Identity) -> String {
+    format!(
+        "{} v{} contract and guide · {} required checks · quantities_v1",
+        binding.name, binding.version, binding.checks
+    )
 }
 
 fn author(settings: &Settings) -> String {

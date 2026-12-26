@@ -448,6 +448,19 @@ def response(request, mode, model):
     return result
 
 
+def check_version(request):
+    """Both CLIs check the role and plan independently of any claimed interface."""
+    role = request["role"]
+    if role == "evaluator":
+        plan = json.dumps(request["plan"], ensure_ascii=False, separators=(",", ":")).encode()
+        expected = 2 if hashlib.sha256(plan).hexdigest() in REVIEWED_PLANS else 1
+    else:
+        expected = {"change": 2, "select": 1, "propose": 1, "ask": 1,
+                    "methodology": 1, "perspective": 1}[role]
+    assert request["version"] == expected
+    assert ("public_contract" in request) == (role == "evaluator" and expected == 2)
+
+
 def main():
     home = Path(os.environ["CODEX_HOME"])
     raw = sys.stdin.buffer.read()
@@ -462,6 +475,8 @@ def main():
     assert [p.name for p in Path.cwd().iterdir()] == ["response.schema.json"]
     schema = Path("response.schema.json").read_bytes()
     (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
+    if role == "evaluator":
+        publish(home / f"{n}.schema-bytes", schema)
     assert args[:3] == ["exec", "--sandbox", "read-only"]
     assert "--ephemeral" in args and "--ignore-user-config" in args
     assert "--ignore-rules" in args and "--no-subagents" in args
@@ -475,7 +490,7 @@ def main():
     )
     (home / f"{n}.recipient").write_text(json.dumps(["codex", model]))
     assert args[-6:] == ["--model", model, "--json", "--output-schema", "response.schema.json", "-"]
-    assert request["version"] == (2 if role == "change" else 1)
+    check_version(request)
     assert tomllib.loads(request["brief"])["kind"] == "question"
     publish(home / f"{n}.process", json.dumps([os.getpid(), str(Path.cwd())]).encode())
     assert ("inventory" in request) == (role == "select")

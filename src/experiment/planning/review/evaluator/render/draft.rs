@@ -6,7 +6,7 @@ use super::{
         contract::{By, Draft, references},
         record::Record,
     },
-    author,
+    author, inspect,
 };
 use crate::experiment::{
     escape::diagnostic,
@@ -41,13 +41,13 @@ impl Review {
         let list = &self.preparations.list;
         let problem = self.preparations.problem.as_deref();
 
-        if part == Part::History {
+        if part == Part::History && number.is_none() {
             return self.preparations_read();
         }
 
         let Some(record) = self.preparation(number) else {
             return match problem {
-                Some(reason) => diagnostic(reason, 512),
+                Some(reason) => self.damaged_history(reason).join("\n"),
                 None if list.is_empty() && part == Part::Checks => self.missing_checks(),
                 None if list.is_empty() => {
                     "No evaluator has been prepared. Approve a supported plan, then type prepare."
@@ -61,6 +61,20 @@ impl Review {
 
         if part == Part::Checks {
             return self.checks(record);
+        }
+
+        if part == Part::History {
+            let mut lines: Vec<_> = problem
+                .map(|reason| diagnostic(reason, 512))
+                .into_iter()
+                .collect();
+            lines.extend(record.accounting(self));
+            lines.extend(self.refusal(record));
+            let shown = record
+                .rebuild(self)
+                .and_then(|request| inspect(&record.inputs, &request));
+            lines.push(shown.unwrap_or_else(|error| diagnostic(&error.to_string(), 512)));
+            return lines.join("\n");
         }
 
         let mut lines = vec![record.title(self.offline), self.standing(record)];
@@ -101,36 +115,58 @@ impl Review {
     }
 
     pub(in crate::experiment::planning::review) fn preparation_history(&self) -> Vec<String> {
-        let mut lines: Vec<_> = self
-            .preparations
+        if let Some(reason) = &self.preparations.problem {
+            return self.damaged_history(reason);
+        }
+
+        self.preparations
             .list
             .iter()
             .flat_map(|record| record.accounting(self))
-            .collect();
+            .collect()
+    }
 
-        if let Some(active) = self.preparations.unlisted() {
+    fn damaged_history(&self, reason: &str) -> Vec<String> {
+        let mut lines = vec![diagnostic(reason, 512)];
+        let saved = &self.preparations;
+
+        if let Some(last) = saved.list.last() {
+            lines.push(format!(
+                "Only numbered reads through preparation {} are available. Type evaluator {} history.",
+                last.inputs.number, last.inputs.number
+            ));
+
+            lines.extend((last.held() || last.outstanding()).then(|| last.pending_cost(self)));
+        }
+
+        if let Some(active) = saved.unlisted() {
             lines.push(active.pending_cost(self));
         }
 
-        lines.extend(
-            self.preparations
-                .problem
-                .iter()
-                .map(|reason| diagnostic(reason, 512)),
-        );
         lines
+    }
+
+    fn refusal(&self, record: &Record) -> Option<String> {
+        if let (Some(Err(_)), Some(Ok(text))) = (record.reply(self), record.message()) {
+            return Some(field(
+                &format!("{} · refused reply as received", record.name()),
+                text,
+            ));
+        }
+
+        None
     }
 
     fn preparations_read(&self) -> String {
         let mut lines = self.preparation_history();
 
-        for record in &self.preparations.list {
-            if let (Some(Err(_)), Some(Ok(text))) = (record.reply(self), record.message()) {
-                lines.push(field(
-                    &format!("{} · refused reply as received", record.name()),
-                    text,
-                ));
-            }
+        if self.preparations.problem.is_none() {
+            lines.extend(
+                self.preparations
+                    .list
+                    .iter()
+                    .filter_map(|record| self.refusal(record)),
+            );
         }
 
         if lines.is_empty() {
