@@ -48,9 +48,7 @@ impl Review {
         let Some(record) = self.preparation(number) else {
             return match problem {
                 Some(reason) => diagnostic(reason, 512),
-                None if list.is_empty() && part == Part::Checks && self.check_prepare().is_ok() => {
-                    "No evaluator has been prepared. Type prepare to preview one author call. Sending it needs separate confirmation.".into()
-                }
+                None if list.is_empty() && part == Part::Checks => self.missing_checks(),
                 None if list.is_empty() => {
                     "No evaluator has been prepared. Approve a supported plan, then type prepare."
                         .into()

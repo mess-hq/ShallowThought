@@ -268,6 +268,30 @@ class Examples(Case):
 class Terminals(Case):
     """Two terminals, with one stopped at its confirmation."""
 
+    def test_checks_show_what_blocks_the_first_preparation(self):
+        lab = self.lab
+        window = self.approved()
+        count = len(events(lab, self.proposal))
+        lab.mode("block-ask")
+        submit(window, preview(window, "ask", "Why not tune first?"))
+        until(lambda: self.spent() == (1, 0))
+        try:
+            pending = window.enter("evaluator checks", "No evaluator has been prepared")
+            self.assertIn("a review call is pending", pending)
+            self.assertIn("Reload", pending)
+            self.assertNotIn("Approve a supported plan", pending)
+        finally:
+            (lab.login / "release").touch()
+        settled(lab, self.proposal, count + 2)
+        window.enter("evaluator checks", "Type prepare to preview")
+        window.enter("back", "Back to draft")
+        guard = window.enter("r", "to save the edit and retire this approval")
+        window.enter(code(guard, "save"), "Draft saved locally")
+        old = self.reopen().enter("evaluator checks", "historical proposal")
+        self.assertNotIn("Approve a supported plan", old)
+        self.assertEqual(self.spent(), (1, 0))
+        self.assertEqual(preparations(lab, self.proposal), [])
+
     def refused(self, window, prompt):
         answer = window.enter(code(prompt))
         self.assertNotIn("Evaluator requested", answer)

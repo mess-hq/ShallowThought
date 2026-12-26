@@ -41,6 +41,7 @@ fn withdrawal_is_ordered_against_each_intent_and_publication() {
     for (point, dispatched, late) in [
         (Point::BeforeIntent(0), 0, false),
         (Point::Intent(0), 1, true),
+        (Point::Delivery(0), 1, true),
         (Point::BeforeIntent(1), 1, false),
         (Point::Intent(1), 2, true),
         (Point::Delivery(2), 3, true),
@@ -57,6 +58,16 @@ fn withdrawal_is_ordered_against_each_intent_and_publication() {
             assert!(!idle(&lab.db()).unwrap());
 
             if matches!(point, Point::Delivery(_)) {
+                // A second drive cannot close the first one's pending
+                // intent, even when that grant has just been withdrawn.
+                let mut duplicate = simulated_runner();
+                let before = lab.saved();
+                assert!(owner.drive(&ticket, &mut duplicate, |_| Ok(())).is_err());
+                assert!(duplicate.calls.is_empty());
+                assert!(lab.saved() == before);
+            }
+
+            if point == Point::Delivery(2) {
                 lab.read()
                     .confirm(Choice::Approve, true)
                     .unwrap()

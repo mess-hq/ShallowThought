@@ -177,19 +177,24 @@ impl<'a> Owner<'a> {
                 // Validate the prefix before allowing another dispatch.
                 replay::rebuild(&state)?;
             }
-            _ if late => {}
             Step::Begin(request) => {
+                // Even a stop must belong to the next assigned attempt.
+                // A duplicate cannot retire a pending receipt.
                 let next = terms.assignment.attempts().nth(state.intents.len());
                 require(
                     !state.pending() && next == Some(request.attempt),
                     "attempt out of order",
                 )?;
-                state.intents.push(Intent {
-                    attempt: request.attempt.into(),
-                    at_ms,
-                    receipt: None,
-                });
+
+                if !late {
+                    state.intents.push(Intent {
+                        attempt: request.attempt.into(),
+                        at_ms,
+                        receipt: None,
+                    });
+                }
             }
+            Step::Publish(_) if late => {}
             Step::Publish(bytes) => {
                 require(
                     replay::rebuild(&state)?.as_deref() == Some(bytes),
