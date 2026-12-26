@@ -319,6 +319,32 @@ class Controls(unittest.TestCase):
         conflicting["traces"] = [conflicting["traces"][0].replace('= 0', '= -1 EACCES', 1)]
         self.assertIn("unexpected process count", evaluate("valid", conflicting)["problems"])
 
+    def test_guest_teardown_cannot_turn_a_refusal_into_a_pi_handoff(self):
+        raw = capture(Recorder("valid"))
+        raw.update(stdout="", exit=1, read_bytes=0, traces=[
+            f'execve("{PI}", [], []) = -1 EACCES (Permission denied)\n+++ exited with 1 +++\n'])
+        for removed in (True, False):
+            replies = [subprocess.CompletedProcess([], 0, data) for data in
+                       (b"unix:///fixture", b"f" * 64, encode(raw), b"")]
+            if not removed:
+                replies[-1] = subprocess.CalledProcessError(1, ["rm"])
+            with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", side_effect=replies):
+                root = Path(tmp)
+                report = {"trials": [], "unrun": list(CASES)}
+                sequence(report, lambda case: docker(root / "lab", case, root))
+            self.assertEqual(report["stage"], "Pi executable refused")
+            self.assertEqual(report["verdict"], "BLOCKED")
+            self.assertEqual(report["trials"], [])
+            self.assertEqual(report["unrun"], list(CASES))
+            self.assertEqual(report.get("problems", []), [] if removed else ["guest cleanup unconfirmed"])
+
+        report = {"trials": [], "unrun": list(CASES)}
+        sequence(report, lambda _: {**raw, "faults": ["watchdog expired"]})
+        self.assertEqual(report["verdict"], "HOLD")
+        self.assertEqual(report["trials"], [])
+        self.assertEqual(report["unrun"], list(CASES))
+        self.assertEqual(report["problems"], ["watchdog expired"])
+
     def test_wait_timeout_preserves_the_original_failure(self):
         observer = Observer("valid")
         self.addCleanup(observer.close)
@@ -346,6 +372,7 @@ class Controls(unittest.TestCase):
         trial, = report["trials"]
         self.assertIsNone(trial["exit"])
         self.assertIsNone(trial["counts"]["starts"])
+        self.assertIsNone(trial["counts"]["handoffs"])
         for problem in ("turn expired", "forced cleanup", "cleanup unconfirmed"):
             self.assertIn(problem, trial["problems"])
 

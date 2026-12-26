@@ -128,14 +128,19 @@ def evaluate(case, raw):
     seen, complete = process_observations(raw["traces"], PI)
     counts = seen.copy() if complete else dict.fromkeys(seen)
     rows = raw["requests"]
-    # Passing a file to the tracer is not a Pi handoff when the kernel
-    # refused exec. Never let this exception hide a helper or wire effect.
-    if (not problems and not any(seen.values()) and not rows and not raw["stdout"]
-            and raw["read_bytes"] == 0 and raw["handoffs"] in ([], [digest(frame())])):
-        return {"unavailable": "Pi executable refused" if complete else "measurement"}
-    counts.update(handoffs=len(raw["handoffs"]), discovery=sum(r["method"] == "GET" for r in rows),
+    # The tracer receives the descriptor before exec. Only a successful
+    # exec establishes its transfer to Pi, regardless of later cleanup.
+    handoffs = len(raw["handoffs"])
+    if not seen["starts"]:
+        handoffs = 0 if complete else None
+    counts.update(handoffs=handoffs, discovery=sum(r["method"] == "GET" for r in rows),
                   inference=sum(r["method"] == "POST" for r in rows),
                   B=sum(r["listener"] == "B" for r in rows))
+    if (not any(seen.values()) and not rows and not raw["stdout"]
+            and raw["read_bytes"] == 0 and raw["handoffs"] in ([], [digest(frame())])):
+        if complete:
+            return {"unavailable": "Pi executable refused", "faults": problems}
+        return {"case": case, "counts": counts, "exit": raw["exit"], "problems": problems}
     stdout, stderr = bytes.fromhex(raw["stdout"]), bytes.fromhex(raw["stderr"])
     decoded = decode(stdout, stderr, raw["exit"], frame())
     if counts["starts"] == 0 or seen["starts"] > 1 or seen["helpers"] or seen["forks"]:
@@ -221,6 +226,10 @@ def sequence(report, observe):
                     report["verdict"] = "HOLD"
             elif faults:
                 report["problems"] = faults
+                # Teardown uncertainty alone cannot turn a prerequisite
+                # refusal into a trial. An independent expiry still fails.
+                if set(faults) - {"guest cleanup unconfirmed", "cleanup unconfirmed"}:
+                    report["verdict"] = "HOLD"
             return
         report["trials"].append(result)
         report["unrun"].remove(case)
