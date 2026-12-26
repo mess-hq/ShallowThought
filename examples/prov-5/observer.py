@@ -16,12 +16,12 @@ from service import Recorder
 TRACE = "/tmp/tool/usr/bin/strace"
 ENV = {"HOME": "/tmp/private-marker/home", "TMPDIR": "/tmp/private-marker/tmp",
        "PI_CODING_AGENT_DIR": "/tmp/private-marker/agent"}
+TRACE_COUNTS = ("starts", "helpers", "forks", "denied", "socket_denials", "connect_A", "connect_B")
 
 
 def starts(traces, executable):
     """One trace per thread avoids interleaved unfinished/resumed syscall lines."""
-    counts = {"starts": 0, "helpers": 0, "forks": 0, "denied": 0, "socket_denials": 0,
-              "connect_A": 0, "connect_B": 0}
+    counts = dict.fromkeys(TRACE_COUNTS, 0)
     for trace in traces:
         if not re.search(r"\+\+\+ (exited with|killed by) .* \+\+\+\n$", trace):
             raise ValueError("incomplete trace")
@@ -40,6 +40,8 @@ def starts(traces, executable):
                 for port, listener in ((A, "A"), (B, "B")):
                     if f'htons({port}), sin_addr=inet_addr("{HOST}")' in line:
                         counts["connect_" + listener] += 1
+                        if "= -1 EACCES" in line or "= -1 EPERM" in line:
+                            counts["denied"] += 1
                         break
                 else:
                     counts["denied"] += 1
@@ -98,19 +100,30 @@ class Observer:
         file.close()
 
     def drain(self, proc, until):
+        cleanup = None
         while True:
             for key, _ in self.events.select(0.025):
                 self.read(key)
+            now = time.monotonic()
+            if now >= until:
+                self.faults.add("turn expired")
             if proc.poll() is not None:
                 # Include queued accepts and data even if the writer never
                 # waited for a reply. Peers and pipes must reach EOF.
                 if len(self.events.get_map()) == 2 and not self.events.select(0):
                     return
-            elif time.monotonic() >= until:
-                self.faults.add("turn expired")
-            if self.faults or time.monotonic() >= until + 2:
+            if self.faults and cleanup is None:
+                # Even after a stream violation, drain bytes sent just before
+                # termination. A killed tracer cannot prove zero attempts.
                 self.faults.add("forced cleanup")
-                break
+                cleanup = now + 2
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if cleanup is not None and now >= cleanup:
+                self.faults.add("cleanup unconfirmed")
+                return
 
     def measure(self, argv, stdin, directory):
         self.streams = {"stdout": bytearray(), "stderr": bytearray()}

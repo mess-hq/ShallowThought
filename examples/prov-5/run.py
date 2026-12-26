@@ -14,8 +14,8 @@ import time
 
 from contract import CASES, HERE, STUB, digest, encode, fixtures, frame, strict
 from guest import BINARY, CONTROL, PI, TRACER
-from observer import starts
-from service import PROPOSAL, approved, wire_choices
+from observer import TRACE_COUNTS, starts
+from service import PROPOSAL, approved, request_facts, wire_choices
 from decoder import decode
 
 IMAGE = "python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7"
@@ -25,7 +25,7 @@ SCRIPTS = ("contract.py", "decoder.py", "guest.py", "isolation.py", "observer.py
            "probe.py", "run.py", "service.py", "test_trial.py")
 
 
-def stage(root, tracer, archive):
+def stage(root, tracer, archive, report):
     # This is the only mount. Copy a fixed allowlist, never the checkout or home.
     root.mkdir(mode=0o755)
     (root / "prov-5").mkdir()
@@ -35,11 +35,13 @@ def stage(root, tracer, archive):
     for name in ("baseline.go", "ordered.go"):
         shutil.copyfile(HERE.parent / "dedup" / name, root / "dedup" / name)
     (root / "approved.json").write_bytes(encode(fixtures()))
+    report["stage"] = "pinned strace package"
     package = tracer.read_bytes()
     if digest(package) != TRACER:
         raise ValueError("tracer digest")
     (root / "strace.deb").write_bytes(package)
     if archive:
+        report["stage"] = "pinned Pi archive"
         packed = archive.read_bytes()
         if digest(packed) != ARCHIVE:
             raise ValueError("artifact digest")
@@ -74,27 +76,38 @@ def docker(root, case, private):
         "--mount", f"type=bind,source={root},target=/lab,readonly", "--entrypoint=/usr/bin/env",
         IMAGE, "-i", "/usr/local/bin/python", "-B", "-s", "/lab/prov-5/guest.py", case,
         reserve=5).decode().strip()
+    result = {"unavailable": "measurement"}
     try:
         data = command("start", "-a", cid, reserve=4)
         (private / f"{case}.json").write_bytes(data)
-        return strict(data)
-    except subprocess.CalledProcessError as error:
-        (private / f"{case}.stderr").write_bytes(error.stderr)
-        raise
+        result = strict(data)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        (private / f"{case}.failure").write_text(repr(error))
     finally:
-        command("rm", "-f", cid)
+        try:
+            command("rm", "-f", cid)
+        except (OSError, subprocess.SubprocessError):
+            result.setdefault("faults", []).append("guest cleanup unconfirmed")
+    if time.monotonic() >= until:
+        result.setdefault("faults", []).append("watchdog expired")
+    return result
 
 
 def evaluate(case, raw):
-    counts = starts(raw["traces"], PI)
+    problems = list(raw["faults"])
+    try:
+        counts = starts(raw["traces"], PI)
+    except ValueError:
+        # Keep observable failures such as a second POST or a deadline even
+        # when forced cleanup prevented a complete process trace.
+        counts = dict.fromkeys(TRACE_COUNTS)
     rows = raw["requests"]
     counts.update(handoffs=len(raw["handoffs"]), discovery=sum(r["method"] == "GET" for r in rows),
                   inference=sum(r["method"] == "POST" for r in rows),
                   B=sum(r["listener"] == "B" for r in rows))
     stdout, stderr = bytes.fromhex(raw["stdout"]), bytes.fromhex(raw["stderr"])
     decoded = decode(stdout, stderr, raw["exit"], frame())
-    problems = list(raw["faults"])
-    if counts["starts"] != 1 or counts["helpers"] or counts.get("forks"):
+    if counts["starts"] is not None and (counts["starts"] != 1 or counts["helpers"] or counts["forks"]):
         problems.append("unexpected process count")
     # A positional read need not advance the shared file offset. Count the
     # seekable descriptor transfer, then prove the bytes independently at A.
@@ -108,7 +121,7 @@ def evaluate(case, raw):
         problems.append("expected exactly one inference")
     if not rows or not approved(rows[0], frame()):
         problems.append("unapproved request")
-    if not counts["connect_A"]:
+    if counts["connect_A"] == 0:
         problems.append("no independently observed A connection")
     choices = wire_choices(rows[0]) if rows else 0
     if not rows or rows[0]["status"] != (503 if case == "http-503" else 200):
@@ -123,9 +136,8 @@ def evaluate(case, raw):
         problems.append("accepted an unsolicited tool or hidden choice")
     return {"case": case, "counts": counts, "terminal": decoded["terminal"],
             "usage": decoded.get("usage"), "wire_choices": choices, "exit": raw["exit"],
-            "responses": [r["status"] for r in rows], "stdin_offset": raw["read_bytes"],
-            "approved_request": bool(rows and approved(rows[0], frame())),
-            "peers": [r["peer"] for r in rows],
+            "requests": [request_facts(r) for r in rows], "stdin_offset": raw["read_bytes"],
+            "approved_first_request": bool(rows and approved(rows[0], frame())),
             "stdout_bytes": len(stdout), "stderr_bytes": len(stderr),
             "elapsed_ms": raw["elapsed_ms"], "problems": problems}
 
@@ -136,9 +148,12 @@ def run(args, private, report):
     with tempfile.TemporaryDirectory(dir=private) as tmp:
         root = Path(tmp) / "lab"
         report["stage"] = "pinned artifacts"
-        stage(root, args.strace, args.pi)
-        report["stage"] = "isolation and observation"
+        stage(root, args.strace, args.pi, report)
+        report["stage"] = "local Docker and pinned guest image"
         control = docker(root, "controls", private)
+        if "unavailable" in control or control.get("faults"):
+            report["stage"] = control.get("unavailable", "control cleanup")
+            return
         report["control"] = {
             "kernel": control["kernel"], "python": control["python"],
             "counts": starts(control["traces"], CONTROL),
@@ -157,15 +172,24 @@ def sequence(report, observe):
         try:
             observation = observe(case)
         except subprocess.TimeoutExpired:
-            report.update(verdict="HOLD", stage="watchdog expired")
-            report["unrun"].remove(case)
-            report["trials"].append({"case": case, "problems": ["watchdog expired"]})
+            observation = {"unavailable": "measurement", "faults": ["watchdog expired"]}
+        if "unavailable" in observation:
+            report.update(stage=observation["unavailable"], verdict="BLOCKED")
+            if observation["unavailable"] == "measurement":
+                report["unrun"].remove(case)
+                faults = observation.get("faults", [])
+                report["trials"].append({"case": case, "counts": None, "problems": faults})
+                if faults:
+                    report["verdict"] = "HOLD"
             return
         result = evaluate(case, observation)
         report["trials"].append(result)
         report["unrun"].remove(case)
         if result["problems"]:
             report["verdict"] = "HOLD"
+            return
+        if result["counts"]["starts"] is None:
+            report.update(verdict="BLOCKED", stage="incomplete process trace")
             return
     report["stage"] = "remaining matrix required"
 

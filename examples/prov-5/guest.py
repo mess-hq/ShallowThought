@@ -41,22 +41,27 @@ def check_controls(observer, full):
         return result
 
 
-def main():
+def run(progress):
+    progress["stage"] = "isolated Linux arm64 guest"
     check_guest()
     os.umask(0o077)
     case = sys.argv[1]
     if case not in (*CASES, "controls"):
         raise RuntimeError("unknown case")
+    progress["stage"] = "pinned tracer"
     package = Path("/lab/strace.deb")
     if digest(package.read_bytes()) != TRACER:
         raise RuntimeError("unknown tracer")
     subprocess.run(["/usr/bin/dpkg-deb", "-x", package, "/tmp/tool"], check=True)
     observer = Observer(case)
     try:
+        progress["stage"] = "loopback, Landlock and seccomp"
         observer.listen()
         restrict()
+        progress["stage"] = "observation controls"
         result = check_controls(observer, case == "controls")
         if case != "controls":
+            progress["stage"] = "executable digest and private configuration"
             if digest(Path(PI).read_bytes()) != BINARY:
                 raise RuntimeError("unapproved executable")
             for root in ENV.values():
@@ -68,13 +73,21 @@ def main():
                 raise RuntimeError("working directory not empty")
             approval = json.loads(Path("/lab/approved.json").read_bytes())
             stdin = authorize(approval, agent)
+            progress["stage"] = "measurement"
             result = observer.measure([PI, *ARGV], stdin, Path("/tmp"))
         result["kernel"] = platform.release()
         result["python"] = platform.python_version()
-        sys.stdout.buffer.write(encode(result))
+        return result
     finally:
         observer.close()
 
 
 if __name__ == "__main__":
-    main()
+    progress = {}
+    try:
+        observation = run(progress)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        # Distinguish refusal before admission from a lost observation after
+        # dispatch. Only publish a fixed stage label, never exception text.
+        observation = {"unavailable": progress["stage"]}
+    sys.stdout.buffer.write(encode(observation))

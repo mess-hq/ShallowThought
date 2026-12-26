@@ -1,6 +1,8 @@
 """A small persistent HTTP/1.1 recorder. Keep counting after a response."""
 
-from contract import A, BASELINE, HOST, LIMIT, MARKER, MODEL, ORDERED, PREFIX, encode, request, strict
+from contract import (
+    A, BASELINE, HOST, LIMIT, MARKER, MODEL, ORDERED, PREFIX, digest, encode, request, strict,
+)
 
 PROPOSAL = {"claim": "Preserves first occurrences.", "source": ORDERED.decode()}
 PATH = "/v1/chat/completions"
@@ -55,12 +57,13 @@ class Recorder:
             for line in lines:
                 key, value = line.split(":", 1)
                 key = key.lower()
-                if key in headers or key == "transfer-encoding":
+                if key != key.strip() or key in headers or key == "transfer-encoding":
                     raise ValueError("ambiguous HTTP framing")
                 headers[key] = value.strip()
-            size = int(headers.get("content-length", "0"))
-            if not 0 <= size <= LIMIT or version != "HTTP/1.1":
+            length = headers.get("content-length", "" if method == "POST" else "0")
+            if not length.isdecimal() or int(length) > LIMIT or version != "HTTP/1.1":
                 raise ValueError("invalid HTTP request")
+            size = int(length)
             if len(body) < size:
                 break
             status, response = reply(self.case, bool(self.requests) or listener != "A")
@@ -121,3 +124,19 @@ def wire_choices(row):
         raise ValueError("missing stream end")
     frames = [strict(chunk.removeprefix("data: ").encode()) for chunk in chunks[:-2]]
     return max(len(frame["choices"]) for frame in frames)
+
+
+def request_facts(row):
+    """Keep peer identity and digests without publishing arbitrary wire strings."""
+    body = row["body"].encode()
+    roles = []
+    try:
+        for message in strict(body)["messages"]:
+            role = message["role"]
+            roles.append(role if role in ("system", "user", "assistant", "tool") else "other")
+    except (KeyError, TypeError, ValueError, RecursionError):
+        roles = []
+    return {"listener": row["listener"], "peer": row["peer"],
+            "method": row["method"] if row["method"] in ("GET", "POST") else "other",
+            "status": row["status"], "body_bytes": len(body), "roles": roles,
+            "body_sha256": digest(body), "reply_sha256": digest(row["response"].encode())}

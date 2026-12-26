@@ -52,7 +52,12 @@ case "$1" in
         for p in *; do [ "$p" = '*' ] || exit 97; done
         if [ "$1" = --restricted ]; then
             [ "$#" = 8 ] && [ "$6 $7 $8" = "auth status --json" ] || exit 98
-            if IFS= read -r line; then exit 99; fi
+            # Record even an unterminated prompt. A failed login check on its
+            # own would not distinguish disclosure from an ordinary refusal.
+            if IFS= read -r line || [ -n "$line" ]; then
+                echo login-stdin >> "$root/receipts"
+                exit 99
+            fi
             IFS= read -r mode < "$root/mode" || :
             case "$mode" in
                 check-hold)
@@ -90,6 +95,7 @@ printf '%s\n' "$schema" > "$root/schema"
     # Preserve a final line that has no newline.
     printf '%s' "$line"
 } > "$root/prompt"
+[ -s "$root/prompt" ] || exit 99
 echo stdin >> "$root/receipts"
 IFS= read -r mode < "$root/mode" || :
 printf 'diagnostic-marker %s\n' "$HOME" >&2

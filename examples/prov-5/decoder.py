@@ -1,5 +1,6 @@
 """Read Pi output alone. Neither the case nor the service log is a decoder input."""
 
+import json
 import re
 
 from contract import LIMIT, MODEL, SECTIONS, digest, encode, strict
@@ -8,6 +9,12 @@ from contract import LIMIT, MODEL, SECTIONS, digest, encode, strict
 def require(ok):
     if not ok:
         raise ValueError("invalid native response")
+
+
+def agree(left, right):
+    # Object order is immaterial, but a copied JSON false must never equal 0.
+    require(json.dumps(left, sort_keys=True, allow_nan=False)
+            == json.dumps(right, sort_keys=True, allow_nan=False))
 
 
 def candidate(text):
@@ -29,12 +36,7 @@ def candidate(text):
     return value
 
 
-def assistant(message):
-    require(message["role"] == "assistant" and message["model"] == MODEL)
-    require(message["provider"] == "st-local" and message["api"] == "openai-completions")
-    require(message.get("responseModel", MODEL) == MODEL)
-    require(message.get("thinkingLevel", "off") == "off")
-    usage = message["usage"]
+def tokens(usage):
     counts = [usage[k] for k in ("input", "output", "cacheRead", "cacheWrite")]
     require(all(type(n) is int and n >= 0 for n in counts))
     require(type(usage["totalTokens"]) is int and sum(counts) == usage["totalTokens"])
@@ -45,19 +47,32 @@ def assistant(message):
             if usage.get(k)} or None
 
 
+def assistant(message):
+    require(not (set(message) - {"role", "content", "api", "provider", "model", "usage",
+                                 "stopReason", "timestamp", "responseId", "rawStopReason",
+                                 "durationMs", "thinkingLevel", "responseModel", "errorMessage"}))
+    require(message["role"] == "assistant" and message["model"] == MODEL)
+    require(message["provider"] == "st-local" and message["api"] == "openai-completions")
+    require(message.get("responseModel", MODEL) == MODEL)
+    require(message.get("thinkingLevel", "off") == "off")
+    return tokens(message["usage"])
+
+
 def answer(rows, stdin):
-    def take(kind):
+    def take(kind, *fields):
         row = next(rows)
-        require(row["type"] == kind)
+        require(row["type"] == kind and row.keys() == {"type", *fields})
         return row
 
-    require(take("session")["cwd"] == "/work")
-    require(take("agent_start") == {"type": "agent_start"})
-    require(take("turn_start") == {"type": "turn_start"})
+    header = next(rows)
+    require(header["type"] == "session" and header["cwd"] == "/work")
+    take("agent_start")
+    take("turn_start")
     prompt = []
     for role in ("system", "user"):
-        msg = take("message_start")["message"]
-        require(msg["role"] == role and msg == take("message_end")["message"])
+        msg = take("message_start", "message")["message"]
+        require(msg["role"] == role)
+        agree(msg, take("message_end", "message")["message"])
         require(not (set(msg) - {"role", "content", "timestamp", "sections"}))
         if role == "system":
             require(msg["content"] == "" and msg["sections"] == SECTIONS)
@@ -66,27 +81,36 @@ def answer(rows, stdin):
             require(msg["content"] == [{"type": "text", "text": stdin.decode()}])
         prompt.append(msg)
 
-    start = take("message_start")["message"]
+    start = take("message_start", "message")["message"]
     assistant(start)
     parts = []
     row = next(rows)
     while row["type"] == "message_update":
+        require(row.keys() == {"type", "usage", "assistantMessageEvent"})
+        tokens(row["usage"])
         change = row["assistantMessageEvent"]
-        require(change["contentIndex"] == 0)
+        require(type(change["contentIndex"]) is int and change["contentIndex"] == 0)
+        fields = {"text_start": (), "text_end": ("content",), "text_delta": ("delta",)}
+        require(change.keys() == {"type", "contentIndex", *fields[change["type"]]})
         parts.append(change)
         row = next(rows)
-    require(row["type"] == "message_end")
+    require(row["type"] == "message_end" and row.keys() == {"type", "message"})
     final = row["message"]
     usage = assistant(final)
-    require(take("turn_end") == {"type": "turn_end", "message": final, "toolResults": []})
-    end = take("agent_end")
-    require(end["willRetry"] is False and end["messages"] == [*prompt, final])
-    settled = take("agent_settled")
-    require(settled["aborted"] is False and len(settled) == 2)
+    turn = take("turn_end", "message", "toolResults")
+    agree(turn["message"], final)
+    require(turn["toolResults"] == [])
+    end = take("agent_end", "messages", "willRetry")
+    require(end["willRetry"] is False)
+    agree(end["messages"], [*prompt, final])
+    require(take("agent_settled", "aborted")["aborted"] is False)
     require(next(rows, None) is None)
     if final["stopReason"] == "error":
-        require(not final["content"] and not parts and final.get("errorMessage"))
-        require(start == final or (start["stopReason"] == "pending" and not start["content"]))
+        require(final["content"] == [] and not parts and final.get("errorMessage"))
+        if start["stopReason"] == "pending":
+            require(start["content"] == [] and "errorMessage" not in start)
+        else:
+            agree(start, final)
         return {"terminal": "error", "usage": usage}
     require(final["stopReason"] == "stop" and final["rawStopReason"] == "stop")
     require("errorMessage" not in final and start["stopReason"] == "pending")

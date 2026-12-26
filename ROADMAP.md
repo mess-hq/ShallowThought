@@ -161,10 +161,12 @@ or research approval, even during a login check. Records without an option keep
 their identities. A generation grant still accepts the settings at submission.
 The level that a CLI applies and any effect on quality or cost are unmeasured.
 
-**Universal coding CLI (PROV.4).** [Test Pi first offline](docs/provider-architecture.md)
-against a synthetic LM Studio service. Hold OpenCode. Neither CLI is qualified.
-PROV.5 must show that one local approval bounds both destination and request count
-before PROV.6 can add an adapter.
+**Universal coding CLI (PROV.4–5).** [HOLD Pi v1.12.0](examples/prov-5/README.md).
+The valid answer and post-receipt 503 each used one inference request.
+An unsolicited tool call sent the prompt twice on the same connection.
+The independent owner doubles passed. OpenCode remains on HOLD.
+Keep PROV.6 closed until the [entry criteria](docs/provider-architecture.md#prov6--entry-and-exit-criteria)
+are met, including enforcement of the request ceiling before acceptance.
 
 **Open question.** Can a live worker invent a useful rival? The double
 supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md#open-question)

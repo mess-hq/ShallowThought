@@ -194,6 +194,15 @@ fn trust(id: &str, sha: &str) -> String {
     format!("tho resume --trust-local --candidate-sha256 {sha} {id}")
 }
 
+fn check_turns(cli: Cli, f: &Fixture, turns: usize) {
+    assert_eq!(read_log(f, "workers"), vec![cli.verb(); turns]);
+    assert_eq!(read_log(f, "receipts"), vec!["stdin"; turns]);
+    assert_eq!(
+        read_log(f, "preflights"),
+        vec!["status"; usize::from(cli == Claude) * turns]
+    );
+}
+
 fn check_command(cli: Cli, f: &Fixture, go: bool) {
     let root = f.root.path();
     let args = read_log(f, "argv");
@@ -308,6 +317,10 @@ fn check_command(cli: Cli, f: &Fixture, go: bool) {
         }
     }
 
+    check_disclosure(root, go);
+}
+
+fn check_disclosure(root: &Path, go: bool) {
     let schema: Value = serde_json::from_slice(&fs::read(root.join("schema")).unwrap()).unwrap();
     assert_eq!(
         schema,
@@ -416,7 +429,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
         .unwrap();
     observe(watcher.stdout.as_mut().unwrap(), attempt);
     kill(watcher);
-    assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+    check_turns(cli, &f, 1);
     check_command(cli, &f, go);
     fs::write(root.join("release"), "").unwrap();
     owner.checkpoint("worker-accepted");
@@ -587,7 +600,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
     no_leaks(&record.to_string(), root);
     finish(&mut other_shell(&resume), "");
     redeliver(&f, 0);
-    assert_eq!(read_log(&f, "workers"), [cli.verb()]);
+    check_turns(cli, &f, 1);
     assert_eq!(read_log(&f, "publications"), ["published"]);
     f.calls(&ALL);
     println!(
@@ -636,11 +649,7 @@ fn exercise(cli: Cli, go: bool) -> (Value, Value) {
             && !sorted.join("candidate-time.stdout").exists()
     );
     f.calls(&[&ALL[..], &ALL[..3]].concat());
-    assert_eq!(read_log(&f, "workers"), [cli.verb(), cli.verb()]);
-    assert_eq!(
-        read_log(&f, "preflights").len(),
-        if cli == Claude { 2 } else { 0 }
-    );
+    check_turns(cli, &f, 2);
     assert_eq!(read_log(&f, "publications"), ["published", "published"]);
     println!(
         "{cli:?} double sorted {second_id} digest {second_sha}. Generation 1, evaluator 3, timings 0, publication 1. Expected [3,1,2], observed [1,2,3]."

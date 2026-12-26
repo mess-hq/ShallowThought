@@ -25,6 +25,7 @@ fn direct(fault: &str) -> Fixture {
             r#"#!/bin/sh
 set -eu
 echo start >> "$PATH/observed"
+[ -z "${{OPENAI_API_KEY-}}" ] || exit 93
 prompt=
 while IFS= read -r line; do
     prompt="$prompt$line
@@ -172,7 +173,29 @@ fn losing_the_owner_on_either_side_of_stdin_keeps_one_unsettled_intent() {
         check(&f, &end, expected);
         f.calls(&[]);
         next.stop(&f);
+        reject_stale_completion(&f, &receipt, attempt);
     }
+}
+
+fn reject_stale_completion(f: &Fixture, receipt: &Value, id: &str) {
+    // Even a valid reply addressed to this intent cannot transfer it to a
+    // replacement owner. The private observer is never a settlement oracle.
+    let before = fs::read(f.database()).unwrap();
+    let mut saved = Store::open(&f.out, false).unwrap();
+    let (capture, answer) = failures::late_success(receipt, id);
+    let error = saved
+        .complete_worker(
+            "replacement",
+            id,
+            Duration::from_millis(1),
+            &capture,
+            &worker::Observation::default(),
+            Ok(answer),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("stale or duplicate"));
+    drop(saved);
+    assert_eq!(fs::read(f.database()).unwrap(), before);
 }
 
 #[test]
@@ -183,9 +206,11 @@ fn a_refused_launch_or_failed_turn_spends_the_only_attempt() {
         let receipt = f.json(&submit());
         let id = receipt["run_id"].as_str().unwrap();
         owner.checkpoint("worker-intent");
+        let bin = f.root.path().join("fixture-echo");
+        let absent = f.root.path().join("absent");
 
         if fault == "missing" {
-            fs::remove_file(f.root.path().join("fixture-echo")).unwrap();
+            fs::rename(&bin, &absent).unwrap();
         }
 
         owner.release();
@@ -196,6 +221,11 @@ fn a_refused_launch_or_failed_turn_spends_the_only_attempt() {
         }
 
         owner.checkpoint("worker-handoff");
+
+        // Restore the program so its absence cannot mask an unauthorized retry.
+        if fault == "missing" {
+            fs::rename(absent, bin).unwrap();
+        }
 
         if fault == "late" {
             finish(&mut f.client(&format!("tho cancel {id}")), "");
@@ -217,7 +247,9 @@ fn a_refused_launch_or_failed_turn_spends_the_only_attempt() {
         assert_eq!(f.json(&submit()), receipt);
         let resume = format!("tho resume {GRANT} --environment echo.toml {id}");
         refused(&f, &resume, "UNRESOLVED");
-        check(&f, &end, if fault == "missing" { &[] } else { ONCE });
+        let after = f.json(&format!("tho status {id} --json"));
+        assert_eq!(after["worker"], end["worker"]);
+        check(&f, &after, if fault == "missing" { &[] } else { ONCE });
         f.calls(&[]);
         owner.stop(&f);
     }
@@ -272,13 +304,18 @@ fn a_third_protocol_inherits_generation_consent_review_recovery_and_replay() {
     assert_eq!(read_log(&f, "publications"), ["published"]);
     let copy = Fixture::new();
     copy_files(&f.out, &copy.out);
+    let original = f.root.path().to_owned();
     drop(f);
-    check_copy(&copy);
+    check_copy(&copy, &original);
 }
 
-fn check_copy(copy: &Fixture) {
+fn check_copy(copy: &Fixture, original: &Path) {
+    assert!(!original.exists());
+
     for entry in fs::read_dir(&copy.out).unwrap() {
-        private_free(&fs::read(entry.unwrap().path()).unwrap());
+        let bytes = fs::read(entry.unwrap().path()).unwrap();
+        private_free(&bytes);
+        assert!(!String::from_utf8_lossy(&bytes).contains(original.to_str().unwrap()));
     }
 
     verification::check_views(&copy.out);
