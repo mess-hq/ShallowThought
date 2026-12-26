@@ -186,6 +186,32 @@ fn refuse_the_whole_suite_on_one_invalid_answer_reference_or_observation() {
 }
 
 #[test]
+fn synthetic_limits_count_rows_and_utf8_bytes_exactly() {
+    let designer = design_request();
+    let mut proposal = design();
+    proposal["fields"][0]["unit"] = json!("é".repeat(32));
+    let request = controls(&designer, &proposal);
+    proposal["fields"][0]["unit"] = json!(format!("{}x", "é".repeat(32)));
+    reject(&designer, &wrapped(&proposal));
+
+    for (count, expected) in [(128, Validation::Controls), (129, Validation::InvalidReply)] {
+        let mut data = suite(&request);
+        let case = &mut data["cases"][0];
+        let ids: Vec<_> = (0..count).map(|i| format!("row-{i}")).collect();
+        case["input"]["observations"] = ids
+            .iter()
+            .map(|id| json!({"id":id,"reader":"first"}))
+            .collect();
+
+        for check in case["expected"].as_array_mut().unwrap() {
+            check["observations"] = json!(ids);
+        }
+
+        assert_eq!(generated::judge(&request, &wrapped_suite(&data)), expected);
+    }
+}
+
+#[test]
 fn list_elements_follow_the_dictionary_zero_and_absence_are_distinct() {
     let request = design_request();
 
@@ -193,10 +219,21 @@ fn list_elements_follow_the_dictionary_zero_and_absence_are_distinct() {
         ("integer", json!(-1), json!(true)),
         ("boolean", json!(false), json!(0)),
         ("text", json!("ok"), json!(0)),
+        (
+            "text",
+            json!("é".repeat(512)),
+            json!(format!("{}x", "é".repeat(512))),
+        ),
+        (
+            "texts",
+            json!(["x".repeat(1024)]),
+            json!(["x".repeat(1025)]),
+        ),
         ("integers", json!([0, 1, -2]), json!([1, "two"])),
         ("booleans", json!([false, true]), json!([false, 0])),
         ("texts", json!(["a", "b"]), json!(["a", null])),
         ("integers", json!([]), json!(vec![1; 1025])),
+        ("integers", json!(vec![1; 1024]), json!(vec![1; 1025])),
     ] {
         let mut proposal = design();
         proposal["fields"][1]["kind"] = json!(kind);

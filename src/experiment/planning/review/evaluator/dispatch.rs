@@ -36,12 +36,12 @@ const WATCH: Duration = Duration::from_secs(1);
 struct State {
     journal: Journal,
     watched: Instant,
-    lost: bool,
 }
 
 pub(in crate::experiment::planning) struct Job {
     pub draft: String,
     state: Mutex<State>,
+    uncertain: AtomicBool,
     cancel: AtomicBool,
     deadline: Instant,
     until: u64,
@@ -82,8 +82,8 @@ impl Job {
             state: Mutex::new(State {
                 journal,
                 watched: start,
-                lost: false,
             }),
+            uncertain: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
             binding,
             requests,
@@ -98,7 +98,7 @@ impl Job {
         state
             .journal
             .update(|record, _, _| record.cancel())
-            .inspect_err(|_| state.lost = true)?;
+            .inspect_err(|_| self.uncertain.store(true, Ordering::Release))?;
         self.cancel.store(true, Ordering::Release);
         Ok(())
     }
@@ -145,7 +145,7 @@ impl Job {
         crate::experiment::tests::checkpoint("evaluator-admitted");
 
         if self.parallel {
-            return thread::scope(|scope| {
+            thread::scope(|scope| {
                 let other = thread::Builder::new()
                     .name("checks-author".into())
                     .spawn_scoped(scope, || self.work())?;
@@ -154,11 +154,18 @@ impl Job {
                     .join()
                     .map_err(|_| invalid("an author was interrupted"))?;
                 here.and(there)
-            });
+            })?;
+        } else {
+            for _ in &self.requests {
+                self.work()?;
+            }
         }
 
-        for _ in &self.requests {
-            self.work()?;
+        // A failed post-login checkpoint can still yield a recorded
+        // launch failure. The owner must reconcile any unsent reservation
+        // before it forgets the job, even if every collection returned.
+        if self.lock()?.journal.record.held() {
+            return Err(invalid("evaluator preparation needs reconciliation"));
         }
 
         Ok(())
@@ -201,15 +208,28 @@ impl Job {
         drop(state);
 
         let model = runtime.live().map_or("unknown", |live| live.model);
-        // A collection error leaves the intent open for a person. Nothing
-        // here may repeat it.
         let reply = ReadOnlyReply::collect(child, model, launch, || self.send(index));
+        self.settle(index, started, reply)
+    }
+
+    fn settle(
+        &self,
+        index: usize,
+        started: Instant,
+        reply: Result<ReadOnlyReply, Error>,
+    ) -> Result<(), Error> {
+        // A login gate may hold the mutex while waiting for the journal
+        // writer. Publish cleanup loss before trying to take that mutex.
+        if reply.is_err() {
+            self.uncertain.store(true, Ordering::Release);
+        }
 
         #[cfg(test)]
         crate::experiment::tests::checkpoint("evaluator-replied");
 
         let mut state = self.lock()?;
-        let reply = reply.inspect_err(|_| self.lost(&mut state, index))?;
+        let reply = reply.inspect_err(|_| self.lost(&state, index))?;
+        let request = self.requests.get(index).ok_or_else(damaged)?;
         state
             .journal
             .update(|record, db, loss| {
@@ -220,11 +240,12 @@ impl Job {
                 let timing = Timing {
                     elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     now: now_ms()?,
-                    expired: self.expired()?,
+                    // Completion also checks wall time against its saved deadline.
+                    expired: Instant::now() >= self.deadline,
                 };
                 record.complete_at(index, request, reply, timing, loss)
             })
-            .inspect_err(|_| self.lost(&mut state, index))?;
+            .inspect_err(|_| self.lost(&state, index))?;
 
         if state.journal.record.stop.is_some() {
             self.cancel.store(true, Ordering::Release);
@@ -236,8 +257,8 @@ impl Job {
     // Close both disclosure gates before releasing the mutex on an
     // uncertain transition. Stop even a stalled login, but let a sibling
     // whose prompt already left return its own receipt.
-    fn lost(&self, state: &mut State, index: usize) {
-        state.lost = true;
+    fn lost(&self, state: &State, index: usize) {
+        self.uncertain.store(true, Ordering::Release);
         let record = &state.journal.record;
 
         let peer = if index == 0 {
@@ -284,8 +305,7 @@ impl Job {
         index: usize,
         step: impl FnOnce(&mut super::Record, u64) -> Result<(), Error>,
     ) -> Result<bool, Error> {
-        if state.lost || state.journal.record.stop.is_some() || self.cancel.load(Ordering::Acquire)
-        {
+        if state.journal.record.stop.is_some() || self.cancel.load(Ordering::Acquire) {
             return Ok(false);
         }
 
@@ -309,6 +329,10 @@ impl Job {
 
                 if Instant::now() >= self.deadline || now >= record.deadline_ms {
                     record.stop = Some(Stop::Expired);
+                    return Ok(false);
+                }
+
+                if self.uncertain.load(Ordering::Acquire) {
                     return Ok(false);
                 }
 
@@ -360,10 +384,6 @@ impl Job {
         )?)
     }
 
-    fn expired(&self) -> Result<bool, Error> {
-        Ok(Instant::now() >= self.deadline || now_ms()? >= self.until)
-    }
-
     fn lock(&self) -> Result<MutexGuard<'_, State>, Error> {
         self.state
             .lock()
@@ -374,3 +394,6 @@ impl Job {
 fn unavailable(_: Error) -> Status {
     Status::Io("worker I/O failed".into())
 }
+
+#[cfg(test)]
+mod tests;

@@ -917,10 +917,26 @@ fn idle_retirement_and_admission_converge_on_one_successor() {
     finish(&mut f.client("tho daemon stop"), "");
 }
 
+fn advertised_protocol(f: &Fixture) -> u64 {
+    let mut socket =
+        std::os::unix::net::UnixStream::connect(f.root.path().join(".tho/daemon.sock")).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    socket
+        .write_all(b"{\"instance\":\"\",\"request\":\"hello\"}\n")
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(socket).read_line(&mut line).unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+    reply["Ready"]["protocol"].as_u64().unwrap()
+}
+
 #[test]
 fn incompatible_clients_only_replace_an_idle_verified_owner() {
     let f = fixture();
     let mut owner = f.serve("candidate");
+    assert_eq!(advertised_protocol(&f), 17);
     let receipt = f.json(&format!("{SUBMIT} --json"));
     let different = || {
         let mut c = f.client("tho daemon start");
@@ -954,9 +970,11 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
     let end = f.wait_state(id, "finished");
     finish(&mut different(), "");
     owner.exited();
+    assert_eq!(advertised_protocol(&f), 16);
     // A submission from the original client takes the owner back through the
     // same cooperative handoff. The already accepted work stays untouched.
     assert_eq!(f.json(&format!("{SUBMIT} --json")), receipt);
+    assert_eq!(advertised_protocol(&f), 17);
     assert_eq!(f.json(&format!("tho status {id} --json")), end);
     f.calls(&ALL);
     finish(&mut f.client("tho daemon stop"), "");

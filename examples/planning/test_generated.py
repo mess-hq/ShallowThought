@@ -474,6 +474,68 @@ class Retry(Case):
 
 
 class Recovery(Case):
+    def test_failed_cancel_checkpoint_closes_the_queue_but_keeps_the_receipt(self):
+        window = self.designed(1)
+        lab = self.lab
+        owner_before = lab.daemon("status").stdout
+        lab.mode("block-evaluator", SOL)
+        grant(window, pair_prompt(window))
+        lab.ready(SOL)
+        window.enter("l", "Evaluator · pending")
+        with lab.connection() as db:
+            db.execute("""
+                CREATE TRIGGER reject_cancel BEFORE UPDATE ON preparations
+                WHEN json_extract(CAST(NEW.body AS TEXT), '$.stop') = 'cancelled'
+                BEGIN SELECT RAISE(ABORT, 'offline cancellation checkpoint'); END
+            """)
+        window.enter("x", "Cannot confirm cancellation")
+        with lab.connection() as db:
+            db.execute("DROP TRIGGER reject_cancel")
+        lab.release(SOL)
+        interrupted = self.saved()
+        self.assertEqual(interrupted["stop"], "interrupted")
+        self.assertIsNotNone(interrupted["draft"])
+        self.assertIsNone(interrupted["products"]["second"])
+        window.enter("prepare checks", "Control author only")
+        window.enter("", "Cancelled")
+        self.assertEqual(self.spent(), (2, 0))
+        self.assertEqual(lab.daemon("status").stdout, owner_before)
+
+    def test_failed_send_checkpoint_releases_the_serial_slot_without_restart(self):
+        window = self.designed(1)
+        lab = self.lab
+        owner_before = lab.daemon("status").stdout
+        self.assertIn("daemon ready", owner_before)
+        pair_prompt(window)
+        choose(window, "planner", "claude-fable")
+        preview = window.enter("2", "allow these two calls")
+        # A successful prompt-free check is followed by a failed send
+        # transaction. Recording the unsent launch failure still works.
+        with lab.connection() as db:
+            db.execute("""
+                CREATE TRIGGER reject_send BEFORE UPDATE ON preparations
+                WHEN json_type(CAST(OLD.body AS TEXT), '$.attempt.sent_ms') = 'null'
+                 AND json_type(CAST(NEW.body AS TEXT), '$.attempt.sent_ms') = 'integer'
+                BEGIN SELECT RAISE(ABORT, 'offline send checkpoint'); END
+            """)
+        grant(window, preview)
+        until(lambda: (self.rows()[1][1]["attempt"] or {}).get("completion"))
+        with lab.connection() as db:
+            db.execute("DROP TRIGGER reject_send")
+        interrupted = self.saved()
+        self.assertEqual(interrupted["stop"], "interrupted")
+        self.assertIsNone(interrupted["attempt"]["sent_ms"])
+        completion = interrupted["attempt"]["completion"]
+        self.assertTrue(completion["preflight_confirmed"])
+        self.assertEqual(completion["message"], {"Err": "launch"})
+        self.assertIsNone(interrupted["products"]["second"])
+        self.assertEqual(self.spent(), (1, 1))
+        window.enter("evaluator checks", "only the missing evaluator author")
+        window.enter("prepare checks", "Evaluator author only")
+        window.enter("", "Cancelled")
+        self.assertEqual(self.spent(), (1, 1))
+        self.assertEqual(lab.daemon("status").stdout, owner_before)
+
     def reject_evaluator_receipt(self):
         # Refuse only the evaluator's attempted receipt. The other call can
         # still write its own disposition and the owner can reconcile.
@@ -576,11 +638,22 @@ class Recovery(Case):
                 self.assertEqual(self.spent(), (1 + parallel, parallel - 1))
                 status = window.enter("evaluator checks", "No counted draft")
                 self.assertIn("only the missing evaluator author", status)
+                self.assertIn("Evaluator · draft received · historical only, not counted", status)
+                self.assertNotIn("Historical ·", status)
+                window.enter("evaluator 2 source", "Historical · it arrived after its call was stopped")
                 if parallel == 1:
                     self.assertIsNone(pair["products"]["second"])
                 else:
                     self.assertIn("4 proposed", status)
                     self.assertFalse(pair["products"]["second"]["late"])
+                    views = ("contract", "controls", "blind", "history", "2 history")
+                    for part in views:
+                        view = window.enter(f"evaluator {part}", "For approved plan")
+                        self.assertNotIn("Historical ·", view)
+                    confirm(window, "withdraw")
+                    for part in views:
+                        window.enter(f"evaluator {part}", "Historical ·")
+                    self.assertEqual(self.spent(), (3, 1))
                 window.close()
                 lab.stop()
 

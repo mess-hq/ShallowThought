@@ -211,8 +211,18 @@ impl Review {
         lines.join("\n")
     }
 
-    /// Whether the approval behind this record stands right now.
+    // A late draft can share a preparation with timely controls. Only
+    // the individual draft view should describe that draft as unusable.
     pub(super) fn standing(&self, record: &Record) -> String {
+        if record.draft.is_some() && !record.counted() && record.basis.loss(self).is_none() {
+            return "Historical · it arrived after its call was stopped. It can never be used."
+                .into();
+        }
+
+        self.approval_standing(record)
+    }
+
+    pub(super) fn approval_standing(&self, record: &Record) -> String {
         let basis = &record.basis;
 
         if let Some(loss) = basis.loss(self) {
@@ -220,11 +230,6 @@ impl Review {
                 "Historical · {}. Kept for reading. It can never be used again.",
                 loss.describe()
             );
-        }
-
-        if record.draft.is_some() && !record.counted() {
-            return "Historical · it arrived after its call was stopped. It can never be used."
-                .into();
         }
 
         format!("For approved plan v{} · {}", basis.revision, basis.decision)

@@ -36,7 +36,7 @@ impl Record {
                 self.inputs.id,
                 self.grant.name
             ),
-            review.standing(self),
+            review.approval_standing(self),
             format!("Grant inputs SHA-256 {}", self.grant.inputs_sha256),
             format!(
                 "Plan revision SHA-256 {} · assessment SHA-256 {}",

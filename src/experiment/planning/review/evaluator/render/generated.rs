@@ -10,10 +10,7 @@ use super::{
     },
     Part, Record, Review, Stage, count, diagnostic,
 };
-use crate::experiment::planning::{
-    record::Stop,
-    render::{field, quote},
-};
+use crate::experiment::planning::render::{field, quote};
 
 impl Review {
     pub(super) fn generated_read(&self, record: &Record, part: Part, numbered: bool) -> String {
@@ -24,6 +21,19 @@ impl Review {
             return damaged().to_string();
         };
         let history = History::of(prefix, &record.basis);
+
+        if matches!(part, Part::Source | Part::References | Part::Summary) {
+            let selected = if numbered && record.draft.is_some() {
+                Some(record)
+            } else {
+                history.evaluator
+            };
+
+            if let Some(draft) = selected {
+                return self.read_draft(draft, part);
+            }
+        }
+
         let mut lines = self
             .preparations
             .problem
@@ -31,7 +41,7 @@ impl Review {
             .map(|reason| diagnostic(reason, 512))
             .into_iter()
             .collect::<Vec<_>>();
-        lines.push(self.standing(record));
+        lines.push(self.approval_standing(record));
 
         match part {
             Part::Contract => lines.extend(contract(&history)),
@@ -50,19 +60,6 @@ impl Review {
                         .unwrap_or_else(|e| e.to_string()),
                     None => "No proposed controls received for this interface.".into(),
                 });
-            }
-            Part::Source | Part::References | Part::Summary => {
-                let selected = if numbered && record.draft.is_some() {
-                    Some(record)
-                } else {
-                    history.evaluator
-                };
-
-                if let Some(draft) = selected {
-                    lines.push(self.read_draft(draft, part));
-                } else {
-                    lines.extend(self.progress(record, &history, prefix));
-                }
             }
             _ => lines.extend(self.progress(record, &history, prefix)),
         }
@@ -144,7 +141,7 @@ impl Review {
             return "Type evaluator history to inspect the saved preparations.";
         }
 
-        if record.outstanding() && (self.offline || record.stop == Some(Stop::Uncertain)) {
+        if self.preparations.unsettled(self.offline) == Some(&record.inputs.id) {
             return "Type A after accounting for all outstanding processes and costs.";
         }
 

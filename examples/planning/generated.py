@@ -151,6 +151,11 @@ def inspect_wire(lab, proposal, offset, designer, pair, inspection):
         assert request["corrections"] == [CORRECTION] and request["revision"] == 2
         assert request["methodology_limits"] == "A passing example leaves the universal claim open."
         assert len(request["references"]) == 4
+        if role == "contract_designer":
+            assert "units of at most 64 UTF-8 bytes" in request["instructions"]
+        if role == "control_author":
+            for bound in ("1–128 observations", "1024 elements", "1024 UTF-8 bytes"):
+                assert bound in request["instructions"]
         for marker in ("REVIEW_ONLY", "CONTROL_ONLY", "SOURCE_ONLY", "PRIVATE_ACCOUNT",
                        "UNSELECTED", str(lab.base), "first_party", "thread_id"):
             assert marker.encode() not in raw + schema

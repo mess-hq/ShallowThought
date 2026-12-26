@@ -34,9 +34,11 @@ pub(super) const DESIGN: &str = "\
     description and a missing-data rule. required means every row must contain it. \
     Distinguish absence from zero. Use signed 64-bit integers. Define 1–32 named checks \
     with acyclic dependencies, meanings of holds, fails and blocked, citation rules \
-    and up to 16 integer quantities with units per check. Name the collector's duties \
-    and limits of inference. In covers, assign every supplied reference to at least \
-    one check or duty. Use simple identifiers up to 64 ASCII letters, digits, - and _. \
+    and up to 16 integer quantities per check. Use single-line field and quantity \
+    units of at most 64 UTF-8 bytes with no tabs. Name 1–32 collector duties and \
+    the limits of inference. In covers, give each check and duty at least one \
+    approved reference and cover every supplied reference. Use simple identifiers \
+    of up to 64 ASCII letters, digits, - and _. \
     If the plan lacks a decision, return inability with the smallest missing fact. \
     Return only the version 1 schema object, at most 32 KiB and 4096 bytes per text.";
 
@@ -47,16 +49,19 @@ pub(super) const CONTROLS: &str = "\
     success, a plausible counterexample and ambiguous or missing evidence. Use unique \
     simple identifiers up to 64 ASCII letters, digits, - and _. Give reasons, a declared \
     target, exact whole quotes at the supplied references and synthetic observations \
-    following the guide. For each case propose every declared check exactly once with \
+    following the guide. Use 1–128 observations per case, at most 1024 elements \
+    per list and at most 1024 UTF-8 bytes per text value, including list elements. \
+    For each case propose every declared check exactly once with \
     state, observation IDs and all applicable signed integer quantities in their exact \
     units. Give no quantities when blocked. These answers are provisional. \
     Encode suite as one JSON string containing a version 1 object with exactly \
-    version and cases. Each cases entry has exactly id, reason, target, exercises, \
-    input and expected. exercises is an array of {plan, quote} objects. plan is \
-    the reference path. input is a version 1 object with an observations array \
-    using the exact guide fields. expected is an array of {name, state, observations, \
-    quantities} objects. observations lists the cited IDs. quantities lists \
-    {name, value, unit} objects. Use [] for no quantities. Return inability with \
+    version and cases. Each entry in the cases array has exactly id, reason, target, \
+    exercises, input and expected. For exercises give an array of {plan, quote} \
+    objects with the reference path in plan. For input give a version 1 object \
+    with an observations array using the exact guide fields. For expected give \
+    an array of {name, state, observations, quantities} objects. List the cited IDs \
+    in observations and {name, value, unit} objects in quantities. Use [] for no \
+    quantities. Return inability with \
     the smallest missing fact if needed. Return only the version 1 schema object, \
     at most 32 KiB including JSON escaping and 4096 bytes per reason.";
 

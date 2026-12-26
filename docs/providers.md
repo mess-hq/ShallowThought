@@ -498,7 +498,8 @@ accepts a version 1 response. The [host](../src/experiment/planning/review/evalu
 checks 1–32 unique fields beside `id`, with signed integer, boolean,
 text or homogeneous list types. Required fields occur on every row.
 Missing optional values remain absent. Each field has a unit and a
-missing-data rule. The 1–32 checks describe dependencies, all three
+missing-data rule. Field and quantity units use at most 64 UTF-8 bytes
+on one line, without tabs. The 1–32 checks describe dependencies, all three
 states, citations and up to 16 integer quantities with units. Dependencies
 must resolve without cycles. Each comparison's `hold_fixed`, `measure`
 and `correctness` and the plan's `stop` need at least one check or
@@ -532,11 +533,14 @@ The owner checks authority, history, assignments and time again before
 disclosure, including after a private login check, and at settlement.
 Waiting to acquire the journal writer and verify the approval consumes
 the same deadline. No transaction spans a provider wait. Cancellation,
-expiry or owner loss stops queued work. If the owner cannot save a
-receipt it closes both disclosure gates before releasing the lock.
-A sibling that has already received its prompt can still finish.
-An unaccounted attempt keeps the slot. A late
-reply or possible charge stays visible. A refused sibling leaves a
+expiry or owner loss stops queued work. A collection failure signals
+uncertainty even while the other author waits for the journal writer.
+The owner checks this signal before recording delivery. If it cannot
+save a receipt, it closes both disclosure gates before releasing the
+lock. A sibling that already received its prompt can still finish.
+The owner reconciles unsent reservations after a failed send or
+cancellation checkpoint. An unaccounted attempt keeps the slot.
+A late reply or possible charge stays visible. A refused sibling leaves a
 counted result intact. After settlement and any accounting, one missing
 role can receive a fresh grant. Use `agents` to explicitly change its
 recipient. Nothing automatically retries or switches providers.
@@ -569,8 +573,9 @@ string. The 32 KiB ceiling includes JSON escaping. The
 passes that original case JSON through `Suite` and the existing expected
 answer parser, then checks 3–16 cases against the frozen field dictionary
 and exact approved quotes. The 1–128 observations per case have unique IDs.
-Lists hold at most 1,024 values. Invalid cases are never dropped or
-repaired. A wrong claim can still fit the contract. Neither the registry
+Lists hold at most 1,024 values. Each observation text value uses at
+most 1,024 UTF-8 bytes, including values within lists. Invalid cases are
+never dropped or repaired. A wrong claim can still fit the contract. Neither the registry
 nor the test-only simulation accepts generated proposals.
 
 `evaluator controls` displays the private reply explicitly.
@@ -938,6 +943,9 @@ effort damaged. Nothing is lost. Return to the newer build or use a fresh
 Protocol 16 adds the evaluator request version and public binding to the
 transient preparation submission. A v1 draft remains readable with the
 new build. Use this build or a later compatible one for v2 history.
+Protocol 17 adds the generated terms and both author assignments to
+that submission. Use a protocol 17 build or a later compatible one for
+v3 history. The v1 and v2 journal encodings are unchanged.
 Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of

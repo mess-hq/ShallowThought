@@ -77,7 +77,7 @@ fn suite(request: &Request) -> Value {
     json!({"version":1,"cases":rows})
 }
 
-fn designed() -> Lab {
+pub(in super::super) fn designed() -> Lab {
     let lab = approved();
     let (mut journal, request) = admit(&lab, &permit(&lab, Stage::Design)).unwrap();
     begin(&mut journal);

@@ -164,7 +164,7 @@ impl Design {
 
             if !valid {
                 return Err(invalid_reply(
-                    "unknown, missing or mistyped observation field",
+                    "unknown, missing or mistyped observation field, invalid ID or value over the synthetic limits",
                 ));
             }
         }
