@@ -14,6 +14,7 @@ from contract import (
 )
 from decoder import decode
 from guest import BINARY, PI, TRACER
+from observer import Observer
 from run import ARCHIVE, IMAGE, docker, evaluate, sequence
 from service import PATH, PROPOSAL, Recorder, approved, expected_headers, reply, wire_choices
 
@@ -258,31 +259,34 @@ class Controls(unittest.TestCase):
                 self.assertTrue(trial["problems"])
 
     def test_setup_timeout_and_dispatch_timeout_have_distinct_dispositions(self):
-        for timeout in ("context", "create", "start"):
+        for failure in ("context", "create", "create-error", "bad-id", "non-utf8", "start"):
             calls = []
 
             def command(argv, **kwargs):
                 step = argv[1] if argv[1] == "context" else argv[3]
                 calls.append(step)
-                if step == timeout:
+                if step == failure:
                     raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-                if step == "rm":
+                if step == "rm" or (step == "create" and failure == "create-error"):
                     raise subprocess.CalledProcessError(1, argv)
-                output = b"unix:///fixture" if step == "context" else b"fixture"
+                output = b"unix:///fixture" if step == "context" else b"f" * 64
+                if step == "create":
+                    output = {"bad-id": b"not-an-id", "non-utf8": b"\xff"}.get(failure, output)
                 return subprocess.CompletedProcess(argv, 0, output)
 
             report = {"trials": [], "unrun": list(CASES)}
             with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", side_effect=command):
                 root = Path(tmp)
                 sequence(report, lambda case: docker(root / "lab", case, root))
-                if timeout != "start":
+                if failure != "start":
                     self.assertNotIn("start", calls)
                     self.assertEqual(report["verdict"], "BLOCKED")
                     self.assertEqual(report["unrun"], list(CASES))
                     self.assertEqual(report["trials"], [])
-                    if timeout == "create":
+                    if failure != "context":
+                        self.assertEqual(calls, ["context", "create", "rm"])
                         self.assertEqual(report["problems"], ["guest cleanup unconfirmed"])
-                        self.assertEqual(report["stage"], "guest creation timed out")
+                        self.assertIn("guest creation", report["stage"])
                     else:
                         self.assertEqual(report["stage"], "local Docker context")
                 else:
@@ -292,6 +296,58 @@ class Controls(unittest.TestCase):
                     self.assertEqual(report["unrun"], list(CASES[1:]))
                     self.assertEqual(report["trials"][0]["problems"],
                                      ["watchdog expired", "guest cleanup unconfirmed"])
+
+    def test_no_handoff_to_an_executable_that_failed_to_start(self):
+        raw = capture(Recorder("valid"))
+        raw.update(stdout="", stderr=b"fixture refused".hex(), exit=1, read_bytes=0)
+        refused = f'execve("{PI}", [], []) = -1 EACCES (Permission denied)\n+++ exited with 1 +++\n'
+        started = f'execve("{PI}", [], []) = 0\n+++ exited with 1 +++\n'
+        for traces in [[refused], [started], [refused, 'execve("/helper", [], []) = 0\n']]:
+            report = {"trials": [], "unrun": list(CASES)}
+            sequence(report, lambda _: {**raw, "traces": traces})
+            if traces == [refused]:
+                self.assertEqual(report["verdict"], "BLOCKED")
+                self.assertEqual(report["stage"], "Pi executable refused")
+                self.assertEqual(report["unrun"], list(CASES))
+                self.assertEqual(report["trials"], [])
+            else:
+                self.assertEqual(report["verdict"], "HOLD")
+                self.assertEqual(report["unrun"], list(CASES[1:]))
+        wire = Recorder("valid")
+        list(wire.receive(1, "A", http()))
+        conflicting = capture(wire)
+        conflicting["traces"] = [conflicting["traces"][0].replace('= 0', '= -1 EACCES', 1)]
+        self.assertIn("unexpected process count", evaluate("valid", conflicting)["problems"])
+
+    def test_wait_timeout_preserves_the_original_failure(self):
+        observer = Observer("valid")
+        self.addCleanup(observer.close)
+
+        def expire(*_):
+            observer.faults.update(["turn expired", "forced cleanup"])
+
+        # No process, signal or host process table. Model an unreaped group
+        # after the guest deadline and a subsequent successful host teardown.
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch("subprocess.Popen") as spawn,
+              patch("os.killpg", side_effect=ProcessLookupError),
+              patch.object(observer.events, "register"),
+              patch.object(observer, "drain", side_effect=expire),
+              patch.object(Path, "glob", return_value=[])):
+            child = spawn.return_value
+            child.returncode = None
+            child.wait.side_effect = subprocess.TimeoutExpired("fixture", 3)
+            raw = observer.measure(["fixture"], frame(), Path(tmp))
+            child.wait.assert_called_once_with(timeout=3)
+        report = {"trials": [], "unrun": list(CASES)}
+        sequence(report, lambda _: raw)
+        self.assertEqual(report["verdict"], "HOLD")
+        self.assertEqual(report["unrun"], list(CASES[1:]))
+        trial, = report["trials"]
+        self.assertIsNone(trial["exit"])
+        self.assertIsNone(trial["counts"]["starts"])
+        for problem in ("turn expired", "forced cleanup", "cleanup unconfirmed"):
+            self.assertIn(problem, trial["problems"])
 
     def test_in_process_tool_success_stops_the_sequence_with_one_post(self):
         def observe(case):

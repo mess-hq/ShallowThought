@@ -104,9 +104,11 @@ Budget up to four fresh synthetic turns in order, stopping at the first
 violation. Exit 0 means the controls alone passed. Exit 1 means HOLD.
 Exit 2 means BLOCKED, including if the image, pinned files, isolation or
 observation controls are missing. Check `stage` for the prerequisite.
-Setup timeouts leave the case unrun. After dispatch, a watchdog timeout
-gives HOLD even if cleanup also fails. An incomplete trace leaves exact
-process counts unknown. The report retains lower bounds and fails on
+Setup timeouts and confirmed executable refusals leave the case unrun.
+Passing stdin to the tracer alone does not prove delivery to Pi. After
+dispatch, a watchdog timeout gives HOLD even if cleanup also fails.
+An incomplete trace leaves exact process counts unknown. The report
+retains lower bounds and fails on
 any observed extra start, blocked traffic or extra POST. Four clean cases
 would require the rest of the matrix before a decision.
 Each invocation retains its summary and raw captures in a new private

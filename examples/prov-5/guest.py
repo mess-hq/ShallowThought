@@ -62,7 +62,7 @@ def run(progress):
         result = check_controls(observer, case == "controls")
         if case != "controls":
             progress["stage"] = "executable digest and private configuration"
-            if digest(Path(PI).read_bytes()) != BINARY:
+            if not os.access(PI, os.X_OK) or digest(Path(PI).read_bytes()) != BINARY:
                 raise RuntimeError("unapproved executable")
             for root in ENV.values():
                 Path(root).mkdir(parents=True, mode=0o700)
@@ -73,8 +73,12 @@ def run(progress):
                 raise RuntimeError("working directory not empty")
             approval = json.loads(Path("/lab/approved.json").read_bytes())
             stdin = authorize(approval, agent)
-            progress["stage"] = "measurement"
-            result = observer.measure([PI, *ARGV], stdin, Path("/tmp"))
+            progress["stage"] = "Pi tracer setup"
+            try:
+                result = observer.measure([PI, *ARGV], stdin, Path("/tmp"))
+            finally:
+                if any(h["executable"] == PI for h in observer.handoffs):
+                    progress.update(stage="measurement", faults=sorted(observer.faults))
         result["kernel"] = platform.release()
         result["python"] = platform.python_version()
         return result
@@ -89,5 +93,5 @@ if __name__ == "__main__":
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         # Distinguish refusal before admission from a lost observation after
         # dispatch. Only publish a fixed stage label, never exception text.
-        observation = {"unavailable": progress["stage"]}
+        observation = {"unavailable": progress["stage"], "faults": progress.get("faults", [])}
     sys.stdout.buffer.write(encode(observation))

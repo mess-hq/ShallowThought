@@ -23,6 +23,7 @@ def process_observations(traces, executable):
     """One trace per thread avoids interleaved unfinished/resumed syscall lines."""
     counts = dict.fromkeys(TRACE_COUNTS, 0)
     complete = True
+    refused = False
     for trace in traces:
         if not re.search(r"\+\+\+ (exited with|killed by) .* \+\+\+\n$", trace):
             complete = False
@@ -34,6 +35,8 @@ def process_observations(traces, executable):
                     counts["starts"] += 1
                 else:
                     counts["helpers"] += 1
+            elif line.startswith(f'execve("{executable}",') and "= -1 " in line:
+                refused = True
             elif line.startswith(("clone(", "clone3(", "fork(", "vfork(")):
                 if "CLONE_THREAD" not in line and re.search(r"= [1-9]\d*$", line):
                     # A fork without an exec is still a helper. Record both
@@ -54,7 +57,8 @@ def process_observations(traces, executable):
                 counts["socket_denials"] += 1
             elif line.startswith(("listen(", "bind(")) and "= -1" in line:
                 counts["denied"] += 1
-    return counts, complete and counts["starts"] > 0
+    # A complete failed exec proves zero launches. Silence cannot.
+    return counts, complete and (refused or counts["starts"] > 0)
 
 
 def starts(traces, executable):
@@ -153,16 +157,32 @@ class Observer:
                 for pipe in self.streams:
                     self.events.register(getattr(proc, pipe), selectors.EVENT_READ, ("stream", pipe))
                 self.drain(proc, started + 45)
+            except (OSError, ValueError):
+                self.faults.add("incomplete capture")
             finally:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                     self.faults.add("surviving group")
                 except ProcessLookupError:
                     pass
-                proc.wait(timeout=3)
+                except OSError:
+                    self.faults.add("cleanup unconfirmed")
+                try:
+                    proc.wait(timeout=3)
+                except (OSError, subprocess.TimeoutExpired):
+                    # Keep the original expiry or overflow even if host
+                    # teardown must finish removing the process group.
+                    self.faults.add("cleanup unconfirmed")
             consumed = prompt.tell()
 
-        traces = [p.read_text(errors="replace") for p in sorted(directory.glob("trace.*"))]
+        traces = []
+        for path in sorted(directory.glob("trace.*")):
+            try:
+                traces.append(path.read_text(errors="replace"))
+            except OSError:
+                traces.append("")
+        if proc.returncode is None:
+            traces.append("")  # Still running when the observation ended.
         if any(self.recorder.pending.values()):
             self.faults.add("partial HTTP request")
         if any(p.name != "1" for p in Path("/proc").glob("[0-9]*")):

@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -78,8 +79,8 @@ def docker(root, case, private):
         except (OSError, subprocess.SubprocessError):
             result.setdefault("faults", []).append("guest cleanup unconfirmed")
 
-    # A lost create response can leave a stopped guest. Retain its unique
-    # name privately so teardown can be reconciled even without the ID.
+    # A lost or malformed create response can leave a stopped guest. Retain
+    # its unique name privately so cleanup never relies on a partial ID.
     name = "prov5-" + secrets.token_hex(16)
     (private / f"{case}.container").write_text(name + "\n")
     try:
@@ -92,12 +93,14 @@ def docker(root, case, private):
             "--mount", f"type=bind,source={root},target=/lab,readonly", "--entrypoint=/usr/bin/env",
             IMAGE, "-i", "/usr/local/bin/python", "-B", "-s", "/lab/prov-5/guest.py", case,
             reserve=5).decode().strip()
-    except subprocess.TimeoutExpired:
-        result = {"unavailable": "guest creation timed out"}
+        if not re.fullmatch(r"[0-9a-f]{64}", cid):
+            raise ValueError("missing container ID")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        stage = ("guest creation timed out" if isinstance(error, subprocess.TimeoutExpired)
+                 else "guest creation with pinned image")
+        result = {"unavailable": stage}
         cleanup(name, result)
         return result
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return {"unavailable": "guest creation with pinned image"}
 
     # Only an attached start can reach Pi. Keep timeouts and cleanup faults
     # together even when a guest cannot return its measurement.
@@ -105,7 +108,10 @@ def docker(root, case, private):
     try:
         data = command("start", "-a", cid, reserve=4)
         (private / f"{case}.json").write_bytes(data)
-        result = strict(data)
+        observation = strict(data)
+        if not isinstance(observation, dict) or {"unavailable", "traces"}.isdisjoint(observation):
+            raise ValueError("missing observation")
+        result = observation
     except subprocess.TimeoutExpired:
         result["faults"] = ["watchdog expired"]
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
@@ -122,12 +128,17 @@ def evaluate(case, raw):
     seen, complete = process_observations(raw["traces"], PI)
     counts = seen.copy() if complete else dict.fromkeys(seen)
     rows = raw["requests"]
+    # Passing a file to the tracer is not a Pi handoff when the kernel
+    # refused exec. Never let this exception hide a helper or wire effect.
+    if (not problems and not any(seen.values()) and not rows and not raw["stdout"]
+            and raw["read_bytes"] == 0 and raw["handoffs"] in ([], [digest(frame())])):
+        return {"unavailable": "Pi executable refused" if complete else "measurement"}
     counts.update(handoffs=len(raw["handoffs"]), discovery=sum(r["method"] == "GET" for r in rows),
                   inference=sum(r["method"] == "POST" for r in rows),
                   B=sum(r["listener"] == "B" for r in rows))
     stdout, stderr = bytes.fromhex(raw["stdout"]), bytes.fromhex(raw["stderr"])
     decoded = decode(stdout, stderr, raw["exit"], frame())
-    if seen["starts"] > 1 or seen["helpers"] or seen["forks"]:
+    if counts["starts"] == 0 or seen["starts"] > 1 or seen["helpers"] or seen["forks"]:
         problems.append("unexpected process count")
     # A positional read need not advance the shared file offset. Count the
     # seekable descriptor transfer, then prove the bytes independently at A.
@@ -198,11 +209,12 @@ def sequence(report, observe):
     """Evaluate each observation before permitting the next launch."""
     for case in CASES:
         report["stage"] = case
-        observation = observe(case)
-        if "unavailable" in observation:
-            report.update(stage=observation["unavailable"], verdict="BLOCKED")
-            faults = observation.get("faults", [])
-            if observation["unavailable"] == "measurement":
+        raw = observe(case)
+        result = raw if "unavailable" in raw else evaluate(case, raw)
+        if "unavailable" in result:
+            report.update(stage=result["unavailable"], verdict="BLOCKED")
+            faults = result.get("faults", [])
+            if result["unavailable"] == "measurement":
                 report["unrun"].remove(case)
                 report["trials"].append({"case": case, "counts": None, "problems": faults})
                 if faults:
@@ -210,7 +222,6 @@ def sequence(report, observe):
             elif faults:
                 report["problems"] = faults
             return
-        result = evaluate(case, observation)
         report["trials"].append(result)
         report["unrun"].remove(case)
         if result["problems"]:
