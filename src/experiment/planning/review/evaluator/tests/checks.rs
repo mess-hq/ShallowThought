@@ -45,7 +45,7 @@ fn design() -> Value {
     })
 }
 
-fn cases(request: &Request) -> Value {
+pub(in super::super) fn cases(request: &Request) -> Value {
     json!({"kind":"controls","suite":suite(request).to_string()})
 }
 

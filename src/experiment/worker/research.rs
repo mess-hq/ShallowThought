@@ -26,6 +26,8 @@ use crate::experiment::{investigation::research::FailureKind, private_dir, proce
 pub(in crate::experiment) struct Workspace<'a> {
     desk: Desk<'a>,
     invocation: Invocation,
+    #[cfg(test)]
+    pub after_rewind: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl<'a> Workspace<'a> {
@@ -48,6 +50,8 @@ impl<'a> Workspace<'a> {
                 input,
             },
             invocation,
+            #[cfg(test)]
+            after_rewind: None,
         })
     }
 
@@ -55,6 +59,11 @@ impl<'a> Workspace<'a> {
         let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
         self.desk.input.write_all(&bytes)?;
         self.desk.input.rewind()?;
+
+        #[cfg(test)]
+        if let Some(pause) = self.after_rewind.take() {
+            pause();
+        }
 
         match self.invocation {
             Invocation::Direct(command) => {

@@ -36,6 +36,8 @@ const WATCH: Duration = Duration::from_secs(1);
 struct State {
     journal: Journal,
     watched: Instant,
+    #[cfg(test)]
+    after_rewind: Option<Box<dyn FnOnce() + Send>>,
 }
 
 pub(in crate::experiment::planning) struct Job {
@@ -82,6 +84,8 @@ impl Job {
             state: Mutex::new(State {
                 journal,
                 watched: start,
+                #[cfg(test)]
+                after_rewind: None,
             }),
             uncertain: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
@@ -199,9 +203,13 @@ impl Job {
         // Hold the lock across the spawn. No cancellation can then fall
         // between the saved intent and the process it describes.
         let started = Instant::now();
-        let child = self
-            .workspace(launch, request.schema)
-            .and_then(|w| w.start(request));
+        let workspace = self.workspace(launch, request.schema);
+        #[cfg(test)]
+        let workspace = workspace.map(|mut w| {
+            w.after_rewind = state.after_rewind.take();
+            w
+        });
+        let child = workspace.and_then(|w| w.start(request));
         drop(state);
 
         let model = runtime.live().map_or("unknown", |live| live.model);

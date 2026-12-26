@@ -1,5 +1,7 @@
 //! Unsent work must see a sibling's lost cleanup even while the SQLite
-//! writer is busy. Inject the collection error without any process.
+//! writer is busy or the worker is staging its input.
+
+mod staging;
 
 use std::fs;
 
@@ -25,6 +27,20 @@ enum Delivery {
 }
 
 fn pair(lab: &Lab, owner: &HomeLock, delivery: Delivery) -> Job {
+    let job = begin_first(lab, owner, delivery);
+
+    if delivery == Delivery::AfterLogin {
+        let mut state = job.lock().unwrap();
+        assert!(
+            job.pass(&mut state, 1, |r, now| r.begin_at(1, now))
+                .unwrap()
+        );
+    }
+
+    job
+}
+
+fn begin_first(lab: &Lab, owner: &HomeLock, delivery: Delivery) -> Job {
     let path = lab.home.join("environment.toml");
     let mut operator = fs::read_to_string(&path).unwrap();
     operator.push_str(
@@ -84,16 +100,12 @@ research_pool = "research"
     .unwrap();
     assert!(job.parallel);
 
-    let begun = if delivery == Delivery::Direct { 1 } else { 2 };
-
-    for index in 0..begun {
-        let mut state = job.lock().unwrap();
-        assert!(
-            job.pass(&mut state, index, |r, now| r.begin_at(index, now))
-                .unwrap()
-        );
-    }
-
+    let mut state = job.lock().unwrap();
+    assert!(
+        job.pass(&mut state, 0, |r, now| r.begin_at(0, now))
+            .unwrap()
+    );
+    drop(state);
     job
 }
 
@@ -102,7 +114,7 @@ fn wait_for(observed: impl Fn() -> bool) {
 
     while !observed() {
         assert!(Instant::now() < until, "owner did not reach the barrier");
-        thread::sleep(Duration::from_millis(1));
+        thread::yield_now();
     }
 }
 
@@ -157,8 +169,8 @@ fn cleanup_loss_during_a_writer_wait_blocks_the_pending_login() {
     assert!(planning::idle(&db).unwrap());
 }
 
-// Stop at the last handoff to the worker. Neither a login nor a direct
-// command may actually run in this test.
+// Isolate the two post-commit checks. The staging tests also drive
+// the worker all the way through launch and collection.
 fn handoff(job: &Job, delivery: Delivery) -> Result<(), Status> {
     match delivery {
         Delivery::AfterLogin => job.send(1).map(drop),
@@ -174,37 +186,50 @@ fn handoff(job: &Job, delivery: Delivery) -> Result<(), Status> {
     }
 }
 
+fn release(job: &Job, lose_peer: bool, resume: impl FnOnce()) {
+    thread::scope(|scope| {
+        let first = lose_peer.then(|| {
+            let failed =
+                scope.spawn(|| job.settle(0, Instant::now(), Err(invalid("cleanup unknown"))));
+            // Joining now would wait on the mutex still held by the worker.
+            wait_for(|| job.uncertain.load(Ordering::Acquire));
+            failed
+        });
+        assert!(!job.cancel.load(Ordering::Acquire));
+        assert!(Instant::now() < job.deadline);
+        resume();
+
+        if let Some(first) = first {
+            assert!(first.join().unwrap().is_err());
+        }
+    });
+}
+
+fn release_commit(job: &Job, reader: &Connection, observer: &Connection, lose_peer: bool) {
+    // Our read permits BEGIN IMMEDIATE. New readers are locked out
+    // only once the writer needs an exclusive lock to finish.
+    observer.busy_timeout(Duration::ZERO).unwrap();
+    wait_for(|| {
+        observer
+            .query_row("SELECT id FROM preparations LIMIT 1", [], |_| Ok(()))
+            .is_err_and(|e| e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy))
+    });
+    release(job, lose_peer, || reader.execute_batch("COMMIT").unwrap());
+}
+
 fn commit_wait(delivery: Delivery, lose_peer: bool) {
     let lab = designed();
     let owner = HomeLock::held(&lab.home);
     let job = pair(&lab, &owner, delivery);
     let reader = lab.db();
     let observer = lab.db();
-    observer.busy_timeout(Duration::ZERO).unwrap();
     reader
         .execute_batch("BEGIN; SELECT id FROM preparations;")
         .unwrap();
     let started = Instant::now();
     let result = thread::scope(|scope| {
         let control = scope.spawn(|| handoff(&job, delivery));
-        // Our read permits BEGIN IMMEDIATE. New readers are locked out
-        // only once the writer needs an exclusive lock to finish.
-        wait_for(|| {
-            observer
-                .query_row("SELECT id FROM preparations LIMIT 1", [], |_| Ok(()))
-                .is_err_and(|e| e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy))
-        });
-        let first = lose_peer.then(|| {
-            let failed = scope.spawn(|| job.settle(0, started, Err(invalid("cleanup unknown"))));
-            wait_for(|| job.uncertain.load(Ordering::Acquire));
-            failed
-        });
-        reader.execute_batch("COMMIT").unwrap();
-
-        if let Some(first) = first {
-            assert!(first.join().unwrap().is_err());
-        }
-
+        release_commit(&job, &reader, &observer, lose_peer);
         control.join().unwrap()
     });
     let saved = lab.read();

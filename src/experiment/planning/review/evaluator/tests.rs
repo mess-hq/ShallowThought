@@ -81,7 +81,7 @@ fn run(lab: &Lab, reply: ReadOnlyReply) -> String {
     journal.record.inputs.id
 }
 
-fn reply(answer: &Value) -> ReadOnlyReply {
+pub(super) fn reply(answer: &Value) -> ReadOnlyReply {
     ReadOnlyReply {
         preflight_confirmed: None,
         status: Status::Exit(0),
@@ -103,7 +103,7 @@ fn wrapped(answer: &Value) -> String {
     json!({"version":1,"answer":answer}).to_string()
 }
 
-fn draft() -> Value {
+pub(super) fn draft() -> Value {
     json!({
         "kind":"evaluator", "source":SOURCE,
         "checks":"Compare the first item each reader saw.",
