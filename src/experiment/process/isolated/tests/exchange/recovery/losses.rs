@@ -90,35 +90,47 @@ fn a_spent_deadline_cannot_be_refilled_by_reopening() {
     assert!(starts(dir).is_empty());
 }
 
-#[test]
-fn losing_the_artifact_after_the_build_cannot_restart_the_budget() {
-    let root = new_slot();
-    let dir = root.path();
+fn interrupt_after_build(dir: &Path, prefix: &str) -> Snapshot {
     let (host, _root) = fixture(dir, &correct());
-    let evidence = assignment(&host, &THREE, "x");
+    let evidence = assignment(&host, &THREE, prefix);
     let manifest = evidence.frozen(&host.selection(), &host.source).unwrap();
+    let build = format!("{prefix}-build");
 
     let lost = execute(dir, host, evidence, |point| match point {
-        Point::Recorded(BUILD) => Err(Error::Interrupted),
+        Point::Recorded(id) if id == build => Err(Error::Interrupted),
         _ => Ok(()),
     });
 
     assert!(matches!(lost, Err(Error::Interrupted)));
     let saved = Snapshot::inspect(dir).unwrap();
+    assert!(!saved.damaged);
+    let check = saved.current().unwrap();
+    assert_eq!(check.frozen(), manifest);
+    assert_eq!(check.ids[0], build);
+    assert_eq!(check.records.len(), 1);
+    assert_eq!(check.observed(0), Some("completed · record verified"));
+    assert!(check.bundle.is_none() && check.held());
+    saved
+}
+
+fn confirm(dir: &Path, tip: &journal::Tip) -> Result<()> {
+    Writer::open(dir)?.reconcile(tip, SimulatedCleanup::Confirmed)
+}
+
+#[test]
+fn losing_the_artifact_after_the_build_cannot_restart_the_budget() {
+    let root = new_slot();
+    let dir = root.path();
+    let saved = interrupt_after_build(dir, "x");
     let check = saved.current().unwrap();
     assert_eq!(check.groups, [starts(dir)]);
     assert_eq!(check.groups[0].len(), 2);
-    assert_eq!(check.records.len(), 1);
-    assert!(check.bundle.is_none() && check.held());
     assert!(saved.trace().contains("x-trial-1 · never started"));
     assert!(matches!(run(dir, &THREE, "x"), Err(Error::Held)));
     assert!(matches!(run(dir, &THREE, "y"), Err(Error::Held)));
 
     for _ in 0..2 {
-        Writer::open(dir)
-            .unwrap()
-            .reconcile(&saved.tip, SimulatedCleanup::Confirmed)
-            .unwrap();
+        confirm(dir, &saved.tip).unwrap();
     }
 
     let settled = Snapshot::inspect(dir).unwrap();
@@ -126,7 +138,7 @@ fn losing_the_artifact_after_the_build_cannot_restart_the_budget() {
     assert_eq!(check.deadline_ms, old.deadline_ms);
     assert_eq!(old.records[0].raw, check.records[0].raw);
     assert!(old.cleared && old.bundle.is_none() && old.disposal.is_none());
-    assert_eq!(old.frozen(), manifest);
+    assert_eq!(old.frozen(), check.frozen());
     assert!(matches!(run(dir, &THREE, "x"), Err(Error::Spent)));
     // Even the never-dispatched last ID cannot be borrowed by a new build.
     let (host, _root) = fixture(dir, &correct());
@@ -143,11 +155,43 @@ fn losing_the_artifact_after_the_build_cannot_restart_the_budget() {
     assert_eq!(starts(dir).len(), 2);
     passed(&run(dir, &CONTROLS, "y").unwrap(), &correct());
     assert_eq!(starts(dir).len(), 6);
-    let mut stale = Writer::open(dir).unwrap();
-    assert!(matches!(
-        stale.reconcile(&saved.tip, SimulatedCleanup::Confirmed),
-        Err(Error::Lost)
-    ));
+    assert!(matches!(confirm(dir, &saved.tip), Err(Error::Lost)));
+}
+
+#[test]
+fn a_stale_confirmation_cannot_clear_a_later_hold() {
+    let root = new_slot();
+    let dir = root.path();
+    let x = interrupt_after_build(dir, "x");
+    confirm(dir, &x.tip).unwrap();
+    assert_eq!(starts(dir).len(), 2);
+
+    let y = interrupt_after_build(dir, "y");
+    assert_ne!(y.tip, x.tip);
+    assert_eq!(starts(dir).len(), 4);
+
+    let stale = confirm(dir, &x.tip);
+    assert!(matches!(stale, Err(Error::Lost)), "got {stale:?}");
+    let saved = Snapshot::inspect(dir).unwrap();
+    assert!(!saved.damaged);
+    assert_eq!(saved.tip, y.tip);
+    let check = saved.current().unwrap();
+    assert_eq!(check.records.len(), 1);
+    assert_eq!(check.records[0].raw, y.current().unwrap().records[0].raw);
+    assert!(check.bundle.is_none() && check.held());
+    assert!(matches!(run(dir, &CONTROLS, "z"), Err(Error::Held)));
+    assert_eq!(starts(dir).len(), 4);
+
+    confirm(dir, &y.tip).unwrap();
+    let cleared = Snapshot::inspect(dir).unwrap();
+    assert!(!cleared.current().unwrap().held());
+    confirm(dir, &y.tip).unwrap();
+    assert_eq!(Snapshot::inspect(dir).unwrap().tip, cleared.tip);
+    assert!(matches!(run(dir, &THREE, "x"), Err(Error::Spent)));
+    assert!(matches!(run(dir, &THREE, "y"), Err(Error::Spent)));
+    assert_eq!(starts(dir).len(), 4);
+    passed(&run(dir, &CONTROLS, "z").unwrap(), &correct());
+    assert_eq!(starts(dir).len(), 8);
 }
 
 #[test]
@@ -289,33 +333,58 @@ fn an_actual_uncertain_receipt_preserves_the_first_mismatch() {
 
 #[test]
 fn failed_disposal_preserves_the_decision_and_the_hold() {
-    let root = new_slot();
-    let dir = root.path();
-    let (host, _root) = fixture(dir, &correct());
-    let home = host.runner.home().to_owned();
-    let evidence = assignment(&host, &CONTROLS, "x");
+    for cleanup_confirmed in [true, false] {
+        let root = new_slot();
+        let dir = root.path();
+        let (host, _root) = fixture(dir, &correct());
+        let home = host.runner.home().to_owned();
+        let evidence = assignment(&host, &CONTROLS, "x");
 
-    let live = execute(dir, host, evidence, |point| {
-        // The live test owns this tree. Take the artifact away only after
-        // the complete exchange is committed, before dispose can succeed.
-        if let Point::Saved = point {
-            take_artifact(&home)?;
+        if !cleanup_confirmed {
+            host.lose(4);
         }
 
-        Ok(())
-    })
-    .unwrap();
+        // Remove the artifact only after the exchange is committed, before disposal.
+        let live = execute(dir, host, evidence, |point| match point {
+            Point::Saved => Ok(take_artifact(&home)?),
+            _ => Ok(()),
+        })
+        .unwrap();
 
-    let saved = Snapshot::inspect(dir).unwrap();
-    let check = saved.current().unwrap();
-    assert_eq!(check.disposal, Some(Disposal::Failed));
-    assert!(check.held());
-    let (raw, replay) = check.bundle.as_ref().unwrap();
-    assert!(!raw.contains(home.to_str().unwrap()));
-    assert_eq!(screen(replay), screen(&live));
-    passed(replay, &correct());
-    assert!(matches!(run(dir, &CONTROLS, "y"), Err(Error::Held)));
-    assert_eq!(starts(dir).len(), 4);
+        let saved = Snapshot::inspect(dir).unwrap();
+        let check = saved.current().unwrap();
+        assert_eq!(check.disposal, Some(Disposal::Failed));
+        assert_eq!(check.cleanup, Some(cleanup_confirmed));
+        assert!(check.held());
+        let (raw, replay) = check.bundle.as_ref().unwrap();
+        assert!(!raw.contains(home.to_str().unwrap()));
+        assert_eq!(screen(replay), screen(&live));
+
+        let trace = saved.trace();
+        assert!(!trace.contains(home.to_str().unwrap()));
+        assert!(trace.contains(&screen(replay)));
+
+        let warning = if cleanup_confirmed {
+            passed(replay, &correct());
+            assert!(!trace.contains("Cleanup unconfirmed"));
+            "Artifact disposal failed · new work blocked · simulated"
+        } else {
+            "Artifact disposal failed · Cleanup unconfirmed · new work blocked · simulated"
+        };
+
+        assert_eq!(trace.lines().last(), Some(warning), "{trace}");
+        println!("{trace}");
+        assert!(matches!(run(dir, &CONTROLS, "y"), Err(Error::Held)));
+        assert_eq!(starts(dir).len(), 4);
+
+        confirm(dir, &saved.tip).unwrap();
+        let cleared = Snapshot::inspect(dir).unwrap();
+        let (kept, _) = cleared.current().unwrap().bundle.as_ref().unwrap();
+        assert_eq!(kept, raw);
+        let trace = cleared.trace();
+        assert!(trace.contains("Cleanup independently confirmed"));
+        assert!(!trace.contains("new work blocked"));
+    }
 }
 
 fn take_artifact(home: &Path) -> io::Result<()> {

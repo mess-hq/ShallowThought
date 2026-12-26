@@ -102,8 +102,14 @@ impl Snapshot {
             lines.push("Journal damaged · new work blocked · simulated".into());
         } else if self.current().is_some_and(|check| check.cleared) {
             lines.push("Cleanup independently confirmed · IDs remain spent · simulated".into());
-        } else if self.current().is_some_and(Check::held) {
-            lines.push("Cleanup unconfirmed · new work blocked · simulated".into());
+        } else if let Some(check) = self.current().filter(|check| check.held()) {
+            let reason = match (check.disposal, check.cleanup) {
+                (Some(Disposal::Failed), Some(true)) => "Artifact disposal failed",
+                (Some(Disposal::Failed), _) => "Artifact disposal failed · Cleanup unconfirmed",
+                _ => "Cleanup unconfirmed",
+            };
+
+            lines.push(format!("{reason} · new work blocked · simulated"));
         }
 
         lines.join("\n")
