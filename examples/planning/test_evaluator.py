@@ -3,6 +3,7 @@
 import json
 import shutil
 import sys
+import termios
 import unittest
 from pathlib import Path
 
@@ -977,6 +978,9 @@ class Offline(Case):
         before = db.read_bytes()
         for _ in range(2):
             back = self.reopen()
+            # Check the PTY itself before comparing the two byte streams.
+            self.assertFalse(termios.tcgetattr(back.master)[1] & termios.ONLCR,
+                             "The terminal must preserve the CLI's newlines")
             history = back.enter("evaluator history", "evaluator-author-v1")
             for record in (first, second):
                 check_history(history, record)
