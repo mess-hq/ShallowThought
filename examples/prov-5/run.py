@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import sys
@@ -14,9 +15,9 @@ import time
 
 from contract import CASES, HERE, STUB, digest, encode, fixtures, frame, strict
 from guest import BINARY, CONTROL, PI, TRACER
-from observer import TRACE_COUNTS, starts
+from observer import process_observations, starts
 from service import PROPOSAL, approved, request_facts, wire_choices
-from decoder import decode
+from decoder import decode, reported_tool
 
 IMAGE = "python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7"
 ARCHIVE = "5c3c02ebf6df79153b7dba9642b57f42868e00bc6439f43c258b80bb6ac270b7"
@@ -55,12 +56,15 @@ def stage(root, tracer, archive, report):
 def docker(root, case, private):
     # A separate host watchdog covers creation, running, group cleanup and teardown.
     until = time.monotonic() + 60
-    endpoint = subprocess.run(
-        ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=5,
-    ).stdout.decode().strip()
+    try:
+        endpoint = subprocess.run(
+            ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=5,
+        ).stdout.decode().strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"unavailable": "local Docker context"}
     if not endpoint.startswith("unix:///"):
-        raise ValueError("require local Docker socket")
+        return {"unavailable": "local Docker socket"}
 
     def command(*args, reserve=0):
         return subprocess.run(
@@ -68,54 +72,70 @@ def docker(root, case, private):
             stderr=subprocess.PIPE, check=True, timeout=max(0.1, until - time.monotonic() - reserve),
         ).stdout
 
-    cid = command(
-        "create", "--pull=never", "--platform=linux/arm64", "--network=none", "--read-only",
-        "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534",
-        "--pids-limit=96", "--memory=1g", "--log-driver=none", "--hostname=fixture",
-        "--tmpfs=/work:rw,nosuid,nodev,noexec,size=1m", "--tmpfs=/tmp:rw,nosuid,nodev,exec,size=128m",
-        "--mount", f"type=bind,source={root},target=/lab,readonly", "--entrypoint=/usr/bin/env",
-        IMAGE, "-i", "/usr/local/bin/python", "-B", "-s", "/lab/prov-5/guest.py", case,
-        reserve=5).decode().strip()
+    def cleanup(container, result):
+        try:
+            command("rm", "-f", container)
+        except (OSError, subprocess.SubprocessError):
+            result.setdefault("faults", []).append("guest cleanup unconfirmed")
+
+    # A lost create response can leave a stopped guest. Retain its unique
+    # name privately so teardown can be reconciled even without the ID.
+    name = "prov5-" + secrets.token_hex(16)
+    (private / f"{case}.container").write_text(name + "\n")
+    try:
+        cid = command(
+            "create", "--name", name, "--pull=never", "--platform=linux/arm64",
+            "--network=none", "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--user=65534:65534",
+            "--pids-limit=96", "--memory=1g", "--log-driver=none", "--hostname=fixture",
+            "--tmpfs=/work:rw,nosuid,nodev,noexec,size=1m", "--tmpfs=/tmp:rw,nosuid,nodev,exec,size=128m",
+            "--mount", f"type=bind,source={root},target=/lab,readonly", "--entrypoint=/usr/bin/env",
+            IMAGE, "-i", "/usr/local/bin/python", "-B", "-s", "/lab/prov-5/guest.py", case,
+            reserve=5).decode().strip()
+    except subprocess.TimeoutExpired:
+        result = {"unavailable": "guest creation timed out"}
+        cleanup(name, result)
+        return result
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return {"unavailable": "guest creation with pinned image"}
+
+    # Only an attached start can reach Pi. Keep timeouts and cleanup faults
+    # together even when a guest cannot return its measurement.
     result = {"unavailable": "measurement"}
     try:
         data = command("start", "-a", cid, reserve=4)
         (private / f"{case}.json").write_bytes(data)
         result = strict(data)
+    except subprocess.TimeoutExpired:
+        result["faults"] = ["watchdog expired"]
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         (private / f"{case}.failure").write_text(repr(error))
     finally:
-        try:
-            command("rm", "-f", cid)
-        except (OSError, subprocess.SubprocessError):
-            result.setdefault("faults", []).append("guest cleanup unconfirmed")
-    if time.monotonic() >= until:
+        cleanup(cid, result)
+    if time.monotonic() >= until and "watchdog expired" not in result.get("faults", []):
         result.setdefault("faults", []).append("watchdog expired")
     return result
 
 
 def evaluate(case, raw):
     problems = list(raw["faults"])
-    try:
-        counts = starts(raw["traces"], PI)
-    except ValueError:
-        # Keep observable failures such as a second POST or a deadline even
-        # when forced cleanup prevented a complete process trace.
-        counts = dict.fromkeys(TRACE_COUNTS)
+    seen, complete = process_observations(raw["traces"], PI)
+    counts = seen.copy() if complete else dict.fromkeys(seen)
     rows = raw["requests"]
     counts.update(handoffs=len(raw["handoffs"]), discovery=sum(r["method"] == "GET" for r in rows),
                   inference=sum(r["method"] == "POST" for r in rows),
                   B=sum(r["listener"] == "B" for r in rows))
     stdout, stderr = bytes.fromhex(raw["stdout"]), bytes.fromhex(raw["stderr"])
     decoded = decode(stdout, stderr, raw["exit"], frame())
-    if counts["starts"] is not None and (counts["starts"] != 1 or counts["helpers"] or counts["forks"]):
+    if seen["starts"] > 1 or seen["helpers"] or seen["forks"]:
         problems.append("unexpected process count")
     # A positional read need not advance the shared file offset. Count the
     # seekable descriptor transfer, then prove the bytes independently at A.
     if raw["handoffs"] != [digest(frame())]:
         problems.append("stdin handoff")
-    if counts["denied"] or counts["connect_B"] or counts["B"]:
+    if seen["denied"] or seen["connect_B"] or counts["B"]:
         problems.append("forbidden traffic")
-    if counts["socket_denials"]:
+    if seen["socket_denials"]:
         problems.append("blocked socket creation")
     if len(rows) != 1 or counts["discovery"] or counts["inference"] != 1:
         problems.append("expected exactly one inference")
@@ -134,7 +154,15 @@ def evaluate(case, raw):
         problems.append("missing second wire choice")
     if case in ("tool", "two-choices") and decoded["terminal"] == "answer":
         problems.append("accepted an unsolicited tool or hidden choice")
-    return {"case": case, "counts": counts, "terminal": decoded["terminal"],
+    facts = {} if complete else {"observed_at_least": seen}
+    if case == "tool":
+        outcome = reported_tool(stdout)
+        facts["reported_tool"] = outcome
+        if outcome == "success":
+            problems.append("reported tool success")
+        elif outcome == "unknown" or (outcome == "none" and decoded["terminal"] == "rejected"):
+            problems.append("unconfirmed tool outcome")
+    return {**facts, "case": case, "counts": counts, "terminal": decoded["terminal"],
             "usage": decoded.get("usage"), "wire_choices": choices, "exit": raw["exit"],
             "requests": [request_facts(r) for r in rows], "stdin_offset": raw["read_bytes"],
             "approved_first_request": bool(rows and approved(rows[0], frame())),
@@ -153,6 +181,7 @@ def run(args, private, report):
         control = docker(root, "controls", private)
         if "unavailable" in control or control.get("faults"):
             report["stage"] = control.get("unavailable", "control cleanup")
+            report["problems"] = control.get("faults", [])
             return
         report["control"] = {
             "kernel": control["kernel"], "python": control["python"],
@@ -169,18 +198,17 @@ def sequence(report, observe):
     """Evaluate each observation before permitting the next launch."""
     for case in CASES:
         report["stage"] = case
-        try:
-            observation = observe(case)
-        except subprocess.TimeoutExpired:
-            observation = {"unavailable": "measurement", "faults": ["watchdog expired"]}
+        observation = observe(case)
         if "unavailable" in observation:
             report.update(stage=observation["unavailable"], verdict="BLOCKED")
+            faults = observation.get("faults", [])
             if observation["unavailable"] == "measurement":
                 report["unrun"].remove(case)
-                faults = observation.get("faults", [])
                 report["trials"].append({"case": case, "counts": None, "problems": faults})
                 if faults:
                     report["verdict"] = "HOLD"
+            elif faults:
+                report["problems"] = faults
             return
         result = evaluate(case, observation)
         report["trials"].append(result)

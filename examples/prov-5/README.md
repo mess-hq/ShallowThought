@@ -104,11 +104,14 @@ Budget up to four fresh synthetic turns in order, stopping at the first
 violation. Exit 0 means the controls alone passed. Exit 1 means HOLD.
 Exit 2 means BLOCKED, including if the image, pinned files, isolation or
 observation controls are missing. Check `stage` for the prerequisite.
-An incomplete trace leaves process counts unknown. A known extra POST,
-stream overflow or deadline failure still gives HOLD. Four clean cases would require
-the rest of the matrix before a decision. There is no pass shortcut.
+Setup timeouts leave the case unrun. After dispatch, a watchdog timeout
+gives HOLD even if cleanup also fails. An incomplete trace leaves exact
+process counts unknown. The report retains lower bounds and fails on
+any observed extra start, blocked traffic or extra POST. Four clean cases
+would require the rest of the matrix before a decision.
 Each invocation retains its summary and raw captures in a new private
-directory under ignored `target/prov-5/`. Keep raw data private.
+directory under ignored `target/prov-5/`. If cleanup is unconfirmed, use
+the private `.container` file to identify the guest. Keep raw data private.
 
 ### What the instruments measure
 
@@ -139,9 +142,11 @@ directory under ignored `target/prov-5/`. Keep raw data private.
   keeps listening after it. The controls use separate observations.
 - [The decoder](decoder.py) sees only the expected stdin, streams and exit.
   It checks the user turn, text deltas, terminal copies, settlement and
-  final JSON independently of schema forwarding. The observer can reveal
-  a second wire choice even when a clean transcript hides it. The stub
-  cannot test actual schema enforcement, weights or inference quality.
+  final JSON independently of schema forwarding. A separate check of tool
+  events distinguishes the specific missing fixture from reported success
+  or an unknown outcome, even without a child process. The observer can
+  reveal a second wire choice even when a clean transcript hides it. The
+  stub cannot test actual schema enforcement, weights or inference quality.
 
 ## Independent owner evidence
 

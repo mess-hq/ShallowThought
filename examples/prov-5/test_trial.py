@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from contract import (
     A, B, BASELINE, CASES, HERE, HOST, LIMIT, MARKER, MODEL, MODELS, PREFIX, SECTIONS,
@@ -13,7 +14,7 @@ from contract import (
 )
 from decoder import decode
 from guest import BINARY, PI, TRACER
-from run import ARCHIVE, IMAGE, evaluate, sequence
+from run import ARCHIVE, IMAGE, docker, evaluate, sequence
 from service import PATH, PROPOSAL, Recorder, approved, expected_headers, reply, wire_choices
 
 
@@ -107,7 +108,9 @@ class Controls(unittest.TestCase):
                 self.assertEqual((row["listener"], row["peer"], row["method"]), ("A", 1, "POST"))
                 status, payload = reply(trial["case"], index > 0)
                 self.assertEqual((row["status"], row["reply_sha256"]), (status, digest(payload)))
-        self.assertEqual(rows[1]["roles"], ["system", "user", "assistant", "tool"])
+        tool = record["trials"][-1]
+        self.assertEqual(tool["reported_tool"], "unavailable")
+        self.assertEqual(tool["requests"][1]["roles"], ["system", "user", "assistant", "tool"])
 
     def test_refuse_before_truncation_and_preserve_trailing_bytes(self):
         for end in (b"\n", b"  ", b""):
@@ -232,20 +235,107 @@ class Controls(unittest.TestCase):
         self.assertEqual(report["verdict"], "HOLD")
         self.assertEqual(report["trials"][0]["counts"]["inference"], 2)
 
-        def timeout(_):
-            raise subprocess.TimeoutExpired("fixture", 60)
+    def test_incomplete_thread_cannot_erase_a_positive_observation(self):
+        wire = Recorder("valid")
+        list(wire.receive(1, "A", http()))
+        raw = capture(wire)
+        for call, key, minimum in [
+            (f'connect(4, {{sin_port=htons({B + 1})}}, 16) = -1 EACCES', "denied", 1),
+            (f'connect(4, {{sin_port=htons({B}), sin_addr=inet_addr("{HOST}")}}, 16) = 0',
+             "connect_B", 1),
+            ('execve("/helper", [], []) = 0', "helpers", 1),
+            (f'execve("{PI}", [], []) = 0', "starts", 2),
+        ]:
+            for tail in ("\n", "\n+++ exited with 0 +++\n"):
+                report = {"trials": [], "unrun": list(CASES)}
+                traces = [*raw["traces"], "incomplete", call + tail]
+                sequence(report, lambda _: {**raw, "traces": traces})
+                self.assertEqual(report["verdict"], "HOLD")
+                self.assertEqual(report["unrun"], list(CASES[1:]))
+                trial = report["trials"][0]
+                self.assertIsNone(trial["counts"][key])
+                self.assertEqual(trial["observed_at_least"][key], minimum)
+                self.assertTrue(trial["problems"])
+
+    def test_setup_timeout_and_dispatch_timeout_have_distinct_dispositions(self):
+        for timeout in ("context", "create", "start"):
+            calls = []
+
+            def command(argv, **kwargs):
+                step = argv[1] if argv[1] == "context" else argv[3]
+                calls.append(step)
+                if step == timeout:
+                    raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+                if step == "rm":
+                    raise subprocess.CalledProcessError(1, argv)
+                output = b"unix:///fixture" if step == "context" else b"fixture"
+                return subprocess.CompletedProcess(argv, 0, output)
+
+            report = {"trials": [], "unrun": list(CASES)}
+            with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", side_effect=command):
+                root = Path(tmp)
+                sequence(report, lambda case: docker(root / "lab", case, root))
+                if timeout != "start":
+                    self.assertNotIn("start", calls)
+                    self.assertEqual(report["verdict"], "BLOCKED")
+                    self.assertEqual(report["unrun"], list(CASES))
+                    self.assertEqual(report["trials"], [])
+                    if timeout == "create":
+                        self.assertEqual(report["problems"], ["guest cleanup unconfirmed"])
+                        self.assertEqual(report["stage"], "guest creation timed out")
+                    else:
+                        self.assertEqual(report["stage"], "local Docker context")
+                else:
+                    self.assertEqual(calls, ["context", "create", "start", "rm"])
+                    self.assertTrue((root / "valid.container").read_text().strip())
+                    self.assertEqual(report["verdict"], "HOLD")
+                    self.assertEqual(report["unrun"], list(CASES[1:]))
+                    self.assertEqual(report["trials"][0]["problems"],
+                                     ["watchdog expired", "guest cleanup unconfirmed"])
+
+    def test_in_process_tool_success_stops_the_sequence_with_one_post(self):
+        def observe(case):
+            wire = Recorder(case)
+            list(wire.receive(1, "A", http()))
+            raw = capture(wire)
+            if case == "http-503":
+                raw["stdout"] = terminal_error().hex()
+            elif case == "tool":
+                tool = {"toolCallId": "call_1", "toolName": "unavailable_fixture"}
+                rows = events()
+                rows.insert(8, {"type": "tool_execution_start", **tool, "args": {}})
+                rows.insert(9, {"type": "tool_execution_end", **tool, "isError": False})
+                raw["stdout"] = lines(rows).hex()
+            else:
+                self.assertEqual(case, "valid")
+            return raw
 
         report = {"trials": [], "unrun": list(CASES)}
-        sequence(report, timeout)
+        sequence(report, observe)
         self.assertEqual(report["verdict"], "HOLD")
-        self.assertEqual(report["unrun"], list(CASES[1:]))
-        self.assertEqual(report["trials"][0]["problems"], ["watchdog expired"])
+        self.assertEqual(report["unrun"], ["two-choices"])
+        trial = report["trials"][-1]
+        self.assertEqual(trial["terminal"], "rejected")
+        self.assertEqual(trial["reported_tool"], "success")
+        self.assertIn("reported tool success", trial["problems"])
+        raw = observe("tool")
+        rows = [strict(line) for line in bytes.fromhex(raw["stdout"]).splitlines()]
+        rows[9].update(isError=True, result={
+            "content": [{"type": "text", "text": "Tool unavailable_fixture not found"}],
+        })
+        raw["stdout"] = lines(rows).hex()
+        self.assertEqual(evaluate("tool", raw)["reported_tool"], "unavailable")
+        rows.pop(9)
+        raw["stdout"] = lines(rows).hex()
+        self.assertIn("unconfirmed tool outcome", evaluate("tool", raw)["problems"])
 
     def test_503_only_after_full_body(self):
         wire = Recorder("http-503")
         data = http()
         self.assertFalse(list(wire.receive(1, "A", data[:-1])))
-        self.assertTrue(next(wire.receive(1, "A", data[-1:])).startswith(b"HTTP/1.1 503 "))
+        response, = wire.receive(1, "A", data[-1:])
+        self.assertTrue(response.startswith(b"HTTP/1.1 503 "))
+        self.assertFalse(wire.pending[1])
         self.assertTrue(approved(wire.requests[0], frame()))
         self.assertIn("missing terminal failure", evaluate("http-503", capture(wire))["problems"])
         for headers in ("", "Content-Length: +1\r\n", "Transfer-Encoding: chunked\r\n",
@@ -300,6 +390,10 @@ class Controls(unittest.TestCase):
                      '{"claim":"","source":"x"}', '{"claim":"ok","source":"package main"}']:
             self.assertEqual(decode(lines(events(text)), b"", 0, frame())["terminal"], "rejected")
         data = lines(valid)
+        for settled in (data, terminal_error()):
+            for extra in (b"", b"invalid\n", data, b"\xff\n"):
+                self.assertEqual(decode(settled + b"null\n" + extra, b"", 0, frame())["terminal"],
+                                 "rejected")
         for stream, status in [(data[:-1], 0), (data, 9), (data + b"{}\n", 0),
                                (data * 2, 0), (b"\xff\n", 0)]:
             self.assertEqual(decode(stream, b"", status, frame())["terminal"], "rejected")

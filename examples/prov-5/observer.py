@@ -19,13 +19,16 @@ ENV = {"HOME": "/tmp/private-marker/home", "TMPDIR": "/tmp/private-marker/tmp",
 TRACE_COUNTS = ("starts", "helpers", "forks", "denied", "socket_denials", "connect_A", "connect_B")
 
 
-def starts(traces, executable):
+def process_observations(traces, executable):
     """One trace per thread avoids interleaved unfinished/resumed syscall lines."""
     counts = dict.fromkeys(TRACE_COUNTS, 0)
+    complete = True
     for trace in traces:
         if not re.search(r"\+\+\+ (exited with|killed by) .* \+\+\+\n$", trace):
-            raise ValueError("incomplete trace")
-        for line in trace.splitlines():
+            complete = False
+        # Preserve finished calls even when this or another thread was cut
+        # short. Never interpret an unterminated last line as a return code.
+        for line in trace.split("\n")[:-1]:
             if line.startswith(("execve(", "execveat(")) and line.endswith("= 0"):
                 if line.startswith(f'execve("{executable}",'):
                     counts["starts"] += 1
@@ -51,8 +54,13 @@ def starts(traces, executable):
                 counts["socket_denials"] += 1
             elif line.startswith(("listen(", "bind(")) and "= -1" in line:
                 counts["denied"] += 1
-    if not counts["starts"]:
-        raise ValueError("no observed exec")
+    return counts, complete and counts["starts"] > 0
+
+
+def starts(traces, executable):
+    counts, complete = process_observations(traces, executable)
+    if not complete:
+        raise ValueError("incomplete control trace")
     return counts
 
 

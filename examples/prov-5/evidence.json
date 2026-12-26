@@ -208,6 +208,7 @@
         }
       ],
       "terminal": "rejected",
+      "reported_tool": "unavailable",
       "usage": null,
       "exit": 0,
       "stdin_offset": 0,

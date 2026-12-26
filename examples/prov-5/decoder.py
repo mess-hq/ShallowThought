@@ -104,7 +104,8 @@ def answer(rows, stdin):
     require(end["willRetry"] is False)
     agree(end["messages"], [*prompt, final])
     require(take("agent_settled", "aborted")["aborted"] is False)
-    require(next(rows, None) is None)
+    eof = object()
+    require(next(rows, eof) is eof)
     if final["stopReason"] == "error":
         require(final["content"] == [] and not parts and final.get("errorMessage"))
         if start["stopReason"] == "pending":
@@ -139,3 +140,33 @@ def decode(stdout, stderr, status, stdin):
         return answer(rows, stdin)
     except (ValueError, KeyError, IndexError, TypeError, StopIteration, AttributeError, RecursionError):
         return {"terminal": "rejected"}
+
+
+def reported_tool(stdout):
+    """A rejected answer can still report a tool run without a new process."""
+    try:
+        events, results = [], []
+        for line in stdout.split(b"\n")[:-1]:
+            row = strict(line)
+            if row["type"].startswith("tool_execution_"):
+                events.append(row)
+            for msg in [row.get("message", {}), *row.get("toolResults", []), *row.get("messages", [])]:
+                if msg.get("role") == "toolResult":
+                    results.append(msg)
+        if any(r.get("isError") is False for r in events + results):
+            return "success"
+        require(stdout.endswith(b"\n"))
+        if not events and not results:
+            return "none"
+        require([e["type"] for e in events] == ["tool_execution_start", "tool_execution_end"])
+        require(all(r["toolName"] == "unavailable_fixture" and r["toolCallId"] == "call_1"
+                    for r in events + results))
+        # Only the specific missing fixture is evidence of non-execution.
+        # A general error could follow an actual in-process operation.
+        missing = [{"type": "text", "text": "Tool unavailable_fixture not found"}]
+        require(events[0]["args"] == {} and events[1]["isError"] is True)
+        require(events[1]["result"]["content"] == missing)
+        require(all(r["isError"] is True and r["content"] == missing for r in results))
+        return "unavailable"
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return "unknown"
