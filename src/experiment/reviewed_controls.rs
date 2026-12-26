@@ -118,7 +118,11 @@ pub(super) struct Identity {
 
 impl Identity {
     pub fn original(&self) -> Option<&'static Public> {
-        REVIEWED.iter().find_map(|reviewed| {
+        self.resolve(REVIEWED)
+    }
+
+    fn resolve<'a>(&self, definitions: &'a [Reviewed]) -> Option<&'a Public> {
+        definitions.iter().find_map(|reviewed| {
             (reviewed.plan_sha256 == self.plan_content_sha256
                 && reviewed.verified().as_ref() == Ok(self))
             .then_some(&reviewed.public)
@@ -130,4 +134,25 @@ pub(super) fn matching(plan_sha256: &str) -> Option<&'static Reviewed> {
     REVIEWED
         .iter()
         .find(|controls| controls.plan_sha256 == plan_sha256)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_finds_the_original_behind_a_new_guide_for_the_same_plan() {
+        let original = REVERSAL.verified().unwrap();
+        let mut updated = REVERSAL;
+        // Same plan, name, version, declaration and format. The replacement
+        // pins the same guide without its final newline.
+        updated.public.guide = updated.public.guide.trim_end();
+        updated.guide_sha256 = "b1613235339228caaf3275f1d06658df9622e41a365cba62a3c8e1d101e4ce25";
+        let current = updated.verified().unwrap();
+        assert_ne!(current, original);
+        let definitions = [updated, REVERSAL];
+        assert_eq!(current.resolve(&definitions), Some(&definitions[0].public));
+        assert_eq!(original.resolve(&definitions), Some(&REVERSAL.public));
+        assert_eq!(original.resolve(&definitions[..1]), None);
+    }
 }
