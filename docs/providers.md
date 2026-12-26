@@ -535,9 +535,13 @@ Waiting to acquire the journal writer and verify the approval consumes
 the same deadline. No transaction spans a provider wait. Cancellation,
 expiry or owner loss stops queued work. A collection failure signals
 uncertainty even while the other author waits for the journal writer.
-The owner checks this signal before recording delivery. If it cannot
-save a receipt, it closes both disclosure gates before releasing the
-lock. A sibling that already received its prompt can still finish.
+The owner checks this signal before recording delivery and again after
+commit, before handing off a direct command or releasing a login gate.
+If cleanup became uncertain during commit, the launch failure records
+that the prompt stayed unsent even though the intent was saved.
+If the owner cannot save a receipt, it closes both disclosure gates
+before releasing the lock. A sibling that already received its prompt
+can still finish.
 The owner reconciles unsent reservations after a failed send or
 cancellation checkpoint. An unaccounted attempt keeps the slot.
 A late reply or possible charge stays visible. A refused sibling leaves a

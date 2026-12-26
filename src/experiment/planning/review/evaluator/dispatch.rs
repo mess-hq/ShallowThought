@@ -178,15 +178,12 @@ impl Job {
         };
         let request = self.requests.get(index).ok_or_else(damaged)?;
 
+        let settings = &self.binding.approved;
+
         let (launch, runtime) = if index == 0 {
-            (self.launch.primary.as_ref(), &self.binding.approved.runtime)
+            (self.launch.primary.as_ref(), &settings.runtime)
         } else {
-            let recipient = self
-                .binding
-                .approved
-                .reviewer
-                .as_ref()
-                .ok_or_else(damaged)?;
+            let recipient = settings.reviewer.as_ref().ok_or_else(damaged)?;
             (self.launch.reviewer()?, &recipient.runtime)
         };
 
@@ -279,14 +276,11 @@ impl Job {
 
         let mut state = self.lock().map_err(unavailable)?;
 
-        if self.cancel.load(Ordering::Acquire) {
-            return Err(Status::Cancelled);
-        }
-
         if self
             .pass(&mut state, index, |record, now| record.sent(index, now))
             .map_err(unavailable)?
         {
+            self.check_cleanup()?;
             return Ok(state);
         }
 
@@ -375,13 +369,20 @@ impl Job {
         let now = now_ms().map_err(|_| Status::Timeout)?;
         let left = Duration::from_millis(self.until.saturating_sub(now));
         let end = self.deadline.min(Instant::now() + left.min(BUDGET));
-        Ok(ReadOnlyWorkspace::prepare(
-            launch,
-            &self.path,
-            &self.cancel,
-            end,
-            schema,
-        )?)
+        let workspace = ReadOnlyWorkspace::prepare(launch, &self.path, &self.cancel, end, schema)?;
+        self.check_cleanup()?;
+        Ok(workspace)
+    }
+
+    // A reader may delay COMMIT after the in-transaction check. Refuse
+    // both handoffs on cleanup loss. Collection records this committed
+    // intent as an unsent launch failure, even with a delivery marker.
+    fn check_cleanup(&self) -> Result<(), Status> {
+        if self.uncertain.load(Ordering::Acquire) {
+            return Err(Status::Cancelled);
+        }
+
+        Ok(())
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, State>, Error> {
