@@ -141,7 +141,11 @@ pub(super) struct Bench {
 impl Bench {
     /// Review exactly these sources.
     pub fn new(sources: &[&str]) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        Self::at(tempfile::tempdir().unwrap(), sources)
+    }
+
+    /// Let the outer test own the tree even if the runner process dies.
+    pub fn at(root: TempDir, sources: &[&str]) -> Self {
         let tools = root.path().join("toolchain");
         fs::create_dir_all(tools.join("std")).unwrap();
         fs::write(tools.join("VERSION"), "double-go-1\n").unwrap();

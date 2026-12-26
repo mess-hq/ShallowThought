@@ -8,6 +8,7 @@ mod decisions;
 mod integrity;
 mod observed;
 mod readings;
+mod recovery;
 
 use std::cell::Cell;
 use std::fs;
