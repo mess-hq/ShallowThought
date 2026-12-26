@@ -90,6 +90,7 @@ printf '%s\n' "$schema" > "$root/schema"
     # Preserve a final line that has no newline.
     printf '%s' "$line"
 } > "$root/prompt"
+echo stdin >> "$root/receipts"
 IFS= read -r mode < "$root/mode" || :
 printf 'diagnostic-marker %s\n' "$HOME" >&2
 case "$mode" in

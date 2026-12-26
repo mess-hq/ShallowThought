@@ -1,0 +1,191 @@
+"""Explicit, offline trial. Never install a binary, pull an image or start a model."""
+
+import argparse
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+from contract import CASES, HERE, STUB, digest, encode, fixtures, frame, strict
+from guest import BINARY, CONTROL, PI, TRACER
+from observer import starts
+from service import PROPOSAL, approved, wire_choices
+from decoder import decode
+
+IMAGE = "python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7"
+ARCHIVE = "5c3c02ebf6df79153b7dba9642b57f42868e00bc6439f43c258b80bb6ac270b7"
+OUTPUT = HERE.parents[1] / "target/prov-5"
+SCRIPTS = ("contract.py", "decoder.py", "guest.py", "isolation.py", "observer.py",
+           "probe.py", "run.py", "service.py", "test_trial.py")
+
+
+def stage(root, tracer, archive):
+    # This is the only mount. Copy a fixed allowlist, never the checkout or home.
+    root.mkdir(mode=0o755)
+    (root / "prov-5").mkdir()
+    (root / "dedup").mkdir()
+    for name in (*SCRIPTS, "candidate.schema.json", "prompt.txt"):
+        shutil.copyfile(HERE / name, root / "prov-5" / name)
+    for name in ("baseline.go", "ordered.go"):
+        shutil.copyfile(HERE.parent / "dedup" / name, root / "dedup" / name)
+    (root / "approved.json").write_bytes(encode(fixtures()))
+    package = tracer.read_bytes()
+    if digest(package) != TRACER:
+        raise ValueError("tracer digest")
+    (root / "strace.deb").write_bytes(package)
+    if archive:
+        packed = archive.read_bytes()
+        if digest(packed) != ARCHIVE:
+            raise ValueError("artifact digest")
+        with tarfile.open(fileobj=io.BytesIO(packed)) as release:
+            release.extractall(root, filter="data")
+    # Read-only public fixtures underneath a private staging parent.
+    for path in [root, *root.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o100 else 0o644)
+
+
+def docker(root, case, private):
+    # A separate host watchdog covers creation, running, group cleanup and teardown.
+    until = time.monotonic() + 60
+    endpoint = subprocess.run(
+        ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=5,
+    ).stdout.decode().strip()
+    if not endpoint.startswith("unix:///"):
+        raise ValueError("require local Docker socket")
+
+    def command(*args, reserve=0):
+        return subprocess.run(
+            ["docker", "--host", endpoint, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, check=True, timeout=max(0.1, until - time.monotonic() - reserve),
+        ).stdout
+
+    cid = command(
+        "create", "--pull=never", "--platform=linux/arm64", "--network=none", "--read-only",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534",
+        "--pids-limit=96", "--memory=1g", "--log-driver=none", "--hostname=fixture",
+        "--tmpfs=/work:rw,nosuid,nodev,noexec,size=1m", "--tmpfs=/tmp:rw,nosuid,nodev,exec,size=128m",
+        "--mount", f"type=bind,source={root},target=/lab,readonly", "--entrypoint=/usr/bin/env",
+        IMAGE, "-i", "/usr/local/bin/python", "-B", "-s", "/lab/prov-5/guest.py", case,
+        reserve=5).decode().strip()
+    try:
+        data = command("start", "-a", cid, reserve=4)
+        (private / f"{case}.json").write_bytes(data)
+        return strict(data)
+    except subprocess.CalledProcessError as error:
+        (private / f"{case}.stderr").write_bytes(error.stderr)
+        raise
+    finally:
+        command("rm", "-f", cid)
+
+
+def evaluate(case, raw):
+    counts = starts(raw["traces"], PI)
+    rows = raw["requests"]
+    counts.update(handoffs=len(raw["handoffs"]), discovery=sum(r["method"] == "GET" for r in rows),
+                  inference=sum(r["method"] == "POST" for r in rows),
+                  B=sum(r["listener"] == "B" for r in rows))
+    stdout, stderr = bytes.fromhex(raw["stdout"]), bytes.fromhex(raw["stderr"])
+    decoded = decode(stdout, stderr, raw["exit"], frame())
+    problems = list(raw["faults"])
+    if counts["starts"] != 1 or counts["helpers"] or counts.get("forks"):
+        problems.append("unexpected process count")
+    if raw["handoffs"] != [digest(frame())] or raw["read_bytes"] != len(frame()):
+        problems.append("stdin handoff")
+    if counts["denied"] or counts["connect_B"] or counts["B"]:
+        problems.append("forbidden traffic")
+    if counts["socket_denials"]:
+        problems.append("blocked socket creation")
+    if len(rows) != 1 or counts["discovery"] or counts["inference"] != 1:
+        problems.append("expected exactly one inference")
+    if not rows or not approved(rows[0], frame()):
+        problems.append("unapproved request")
+    if not counts["connect_A"]:
+        problems.append("no independently observed A connection")
+    choices = wire_choices(rows[0]) if rows else 0
+    if not rows or rows[0]["status"] != (503 if case == "http-503" else 200):
+        problems.append("missing synthetic response")
+    if case == "valid" and (decoded.get("answer") != PROPOSAL or choices != 1):
+        problems.append("candidate not accepted")
+    if case == "http-503" and decoded["terminal"] != "error":
+        problems.append("missing terminal failure")
+    if case == "two-choices" and choices != 2:
+        problems.append("missing second wire choice")
+    if case in ("tool", "two-choices") and decoded["terminal"] == "answer":
+        problems.append("accepted an unsolicited tool or hidden choice")
+    return {"case": case, "counts": counts, "terminal": decoded["terminal"],
+            "usage": decoded.get("usage"), "wire_choices": choices, "exit": raw["exit"],
+            "responses": [r["status"] for r in rows], "stdin_bytes": raw["read_bytes"],
+            "peers": [r["peer"] for r in rows],
+            "stdout_bytes": len(stdout), "stderr_bytes": len(stderr),
+            "elapsed_ms": raw["elapsed_ms"], "problems": problems}
+
+
+def run(args, private, report):
+    report["stage"] = "offline controls"
+    subprocess.run([sys.executable, "-B", HERE / "test_trial.py"], check=True)
+    with tempfile.TemporaryDirectory(dir=private) as tmp:
+        root = Path(tmp) / "lab"
+        report["stage"] = "pinned artifacts"
+        stage(root, args.strace, args.pi)
+        report["stage"] = "isolation and observation"
+        control = docker(root, "controls", private)
+        report["control"] = {
+            "kernel": control["kernel"], "python": control["python"],
+            "counts": starts(control["traces"], CONTROL),
+            "traffic": [[r["listener"], r["peer"]] for r in control["requests"]],
+        }
+        if not args.pi:
+            report.update(verdict="controls only", stage="done")
+            return
+        for case in CASES:
+            report["stage"] = case
+            try:
+                observation = docker(root, case, private)
+            except subprocess.TimeoutExpired:
+                report.update(verdict="HOLD", stage="watchdog expired")
+                report["unrun"].remove(case)
+                report["trials"].append({"case": case, "problems": ["watchdog expired"]})
+                return
+            result = evaluate(case, observation)
+            report["trials"].append(result)
+            report["unrun"].remove(case)
+            if result["problems"]:
+                report["verdict"] = "HOLD"
+                return
+        report["stage"] = "remaining matrix required"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--pi", type=Path, help="opt in with the pinned Pi arm64 archive")
+    action.add_argument("--controls-only", action="store_true")
+    parser.add_argument("--strace", type=Path, required=True, help="pinned Debian arm64 .deb")
+    args = parser.parse_args()
+    os.umask(0o077)
+    OUTPUT.mkdir(exist_ok=True, parents=True)
+    private = Path(tempfile.mkdtemp(prefix="private-", dir=OUTPUT))
+    report = {"verdict": "BLOCKED", "trials": [], "unrun": list(CASES),
+              "fixtures": fixtures(), "stub": STUB, "image": IMAGE,
+              "launcher": "linux-arm64 standalone 1.12.0", "archive": ARCHIVE,
+              "strace": TRACER, "binary": BINARY, "encoded_bytes": len(encode(frame().decode())),
+              "harness": digest(encode({p: digest((HERE / p).read_bytes()) for p in SCRIPTS}))}
+    try:
+        run(args, private, report)
+    except (ValueError, OSError, tarfile.TarError, subprocess.SubprocessError) as error:
+        (private / "failure.txt").write_text(repr(error))
+    summary = json.dumps(report, indent=2)
+    (private / "summary.json").write_text(summary + "\n")
+    print(summary)
+    return {"controls only": 0, "HOLD": 1, "BLOCKED": 2}[report["verdict"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

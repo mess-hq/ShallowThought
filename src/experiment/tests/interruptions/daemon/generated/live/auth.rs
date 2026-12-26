@@ -125,6 +125,7 @@ fn only_a_fresh_subscription_check_can_release_the_prompt() {
         assert_private_refusal(&f, n);
         assert_eq!(read_log(&f, "preflights").len(), 1 + 2 * (n + 1));
         assert!(read_log(&f, "workers").is_empty());
+        assert!(read_log(&f, "receipts").is_empty());
         assert!(!root.join("prompt").exists());
     }
 
