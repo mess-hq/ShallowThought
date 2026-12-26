@@ -220,13 +220,14 @@ impl Review {
             lines.push("Historical only. The reply did not count.".into());
         }
 
-        if let Some(issue) = generated::issue(&request, text) {
-            lines.push(field("No controls accepted", &issue));
-        } else {
+        if let Ok(Product::Controls(proposal)) = Product::read(&request, text) {
             lines.push("Proposed controls · independent validation pending.".into());
+            lines.push(quote(&proposal.suite));
+        } else if let Some(issue) = generated::issue(&request, text) {
+            lines.push(field("No controls accepted", &issue));
+            lines.push(quote(text));
         }
 
-        lines.push(quote(text));
         Ok(lines.join("\n"))
     }
 }

@@ -36,6 +36,7 @@ const WATCH: Duration = Duration::from_secs(1);
 struct State {
     journal: Journal,
     watched: Instant,
+    lost: bool,
 }
 
 pub(in crate::experiment::planning) struct Job {
@@ -81,6 +82,7 @@ impl Job {
             state: Mutex::new(State {
                 journal,
                 watched: start,
+                lost: false,
             }),
             cancel: AtomicBool::new(false),
             binding,
@@ -93,7 +95,10 @@ impl Job {
 
     pub fn cancel(&self) -> Result<(), Error> {
         let mut state = self.lock()?;
-        state.journal.update(|record, _, _| record.cancel())?;
+        state
+            .journal
+            .update(|record, _, _| record.cancel())
+            .inspect_err(|_| state.lost = true)?;
         self.cancel.store(true, Ordering::Release);
         Ok(())
     }
@@ -191,36 +196,59 @@ impl Job {
         // between the saved intent and the process it describes.
         let started = Instant::now();
         let child = self
-            .workspace(launch, &request.schema)
+            .workspace(launch, request.schema)
             .and_then(|w| w.start(request));
         drop(state);
 
         let model = runtime.live().map_or("unknown", |live| live.model);
         // A collection error leaves the intent open for a person. Nothing
         // here may repeat it.
-        let reply = ReadOnlyReply::collect(child, model, launch, || self.send(index))
-            .inspect_err(|_| self.cancel.store(true, Ordering::Release))?;
+        let reply = ReadOnlyReply::collect(child, model, launch, || self.send(index));
 
         #[cfg(test)]
         crate::experiment::tests::checkpoint("evaluator-replied");
 
         let mut state = self.lock()?;
-        let timing = Timing {
-            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            now: now_ms()?,
-            expired: self.expired()?,
-        };
-        state.journal.update(|record, db, loss| {
-            self.check_assignments(record, db);
+        let reply = reply.inspect_err(|_| self.lost(&mut state, index))?;
+        state
+            .journal
+            .update(|record, db, loss| {
+                self.check_assignments(record, db);
 
-            record.complete_at(index, request, reply, timing, loss)
-        })?;
+                // Waiting for the writer and replaying the approval both use
+                // the same budget as the calls. Only now can the reply count.
+                let timing = Timing {
+                    elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    now: now_ms()?,
+                    expired: self.expired()?,
+                };
+                record.complete_at(index, request, reply, timing, loss)
+            })
+            .inspect_err(|_| self.lost(&mut state, index))?;
 
         if state.journal.record.stop.is_some() {
             self.cancel.store(true, Ordering::Release);
         }
 
         Ok(())
+    }
+
+    // Close both disclosure gates before releasing the mutex on an
+    // uncertain transition. Stop even a stalled login, but let a sibling
+    // whose prompt already left return its own receipt.
+    fn lost(&self, state: &mut State, index: usize) {
+        state.lost = true;
+        let record = &state.journal.record;
+
+        let peer = if index == 0 {
+            record.second()
+        } else {
+            record.attempt.as_ref()
+        };
+
+        if peer.is_none_or(|attempt| attempt.sent_ms.is_none()) {
+            self.cancel.store(true, Ordering::Release);
+        }
     }
 
     // The login check can outlive the approval, the settings or the client.
@@ -256,34 +284,37 @@ impl Job {
         index: usize,
         step: impl FnOnce(&mut super::Record, u64) -> Result<(), Error>,
     ) -> Result<bool, Error> {
-        if state.journal.record.stop.is_some() || self.cancel.load(Ordering::Acquire) {
+        if state.lost || state.journal.record.stop.is_some() || self.cancel.load(Ordering::Acquire)
+        {
             return Ok(false);
         }
 
-        let expired = self.expired()?;
-        let open = state.journal.update(|record, db, loss| {
-            let now = now_ms()?;
+        let open = state
+            .journal
+            .update(|record, db, loss| {
+                if let Some(reason) = loss {
+                    record.retire(reason, now_ms()?)?;
+                    return Ok(false);
+                }
 
-            if let Some(reason) = loss {
-                record.retire(reason, now)?;
-                return Ok(false);
-            }
+                record.verify_at(index, self.requests.get(index).ok_or_else(damaged)?)?;
 
-            if expired || now >= record.deadline_ms {
-                record.stop = Some(Stop::Expired);
-                return Ok(false);
-            }
+                if record.version < 3 {
+                    self.binding.check(db, &self.launch, &self.path)?;
+                } else if !self.check_assignments(record, db) {
+                    return Ok(false);
+                }
 
-            record.verify_at(index, self.requests.get(index).ok_or_else(damaged)?)?;
+                let now = now_ms()?;
 
-            if record.version < 3 {
-                self.binding.check(db, &self.launch, &self.path)?;
-            } else if !self.check_assignments(record, db) {
-                return Ok(false);
-            }
+                if Instant::now() >= self.deadline || now >= record.deadline_ms {
+                    record.stop = Some(Stop::Expired);
+                    return Ok(false);
+                }
 
-            step(record, now).map(|()| true)
-        })?;
+                step(record, now).map(|()| true)
+            })
+            .inspect_err(|_| self.lost(state, index))?;
 
         if !open {
             self.cancel.store(true, Ordering::Release);

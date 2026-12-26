@@ -4,8 +4,6 @@
 
 mod author;
 
-use std::borrow::Cow;
-
 use serde::Serialize;
 
 use super::super::{Error, Excerpt, Review, calls::MAX_INPUT, invalid};
@@ -90,7 +88,7 @@ pub(in crate::experiment::planning) struct Request {
     pub(super) version: u32,
     pub(super) role: Assignment,
     #[serde(skip)]
-    pub(super) schema: Cow<'static, str>,
+    pub(super) schema: &'static str,
     instructions: String,
     brief: String,
     revision: usize,
@@ -110,7 +108,7 @@ impl Request {
         Some(Self {
             version: 1,
             role: Assignment::Evaluator,
-            schema: Cow::Borrowed(SCHEMA),
+            schema: SCHEMA,
             instructions: INSTRUCTIONS.into(),
             public_contract: None,
             brief: review.brief.clone(),
@@ -189,7 +187,7 @@ impl Request {
 
         if let Some(files) = files {
             self.role = Assignment::Evaluator;
-            self.schema = Cow::Borrowed(SCHEMA);
+            self.schema = SCHEMA;
             self.instructions = format!("{INSTRUCTIONS} {INTERFACE}");
             self.public_contract = Some(Interface {
                 identity: None,
@@ -199,15 +197,15 @@ impl Request {
             self.public_contract = None;
             self.role = Assignment::ContractDesigner;
             self.instructions = super::generated::DESIGN.into();
-            self.schema = Cow::Borrowed(super::generated::DESIGN_SCHEMA);
+            self.schema = super::generated::DESIGN_SCHEMA;
         }
 
         self
     }
 
     pub(super) fn controls(mut self) -> Result<Self, Error> {
-        let files = self.files().ok_or_else(super::record::damaged)?;
-        self.schema = Cow::Owned(super::generated::controls_schema(files)?);
+        self.files().ok_or_else(super::record::damaged)?;
+        self.schema = super::generated::CONTROLS_SCHEMA;
         self.role = Assignment::ControlAuthor;
         self.instructions = super::generated::CONTROLS.into();
         self.bounded()

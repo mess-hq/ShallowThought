@@ -586,7 +586,8 @@ For example, `evaluator 1 history` shows the first designer's request
 and `evaluator 2 history` shows the pair. A draft has its own ordinal.
 After settlement and any [required accounting](#account-for-a-lost-call),
 `prepare checks` previews only a missing author. Keep the original
-recipient or explicitly choose a replacement with `agents`. Each new
+recipient or explicitly choose a replacement with `agents`. The preview
+warns if the two authors would now share a model. Each new
 code covers one call on the same public inputs. Nothing resends a
 successful sibling. If both are missing, request the evaluator first.
 Reopening alone never spends or restores an old approval. Withdrawal,

@@ -178,7 +178,7 @@ fn inspect(inputs: &Inputs, request: &Request) -> Result<String, Error> {
         inputs.stdin_sha256,
         exact(&stdin),
         inputs.schema_sha256,
-        quote(&request.schema)
+        quote(request.schema)
     ))
 }
 

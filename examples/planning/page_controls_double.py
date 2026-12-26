@@ -1,5 +1,7 @@
 """Only this offline control-author fixture supplies private cases."""
 
+import json
+
 
 def page_controls(request, interface, mode):
     ids = interface["fields"][1]["name"]
@@ -46,4 +48,5 @@ def page_controls(request, interface, mode):
         for n, case in enumerate(reversed(cases)):
             case.update(id=f"hidden-{n}", target="delivery", reason="OTHER_PRIVATE")
         cases.reverse()
-    return {"kind": "controls", "suite": {"version": 1, "cases": cases}}
+    suite = json.dumps({"version": 1, "cases": cases}, ensure_ascii=False, separators=(",", ":"))
+    return {"kind": "controls", "suite": suite}

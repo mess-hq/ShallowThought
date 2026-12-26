@@ -148,7 +148,7 @@ impl Record {
 
     fn original(&self, review: &Review, prior: &[Record]) -> Result<Request, Error> {
         if let Some(terms) = &self.inputs.generated {
-            return terms.recorded(review, &self.basis, prior);
+            return terms.recorded(review, &self.basis, prior, &self.inputs.settings);
         }
 
         Request::recorded(

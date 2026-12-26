@@ -97,10 +97,11 @@ same transaction rules.
 | Exercise | What to check |
 | --- | --- |
 | Disclosure | Compare the actual stdin and schemas with each inspection and the approved material. Cancel, send EOF or use a stale code at either gate. |
-| Independence | Reverse completion order, serialize delivery and use one profile twice. Changing only source or a private answer leaves the opposite input byte-identical. A field and check renamed by the designer reach both recipients. |
+| Independence | Reverse completion order, serialize delivery and use one profile twice. Changing only source or a private answer leaves the opposite input byte-identical. A renamed field reaches both authors in stdin and stays out of command arguments and schemas. |
 | Blind review | A deliberately false expectation survives as a proposal. Changing it or changing private labels, reasons, targets and order preserves the exact blind JSON. Nobody sees a verdict. |
-| Partial work | An invalid design spends one call. A refused control reply leaves a draft. Only a fresh one-call confirmation sends a missing assignment, including to an explicitly selected replacement. |
+| Partial work | An invalid design spends one call. A refused control reply leaves a draft. Only a fresh one-call confirmation sends a missing assignment. Selecting the successful author's model as a replacement warns about correlated mistakes. |
 | Races | Race confirmations and a perspectives round. Redesign or withdraw under a pending code. Withdraw before dispatch, during login and after delivery. Detach, lose the owner, account and reopen twice. |
+| Settlement | Hold the journal writer across the deadline. The late receipt stays historical. Refuse one receipt during the other author's login and verify that the prompt stays unsent until accounting and fresh consent. |
 | Replay | Recompute identities with changed settings, then reopen using a copied binary and private database without either CLI. Break the link or newest row and verify that only numbered history remains. |
 
 For the command reference see [Design checks for a new question](../../../docs/questions.md#design-checks-for-a-new-question).

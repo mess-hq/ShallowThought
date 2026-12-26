@@ -484,7 +484,9 @@ The reviewer profile here **authors** controls. Nobody validates their
 answers in this step.
 
 The host starts separate sessions in fresh read-only workspaces even
-for a shared profile, and warns when models coincide. This limits what
+for a shared profile, and warns when models coincide. A one-call retry
+compares the new recipient with the recorded model of the successful
+sibling, even if its old profile is no longer available. This limits what
 the host shares. It cannot prevent correlated mistakes or guarantee
 provider isolation. The operator sees the profile, model, options, cost
 rating and any prompt-free login check for each recipient. A rating is
@@ -528,8 +530,12 @@ request or reply in full.
 
 The owner checks authority, history, assignments and time again before
 disclosure, including after a private login check, and at settlement.
-No transaction spans a provider wait. Cancellation, expiry or owner
-loss stops queued work. An unaccounted attempt keeps the slot. A late
+Waiting to acquire the journal writer and verify the approval consumes
+the same deadline. No transaction spans a provider wait. Cancellation,
+expiry or owner loss stops queued work. If the owner cannot save a
+receipt it closes both disclosure gates before releasing the lock.
+A sibling that has already received its prompt can still finish.
+An unaccounted attempt keeps the slot. A late
 reply or possible charge stays visible. A refused sibling leaves a
 counted result intact. After settlement and any accounting, one missing
 role can receive a fresh grant. Use `agents` to explicitly change its
@@ -554,9 +560,13 @@ and schemas and repeats structural validation. It never consults current
 provider settings to reconstruct evidence. A missing newest record or
 broken link leaves only numbered reads of verified history.
 
-**Proposed controls · independent validation pending.** The
+**Proposed controls · independent validation pending.** Claude Code
+receives the [fixed control schema](../src/experiment/planning/review/evaluator/generated/controls.schema.json)
+in its arguments. The field dictionary travels only in private stdin.
+The control author puts the complete v1 cases document in the `suite`
+string. The 32 KiB ceiling includes JSON escaping. The
 [control reader](../src/experiment/planning/review/evaluator/generated/cases.rs)
-passes the original case JSON through `Suite` and the existing expected
+passes that original case JSON through `Suite` and the existing expected
 answer parser, then checks 3–16 cases against the frozen field dictionary
 and exact approved quotes. The 1–128 observations per case have unique IDs.
 Lists hold at most 1,024 values. Invalid cases are never dropped or

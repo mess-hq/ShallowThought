@@ -10,6 +10,7 @@ use super::{Request, invalid_reply, name, prose};
 use crate::experiment::{
     controls::{Format, declaration_summary},
     evaluate::Object,
+    execution::literal,
     planning::review::evaluator::contract::{Refusal, references},
     reviewed_controls::Public,
 };
@@ -29,8 +30,9 @@ pub(super) struct Guide {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Design {
+    #[serde(deserialize_with = "literal")]
     kind: Kind,
-    pub fields: Vec<Object<Field>>,
+    fields: Vec<Object<Field>>,
     checks: Vec<Object<Check>>,
     pub collector: Vec<Object<Duty>>,
     limits: String,
@@ -179,10 +181,11 @@ enum Kind {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Field {
-    pub name: String,
-    pub kind: Type,
-    pub required: bool,
+struct Field {
+    name: String,
+    #[serde(deserialize_with = "literal")]
+    kind: Type,
+    required: bool,
     description: String,
     unit: String,
     missing: String,
@@ -190,7 +193,7 @@ pub(super) struct Field {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Type {
+enum Type {
     Integer,
     Boolean,
     Text,
@@ -210,17 +213,6 @@ impl Type {
             Self::Integers => list(value, Self::Integer),
             Self::Booleans => list(value, Self::Boolean),
             Self::Texts => list(value, Self::Text),
-        }
-    }
-
-    pub fn schema(self) -> Value {
-        match self {
-            Self::Integer => json!({"type":"integer"}),
-            Self::Boolean => json!({"type":"boolean"}),
-            Self::Text => json!({"type":"string"}),
-            Self::Integers => json!({"type":"array","items":Self::Integer.schema()}),
-            Self::Booleans => json!({"type":"array","items":Self::Boolean.schema()}),
-            Self::Texts => json!({"type":"array","items":Self::Text.schema()}),
         }
     }
 }

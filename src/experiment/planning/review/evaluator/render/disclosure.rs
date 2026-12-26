@@ -83,11 +83,10 @@ pub(super) fn recipients(inputs: &Inputs, terms: &Terms) -> Vec<String> {
 
     if let Some(other) = inputs.settings.review_only() {
         lines.extend(recipient("Control author", &other, terms, 1));
-        let model = |s: &Settings| s.runtime.live().map(|live| live.model.to_owned());
+    }
 
-        if model(&inputs.settings) == model(&other) {
-            lines.push("Shared model · fresh sessions can still make correlated mistakes.".into());
-        }
+    if terms.shared_model {
+        lines.push("Shared model · fresh sessions can still make correlated mistakes.".into());
     }
 
     lines
@@ -147,6 +146,6 @@ fn assignment(
         "{} · {label}\nExact stdin · SHA-256 {input}\n{}\nResponse schema · SHA-256 {schema}\n{}",
         request.role.name(),
         exact(&serde_json::to_string(request)?),
-        quote(&request.schema)
+        quote(request.schema)
     ))
 }

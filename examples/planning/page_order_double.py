@@ -32,7 +32,7 @@ def page_plan():
 
 
 def page_design(request, mode):
-    field, sequence = ("values", "preserved") if mode == "rename" else ("ids", "sequence")
+    field, sequence = ("private_ids_marker", "preserved") if mode == "rename" else ("ids", "sequence")
     fixed, measure, correct, stop = request["references"]
     result = {
         "kind": "contract",

@@ -191,7 +191,7 @@ impl Active {
 enum Operation {
     Turns(Arc<Job>),
     Round(Arc<perspectives::Job>),
-    /// One call that ends with the approval it was made for.
+    /// One evaluator preparation under a single grant and deadline.
     Preparation(Arc<evaluator::Job>),
 }
 

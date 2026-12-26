@@ -46,6 +46,10 @@ fn design() -> Value {
 }
 
 fn cases(request: &Request) -> Value {
+    json!({"kind":"controls","suite":suite(request).to_string()})
+}
+
+fn suite(request: &Request) -> Value {
     let rows = ["holds", "fails", "blocked"].map(|state| {
         let mut second = json!({"id":"b","reader":"second"});
 
@@ -70,7 +74,7 @@ fn cases(request: &Request) -> Value {
             ]
         })
     });
-    json!({"kind":"controls","suite":{"version":1,"cases":rows}})
+    json!({"version":1,"cases":rows})
 }
 
 fn designed() -> Lab {
@@ -170,7 +174,7 @@ fn even_a_rehashed_grant_cannot_change_the_roles_or_replace_the_design() {
     let original = permit(&lab, Stage::Both);
 
     for field in [
-        "contract", "parallel", "prior", "input", "schema", "head", "grant", "old",
+        "contract", "parallel", "shared", "prior", "input", "schema", "head", "grant", "old",
     ] {
         let mut job = permit(&lab, Stage::Both);
         let terms = job.inputs.generated.as_mut().unwrap();
@@ -178,6 +182,7 @@ fn even_a_rehashed_grant_cannot_change_the_roles_or_replace_the_design() {
         match field {
             "contract" => terms.interface.as_mut().unwrap().guide_sha256 = "0".repeat(64),
             "parallel" => terms.parallel = 2,
+            "shared" => terms.shared_model = !terms.shared_model,
             "prior" => terms.previous_sha256 = None,
             "input" => {
                 terms.second.as_mut().unwrap().stdin_sha256 = job.inputs.stdin_sha256.clone()

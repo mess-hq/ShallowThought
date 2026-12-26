@@ -23,6 +23,10 @@ fn reject(request: &Request, text: &str) {
     );
 }
 
+fn wrapped_suite(suite: &Value) -> String {
+    wrapped(&json!({"kind":"controls","suite":suite.to_string()}))
+}
+
 fn rejects(request: &Request, template: &Value, changes: &[(&str, Value)]) {
     for (path, value) in changes {
         let mut data = template.clone();
@@ -116,14 +120,15 @@ fn the_proposal_is_typed_bounded_acyclic_and_covers_every_approved_reference() {
 #[test]
 fn refuse_the_whole_suite_on_one_invalid_answer_reference_or_observation() {
     let request = controls(&design_request(), &design());
-    let data = cases(&request);
-    let case = &data["suite"]["cases"][0];
+    let data = suite(&request);
+    let case = &data["cases"][0];
     let answer = &case["expected"][0];
     let row = &case["input"]["observations"][0];
     assert_eq!(
-        generated::judge(&request, &wrapped(&data)),
+        generated::judge(&request, &wrapped_suite(&data)),
         Validation::Controls
     );
+    reject(&request, &wrapped(&json!({"kind":"controls","suite":data})));
 
     for (path, value) in [
         ("/id", json!("private-fails")),
@@ -159,27 +164,25 @@ fn refuse_the_whole_suite_on_one_invalid_answer_reference_or_observation() {
         ("/expected/0/quantities/0/unit", json!("seconds")),
         ("/expected/0/quantities/0/value", json!(1.5)),
     ] {
-        rejects(
-            &request,
-            &data,
-            &[(&format!("/suite/cases/0{path}"), value)],
-        );
+        let mut changed = data.clone();
+        *changed["cases"][0].pointer_mut(path).unwrap() = value;
+        reject(&request, &wrapped_suite(&changed));
     }
 
     let mut changed = data.clone();
-    changed["suite"]["cases"][0]["expected"][0]["verdict"] = json!("passed");
-    reject(&request, &wrapped(&changed));
+    changed["cases"][0]["expected"][0]["verdict"] = json!("passed");
+    reject(&request, &wrapped_suite(&changed));
     changed = data.clone();
-    changed["suite"]["cases"].as_array_mut().unwrap().pop();
-    reject(&request, &wrapped(&changed));
-    changed["suite"]["cases"] = (0..17)
+    changed["cases"].as_array_mut().unwrap().pop();
+    reject(&request, &wrapped_suite(&changed));
+    changed["cases"] = (0..17)
         .map(|i| {
             let mut next = case.clone();
             next["id"] = json!(format!("case-{i}"));
             next
         })
         .collect();
-    reject(&request, &wrapped(&changed));
+    reject(&request, &wrapped_suite(&changed));
 }
 
 #[test]
@@ -198,9 +201,9 @@ fn list_elements_follow_the_dictionary_zero_and_absence_are_distinct() {
         let mut proposal = design();
         proposal["fields"][1]["kind"] = json!(kind);
         let author = controls(&request, &proposal);
-        let mut data = cases(&author);
+        let mut data = suite(&author);
 
-        for case in data["suite"]["cases"].as_array_mut().unwrap() {
+        for case in data["cases"].as_array_mut().unwrap() {
             case["input"]["observations"][0]["count"] = good.clone();
             case["input"]["observations"][1]
                 .as_object_mut()
@@ -208,7 +211,7 @@ fn list_elements_follow_the_dictionary_zero_and_absence_are_distinct() {
                 .remove("count");
         }
 
-        let Ok(Product::Controls(result)) = Product::read(&author, &wrapped(&data)) else {
+        let Ok(Product::Controls(result)) = Product::read(&author, &wrapped_suite(&data)) else {
             panic!("refused {kind}")
         };
         let input = serde_json::to_value(result.blind).unwrap();
@@ -216,9 +219,26 @@ fn list_elements_follow_the_dictionary_zero_and_absence_are_distinct() {
         assert_eq!(rows[0].get("count"), Some(&good));
         assert!(rows[1].get("count").is_none());
 
-        data["suite"]["cases"][2]["input"]["observations"][0]["count"] = bad;
-        reject(&author, &wrapped(&data));
+        data["cases"][2]["input"]["observations"][0]["count"] = bad;
+        reject(&author, &wrapped_suite(&data));
     }
+}
+
+#[test]
+fn contract_controls_and_field_kinds_are_literal_strings() {
+    let designer = design_request();
+    let author = controls(&designer, &design());
+    let outcomes = [
+        (&designer, design(), "/kind"),
+        (&designer, design(), "/fields/1/kind"),
+        (&author, cases(&author), "/kind"),
+    ]
+    .map(|(request, mut answer, path)| {
+        let kind = answer.pointer_mut(path).unwrap();
+        *kind = json!({ (kind.as_str().unwrap()): null });
+        generated::judge(request, &wrapped(&answer))
+    });
+    assert_eq!(outcomes, [Validation::InvalidReply; 3]);
 }
 
 #[test]
@@ -228,9 +248,9 @@ fn duplicate_keys_positional_objects_and_overflow_are_never_normalized() {
 
     for (request, answer, marker) in [
         (&designer, design(), r#""required":true"#),
-        (&author, cases(&author), r#""reader":"first""#),
-        (&author, cases(&author), r#""name":"same""#),
-        (&author, cases(&author), r#""unit":"items""#),
+        (&author, cases(&author), r#"\"reader\":\"first\""#),
+        (&author, cases(&author), r#"\"name\":\"same\""#),
+        (&author, cases(&author), r#"\"unit\":\"items\""#),
     ] {
         let text = wrapped(&answer);
         assert!(text.contains(marker));

@@ -70,6 +70,7 @@ pub(in super::super) struct Terms {
     pub previous_sha256: Option<String>,
     pub interface: Option<Binding>,
     pub second: Option<Prompt>,
+    pub shared_model: bool,
     pub parallel: usize,
     pub ratings: Vec<Cost>,
 }
@@ -103,6 +104,7 @@ impl Terms {
             previous_sha256: previous(prior)?,
             interface: binding(&history, stage),
             second: Prompt::second(stage, &request)?,
+            shared_model: shared_model(&history, stage, settings),
             parallel,
             ratings,
         };
@@ -135,6 +137,7 @@ impl Terms {
         review: &Review,
         basis: &Basis,
         prior: &[Record],
+        settings: &Settings,
     ) -> Result<Request, Error> {
         let history = History::of(prior, basis);
         let redesign = self.stage == Stage::Design && history.design.is_some();
@@ -144,6 +147,7 @@ impl Terms {
         if prior.last().is_some_and(Record::held)
             || self.previous_sha256 != previous(prior)?
             || self.interface != binding(&history, self.stage)
+            || self.shared_model != shared_model(&history, self.stage, settings)
             || history.next(redesign)? != Some(self.stage)
             || self.second != Prompt::second(self.stage, &request)?
         {
@@ -259,6 +263,29 @@ fn recipients(settings: &Settings, assigned: &DraftSettings) -> (usize, Vec<Cost
 
     let parallel = preferences.parallel().unwrap_or(1) as usize;
     (parallel.min(ratings.len()), ratings)
+}
+
+// On a retry, compare with the recipient of the counted result. Today's
+// profile for that seat may have changed or disappeared altogether.
+fn shared_model(history: &History<'_>, stage: Stage, settings: &Settings) -> bool {
+    let peer = match stage {
+        Stage::Design => None,
+        Stage::Both => settings.reviewer.as_ref().map(|r| &r.runtime),
+        Stage::Controls => history.evaluator.map(|r| &r.inputs.settings.runtime),
+        Stage::Evaluator => history.controls.map(|r| {
+            let saved = &r.inputs.settings;
+            saved
+                .reviewer
+                .as_ref()
+                .map_or(&saved.runtime, |c| &c.runtime)
+        }),
+    };
+
+    settings
+        .runtime
+        .live()
+        .zip(peer.and_then(|r| r.live()))
+        .is_some_and(|(first, second)| first.model == second.model)
 }
 
 fn previous(prior: &[Record]) -> Result<Option<String>, Error> {

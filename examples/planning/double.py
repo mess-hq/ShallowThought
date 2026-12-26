@@ -491,6 +491,7 @@ def main():
     (home / f"{n}.schema").write_text(hashlib.sha256(schema).hexdigest())
     if role == "evaluator" or request["version"] == 3:
         publish(home / f"{n}.schema-bytes", schema)
+        assert all("private_ids_marker" not in arg for arg in args)
     assert args[:3] == ["exec", "--sandbox", "read-only"]
     assert "--ephemeral" in args and "--ignore-user-config" in args
     assert "--ignore-rules" in args and "--no-subagents" in args

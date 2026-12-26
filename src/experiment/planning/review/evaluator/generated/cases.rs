@@ -4,13 +4,14 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, value::RawValue};
+use serde_json::Value;
 
 use super::{Request, design::Guide, invalid_reply, name, prose};
 use crate::experiment::{
     controls::Suite,
     escape::diagnostic,
     evaluate::Object,
+    execution::literal,
     planning::{
         hash,
         review::evaluator::contract::{Refusal, references},
@@ -21,12 +22,13 @@ use crate::experiment::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Submission {
+    #[serde(deserialize_with = "literal")]
     kind: Kind,
-    suite: Box<RawValue>,
+    suite: String,
 }
 
 impl Submission {
-    pub fn check(&self, request: &Request) -> Result<Proposed, Refusal> {
+    pub fn check(self, request: &Request) -> Result<Proposed, Refusal> {
         let Kind::Controls = self.kind;
         let files = request
             .files()
@@ -38,7 +40,7 @@ impl Submission {
 
         // Suite reads the original JSON before any conversion to Value can
         // collapse a repeated key. Never put this temporary suite in Evidence.
-        let suite = Suite::new(&plan, &files.declaration, &files.guide, self.suite.get())
+        let suite = Suite::new(&plan, &files.declaration, &files.guide, &self.suite)
             .map_err(|_| invalid_reply("invalid proposed cases"))?;
         let checked = suite.controls().map_err(|problem| {
             // The suite diagnostic can name a case or repeat a quote.
@@ -51,7 +53,7 @@ impl Submission {
         }
 
         let approved = references(&request.plan);
-        let written: Cases = serde_json::from_str(self.suite.get())
+        let written: Cases = serde_json::from_str(&self.suite)
             .map_err(|_| invalid_reply("invalid proposed observations"))?;
         let mut rows = Vec::new();
 
@@ -86,6 +88,7 @@ impl Submission {
         };
         let blind_sha256 = hash(&blind).map_err(|_| invalid_reply("invalid blind input"))?;
         Ok(Proposed {
+            suite: self.suite,
             blind,
             private: Mapping {
                 mapping,
@@ -142,6 +145,7 @@ struct Quote {
 }
 
 pub(in super::super) struct Proposed {
+    pub suite: String,
     pub blind: Blind,
     pub private: Mapping,
 }
