@@ -1,6 +1,8 @@
 //! Every transition uses a fresh connection. SQLite orders each commit
 //! with withdrawal, other confirmations and updates to the same draft.
 
+use std::time::{Duration, Instant};
+
 use super::*;
 use controls::{Evidence, Ledger, Request};
 use storage::{Intent, Receipt};
@@ -37,14 +39,29 @@ pub(super) struct Owner<'a> {
 
 impl<'a> Owner<'a> {
     pub fn new(home: &'a Home) -> Self {
-        let lock = HomeLock::held(&home.lab.home);
+        // An unrelated fork in a parallel test can hold the previous
+        // descriptor until exec. Only acquiring the lock permits recovery.
+        let limit = Instant::now() + Duration::from_secs(15);
+
+        loop {
+            if let Some(owner) = Self::try_new(home) {
+                return owner;
+            }
+
+            assert!(Instant::now() < limit, "home is still owned");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    pub fn try_new(home: &'a Home) -> Option<Self> {
+        let lock = HomeLock::try_hold(&home.lab.home)?;
         recover(&lock).unwrap();
-        Self {
+        Some(Self {
             lock,
             identity: store::random_id(&home.lab.db()).unwrap(),
             trust: &home.trust,
             signals: &home.signals,
-        }
+        })
     }
 
     pub fn admit(&self, confirmation: &Confirmation) -> Result<Ticket> {

@@ -45,7 +45,12 @@ impl HomeLock {
 
     #[cfg(test)]
     pub(in crate::experiment) fn held(dir: &Path) -> Self {
-        Self::acquire(dir).unwrap().unwrap()
+        Self::try_hold(dir).unwrap()
+    }
+
+    #[cfg(test)]
+    pub(in crate::experiment) fn try_hold(dir: &Path) -> Option<Self> {
+        Self::acquire(dir).unwrap()
     }
 }
 

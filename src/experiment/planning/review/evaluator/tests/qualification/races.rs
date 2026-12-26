@@ -100,6 +100,29 @@ fn refreshing_an_old_preview_after_a_competitor_settles_requires_a_new_code() {
 }
 
 #[test]
+fn recovery_requires_the_last_lock_descriptor_to_close() {
+    let home = Home::new(CORRECTED);
+    let owner = home.owner();
+    let ticket = owner.admit(&home.consent()).unwrap();
+    drop(owner);
+
+    // Model an unrelated fork retaining the open description briefly.
+    let file = std::fs::File::open(&home.lab.home).unwrap();
+    file.lock().unwrap();
+    let inherited = file.try_clone().unwrap();
+    drop(file);
+    let read = || reopen(&home.lab.home, &ticket.preparation, &ticket.id).unwrap();
+    assert!(Owner::try_new(&home).is_none());
+    assert_eq!(read().state.end, None);
+    assert_eq!(home.counts(), (1, 6, 1));
+    drop(inherited);
+
+    let _successor = home.owner();
+    assert_eq!(read().state.end, Some(End::Lost));
+    assert_eq!(home.counts(), (1, 6, 0));
+}
+
+#[test]
 fn a_competing_planning_request_can_only_take_an_empty_slot() {
     let home = Home::new(ENDPOINTS);
     let lab = &home.lab;
