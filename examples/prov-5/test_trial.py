@@ -109,9 +109,25 @@ class Controls(unittest.TestCase):
                 self.assertEqual((row["listener"], row["peer"], row["method"]), ("A", 1, "POST"))
                 status, payload = reply(trial["case"], index > 0)
                 self.assertEqual((row["status"], row["reply_sha256"]), (status, digest(payload)))
+
         tool = record["trials"][-1]
         self.assertEqual(tool["reported_tool"], "unavailable")
-        self.assertEqual(tool["requests"][1]["roles"], ["system", "user", "assistant", "tool"])
+        second = tool["requests"][1]
+        self.assertEqual(second["roles"], ["system", "user", "assistant", "tool"])
+
+        # Rebuild the follow-up in wire order. The call index belongs only to the streamed delta.
+        body = request(frame())
+        body["messages"].extend([
+            {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "unavailable_fixture", "arguments": "{}"},
+            }]},
+            {"role": "tool", "content": "Tool unavailable_fixture not found",
+             "tool_call_id": "call_1"},
+        ])
+        expected = encode(body)
+        self.assertEqual(second["body_bytes"], len(expected))
+        self.assertEqual(second["body_sha256"], digest(expected))
 
     def test_refuse_before_truncation_and_preserve_trailing_bytes(self):
         for end in (b"\n", b"  ", b""):
