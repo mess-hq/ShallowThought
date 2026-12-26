@@ -162,13 +162,13 @@ fn rehashing_changed_terms_cannot_replace_the_owners_selection() {
 
     for (n, change) in changes.iter().enumerate() {
         let mut other = consent.clone();
-        change(&mut other.terms);
-        other.sha256 = hash(&other.terms).unwrap();
+        change(&mut other.record.terms);
+        other.record.sha256 = hash(&other.record.terms).unwrap();
         assert!(owner.admit(&other).is_err(), "change {n}");
     }
 
     let mut broken = consent.clone();
-    broken.sha256.clear();
+    broken.record.sha256.clear();
     assert!(owner.admit(&broken).is_err());
     assert_eq!(home.lab.saved(), before);
     assert_eq!(home.counts(), (0, 0, 0));
@@ -236,8 +236,8 @@ fn identical_plan_and_source_under_a_new_decision_need_separate_consent() {
     let current = lab.read();
     home.trust = Association::register(CORRECTED, current.preparation(None).unwrap());
     let fresh = home.consent();
-    let before = &old.terms;
-    let after = &fresh.terms;
+    let before = &old.record.terms;
+    let after = &fresh.record.terms;
     assert_eq!(before.basis.plan_sha256, after.basis.plan_sha256);
     assert_eq!(before.basis.assessment, after.basis.assessment);
     assert_eq!(before.draft.source_sha256, after.draft.source_sha256);

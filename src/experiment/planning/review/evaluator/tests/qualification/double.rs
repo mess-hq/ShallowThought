@@ -21,6 +21,7 @@ pub(super) struct Double {
     pub calls: Vec<String>,
     pub last: Option<Vec<u8>>,
     pub timeout: Option<usize>,
+    pub uncertain: Option<usize>,
     corrected: String,
     endpoints: String,
 }
@@ -32,6 +33,7 @@ impl Double {
             calls: vec![],
             last: None,
             timeout: None,
+            uncertain: None,
             corrected,
             endpoints,
         }
@@ -39,6 +41,7 @@ impl Double {
 
     pub fn dispatch(&mut self, request: Request<'_>, input: Option<&str>) -> (Vec<u8>, u64) {
         let timeout = self.timeout == Some(self.calls.len());
+        let uncertain = self.uncertain == Some(self.calls.len());
         self.calls.push(request.attempt.into());
         let endpoints = request.source_sha256 == self.endpoints;
         assert!(endpoints || request.source_sha256 == self.corrected);
@@ -63,7 +66,7 @@ impl Double {
             mode: pins.mode,
             attempt: request.attempt.into(),
             source_sha256: request.source_sha256.into(),
-            artifact_sha256: (input.is_some() || !timeout).then_some(artifact),
+            artifact_sha256: (input.is_some() || !(timeout || uncertain)).then_some(artifact),
             input_sha256: request.input_sha256.map(str::to_owned),
             runner: pins.runner,
             toolchain: pins.toolchain,
@@ -72,13 +75,19 @@ impl Double {
         };
         let elapsed_ms = if timeout { limits.wall_ms.get() } else { 5 };
         let observation = Observation {
-            status: if timeout {
+            status: if uncertain {
+                Status::Uncertain
+            } else if timeout {
                 Status::Timeout
             } else {
                 Status::Exit
             },
-            code: (!timeout).then_some(0),
-            cleanup: Cleanup::Confirmed,
+            code: (!(timeout || uncertain)).then_some(0),
+            cleanup: if uncertain {
+                Cleanup::Unknown
+            } else {
+                Cleanup::Confirmed
+            },
             truncated: false,
             elapsed_ms,
             cpu_ms: None,

@@ -64,8 +64,8 @@ fn withdrawal_is_ordered_against_each_intent_and_publication() {
                     .unwrap();
                 let current = lab.read();
                 let now = current.handoff().unwrap();
-                assert_eq!(now.revision.sha256, consent.terms.basis.plan_sha256);
-                assert_ne!(now.decision.id, consent.terms.basis.decision);
+                assert_eq!(now.revision.sha256, consent.record.terms.basis.plan_sha256);
+                assert_ne!(now.decision.id, consent.record.terms.basis.decision);
             }
         });
         assert!(
@@ -116,7 +116,7 @@ fn cancellation_and_expiry_do_not_replenish_any_attempt() {
                 if expire {
                     home.signals
                         .ms
-                        .store(consent.terms.budget.deadline_ms, Ordering::SeqCst);
+                        .store(consent.record.terms.budget.deadline_ms, Ordering::SeqCst);
                 } else {
                     home.signals.cancel();
                 }
@@ -222,6 +222,72 @@ fn owner_loss_preserves_the_prefix_and_never_fills_in_a_missing_receipt() {
             assert!(successor.admit(&consent).is_err());
             assert!(successor.drive(&ticket, &mut double, |_| Ok(())).is_err());
             assert_eq!(double.calls.len(), sent);
+        }
+    }
+}
+
+#[test]
+fn an_unknown_cleanup_receipt_keeps_the_slot_after_two_restarts() {
+    enum Stop {
+        Withdraw,
+        Expire,
+        Cancel,
+    }
+
+    for (n, stop) in [
+        (0, None),
+        (2, None),
+        (2, Some(Stop::Withdraw)),
+        (2, Some(Stop::Expire)),
+        (2, Some(Stop::Cancel)),
+    ] {
+        let home = Home::new(CORRECTED);
+        let rival = home.lab.request(&home.lab.elsewhere()).unwrap();
+        let consent = home.consent();
+        let owner = home.owner();
+        let ticket = owner.admit(&consent).unwrap();
+        let mut double = simulated_runner();
+        double.uncertain = Some(n);
+        let result = pause_at(
+            &owner,
+            &ticket,
+            &mut double,
+            Point::Delivery(n),
+            || match stop {
+                Some(Stop::Withdraw) => {
+                    home.lab.decide(Choice::Withdraw);
+                }
+                Some(Stop::Expire) => home
+                    .signals
+                    .ms
+                    .store(consent.record.terms.budget.deadline_ms, Ordering::SeqCst),
+                Some(Stop::Cancel) => home.signals.cancel(),
+                None => {}
+            },
+        );
+        assert_eq!(double.calls.len(), n + 1);
+        assert_eq!(home.counts(), (1, 6, 1));
+        assert!(result.is_err());
+        drop(owner);
+        let read = || reopen(&home.lab.home, &ticket.preparation, &ticket.id).unwrap();
+        let before = read();
+        assert!(before.report().contains("Cleanup unknown"));
+        let last = before.state.intents[n].receipt.as_ref().unwrap();
+        assert_eq!(last.raw.as_bytes(), double.last.as_ref().unwrap());
+        assert_eq!(last.late, stop.is_some());
+        assert!(before.result.is_none());
+
+        for _ in 0..2 {
+            let successor = home.owner();
+            let after = read();
+            assert_eq!(after.report(), before.report());
+            assert_eq!(json!(after.state.intents), json!(before.state.intents));
+            assert!(after.state.held() && after.result.is_none());
+            assert!(home.lab.propose(&rival).is_err());
+            assert!(home.preview().is_err());
+            assert!(successor.admit(&consent).is_err());
+            assert!(successor.drive(&ticket, &mut double, |_| Ok(())).is_err());
+            assert_eq!(double.calls.len(), n + 1);
         }
     }
 }

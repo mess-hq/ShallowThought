@@ -53,6 +53,10 @@ impl Reading {
                 .filter(|i| i.receipt.is_some())
                 .count();
             text.push_str(&format!("No verdict · {count} receipts retained\n"));
+
+            if self.state.end == Some(End::Uncertain) {
+                text.push_str("Cleanup unknown. The execution slot remains held.\n");
+            }
         }
 
         text

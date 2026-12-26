@@ -170,7 +170,7 @@ impl Terms {
         home: &Home,
         lines: &[&str],
         waiting: impl FnOnce(),
-    ) -> (Option<Consent>, String) {
+    ) -> (Option<Confirmation>, String) {
         let sha256 = hash(&self).unwrap();
         let summary = self.summary(&sha256);
         let details = format!(
@@ -185,13 +185,14 @@ impl Terms {
             &home.signals.cancelled,
             waiting,
         );
-        (
-            confirmed.then_some(Consent {
+        let confirmation = confirmed.then(|| Confirmation {
+            record: Consent {
                 terms: self,
-                sha256,
-            }),
-            screen,
-        )
+                sha256: sha256.clone(),
+            },
+            confirmed_sha256: sha256,
+        });
+        (confirmation, screen)
     }
 
     fn summary(&self, sha256: &str) -> String {
@@ -241,10 +242,30 @@ impl Terms {
     }
 }
 
-/// Only issued after a fresh terminal confirmation.
+/// These bytes are retained for replay. Reading them grants nothing.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Consent {
     pub terms: Terms,
     pub sha256: String,
+}
+
+/// Only the scripted terminal can issue this value. The original
+/// commitment stays private even if the submitted record gets refreshed.
+#[derive(Clone)]
+pub(super) struct Confirmation {
+    pub record: Consent,
+    confirmed_sha256: String,
+}
+
+impl Confirmation {
+    pub fn verify(&self, derived: &Terms) -> Result<&Consent> {
+        require(
+            *derived == self.record.terms
+                && hash(derived)? == self.confirmed_sha256
+                && self.record.sha256 == self.confirmed_sha256,
+            "preview changed",
+        )?;
+        Ok(&self.record)
+    }
 }

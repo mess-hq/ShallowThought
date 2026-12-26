@@ -418,7 +418,9 @@ cargo test --locked --lib simulated_reversal_transcript -- --nocapture
    open permissions, review requirement and maximum cost. Inspection shows
    the complete terms and rotates the code. No transaction spans a prompt.
    Only the fresh code confirms one simulation, with one build and up to
-   five trials, no retries, no model calls and no project operations.
+   five trials, no retries, no model calls and no project operations. The
+   confirmation keeps the original preview digest separately. A saved
+   record or a refreshed preview cannot supply that confirmation.
 2. **Admit.** In an immediate transaction on the disposable
    `drafts.sqlite3`, the owner reloads the review, derives `handoff()` and
    verifies the latest timely draft. It rebuilds the exact terms, including
@@ -434,7 +436,8 @@ cargo test --locked --lib simulated_reversal_transcript -- --nocapture
    No further attempt or current verdict follows. The double receives only
    execution metadata and the assigned input, outside the transaction.
 4. **Recover.** A successor holding the home lock marks unfinished work
-   lost. An intent without a receipt keeps the slot blocked. No attempt is
+   lost. An intent without a receipt or a receipt reporting unknown cleanup
+   keeps the slot blocked, even after withdrawal or expiry. No attempt is
    retried. The verified prefix survives, even when no verdict is possible.
    Reopening by preparation and grant verifies the retained v1 records
    against the frozen manifest and the v2 bundle digest saved at settlement.

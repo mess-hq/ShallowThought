@@ -34,7 +34,7 @@ fn simulated_reversal_transcript() {
             .confirm(&home, &["i", "4824822"], || writable(lab));
         let consent = consent.unwrap();
         assert_eq!(lab.saved(), before);
-        assert_scope(&screen, &consent);
+        assert_scope(&screen, &consent.record);
         println!(
             "{}4824822",
             screen.replace("› Exact simulation terms", "› i\nExact simulation terms")
@@ -84,7 +84,7 @@ fn simulated_reversal_transcript() {
         for n in 1..=2 {
             let read = reopen(cold.path(), &terms.preparation, &terms.id).unwrap();
             assert_eq!(read.report(), original.report());
-            assert_eq!(read.state.consent, consent);
+            assert_eq!(read.state.consent, consent.record);
             assert_eq!(fs::read(&file).unwrap(), bytes);
             assert_eq!(double.calls, assigned);
             println!(

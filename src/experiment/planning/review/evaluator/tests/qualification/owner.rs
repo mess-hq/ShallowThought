@@ -47,16 +47,14 @@ impl<'a> Owner<'a> {
         }
     }
 
-    pub fn admit(&self, consent: &Consent) -> Result<Ticket> {
+    pub fn admit(&self, confirmation: &Confirmation) -> Result<Ticket> {
         let mut db = planning::open(self.lock.dir())?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         slot_free(&tx)?;
         let previous = storage::previous(&tx, &self.trust.preparation)?;
-        let (terms, manifest) = self.trust.derive(&tx, &consent.terms.id, previous)?;
-        require(
-            terms == consent.terms && hash(&terms)? == consent.sha256,
-            "preview changed",
-        )?;
+        let id = &confirmation.record.terms.id;
+        let (terms, manifest) = self.trust.derive(&tx, id, previous)?;
+        let consent = confirmation.verify(&terms)?;
         let state = State {
             consent: consent.clone(),
             owner: self.identity.clone(),
@@ -144,13 +142,21 @@ impl<'a> Owner<'a> {
                     intent.attempt == attempt && intent.receipt.is_none(),
                     "duplicate or unassigned reply",
                 )?;
-                intent.receipt = Some(Receipt {
+                let receipt = Receipt {
                     at_ms,
                     raw: std::str::from_utf8(raw)
                         .map_err(|_| Failure::Refused("capture"))?
                         .into(),
                     late,
-                });
+                };
+
+                // Even a late observation can leave an effect unresolved.
+                // Retain the bytes and the hold beyond the ledger's lifetime.
+                if receipt.unknown_cleanup()? {
+                    state.end = Some(End::Uncertain);
+                }
+
+                intent.receipt = Some(receipt);
                 // Validate the prefix before allowing another dispatch.
                 replay::rebuild(&state)?;
             }
@@ -181,7 +187,7 @@ impl<'a> Owner<'a> {
 
         state.save(&tx, bundle)?;
         tx.commit()?;
-        require(!late, "stopped")
+        require(!late && state.end != Some(End::Uncertain), "stopped")
     }
 
     fn stopped(&self, terms: &Terms, at_ms: u64) -> Option<End> {

@@ -3,11 +3,13 @@
 //! the slot. There is no production migration or service message.
 
 use super::*;
+use crate::experiment::execution::{Cleanup, Record};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum End {
     Lost,
+    Uncertain,
     Cancelled,
     Expired,
     Retired,
@@ -20,6 +22,13 @@ pub(super) struct Receipt {
     pub at_ms: u64,
     pub raw: String,
     pub late: bool,
+}
+
+impl Receipt {
+    pub fn unknown_cleanup(&self) -> Result<bool> {
+        let record = Record::decode(self.raw.as_bytes()).map_err(controls::Error::from)?;
+        Ok(record.cleanup == Cleanup::Unknown)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -98,7 +107,7 @@ impl State {
     }
 
     pub fn held(&self) -> bool {
-        self.end.is_none() || self.pending()
+        matches!(self.end, None | Some(End::Uncertain)) || self.pending()
     }
 
     pub fn pending(&self) -> bool {
@@ -159,11 +168,15 @@ impl State {
     fn check_times(&self, reserved: &[(i64, String)]) -> Result<()> {
         let deadline = self.consent.terms.budget.deadline_ms;
         let mut last = self.admitted_ms;
+        let mut uncertain = false;
         require(last < deadline, "late admission")?;
 
         for (i, intent) in self.intents.iter().enumerate() {
             require(
-                intent.attempt == reserved[i].1 && intent.at_ms >= last && intent.at_ms < deadline,
+                !uncertain
+                    && intent.attempt == reserved[i].1
+                    && intent.at_ms >= last
+                    && intent.at_ms < deadline,
                 "invalid intent",
             )?;
 
@@ -173,12 +186,16 @@ impl State {
                     "invalid settlement",
                 )?;
                 last = receipt.at_ms;
+                uncertain = receipt.unknown_cleanup()?;
             } else {
                 require(i + 1 == self.intents.len(), "gap in observations")?;
             }
         }
 
-        Ok(())
+        require(
+            uncertain == (self.end == Some(End::Uncertain)),
+            "cleanup status changed",
+        )
     }
 }
 

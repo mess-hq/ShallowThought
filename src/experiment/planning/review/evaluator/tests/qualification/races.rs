@@ -31,8 +31,8 @@ fn duplicate_and_distinct_previews_have_one_winner_even_after_ack_loss() {
             home.consent()
         };
 
-        assert_eq!(first.terms.id == second.terms.id, duplicate);
-        assert_eq!(first.terms.previous, second.terms.previous);
+        assert_eq!(first.record.terms.id == second.record.terms.id, duplicate);
+        assert_eq!(first.record.terms.previous, second.record.terms.previous);
         let owner = home.owner();
         let (a, b) = race(|| owner.admit(&first), || owner.admit(&second));
         assert_ne!(a.is_ok(), b.is_ok());
@@ -62,9 +62,10 @@ fn duplicate_and_distinct_previews_have_one_winner_even_after_ack_loss() {
 
         // A new explicit preview must see the previous settlement.
         let fresh = home.consent();
-        assert!(fresh.terms.previous.is_some());
+        assert!(fresh.record.terms.previous.is_some());
         assert!(
             fresh
+                .record
                 .terms
                 .assignment
                 .attempts()
@@ -73,6 +74,29 @@ fn duplicate_and_distinct_previews_have_one_winner_even_after_ack_loss() {
         assert!(successor.admit(&fresh).is_ok());
         assert_eq!(home.counts(), (2, 12, 1));
     }
+}
+
+#[test]
+fn refreshing_an_old_preview_after_a_competitor_settles_requires_a_new_code() {
+    let home = Home::new(CORRECTED);
+    let owner = home.owner();
+    let winner = home.consent();
+    let mut other = home.consent();
+    let ticket = owner.admit(&winner).unwrap();
+    let mut double = simulated_runner();
+    owner.drive(&ticket, &mut double, |_| Ok(())).unwrap();
+
+    // Refresh every term that changed. The person only saw the old state.
+    let latest = home.preview().unwrap();
+    assert_ne!(other.record.terms.previous, latest.previous);
+    other.record.terms.previous = latest.previous.clone();
+    other.record.sha256 = hash(&other.record.terms).unwrap();
+    assert!(owner.admit(&other).is_err());
+    assert_eq!(home.counts(), (1, 6, 0));
+    assert_eq!(double.calls.len(), 6);
+    let (fresh, _) = latest.confirm(&home, &["4824821"], || {});
+    assert!(owner.admit(&fresh.unwrap()).is_ok());
+    assert_eq!(home.counts(), (2, 12, 1));
 }
 
 #[test]

@@ -130,7 +130,10 @@ class Examples(Case):
         window.enter("prepare", "Evaluator preparation unavailable")
         confirm(window)
         self.baseline()
-        window.enter("evaluator checks", "No evaluator has been prepared")
+        missing = window.enter("evaluator checks", "No evaluator has been prepared")
+        self.assertIn("Type prepare to preview", missing)
+        self.assertIn("separate confirmation", missing)
+        self.assertNotIn("Approve a supported plan", missing)
         return window
 
     def test_list_reversal_needs_no_files_and_refuses_what_does_not_match(self):

@@ -35,7 +35,7 @@ use double::Double;
 use owner::{Owner, Point};
 use replay::reopen;
 use storage::{End, State};
-use terms::{Association, Consent, Terms};
+use terms::{Association, Confirmation, Consent, Terms};
 
 pub(in super::super) use storage::held;
 
@@ -130,7 +130,7 @@ impl Home {
         Ok(terms)
     }
 
-    fn consent(&self) -> Consent {
+    fn consent(&self) -> Confirmation {
         self.preview()
             .unwrap()
             .confirm(self, &["4824821"], || {})
