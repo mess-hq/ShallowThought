@@ -136,6 +136,32 @@ class Examples(Case):
         self.assertNotIn("Approve a supported plan", missing)
         return window
 
+    def test_checks_before_preparing_from_an_earlier_revision(self):
+        window = self.reversal()
+        decisions = events(self.lab, self.proposal)
+        window.enter("show v1", "Inspecting an earlier revision")
+        earlier = window.enter("evaluator checks", "No evaluator has been prepared")
+        self.assertIn("type L first", earlier.split("Local ·")[0])
+        window.enter("l", "Plan v2 · approved")
+        window.enter("evaluator checks", "Type prepare to preview")
+        self.assertEqual(events(self.lab, self.proposal), decisions)
+        self.assertEqual(preparations(self.lab, self.proposal), [])
+        self.assertEqual(self.spent(), (0, 0))
+
+    def check_earlier_refusals(self, window, calls):
+        decisions = events(self.lab, self.proposal)
+        for key, reason in (
+            ("evaluator 1 checks", "How one trial is written down."),
+            ("evaluator checks 2", "plan.comparisons[7].measure is not"),
+        ):
+            earlier = window.enter(key, reason)
+            self.assertIn("type evaluator checks", earlier)
+            self.assertNotIn("withdraw, then", earlier)
+            self.assertNotIn("preview a new request", earlier)
+            self.assertNotIn("approve a supported", earlier)
+        self.assertEqual(events(self.lab, self.proposal), decisions)
+        self.assertEqual(self.spent(), (calls, 0))
+
     def test_list_reversal_needs_no_files_and_refuses_what_does_not_match(self):
         lab = self.lab
         window = self.reversal()
@@ -181,6 +207,7 @@ class Examples(Case):
         self.assertLess(claims, view.index("Verified. Every check passed."))
         self.assertIn("Evaluator review is optional because you did not request it", view)
         self.assertEqual(shown_source(window.enter("evaluator 10 source")), answer["source"])
+        self.check_earlier_refusals(window, 10)
         window.enter("prepare", "already has a draft. No request sent")
 
         # A fresh decision needs its own draft. The honest one maps each text.
@@ -194,6 +221,7 @@ class Examples(Case):
         window.enter("evaluator 11 checks", "1 build and up to 5 trials")
         old = window.enter("evaluator 10 checks", "a later decision replaced it")
         self.assertLess(old.index("Historical"), old.index("Draft 10"))
+        self.check_earlier_refusals(window, 11)
         view = window.enter("evaluator refs", "Record both lists from one reversal.")
         self.assertIn("in.Before[i] != in.After[len(in.After)-1-i]", view)
         self.assertEqual(self.spent(), (11, 0))
@@ -267,6 +295,44 @@ class Examples(Case):
 
 class Terminals(Case):
     """Two terminals, with one stopped at its confirmation."""
+
+    def test_checks_after_a_refusal_follow_the_current_decision(self):
+        lab = self.lab
+        window = self.approved()
+        lab.mode("evaluator-unknown-reference")
+        start(window, ask(window))
+        refused = finished(lab, self.proposal)
+        window.enter("evaluator checks", "preview a new request")
+        count = len(events(lab, self.proposal))
+        lab.mode("block-ask")
+        submit(window, preview(window, "ask", "Why not tune first?"))
+        until(lambda: self.spent() == (2, 0))
+        try:
+            pending = window.enter("evaluator checks", "reply refused")
+            self.assertIn("a review call is pending", pending)
+            self.assertNotIn("preview a new request", pending)
+        finally:
+            (lab.login / "release").touch()
+        settled(lab, self.proposal, count + 2)
+        window.enter("evaluator checks", "preview a new request")
+        confirm(window, "withdraw")
+        confirm(window)
+        decisions = events(lab, self.proposal)
+        old = window.enter("evaluator checks", "a later decision replaced it")
+        self.assertIn("reply refused", old)
+        self.assertIn("type history", old)
+        self.assertNotIn("approve a supported", old)
+        self.assertEqual(events(lab, self.proposal), decisions)
+        self.assertEqual(preparations(lab, self.proposal), [(False, refused)])
+
+        lab.stop()
+        with lab.connection() as db:
+            self.assertEqual(db.execute("DELETE FROM preparation_heads").rowcount, 1)
+        damaged = window.enter("evaluator 1 checks", "Preserve the private")
+        self.assertIn("reply refused", damaged)
+        self.assertIn("type evaluator history", damaged)
+        self.assertNotIn("preview a new request", damaged)
+        self.assertEqual(self.spent(), (2, 0))
 
     def test_checks_show_what_blocks_the_first_preparation(self):
         lab = self.lab
@@ -621,7 +687,8 @@ class Recovery(Case):
             self.assertIn("asked. Waiting for the reply", back.transcript)
         back.enter("l", "Do not retry")
         back.enter("evaluator", "Its result and cost are unknown")
-        back.enter("evaluator checks", "owner lost")
+        lost = back.enter("evaluator checks", "owner lost")
+        self.assertIn("type A to account", lost)
         back.enter("prepare", "Evaluator preparation unavailable")
         self.assertEqual(lab.daemon("start").returncode, 0)
         (lab.login / "release").touch()

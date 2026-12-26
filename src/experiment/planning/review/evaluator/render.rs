@@ -22,6 +22,8 @@ use crate::experiment::{
 
 pub(in crate::experiment) use draft::Part;
 
+const CURRENT_PLAN: &str = "If viewing an earlier revision, type L first.";
+
 impl Preview {
     /// Every line comes from the terms the grant binds.
     pub fn summary(&self) -> String {

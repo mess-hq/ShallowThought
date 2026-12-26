@@ -1,7 +1,7 @@
 //! What the reviewed controls could challenge. The author has no say in
 //! selecting them, and a plan match alone says nothing about compatibility.
 
-use super::super::Record;
+use super::{CURRENT_PLAN, Record};
 use crate::experiment::{escape::diagnostic, planning::review::Review};
 
 const READ: &str = "This read    No grant issued · 0 builds · 0 trials · 0 model calls";
@@ -9,10 +9,9 @@ const READ: &str = "This read    No grant issued · 0 builds · 0 trials · 0 mo
 impl Review {
     pub(super) fn missing_checks(&self) -> String {
         let next = match self.check_prepare() {
-            Ok(()) => {
-                "Type prepare to preview one author call. Sending it needs separate confirmation."
-                    .into()
-            }
+            Ok(()) => format!(
+                "{CURRENT_PLAN}\nType prepare to preview one author call. Sending it needs separate confirmation."
+            ),
             Err(error) => format!(
                 "Preparation unavailable · {}. Type history to inspect the proposal and its decisions.",
                 diagnostic(&error.to_string(), 512)
