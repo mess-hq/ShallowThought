@@ -152,9 +152,22 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     lab.config.unlink()
     for cli in ("codex", "claude"):
         (lab.bin / cli).unlink()
+    before = lab.database.read_bytes()
     back = lab.open(lab.empty, ("--review", proposal))
     assert "An evaluator draft exists as text. Its behavior is unchecked." in back.transcript
     view = back.enter("evaluator", f"Draft 1 · {UNCHECKED}")
+    assert "evaluator checks" in view
+    checks_view = back.enter("evaluator checks", "17 synthetic cases match this plan")
+    for marker in (
+        "Draft 1 · Approved plan v2 · Behavior unchecked", "1 build and up to 17 trials",
+        "Duplicate scans", "matched sampling conditions", "Keep tuning on hold",
+        "did not bind this draft", "Isolation after owner loss is unproven",
+        "No grant issued · 0 builds · 0 trials · 0 model calls",
+        "Independent checks and your requested evaluator review",
+    ):
+        assert marker in checks_view, marker
+    back.enter("qualify", "Use a verb from the menu")
+    back.enter("evaluator qualify", "Use evaluator, optionally")
     for marker in (
         "nobody has checked these claims", "Whether user-space samples can tell polling from construction",
         "Repeatability, kernel attribution", "Independent checks and your requested evaluator review",
@@ -169,6 +182,7 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     assert "Potentially billed 1" in history
     assert "No request sent" in back.enter("prepare", "already has a draft")
     back.close()
+    assert lab.database.read_bytes() == before
     assert not (lab.home / "daemon.sock").exists()
     assert (len(lab.calls()), len(lab.checks())) == (planned + 1, checks + login)
     assert events(lab, proposal)[-1] == approval

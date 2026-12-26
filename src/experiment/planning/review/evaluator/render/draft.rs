@@ -21,6 +21,7 @@ const UNCHECKED: &str = "Behavior unchecked · Nothing has run against the proje
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::experiment) enum Part {
     Summary,
+    Checks,
     Source,
     References,
     History,
@@ -44,15 +45,10 @@ impl Review {
             return self.preparations_read();
         }
 
-        let record = match number {
-            Some(n) => n.checked_sub(1).and_then(|index| list.get(index)),
-            // A lost newest record leaves nothing that can stand for it.
-            None => list.last().filter(|_| problem.is_none()),
-        };
-
-        let Some(record) = record else {
+        let Some(record) = self.preparation(number) else {
             return match problem {
                 Some(reason) => diagnostic(reason, 512),
+                None if list.is_empty() && part == Part::Checks => self.missing_checks(),
                 None if list.is_empty() => {
                     "No evaluator has been prepared. Approve a supported plan, then type prepare."
                         .into()
@@ -62,6 +58,10 @@ impl Review {
                 }
             };
         };
+
+        if part == Part::Checks {
+            return self.checks(record);
+        }
 
         let mut lines = vec![record.title(self.offline), self.standing(record)];
 
@@ -201,7 +201,7 @@ impl Review {
 
         lines.extend(record.identity());
         lines.push(
-            "Local · evaluator source   evaluator refs   evaluator history   (add a number for an earlier one)".into(),
+            "Local · evaluator checks   evaluator source   evaluator refs   evaluator history   (add a number for an earlier one)".into(),
         );
     }
 
@@ -262,7 +262,7 @@ impl Record {
         }
     }
 
-    fn before_use(&self) -> &'static str {
+    pub(super) fn before_use(&self) -> &'static str {
         if self.basis.evaluator_review_required {
             "Independent checks and your requested evaluator review"
         } else {

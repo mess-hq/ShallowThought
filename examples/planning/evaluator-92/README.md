@@ -46,6 +46,12 @@ Before run    A separate grant, a budget and these permissions
   │ Obtain separate approval and a budget before collecting user-space profiles.
 ```
 
+[`evaluator checks`](../../../docs/questions.md#inspect-evaluator-checks)
+finds 17 synthetic cases for this plan. The request never established that
+the draft can read those inputs. A duplicate scan could invalidate a pair
+even if the last scan succeeded. The collector still has to establish
+matched sampling conditions.
+
 `evaluator source` prints the exact program with line numbers and its
 SHA-256. `evaluator refs` puts each approved text beside the lines or the
 duty that the author assigns to it.
@@ -88,8 +94,8 @@ the captured stdin, the receipt and the raw reply. It also rebuilds the
 program from the numbered lines on screen and compares the bytes.
 
 After approval a person types `prepare` and one code. Reading the draft
-takes `evaluator` and up to three detailed views. That counts prompts, not
-time.
+takes `evaluator` and up to four detailed views. These counts measure
+prompts only.
 
 ## What the suite covers
 

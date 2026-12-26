@@ -397,6 +397,59 @@ for an independently verified attempt. Accounting leaves the damaged
 history untouched. A lost owner before the first attempt owes nothing.
 A client that disconnects changes nothing.
 
+### Simulate qualification offline
+
+The [checks view](questions.md#inspect-evaluator-checks) looks up a public
+description by the SHA-256 of the compact approved plan. The revision
+identity also covers the proposal, parent and corrections. An identical
+plan in another revision can match the same controls without inheriting
+any consent. The v1 author contract and its replay are unchanged.
+
+Only [library tests](../src/experiment/planning/review/evaluator/tests/qualification.rs)
+associate two particular reversal submissions with reviewed source bytes,
+plan, contract, guide and response format. The release has no corresponding
+grant, command, storage or service request. To see the two simulations, run
+
+```sh
+cargo test --locked --lib simulated_reversal_transcript -- --nocapture
+```
+
+1. **Preview.** The scripted person sees the decision, draft, constraints,
+   open permissions, review requirement and maximum cost. Inspection shows
+   the complete terms and rotates the code. No transaction spans a prompt.
+   Only the fresh code confirms one simulation, with one build and up to
+   five trials, no retries, no model calls and no project operations. The
+   confirmation keeps the original preview digest separately. A saved
+   record or a refreshed preview cannot supply that confirmation.
+2. **Admit.** In an immediate transaction on the disposable
+   `drafts.sqlite3`, the owner reloads the review, derives `handoff()` and
+   verifies the latest timely draft. It rebuilds the exact terms, including
+   the last qualification state, submission, frozen assignment, runner and
+   limits. A free shared slot, time remaining and no cancellation are
+   required. Consumption, owner, slot, budget, manifest and all six attempt
+   IDs commit together. Disconnecting or losing the acknowledgment leaves
+   the owner in charge.
+3. **Dispatch.** The owner rechecks authority, terms and remaining budget
+   before each intent, on receipt and before publishing. An intent commit
+   is the first point at which an effect is possible. Withdrawal before it
+   prevents dispatch. After it, a reply may arrive and stays in history.
+   No further attempt or current verdict follows. The double receives only
+   execution metadata and the assigned input, outside the transaction.
+4. **Recover.** A successor holding the home lock marks unfinished work
+   lost. An intent without a receipt or a receipt reporting unknown cleanup
+   keeps the slot blocked, even after withdrawal or expiry. No attempt is
+   retried. The verified prefix survives, even when no verdict is possible.
+   Reopening by preparation and grant verifies the retained v1 records
+   against the frozen manifest and the v2 bundle digest saved at settlement.
+   No current suite or running service participates in replay.
+
+The corrected simulation matches 5/5. The endpoints-only simulation
+matches 4/5. In the failing case, `o1` is `[1,2,3,4]` and `o2` is
+`[4,2,3,1]`. The middle stayed put, so `reversal_valid` must be `fails`.
+The simulated reply says `holds`. Each simulation records six dispatches
+before restart and six total after two cold reads. These judgments describe
+fixed simulated replies only. No source was compiled or run.
+
 ## Ask independent agents
 
 [Separate perspectives](questions.md#ask-for-separate-perspectives) put one

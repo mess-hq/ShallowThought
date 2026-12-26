@@ -1,10 +1,11 @@
 //! The only suites and programs that a rehearsal can reach. Everything is
-//! embedded at build time and pinned here, apart from the files themselves.
+//! embedded in tests. The reader and the fixtures share the public pins.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::super::bundle::digest;
 use super::super::controls::Suite;
+use super::super::reviewed_controls as reviewed;
 use super::{Error, Result};
 
 pub(super) const DOMAINS: [Domain; 2] = [SWEEP, REVERSAL];
@@ -13,15 +14,15 @@ const SWEEP: Domain = Domain {
     name: "sweep",
     plan: Pinned {
         text: include_str!("sweep/plan.json"),
-        sha256: "01843b8801a111b09e11a05f9acc1301bafa96b18dc8a1c8ca4594e7e57a4eef",
+        sha256: reviewed::SWEEP.plan_sha256,
     },
     contract: Pinned {
         text: include_str!("sweep/public/contract.json"),
-        sha256: "95eaab5b68b256b59ba42a7b986fe395895f174f2c523ff49468ddc76ce791ef",
+        sha256: reviewed::SWEEP.contract_sha256,
     },
     guide: Pinned {
         text: include_str!("sweep/public/contract.md"),
-        sha256: "2e2fbc7f6cc69d71c5653ba4496c2290918e0664062d42fb458539ca7977afb5",
+        sha256: reviewed::SWEEP.guide_sha256,
     },
     cases: Pinned {
         text: include_str!("sweep/withheld/cases.json"),
@@ -52,15 +53,15 @@ const REVERSAL: Domain = Domain {
     name: "reversal",
     plan: Pinned {
         text: include_str!("reversal/plan.json"),
-        sha256: "078e70f1854bef7577d12d18a36c1083077ebe2cfa8fd3194e19f780544ce903",
+        sha256: reviewed::REVERSAL.plan_sha256,
     },
     contract: Pinned {
         text: include_str!("reversal/public/contract.json"),
-        sha256: "ccea1ba1343d295978e309093e6f4e238b468c0838d04afef3f3a22c54bbf1b0",
+        sha256: reviewed::REVERSAL.contract_sha256,
     },
     guide: Pinned {
         text: include_str!("reversal/public/contract.md"),
-        sha256: "5d21676f0594ce9c27911b2dcbc88df86ed4e75970791b90a52b12d024fc2d65",
+        sha256: reviewed::REVERSAL.guide_sha256,
     },
     cases: Pinned {
         text: include_str!("reversal/withheld/cases.json"),
@@ -82,6 +83,42 @@ const REVERSAL: Domain = Domain {
         ),
     ],
 };
+
+/// Text and controls for the consent simulation. The approved source
+/// comes from the pinned roster, never from a preparation or an answer key.
+pub(in crate::experiment) struct Reversal {
+    pub plan: &'static str,
+    pub suite: Suite,
+    pub source: &'static str,
+    pub claim: String,
+    pub coverage: serde_json::Value,
+}
+
+impl Reversal {
+    pub fn source_sha256(name: &str) -> String {
+        Self::program(name).entry.sha256
+    }
+
+    pub fn fixture(name: &str) -> Self {
+        let program = Self::program(name);
+        Self {
+            plan: REVERSAL.plan.read().unwrap(),
+            suite: REVERSAL.suite().unwrap(),
+            source: program.source,
+            claim: program.entry.claim,
+            coverage: serde_json::to_value(program.entry.coverage).unwrap(),
+        }
+    }
+
+    fn program(name: &str) -> Program {
+        REVERSAL
+            .programs()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.entry.name == name)
+            .unwrap()
+    }
+}
 
 /// Data for one question. No code below or in the comparison names a domain.
 pub(super) struct Domain {
@@ -163,14 +200,14 @@ pub(super) struct Entry {
 }
 
 /// The mapping that an evaluator draft declares, in the same form.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Coverage {
     pub plan: String,
     pub by: By,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum By {
     Source { first: usize, last: usize },

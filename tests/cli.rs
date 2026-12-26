@@ -55,6 +55,8 @@ fn review_help_and_redirected_input_leave_no_private_state() {
         assert!(help.contains("agents at G, ask, change or request"));
         assert!(help.contains("Saving preferences grants no calls"));
         assert!(help.contains("request for one missing review"));
+        assert!(help.contains("evaluator checks"));
+        assert!(!help.contains("qualify"));
         assert!(help.contains("Approval never authorizes execution"));
     }
 
@@ -63,6 +65,8 @@ fn review_help_and_redirected_input_leave_no_private_state() {
         vec!["--review", "Why is this slower?"],
         vec!["--review", "proposal-00000000000000000000000000000000"],
         vec!["--review", "approve", "v1"],
+        vec!["--review", "--qualify"],
+        vec!["qualify", "proposal-00000000000000000000000000000000"],
         vec!["setup"],
     ] {
         let result = offline(root, &args);

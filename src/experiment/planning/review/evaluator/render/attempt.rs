@@ -5,7 +5,7 @@ use super::{
         contract::{GRANT, Reply, Validation},
         record::Record,
     },
-    author,
+    CURRENT_PLAN, author,
 };
 use crate::experiment::{
     escape::diagnostic,
@@ -40,24 +40,42 @@ impl Record {
         lines
     }
 
-    fn advice(&self, review: &Review) -> &'static str {
+    fn advice(&self, review: &Review) -> String {
         if self.blocks(review.offline) {
             return if review.offline || self.stop == Some(Stop::Uncertain) {
-                "type A to account for the lost call. Nothing is retried."
+                "type A to account for the lost call. Nothing is retried.".into()
             } else {
-                "type L to check again. You can close this terminal meanwhile."
+                "type L to check again. You can close this terminal meanwhile.".into()
             };
         }
 
+        // An earlier refusal can share the approval of a later usable draft.
+        let Some(latest) = review.preparation(None) else {
+            return "type evaluator history to inspect the surviving records.".into();
+        };
+
+        if latest.inputs.id != self.inputs.id {
+            return "type evaluator checks to read the latest preparation.".into();
+        }
+
         if self.basis.loss(review).is_some() {
-            return "approve a supported current plan, then type prepare.";
+            return "type history to inspect the proposal and its decisions.".into();
         }
 
-        if matches!(self.reply(review), Some(Ok(Reply::Inability { .. }))) {
-            return "withdraw, then use change to add the missing fact to the plan.";
+        if let Err(error) = review.check_prepare() {
+            return format!(
+                "type L to reload. Preparation unavailable · {}.",
+                diagnostic(&error.to_string(), 512)
+            );
         }
 
-        "type prepare to preview a new request. It needs a fresh code and may be billed."
+        let next = if matches!(self.reply(review), Some(Ok(Reply::Inability { .. }))) {
+            "withdraw, then use change to add the missing fact to the plan."
+        } else {
+            "type prepare to preview a new request. It needs a fresh code and may be billed."
+        };
+
+        format!("{next}\n{CURRENT_PLAN}")
     }
 
     /// One line for the next preview.

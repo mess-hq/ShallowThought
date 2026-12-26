@@ -282,6 +282,20 @@ exactly one author call to the five planning and correction calls. List
 reversal uses the same contract without files. Live draft quality, cost and
 time saved are unmeasured.
 
+**Inspect evaluator checks (ST.2j.2c.3).** [`evaluator checks`](docs/questions.md#inspect-evaluator-checks)
+matches the exact approved plan. For Sweep #92 it explains why a duplicate
+scan could invalidate a pair and why 17 synthetic cases still leave the
+sampling conditions to the collector. The author request did not bind the
+draft to the controls’ input and output contract.
+
+A [test-only simulation](docs/providers.md#simulate-qualification-offline)
+binds one confirmation to one approval and preparation. Cold replay
+distinguishes 5/5 from 4/5 on reversal with no saved code execution.
+Real qualification still needs a bound author contract and a reviewed
+runner that enforces limits and accounts for every workload after owner
+loss. macOS cleanup and resource controls remain open. Linux lacks an
+isolation backend. The CLI offers no qualification grant.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
