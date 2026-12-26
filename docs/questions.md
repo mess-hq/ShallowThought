@@ -548,6 +548,7 @@ a **draft you can read**. Nothing compiles, runs, formats or exports it.
 | Type | To read |
 | --- | --- |
 | `evaluator` | What the author proposes to check and answer, then the limits, open permissions and review requirement from the approved record |
+| `evaluator checks` | Which independent controls match the plan, how much work they would take and what still blocks use |
 | `evaluator source` | The exact Go source with line numbers and its SHA-256 |
 | `evaluator refs` | Each approved control, measurement, correctness check and the stop rule beside the lines, or the duty of the experiment owner, that the author assigns to it |
 | `evaluator history` | Every attempt, with timing, observed model, usage and possible charge |
@@ -593,6 +594,43 @@ that request later fails. Approving the same plan again is a new decision.
 It needs its own `prepare` and never brings an old draft back. Asking a
 question, asking for perspectives or changing a profile leaves a settled
 draft as it is.
+
+### Inspect evaluator checks
+
+Type `evaluator checks` in `review` or `tho --review proposal-…`. The
+binary and the private database suffice. For example, the
+[scripted Sweep #92 session](../examples/planning/evaluator-92/) shows
+why the author’s references alone cannot settle the question.
+
+```text
+› evaluator checks
+
+Draft 1 · Approved plan v2 · Behavior unchecked
+Controls     17 synthetic cases match this plan · would need 1 build and up to 17 trials
+Challenge    Duplicate scans can invalidate a pair even when the last scan succeeded.
+Limit        The collector must establish matched sampling conditions. Keep tuning on hold.
+Gap          The v1 author request did not bind this draft to the controls’ input and output contract.
+Execution    Unavailable. Isolation after owner loss is unproven.
+Before use   Independent checks and your requested evaluator review
+This read    No grant issued · 0 builds · 0 trials · 0 model calls
+Next         Type evaluator 1 refs for the author’s mapping or evaluator 1 for constraints and open permissions.
+```
+
+The exact plan determines the match. The reviewed reversal plan has five
+cases. Even a change to one permission can leave a plan with no matching
+controls. A match says nothing about whether the saved source understands
+the inputs or returns answers in the required format. The original request
+left that open. Reading never converts the draft or asks for a replacement.
+
+Use `evaluator 1 checks` or `evaluator checks 1` for an earlier preparation.
+Withdrawal or a new approval leaves that draft historical. If the latest
+record cannot be verified, the unnumbered command stops there. Use
+`evaluator history` to see which attempts can still be read.
+
+**Qualification is unavailable.** A workload can outlive its owner. Resource
+limits and cleanup remain unproven on macOS, and Linux lacks an isolation
+backend. The [consent exercise](providers.md#simulate-qualification-offline)
+uses test records only. There is no permission to save for later execution.
 
 ## Save a reusable copy
 

@@ -21,7 +21,7 @@ use super::{Error, Review, Role, decision::Unavailable, invalid, planning, slot_
 use crate::experiment::{
     definition::agents::{Cost, DraftSettings, Need},
     planning::{Grant, Launches, Settings, digest, hash, settings::Binding},
-    process, store,
+    process, reviewed_controls, store,
 };
 use basis::Basis;
 use contract::{Request, SCHEMA};
@@ -36,6 +36,23 @@ pub(in crate::experiment) use render::Part;
 const NEED: Need = Need::Planner;
 
 impl Review {
+    /// Only a numbered read can use a verified prefix after history loss.
+    fn preparation(&self, number: Option<usize>) -> Option<&Record> {
+        let saved = &self.preparations;
+
+        match number {
+            Some(n) => saved.list.get(n.checked_sub(1)?),
+            None => saved.list.last().filter(|_| saved.problem.is_none()),
+        }
+    }
+
+    /// The revision digest also includes the proposal, parent and corrections.
+    /// Only the approved plan content identifies a set of controls.
+    fn controls_for(&self, record: &Record) -> Option<&'static reviewed_controls::Reviewed> {
+        let plan = &self.revision(record.basis.revision)?.plan;
+        reviewed_controls::matching(&hash(plan).ok()?)
+    }
+
     /// Everything local that a new preparation needs. Admission checks it
     /// again, together with the slot and the settings.
     pub fn check_prepare(&self) -> Result<(), Error> {
@@ -63,12 +80,8 @@ impl Review {
 
     /// The standing approval already has a draft, so asking again opens it.
     pub fn prepared(&self) -> bool {
-        self.preparations.intact().is_ok()
-            && self
-                .preparations
-                .list
-                .last()
-                .is_some_and(|r| r.counted() && r.draft.is_some() && r.basis.loss(self).is_none())
+        self.preparation(None)
+            .is_some_and(|r| r.counted() && r.draft.is_some() && r.basis.loss(self).is_none())
     }
 
     /// Every preparation made under one decision, for whoever retires it.

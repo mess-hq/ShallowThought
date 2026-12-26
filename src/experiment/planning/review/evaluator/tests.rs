@@ -2,6 +2,7 @@
 //! starts, and the source in these replies is never written to a file.
 
 mod contract;
+pub(super) mod qualification;
 mod recovery;
 mod retirement;
 

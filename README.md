@@ -131,7 +131,10 @@ The receipt settles the design only. Later evaluator review is required
 if the frozen question requested it or you used `--review` to approve.
 Experimental execution still needs separate permission. From an approved
 plan, `prepare` previews [one more call](docs/questions.md#prepare-an-evaluator-draft)
-that drafts an evaluator. `evaluator` opens the draft offline. Nothing runs it.
+that drafts an evaluator. `evaluator` opens the draft offline. Type
+[`evaluator checks`](docs/questions.md#inspect-evaluator-checks) to see which
+synthetic cases match the plan, what they would cost and what blocks use.
+Nothing runs the draft.
 Use `back` to return to the draft, or `q` to leave. Editing that draft or
 requesting a new proposal retires the approval for good. `tho` names the
 decision first, and an edit needs its own code.

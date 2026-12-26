@@ -101,7 +101,7 @@ impl Lab {
         })).unwrap()
     }
 
-    fn preview(&self, role: Role, message: &str) -> Result<Preview, Error> {
+    pub(super) fn preview(&self, role: Role, message: &str) -> Result<Preview, Error> {
         Preview::freeze(
             &self.read(),
             &self.home,
@@ -112,7 +112,7 @@ impl Lab {
         )
     }
 
-    fn admit(&self, preview: Preview) -> Result<Job, Error> {
+    pub(super) fn admit(&self, preview: Preview) -> Result<Job, Error> {
         self.granted(preview.grant()?)
     }
 
@@ -172,7 +172,7 @@ fn response(answer: Value) -> ReadOnlyReply {
     }
 }
 
-fn finish(job: &Job, answer: Value) -> Result<(), Error> {
+pub(super) fn finish(job: &Job, answer: Value) -> Result<(), Error> {
     job.finish(response(answer), 2, job.deadline_ms - 1, false)
         .map(|_| ())
 }

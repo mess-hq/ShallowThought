@@ -4,7 +4,7 @@
 mod capacity;
 mod export;
 mod perspectives;
-mod review;
+pub(super) mod review;
 mod setup;
 
 use std::cell::RefCell;

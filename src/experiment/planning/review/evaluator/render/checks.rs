@@ -1,0 +1,69 @@
+//! What the reviewed controls could challenge. The author has no say in
+//! selecting them, and a plan match alone says nothing about compatibility.
+
+use super::{CURRENT_PLAN, Record};
+use crate::experiment::{escape::diagnostic, planning::review::Review};
+
+const READ: &str = "This read    No grant issued · 0 builds · 0 trials · 0 model calls";
+
+impl Review {
+    pub(super) fn missing_checks(&self) -> String {
+        let next = match self.check_prepare() {
+            Ok(()) => format!(
+                "{CURRENT_PLAN}\nType prepare to preview one author call. Sending it needs separate confirmation."
+            ),
+            Err(error) => format!(
+                "Preparation unavailable · {}. Type history to inspect the proposal and its decisions.",
+                diagnostic(&error.to_string(), 512)
+            ),
+        };
+
+        format!("No evaluator has been prepared.\n{next}\n{READ}")
+    }
+
+    pub(super) fn checks(&self, record: &Record) -> String {
+        let number = record.inputs.number;
+        let mut lines = Vec::new();
+
+        if let Some(problem) = &self.preparations.problem {
+            lines.push(diagnostic(problem, 512));
+        }
+
+        if record.basis.loss(self).is_some() || (record.draft.is_some() && !record.counted()) {
+            lines.push(self.standing(record));
+        }
+
+        if record.draft.is_none() {
+            lines.push(format!("Preparation {number} · No evaluator draft"));
+            lines.extend(record.shortfall(self));
+            lines.push(READ.into());
+            return lines.join("\n");
+        }
+
+        lines.push(format!(
+            "Draft {number} · Approved plan v{} · Behavior unchecked",
+            record.basis.revision
+        ));
+
+        match self.controls_for(record) {
+            Some(controls) => lines.extend([
+                format!(
+                    "Controls     {} synthetic cases match this plan · would need 1 build and up to {} trials",
+                    controls.count, controls.count
+                ),
+                format!("Challenge    {}", controls.challenge),
+                format!("Limit        {}", controls.collector),
+                "Gap          The v1 author request did not bind this draft to the controls’ input and output contract.".into(),
+            ]),
+            None => lines.push("Controls     No reviewed controls match this exact plan.".into()),
+        }
+
+        lines.extend([
+            "Execution    Unavailable. Isolation after owner loss is unproven.".into(),
+            format!("Before use   {}", record.before_use()),
+            READ.into(),
+            format!("Next         Type evaluator {number} refs for the author’s mapping or evaluator {number} for constraints and open permissions."),
+        ]);
+        lines.join("\n")
+    }
+}

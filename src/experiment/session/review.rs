@@ -29,7 +29,8 @@ request    Request a missing methodology review without regenerating the plan
 perspectives Ask several agents one question separately (one call each)
 perspectives N  Read a saved round locally, including accounting
 prepare    Ask the planner once for an evaluator draft of the approved plan
-evaluator [N] [source|refs|history]  Read a saved draft locally. Nothing runs it
+evaluator [N] [checks|source|refs|history]  Read a saved draft locally. Nothing runs it
+evaluator checks  See which controls match the plan, their cost and what blocks use
 Only ask, change, request, perspectives and prepare can send text to agents. Use agents at their previews. Each request needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 

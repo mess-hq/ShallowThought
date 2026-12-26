@@ -1,0 +1,155 @@
+//! Fixed synthetic observations, written independently of the checker.
+//! No suite, answer, case name, program text or historical recording is
+//! available to dispatch. Only the wire identity varies between grants.
+
+use std::num::NonZeroU64;
+
+use crate::experiment::{
+    bundle::digest,
+    controls::{Pins, Request},
+    execution::{Cleanup, Limits, Mode, Observation, Phase, Record, Status, Subject},
+};
+
+const PAIR: &str = "5dc74beb5b8bbdaaa59fcf2da724cff28a4c9104b5789e1dcb62bcdaa53328b7";
+const SINGLE: &str = "f4623c5e426d171b6d7a4b65ecaf80dc6060dc7316788e6fa62ef7bdc8d6237d";
+const ENDS: &str = "16c8e7212b763cccbf8a012e968689ca1f261f8088d39625f57cc70742f2b6fa";
+const EMPTY: &str = "9ee3f995a71f374bd49a0d0d5135cefd80ee672d6f410861e59cbc916459578a";
+const ABSENT: &str = "53e363b7c8c6c02ca7666576e7af5b13ac5b46a5bd227401eb8f1b8159aed808";
+
+/// This log counts dispatches independently of intents and receipts.
+pub(super) struct Double {
+    pub calls: Vec<String>,
+    pub last: Option<Vec<u8>>,
+    pub timeout: Option<usize>,
+    pub uncertain: Option<usize>,
+    corrected: String,
+    endpoints: String,
+}
+
+impl Double {
+    pub fn new(corrected: String, endpoints: String) -> Self {
+        assert_ne!(corrected, endpoints);
+        Self {
+            calls: vec![],
+            last: None,
+            timeout: None,
+            uncertain: None,
+            corrected,
+            endpoints,
+        }
+    }
+
+    pub fn dispatch(&mut self, request: Request<'_>, input: Option<&str>) -> (Vec<u8>, u64) {
+        let timeout = self.timeout == Some(self.calls.len());
+        let uncertain = self.uncertain == Some(self.calls.len());
+        self.calls.push(request.attempt.into());
+        let endpoints = request.source_sha256 == self.endpoints;
+        assert!(endpoints || request.source_sha256 == self.corrected);
+        let pins = pins();
+        let artifact = digest(format!("simulation {}", request.source_sha256).as_bytes());
+
+        let (phase, limits, stdout) = match input {
+            None => {
+                assert_eq!((request.input_sha256, request.artifact), (None, None));
+                (Phase::Build, pins.build, vec![])
+            }
+            Some(record) => {
+                let sha = digest(record.as_bytes());
+                assert_eq!(request.input_sha256, Some(sha.as_str()));
+                assert_eq!(request.artifact, Some(artifact.as_str()));
+                (Phase::Run, pins.run, response(&sha, endpoints))
+            }
+        };
+
+        let subject = Subject {
+            phase,
+            mode: pins.mode,
+            attempt: request.attempt.into(),
+            source_sha256: request.source_sha256.into(),
+            artifact_sha256: (input.is_some() || !(timeout || uncertain)).then_some(artifact),
+            input_sha256: request.input_sha256.map(str::to_owned),
+            runner: pins.runner,
+            toolchain: pins.toolchain,
+            policy: pins.policy,
+            limits,
+        };
+        let elapsed_ms = if timeout { limits.wall_ms.get() } else { 5 };
+        let observation = Observation {
+            status: if uncertain {
+                Status::Uncertain
+            } else if timeout {
+                Status::Timeout
+            } else {
+                Status::Exit
+            },
+            code: (!(timeout || uncertain)).then_some(0),
+            cleanup: if uncertain {
+                Cleanup::Unknown
+            } else {
+                Cleanup::Confirmed
+            },
+            truncated: false,
+            elapsed_ms,
+            cpu_ms: None,
+            peak_bytes: None,
+            // Even a plausible full response cannot overcome a timeout.
+            stdout,
+            stderr: vec![],
+        };
+        let bytes = Record::new(subject, observation).encode().unwrap();
+        self.last = Some(bytes.clone());
+        (bytes, elapsed_ms)
+    }
+}
+
+pub(super) fn pins() -> Pins {
+    let n = |value| NonZeroU64::new(value).unwrap();
+    let run = Limits {
+        wall_ms: n(1_000),
+        cpu_ms: n(500),
+        memory_bytes: n(67_108_864),
+        scratch_bytes: n(1_048_576),
+        processes: n(1),
+        stdout_bytes: n(4096),
+        stderr_bytes: n(4096),
+    };
+    Pins {
+        mode: Mode::Simulated,
+        runner: "simulated-qualification-v1".into(),
+        policy: "records-only-v1".into(),
+        toolchain: "none-simulated-v1".into(),
+        build: Limits {
+            wall_ms: n(2_000),
+            ..run
+        },
+        run,
+    }
+}
+
+fn response(input: &str, endpoints: bool) -> Vec<u8> {
+    let states = match input {
+        PAIR => ["holds", "fails", "fails"],
+        SINGLE => ["holds", "holds", "blocked"],
+        ENDS if endpoints => ["holds", "fails", "fails"],
+        ENDS => ["fails", "blocked", "blocked"],
+        EMPTY | ABSENT => ["blocked"; 3],
+        _ => panic!("unexpected simulated input"),
+    };
+
+    let citations = if input == ABSENT {
+        vec!["o2"]
+    } else {
+        vec!["o1", "o2"]
+    };
+
+    let checks = ["reversal_valid", "first_item_preserved", "universal_claim"]
+        .into_iter()
+        .zip(states)
+        .map(|(name, state)| {
+            serde_json::json!({
+                "name":name, "state":state, "observations":citations
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::to_vec(&serde_json::json!({"version":1, "checks":checks})).unwrap()
+}

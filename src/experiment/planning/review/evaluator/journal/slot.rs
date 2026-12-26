@@ -51,6 +51,11 @@ pub(super) fn advance(
 }
 
 pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
+    #[cfg(test)]
+    if super::super::tests::qualification::held(db)? {
+        return Ok(true);
+    }
+
     Ok(active(db)?.is_some())
 }
 

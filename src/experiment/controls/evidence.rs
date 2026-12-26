@@ -79,6 +79,25 @@ impl Evidence {
         self.manifest.index.attempts()
     }
 
+    /// The confirmation can show the ordered assignment without disclosing
+    /// the withheld records or their answers.
+    #[cfg(test)]
+    pub fn assignment(&self) -> (&str, &Index) {
+        (&self.manifest.rule, &self.manifest.index)
+    }
+
+    /// Exercise a different dispatch order before showing an assignment.
+    /// The trial IDs and both input and answer digests move together.
+    #[cfg(test)]
+    pub fn reverse_trials(mut self) -> Result<Self, Error> {
+        for program in &mut self.manifest.index.programs {
+            program.runs.reverse();
+        }
+
+        self.manifest_sha256 = self.manifest.sha256()?;
+        Ok(self)
+    }
+
     /// The private runner rehearsal needs the assignment before it has a
     /// bundle. Keep the raw control inputs, including their exact spelling.
     #[cfg(test)]
