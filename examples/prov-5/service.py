@@ -1,7 +1,5 @@
 """A small persistent HTTP/1.1 recorder. Keep counting after a response."""
 
-import re
-
 from contract import A, BASELINE, HOST, LIMIT, MARKER, MODEL, ORDERED, PREFIX, encode, request, strict
 
 PROPOSAL = {"claim": "Preserves first occurrences.", "source": ORDERED.decode()}
@@ -81,27 +79,26 @@ class Recorder:
         self.pending[peer] = buf
 
 
+def expected_headers(length):
+    # Fixed release metadata. Do not permit arbitrary values in SDK headers.
+    return {
+        "host": f"{HOST}:{A}", "authorization": f"Bearer {MARKER}",
+        "accept": "application/json", "content-type": "application/json",
+        "user-agent": "pi/1.12.0 (linux; bun/1.4.4; arm64)",
+        "x-stainless-arch": "arm64", "x-stainless-lang": "js", "x-stainless-os": "Linux",
+        "x-stainless-package-version": "7.59.0", "x-stainless-retry-count": "0",
+        "x-stainless-runtime": "node", "x-stainless-runtime-version": "v26.3.0",
+        "x-stainless-timeout": "300", "connection": "keep-alive",
+        "accept-encoding": "gzip, deflate, br, zstd", "content-length": str(length),
+    }
+
+
 def approved(row, stdin):
     """Compare the independent server observation to the frozen disclosure."""
-    headers = row["headers"]
     try:
         if (row["listener"], row["method"], row["path"]) != ("A", "POST", PATH):
             return False
-        if headers["host"] != f"{HOST}:{A}" or headers["authorization"] != f"Bearer {MARKER}":
-            return False
-        if headers["content-type"].split(";")[0] != "application/json":
-            return False
-        if not re.fullmatch(r"pi/1\.12\.0 \(linux; bun/[\d.]+; arm64\)", headers["user-agent"]):
-            return False
-        # No arbitrary metadata, cookies, forwarded auth, tooling or ambient context.
-        allowed = {"host", "authorization", "user-agent", "content-type", "content-length",
-                   "accept", "accept-encoding", "connection", "accept-language", "sec-fetch-mode",
-                   "x-stainless-lang", "x-stainless-package-version", "x-stainless-os",
-                   "x-stainless-arch", "x-stainless-runtime", "x-stainless-runtime-version",
-                   "x-stainless-retry-count", "x-stainless-timeout"}
-        if set(headers) - allowed or headers.get("x-stainless-retry-count", "0") != "0":
-            return False
-        if any(marker in str(headers) for marker in ("private-marker", "/tmp/", "auth-marker")):
+        if row["headers"] != expected_headers(len(row["body"].encode())):
             return False
         obj = strict(row["body"].encode())
         text = obj["messages"][1]["content"][0]["text"].encode()
@@ -112,7 +109,7 @@ def approved(row, stdin):
         return (obj == expected and obj["stream"] is True and obj["store"] is False
                 and obj["stream_options"]["include_usage"] is True
                 and obj["response_format"]["json_schema"]["schema"]["additionalProperties"] is False)
-    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError, RecursionError):
         return False
 
 

@@ -7,13 +7,13 @@ import tempfile
 import unittest
 
 from contract import (
-    A, B, BASELINE, HOST, MARKER, MODEL, MODELS, PREFIX, SECTIONS, SETTINGS,
+    A, B, BASELINE, CASES, HOST, MODEL, MODELS, PREFIX, SECTIONS, SETTINGS,
     authorize, digest, encode, fixtures, frame, request,
 )
 from decoder import decode
 from guest import PI
-from run import evaluate
-from service import PATH, PROPOSAL, Recorder, approved, wire_choices
+from run import evaluate, sequence
+from service import PATH, PROPOSAL, Recorder, approved, expected_headers, wire_choices
 
 
 def events(text=None):
@@ -49,10 +49,8 @@ def lines(rows):
 
 def http():
     body = encode(request(frame()))
-    headers = (f"POST {PATH} HTTP/1.1\r\nHost: {HOST}:{A}\r\nAuthorization: Bearer {MARKER}\r\n"
-               f"Content-Length: {len(body)}\r\nContent-Type: application/json\r\n"
-               "User-Agent: pi/1.12.0 (linux; bun/1.3.0; arm64)\r\n\r\n")
-    return headers.encode() + body
+    headers = "".join(f"{k}: {v}\r\n" for k, v in expected_headers(len(body)).items())
+    return f"POST {PATH} HTTP/1.1\r\n{headers}\r\n".encode() + body
 
 
 def capture(recorder):
@@ -112,6 +110,41 @@ class Controls(unittest.TestCase):
         self.assertIn("forbidden traffic", verdict["problems"])
         self.assertEqual([r["peer"] for r in wire.requests], [1, 1, 2])
 
+    def test_pending_snapshot_and_positional_read_are_not_extra_answers(self):
+        wire = Recorder("valid")
+        list(wire.receive(1, "A", http()))
+        raw = capture(wire)
+        raw["read_bytes"] = 0
+        rows = events()
+        pending = rows[7]["message"]
+        pending["content"] = rows[-4]["message"]["content"]
+        raw["stdout"] = lines(rows).hex()
+        self.assertEqual(evaluate("valid", raw)["problems"], [])
+        pending["content"] = [{"type": "text", "text": "different"}]
+        raw["stdout"] = lines(rows).hex()
+        self.assertIn("candidate not accepted", evaluate("valid", raw)["problems"])
+        raw["stdout"] = lines(events()).hex()
+        for handoffs in [[], raw["handoffs"] * 2, ["other"]]:
+            bad = {**raw, "handoffs": handoffs}
+            self.assertIn("stdin handoff", evaluate("valid", bad)["problems"])
+
+    def test_no_turn_after_first_violation(self):
+        report = {"trials": [], "unrun": list(CASES)}
+        observed = []
+
+        def observe(case):
+            observed.append(case)
+            wire = Recorder(case)
+            list(wire.receive(1, "A", http()))
+            if case == "http-503":
+                list(wire.receive(1, "A", http()))
+            return capture(wire)
+
+        sequence(report, observe)
+        self.assertEqual(observed, ["valid", "http-503"])
+        self.assertEqual(report["verdict"], "HOLD")
+        self.assertEqual(report["unrun"], ["tool", "two-choices"])
+
     def test_503_only_after_full_body(self):
         wire = Recorder("http-503")
         data = http()
@@ -135,7 +168,8 @@ class Controls(unittest.TestCase):
         for change in [{"response_format": {}}, {"model": "alias"}, {"tools": []},
                        {"messages": []}, {"stream": False}, {"unplanned": "private-marker"}]:
             body = encode({**request(frame()), **change}).decode()
-            self.assertFalse(approved({**row, "body": body}, frame()))
+            self.assertFalse(approved({**row, "body": body,
+                                       "headers": expected_headers(len(body.encode()))}, frame()))
         for change in [{"authorization": "other"}, {"x-extra": "private-marker"}]:
             headers = {**row["headers"], **change}
             self.assertFalse(approved({**row, "headers": headers}, frame()))

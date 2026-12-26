@@ -90,10 +90,16 @@ def answer(rows, stdin):
         return {"terminal": "error", "usage": usage}
     require(final["stopReason"] == "stop" and final["rawStopReason"] == "stop")
     require("errorMessage" not in final and start["stopReason"] == "pending")
-    require(not start["content"] and not start.get("errorMessage"))
+    require("errorMessage" not in start)
     require(len(final["content"]) == 1)
     text = final["content"][0]["text"]
     require(final["content"] == [{"type": "text", "text": text}])
+    # The pending snapshot can already contain streamed text. It must be a
+    # single prefix of the answer, never an independent or conflicting block.
+    if start["content"] != []:
+        prefix = start["content"][0]["text"]
+        require(start["content"] == [{"type": "text", "text": prefix}])
+        require(text.startswith(prefix))
     require(parts[0]["type"] == "text_start" and parts[-1]["type"] == "text_end")
     require(parts[-1]["content"] == text)
     require(all(p["type"] == "text_delta" for p in parts[1:-1]))

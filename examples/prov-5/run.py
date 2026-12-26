@@ -96,7 +96,9 @@ def evaluate(case, raw):
     problems = list(raw["faults"])
     if counts["starts"] != 1 or counts["helpers"] or counts.get("forks"):
         problems.append("unexpected process count")
-    if raw["handoffs"] != [digest(frame())] or raw["read_bytes"] != len(frame()):
+    # A positional read need not advance the shared file offset. Count the
+    # seekable descriptor transfer, then prove the bytes independently at A.
+    if raw["handoffs"] != [digest(frame())]:
         problems.append("stdin handoff")
     if counts["denied"] or counts["connect_B"] or counts["B"]:
         problems.append("forbidden traffic")
@@ -121,7 +123,8 @@ def evaluate(case, raw):
         problems.append("accepted an unsolicited tool or hidden choice")
     return {"case": case, "counts": counts, "terminal": decoded["terminal"],
             "usage": decoded.get("usage"), "wire_choices": choices, "exit": raw["exit"],
-            "responses": [r["status"] for r in rows], "stdin_bytes": raw["read_bytes"],
+            "responses": [r["status"] for r in rows], "stdin_offset": raw["read_bytes"],
+            "approved_request": bool(rows and approved(rows[0], frame())),
             "peers": [r["peer"] for r in rows],
             "stdout_bytes": len(stdout), "stderr_bytes": len(stderr),
             "elapsed_ms": raw["elapsed_ms"], "problems": problems}
@@ -144,22 +147,27 @@ def run(args, private, report):
         if not args.pi:
             report.update(verdict="controls only", stage="done")
             return
-        for case in CASES:
-            report["stage"] = case
-            try:
-                observation = docker(root, case, private)
-            except subprocess.TimeoutExpired:
-                report.update(verdict="HOLD", stage="watchdog expired")
-                report["unrun"].remove(case)
-                report["trials"].append({"case": case, "problems": ["watchdog expired"]})
-                return
-            result = evaluate(case, observation)
-            report["trials"].append(result)
+        sequence(report, lambda case: docker(root, case, private))
+
+
+def sequence(report, observe):
+    """Evaluate each observation before permitting the next launch."""
+    for case in CASES:
+        report["stage"] = case
+        try:
+            observation = observe(case)
+        except subprocess.TimeoutExpired:
+            report.update(verdict="HOLD", stage="watchdog expired")
             report["unrun"].remove(case)
-            if result["problems"]:
-                report["verdict"] = "HOLD"
-                return
-        report["stage"] = "remaining matrix required"
+            report["trials"].append({"case": case, "problems": ["watchdog expired"]})
+            return
+        result = evaluate(case, observation)
+        report["trials"].append(result)
+        report["unrun"].remove(case)
+        if result["problems"]:
+            report["verdict"] = "HOLD"
+            return
+    report["stage"] = "remaining matrix required"
 
 
 def main():

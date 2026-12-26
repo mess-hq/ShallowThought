@@ -203,11 +203,13 @@ fn a_refused_launch_or_failed_turn_spends_the_only_attempt() {
 
         owner.release();
         let cancelled = matches!(fault, "hold" | "late");
+
         let state = if cancelled {
             "cancelled"
         } else {
             "worker_failed"
         };
+
         let end = f.wait_state(id, state);
         assert_eq!(end["cleanup"], "confirmed");
         assert_eq!(end["worker"]["attempts"].as_array().unwrap().len(), 1);
