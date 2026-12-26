@@ -55,6 +55,8 @@ jobs:
         run: python3 -B examples/research-follow-up/test_double.py
       - name: Cache policies and challenge inputs (offline, no Go or provider)
         run: python3 -B examples/cache-challenge/test_double.py
+      - name: Provider trial controls (offline, no Pi or Docker)
+        run: python3 -B examples/prov-5/test_trial.py
       - name: Release build
         run: cargo build --locked --release
       - name: Planning from saved questions (offline PTYs and scripted Codex)

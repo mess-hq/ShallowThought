@@ -48,6 +48,8 @@ fn assert_private_refusal(f: &Fixture, n: usize) {
         no_leaks(&String::from_utf8_lossy(&stream), root);
     }
 
+    assert_eq!(read_log(f, "preflights").len(), 2 + 2 * n);
+    assert!(read_log(f, "receipts").is_empty());
     let name = format!("denied{n}");
     let cmd = Claude
         .submit()
@@ -125,6 +127,7 @@ fn only_a_fresh_subscription_check_can_release_the_prompt() {
         assert_private_refusal(&f, n);
         assert_eq!(read_log(&f, "preflights").len(), 1 + 2 * (n + 1));
         assert!(read_log(&f, "workers").is_empty());
+        assert!(read_log(&f, "receipts").is_empty());
         assert!(!root.join("prompt").exists());
     }
 
@@ -144,6 +147,7 @@ fn only_a_fresh_subscription_check_can_release_the_prompt() {
     assert_eq!(f.json(&Claude.submit()), receipt);
     assert_eq!(read_log(&f, "preflights").len(), 2 + 2 * cases.len());
     assert_eq!(read_log(&f, "workers"), ["-p"]);
+    assert_eq!(read_log(&f, "receipts"), ["stdin"]);
     f.calls(&[]);
     owner.stop(&f);
 }

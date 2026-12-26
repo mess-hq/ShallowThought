@@ -1,0 +1,1 @@
+{"type":"object","properties":{"claim":{"type":"string"},"source":{"type":"string"}},"required":["claim","source"],"additionalProperties":false}

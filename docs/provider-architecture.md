@@ -1,5 +1,9 @@
 # PROV.4 · A universal coding CLI for local models
 
+**[PROV.5 result](../examples/prov-5/README.md) · HOLD Pi and OpenCode.**
+Pi sent a second inference request on the unsolicited tool case.
+The original decision and trial criteria follow.
+
 **Decision at [`5ae703cd`][base].** Keep native Codex and Claude Code as
 the preferred routes for their models. **GO with Pi v1.12.0 for the first
 offline experiment. HOLD OpenCode v2.6.7.** Neither qualifies for an
