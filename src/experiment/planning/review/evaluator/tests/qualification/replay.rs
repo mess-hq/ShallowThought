@@ -76,6 +76,16 @@ pub(super) fn reopen(home: &Path, preparation: &str, id: &str) -> Result<Reading
         .revision(terms.basis.revision)
         .ok_or(Failure::Refused("plan"))?;
     require(
+        record.version == 2
+            && record.inputs.binding.as_ref().is_some_and(|binding| {
+                binding.plan_content_sha256 == terms.plan_content_sha256
+                    && binding.contract_sha256 == terms.contract_sha256
+                    && binding.guide_sha256 == terms.guide_sha256
+                    && binding.format == terms.format
+            }),
+        "different author contract",
+    )?;
+    require(
         record.inputs.id == preparation
             && record.basis == terms.basis
             && record.counted()

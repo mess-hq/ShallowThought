@@ -1,6 +1,7 @@
 //! Prepare from an approved fixture with injected replies. No process
 //! starts, and the source in these replies is never written to a file.
 
+mod binding;
 mod contract;
 pub(super) mod qualification;
 mod recovery;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{
     basis::Loss,
-    contract::{Reply, Validation},
+    contract::{Reply, SCHEMA, Validation},
     journal::Journal,
     record::Timing,
     *,
@@ -20,7 +21,7 @@ use super::{
 use crate::experiment::{
     investigation::research::FailureKind,
     planning::{
-        idle,
+        digest, idle,
         record::Stop,
         review::{Choice, attempt::Exposure, tests::Lab},
     },

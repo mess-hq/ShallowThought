@@ -269,3 +269,53 @@ fn unrelated_questions_and_profile_changes_do_not_rewrite_the_submission() {
     assert_eq!(home.lab.read().evaluator(None, Part::Source), before);
     assert!(home.owner().admit(&consent).is_ok());
 }
+
+#[test]
+fn a_registered_source_and_approval_cannot_qualify_a_v1_request() {
+    use super::super::Request;
+
+    let mut home = Home::new(CORRECTED);
+    let saved = home.lab.read();
+    let mut record = saved.preparation(None).unwrap().clone();
+    let request = Request::new(&saved, record.basis.revision).unwrap();
+
+    // Keep even the exact registered program and give the host a matching
+    // registration for the old submission. Only the author binding is absent.
+    record.version = 1;
+    record.inputs.binding = None;
+    record.inputs.stdin_sha256 = hash(&request).unwrap();
+    record.grant = record.inputs.grant(&record.basis).unwrap();
+    let draft = record.draft.as_mut().unwrap();
+    draft.version = 1;
+    draft.submission_sha256 = hash(&(
+        1,
+        &record.basis,
+        &record.inputs,
+        &record.grant,
+        &record.attempt,
+    ))
+    .unwrap();
+    let bytes = serde_json::to_vec(&record).unwrap();
+    let db = home.lab.db();
+    assert_eq!(
+        db.execute(
+            "UPDATE preparations SET body=?,sha256=? WHERE id=?",
+            (&bytes, digest(&bytes), &record.inputs.id),
+        )
+        .unwrap(),
+        1
+    );
+    home.trust = Association::register(CORRECTED, &record);
+    let restored = home.lab.read();
+    assert!(restored.prepared());
+    assert!(
+        restored
+            .evaluator(None, Part::Checks)
+            .contains("did not bind")
+    );
+    assert!(matches!(
+        home.preview(),
+        Err(Failure::Refused("missing or different author contract"))
+    ));
+    assert_eq!(home.counts(), (0, 0, 0));
+}

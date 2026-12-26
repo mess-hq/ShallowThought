@@ -1,5 +1,6 @@
-//! A test host registers one preparation separately from the v1 author
-//! contract. Only the host chooses the suite, response format and limits.
+//! A test host registers one preparation independently of the public
+//! binding in its author request. Only the host chooses the suite, response
+//! format and limits.
 
 use super::*;
 use crate::experiment::{
@@ -112,6 +113,11 @@ impl Association {
     }
 
     fn checked(&self, review: &Review, record: &Record, source: &str) -> Result<Reversal> {
+        let reviewed = REVERSAL.verified().map_err(Failure::Refused)?;
+        require(
+            record.version == 2 && record.inputs.binding.as_ref() == Some(&reviewed),
+            "missing or different author contract",
+        )?;
         require(
             matches!(self.name, CORRECTED | ENDPOINTS)
                 && review.controls_for(record) == Some(&REVERSAL)
@@ -204,6 +210,10 @@ impl Terms {
             format!(
                 "Plan v{} · {} · Draft {} · {}",
                 basis.revision, basis.decision, self.number, self.preparation
+            ),
+            format!(
+                "Author request v{} · independent fixture association · submission SHA-256 {}",
+                self.draft.version, self.draft.submission_sha256
             ),
             format!(
                 "Source SHA-256 {} · {}",

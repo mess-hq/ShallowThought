@@ -51,7 +51,7 @@ def claude_main():
     assert args[-2] == "--json-schema"
     assert not any("Sweep" in s for s in args)
     request = json.loads(raw)
-    assert request["version"] == (2 if request["role"] == "change" else 1)
+    check_version(request)
     n = claim(home, "call")
     (home / f"{n}.recipient").write_text(json.dumps(["claude", model]))
     # Every value the CLI received, so a repeated or stray option shows.
@@ -60,6 +60,8 @@ def claude_main():
     ]).encode())
     publish(home / f"{n}.stdin", raw)
     (home / f"{n}.schema").write_text(hashlib.sha256(args[-1].encode()).hexdigest())
+    if request["role"] == "evaluator":
+        publish(home / f"{n}.schema-bytes", args[-1].encode())
     publish(home / f"{n}.process", json.dumps([os.getpid(), str(Path.cwd())]).encode())
     if mode == f"block-{request['role']}":
         wait(home, model)

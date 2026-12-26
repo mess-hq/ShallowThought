@@ -3,15 +3,21 @@
 import json
 import shutil
 import sys
+import termios
 import unittest
 from pathlib import Path
 
 from evaluator import (
-    UNCHECKED, ask, check_draft, exercise, finished, guard, inert, preparations, shown_source, start,
+    UNCHECKED, ask, exercise, finished, guard, inert, preparations, shown_source, start,
+)
+from evaluator_double import program
+from evaluator_evidence import (
+    SCHEMA, baseline, check_draft, check_history, check_inspection, generic, preparation_id, verify_draft,
 )
 from review import canonical, events, planned, preview, settled, submit
 from terminal import HERE, Lab, code, sha, until
 from test_methodology import confirm, owner
+from test_profiles import choose
 
 REVERSAL = "Does reversing a list always preserve its first item?"
 RETIRED = "It can never be used again."
@@ -45,6 +51,28 @@ class Case(unittest.TestCase):
             window.enter("review", "Ready for your decision")
         confirm(window)
         self.baseline()
+        return window
+
+    def reversal(self, mode="ok"):
+        lab = self.lab
+        window = lab.open()
+        draft = window.draft(REVERSAL)
+        window.grant(window.preview("b"))
+        self.proposal = lab.assessed(draft)["inputs"]["id"]
+        window.enter("l", "Type review to open")
+        window.enter("review", "One passing input cannot establish")
+        window.enter("prepare", "Evaluator preparation unavailable")
+        lab.mode(mode)
+        submit(window, preview(window, "change", "Apply the suggested correction."))
+        settled(lab, self.proposal, 6)
+        window.enter("l", "Ready for your decision")
+        window.enter("prepare", "Evaluator preparation unavailable")
+        confirm(window)
+        self.baseline()
+        missing = window.enter("evaluator checks", "No evaluator has been prepared")
+        self.assertIn("Type prepare to preview", missing)
+        self.assertIn("separate confirmation", missing)
+        self.assertNotIn("Approve a supported plan", missing)
         return window
 
     def baseline(self):
@@ -92,6 +120,16 @@ class Examples(Case):
     def test_sweep_sends_the_corrected_plan_to_exactly_one_author(self):
         evidence = exercise(self.lab)
         self.check_control_plan("sweep", evidence["request"])
+        raw = canonical(evidence["request"])
+        self.assertEqual(len(raw), 18296)
+        self.assertEqual(sha(raw), "db61f91f7eaefc85d9a8b4ea152aa280536cd9755a0f361511cc9532cef58e8f")
+        old = program(json.loads(generic(evidence["request"])))
+        units = {field["name"]: field["unit"] for field in old["inputs"]}
+        self.assertEqual(units["user_s"], "seconds")
+        self.assertEqual(units["system_s"], "seconds")
+        self.assertNotIn("wall_us", units)
+        self.assertEqual(sha(old["source"].encode()),
+                         "a0503a0a5d7382f16e883acce4a10ff304a4d5e59f3c911a109f173d30bf6e02")
         self.assertEqual(evidence["counts"], {
             "planning": 3, "correction": 2, "approval": 0, "evaluator_author": 1,
             "login_checks_before": 2, "login_checks_for_the_author": 0,
@@ -109,32 +147,11 @@ class Examples(Case):
 
     def test_sweep_counts_a_claude_login_check_apart_from_the_call(self):
         evidence = exercise(self.lab, "claude-opus", "codex-sol")
+        self.check_control_plan("sweep", evidence["request"])
         self.assertEqual(evidence["counts"]["evaluator_author"], 1)
         self.assertEqual(evidence["counts"]["login_checks_for_the_author"], 1)
         preview = self.lab.public_transcript().split("Evaluator preparation 1")[1]
         self.assertIn("a private subscription check runs without the prompt", preview.split("Will send")[0])
-
-    def reversal(self, mode="ok"):
-        lab = self.lab
-        window = lab.open()
-        draft = window.draft(REVERSAL)
-        window.grant(window.preview("b"))
-        self.proposal = lab.assessed(draft)["inputs"]["id"]
-        window.enter("l", "Type review to open")
-        window.enter("review", "One passing input cannot establish")
-        window.enter("prepare", "Evaluator preparation unavailable")
-        lab.mode(mode)
-        submit(window, preview(window, "change", "Apply the suggested correction."))
-        settled(lab, self.proposal, 6)
-        window.enter("l", "Ready for your decision")
-        window.enter("prepare", "Evaluator preparation unavailable")
-        confirm(window)
-        self.baseline()
-        missing = window.enter("evaluator checks", "No evaluator has been prepared")
-        self.assertIn("Type prepare to preview", missing)
-        self.assertIn("separate confirmation", missing)
-        self.assertNotIn("Approve a supported plan", missing)
-        return window
 
     def test_checks_before_preparing_from_an_earlier_revision(self):
         window = self.reversal()
@@ -201,7 +218,8 @@ class Examples(Case):
         self.assertNotIn("Sweep", json.dumps(request))
         view = window.enter("evaluator", f"Draft 10 · {UNCHECKED}")
         checks = window.enter("evaluator checks 10", "5 synthetic cases match this plan")
-        self.assertIn("did not bind this draft", checks)
+        self.assertIn("Included the List reversal v1 contract and guide · 3 required checks", checks)
+        self.assertNotIn("did not bind this draft", checks)
         self.assertNotIn("Every check passed", checks)
         claims = view.index("nobody has checked these claims")
         self.assertLess(claims, view.index("Verified. Every check passed."))
@@ -226,14 +244,39 @@ class Examples(Case):
         self.assertIn("in.Before[i] != in.After[len(in.After)-1-i]", view)
         self.assertEqual(self.spent(), (11, 0))
 
+    def test_an_authors_own_digest_or_compatibility_claim_is_never_a_binding(self):
+        for mode in ("ok", "different-permission"):
+            self.fresh()
+            window = self.reversal(mode)
+            version = 2 if mode == "ok" else 1
+            for number, claim in enumerate(("contract", "digest"), 1):
+                with self.subTest(version=version, claim=claim):
+                    self.lab.mode("evaluator-claims-" + claim)
+                    start(window, ask(window, version))
+                    record = finished(self.lab, self.proposal, number)
+                    self.assertEqual(record["version"], version)
+                    self.assertEqual(record["attempt"]["completion"]["validation"], "invalid_reply")
+                    self.assertIsNone(record["draft"])
+                    self.assertEqual(self.spent(), (number, 0))
+                    shown = window.enter("evaluator checks", "does not match the version 1 schema")
+                    self.assertIn("Reply received · no draft", shown)
+                    self.assertNotIn("synthetic cases", shown)
+
     def test_checks_use_exact_content_in_a_copy_with_only_the_binary_and_database(self):
         for mode in ("ok", "different-permission"):
             with self.subTest(mode=mode):
                 self.fresh()
                 lab = self.lab
                 window = self.reversal(mode)
-                record = self.drafted(window)
-                request, _ = check_draft(lab, record, self.calls + 1, self.approval())
+                prompt = ask(window, 2 if mode == "ok" else 1)
+                exact = window.enter("i", "Response schema · SHA-256")
+                self.assertNotEqual(code(exact), code(prompt))
+                self.assertEqual(self.spent(), (0, 0))
+                start(window, exact)
+                record = finished(lab, self.proposal)
+                request, _ = check_draft(lab, record, self.calls + 1, self.approval(), exact)
+                self.assertEqual(record["version"], 2 if mode == "ok" else 1)
+                self.assert_withheld("reversal", request)
                 pinned = HERE.parent / "evaluator-controls/reversal/plan.json"
                 plan = json.loads(pinned.read_bytes())
                 changed = {k for k in plan if plan[k] != request["plan"][k]}
@@ -243,13 +286,15 @@ class Examples(Case):
                 if changed:
                     self.assertIn("No reviewed controls match this exact plan", live)
                     self.assertNotIn("synthetic cases match", live)
+                    self.assertIn("evaluator 1 for constraints and open permissions", live)
                 else:
                     self.assertIn("5 synthetic cases", live)
                     self.assertIn("endpoints", live)
                     self.assertIn("both lists from the same reversal", live)
-                    self.assertIn("input and output contract", live)
+                    self.assertIn("3 required checks", live)
+                    self.assertNotIn("did not bind", live)
+                    self.assertIn("evaluator 1 history for the recorded request and schema", live)
                 self.assertIn("Evaluator review is optional", live)
-                self.assertIn("evaluator 1 for constraints and open permissions", live)
                 confirm(window, "withdraw")
                 window.close()
                 lab.stop()
@@ -266,6 +311,8 @@ class Examples(Case):
                 database = Path(shutil.copy2(lab.database, isolated))
                 before = database.read_bytes()
                 back = self.reopen()
+                restored = back.enter("evaluator 1 history", "Response schema · SHA-256")
+                check_inspection(restored, canonical(request), SCHEMA.read_bytes())
                 for key in ("evaluator 1 checks", "evaluator checks 1", "evaluator checks"):
                     old = back.enter(key, "its approval was withdrawn")
                     self.assertLess(old.index("Historical"), old.index("Draft 1"))
@@ -283,13 +330,27 @@ class Examples(Case):
     def assert_withheld(self, domain, request):
         folder = HERE.parent / "evaluator-controls" / domain
         cases = json.loads((folder / "withheld/cases.json").read_bytes())["cases"]
-        for data in (BINARY.read_bytes(), canonical(request)):
+        suite = {"reversal": "88ac65dfa2e2f9737fbd27eb4fb4a91e84e61cfdc1ae8682c0f9a9b99853db29",
+                 "sweep": "0838e899f27f57f4cbb07d16b8999e85a63f63a928ab588a014add1bb17a3e86"}
+        # The unrelated starter project has a field named "baseline".
+        binary = BINARY.read_bytes().replace(b'"baseline": "baseline.go"', b'')
+        for data in (binary, canonical(request)):
             for source in (folder / "programs").glob("*.go"):
                 self.assertFalse(source.read_bytes() in data, source.name)
+                self.assertFalse(canonical(source.read_text())[1:-1] in data, source.name)
+                self.assertFalse(sha(source.read_bytes()).encode() in data, source.name)
+            self.assertFalse(suite[domain].encode() in data)
+            self.assertFalse(sha((folder / "withheld/cases.json").read_bytes()).encode() in data)
+            self.assertFalse(b"evaluator-controls-v3" in data)
             for case in cases:
+                # Common words like "counterexample" occur in approved prose.
+                self.assertFalse(canonical(case["id"]) in data, case["id"])
                 self.assertFalse(case["reason"].encode() in data, case["id"])
                 self.assertFalse(canonical(case["input"]) in data, case["id"])
                 self.assertFalse(canonical(case["expected"]) in data, case["id"])
+                for key in ("input", "expected"):
+                    embedded = canonical(canonical(case[key]).decode())[1:-1]
+                    self.assertFalse(embedded in data, case["id"])
             self.assertFalse(b"simulated-qualification" in data)
 
 
@@ -330,7 +391,8 @@ class Terminals(Case):
             self.assertEqual(db.execute("DELETE FROM preparation_heads").rowcount, 1)
         damaged = window.enter("evaluator 1 checks", "Preserve the private")
         self.assertIn("reply refused", damaged)
-        self.assertIn("type evaluator history", damaged)
+        self.assertIn("type evaluator 1 history", damaged)
+        window.enter("evaluator 1 history", "Response schema · SHA-256")
         self.assertNotIn("preview a new request", damaged)
         self.assertEqual(self.spent(), (2, 0))
 
@@ -410,7 +472,7 @@ class Terminals(Case):
                 self.refused(first, prompt)
 
     def test_an_inspected_request_replaces_the_earlier_code(self):
-        window = self.approved()
+        window = self.reversal()
         prompt = ask(window)
         exact = window.enter("i", "Response schema · SHA-256")
         self.assertNotEqual(code(prompt), code(exact))
@@ -419,10 +481,33 @@ class Terminals(Case):
         window.enter("", "Cancelled. No request sent.")
         self.assertEqual(self.spent(), (0, 0))
 
+    def test_agents_requires_a_fresh_preview_before_a_claude_author_can_receive_v2(self):
+        self.lab.profiles()
+        window = self.reversal()
+        first = ask(window, 2)
+        self.assertIn("codex-sol", first)
+        choose(window, "planner", "claude-opus")
+        replacement = window.enter("2", "to allow this one call")
+        self.assertIn("claude-opus", replacement)
+        self.assertIn("List reversal v1 contract and guide", replacement)
+        self.assertNotEqual(code(first), code(replacement))
+        self.refused(window, first)
+        self.assertEqual(self.spent(), (0, 0))
+        prompt = ask(window, 2)
+        inspected = window.enter("i", "Response schema · SHA-256")
+        self.assertNotEqual(code(prompt), code(inspected))
+        self.assertEqual(self.spent(), (0, 0))
+        start(window, inspected)
+        record = finished(self.lab, self.proposal)
+        check_draft(self.lab, record, self.calls + 1, self.approval(), inspected)
+        self.assertEqual(record["inputs"]["settings"]["profile"], "claude-opus")
+        self.assertEqual(self.spent(), (1, 1))
+        self.assertEqual(self.lab.logins()[-1]["stdin"], 0)
+
     def test_duplicate_confirmations_admit_one_call(self):
-        first = self.approved()
+        first = self.reversal()
         second = self.reopen()
-        prompts = [ask(window) for window in (first, second)]
+        prompts = [ask(window, 2) for window in (first, second)]
         self.lab.mode("block-evaluator")
         for window, prompt in zip((first, second), prompts):
             window.send(code(prompt))
@@ -469,7 +554,7 @@ class DispatchChecks(Case):
     def test_head_lost_during_login_stops_before_sending(self):
         lab = self.lab
         lab.profiles("claude-opus", "codex-sol")
-        window = self.approved()
+        window = self.reversal()
         lab.mode(f"block-check-{self.checks + 1}")
         start(window, ask(window))
         until(lambda: self.spent() == (0, 1))
@@ -586,7 +671,7 @@ class Retirement(Case):
     def test_withdrawal_during_a_login_check_sends_no_prompt(self):
         lab = self.lab
         lab.profiles("claude-opus", "codex-sol")
-        window = self.approved()
+        window = self.reversal()
         lab.mode(f"block-check-{self.checks + 1}")
         start(window, ask(window))
         until(lambda: self.spent() == (0, 1))
@@ -597,6 +682,9 @@ class Retirement(Case):
         self.assertIsNone(record["attempt"]["sent_ms"])
         history = window.enter("evaluator history", "Potentially billed 0")
         self.assertIn("stopped before the prompt was sent", history)
+        self.assertIn("Author request v2 · Unsent", history)
+        self.assertNotIn("Included the", window.enter("evaluator checks", "Unsent"))
+        self.assertEqual(self.spent(), (0, 1))
         # The next approval starts over with its own login check and call.
         lab.mode("ok")
         confirm(window)
@@ -604,7 +692,7 @@ class Retirement(Case):
         self.assertEqual(self.spent(), (1, 2))
 
     def test_withdrawal_after_dispatch_cancels_and_keeps_the_possible_charge(self):
-        window = self.approved()
+        window = self.reversal()
         self.lab.mode("block-evaluator")
         start(window, ask(window))
         until(lambda: self.spent() == (1, 0))
@@ -614,12 +702,14 @@ class Retirement(Case):
         self.assertEqual(record["attempt"]["completion"]["status"], "cancelled")
         self.assertEqual(record["retired"]["reason"], "withdrawn")
         self.assertIsNotNone(record["attempt"]["sent_ms"])
-        window.enter("evaluator history", "Potentially billed 1")
+        history = window.enter("evaluator history", "Potentially billed 1")
+        self.assertIn("Author request v2 · Delivery possible", history)
+        self.assertNotIn("Included the", window.enter("evaluator checks", "Delivery possible"))
         self.assertEqual(self.spent(), (1, 0))
 
     def test_a_late_reply_after_reapproval_is_history_only(self):
         lab = self.lab
-        window = self.approved()
+        window = self.reversal()
         lab.mode("block-evaluator")
         start(window, ask(window))
         until(lambda: self.spent() == (1, 0))
@@ -684,7 +774,7 @@ class Recovery(Case):
             # Closing the terminal leaves the call with its owner.
             window.close()
             back = self.reopen()
-            self.assertIn("asked. Waiting for the reply", back.transcript)
+            self.assertIn("delivery possible. Waiting for the reply", back.transcript)
         back.enter("l", "Do not retry")
         back.enter("evaluator", "Its result and cost are unknown")
         lost = back.enter("evaluator checks", "owner lost")
@@ -706,7 +796,7 @@ class Recovery(Case):
         lab.mode("block-evaluator")
         start(window, ask(window))
         until(lambda: self.spent() == (1, 0))
-        window.enter("l", "asked. Waiting for the reply")
+        window.enter("l", "delivery possible. Waiting for the reply")
         window.enter("x", "Cancellation recorded")
         self.assertEqual(finished(lab, self.proposal)["stop"], "cancelled")
         lab.configure(2)
@@ -816,6 +906,142 @@ class Offline(Case):
         self.assertFalse((self.lab.home / "daemon.sock").exists())
         self.assertEqual(self.spent(), (1, 0))
 
+    def restore_baseline(self):
+        """Install the original rows, preserving every body and its recorded checksum."""
+        fixture = baseline()
+        lab = self.lab
+        lab.profiles(reviewer="same")
+        question = lab.open()
+        bootstrap = question.draft("Create an empty database.")
+        question.close()
+        rows = fixture["rows"]
+        with lab.connection() as db:
+            db.execute("DELETE FROM drafts WHERE id=?", (bootstrap,))
+            for table in ("drafts", "draft_agents", "proposals", "proposal_heads", "review_events",
+                          "review_heads", "preparations", "preparation_heads"):
+                for row in rows[table]:
+                    values = dict(row)
+                    if "body" in row:
+                        values["body"] = canonical(row["body"])
+                        self.assertEqual(sha(values["body"]), row["sha256"])
+                    fields = ",".join(values)
+                    placeholders = ",".join("?" * len(values))
+                    db.execute(f"INSERT INTO {table}({fields}) VALUES({placeholders})", tuple(values.values()))
+        first = rows["preparations"][0]["body"]
+        self.assertIn(fixture["base"][:12], first["build"])
+        self.proposal = first["basis"]["source"]["proposal"]
+        self.baseline()
+        raw = canonical(fixture["stdin"])
+        self.assertEqual(len(raw), 3096)
+        verify_draft(first, raw, SCHEMA.read_bytes(), self.approval())
+        return first, raw
+
+    def mixed(self):
+        lab = self.lab
+        first, original = self.restore_baseline()
+        before = lab.database.read_bytes()
+        window = self.reopen()
+        window.enter("evaluator checks", "did not bind this draft")
+        window.enter("prepare", "already has a draft. No request sent")
+        self.assertEqual(self.spent(), (0, 0))
+        self.assertEqual(lab.database.read_bytes(), before)
+        confirm(window, "withdraw")
+        confirm(window)
+        lab.mode("evaluator-original")
+        prompt = ask(window, 2)
+        inspected = window.enter("i", "Response schema · SHA-256")
+        self.assertNotEqual(code(inspected), code(prompt))
+        self.assertEqual(self.spent(), (0, 0))
+        start(window, inspected)
+        second = finished(lab, self.proposal, 2)
+        request, _ = check_draft(lab, second, 1, self.approval(), inspected)
+        self.assertEqual(generic(request), original)
+        self.assertEqual(len(canonical(request)), 6184)
+        self.assertEqual(sha(canonical(request)), "2334c49284e6c5db9bb2a089406c58f6f217250081519b1a8d62f8676bc134b9")
+        self.assertEqual(first["basis"]["plan_sha256"], second["basis"]["plan_sha256"])
+        self.assertNotEqual(first["basis"]["decision"], second["basis"]["decision"])
+        self.assertEqual(first["draft"]["source_sha256"], second["draft"]["source_sha256"])
+        self.assertNotEqual(first["draft"]["submission_sha256"], second["draft"]["submission_sha256"])
+        self.assertEqual(preparations(lab, self.proposal), [(False, first), (False, second)])
+        self.assertEqual(self.spent(), (1, 0))
+        self.isolate()
+        return first, second
+
+    def test_two_cold_reads_keep_v1_and_v2_distinct_even_with_identical_source(self):
+        lab = self.lab
+        first, second = self.mixed()
+        isolated = lab.base / "copy"
+        isolated.mkdir(mode=0o700)
+        lab.binary = Path(shutil.copy2(lab.binary, lab.bin / "tho"))
+        lab.env["THO_HOME"] = str(isolated)
+        db = Path(shutil.copy2(lab.database, isolated))
+        before = db.read_bytes()
+        for _ in range(2):
+            back = self.reopen()
+            # Check the PTY itself before comparing the two byte streams.
+            self.assertFalse(termios.tcgetattr(back.master)[1] & termios.ONLCR,
+                             "The terminal must preserve the CLI's newlines")
+            history = back.enter("evaluator history", "evaluator-author-v1")
+            for record in (first, second):
+                check_history(history, record)
+            old = back.enter("evaluator 1 history", "evaluator-author-v1")
+            self.assertNotIn("evaluator-author-v2", old)
+            check_inspection(old, canonical(baseline()["stdin"]), SCHEMA.read_bytes())
+            new = back.enter("evaluator 2 history", "evaluator-author-v2")
+            self.assertNotIn("evaluator-author-v1", new)
+            check_inspection(new, (lab.login / "1.stdin").read_bytes(), SCHEMA.read_bytes())
+            self.assertIn("Historical", back.enter("evaluator 1 checks", "did not bind this draft"))
+            current = back.enter("evaluator checks", "Included the List reversal v1 contract and guide")
+            self.assertNotIn("Historical", current)
+            self.assertIn("Behavior unchecked", current)
+            self.assertIn("3 required checks", current)
+            self.assertIn("5 synthetic cases", current)
+            self.assertNotIn("SHA-256", current)
+            self.assertEqual(shown_source(back.enter("evaluator 1 source")),
+                             shown_source(back.enter("evaluator 2 source")))
+            back.enter("evaluator refs", "Record both lists from one reversal.")
+            back.enter("prepare", "already has a draft. No request sent")
+            back.close()
+            self.assertEqual(db.read_bytes(), before)
+            self.assertEqual(list(isolated.iterdir()), [db])
+            self.assert_quiet()
+
+    def test_damaged_v2_never_promotes_its_v1_predecessor(self):
+        lab = self.lab
+        first, second = self.mixed()
+        original = lab.database.read_bytes()
+        damaged = json.loads(canonical(second))
+        damaged["inputs"]["binding"]["guide_sha256"] = "f" * 64
+        # Every dependent identity and row link matches the changed binding.
+        new_id = preparation_id(damaged["basis"], damaged["inputs"])
+        damaged["inputs"]["id"] = new_id
+        damaged["grant"]["inputs_sha256"] = sha(canonical([damaged["basis"], damaged["inputs"]]))
+        damaged["draft"]["submission_sha256"] = sha(canonical(
+            [2, damaged["basis"], damaged["inputs"], damaged["grant"], damaged["attempt"]]
+        ))
+        body = canonical(damaged)
+        for changes in (
+            [("UPDATE preparations SET id=?,body=?,sha256=? WHERE number=2", (new_id, body, sha(body))),
+             ("UPDATE preparation_heads SET id=? WHERE number=2", (new_id,))],
+            [("DELETE FROM preparations WHERE number=2", ())],
+        ):
+            with lab.connection() as db:
+                for statement, args in changes:
+                    self.assertEqual(db.execute(statement, args).rowcount, 1)
+            before = lab.database.read_bytes()
+            back = self.reopen()
+            for verb in ("evaluator checks", "evaluator source", "evaluator history", "evaluator 2 history"):
+                broken = back.enter(verb, "Only numbered reads through preparation 1")
+                self.assertNotIn(first["draft"]["submission_sha256"], broken)
+                self.assertNotIn(second["draft"]["submission_sha256"], broken)
+            back.enter("evaluator 1 history", first["draft"]["submission_sha256"])
+            back.enter("evaluator 1 checks", "did not bind this draft")
+            back.enter("prepare", "Evaluator preparation unavailable")
+            back.close()
+            self.assertEqual(lab.database.read_bytes(), before)
+            self.assert_quiet()
+            lab.database.write_bytes(original)
+
     def test_reading_by_proposal_id_needs_nothing_but_the_database(self):
         for flag, requirement in (
             (True, "Independent checks and your requested evaluator review"),
@@ -824,7 +1050,12 @@ class Offline(Case):
             with self.subTest(review=flag):
                 self.fresh()
                 record = self.drafted(self.approved(flag))
-                _, answer = check_draft(self.lab, record, self.calls + 1, self.approval())
+                request, answer = check_draft(self.lab, record, self.calls + 1, self.approval())
+                # Same question, Sweep vocabulary and project files as the
+                # reviewed example. The earlier plan itself does not match.
+                self.assertIn("Sweep", request["brief"])
+                self.assertTrue(request["excerpts"])
+                self.assertEqual(request["version"], 1)
                 self.isolate()
                 before = self.lab.database.read_bytes()
                 back = self.reopen()

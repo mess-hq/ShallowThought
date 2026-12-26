@@ -50,6 +50,11 @@ class Window:
         self.master, slave = pty.openpty()
         self.transcript = ""
         try:
+            # macOS can insert an extra CR when a long schema fills the PTY.
+            # Capture the CLI's original newlines for byte-exact comparisons.
+            modes = termios.tcgetattr(slave)
+            modes[1] &= ~termios.ONLCR
+            termios.tcsetattr(slave, termios.TCSANOW, modes)
             self.child = subprocess.Popen(
                 [lab.binary, *args],
                 cwd=cwd,
@@ -79,7 +84,7 @@ class Window:
             data.extend(chunk)
             if not data.endswith("› ".encode()):
                 continue
-            text = data.decode().replace("\r\n", "\n")
+            text = data.decode()
             self.transcript += text
             assert marker in text, (marker, text)
             return text
@@ -104,7 +109,7 @@ class Window:
             if not chunk:
                 break
             data.extend(chunk)
-        text = data.decode().replace("\r\n", "\n")
+        text = data.decode()
         self.transcript += text
         return text, self.child.wait(timeout=10)
 
@@ -180,9 +185,12 @@ class Lab:
 
     def install(self):
         """Put both scripted clients on PATH."""
-        client = f"#!{sys.executable} -I\n".encode() + b"".join(
+        plans = [sha((HERE.parent / "evaluator-controls" / domain / "plan.json").read_bytes())
+                 for domain in ("sweep", "reversal")]
+        client = f"#!{sys.executable} -I\nREVIEWED_PLANS = {plans!r}\n".encode() + b"".join(
             (HERE / name).read_bytes() for name in (
-                "methodology_double.py", "evaluator_double.py", "claude_double.py", "double.py",
+                "methodology_double.py", "evaluator_double.py", "evaluator_v2_double.py",
+                "claude_double.py", "double.py",
             )
         )
         for name in ("codex", "claude"):

@@ -19,7 +19,7 @@ mod report;
 mod suite;
 
 pub(super) use compare::{Finding, Judgment, Kind, Outcome};
-pub(super) use contract::Format;
+pub(super) use contract::{Format, declaration_summary};
 pub(super) use evidence::{Evidence, Execution, Replay, replay, replay_with};
 pub(super) use index::{Activity, Captures, Index, Ledger, Program, Request, Trial};
 pub(super) use io::{Delivery, IoCause, IoFailure, Notes};

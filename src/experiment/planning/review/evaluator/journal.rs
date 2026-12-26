@@ -84,7 +84,7 @@ impl Journal {
 
         let accepted_ms = now_ms()?;
         let record = Record {
-            version: 1,
+            version: request.version,
             basis: job.basis.clone(),
             inputs: job.inputs.clone(),
             grant: job.grant.clone(),

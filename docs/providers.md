@@ -325,17 +325,52 @@ authorization.
 ## Prepare an evaluator
 
 [`prepare`](questions.md#prepare-an-evaluator-draft) is the first consumer of
-that handoff. One `evaluator-author-v1` grant covers one call to the draft's
-planner in a fresh process. It covers no reviewer, retry or fallback.
+that handoff. One grant covers one call to the draft's planner in a fresh
+process. It covers no reviewer, retry or fallback. **I** displays the
+exact serialized stdin and response schema with their SHA-256 digests.
+Inspection rotates the code. Changing agents requires another preview.
+
+**Selection.** Authoring and [the checks view](questions.md#inspect-evaluator-checks)
+share [one lookup](../src/experiment/reviewed_controls.rs) by SHA-256 of
+the compact approved plan content. The revision digest separately covers
+its proposal, parent and corrections. Only two exact plans match today.
+
+| Approved content | Grant | Named checks | Independently held cases |
+| --- | --- | ---: | ---: |
+| [Sweep #92](../examples/evaluator-controls/sweep/public/) | `evaluator-author-v2` | 13 | 17 |
+| [List reversal](../examples/evaluator-controls/reversal/public/) | `evaluator-author-v2` | 3 | 5 |
+| Anything else | `evaluator-author-v1` | No reviewed interface | None selected |
 
 **Input.** The [request](../src/experiment/planning/review/evaluator/contract.rs)
 holds the frozen brief, selected excerpts, approved plan and revision with
 its applied corrections, the critique's `limits` text, a list of plan
 references to account for and fixed instructions. The verdict, findings,
-discussion, profile settings and decision have no field in it. The limits
-are 192 KiB for the input, 64 KiB for each output stream, 32 KiB for the
-accepted reply and the lower of 300 seconds or the operator ceiling.
-Overflow is refused and nothing is shortened.
+discussion, profile settings and approval decision have no field in it.
+Private notes, other agents' answers, unselected files and the checkout
+stay out. The host supplies no case IDs, records, answers, explanations,
+fixture programs, suite digests or simulator data. The guides include
+public examples. These limits describe disclosure by the host. The
+repository itself is public.
+
+For a match, request v2 adds `public_contract`. Its `declaration` and
+`guide` decode to the original UTF-8 bytes of `contract.json` and
+`contract.md`, including whitespace. Both declarations are version 1.
+The binary embeds both pairs and checks their SHA-256 pins. Missing,
+inconsistent or unsupported material for a recognized plan stops
+preparation before consent or login. It cannot select generic v1.
+
+The `format` is `quantities_v1`. The proposed program reads one version 1
+observation record on stdin and writes a version 1 checks object on
+stdout. Every named check reports `holds`, `fails` or `blocked` and cites
+each observation in scope once. For Sweep, a check that holds or fails
+reports each declared quantity in a per-check array of
+`{name, value, unit}` objects with integer values. Blocked checks report
+no quantities. The guide specifies missing data and collector duties.
+
+The full serialized request including JSON escapes must fit 192 KiB.
+Overflow stops before consent and nothing is shortened. Limits remain
+64 KiB per output stream, 32 KiB per accepted reply and the lower of
+300 seconds or the operator ceiling.
 
 **Reply.** Strict version 1 JSON is either an `evaluator` or an `inability`.
 An evaluator carries one Go source as text, its proposed checks and claims,
@@ -345,7 +380,9 @@ must map to existing source lines or a named duty of the experiment owner.
 Several coverage entries can name the same reference. For example, a
 measurement may need both an owner duty and a source check. Unknown,
 duplicate or missing JSON fields, unknown or missing plan references,
-impossible line ranges and hidden control characters are refused.
+impossible line ranges and hidden control characters are refused. A
+verdict, compatibility flag or digest has no place in the
+[response schema](../src/experiment/planning/review/evaluator/evaluator.schema.json).
 This establishes shape only. No type here converts a draft into something
 a launcher, compiler or project accepts.
 
@@ -353,16 +390,28 @@ a launcher, compiler or project accepts.
 review, derives `handoff()` and compares it with the preview. It checks the
 preparation history, the shared slot, current disclosure rules, the profile,
 limits and every digest, then saves the held intent. The
-[basis](../src/experiment/planning/review/evaluator/record.rs) records the
+[basis](../src/experiment/planning/review/evaluator/basis.rs) records the
 full source, revision and plan SHA-256, assessment and decision IDs and
 digests, and the effective evaluator review requirement.
+
+The owner independently selects the public material and rebuilds the
+request, settings and next preparation number. The v2 binding records
+the name, contract version, check count, plan content, declaration and
+guide digests, and format. For new requests, the preparation ID is
+`prepare-` followed by the first 32 hex digits of SHA-256 over compact
+JSON `[basis, number, stdin_sha256, schema_sha256, settings, binding]`
+with `null` here for an unmatched plan. The grant hashes `[basis, inputs]`.
+The owner compares all terms including the ID, version and grant before
+claiming the slot. It never changes a confirmed preview to another version.
+The private database remains format 8.
 
 **Where delivery becomes uncertain.** The
 [owner's last act](../src/experiment/planning/review/evaluator/dispatch.rs)
 before a prompt can leave is another immediate transaction. It derives
-`handoff()` and rechecks the preparation history, settings, cancellation and
-deadline, then saves `sent_ms`. SQLite orders it against a withdrawal, draft
-edit or newer request, which use the same database.
+`handoff()` and rechecks the preparation history, frozen request and schema,
+settings, cancellation and deadline, then saves `sent_ms`. SQLite orders
+it against a withdrawal, draft edit or newer request, which use the same
+database.
 
 | The approval ends | Result |
 | --- | --- |
@@ -371,9 +420,9 @@ edit or newer request, which use the same database.
 
 Codex receives the prompt when it launches, so for Codex this transaction
 comes before launch. For Claude Code it follows the login check. Settlement
-checks the history and derives `handoff()` once more. The owner signals
-cancellation as soon as it sees a lost approval or damaged history, even if
-it cannot save that observation. A late reply stays in history and never
+checks the frozen request and history and derives `handoff()` once more.
+The owner signals cancellation as soon as it sees a lost approval or
+damaged history, even if it cannot save that observation. A late reply stays in history and never
 becomes current.
 
 **Status is derived on every read.** A draft is current only while
@@ -382,11 +431,21 @@ on identical plan bytes has another ID, so an old draft can never match
 again. `ask` and `perspectives` add no decision and change nothing.
 
 **Replay.** `source_sha256` covers the decoded source bytes alone.
-`submission_sha256` covers compact UTF-8 JSON in declared order,
-`[1, basis, inputs, grant, attempt]`, where the attempt holds the raw reply.
-Reading rebuilds the request from the approved record, validates the raw
-reply again and compares every digest. A separate head names the newest
-preparation. If a row, link or head disagrees, preparation stops for that
+`submission_sha256` covers compact UTF-8 JSON in declared order. Version 2
+uses `[2, basis, inputs, grant, attempt]`, including the public binding
+in `inputs` and the raw reply in the attempt. Version 1 keeps
+`[1, basis, inputs, grant, attempt]`, its original ID, instructions,
+field order, schema and grant, with no binding field.
+
+Reading uses the saved version and retrieves the original immutable
+public files by verified identity, independently of today's selection.
+It reconstructs the serialized request, validates the retained reply
+and compares the digests. `evaluator history` lists the attempts and
+distinguishes unsent requests, possible delivery, replies and counted
+drafts. `evaluator N history` includes the exact input and schema.
+Inconsistent versions and missing originals stop verification. No other
+decoder is tried. A separate head names the newest preparation.
+If a row, link or head disagrees, preparation stops for that
 plan and nothing older stands in. The plan and its approval stay readable.
 
 **Recovery.** The [slot record](../src/experiment/planning/review/evaluator/journal/slot.rs)
@@ -399,15 +458,12 @@ A client that disconnects changes nothing.
 
 ### Simulate qualification offline
 
-The [checks view](questions.md#inspect-evaluator-checks) looks up a public
-description by the SHA-256 of the compact approved plan. The revision
-identity also covers the proposal, parent and corrections. An identical
-plan in another revision can match the same controls without inheriting
-any consent. The v1 author contract and its replay are unchanged.
-
 Only [library tests](../src/experiment/planning/review/evaluator/tests/qualification.rs)
 associate two particular reversal submissions with reviewed source bytes,
-plan, contract, guide and response format. The release has no corresponding
+plan, contract, guide and response format. Each simulation requires both
+a verified v2 reversal preparation and an independent pinned fixture
+association for that submission. A v1 record or the public binding alone
+cannot authorize even this simulation. The release has no corresponding
 grant, command, storage or service request. To see the two simulations, run
 
 ```sh
@@ -752,6 +808,10 @@ effort, even a finished one, an older build reports `busy` and starts no new
 managed run or planning request there. It calls a planning record with an
 effort damaged. Nothing is lost. Return to the newer build or use a fresh
 `THO_HOME`.
+
+Protocol 16 adds the evaluator request version and public binding to the
+transient preparation submission. A v1 draft remains readable with the
+new build. Use this build or a later compatible one for v2 history.
 Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of

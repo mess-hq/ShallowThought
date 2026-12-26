@@ -6,6 +6,25 @@ that approved plan and asks its planner, once, for the program that would
 check the collected observations. **Hold tuning.** The program is text. Nothing
 here compiles or runs it, and its author's claims are unchecked.
 
+## What changed for the author
+
+At [the v1 baseline](https://github.com/mess-hq/ShallowThought/commit/18131ca336b694509566563c8d53e6c8ccadf29f),
+the checks screen said “The v1 author request did not bind this draft to
+the controls’ input and output contract.” The scripted author chose
+`user_s` and `system_s` in seconds. The v2 request includes the exact
+[declaration and guide](../../evaluator-controls/sweep/public/). Its
+scripted reply now names all three times in microseconds.
+
+| Same approved texts | v1 stdin | v2 stdin | Named checks | Withheld cases |
+| --- | ---: | ---: | ---: | ---: |
+| Sweep #92 | 12,055 B | 18,296 B | 13 | 17 |
+| List reversal | 3,096 B | 6,184 B | 3 | 5 |
+
+These are the only two exact plans with reviewed interfaces today. Each
+public contract is version 1. The agent returns the same version 1 reply
+schema in both workflows. A change to one permission leaves the reversal
+example with the generic v1 request.
+
 ## Short terminal transcript
 
 These excerpts follow the release binary in a disposable home. The
@@ -18,13 +37,17 @@ Evaluator preparation 1 for approved plan v2
 Decision · Check only whether user-space samples distinguish polling from construction.
 Author        codex-sol · Codex · gpt-6.2-sol · cost rating unknown
 Will send     Brief, 4 selected excerpts, approved plan v2 and 1 correction, methodology limits, the fixed authoring contract
-Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout
+Interface     Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
+Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers
 Maximum       1 model call · 300 s · no experiments
 Returns       One Go source file as text. Nothing compiles or runs it.
+[I] Inspect exact inputs   agents · change assignments   [Enter] Cancel
+› i
 Evaluator requested. You can close this terminal. Type L or evaluator to check.
 ```
 
-The terminal closes while the author is still working. The owner saves the
+Inspection shows the exact stdin and response schema. The researcher
+confirms with the new code and closes the terminal during the call. The owner saves the
 reply, then stops. The driver removes the settings and both executables.
 The checkout was already gone. Reopening by proposal ID needs none of them.
 
@@ -36,6 +59,10 @@ Checks
   │ Per workload: equal totals, both filesystem checks kept, and user-space samples that separate polling from construction.
 Can answer
   │ Whether user-space samples can tell polling from construction on tree and wide. Not what causes the gap.
+Expected inputs
+  │ user_us (microseconds) · Process user CPU.
+  │ system_us (microseconds) · Process system CPU.
+  │ wall_us (microseconds) · Elapsed time.
 From approved plan v2 · the author cannot change these
 Still open · methodology limits
   │ Repeatability, kernel attribution and the value of tuning.
@@ -47,10 +74,12 @@ Before run    A separate grant, a budget and these permissions
 ```
 
 [`evaluator checks`](../../../docs/questions.md#inspect-evaluator-checks)
-finds 17 synthetic cases for this plan. The request never established that
-the draft can read those inputs. A duplicate scan could invalidate a pair
+distinguishes what the author received from the 17 synthetic cases kept
+out of the request. A duplicate scan could invalidate a pair
 even if the last scan succeeded. The collector still has to establish
-matched sampling conditions.
+matched sampling conditions. Whether the draft can read those inputs
+and apply the rules remains unchecked. Execution is unavailable because
+isolation after owner loss is unproven.
 
 `evaluator source` prints the exact program with line numbers and its
 SHA-256. `evaluator refs` puts each approved text beside the lines or the
@@ -60,8 +89,12 @@ duty that the author assigns to it.
 › evaluator refs
 plan.comparisons[1].correctness · approved text
   │ Require equal allocated bytes and successful scans. Verify identity and automount checks remain enabled.
-  Author points to source lines 88–89
+  Author points to source lines 63–64
 A reference shows where the author claims to handle a text. It does not show that the lines do so.
+› evaluator history
+Author request v2 · Reply received · counted draft
+Recorded interface · Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
+› evaluator 1 history
 ```
 
 ## Reproduce it offline
@@ -86,22 +119,42 @@ python3 -B examples/planning/test_evaluator.py target/release/tho
 | Reopen, read and check | 0 | 0 |
 
 `counts.json` holds the same numbers. Add `--planner claude-opus --reviewer
-codex-sol` to give the author a login check of its own. `request.json` is
-exactly what the author received. `preparation.json` is the saved record
+codex-sol` to give the author a login check of its own. `request.json` and
+`response_schema.json` hold the exact bytes observed by the scripted CLI.
+`preparation.json` is the saved record
 with its basis, grant, raw reply and digests, and `approval.json` the local
-decision it names. The [driver](../evaluator.py) recomputes each digest from
-the captured stdin, the receipt and the raw reply. It also rebuilds the
-program from the numbered lines on screen and compares the bytes.
+decision it names. An [independent check](../evaluator_evidence.py)
+compares the captured input with the preview, both public files, the
+receipt and the numbered history. It recomputes the plan, schema, grant,
+source and submission digests. The driver also rebuilds the program from
+the numbered lines on screen and compares the bytes.
 
-After approval a person types `prepare` and one code. Reading the draft
-takes `evaluator` and up to four detailed views. These counts measure
-prompts only.
+After approval a person types `prepare`, inspects with **I** and enters
+the new code. Use `evaluator 1 history` to reopen both byte streams with
+their SHA-256 digests. Reading and inspecting spend no calls.
+
+## Reopening a real v1 preparation
+
+The [frozen reversal example](reversal-v1.json) came from the baseline
+release binary above, using the scripted Codex profile for both roles.
+The disposable draft had its local directory fields cleared before
+planning. It used the brief alone, the correction “Apply the suggested
+correction.” and one approval. The fixture retains the captured author
+input and the rows for that proposal, including the original checksums.
+It omits unrelated session state. No new authoring code produced the v1
+reply or its recorded identities.
+
+The [terminal test](../test_evaluator.py) checks the original row bytes
+before restoring them. It withdraws and approves again, then gives the
+v2 request the original, incompatible reply on purpose. The source
+digests agree. The submission digests and decisions differ. Two cold
+reads with only a copied binary and database reproduce both requests
+and the v1 warning, with no writes, service or provider starts.
 
 ## What the suite covers
 
 - **List reversal** uses the corrected counterexample plan with no files.
-  The same author contract serves both examples. Inability, an invented,
-  missing or out-of-range reference, an extra result field, an oversized
+  Inability, an invented, missing or out-of-range reference, an extra result field, an oversized
   reply and a failed process each leave no draft and say what is missing.
   A program that always prints "pass" has the right shape. It stays
   unchecked too.
@@ -122,7 +175,8 @@ The disposable `PATH` also holds stand-ins for `go`, `gofmt` and common
 shells that record any use. None ran, and only the private database holds
 the program.
 
-The scripted author wrote a plausible program. A separate
-[rehearsal on fixed controls](../../evaluator-controls/) shows where it goes
-wrong. No saved draft was run for that. Live draft quality, cost and time
-saved are unmeasured.
+The [original scripted programs and results](../../evaluator-controls/)
+remain available as negative examples. The separate
+[qualification simulation](../../../docs/providers.md#simulate-qualification-offline)
+uses fixed responses for two pinned reversal submissions. No saved draft
+runs. Live draft quality, cost and time saved are unmeasured.

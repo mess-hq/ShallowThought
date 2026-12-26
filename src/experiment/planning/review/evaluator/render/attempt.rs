@@ -2,10 +2,10 @@
 
 use super::{
     super::{
-        contract::{GRANT, Reply, Validation},
+        contract::{Reply, Validation},
         record::Record,
     },
-    CURRENT_PLAN, author,
+    CURRENT_PLAN, author, interface,
 };
 use crate::experiment::{
     escape::diagnostic,
@@ -51,7 +51,10 @@ impl Record {
 
         // An earlier refusal can share the approval of a later usable draft.
         let Some(latest) = review.preparation(None) else {
-            return "type evaluator history to inspect the surviving records.".into();
+            return format!(
+                "type evaluator {} history to inspect this verified record.",
+                self.inputs.number
+            );
         };
 
         if latest.inputs.id != self.inputs.id {
@@ -107,7 +110,7 @@ impl Record {
                 }
                 Some(_) => "stopping",
                 None if unsent => "checking login. No prompt sent yet",
-                None => "asked. Waiting for the reply",
+                None => "delivery possible. Waiting for the reply",
             };
         };
 
@@ -144,13 +147,18 @@ impl Record {
         let billed = usize::from(self.exposure() == Exposure::Possible);
         let mut lines = vec![
             format!(
-                "{} on plan v{} · {} · {GRANT} · {}",
+                "{} on plan v{} · {} · {} · {}",
                 self.name(),
                 basis.revision,
                 inputs.id,
+                self.grant.name,
                 self.state(review.offline)
             ),
             review.standing(self),
+            format!("Author request v{} · {}", self.version, self.delivery()),
+            format!("Plan revision SHA-256 {}", basis.plan_sha256),
+            format!("Grant inputs SHA-256 {}", self.grant.inputs_sha256),
+            format!("Response schema v1 SHA-256 {}", inputs.schema_sha256),
             format!(
                 "{} · SHA-256 {}\n{} · assessment SHA-256 {}",
                 basis.decision,
@@ -170,6 +178,8 @@ impl Record {
             ),
             format!("Potentially billed {billed} · billed amount unknown"),
         ];
+
+        lines.extend(self.recorded_interface());
 
         if let Some(retired) = &self.retired {
             lines.push(format!(
@@ -208,10 +218,23 @@ impl Record {
 
         lines.extend(self.draft.as_ref().map(|d| {
             format!(
-                "  Source SHA-256 {} · submission SHA-256 {}",
-                d.source_sha256, d.submission_sha256
+                "  Source SHA-256 {} · submission v{} SHA-256 {}",
+                d.source_sha256, d.version, d.submission_sha256
             )
         }));
         lines
+    }
+
+    fn recorded_interface(&self) -> Vec<String> {
+        let Some(binding) = &self.inputs.binding else {
+            return vec!["Generic v1 · no public contract or guide in this request.".into()];
+        };
+
+        vec![
+            format!("Recorded interface · {}", interface(binding)),
+            format!("Plan content SHA-256 {}", binding.plan_content_sha256),
+            format!("Declaration SHA-256 {}", binding.contract_sha256),
+            format!("Guide SHA-256 {}", binding.guide_sha256),
+        ]
     }
 }

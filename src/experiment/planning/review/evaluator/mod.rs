@@ -5,6 +5,7 @@
 mod basis;
 mod contract;
 mod dispatch;
+mod inputs;
 mod journal;
 mod record;
 mod render;
@@ -20,12 +21,13 @@ use serde::{Deserialize, Serialize};
 use super::{Error, Review, Role, decision::Unavailable, invalid, planning, slot_free, stale};
 use crate::experiment::{
     definition::agents::{Cost, DraftSettings, Need},
-    planning::{Grant, Launches, Settings, digest, hash, settings::Binding},
-    process, reviewed_controls, store,
+    planning::{Grant, Launches, Settings, hash, settings::Binding},
+    process, reviewed_controls,
 };
 use basis::Basis;
-use contract::{Request, SCHEMA};
-use record::{Inputs, Record};
+use contract::Request;
+use inputs::Inputs;
+use record::Record;
 
 pub(in crate::experiment::planning) use dispatch::Job;
 pub(super) use journal::Preparations;
@@ -126,14 +128,10 @@ impl Preview {
         let assigned = DraftSettings::preview(home, &db, review.draft(), NEED, &path)?;
         let settings = Settings::bind(&assigned, NEED, &launch, &path)?;
         let request = Request::admissible(review)?;
-        let inputs = Inputs::new(
-            format!("prepare-{}", store::random_id(&db)?),
-            journal::next(&db, review.id())?,
-            &request,
-            settings,
-        )?;
+        let basis = Basis::of(&approved);
+        let inputs = Inputs::new(&basis, journal::next(&db, review.id())?, &request, settings)?;
         Ok(Self {
-            basis: Basis::of(&approved),
+            basis,
             inputs,
             request,
             earlier: review.preparations.list.last().map(|r| r.outcome(review)),
@@ -145,6 +143,7 @@ impl Preview {
 
     pub fn grant(self) -> Result<Submission, Error> {
         Ok(Submission {
+            version: self.request.version,
             grant: self.inputs.grant(&self.basis)?,
             basis: self.basis,
             inputs: self.inputs,
@@ -159,6 +158,7 @@ impl Preview {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Submission {
+    version: u32,
     basis: Basis,
     inputs: Inputs,
     grant: Grant,
@@ -182,14 +182,17 @@ impl Submission {
 
     fn check(&self, home: &Path, db: &Connection, review: &Review) -> Result<Request, Error> {
         // A new decision on the same plan is not the one on screen.
-        if self.basis.loss(review).is_some() {
+        let basis = Basis::of(&review.handoff().map_err(|_| stale())?);
+
+        if self.basis != basis {
             return Err(stale());
         }
 
         review.check_prepare()?;
         slot_free(db)?;
+        let number = journal::next(db, review.id())?;
 
-        if self.inputs.number != journal::next(db, review.id())? {
+        if self.inputs.number != number {
             return Err(invalid(
                 "another evaluator preparation was saved. Reload and preview again",
             ));
@@ -201,11 +204,12 @@ impl Submission {
             DraftSettings::confirmed(home, db, review.draft(), NEED, &inputs.settings.profile)?;
         let settings = Settings::bind(&current, NEED, &self.launch, OsStr::from_bytes(&self.path))?;
 
-        if settings != inputs.settings
-            || settings.seconds > process::BUDGET.as_secs()
-            || inputs.schema_sha256 != digest(SCHEMA.as_bytes())
-            || inputs.stdin_sha256 != hash(&request)?
-            || self.grant != inputs.grant(&self.basis)?
+        let expected = Inputs::new(&basis, number, &request, settings)?;
+
+        if self.version != request.version
+            || expected.settings.seconds > process::BUDGET.as_secs()
+            || *inputs != expected
+            || self.grant != expected.grant(&basis)?
         {
             return Err(invalid(
                 "agent settings or preview changed. Reload and preview again",
