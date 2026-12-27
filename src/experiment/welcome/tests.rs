@@ -49,10 +49,19 @@ fn screen(cols: u16, rows: u16) -> Display {
 }
 
 fn text(styled: &str) -> String {
+    let styled = styled.replace("\x1b[2J\x1b[H", "");
     let mut parts = styled.split("\x1b[");
     let mut text = parts.next().unwrap().to_owned();
 
     for part in parts {
+        if let Some((rows, rest)) = part.split_once('B')
+            && let Ok(rows) = rows.parse::<usize>()
+        {
+            text.push_str(&"\n".repeat(rows));
+            text.push_str(rest);
+            continue;
+        }
+
         let (code, rest) = part.split_once('m').unwrap();
         assert!(code.chars().all(|c| c == ';' || c.is_ascii_digit()));
         text.push_str(rest);
@@ -200,6 +209,34 @@ fn hide_the_art_before_losing_words_or_actions() {
     for (cols, rows) in [(0, 0), (0, 24), (12, 80), (80, 4)] {
         let plain = show(screen(cols, rows));
         assert!(!plain.header.contains('\x1b') && !plain.question.contains('\x1b'));
+    }
+}
+
+#[test]
+fn wrapped_history_uses_the_gap_above_the_prompt_then_scrolls() {
+    let greeting = "42.\n\nSorry. Force of habit.\n\nWhat was the question?";
+    let id = "draft-0123456789abcdef0123456789abcdef";
+
+    for cols in [35, 48, 80, 246] {
+        let page = Welcome::new(Some(screen(cols, 28)), None, greeting, "Next");
+        let header = text(&page.header);
+        assert_eq!(
+            header.lines().find(|l| l.ends_with(MESS)).unwrap().width(),
+            usize::from(cols - 1)
+        );
+
+        for count in [0, 1, 2, 36] {
+            let recent = vec![format!("Recent drafts\n{id}"); count];
+            let content = text(&page.prompt(recent));
+            let frame = format!("{header}{content}\n› ");
+            let required = header.lines().count()
+                + count * (id.len().div_ceil(usize::from(cols - 1)) + 2)
+                + text(&page.question).lines().count()
+                + 1;
+            assert_eq!(frame.lines().count(), required.max(28));
+            assert_eq!(frame.replace('\n', "").matches(id).count(), count);
+            assert!(content.contains(greeting));
+        }
     }
 }
 

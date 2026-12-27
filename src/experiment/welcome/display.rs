@@ -129,9 +129,8 @@ impl Display {
     }
 
     pub(super) fn width(self) -> usize {
-        // Stay off the last column even with immediate wrap. Bound padding
-        // independently of a potentially very large reported window size.
-        usize::from(self.size.ws_col).saturating_sub(1).min(120)
+        // Use the whole pane except the cell that can trigger immediate wrap.
+        usize::from(self.size.ws_col).saturating_sub(1)
     }
 
     pub(super) fn lines(self, text: String) -> String {

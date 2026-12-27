@@ -1,6 +1,6 @@
-//! The first question, in ordinary scrollback. Prepare the header and
-//! reserve the question's space before touching the terminal. History can
-//! arrive later. Neither graphics nor wrapping participates in line input.
+//! The rich welcome fills the visible pane in the normal terminal buffer.
+//! Reserve the bottom rows for the question before history arrives.
+//! Neither graphics nor wrapping participates in line input.
 
 mod blocks;
 mod display;
@@ -61,6 +61,7 @@ pub(super) struct Welcome {
     pub(super) header: String,
     images: Option<Images>,
     question: String,
+    list_rows: usize,
     display: Option<Display>,
 }
 
@@ -84,6 +85,7 @@ impl Welcome {
             header: String::new(),
             images: None,
             question: format!("{greeting}\n\n{hints}\n"),
+            list_rows: 0,
             display: None,
         }
     }
@@ -102,12 +104,24 @@ impl Welcome {
             return recent.join("\n\n");
         };
 
-        for section in &mut recent {
-            *section = wrap(&escaped(section), display.width()).join("\n");
+        let mut body = String::new();
+        let mut gap = self.list_rows;
+
+        for section in recent {
+            let lines = wrap(&escaped(&section), display.width());
+            gap = gap.saturating_sub(lines.len() + 1);
+            body.push_str(&lines.join("\n"));
+            body.push_str("\n\n");
         }
 
-        recent.push(self.question.clone());
-        recent.join("\n\n")
+        // Move down only. Long histories can scroll naturally without
+        // positioning the question on top of a warning or a draft ID.
+        if gap > 0 {
+            body.push_str(&format!("\x1b[{gap}B"));
+        }
+
+        body.push_str(&self.question);
+        body
     }
 
     pub(super) fn lines(&self, text: String) -> String {
@@ -194,6 +208,8 @@ impl Welcome {
             header: screen.lines(header),
             images,
             question,
+            // The first two spare rows separate the greeting from its neighbours.
+            list_rows: spare.saturating_sub(2),
             display: Some(screen),
         })
     }
@@ -268,7 +284,9 @@ impl Header {
         let gap = " ".repeat(mess - self.art.cols() - gutter.len() - TITLE.len());
         self.copy
             .insert(0, format!("{accent}{TITLE}{RESET}{gap}{MESS}"));
-        let mut header = RESET.to_owned();
+        // Clear only the visible page on arrival and explicit refresh.
+        // Leave saved scrollback and the terminal's input modes alone.
+        let mut header = format!("{RESET}\x1b[2J\x1b[H");
 
         for row in 0..self.rows {
             let left = blocks.as_ref().map_or(&blank, |grid| &grid[row]);
