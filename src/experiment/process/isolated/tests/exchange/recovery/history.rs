@@ -20,6 +20,7 @@ pub(super) enum Fact {
     Dispatch(String),
     Started(i32),
     Received(Box<Receipt>),
+    ProbeCompleted(probe::Completion),
     Bundle(String),
     Disposal(Disposal),
     Cleaned(bool),
@@ -111,6 +112,7 @@ impl History {
             due: Due::Dispatch(first),
             groups: vec![],
             records: vec![],
+            probe: None,
             bundle: None,
             disposal: None,
             cleanup: None,
@@ -140,6 +142,7 @@ pub(super) struct Check {
     due: Due,
     pub groups: Vec<Vec<i32>>,
     pub records: Vec<Receipt>,
+    pub probe: Option<probe::Completion>,
     pub bundle: Option<(String, Replay)>,
     pub disposal: Option<Disposal>,
     pub cleanup: Option<bool>,
@@ -158,7 +161,10 @@ impl Check {
     }
 
     pub fn unresolved(&self) -> Option<&str> {
-        if self.held() && (self.groups.len() > self.records.len() || !self.settled()) {
+        if self.probe.is_none()
+            && self.held()
+            && (self.groups.len() > self.records.len() || !self.settled())
+        {
             self.groups
                 .len()
                 .checked_sub(1)
@@ -169,6 +175,10 @@ impl Check {
     }
 
     pub fn observed(&self, index: usize) -> Option<&'static str> {
+        if index == 0 && self.probe.is_some() {
+            return Some("probe completed · no evaluator record");
+        }
+
         match (self.records.get(index), self.groups.get(index)) {
             (Some(receipt), _) => Some(receipt.status()),
             (None, Some(groups)) if groups.is_empty() => Some("intent · launch possible"),
@@ -190,6 +200,11 @@ impl Check {
                 self.due = Due::Receipt;
             }
             (Due::Receipt, Fact::Started(group)) => self.started(group)?,
+            (Due::Receipt, Fact::ProbeCompleted(completion)) if self.records.is_empty() => {
+                completion.verify(&self.manifest, &self.groups)?;
+                self.probe = Some(completion);
+                self.due = Due::Stopped;
+            }
             (Due::Receipt, Fact::Received(receipt)) => {
                 self.due = self.verify(&receipt)?;
                 self.records.push(*receipt);
