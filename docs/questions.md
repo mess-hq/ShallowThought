@@ -18,12 +18,16 @@ to set `review_required = true` on new drafts, including drafts created
 with `/open`. The imported file stays untouched. Either command requires
 terminal input and output. You can quit as soon as the draft is saved.
 
-Bare `tho` and `tho --review` show the Ministry welcome automatically.
-Wait for `› ` and type as usual. The welcome stays in ordinary scrollback.
-After resizing, press Enter on an empty line to refresh the lists and
-fit the welcome to the new size. It stays still while you type.
+Bare `tho` and `tho --review` open the Ministry welcome on a clean terminal
+pane. The header spans the top, recent work appears below it and the
+question and `› ` prompt sit at the bottom. Long lists scroll normally.
+After resizing, press Enter on an empty line to clear the visible pane
+and redraw at the new size. The welcome stays still while you type.
+Saved scrollback is left alone.
 
-![The first prompt in kitty with the idle employee, Ministry seal, workspace name and a place to type a question.](welcome.png)
+![An 80-column welcome with the employee at top left, the MESS seal at top right and the question prompt on the last row.](welcome.png)
+
+*Rendered from an 80 × 24 terminal capture with simulated iTerm2 capabilities.*
 
 On a direct kitty or iTerm2 terminal, `tho` can show the portrait and seal
 as images. Inside a multiplexer, over SSH or when image support is unclear,

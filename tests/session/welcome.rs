@@ -170,6 +170,33 @@ fn a_refresh_warning_and_refused_line_start_at_column_one_without_onlcr() {
 }
 
 #[test]
+fn a_rich_welcome_clears_only_the_visible_pane_and_fills_it_after_resize() {
+    let lab = Lab::new();
+    let (mut window, tty) = start_with(&lab, ITERM, |tty| resize(tty, 246, 25));
+    let first = window.until(FRONT);
+    resize(&tty, 152, 41);
+    let next = window.enter("", FRONT);
+
+    for (frame, cols, rows) in [(first, 246, 25), (next, 152, 41)] {
+        let clear = "\x1b[2J\x1b[H";
+        assert_eq!(frame.matches(clear).count(), 1);
+        assert!(!frame.contains("\x1b[3J"));
+        let (_, page) = frame.split_once(clear).unwrap();
+        assert!(page.contains("Shallow Thought"));
+        assert!(page.contains(&format!("\x1b[{}C\x1b]1337;", cols - 10)));
+        assert_eq!(page.matches('─').count(), cols - 1);
+        let gap = rows - page.lines().count();
+        assert!(page.contains(&format!("\x1b[{gap}B")));
+        assert!(page.ends_with("\x1b[0m\n› "));
+    }
+
+    let help = window.enter("/help", "Nothing runs.");
+    assert!(!help.contains("\x1b[2J"));
+    window.quit();
+    lab.offline();
+}
+
+#[test]
 fn bare_tho_chooses_the_strongest_safe_presentation() {
     let lab = Lab::new();
 
@@ -186,6 +213,7 @@ fn bare_tho_chooses_the_strongest_safe_presentation() {
         let before = tcgetattr(&tty).unwrap();
         let text = window.until(FRONT);
         assert!(text.contains(marker) && text.contains("MESS"));
+        assert!(text.starts_with("\x1b[0m\x1b[2J\x1b[H"));
         assert_eq!(text.matches("Shallow Thought").count(), 1);
         assert!(text.ends_with("\x1b[0m\n› "));
         window.send(b"q\n");
