@@ -172,7 +172,9 @@ are met, including enforcement of the request ceiling before acceptance.
 The CLI cannot show that tools are off before it can read the prompt, and
 its login check does not name a plan or payment route. The
 [offline fixtures](examples/prov-7/README.md) fix the acceptance rules for a
-later trial. No real trial has run. PROV.8 and PROV.9 are not authorized.
+later trial. A [local capture](docs/provider-antigravity.md#cheaper-evidence-not-authorized)
+without an account is the suggested next step. It and any real trial need
+separate approval. PROV.8 and PROV.9 are not authorized.
 
 **Open question.** Can a live worker invent a useful rival? The double
 supplies the alternatives. A [one-turn check](examples/cache-challenge/README.md#open-question)

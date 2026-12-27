@@ -17,6 +17,7 @@ from decoder import agree, candidate
 
 MAX_REPLY = 32 * 1024
 MAX_SELECTED = 8
+MAX_TOKENS = 10**9
 COUNTS = ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens")
 STEP = {"conversation_id", "step_index", "state", "step_type", "duration_seconds", "usage"}
 RESULT = {"conversation_id", "status", "response", "error", "finished_reason", "duration_seconds",
@@ -36,7 +37,11 @@ class Launch:
 
 @dataclass(frozen=True)
 class Capture:
-    """Status uses the words of the supervisor's `process::Status`."""
+    """Status uses the words of the supervisor's `process::Status`.
+
+    `cleaned=False` models an owner that kept its output. Today the supervisor
+    returns no capture at all when it cannot confirm cleanup.
+    """
 
     stdout: bytes
     stderr: bytes = b""
@@ -111,18 +116,23 @@ def accept_selection(inventory):
 
 
 def credible(usage):
-    """Keep reported counts. Absent or initialized zeros never become zero cost."""
+    """Keep reported counts. Absent or initialized zeros never become zero cost.
+
+    Cached tokens may exceed input tokens, as they do in Google's own sample.
+    """
     if not isinstance(usage, dict):
         return None
     found = {k: usage[k] for k in COUNTS if k in usage}
-    if not all(type(n) is int and n >= 0 for n in found.values()) or not any(found.values()):
+    if not all(type(n) is int and 0 <= n <= MAX_TOKENS for n in found.values()):
         return None
-    if len(found) == len(COUNTS) and (
-            found["input_tokens"] + found["output_tokens"] != found["total_tokens"]
-            or found["thinking_tokens"] > found["output_tokens"]
-            or found["cache_read_tokens"] > found["input_tokens"]):
+    # Compare only what was reported. A missing count contradicts nothing.
+    if ({"input_tokens", "output_tokens", "total_tokens"} <= found.keys()
+            and found["input_tokens"] + found["output_tokens"] != found["total_tokens"]):
         return None
-    return found
+    if ({"thinking_tokens", "output_tokens"} <= found.keys()
+            and found["thinking_tokens"] > found["output_tokens"]):
+        return None
+    return found if any(found.values()) else None
 
 
 def reported(stdout):

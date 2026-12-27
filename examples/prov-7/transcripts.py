@@ -4,19 +4,22 @@ Event shapes follow Google's headless page and the 1.6.4 changelog, read on
 2026-12-26. Counts, identifiers and tool names are invented.
 """
 
+from dataclasses import replace
 import json
+from pathlib import Path
 import sys
 
-from checker import Capture, Launch
+from checker import Capture, Launch, accept_candidate, check
 from contract import BASELINE, PREFIX, digest, encode
 
 MODEL = "gemini-4-hydrogen-medium"
 CONVERSATION = "00000000-0000-4000-8000-000000000007"
 FRAMING = "antigravity-user-event-v1"
-SETTINGS = {
-    "agentMode": "", "allowNonWorkspaceAccess": False, "modelProvider": "",
-    "toolPermission": "strict", "useG1Credits": False,
-}
+
+
+def settings(request):
+    return {"agentMode": "", "allowNonWorkspaceAccess": False, "modelProvider": "",
+            "toolPermission": request.permission_mode, "useG1Credits": False}
 
 
 def launch(schema=None):
@@ -28,7 +31,7 @@ def argv(request):
     command = [
         "agy", "--no-server", "--agent", request.agent, "--model", request.model,
         "--input-format", "stream-json", "--output-format", "stream-json",
-        "--disable-slash-commands", "--sandbox", "--settings", encode(SETTINGS).decode(),
+        "--disable-slash-commands", "--sandbox", "--settings", encode(settings(request)).decode(),
     ]
     if request.schema is not None:
         command += ["--json-schema", encode(request.schema).decode()]
@@ -85,6 +88,21 @@ def capture(rows, **process):
     return Capture(lines(rows), **process)
 
 
+def judge(trial, code, cleanup):
+    """Apply the rules to files an operator saved. Reads two files, runs nothing."""
+    # `timeout` exits 124 on expiry. Its 137 could also be another kill.
+    status = {"124": "timeout", "137": "signal 9"}.get(code, f"exit {code}")
+    observed = Capture((trial / "stdout.ndjson").read_bytes(),
+                       (trial / "stderr.txt").read_bytes(), status, cleanup == "cleaned")
+    request = replace(launch(), cwd=str((trial / "work").resolve()))
+    return check(accept_candidate, request, observed).public()
+
+
 if __name__ == "__main__":
-    # The public prompt for the separately authorized trial, as exact stdin.
-    sys.stdout.buffer.write(frame(PREFIX + BASELINE))
+    # Alone: the public prompt for a separately authorized trial, as exact
+    # stdin. With a trial folder, exit code and cleanup word: the public result.
+    if len(sys.argv) == 1:
+        sys.stdout.buffer.write(frame(PREFIX + BASELINE))
+    else:
+        folder, code, cleanup = sys.argv[1:]
+        print(json.dumps(judge(Path(folder), code, cleanup)))

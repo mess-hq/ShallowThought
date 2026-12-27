@@ -1,9 +1,11 @@
 """Offline controls. No agy, network, account, settings or installed tools."""
 
 import copy
+from dataclasses import replace
 import json
 from pathlib import Path
 import shlex
+import tempfile
 import unittest
 
 from checker import (
@@ -11,7 +13,8 @@ from checker import (
 )
 from contract import BASELINE, LIMIT, ORDERED, PREFIX, digest, encode
 from transcripts import (
-    CONVERSATION, SETTINGS, argv, binding, capture, counts, events, frame, launch, lines, step,
+    CONVERSATION, argv, binding, capture, counts, events, frame, judge, launch, lines, settings,
+    step,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -104,6 +107,9 @@ class Transcripts(unittest.TestCase):
         def disguised(rows):
             rows[2]["step_update"]["tool_info"] = {"name": "run_command"}
 
+        def named(rows):
+            rows[4]["step_update"]["tool_name"] = "run_command"
+
         def subagent(rows):
             rows[5]["step_update"]["subagent_info"] = {"subagents": []}
 
@@ -116,6 +122,7 @@ class Transcripts(unittest.TestCase):
                 ("tool-step", self.candidate(tool)),
                 ("tool-step", self.candidate(bare)),
                 ("tool-step", self.candidate(disguised)),
+                ("tool-step", self.candidate(named)),
                 ("tool-step", self.candidate(subagent)),
                 ("denied-action", self.candidate(denied)),
                 ("stderr-notice", self.candidate(stderr=NOTICE))):
@@ -169,8 +176,12 @@ class Transcripts(unittest.TestCase):
         def second_input(rows):
             rows.insert(6, step(4, "user_input"))
 
-        def second_turn(rows):
-            rows[-1]["result"]["num_turns"] = 2
+        def turns(value):
+            return lambda rows: rows[-1]["result"].update(num_turns=value)
+
+        def split_response(rows):
+            rows[3]["step_update"]["step_index"] = 3
+            rows[4]["step_update"]["step_index"] = 3
 
         def second_response(rows):
             rows.insert(6, step(4, "agent_response", text_delta=CANDIDATE))
@@ -191,8 +202,10 @@ class Transcripts(unittest.TestCase):
                 ("conversation-mismatch", conversation(3, "step_update")),
                 ("conversation-mismatch", conversation(-1, "result")),
                 ("conversation-mismatch", blank_conversation),
-                ("extra-turn", second_input), ("extra-turn", second_turn),
+                ("extra-turn", second_input), ("extra-turn", turns(2)),
+                ("extra-turn", turns(True)), ("extra-turn", turns(1.0)),
                 ("extra-response", second_response), ("extra-response", reopened),
+                ("extra-response", split_response),
                 ("unexpected-event", no_input),
                 ("unexpected-event", lambda rows: rows.__delitem__(slice(1, -1))),
                 ("unexpected-event", lambda rows: rows[0].update(event="ready")),
@@ -200,6 +213,14 @@ class Transcripts(unittest.TestCase):
                 ("unexpected-event", lambda rows: rows[0]["init"].update(plugins=["p"])),
                 ("unexpected-event", lambda rows: rows[1]["step_update"].update(state="ACTIVE")),
                 ("unexpected-event", lambda rows: rows[4]["step_update"].update(state="FAILED")),
+                ("unexpected-event", lambda rows: rows[1]["step_update"].update(text_delta="x")),
+                ("unexpected-event", lambda rows: rows[2]["step_update"].update(retry=1)),
+                ("unexpected-event", lambda rows: rows[2].update(retry=1)),
+                ("unexpected-event", lambda rows: rows[2]["step_update"].update(step_index=2.0)),
+                ("unexpected-event", lambda rows: rows[5]["step_update"].update(text_delta="x")),
+                ("unexpected-event", lambda rows: rows.insert(1, step(0, "checkpoint"))),
+                ("unexpected-event", lambda rows: rows.insert(
+                    1, step(0, "agent_response", "ACTIVE", text_delta=""))),
                 ("unexpected-event", lambda rows: rows[-1]["result"].update(warnings=[])),
                 ("unexpected-event", lambda rows: rows.insert(3, {"event": "notice"})),
                 ("unexpected-event", lambda rows: rows.insert(3, copy.deepcopy(rows[0]))),
@@ -316,8 +337,9 @@ class Transcripts(unittest.TestCase):
 
         for value in (None, {}, counts(0, 0), {**counts(5, 5), "total_tokens": 11},
                       {"output_tokens": -5}, {"output_tokens": True}, {"output_tokens": 1.5},
-                      {**counts(5, 5), "thinking_tokens": 6},
-                      {**counts(5, 5), "cache_read_tokens": 6}, "free"):
+                      {**counts(5, 5), "thinking_tokens": 6}, {"output_tokens": 10**9 + 1},
+                      {"input_tokens": 100, "output_tokens": 30, "total_tokens": 1},
+                      {"output_tokens": 5, "thinking_tokens": 50}, "free"):
             with self.subTest(value=value):
                 verdict = self.judge(self.candidate(usage(value)))
                 self.assertEqual((verdict.outcome, verdict.usage), ("eligible", None))
@@ -330,6 +352,22 @@ class Transcripts(unittest.TestCase):
         for stdout in (partial, partial + b'{"event":"step_update","step_up'):
             verdict = self.rejects("cancelled", Capture(stdout, status="cancelled"))
             self.assertEqual(verdict.usage, {"scope": "partial", **counts(100, 30)})
+        # An unfinished last line is never counted, even when it parses.
+        verdict = self.judge(Capture(partial[:-1], status="cancelled"))
+        self.assertIsNone(verdict.usage)
+
+        # Google's two-prompt sample reports more cached than input tokens.
+        cached = {"cache_read_tokens": 30214}
+        published = (counts(30384, 4), {**counts(278, 4), **cached})
+        rows = events(CANDIDATE, launch())
+        rows[4]["step_update"]["usage"], rows[5]["step_update"]["usage"] = published
+        total = {**counts(30662, 8), **cached}
+        verdict = self.judge(Capture(lines(rows[:6]), status="cancelled"))
+        self.assertEqual((verdict.usage, verdict.accounted_steps),
+                         ({"scope": "partial", **total}, 2))
+        rows[-1]["result"]["usage"] = total
+        self.assertEqual(self.judge(capture(rows)).usage, {"scope": "terminal", **total})
+
         # A total below its own steps is not credible, and neither is a guess.
         verdict = self.judge(self.candidate(
             lambda rows: rows[-1]["result"].update(usage=counts(1, 1))))
@@ -387,7 +425,9 @@ class Transcripts(unittest.TestCase):
                           "--dangerously-skip-permissions", "--add-dir"} & set(command))
         model = command[command.index("--model") + 1]
         self.assertTrue(model.startswith("gemini-") and "orchestrator" not in model)
-        self.assertIs(SETTINGS["useG1Credits"], False)
+        self.assertIs(settings(launch())["useG1Credits"], False)
+        self.assertIn('"toolPermission":"other"',
+                      " ".join(argv(replace(launch(), permission_mode="other"))))
         joined = "\0".join(command)
         for line in (PREFIX + BASELINE).decode().splitlines():
             self.assertFalse(len(line) > 8 and line in joined)
@@ -398,6 +438,22 @@ class Transcripts(unittest.TestCase):
         self.assertEqual(["agy", "--no-server", *shlex.split(flags.replace("\\\n", " "))],
                          argv(launch()))
         self.assertIn(digest(frame(PREFIX + BASELINE)), note)
+
+    def test_saved_trial_files_are_judged_by_the_same_rules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            trial = Path(folder)
+            request = replace(launch(), cwd=str((trial / "work").resolve()))
+            (trial / "stdout.ndjson").write_bytes(lines(events(CANDIDATE, request)))
+            (trial / "stderr.txt").write_bytes(b"")
+            for code, cleanup, expected in (
+                    ("0", "cleaned", ("eligible", None)),
+                    ("0", "unknown", ("unresolved", "cleanup-unconfirmed")),
+                    ("124", "cleaned", ("rejected", "expired")),
+                    ("137", "cleaned", ("rejected", "process-failed")),
+                    ("3", "cleaned", ("rejected", "process-failed"))):
+                public = judge(trial, code, cleanup)
+                self.assertEqual((public["outcome"], public["reason"]), expected)
+                self.assertNotIn(folder, json.dumps(public))
 
     def test_private_text_stays_out_of_public_diagnostics(self):
         def mark(rows):

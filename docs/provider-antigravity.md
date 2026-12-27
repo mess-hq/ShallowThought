@@ -5,8 +5,8 @@ installed, run or signed in to. Every command below is a proposal.
 
 **The smallest counterexample.** Our supervisor makes the prompt readable
 when the process starts, so tools must be known to be off before that. The
-only machine-readable tool report is `init.tools`. It arrives after the
-prompt is readable. Users also report the same 60 names on 1.6.3 and 1.6.4
+only documented tool report is `init.tools`. It arrives after the prompt is
+readable. Users also report the same 60 names on 1.6.3 and 1.6.4
 whether an agent declares no tools, `run_command` or `write_file`
 ([#1015][i1015]). A strict check would reject every answer. A check that
 ignores the field has no evidence about tools. Several users have asked for
@@ -16,29 +16,38 @@ collaborator had answered in that thread at review.
 A collaborator did say in September that `tools: []` removes every built-in
 tool and subagent declaration ([#1080][i1080]). Later captures by users still
 show one tool, `manage_task`, on releases from 1.4.7 to 1.5.27. We found no
-capture for 1.6.x, so the statement is unconfirmed for this release.
+capture for 1.6.4, so the statement is unconfirmed for this release.
 
 **What would change the verdict**
 
-1. **Tools.** Google confirms, for a named release, a configuration that
-   gives a headless primary agent no tools at all, `manage_task` included. Or
-   the CLI reports the effective list before it accepts a prompt.
+1. **Tools.** Either the CLI reports the selected agent's effective tools
+   before it accepts a prompt. Or Google confirms, for a named release, a
+   configuration that leaves a headless primary agent no tools at all,
+   `manage_task` included, and documents what `init.tools` means. The second
+   route also needs a reviewed change to our own rule. We require an empty
+   `init.tools`, and a fixed catalog would keep failing it.
 2. **Turns.** A limit on schema repair is documented, or a route without
    `--json-schema` is shown to stay at one user turn.
 3. **Billing.** A machine-readable command confirms the signed-in plan and
    that overages are off.
 
-A Google statement could settle the first and third without a paid call.
+Google could settle most of this in its documentation, without a paid call.
 
 **The strongest case against this hold.** Google permits headless use from
-another harness. A separate `HOME` removes ambient settings. One user tested
-a custom agent on 1.6.1 and found shell, file, web and subagent tools, global
-MCP servers and ambient rules all excluded ([#2690][i2690]). A public
-synthetic prompt has almost nothing to leak, so a smoke run could be the
-cheapest way to learn more. That is a fair argument about risk. It fails on
-information. If the reports hold, the run stops at `init.tools`. If we
-ignored that field, a clean answer would still not show which tools were
-offered or what was charged.
+another harness. The custom agent seems to work: on 1.6.1 a user found shell,
+file, web and subagent tools, global MCP servers and ambient rules all
+excluded ([#2690][i2690]). On 1.6.4 itself, an agent with `tools: []` made no
+tool call when asked to write a file, while one with `write_file` did
+([#1015][i1015]). A public synthetic prompt has almost nothing to leak. And
+our Claude adapter also trusts a documented flag that it cannot verify first.
+
+**Why the hold stands.** Those two reports carry caveats. On 1.6.1 the MCP and
+task primitives remained, in an agent that had an MCP server. The 1.6.4 author
+says that an agent making no attempt does not show what it was offered. The
+difference from Claude is that several users contradict this control. If the
+startup reports hold, a live run stops at `init.tools` and teaches little. A
+[local capture](#cheaper-evidence-not-authorized) would teach more, with no
+account and no charge.
 
 ## Release and evidence
 
@@ -84,13 +93,13 @@ readable. "After" can only reject a returned answer.
 
 | Boundary | Before disclosure | After disclosure | Unknown |
 | --- | --- | --- | --- |
-| Account | A signed-in exit code | Nothing | Which account, plan or payment route |
+| Account | A signed-in exit code | Nothing | Which account, keyring entry, plan or payment route |
 | Environment | [`env_clear`][binding] drops API keys, ADC and endpoint variables | Nothing | Other sources the CLI may read |
 | Agent and settings | The bytes we stage and pass | `init` repeats agent, model and mode | Whether the runtime applied them |
 | Tools | Nothing verifiable | Tool steps, `denied_actions`, stderr | The declarations sent to the model |
 | Prompt | Exact bytes and digest, private file, no argv | Nothing | Copies the CLI keeps or uploads |
 | Model | One explicit slug | A mismatched report is rejected | The model that answered |
-| Process | One start, deadline, [64 KiB per stream][process] | Exit, overflow and cleanup rules | Work already accepted by the service |
+| Process | One start, only inside the deadline | Running deadline, [64 KiB per stream][process], exit and cleanup rules | Work already accepted by the service |
 
 ### Account and billing
 
@@ -100,6 +109,14 @@ not name the account, plan or payment route. Compare Claude's
 [subscription check][claudeauth], which reads the method, provider, plan, key
 source and expiry.
 
+- **Where the login lives.** Documented: the CLI first tries the operating
+  system's [keyring][keyring] and signs in silently if it finds a token. A
+  saved billing project is restored from there too (1.1.15). Without a D-Bus
+  session it skips the keyring (1.1.3) and uses a file. A separate `HOME` is
+  only stated to separate logins ([#1080][i1080]), and one Mac user reports
+  that it did ([#2472][i2472]). On a normal OS account it might still reach the
+  personal login. Only a disposable VM or a separate OS user is a boundary we
+  would rely on.
 - **API keys, cloud billing and endpoints.** The [install page][install]
   documents three switches. A key needs `modelProvider: "gemini"` and
   `GEMINI_API_KEY`. Cloud credentials need `AGY_ADC_AUTH` or saved settings.
@@ -110,8 +127,11 @@ source and expiry.
   the shared file overrides the CLI at every start. A collaborator says to
   set both files in a separate `HOME` ([#1080][i1080]). Users asked there for
   a field that confirms the effective setting. None is documented.
-- **Quota.** `agy usage --json` (1.5.22) reports quota, but its schema is
-  undocumented. Quota left is not the same as a payment route.
+- **Other prompt-free reports.** Documented: `agy usage --json` (1.5.22),
+  `-p "/credits"` (1.1.11) and `-p "/config"` (1.1.12) answer without an agent
+  turn or quota use. The interactive [usage panel][usage] shows the plan and,
+  with credits available, the overage status. Whether the JSON has those fields
+  is unknown. Quota left is not the same as a payment route.
 - **Fallback.** Documented: headless runs exit on an unknown `--model`, and on
   an unknown `--agent` since 1.3.4. No other fallback control was found.
 
@@ -124,9 +144,11 @@ stdout, and rechecks authority before release. A failed check refuses the
 launch and [never becomes a direct one][prepare].
 
 The gap is `confirmed`, which must judge stdout. Google documents no stdout
-for this command, so an honest function has nothing to read. Accepting any
-output would turn "signed in" into "correct plan". That is the third
-condition for lifting the hold.
+for `agy login --status`, so an honest function has nothing to read. Accepting
+any output would turn "signed in" into "correct plan". A check can name another
+command, so the prompt-free reports above are candidates. None has a documented
+schema with the plan and overage state. That is the third condition for lifting
+the hold.
 
 ### Tools and context
 
@@ -151,14 +173,14 @@ Answer the request from its own text. Return only what it asks for.
 | Source | Control on 1.6.4 | Status |
 | --- | --- | --- |
 | Built-in tools | `tools: []`, `excludeDefaultComponents: true` | Documented to omit default tools. Stated to remove every declaration ([#1080][i1080]). |
-| `manage_task` | None found | Reported as still declared on 1.4.7, 1.5.14 and 1.5.27, and run once on 1.5.9 ([#1015][i1015]). Unknown on 1.6.x. |
+| `manage_task` | None found | Reported as still declared on 1.4.7, 1.5.10, 1.5.14 and 1.5.27, and run once on 1.5.9 ([#1015][i1015]). On 1.6.1 a user reports that task primitives remained, without naming the tool ([#2690][i2690]). Unknown on 1.6.4. |
 | Skills, rules, plugins, subagents, MCP | `inheritCustomizations: false` | Documented in the changelog only. A 1.6.1 user reports that a custom agent excluded global MCP and rules ([#2690][i2690]). |
 | Hooks | None found | The switch does not name hooks, and `excludeDefaultComponents` keeps post-invocation hooks (1.2.1). Headless runs are reported to execute workspace hooks without a trust prompt ([#1400][i1400]). |
 | Parent folders | Empty workspace outside any repository | Documented: [discovery][discovery] walks up to the repository root. |
 | Slash commands and skills in the prompt | `--disable-slash-commands` | Documented. |
 | Shared server | `--no-server` | Documented. |
-| Personal settings | Dedicated `HOME` with its own sign-in | Stated as a workaround. Not in the docs. |
-| Saved conversations | None found | Reported: every run is saved and can be resumed ([#2472][i2472]). |
+| Personal settings | Dedicated `HOME` with its own sign-in | Stated as a workaround. Not in the docs, and the keyring caveat above applies. |
+| Saved conversations | None that prevents saving | Reported: every run is saved and can be resumed ([#2472][i2472]). `agy conversations clean` deletes local copies afterwards (documented). |
 
 A collaborator confirmed on 2026-12-19 that `agy -p` has no flags to strip built-in
 tools or disable plugins, hooks and rules, and named a custom agent as a
@@ -202,30 +224,37 @@ One line carries the prompt, followed by end of file:
 ```
 
 JSON escapes quotes, newlines and control characters, so decoding returns the
-same bytes. Invalid UTF-8 has to fail before launch. The existing prompt
-digest stays as it is for every provider. The adapter would bind a framing
-name and the digest of the framed bytes beside it. Simulated: the fixtures
+same bytes. Invalid UTF-8 has to fail before launch. Simulated: the fixtures
 round-trip the [live prompt][prompt] and awkward text through one event.
+
+Planning and review records keep their existing input digests unchanged.
+Generation saves no prompt digest today. It can rebuild the prompt from the
+frozen assignment, so a named framing version is enough to rebuild the framed
+bytes as well. The [PROV.8 section](#prov8-and-prov9) says where that belongs.
 
 Plain stdin is weaker. The changelog mentions piped prompts, but the headless
 page does not describe how that text is trimmed or combined. It is also the
 input used in the 1.6.4 report of two turns. `-p` puts the prompt in argv, and
 streaming mode drops it. Neither is acceptable.
 
-`--log-file` and the CLI's saved conversations may hold the prompt. Both are
-private files and stay inside the dedicated `HOME`.
+The CLI's log and saved conversations may hold the prompt. Treat both as
+private. We have not confirmed that they stay inside a dedicated `HOME`.
 
 ### Identity and evidence
 
-- **Requested:** one slug such as `gemini-4-hydrogen-medium`. The effort is
-  part of the slug, so there is no separate effort option. Reject
+- **Requested:** one slug such as `gemini-4-hydrogen-medium`. The slug already
+  carries the effort, so the proposal omits the optional `--effort`. Reject
   `gemini-pro-orchestrator*` and an empty model.
 - **Reported:** `init.model` is documented as the model in use when
-  overridden. It is the CLI's own statement and can only reject.
+  overridden. It is the CLI's own statement and can only reject. The CLI log
+  also records when a name resolves to a different model (1.1.28).
 - **Independent:** nothing. No output identifies the serving model.
 - **Usage:** keep reported counts, and partial counts from complete lines.
   Google's error sample prints zeros for a run that never started, so zeros
-  and missing fields mean unknown. Cost stays unknown.
+  and missing fields mean unknown. Cost stays unknown. One of its samples also
+  shows more cached than input tokens, and Google does not define the relation.
+  The worker's [`Usage`][usagecheck] refuses such counts, so they cannot be
+  copied across without a decision.
 - **Private:** raw streams, conversation ID, paths, error text and account.
 - **Portable:** requested and reported model, counts, digests and one fixed
   reason. Replay reads those bytes and never needs the CLI.
@@ -284,6 +313,27 @@ Two results matter for a later adapter:
   `structured_output` when a schema is set. A 32 KiB selection reply is valid
   alone, but a full one cannot fit in a 64 KiB stream.
 
+## Cheaper evidence, not authorized
+
+Users have set `GOOGLE_GEMINI_BASE_URL` to a server on their own machine, with
+a dummy key, and read the tool list from the request itself. They did this on
+1.5.14 and 1.5.27 ([#1015][i1015]). The same capture on 1.6.4, inside the
+offline container [PROV.5](../examples/prov-5/README.md) used for Pi, would show:
+
+- which tools the agent really declares, `manage_task` included
+- how many requests one turn makes, and what `checkpoint` sends
+- what retries, a tool call and schema repair do to that count
+
+It needs no Google account and costs nothing. It does mean downloading and
+running the CLI, which this task excludes, so it needs its own approval.
+
+It has two limits. It covers the API-key route, and the subscription route
+might behave differently. It also shows what happened afterwards, so it cannot
+replace a report before the prompt. It can strengthen or weaken the hold. It
+cannot lift it alone.
+
+**Recommended next step:** this capture, before any paid or signed-in trial.
+
 ## First trial, not authorized
 
 **Do not run this.** It needs the hold lifted, or a person who accepts the
@@ -295,8 +345,9 @@ synthetic prompt, zero paid overage, no project data, no retry. Stop at the
 first discrepancy and report it. A second attempt needs a new approval.
 
 1. **Release.** On a disposable Linux VM or a dedicated OS user, download the
-   1.6.4 archive. Compare its SHA-256 with the table above. Record the digest
-   of the extracted binary. Stop on any difference.
+   1.6.4 archive. Compare its SHA-256 with the table above. Extract it to
+   `$TRIAL/bin`, record the binary's digest and make that folder read-only so
+   the CLI cannot update itself. Stop on any difference.
 2. **Isolation.** Under `$TRIAL`, outside any repository, create empty `home`,
    `check` and `work` folders. Save the agent file above as
    `work/.agents/agents/text-only.md`, with nothing else in `work`. Set
@@ -304,10 +355,20 @@ first discrepancy and report it. A second attempt needs a new approval.
    `"userSettings": {"useAiCredits": false}` in
    `home/.gemini/config/config.json`. Add no hooks, plugins, skills, rules or
    MCP servers.
-3. **Account.** The operator signs in there by hand. In Google's own account
-   pages they confirm the account, the plan, that overages are off and that
-   the plan covers the model. Stop if any answer is unclear.
-4. **Prompt-free check.** Run this once. Expect exit 0, empty stderr and a
+3. **Account.** The operator signs in by hand, in the same environment that
+   the later commands use:
+
+   ```sh
+   cd "$TRIAL/check" && env -i HOME="$TRIAL/home" PATH=/usr/bin:/bin AGY_CLI_DISABLE_AUTO_UPDATE=1 "$TRIAL/bin/agy" login --no-browser
+   ```
+
+   In Google's own account pages they confirm the account, the plan, that
+   overages are off and that the plan covers the model. Stop if any answer is
+   unclear, or if the CLI signs in without asking. That would mean it found
+   another login.
+4. **Prompt-free check.** Compare the binary's digest and both settings files
+   with what steps 1 and 2 left. Stop on any difference, because signing in may
+   have changed them. Then run this once. Expect exit 0, empty stderr and a
    `check` folder that is still empty.
 
    ```sh
@@ -322,7 +383,8 @@ first discrepancy and report it. A second attempt needs a new approval.
    python3 -B examples/prov-7/transcripts.py > "$TRIAL/stdin.ndjson"
    ```
 
-6. **One launch.** The deadline is 120 seconds, then five more to stop.
+6. **One launch.** Repeat the comparison from step 4 first. The deadline is 120
+   seconds, then five more to stop.
 
    ```sh
    cd "$TRIAL/work" && env -i HOME="$TRIAL/home" PATH=/usr/bin:/bin AGY_CLI_DISABLE_AUTO_UPDATE=1 \
@@ -338,12 +400,21 @@ first discrepancy and report it. A second attempt needs a new approval.
    step, possibly a `checkpoint`. One `result` with `SUCCESS` and
    `num_turns: 1`. Exit 0, empty stderr and no remaining process. On current
    reports this stops at `init.tools`.
-8. **Record.** Release and binary digests, exit code, stream sizes, event and
-   step counts, number of listed tools, `num_turns`, reported tokens, and the
-   checker's one-word reason. Write "unknown" for requests and cost. Keep raw
-   streams, IDs, paths and account details private.
-9. **Clean up.** Confirm no process from that user remains. Sign out, then
-   destroy the VM or user. Check the account's usage page for any charge.
+8. **Judge.** Look for remaining processes from that user. Pass the exit code
+   of step 6, and `cleaned` only if none remains. Any other word gives
+   `unresolved`. This reads the two saved files and prints a public result:
+
+   ```sh
+   python3 -B examples/prov-7/transcripts.py "$TRIAL" "$EXIT_CODE" cleaned
+   ```
+
+9. **Record.** That result, the release and binary digests, exit code, stream
+   sizes, event and step counts, number of listed tools and `num_turns`. Look
+   in the CLI's private log for a model name that resolved to another model.
+   Write "unknown" for requests and cost. Keep raw streams, logs, IDs, paths
+   and account details private.
+10. **Clean up.** Sign out, then destroy the VM or user. Check the account's
+    usage page for any charge.
 
 There is no `--json-schema` in this trial. The schema route has a reported
 second turn, and one launch cannot test both.
@@ -356,22 +427,42 @@ Neither follow-up is authorized by this note.
 
 - a separately approved, successful real trial on a named release
 - the three conditions at the top, resolved with evidence
+- proof of which login a dedicated `HOME` reaches on each supported system
 - a human decision, or an answer from Google, on the terms. They permit
   calling the unmodified CLI as a subagent and forbid using it as a "raw model
   proxy" for an external loop. A tool-free call sits close to that line.
 
-**Smallest change.** One adapter file with strict operator settings, a
-`Checked` policy, the framed stdin, the agent file staged in the turn's own
-workspace and two bounded decoders. One new provider
-tag, using the existing v5 evidence and its `provider` field. A framing digest
-bound only for this runtime. A dedicated `HOME` chosen by the operator, which
-the adapter passes and never fills with credentials. No change to saved
-formats, the supervisor or other providers.
+**Smallest change.** It is more than one adapter file:
+
+1. **Adapter.** Strict operator settings, a `Checked` policy, the command, the
+   agent file staged in the turn's own folder and two bounded decoders. The
+   operator chooses the `HOME`. The adapter passes it on and never puts a
+   credential there.
+2. **Shared framing hook.** An [adapter never receives the prompt][policy]. The
+   owner writes it and sets stdin itself, for [generation][start] and for
+   [replies][replies]. PROV.8 needs one method that encodes the frozen prompt
+   and by default leaves it alone.
+3. **Framing version.** A name in the new runtime's settings, as Claude does
+   with its [`policy`][claudepolicy]. Replay can then rebuild the framed bytes.
+   Saving a digest for each attempt would change a saved format instead.
+4. **Decoder context.** Decoders see two streams and the exit state. To check
+   the reported folder or repeated schema they need those values passed in.
+   Otherwise those two rules have to go.
+5. **Workspace refusal.** Run state sits [beside the user's output][rundir], so
+   it can be inside a repository. `agy` would then find that repository's rules
+   and hooks. Refuse this before the login check and before the model process.
+6. **Registration.** One provider tag, using v5 evidence and its `provider`
+   field.
+
+The supervisor, saved formats and the bytes sent to Codex and Claude Code stay
+as they are.
 
 **PROV.8 acceptance**, for generation only:
 
 - owner tests for cancellation, expiry, lost supervisor and paused recovery
 - replay of copied evidence without the CLI
+- a test that Codex and Claude Code stdin is byte for byte the same
+- a test that output inside a repository with a marker hook starts no process
 - explicit exclusion from planning recipients, defaults and pools.
   [`Recipient::bind`][recipient] accepts any runtime that has a launch policy,
   so a new one becomes eligible unless code refuses it. [Research][research]
@@ -383,10 +474,15 @@ preferred routes for their own models. Pi and OpenCode stay on HOLD, and
 [PROV.6](provider-architecture.md#prov6--entry-and-exit-criteria) stays closed.
 
 [base]: https://github.com/mess-hq/ShallowThought/commit/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1
-[policy]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/provider/contract.rs#L22-L58
+[policy]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/provider/contract.rs#L22-L102
 [binding]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/provider/contract.rs#L149-L158
 [prepare]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/provider/contract.rs#L167-L195
 [process]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/process.rs#L33-L55
+[start]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker.rs#L472-L492
+[replies]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/research.rs#L62-L112
+[rundir]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/store.rs#L234-L243
+[claudepolicy]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/claude.rs#L53
+[usagecheck]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/live.rs#L66-L123
 [prompt]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/live.rs#L13-L36
 [claudeauth]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/claude/auth.rs#L69-L98
 [attempts]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/provider/runtime.rs
@@ -402,6 +498,8 @@ preferred routes for their own models. Pi and OpenCode stay on HOLD, and
 [agents]: https://antigravity.google/docs/subagents/?tab=cli
 [discovery]: https://antigravity.google/docs/customization-discovery/?tab=cli
 [install]: https://antigravity.google/docs/install/#using-a-gemini-api-key
+[keyring]: https://antigravity.google/docs/install/#local-silent-keyring-sign-in
+[usage]: https://antigravity.google/docs/cli/commands/usage/
 [plans]: https://antigravity.google/docs/plans/
 [terms]: https://antigravity.google/terms/
 [i1015]: https://github.com/google-antigravity/antigravity-cli/issues/1015

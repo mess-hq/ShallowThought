@@ -20,16 +20,19 @@ It needs Python 3.11+ and the standard library, and finishes in under a second.
 | Second turn with a repeated answer | Accepts | Rejected |
 | `response` disagrees with `structured_output` | Accepts | Rejected |
 | Failure or cancellation after a full answer | Varies | Rejected, reported usage kept |
-| Cleanup not confirmed | Accepts | Unresolved, never settled |
+| Cleanup not confirmed, output kept | Accepts | Unresolved, never settled |
 
 Each rejection has one fixed reason, and the tests check that reason. The
 request count and the cost are "unknown" in every result, clean ones included.
+Today the supervisor returns no output at all when cleanup is unconfirmed, so
+that row is stricter than anything the owner would pass on.
 
 ## Files
 
 - [`transcripts.py`](transcripts.py) builds the proposed command, the one-event
-  stdin and the synthetic output. Run directly, it only prints the public
-  stdin for the [unrun trial](../../docs/provider-antigravity.md#first-trial-not-authorized).
+  stdin and the synthetic output. Run directly, it prints the public stdin for
+  the [unrun trial](../../docs/provider-antigravity.md#first-trial-not-authorized)
+  or judges files saved from it. It never starts a process.
 - [`checker.py`](checker.py) applies the rules. It sees the requested settings
   and the captured output, never the case or its expected outcome.
 - [`replies.json`](replies.json) holds selection replies and what each should
