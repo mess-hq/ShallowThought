@@ -274,7 +274,9 @@ spent. A new assignment needs fresh IDs and its own budget. The journal
 assumes a trusted local directory.
 
 **Containment.** [Earlier observations](#what-was-shown-where) leave saved
-draft execution **on hold**. This rehearsal measures no isolation.
+draft execution **on hold**. This recovery rehearsal measures no isolation.
+The table covers the runner and its doubles. The separate Linux probe
+uses a fixed Rust workload.
 
 | Resource | macOS after owner loss | Linux |
 | --- | --- | --- |
@@ -283,12 +285,13 @@ draft execution **on hold**. This rehearsal measures no isolation.
 | CPU and wall time | Both depend on the supervisor. Neither deadline is enforced after death. | Scripted CPU and simulated timeout only. |
 | Cleanup | Seatbelt remains, but nobody guarantees group termination, reaping or file removal. Group numbers can be reused. | Simulated cleanup only. |
 
-The [Linux owner-loss probe](owner-loss.md) has a read-only preflight.
-It found a read-only cgroup mount on Linux 6.18.64 x86_64. No pressure
-fixture started. Pipe tests recorded one normal completion and a live
-child after owner loss at both checkpoints. The healthy control and six
-loss cases still need resource and cleanup measurements on a delegated
-host.
+The [Linux owner-loss probe](owner-loss.md) stopped before launch on a
+read-only x86_64 host. On [delegated ARM64](owner-loss.md#arm64-observation)
+the healthy control passed. The busy child survived owner death before
+`Started` and the guard stopped it. Both journal reopens showed intent
+alone and refused new work. The two CPU readings around owner death
+were equal, so the series stopped at **HOLD** with five cases unmeasured.
+[Replay the recording offline](owner-loss.md#replay-the-arm64-result-offline).
 
 Each enabled platform still needs a reviewed boundary, including process
 visibility, and proof of those bounds through owner loss. A [separate transactional grant](../../docs/providers.md#review-a-frozen-proposal)

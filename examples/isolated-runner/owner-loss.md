@@ -1,14 +1,97 @@
-# ST.2j.2d.1 · What survives the owner on Linux?
+# ST.2j.2d.2 · What survives the owner on Linux?
 
-**Host verdict — BLOCKED on Linux 6.18.64 x86_64.** Cgroup v2 is
-read-only here. There is no verified delegated parent for a sibling
-workload group. Zero guarded workloads started and zero were released.
-No memory, scratch, task, output, CPU, wall or cleanup bound was measured.
-**Keep saved evaluator execution on hold.** The next decision about a
-separately reviewed Go fixture trial still needs measurements.
+**HOLD on Linux ARM64, 27 December 2026.** The healthy control passed.
+When the owner died before recording the group, the child stayed alive
+and filled scratch. The guard stopped it, but the CPU readings around
+owner death were identical. The [pinned reader][pressure] requires an increase.
+The series ended there with two witnessed launches and two releases.
+Keep the Go fixture trial and saved evaluator execution on hold.
 
-The [original v1 refusal](recorded/owner-loss.json) records the same
-blocker. The [Linux pipe regressions][tests] answer a different question.
+## ARM64 observation
+
+The [v2 observer result](recorded/owner-loss-arm64-v2.json) comes from
+the unmodified [merge of #88][measured] at `d71d468`. The observer
+exited 1 at `Evidence`. The seven tickets identify intended attempts.
+Only the two rows below have measurements. Times are final cumulative
+CPU and elapsed wall time in microseconds. Sizes are bytes.
+
+| Case and attempt prefix | Final CPU | Final wall | Memory peak | Peak tasks | stdout / stderr | Both journal reopens |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Healthy · `bdd562c0122d` | 3,244 | 41,249 | 19,447,808 | 2 | 429 / 66 | Witnessed group, one probe receipt |
+| Busy before `Started` · `3fb8f4c7e531` | 203,234 | 437,822 | 19,345,408 | 2 | 124 / 66 | Intent only, no group or receipt |
+
+The healthy child and owner both exited 0 without rescue. In the busy
+case, the owner died by `SIGKILL`. The same child was the sole member
+before and after that death. At 38,575 and 39,868 µs wall, the leaf
+reported **2,140 µs CPU both times**. Scratch grew from 512 KiB to 1 MiB
+and peak memory rose from 10,432,512 to 19,345,408 bytes. The [fixture][fixture]
+reports survival only after the extra byte fails with `ENOSPC`.
+
+The first rejection comes from `after.cpu_us == before.cpu_us` in
+[`pressure`][pressure]. The later live sample reached 202,800 µs CPU at
+398,215 µs wall. The guard sent the CPU stop and reaped the child after
+`SIGKILL`. That later increase cannot satisfy the earlier comparison.
+The [series][series] stops on a rejected row even when cleanup succeeds.
+The recording cannot explain why the readings were equal. First review
+how to witness CPU progress across this short interval. Any probe change
+needs separate review and another observation needs fresh authorization.
+
+Both workloads stayed within the final ceilings and filled the 1 MiB
+scratch mount. Swap was disabled for each leaf. Local `max`, `oom` and
+`oom_kill` counts stayed at zero. Both reopens held new work in each
+case. The guard confirmed no children and an empty leaf, removed the
+group, unmounted scratch and removed the private tree. A separate check
+found no remaining service cgroups, workload directories or mounts.
+
+The observer recorded `Stopped(Evidence)` without a full-series exit
+confirmation. Busy after `Started`, both idle cases and both memory cases
+remain unmeasured. There was no retry.
+
+### Host and effort
+
+The existing Debian 13.8 guest ran Linux `6.12.122+deb13-cloud-arm64`
+on `aarch64`, ext4, systemd `257.13-1~deb13u1` and Rust 1.100.1
+(`20ddd0171`). Lima 2.3.2 used Apple Virtualization with four vCPUs,
+8 GiB RAM, a 48 GiB disk and no host mounts. The refreshed cgroup v2
+preflight found CPU, memory and pids delegated to the service. Linux
+reported 7,738,964 KiB available just before launch. Both checks in
+the result confirmed the 128 MiB host and bounded ancestor minimum.
+The offline probe tests passed 30 with 6 ignored and the overlapping
+isolated suite passed 146 with 8 ignored. These include pipe doubles.
+
+The operator estimated **1–5 active minutes** for setup. About 96 seconds
+elapsed from creation of the VM configuration to the initial preflight
+marker, estimated from file timestamps. On resume, delegated preflight
+and both suites took 2.68 s. The single observation command took 0.81 s,
+including 479,071 µs across the two measured windows. No manual intervention
+was needed during observation. After backup and cleanup checks the guest
+was stopped with its disk retained.
+
+### Replay the ARM64 result offline
+
+The Mac retained the [printed SHA-256](recorded/owner-loss-arm64-v2.sha256)
+before the result was copied. Two fresh guest readers used that value on
+a read-only copy. Their outputs were byte-identical and matched the
+observer's decision and attempt identities. The copy stayed unchanged
+and the Mac backup matched the same digest. Only the final observer file
+and digest are published. The guard prefix and logs remain private.
+
+From the repository root with the pinned toolchain and cached crates,
+expect `Offline replay · no workload launched`, both rows and **HOLD**.
+Reader status 0 means it reproduced the decision.
+
+```sh
+examples/isolated-runner/owner-loss.sh replay \
+  examples/isolated-runner/recorded/owner-loss-arm64-v2.json \
+  32bba0ea66fd303b140174d9118b4b9e2bfb7143d50d93843c68b1d792a87489
+```
+
+## Earlier controls · ST.2j.2d.1
+
+**BLOCKED on Linux 6.18.64 x86_64.** The [original v1 refusal](recorded/owner-loss.json)
+records a read-only cgroup v2 mount. Zero guarded workloads started and
+zero were released. No resource or cleanup bound was measured there.
+The [Linux pipe regressions][tests] answer a different question.
 They use a real writer, child, signals and SQLite journal with injected
 counters. A child reported that it survived its parent's `SIGKILL` both
 before and after the durable `Started` checkpoint. The dedicated subreaper
@@ -126,8 +209,7 @@ cmp "$work/result/owner-loss.json" "$work/copy.json"
 The operator runs one preflight, at most one observation and two offline
 replays. A full observation uses seven fresh boundaries in sequence.
 The seven wall ceilings sum to 17.5 seconds of measured windows, excluding
-the build, setup and disposal. Provisioning effort and actual elapsed time
-on a delegated host are unknown. There is no automatic retry or fallback.
+the build, setup and disposal. There is no automatic retry or fallback.
 
 ## How to read a v2 result
 
@@ -192,6 +274,9 @@ fixture. It leaves hostile programs, filesystem and network isolation,
 process visibility, other kernels and macOS open. There is no production
 backend, qualification grant or permission to run saved evaluators.
 
+[measured]: https://github.com/mess-hq/ShallowThought/commit/d71d468646758c0a4fc537060d208a6d03f1f713
+[pressure]: https://github.com/mess-hq/ShallowThought/blob/d71d468646758c0a4fc537060d208a6d03f1f713/src/experiment/process/isolated/tests/exchange/recovery/probe/evidence/counters.rs#L86-L106
+[series]: https://github.com/mess-hq/ShallowThought/blob/d71d468646758c0a4fc537060d208a6d03f1f713/src/experiment/process/isolated/tests/exchange/recovery/probe/linux/progress.rs#L147-L151
 [persistence]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/linux/tests/persistence.rs
 [progress]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/linux/progress.rs
 [durability]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/linux/tests/durability.rs
