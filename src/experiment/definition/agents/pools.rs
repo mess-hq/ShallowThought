@@ -170,6 +170,7 @@ impl Preferences {
         self.selected
             .agents
             .get(name)
+            .or_else(|| self.env.profile(name))
             .map_or(Cost::Unknown, |profile| self.note(name, profile).cost)
     }
 

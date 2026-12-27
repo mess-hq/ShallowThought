@@ -149,9 +149,9 @@ impl Settings {
         Ok(settings)
     }
 
-    pub fn single(
-        preview: &DraftSettings,
-        role: Role,
+    pub fn single<'a>(
+        preview: &'a DraftSettings,
+        role: impl Into<Seat<'a>>,
         launch: &Launch,
         path: &OsStr,
     ) -> Result<Self, Error> {

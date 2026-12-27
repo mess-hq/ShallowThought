@@ -600,8 +600,80 @@ public files and synthetic records. Sorting by serialized input alone
 assigns neutral handles. The private handle-to-case mapping and digest
 of the blind bytes stay in the journal. Labels, targets, reasons,
 expectations, source, transcripts and answer-dependent digests stay
-outside that input. ST.2j.2c.6 owns independent derivation and any
-comparison. This release makes zero calls for it.
+outside that input. Reading the projection costs nothing before or after
+a review.
+
+### Derive answers from blind observations
+
+**Local gate.** [`validate checks`](questions.md#review-proposed-controls)
+uses the current approval, frozen design and successful control attempt
+in verified history. It works after a control-only replacement. Missing,
+withdrawn, superseded, damaged or unsettled work cannot authorize a call.
+The [decision function](../src/experiment/planning/review/evaluator/generated/validation/compare.rs)
+compares exact canonical inputs under that contract, preserving row and list
+order, types, IDs and missing fields. Contradictory normalized proposals
+hold the entire suite locally. Equivalent duplicates keep every handle and
+count once for coverage.
+
+**One disclosure.** `evaluation-control-review-v1` grants one independent
+reviewer call, in a fresh read-only workspace and session, with the same
+delivery guards as the authors. The code expires after five minutes.
+The budget runs from admission for at most 300 seconds or the shorter
+operator ceiling. A Claude Code subscription check receives no prompt.
+The owner rechecks settings, authority, history and deadline before
+launch, after prompt staging, after login and at settlement. No provider
+wait holds a transaction. Unavailable recipients never trigger a fallback.
+
+The v4 request contains only its version, `control_reviewer` role, fixed
+instructions and the v1 blind projection. The
+[fixed reply schema](../src/experiment/planning/review/evaluator/generated/validation/reply.schema.json)
+and arguments contain no dynamic field names or cases. The 192 KiB stdin,
+64 KiB per output stream and 32 KiB escaped reply limits apply to the whole
+suite. Even a minimal complete answer must fit. The preview checks an
+optimistic lower bound using short legal spellings and one location per
+check. A preview cannot guarantee a full explanation will fit. Oversize
+input or output is refused in full. Nothing splits or trims the suite.
+
+**Private identity.** The preparation ID uses the v3 formula with version
+4. The generated terms bind the verified predecessor and review head,
+frozen interface, agent settings, budget and a
+[private association](../src/experiment/planning/review/evaluator/generated/validation/authority.rs)
+with the control preparation, attempt index, receipt, raw suite, mapping,
+blind digest, model overlap, issue time and comparison rule version.
+Changing one proposed answer can preserve the entire disclosure. Its
+original grant and comparison cannot transfer to the changed proposal.
+
+**Receipt first.** The [admission reader](../src/experiment/planning/review/evaluator/generated/validation/admission.rs)
+sees the blind data alone. A v1 reply gives every handle and every check
+once. It cites observations, reports `holds`, `fails` or `blocked` and
+supplies all declared signed integer quantities in their exact units,
+or none when blocked. Each check needs a concise reason, approved paths
+from its `covers` list and locations in cited rows. Position zero means
+the whole field. Positive positions index list elements starting at one.
+An explicit `hint`, `clarification` or `inability` instead names an approved
+path and gives a reason. The owner commits the bounded raw reply when
+available, admitted answers or refusal, runtime, model, usage, timing
+and receipt. No partial answers count. No reviewer sees the comparison.
+
+**Offline decision.** After settlement the host joins the verified
+mapping locally. It keeps all differences, including those on non-target
+checks. Rule v1 orders them by state, quantity map, then citation set.
+Within each kind it uses canonical byte length, handle, check and peer.
+The reviewer classifies the whole input as ordinary, a counterexample
+or ambiguous or missing evidence. A prerequisite can hold in a
+counterexample. [Coverage](../src/experiment/planning/review/evaluator/generated/validation/coverage.rs)
+requires support across distinct inputs for each category on each
+check and each check-linked reference. The host verifies guide links and
+cited values. Collector-only duties stay open. It cannot establish that
+the reviewer understood the domain or that a guide contains no hints.
+
+Owner loss after the receipt leaves a local calculation. Before receipt a
+delivery marker keeps a possible charge until accounted for, and the
+charge remains in the recorded total afterward. `Work` counts reviews
+separately from authoring under the same approval. Numbered reads stop
+at their selected preparation. Replay requires only the binary and private
+database. The [release regression](../examples/planning/test_validation.py)
+exercises both receipt boundaries and reopens damaged copies as well.
 
 ### Simulate qualification offline
 
@@ -962,6 +1034,9 @@ new build. Use this build or a later compatible one for v2 history.
 Protocol 17 adds the generated terms and both author assignments to
 that submission. Use a protocol 17 build or a later compatible one for
 v3 history. The v1 and v2 journal encodings are unchanged.
+Protocol 18 adds the independent control review grant. Use this build or
+a later compatible one for v4 preparations. The v1–v3 encodings and
+hashes are unchanged.
 Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of

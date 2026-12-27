@@ -1,6 +1,7 @@
 //! The generated path starts at a real, unregistered approval. Its
 //! proposals are data, including the deliberately incorrect ones.
 
+pub(in super::super) mod independent;
 mod recovery;
 mod validation;
 
@@ -65,7 +66,7 @@ fn suite(request: &Request) -> Value {
 
         json!({
             "id":format!("private-{state}"),"reason":"Private claim.","target":"same",
-            "exercises":[{"plan":"plan.stop","quote":request.plan.stop}],
+            "exercises":[{"plan":"plan.stop","quote":request.authoring().unwrap().plan.stop}],
             "input":{"version":1,"observations":[{"id":"a","reader":"first","count":0},second]},
             "expected":[
                 {"name":"same","state":state,"observations":["a","b"],"quantities":amounts},

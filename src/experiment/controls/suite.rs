@@ -87,6 +87,13 @@ impl Controls {
     pub fn len(&self) -> usize {
         self.cases.len()
     }
+
+    pub fn into_answers(self) -> BTreeMap<String, Answers> {
+        self.cases
+            .into_iter()
+            .map(|(id, case)| (id, case.expected))
+            .collect()
+    }
 }
 
 #[derive(Debug)]

@@ -3,10 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Basis, Error, Request, contract::SCHEMA, generated::Terms};
+use super::{Basis, Error, Request, Stage, contract::SCHEMA, generated::Terms, validation};
 use crate::experiment::{
-    definition::agents::Need,
-    planning::{Grant, Settings, digest, hash, hex},
+    definition::agents::{DraftSettings, Need},
+    planning::{Grant, Launches, Settings, digest, hash, hex},
     reviewed_controls::Identity,
 };
 
@@ -62,9 +62,22 @@ impl Inputs {
         Ok(inputs)
     }
 
+    pub fn settings_for(
+        &self,
+        assigned: &DraftSettings,
+        launch: &Launches,
+        path: &std::ffi::OsStr,
+    ) -> Result<Settings, Error> {
+        if self.stage() == Some(Stage::Validate) {
+            validation::settings(assigned, &self.settings.profile, launch, path)
+        } else {
+            Settings::bind(assigned, self.need(), launch, path)
+        }
+    }
+
     pub fn consistent(&self, version: u32, basis: &Basis) -> Result<bool, Error> {
         if let Some(terms) = &self.generated {
-            return Ok(version == 3
+            return Ok(version == terms.stage.version()
                 && self.binding.is_none()
                 && self.number >= 1
                 && terms.consistent(&self.settings)
@@ -111,7 +124,7 @@ impl Inputs {
     fn identity(&self, basis: &Basis) -> Result<String, Error> {
         if let Some(terms) = &self.generated {
             let key = hash(&(
-                3,
+                terms.stage.version(),
                 basis,
                 self.number,
                 &self.stdin_sha256,

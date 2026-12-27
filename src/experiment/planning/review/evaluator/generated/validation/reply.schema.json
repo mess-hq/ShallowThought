@@ -1,0 +1,94 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "answer"],
+  "properties": {
+    "version": { "type": "integer", "enum": [1] },
+    "answer": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "records"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["answers"] },
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["handle", "category", "checks", "support"],
+                "properties": {
+                  "handle": { "type": "string" },
+                  "category": { "type": "string", "enum": ["ordinary", "counterexample", "missing"] },
+                  "checks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["name", "state", "observations", "quantities"],
+                      "properties": {
+                        "name": { "type": "string" },
+                        "state": { "type": "string", "enum": ["holds", "fails", "blocked"] },
+                        "observations": { "type": "array", "items": { "type": "string" } },
+                        "quantities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["name", "value", "unit"],
+                            "properties": {
+                              "name": { "type": "string" },
+                              "value": { "type": "integer" },
+                              "unit": { "type": "string" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "support": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["check", "references", "reason", "locations"],
+                      "properties": {
+                        "check": { "type": "string" },
+                        "references": { "type": "array", "items": { "type": "string" } },
+                        "reason": { "type": "string" },
+                        "locations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["observation", "field", "position"],
+                            "properties": {
+                              "observation": { "type": "string" },
+                              "field": { "type": "string" },
+                              "position": { "type": "integer" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reference", "reason"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["hint", "clarification", "inability"] },
+            "reference": { "type": "string" },
+            "reason": { "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}

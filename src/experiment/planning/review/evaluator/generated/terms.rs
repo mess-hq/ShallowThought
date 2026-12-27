@@ -10,6 +10,7 @@ use super::{
     },
     History,
     history::Binding,
+    validation::Authority,
 };
 use crate::experiment::{
     definition::agents::{Cost, DraftSettings, Need},
@@ -31,14 +32,19 @@ pub(in crate::experiment) enum Stage {
     Both,
     Evaluator,
     Controls,
+    Validate,
 }
 
 impl Stage {
+    pub fn version(self) -> u32 {
+        if self == Self::Validate { 4 } else { 3 }
+    }
+
     pub fn need(self) -> Need {
         match self {
             Self::Design | Self::Evaluator => Need::Planner,
             Self::Both => Need::Both,
-            Self::Controls => Need::Reviewer,
+            Self::Controls | Self::Validate => Need::Reviewer,
         }
     }
 
@@ -48,6 +54,7 @@ impl Stage {
             Self::Both => "evaluation-authors-v1",
             Self::Evaluator => "evaluation-evaluator-retry-v1",
             Self::Controls => "evaluation-controls-retry-v1",
+            Self::Validate => "evaluation-control-review-v1",
         }
     }
 
@@ -57,6 +64,7 @@ impl Stage {
             Self::Both => "Evaluator and control authors",
             Self::Evaluator => "Evaluator author only",
             Self::Controls => "Control author only",
+            Self::Validate => "Independent control reviewer",
         }
     }
 }
@@ -73,6 +81,8 @@ pub(in super::super) struct Terms {
     pub shared_model: bool,
     pub parallel: usize,
     pub ratings: Vec<Cost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation: Option<Authority>,
 }
 
 impl Terms {
@@ -81,9 +91,11 @@ impl Terms {
         stage: Stage,
         settings: &Settings,
         assigned: &DraftSettings,
+        issued_ms: Option<u64>,
     ) -> Result<(Self, Request), Error> {
-        if review.checks_action(stage == Stage::Design && review.has_design())?
-            != Action::Preview(stage)
+        if stage != Stage::Validate
+            && review.checks_action(stage == Stage::Design && review.has_design())?
+                != Action::Preview(stage)
         {
             return Err(invalid(
                 "the next assignment changed. Reload and preview again",
@@ -94,8 +106,21 @@ impl Terms {
         let basis = Basis::of(&review.handoff().map_err(|_| damaged())?);
         let prior = &review.preparations.list;
         let history = History::of(prior, &basis);
-        let original = Request::new(review, basis.revision).ok_or_else(damaged)?;
-        let request = history.request(original, stage)?;
+
+        let (validation, request) = if stage == Stage::Validate {
+            let (authority, request) = Authority::derive(
+                review,
+                prior,
+                &basis,
+                settings,
+                issued_ms.ok_or_else(damaged)?,
+            )?;
+            (Some(authority), request)
+        } else {
+            let original = Request::new(review, basis.revision).ok_or_else(damaged)?;
+            (None, history.request(original, stage)?)
+        };
+
         let (parallel, ratings) = recipients(settings, assigned);
         let terms = Self {
             stage,
@@ -104,7 +129,8 @@ impl Terms {
             previous_sha256: previous(prior)?,
             interface: binding(&history, stage),
             second: Prompt::second(stage, &request)?,
-            shared_model: shared_model(&history, stage, settings),
+            shared_model: shared_model(&history, stage, settings, validation.as_ref()),
+            validation,
             parallel,
             ratings,
         };
@@ -121,6 +147,7 @@ impl Terms {
     pub fn consistent(&self, settings: &Settings) -> bool {
         let both = self.stage == Stage::Both;
         settings.consistent(self.stage.need(), false)
+            && self.validation.is_some() == (self.stage == Stage::Validate)
             && self.agents_revision >= 0
             && settings.seconds <= process::BUDGET.as_secs()
             && self.ratings.len() == 1 + usize::from(both)
@@ -141,14 +168,30 @@ impl Terms {
     ) -> Result<Request, Error> {
         let history = History::of(prior, basis);
         let redesign = self.stage == Stage::Design && history.design.is_some();
-        let original = Request::new(review, basis.revision).ok_or_else(damaged)?;
-        let request = history.request(original, self.stage)?;
+
+        let request = if let Some(saved) = &self.validation {
+            let (expected, request) =
+                Authority::derive(review, prior, basis, settings, saved.issued_ms)?;
+
+            if expected != *saved {
+                return Err(damaged());
+            }
+
+            request
+        } else {
+            if history.next(redesign)? != Some(self.stage) {
+                return Err(damaged());
+            }
+
+            let original = Request::new(review, basis.revision).ok_or_else(damaged)?;
+            history.request(original, self.stage)?
+        };
 
         if prior.last().is_some_and(Record::held)
             || self.previous_sha256 != previous(prior)?
             || self.interface != binding(&history, self.stage)
-            || self.shared_model != shared_model(&history, self.stage, settings)
-            || history.next(redesign)? != Some(self.stage)
+            || self.shared_model
+                != shared_model(&history, self.stage, settings, self.validation.as_ref())
             || self.second != Prompt::second(self.stage, &request)?
         {
             return Err(damaged());
@@ -267,9 +310,15 @@ fn recipients(settings: &Settings, assigned: &DraftSettings) -> (usize, Vec<Cost
 
 // On a retry, compare with the recipient of the counted result. Today's
 // profile for that seat may have changed or disappeared altogether.
-fn shared_model(history: &History<'_>, stage: Stage, settings: &Settings) -> bool {
+fn shared_model(
+    history: &History<'_>,
+    stage: Stage,
+    settings: &Settings,
+    validation: Option<&Authority>,
+) -> bool {
     let peer = match stage {
         Stage::Design => None,
+        Stage::Validate => return validation.is_some_and(|v| !v.overlaps.is_empty()),
         Stage::Both => settings.reviewer.as_ref().map(|r| &r.runtime),
         Stage::Controls => history.evaluator.map(|r| &r.inputs.settings.runtime),
         Stage::Evaluator => history.controls.map(|r| {

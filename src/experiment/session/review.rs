@@ -35,8 +35,10 @@ evaluator [N] [checks|source|refs|history]  Read a saved draft locally. Nothing 
 evaluator checks  See which controls match the plan, their cost and what blocks use
 evaluator contract  Read the proposed public declaration and guide locally
 evaluator controls  Private view of synthetic inputs and proposed answers
-evaluator blind  Inspect the read-only input for a future reviewer. No call
-Only ask, change, request, perspectives and prepare can send text to agents. Use agents at their previews. Each request needs consent.";
+evaluator blind  Read the local blind projection. No call
+validate checks  Check duplicate claims locally, then preview one independent review if needed
+evaluator [N] validation  Private answers, discrepancies, support and coverage
+Only ask, change, request, perspectives, prepare and validate checks can send text to agents. Use agents at their previews. Each request needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 
 #[derive(PartialEq, Eq)]
@@ -82,7 +84,10 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
             // The owner settles a preparation while this window waits, so
             // these commands read what is saved now.
-            if matches!(key.split(' ').next(), Some("evaluator" | "prepare")) {
+            if matches!(
+                key.split(' ').next(),
+                Some("evaluator" | "prepare" | "validate")
+            ) {
                 match Review::load(&self.library.home, review.id()) {
                     Ok(saved) => review = saved,
                     Err(error) => {
@@ -105,6 +110,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 "request" if !historical => self.review_turn(&review, Role::Methodology)?,
                 "perspectives" if !historical => self.perspectives(&review)?,
                 "prepare" if !historical && !review.prepared() => self.prepare(&review)?,
+                "validate checks" if !historical => self.validate_checks(&review)?,
                 "prepare checks" | "prepare checks redesign" if !historical => {
                     self.prepare_checks(&review, key.ends_with("redesign"))?
                 }
@@ -294,6 +300,10 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
 
         if matches!(review.checks_action(false), Ok(Action::Preview(_))) {
             actions.push("prepare checks");
+        }
+
+        if matches!(review.validation_action(), Ok(Action::Preview(_))) {
+            actions.push("validate checks");
         }
 
         if !actions.is_empty() {

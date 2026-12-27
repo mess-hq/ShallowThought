@@ -67,7 +67,7 @@ impl Record {
         }
 
         lines.extend(recipients(&self.inputs, terms));
-        lines.extend(self.assignments(review));
+        lines.extend(self.assignments(review, true));
 
         if let Some(retired) = &self.retired {
             lines.push(format!(
@@ -93,7 +93,7 @@ impl Record {
         lines
     }
 
-    pub(super) fn assignments(&self, review: &Review) -> Vec<String> {
+    pub(super) fn assignments(&self, review: &Review, details: bool) -> Vec<String> {
         let mut lines = Vec::new();
 
         if self.products.as_ref().is_some_and(|p| p.settings_changed) {
@@ -105,13 +105,20 @@ impl Record {
         let first = match self.inputs.stage() {
             Some(Stage::Design) => Assignment::ContractDesigner,
             Some(Stage::Controls) => Assignment::ControlAuthor,
+            Some(Stage::Validate) => Assignment::ControlReviewer,
             _ => Assignment::Evaluator,
         };
 
-        self.report(first, self.attempt.as_ref(), review, &mut lines);
+        self.report(first, self.attempt.as_ref(), review, details, &mut lines);
 
         if self.inputs.stage() == Some(Stage::Both) {
-            self.report(Assignment::ControlAuthor, self.second(), review, &mut lines);
+            self.report(
+                Assignment::ControlAuthor,
+                self.second(),
+                review,
+                details,
+                &mut lines,
+            );
         }
 
         lines
@@ -122,11 +129,13 @@ impl Record {
         role: Assignment,
         attempt: Option<&Attempt<Validation>>,
         review: &Review,
+        details: bool,
         lines: &mut Vec<String>,
     ) {
         let label = match role {
             Assignment::ContractDesigner => "Designer",
             Assignment::ControlAuthor => "Controls",
+            Assignment::ControlReviewer => "Independent reviewer",
             Assignment::Evaluator => "Evaluator",
         };
 
@@ -165,6 +174,9 @@ impl Record {
             Validation::Evaluator => "draft received",
             Validation::Contract => "contract received",
             Validation::Controls => "proposed cases received",
+            Validation::Reviewed => "answers received",
+            Validation::Hint => "independence in doubt",
+            Validation::Clarification => "clarification requested",
             Validation::Inability => "unable to complete",
             Validation::Oversized => "reply exceeds 32 KiB",
             Validation::Failed => "provider attempt failed",
@@ -176,6 +188,16 @@ impl Record {
         } else {
             ""
         };
+
+        // Keep provider data, including model identifiers and free text,
+        // off the controls summary. Numbered history retains the details.
+        if !details {
+            lines.push(format!(
+                "{label} · {state}{late} · {sent} · {}",
+                done.status
+            ));
+            return;
+        }
 
         lines.push(format!(
             "{label} · {state}{late} · {sent} · {} · {} ms · observed model {} · {}",
@@ -194,6 +216,7 @@ impl Record {
 
         match &done.message {
             Err(error) => lines.push(format!("  {error}")),
+            Ok(_) if role == Assignment::ControlReviewer => {}
             Ok(_) if role == Assignment::ControlAuthor => {
                 if done.validation != Validation::Controls {
                     lines.push(format!(

@@ -65,6 +65,8 @@ def page_design(request, mode):
                        "covers": [fixed, correct]}],
         "limits": "One matching export cannot prove the universal claim.",
     }
+    if mode == "impossible":
+        result["checks"].extend({**result["checks"][0], "name": f"extra{n}"} for n in range(9))
     if mode == "gap":
         result["collector"][0]["covers"] = [correct]
     if mode == "cycle":

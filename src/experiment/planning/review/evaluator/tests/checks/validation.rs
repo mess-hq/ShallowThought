@@ -95,10 +95,11 @@ fn the_proposal_is_typed_bounded_acyclic_and_covers_every_approved_reference() {
     gap["checks"][1]["covers"] = json!(["plan.comparisons[1].measure"]);
     reject(&request, &wrapped(&gap));
     let mut another = request.clone();
-    another
+    let material = another.authoring_mut();
+    material
         .plan
         .comparisons
-        .push(another.plan.comparisons[0].clone());
+        .push(material.plan.comparisons[0].clone());
     reject(&another, &wrapped(&proposal));
 
     let mut wide = proposal.clone();
@@ -318,7 +319,7 @@ fn duplicate_keys_positional_objects_and_overflow_are_never_normalized() {
     }
 
     let mut large = designer.clone();
-    large.methodology_limits = "x".repeat(MAX_INPUT);
+    large.authoring_mut().methodology_limits = "x".repeat(MAX_INPUT);
     assert!(large.bounded().is_err());
     reject(&author, &wrapped(&design()));
     reject(&designer, &wrapped(&cases(&author)));

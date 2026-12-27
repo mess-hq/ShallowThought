@@ -566,19 +566,12 @@ and confirm a new design call before either author has a counted result.
 If the designer needs a missing research decision, use `withdraw` and
 `change` to clarify the plan, then review and approve it again.
 
-**Proposed controls · independent validation pending.** Only
-`evaluator controls` shows the private cases, reasons and proposed answers.
-An answer may be structurally valid and wrong. `evaluator blind` shows
-the input reserved for a future independent review, with neutral handles,
-approved requirements, the public interface and observations. No reviewer
-is called. Neither confirmation grants qualification, authorizes an
-experiment or changes whether you must review the evaluator.
-
-**Public means shared with these authors.** The host withholds each
-author's work from the other. Both can still make the same mistake,
-especially when they use the same model. The [provider guide](providers.md#generate-a-contract-and-propose-controls)
-describes this boundary and the limits on each call. Exporting a reusable
-question omits the contract, drafts and controls.
+**Proposed controls · independent validation pending.** An answer may
+fit the contract and still be wrong. `evaluator controls` opens the private
+cases, reasons and proposed answers. `evaluator blind` shows the local
+projection for [independent review](#review-proposed-controls). Neither
+read sends anything. Exporting a reusable question omits the contract,
+drafts, controls and review.
 
 **Partial work stays saved.** `evaluator history` accounts for every
 preparation. Numbers select preparations, including design attempts.
@@ -587,7 +580,8 @@ designer's request and `evaluator 2 history` shows the pair. A draft has
 its own ordinal. The `Work` total counts possible authoring calls for this
 approval through the selected preparation. An earlier `prepare` that
 reached the author but returned no draft brings the usual three calls
-to four. Unsent prompts and login checks add nothing.
+to four. Independent review calls have a separate total. Unsent prompts
+and login checks add nothing.
 
 After settlement and any [required accounting](#account-for-a-lost-call),
 `prepare checks` previews only a missing author. Keep the original
@@ -602,6 +596,50 @@ On either exact reviewed plan, `prepare checks` offers the existing
 one-call path below. A broken match blocks preparation. For other
 plans, plain `prepare` still offers one generic draft before you start
 the pair. A saved generic draft keeps its original interface.
+
+### Review proposed controls
+
+Start with **`evaluator checks`** in plan review or `tho --review proposal-…`.
+If the author gave different answers to identical observations, the whole
+suite is on hold. Type **`evaluator validation`** to see both claims
+privately. This costs no call.
+
+Otherwise type **`validate checks`** to preview one fresh reviewer for
+the entire proposal. You can do this once the control author succeeded
+and the owner settled the work, even if the evaluator is missing.
+Replacing only that evaluator later preserves the control review.
+
+1. Check the proposed agent, model, options, cost rating and deadline.
+   The preview prefers a different model from the successful control
+   author and flags overlap with the designer or either author, including
+   replacements. One model works, but the agents may share a mistake.
+   `agents` changes just this recipient. **I** shows the exact stdin and
+   reply schema. Both actions replace the code.
+2. Confirm with the fresh code within five minutes, or press Enter to
+   cancel. Only this confirmation allows the call. The reviewer gets
+   approved references, the public declaration and guide, neutral handles
+   and synthetic observations. The author’s answers stay private. Text in
+   the guide or the observations could still give the answer away.
+3. Close and reopen at will. `evaluator checks` leads with the result.
+   `evaluator validation` shows the decisive case, all differences,
+   original and independent answers, cited values, receipts and coverage.
+   List positions start at one. The host checks the links and values.
+   The reviewer supplies the interpretation. Keep both inputs private.
+   Use `evaluator 3 validation` for the evidence through preparation 3.
+
+| Result | What to do |
+| --- | --- |
+| Controls on hold | Inspect the contradiction, disagreement, reported hint or missing coverage. Preserve the whole suite. No repeat vote is offered. |
+| Needs clarification | Check the reviewer’s question about the rule or intent. If requirements must change, withdraw, change the plan and review it again. |
+| Incomplete | Inspect the cause and possible charge. Resolve [outstanding work](#account-for-a-lost-call) first. Only a settled, current proposal can receive another call under a fresh code. |
+| Corroborated for these cases | Keep the candidates. Check open collector duties and the limits on inference. Shared errors remain possible. |
+
+A supported `blocked` check is an answer about missing observations.
+It does not by itself require a plan change. Repeating `validate checks`
+after a decision reads it locally. No command runs a generated evaluator,
+qualifies it or waives a requested human review. The
+[page-order example](../examples/planning/page-order/#review-the-answers)
+shows how a plausible claim fails on the second ID.
 
 ### Prepare an evaluator draft
 

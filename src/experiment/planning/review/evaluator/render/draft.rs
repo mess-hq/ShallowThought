@@ -25,6 +25,7 @@ pub(in crate::experiment) enum Part {
     Contract,
     Controls,
     Blind,
+    Validation,
     Source,
     References,
     History,
@@ -62,11 +63,14 @@ impl Review {
             };
         };
 
-        if record.version == 3 && part != Part::History {
+        if record.version >= 3 && part != Part::History {
             return self.generated_read(record, part, number.is_some());
         }
 
-        if matches!(part, Part::Contract | Part::Controls | Part::Blind) {
+        if matches!(
+            part,
+            Part::Contract | Part::Controls | Part::Blind | Part::Validation
+        ) {
             return "No generated contract or proposed controls for this preparation. Type evaluator checks.".into();
         }
 
@@ -81,6 +85,15 @@ impl Review {
                 .collect();
             lines.extend(record.accounting(self));
             lines.extend(self.refusal(record));
+
+            if record.inputs.stage() == Some(super::Stage::Validate) {
+                lines.push(format!(
+                    "Type evaluator {} validation for the private evidence.",
+                    record.inputs.number
+                ));
+                return lines.join("\n");
+            }
+
             let shown = record
                 .rebuild(self)
                 .and_then(|request| inspect(&record.inputs, &request));
@@ -92,7 +105,7 @@ impl Review {
     }
 
     pub(super) fn read_draft(&self, record: &Record, part: Part) -> String {
-        let title = if record.version == 3 && record.draft.is_some() {
+        let title = if record.version >= 3 && record.draft.is_some() {
             format!(
                 "{} · {UNCHECKED} · preparation {}",
                 self.draft_name(record),
@@ -128,7 +141,7 @@ impl Review {
             None => {
                 let record = self.preparations.list.last()?;
 
-                if record.version == 3 {
+                if record.version >= 3 {
                     return Some(self.generated_read(record, Part::Checks, false));
                 }
 

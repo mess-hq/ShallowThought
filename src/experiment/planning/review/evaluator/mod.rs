@@ -27,7 +27,7 @@ use crate::experiment::{
 };
 use basis::Basis;
 use contract::Request;
-use generated::{History, Terms};
+use generated::{History, Terms, validation};
 use inputs::Inputs;
 use record::Record;
 
@@ -124,6 +124,7 @@ pub(in crate::experiment) struct Preview {
     /// How an earlier preparation of this plan ended without a draft.
     earlier: Option<String>,
     costs: BTreeMap<String, Cost>,
+    reviewers: Vec<(String, String)>,
     launch: Launches,
     path: Vec<u8>,
 }
@@ -145,7 +146,7 @@ impl Preview {
         let db = planning::open(home)?;
         let assigned = DraftSettings::preview(home, &db, review.draft(), stage.need(), &path)?;
         let settings = Settings::bind(&assigned, stage.need(), &launch, &path)?;
-        let (terms, request) = Terms::prepare(review, stage, &settings, &assigned)?;
+        let (terms, request) = Terms::prepare(review, stage, &settings, &assigned, None)?;
         let number = journal::next(&db, review.id())?;
         let inputs = Inputs::bound(&basis, number, &request, settings, Some(terms))?;
         Ok(Self {
@@ -154,6 +155,7 @@ impl Preview {
             request,
             earlier: None,
             costs: assigned.preferences.costs(),
+            reviewers: Vec::new(),
             launch,
             path: path.into_vec(),
         })
@@ -185,6 +187,7 @@ impl Preview {
             request,
             earlier: review.preparations.list.last().map(|r| r.outcome(review)),
             costs: assigned.preferences.costs(),
+            reviewers: Vec::new(),
             launch,
             path: path.into_vec(),
         })
@@ -249,12 +252,24 @@ impl Submission {
 
         let inputs = &self.inputs;
         let need = inputs.need();
-        let current =
-            DraftSettings::confirmed(home, db, review.draft(), need, &inputs.settings.profile)?;
-        let settings = Settings::bind(&current, need, &self.launch, OsStr::from_bytes(&self.path))?;
+        let profile = &inputs.settings.profile;
+
+        let current = if inputs.stage() == Some(Stage::Validate) {
+            DraftSettings::load(home, db, review.draft())?
+        } else {
+            DraftSettings::confirmed(home, db, review.draft(), need, profile)?
+        };
+
+        let settings =
+            inputs.settings_for(&current, &self.launch, OsStr::from_bytes(&self.path))?;
 
         let (expected, request) = if let Some(stage) = inputs.stage() {
-            let (terms, request) = Terms::prepare(review, stage, &settings, &current)?;
+            let issued = inputs
+                .generated
+                .as_ref()
+                .and_then(|terms| terms.validation.as_ref())
+                .map(|v| v.issued_ms);
+            let (terms, request) = Terms::prepare(review, stage, &settings, &current, issued)?;
             (
                 Inputs::bound(&basis, number, &request, settings, Some(terms))?,
                 request,
@@ -275,7 +290,10 @@ impl Submission {
             ));
         }
 
-        current.pin(db)?;
+        if inputs.stage() != Some(Stage::Validate) {
+            current.pin(db)?;
+        }
+
         Ok(request)
     }
 }

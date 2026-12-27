@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use super::{Runs, Session, Source, Step, problem, review::Response, service};
+use super::{CARET, Runs, Session, Source, Step, problem, review::Response, service};
 use crate::experiment::{
     definition::agents::Need,
     planning::{
@@ -17,7 +17,7 @@ use crate::experiment::{
 
 const CANCELLED: &str = "Cancelled. No request sent.";
 const UNAVAILABLE: &str = "Evaluator preparation unavailable";
-const USAGE: &str = "Use evaluator, optionally with a number and one of checks, contract, controls, blind, source, refs or history.";
+const USAGE: &str = "Use evaluator, optionally with a number and one of checks, contract, controls, blind, validation, source, refs or history.";
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     pub(super) fn prepare(&mut self, review: &Review) -> Step<String> {
@@ -34,6 +34,51 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             Ok(Action::Ordinary) => self.prepare(review),
             Ok(Action::Preview(stage)) => self.prepare_stage(review, Some(stage)),
             Err(error) => Ok(problem(UNAVAILABLE, &error)),
+        }
+    }
+
+    pub(super) fn validate_checks(&mut self, review: &Review) -> Step<String> {
+        match review.validation_action() {
+            Ok(Action::Read) => return Ok(review.evaluator(None, Part::Checks)),
+            Ok(Action::Preview(Stage::Validate)) => {}
+            Err(error) => return Ok(problem("Control review unavailable", &error)),
+            _ => return Ok(UNAVAILABLE.into()),
+        }
+
+        let mut choice = None;
+
+        loop {
+            let preview = match Preview::validation(review, &self.library.home, choice.as_deref()) {
+                Ok(preview) => preview,
+                Err(error) => return Ok(problem("Control review unavailable", &error)),
+            };
+
+            match self.permit(&preview, Some(Stage::Validate))? {
+                Response::Confirm => return self.hand_over(preview, Some(Stage::Validate)),
+                Response::Agents => {
+                    let mut prompt =
+                        "Choose one independent reviewer for this call only.".to_owned();
+                    let reviewers = preview.reviewers();
+
+                    for (i, (name, description)) in reviewers.iter().enumerate() {
+                        prompt.push_str(&format!("\n[{}] {name} · {description}", i + 1));
+                    }
+
+                    prompt.push_str("\n[Enter] Cancel");
+                    let answer = self.ask(&prompt, CARET)?;
+                    let name = answer.trim();
+                    let selected = name
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|n| reviewers.get(n.checked_sub(1)?))
+                        .or_else(|| reviewers.iter().find(|(p, _)| p == name));
+                    let Some((selected, _)) = selected else {
+                        return Ok(CANCELLED.into());
+                    };
+                    choice = Some(selected.clone());
+                }
+                _ => return Ok(CANCELLED.into()),
+            }
         }
     }
 
@@ -68,6 +113,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
     fn permit(&mut self, preview: &Preview, stage: Option<Stage>) -> Step<Response> {
         let purpose = match stage {
+            Some(Stage::Validate) => "allow one independent review call",
             Some(Stage::Both) => "accept this contract for drafting and allow these two calls",
             Some(Stage::Design) => "allow one contract design call",
             Some(_) => "allow only this one replacement call",
@@ -98,7 +144,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     }
 }
 
-/// Reads `evaluator [N] [checks|source|refs|history]` in either order.
+/// Reads `evaluator [N] [part]` in either order.
 pub(super) fn read(review: &Review, argument: &str) -> String {
     let mut number = None;
     let mut part = None;
@@ -109,6 +155,7 @@ pub(super) fn read(review: &Review, argument: &str) -> String {
             "contract" => Part::Contract,
             "controls" => Part::Controls,
             "blind" => Part::Blind,
+            "validation" => Part::Validation,
             "source" => Part::Source,
             "refs" => Part::References,
             "history" => Part::History,

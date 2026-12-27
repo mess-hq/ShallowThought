@@ -12,6 +12,7 @@ use super::{
     },
     Product, Stage,
     cases::Mapping,
+    validation::Admission,
 };
 use crate::experiment::{
     controls::Format,
@@ -27,6 +28,8 @@ pub(in super::super) struct Products {
     pub contract: Option<Frozen>,
     pub proposed: Option<Mapping>,
     pub second: Option<Attempt<Validation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Admission>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -53,7 +56,7 @@ impl Frozen {
             version: 1,
             designer: record.inputs.id.clone(),
             submission_sha256: record.submission_digest()?,
-            plan_content_sha256: hash(&request.plan)?,
+            plan_content_sha256: hash(&request.authoring().map_err(|_| damaged())?.plan)?,
             declaration_sha256: digest(files.declaration.as_bytes()),
             guide_sha256: digest(files.guide.as_bytes()),
             format: files.format.clone(),
@@ -86,6 +89,7 @@ pub(in super::super) struct History<'a> {
     pub design: Option<&'a Record>,
     pub evaluator: Option<&'a Record>,
     pub controls: Option<&'a Record>,
+    pub validation: Option<&'a Record>,
     pub attempted: bool,
 }
 
@@ -101,6 +105,11 @@ impl<'a> History<'a> {
                     design: Some(record),
                     ..Self::default()
                 };
+                continue;
+            }
+
+            if stage == Some(Stage::Validate) {
+                history.validation = Some(record);
                 continue;
             }
 
@@ -199,6 +208,14 @@ impl Record {
             Assignment::ControlAuthor => {
                 let proposed = self.proposed_mapping(request);
                 self.products.as_mut().ok_or_else(damaged)?.proposed = proposed;
+            }
+            Assignment::ControlReviewer => {
+                let blind = request.blind().ok_or_else(damaged)?;
+                let review = self
+                    .message()
+                    .and_then(|m| m.as_ref().ok())
+                    .map(|text| Admission::read(blind, text));
+                self.products.as_mut().ok_or_else(damaged)?.review = review;
             }
             Assignment::Evaluator => {}
         }

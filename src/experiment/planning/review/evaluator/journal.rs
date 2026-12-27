@@ -84,6 +84,17 @@ impl Journal {
         let request = job.check(home, &tx, &review)?;
 
         let accepted_ms = now_ms()?;
+
+        if let Some(authority) = job
+            .inputs
+            .generated
+            .as_ref()
+            .and_then(|terms| terms.validation.as_ref())
+            && !authority.current(accepted_ms)
+        {
+            return Err(invalid("the review confirmation expired. Preview again"));
+        }
+
         let record = Record {
             version: request.version,
             basis: job.basis.clone(),
@@ -286,7 +297,7 @@ impl Preparations {
 
             if record.held() {
                 slot::verify(db, Some((&record, &sha)))?;
-            } else if record.version == 3 {
+            } else if record.version >= 3 {
                 outcome::verify(db, &record, &sha)?;
             }
 

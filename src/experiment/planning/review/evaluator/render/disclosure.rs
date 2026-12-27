@@ -12,6 +12,29 @@ use crate::experiment::{
 
 impl Preview {
     pub(super) fn checks_summary(&self, terms: &Terms) -> String {
+        if let Some(authority) = &terms.validation {
+            let mut lines = vec![
+                format!("Validate checks · approved plan v{} · {}", self.basis.revision, terms.stage.grant()),
+                format!("Approval {} · SHA-256 {}", self.basis.decision, self.basis.decision_sha256),
+                format!("Preparation {} · control receipt SHA-256 {}", self.inputs.number, authority.receipt_sha256),
+                "One fresh read-only session. This reviewer derives answers for the whole suite.".into(),
+                "Will send     Approved references, public declaration and guide, neutral handles and synthetic observations.".into(),
+                "Withheld      Proposal identity, case labels, reasons, targets, proposed answers, source and transcripts.".into(),
+                "Neutral handles cannot prevent clues in the data or guide. Shared mistakes remain possible.".into(),
+            ];
+            lines.extend(recipients(&self.inputs, terms));
+            lines.extend([
+                format!("Maximum       1 model call · {} s total from admission · no retries", self.inputs.settings.seconds),
+                format!("Confirmation expires at {} Unix ms (five minutes from preview).", authority.expires_ms()),
+                "Per call      192 KiB input · 64 KiB per output stream · 32 KiB accepted reply".into(),
+                "Usage may be billed. Ratings do not cap cost. CLI isolation is not guaranteed.".into(),
+                "No tools or experiments authorized. Source stays text. Qualification unavailable.".into(),
+                requirement(self.basis.evaluator_review_required).into(),
+                "[I] Inspect exact stdin and schema   agents · change this recipient   [Enter] Cancel".into(),
+            ]);
+            return lines.join("\n");
+        }
+
         let stage = terms.stage;
         let mut lines = vec![
             format!("Prepare checks · {} · approved plan v{}", stage.label(), self.basis.revision),
@@ -77,6 +100,7 @@ pub(super) fn recipients(inputs: &Inputs, terms: &Terms) -> Vec<String> {
         Stage::Design => "Contract designer",
         Stage::Both | Stage::Evaluator => "Evaluator author",
         Stage::Controls => "Control author",
+        Stage::Validate => "Independent control reviewer",
     };
 
     let mut lines = recipient(first, &inputs.settings, terms, 0);
@@ -87,6 +111,14 @@ pub(super) fn recipients(inputs: &Inputs, terms: &Terms) -> Vec<String> {
 
     if terms.shared_model {
         lines.push("Shared model · fresh sessions can still make correlated mistakes.".into());
+
+        if let Some(v) = &terms.validation {
+            lines.extend(
+                v.overlaps
+                    .iter()
+                    .map(|role| format!("  Also used by {role}")),
+            );
+        }
     }
 
     lines

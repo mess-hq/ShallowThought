@@ -1,12 +1,16 @@
 //! The public half of a control suite. A response either has this shape or is
 //! refused as a whole. Shape alone never says that an answer is right.
 
+mod derived;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::experiment::{escape::diagnostic, evaluate::Object};
+
+pub(in crate::experiment) use derived::{Derived, admit_answers};
 
 const VERSION: u32 = 1;
 
@@ -322,16 +326,18 @@ impl fmt::Display for State {
 }
 
 /// An admitted check. Sets and maps make the order it was written in irrelevant.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Answer {
     pub state: State,
     pub observations: BTreeSet<String>,
     pub quantities: BTreeMap<String, Amount>,
 }
 
-pub(super) type Answers = BTreeMap<String, Answer>;
+pub(in crate::experiment) type Answers = BTreeMap<String, Answer>;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Amount {
     pub value: i64,
     pub unit: String,

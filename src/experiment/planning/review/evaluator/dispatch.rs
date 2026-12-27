@@ -22,7 +22,7 @@ use super::{
 };
 use crate::experiment::{
     definition::agents::DraftSettings,
-    planning::{Launches, Settings, record::Stop, settings::Binding},
+    planning::{Launches, record::Stop, settings::Binding},
     process::{BUDGET, Status},
     service::HomeLock,
     store::now_ms,
@@ -208,7 +208,21 @@ impl Job {
             w.after_rewind = state.after_rewind.take();
             w
         });
-        let child = workspace.and_then(|w| w.start_guarded(request, || self.check_cleanup()));
+        let child = workspace.and_then(|w| {
+            w.start_guarded(request, || {
+                // A validation grant can lose its approval or selected recipient
+                // while the serialized prompt is being staged.
+                if request.role == super::contract::Assignment::ControlReviewer
+                    && !self
+                        .pass(&mut state, index, |_, _| Ok(()))
+                        .map_err(unavailable)?
+                {
+                    return Err(Status::Cancelled);
+                }
+
+                self.check_cleanup()
+            })
+        });
         drop(state);
 
         let model = runtime.live().map_or("unknown", |live| live.model);
@@ -357,7 +371,9 @@ impl Job {
         let binding = &self.binding;
         let valid = DraftSettings::load(&binding.home, db, &binding.draft).is_ok_and(|assigned| {
             terms.unchanged(&binding.approved, &assigned)
-                && Settings::bind(&assigned, binding.need, &self.launch, &self.path)
+                && record
+                    .inputs
+                    .settings_for(&assigned, &self.launch, &self.path)
                     .is_ok_and(|s| s == binding.approved)
         });
 

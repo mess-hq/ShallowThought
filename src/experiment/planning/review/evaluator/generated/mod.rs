@@ -5,6 +5,7 @@ mod cases;
 mod design;
 mod history;
 mod terms;
+pub(super) mod validation;
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -17,6 +18,8 @@ use crate::experiment::{
     evaluate::Object, planning::review::contract::prose, reviewed_controls::Public,
 };
 
+pub(super) use cases::{Blind, Proposed};
+pub(super) use design::Guide;
 pub(super) use history::{Frozen, History, Products};
 pub(super) use terms::Terms;
 pub(in crate::experiment) use terms::{Action, Stage};
@@ -123,12 +126,20 @@ impl Product {
                         .map_err(|_| invalid_reply("invalid control proposal shape"))?;
                 Ok(Self::Controls(controls.check(request)?))
             }
-            Assignment::Evaluator => Err(invalid_reply("unexpected recipient")),
+            Assignment::Evaluator | Assignment::ControlReviewer => {
+                Err(invalid_reply("unexpected recipient"))
+            }
         }
     }
 }
 
 pub(super) fn judge(request: &Request, text: &str) -> Validation {
+    if request.role == Assignment::ControlReviewer {
+        return request.blind().map_or(Validation::InvalidReply, |blind| {
+            validation::Admission::read(blind, text).validation()
+        });
+    }
+
     if request.role == Assignment::Evaluator {
         return Validation::of(&request.validate(text));
     }

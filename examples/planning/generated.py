@@ -201,7 +201,7 @@ def exercise(lab):
     draft = window.enter("evaluator source", "SOURCE_ONLY")
     assert sha(shown_source(draft).encode()) == pair["draft"]["source_sha256"]
     window.enter("evaluator controls", "CONTROL_ONLY")
-    window.enter("evaluator blind", "no reviewer called")
+    window.enter("evaluator blind", "local projection only")
     window.close()
     lab.stop()
     before = lab.database.read_bytes()
