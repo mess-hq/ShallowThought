@@ -2,14 +2,11 @@
 //! enable controllers, change the parent or adopt a pre-existing leaf.
 
 use std::fs::{File, OpenOptions};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 
-use rustix::fs::{StatVfsMountFlags, statfs, statvfs};
+use rustix::fs::{StatVfsMountFlags as Flags, statfs, statvfs};
 use rustix::process::{Pid, getpgid};
 
 use super::*;
-
-const CGROUP: &str = "/sys/fs/cgroup";
 
 pub(super) struct Boundary {
     pub root: PathBuf,
@@ -33,10 +30,10 @@ impl Boundary {
         })
     }
 
-    pub fn arm(&mut self, data: &mut Observations) -> std::result::Result<(), Stage> {
+    pub fn arm(&mut self, case: Case, log: &Log) -> Observed {
         let scratch = self.root.join("scratch");
         fs::create_dir(&scratch).map_err(|_| Stage::ScratchMount)?;
-        let mount = Command::new("/usr/bin/mount")
+        let mount = Command::new(host::MOUNT)
             .args([
                 "-i",
                 "-t",
@@ -53,9 +50,9 @@ impl Boundary {
         }
 
         self.mounted = true;
-        let applied = self.configure(&scratch).map_err(|_| Stage::Controls)?;
-        let ok = applied.matches();
-        data.applied = Some(applied);
+        let applied = self.configure(case).map_err(|_| Stage::Controls)?;
+        let ok = applied.matches(case);
+        log.record(Event::Controls(applied));
 
         if !ok {
             return Err(Stage::Controls);
@@ -64,13 +61,13 @@ impl Boundary {
         Ok(())
     }
 
-    fn configure(&mut self, scratch: &Path) -> io::Result<Applied> {
+    fn configure(&mut self, case: Case) -> io::Result<Applied> {
         let policy = Policy::reviewed();
         self.kill = Some(writable(self.leaf.join("cgroup.kill"))?);
         writable(self.leaf.join("cgroup.procs"))?;
 
         for (name, value) in [
-            ("memory.max", policy.memory_bytes.to_string()),
+            ("memory.max", case.limit().to_string()),
             ("memory.swap.max", policy.swap_bytes.to_string()),
             ("pids.max", policy.tasks.to_string()),
             ("cpu.max", policy.cpu_max),
@@ -78,17 +75,19 @@ impl Boundary {
             writable(self.leaf.join(name))?.write_all(value.as_bytes())?;
         }
 
-        let stat = statvfs(scratch)?;
-        let fresh = self.sample(Instant::now())?;
+        self.controls()
+    }
 
-        if statfs(scratch)?.f_type != libc::TMPFS_MAGIC
-            || fresh.scratch_used != 0
-            || fresh.cpu_us != 0
-            || fresh.memory_peak != 0
-            || fresh.populated != 0
-            || !fresh.members.is_empty()
+    fn controls(&self) -> io::Result<Applied> {
+        let scratch = self.root.join("scratch");
+        let stat = statvfs(&scratch)?;
+
+        if statfs(&scratch)?.f_type != libc::TMPFS_MAGIC
+            || !stat
+                .f_flag
+                .contains(Flags::NOSUID | Flags::NOEXEC | Flags::NODEV)
         {
-            return Err(io::Error::other("not a fresh boundary"));
+            return Err(io::Error::other("not a private scratch mount"));
         }
 
         Ok(Applied {
@@ -97,49 +96,13 @@ impl Boundary {
             pids_max: counter(&self.leaf, "pids.max", "")?,
             cpu_max: fs::read_to_string(self.leaf.join("cpu.max"))?.trim().into(),
             tmpfs_bytes: stat.f_blocks * stat.f_frsize,
+            tmpfs_inodes: stat.f_files,
         })
     }
 
-    pub fn verify(&self, group: i32) -> io::Result<()> {
-        let pid = Pid::from_raw(group).ok_or_else(|| io::Error::other("no process"))?;
-
-        if getpgid(Some(pid))? != pid || members(&self.leaf)? != [group] {
-            return Err(io::Error::other("different workload"));
-        }
-
-        Ok(())
-    }
-
-    pub fn sample(&self, start: Instant) -> io::Result<Sample> {
-        let stat = statvfs(self.root.join("scratch"))?;
-        Ok(Sample {
-            scratch_used: (stat.f_blocks - stat.f_bfree) * stat.f_frsize,
-            cpu_us: counter(&self.leaf, "cpu.stat", "usage_usec ")?,
-            memory_peak: counter(&self.leaf, "memory.peak", "")?,
-            populated: counter(&self.leaf, "cgroup.events", "populated ")?,
-            members: members(&self.leaf)?,
-            wall_us: start.elapsed().as_micros() as u64,
-        })
-    }
-
-    pub fn watch(
-        &self,
-        start: Instant,
-        armed: Sender<()>,
-        stop: Receiver<()>,
-    ) -> (Option<Sample>, bool) {
-        let trigger = until_stop(armed, stop, || self.sample(start).ok());
-
-        // An open control file identifies this leaf even if a name is reused.
-        let sent = self
-            .kill
-            .as_ref()
-            .is_some_and(|mut fd| fd.write_all(b"1").is_ok());
-        (trigger, sent)
-    }
-
-    pub fn dispose(mut self, data: &mut Observations) -> io::Result<()> {
+    pub fn dispose(mut self, log: &Log) -> io::Result<()> {
         if counter(&self.leaf, "cgroup.events", "populated ")? != 0
+            || counter(&self.leaf, "pids.current", "")? != 0
             || !members(&self.leaf)?.is_empty()
         {
             return Err(io::Error::other("workload may remain"));
@@ -147,10 +110,15 @@ impl Boundary {
 
         self.kill.take();
         fs::remove_dir(&self.leaf)?;
-        data.group_removed = !self.leaf.try_exists()?;
+
+        if self.leaf.try_exists()? {
+            return Err(io::Error::other("group remains"));
+        }
+
+        log.record(Event::GroupRemoved);
 
         if self.mounted
-            && !Command::new("/usr/bin/umount")
+            && !Command::new(host::UMOUNT)
                 .arg("-i")
                 .arg(self.root.join("scratch"))
                 .status()?
@@ -160,88 +128,66 @@ impl Boundary {
         }
 
         fs::remove_dir_all(&self.root)?;
-        data.tree_removed = !self.root.try_exists()?;
+
+        if self.root.try_exists()? {
+            return Err(io::Error::other("private tree remains"));
+        }
+
+        log.record(Event::TreeRemoved);
         Ok(())
     }
 }
 
-pub(super) fn mount_status() -> (bool, Option<bool>) {
-    let v2 = statfs(CGROUP).is_ok_and(|s| s.f_type == libc::CGROUP2_SUPER_MAGIC);
-    let read_only = statvfs(CGROUP)
-        .ok()
-        .map(|s| s.f_flag.contains(StatVfsMountFlags::RDONLY));
-    (v2, read_only)
-}
+impl Surface for Boundary {
+    fn verify(&self, group: i32, case: Case) -> io::Result<()> {
+        let pid = Pid::from_raw(group).ok_or_else(|| io::Error::other("no process"))?;
 
-pub(super) fn delegation(report: &Report) -> std::result::Result<PathBuf, Stage> {
-    if !report.cgroup_v2 {
-        return Err(Stage::CgroupV2);
-    }
-
-    if report.read_only.ok_or(Stage::CgroupV2)? {
-        return Err(Stage::ReadOnlyCgroup);
-    }
-
-    let membership = fs::read_to_string("/proc/self/cgroup").map_err(|_| Stage::Delegation)?;
-    let rel = membership
-        .trim_end()
-        .strip_prefix("0::/")
-        .ok_or(Stage::Delegation)?;
-
-    if rel.split('/').any(|name| matches!(name, "" | "." | "..")) {
-        return Err(Stage::Delegation);
-    }
-
-    let own = Path::new(CGROUP).join(rel);
-    let parent = own.parent().ok_or(Stage::Delegation)?;
-    let enabled =
-        fs::read_to_string(parent.join("cgroup.subtree_control")).map_err(|_| Stage::Delegation)?;
-
-    if !members(&own).is_ok_and(|pids| pids.contains(&(std::process::id() as i32)))
-        || !["memory", "cpu", "pids"]
-            .iter()
-            .all(|c| enabled.split_whitespace().any(|e| e == *c))
-        || writable(parent.join("cgroup.procs")).is_err()
-    {
-        return Err(Stage::Delegation);
-    }
-
-    Ok(parent.to_owned())
-}
-
-fn until_stop(
-    armed: Sender<()>,
-    stop: Receiver<()>,
-    mut next: impl FnMut() -> Option<Sample>,
-) -> Option<Sample> {
-    let mut sample = next()?;
-
-    if sample.wall_us >= STOP_WALL
-        || sample.cpu_us != 0
-        || sample.populated != 0
-        || !sample.members.is_empty()
-    {
-        return None;
-    }
-
-    armed.send(()).ok()?;
-
-    while sample.cpu_us < STOP_CPU && sample.wall_us < STOP_WALL {
-        if stop.recv_timeout(Duration::from_millis(5)) != Err(RecvTimeoutError::Timeout) {
-            return None;
+        if !host::headroom(self.leaf.parent().unwrap())
+            || getpgid(Some(pid))? != pid
+            || members(&self.leaf)? != [group]
+            || !self.controls()?.matches(case)
+        {
+            return Err(io::Error::other("different workload or controls"));
         }
 
-        sample = next()?;
+        Ok(())
     }
 
-    Some(sample)
+    fn sample(&self, start: Instant, _: Point) -> io::Result<Sample> {
+        let stat = statvfs(self.root.join("scratch"))?;
+        let events = fs::read_to_string(self.leaf.join("memory.events.local"))?;
+        Ok(Sample {
+            scratch_used: (stat.f_blocks - stat.f_bfree) * stat.f_frsize,
+            cpu_us: counter(&self.leaf, "cpu.stat", "usage_usec ")?,
+            memory_peak: counter(&self.leaf, "memory.peak", "")?,
+            memory_events_local: MemoryEvents {
+                max: value(&events, "max ")?,
+                oom: value(&events, "oom ")?,
+                oom_kill: value(&events, "oom_kill ")?,
+            },
+            tasks: counter(&self.leaf, "pids.current", "")?,
+            peak_tasks: counter(&self.leaf, "pids.peak", "")?,
+            populated: counter(&self.leaf, "cgroup.events", "populated ")?,
+            members: members(&self.leaf)?,
+            wall_us: start.elapsed().as_micros() as u64,
+        })
+    }
+
+    fn stop(&self) -> bool {
+        // The open control file still identifies this leaf after name reuse.
+        self.kill.as_ref().is_some_and(kill)
+    }
+}
+
+pub(super) fn kill(mut file: &File) -> bool {
+    file.write_all(b"1").is_ok()
 }
 
 fn writable(path: PathBuf) -> io::Result<File> {
     OpenOptions::new().write(true).open(path)
 }
 
-fn members(leaf: &Path) -> io::Result<Vec<i32>> {
+pub(super) fn members(leaf: &Path) -> io::Result<Vec<i32>> {
     fs::read_to_string(leaf.join("cgroup.procs"))?
         .lines()
         .map(|line| line.parse().map_err(io::Error::other))
@@ -249,7 +195,10 @@ fn members(leaf: &Path) -> io::Result<Vec<i32>> {
 }
 
 fn counter(leaf: &Path, file: &str, key: &str) -> io::Result<u64> {
-    let bytes = fs::read_to_string(leaf.join(file))?;
+    value(&fs::read_to_string(leaf.join(file))?, key)
+}
+
+fn value(bytes: &str, key: &str) -> io::Result<u64> {
     let mut matches = bytes.lines().filter_map(|line| line.strip_prefix(key));
     let Some(value) = matches.next().filter(|_| matches.next().is_none()) else {
         return Err(io::Error::other("missing or duplicate counter"));
@@ -258,69 +207,22 @@ fn counter(leaf: &Path, file: &str, key: &str) -> io::Result<u64> {
 }
 
 #[test]
-fn the_first_cumulative_cpu_or_wall_threshold_stops_sampling() {
-    for (cpu_us, wall_us) in [(STOP_CPU, STOP_WALL - 1), (STOP_CPU - 1, STOP_WALL)] {
-        let mut readings = [
-            Sample::default(),
-            Sample {
-                cpu_us: STOP_CPU - 1,
-                wall_us: STOP_WALL - 1,
-                ..Sample::default()
-            },
-            Sample {
-                cpu_us,
-                wall_us,
-                ..Sample::default()
-            },
-        ]
-        .into_iter();
-        let (armed, ready) = std::sync::mpsc::channel();
-        let (_cancel, stop) = std::sync::mpsc::channel();
-        let trigger = until_stop(armed, stop, || readings.next()).unwrap();
-        ready.recv().unwrap();
-        assert_eq!((trigger.cpu_us, trigger.wall_us), (cpu_us, wall_us));
-        assert_eq!(readings.len(), 0);
+fn missing_or_ambiguous_counters_cannot_be_zero() {
+    for bad in ["", "max -1", "max 0\nmax 0", "max 0 1", "high 0"] {
+        assert!(value(bad, "max ").is_err());
     }
-}
 
-#[test]
-fn missing_or_ambiguous_counters_stop_the_original_leaf_without_releasing_work() {
-    for cpu in [
-        "",
-        "usage_usec -1",
-        "usage_usec 0\nusage_usec 0",
-        "usage_usec 1",
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let leaf = dir.path();
-        fs::create_dir(leaf.join("scratch")).unwrap();
-        fs::write(leaf.join("cpu.stat"), cpu).unwrap();
-        fs::write(leaf.join("memory.peak"), "0").unwrap();
-        fs::write(leaf.join("cgroup.events"), "populated 0").unwrap();
-        fs::write(leaf.join("cgroup.procs"), "").unwrap();
-        let control = leaf.join("cgroup.kill");
-        let original = leaf.join("original");
-        let boundary = Boundary {
-            root: leaf.to_owned(),
-            leaf: leaf.to_owned(),
-            mounted: false,
-            kill: Some(File::create_new(&control).unwrap()),
-        };
-        fs::rename(&control, &original).unwrap();
-        fs::write(&control, "replacement").unwrap();
-        let (armed, ready) = std::sync::mpsc::channel();
-        let (_cancel, stop) = std::sync::mpsc::channel();
-        let (trigger, sent) = boundary.watch(Instant::now(), armed, stop);
-        assert!(ready.recv().is_err());
-        assert!(trigger.is_none() && sent);
-        assert_eq!(fs::read(original).unwrap(), b"1");
-        assert_eq!(fs::read(control).unwrap(), b"replacement");
-    }
+    assert_eq!(value("max 4\noom 3\noom_kill 1", "oom ").unwrap(), 3);
 }
 
 #[test]
 fn uncertainty_about_any_survivor_preserves_the_private_tree() {
-    for (event, members) in [("populated 1", ""), ("populated 0", "41"), ("missing", "")] {
+    for (event, members, tasks) in [
+        ("populated 1", "", "0"),
+        ("populated 0", "41", "0"),
+        ("missing", "", "0"),
+        ("populated 0", "", "1"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let leaf = dir.path().join("leaf");
         let root = dir.path().join("private");
@@ -328,14 +230,15 @@ fn uncertainty_about_any_survivor_preserves_the_private_tree() {
         fs::create_dir(&root).unwrap();
         fs::write(leaf.join("cgroup.events"), event).unwrap();
         fs::write(leaf.join("cgroup.procs"), members).unwrap();
+        fs::write(leaf.join("pids.current"), tasks).unwrap();
         let boundary = Boundary {
             root: root.clone(),
             leaf,
             mounted: false,
             kill: None,
         };
-        let mut data = Observations::default();
-        assert!(boundary.dispose(&mut data).is_err());
-        assert!(root.is_dir() && !data.tree_removed && !data.group_removed);
+        let (log, events) = Log::channel();
+        assert!(boundary.dispose(&log).is_err());
+        assert!(root.is_dir() && events.try_recv().is_err());
     }
 }

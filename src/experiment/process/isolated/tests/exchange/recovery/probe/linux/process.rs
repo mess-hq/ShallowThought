@@ -1,36 +1,71 @@
-//! The journal owner is also the actual parent. A separate pipe connects
-//! the fixture to its owner. Only SIGKILL at the barrier should close it.
+//! Two independent sockets. The journal owner gets the dispatch command.
+//! The child gets its own gate directly from the watchdog. Its stdin pipe
+//! has a single writer, the owner, so EOF still witnesses owner loss.
+
+mod child;
+mod tests;
 
 use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::process::Child;
 
 use rustix::io::Errno;
+use rustix::net::{SendFlags, send};
 use rustix::process::{WaitOptions, wait};
 
 use super::*;
-use crate::experiment::execution::Mode;
 
 const OWNER: &str =
-    "experiment::process::isolated::tests::exchange::recovery::probe::linux::process::owner";
-const PRESSURE: &str =
-    "experiment::process::isolated::tests::exchange::recovery::probe::fixture::pressure";
-const DOUBLE: &str =
-    "experiment::process::isolated::tests::exchange::recovery::probe::linux::process::stand_in";
+    "experiment::process::isolated::tests::exchange::recovery::probe::linux::process::child::owner";
+const TIMEOUT: Duration = Duration::from_micros(WALL_US);
+
+pub(super) struct Gates {
+    owner: UnixStream,
+    fixture: UnixStream,
+}
+
+impl Gates {
+    pub fn send(&self, action: Action) -> io::Result<()> {
+        let (socket, byte) = match action {
+            Action::Dispatch => (&self.owner, b'L'),
+            Action::Release(_) => (&self.fixture, b'+'),
+            Action::Memory(_) => (&self.fixture, b'M'),
+            Action::Finish(_) => (&self.fixture, b'D'),
+            Action::Cancel => return Err(io::Error::other("cancelled")),
+        };
+
+        if send(socket, &[byte], SendFlags::DONTWAIT | SendFlags::NOSIGNAL)? != 1 {
+            return Err(io::Error::other("gate closed"));
+        }
+
+        Ok(())
+    }
+
+    pub fn close(&self) {
+        let _ = self.fixture.shutdown(Shutdown::Write);
+        let _ = self.owner.shutdown(Shutdown::Write);
+    }
+}
 
 pub(super) struct Owner {
     child: Child,
     pipe: UnixStream,
+    witness: UnixStream,
+    received: u64,
+    waited: bool,
 }
 
 impl Owner {
-    pub fn spawn(dir: &Path, leaf: Option<&Path>, side: Side, load: Load) -> io::Result<Self> {
+    pub fn spawn(dir: &Path, leaf: Option<&Path>, ticket: &Ticket) -> io::Result<Self> {
         journal::create(dir).map_err(io::Error::other)?;
         let (pipe, peer) = UnixStream::pair()?;
-        pipe.set_read_timeout(Some(Duration::from_secs(5)))?;
-        pipe.set_write_timeout(Some(Duration::from_secs(5)))?;
+        let (witness, gate) = UnixStream::pair()?;
+        pipe.set_read_timeout(Some(TIMEOUT))?;
+        pipe.set_write_timeout(Some(TIMEOUT))?;
+        witness.set_read_timeout(Some(TIMEOUT))?;
         let mut command = helper(OWNER)?;
 
         if let Some(leaf) = leaf {
@@ -39,45 +74,136 @@ impl Owner {
 
         let child = command
             .current_dir(dir)
-            .env("LOSS_SIDE", format!("{side:?}"))
-            .env("LOSS_LOAD", format!("{load:?}"))
-            .stdin(Stdio::from(OwnedFd::from(peer.try_clone()?)))
-            .stderr(Stdio::from(OwnedFd::from(peer)))
+            .env("LOSS_TICKET", serde_json::to_string(ticket)?)
+            .stdin(Stdio::from(OwnedFd::from(peer)))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(OwnedFd::from(gate)))
             .spawn()?;
-        Ok(Self { child, pipe })
+        Ok(Self {
+            child,
+            pipe,
+            witness,
+            received: 0,
+            waited: false,
+        })
     }
 
-    pub fn launch(&mut self) -> io::Result<i32> {
-        self.pipe.write_all(b"L")?;
-        expect(&mut self.pipe, b'P')?;
-        let mut pid = [0; 4];
-        self.pipe.read_exact(&mut pid)?;
-        let pid = i32::from_le_bytes(pid);
+    pub fn gates(&self) -> io::Result<Gates> {
+        Ok(Gates {
+            owner: self.pipe.try_clone()?,
+            fixture: self.witness.try_clone()?,
+        })
+    }
 
-        if pid <= 0 {
+    pub fn spawned(&mut self) -> io::Result<i32> {
+        expect(&mut self.pipe, b'P')?;
+        let group = self.number()?;
+
+        if group <= 0 {
             return Err(io::Error::other("bad group"));
         }
 
-        Ok(pid)
+        Ok(group)
     }
 
-    pub fn ready(&mut self) -> io::Result<()> {
-        self.pipe.write_all(b"+")?;
-        expect(&mut self.pipe, b'R')?;
+    pub fn witness(&mut self, expected: &[u8]) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        (&self.witness)
+            .take(expected.len() as u64)
+            .read_to_end(&mut bytes)?;
+        self.received += bytes.len() as u64;
+
+        if bytes != expected {
+            return Err(io::Error::other("unexpected workload reply"));
+        }
+
+        Ok(())
+    }
+
+    pub fn checkpoint(&mut self) -> io::Result<bool> {
+        self.witness(b"R")?;
         self.pipe.write_all(b"C")?;
-        expect(&mut self.pipe, b'B')
+        let mut reply = [0];
+        self.pipe.read_exact(&mut reply)?;
+
+        match reply {
+            [b'B'] => Ok(true),
+            [b'I'] => Ok(false),
+            _ => Err(io::Error::other("unknown checkpoint")),
+        }
     }
 
-    pub fn stop(&mut self) -> io::Result<Option<i32>> {
+    pub fn close_pipe(&mut self) -> io::Result<()> {
+        self.pipe.write_all(b"F")
+    }
+
+    pub fn completion(&mut self, log: &Log) -> io::Result<()> {
+        expect(&mut self.pipe, b'E')?;
+        let group = self.number()?;
+        let status = std::process::ExitStatus::from_raw(self.number()?);
+        let exit = exit(status.code(), status.signal())?;
+        log.record(Event::Reaped { group, exit });
+        let status = self.wait()?;
+        log.record(Event::OwnerExited(status));
+
+        if exit != Exit::Code(0) || status != Exit::Code(0) {
+            return Err(io::Error::other("control failed"));
+        }
+
+        Ok(())
+    }
+
+    pub fn stop(&mut self) -> io::Result<Exit> {
         if self.child.try_wait()?.is_none() {
             self.child.kill()?;
         }
 
-        Ok(self.child.wait()?.signal())
+        self.wait()
     }
 
-    pub fn survived(&mut self) -> io::Result<()> {
-        expect(&mut self.pipe, b'S')
+    pub fn abort(&mut self, log: &Log) -> io::Result<()> {
+        if !self.waited {
+            log.record(Event::OwnerExited(self.stop()?));
+        }
+
+        Ok(())
+    }
+
+    pub fn output(&mut self) -> io::Result<Event> {
+        // Both test harnesses share stdout. Count the aggregate against
+        // one stream ceiling. Stderr includes the entire witness protocol.
+        let stdout = self
+            .child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("missing stdout"))?;
+        let stdout_bytes = count(stdout)?;
+        let extra = count(&mut self.witness)?;
+        Ok(Event::Output {
+            stdout_bytes,
+            stderr_bytes: self.received + extra,
+        })
+    }
+
+    fn number(&mut self) -> io::Result<i32> {
+        let mut bytes = [0; 4];
+        self.pipe.read_exact(&mut bytes)?;
+        Ok(i32::from_le_bytes(bytes))
+    }
+
+    fn wait(&mut self) -> io::Result<Exit> {
+        let start = Instant::now();
+
+        while start.elapsed() < TIMEOUT {
+            if let Some(status) = self.child.try_wait()? {
+                self.waited = true;
+                return exit(status.code(), status.signal());
+            }
+
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        Err(io::Error::other("unconfirmed owner exit"))
     }
 }
 
@@ -87,11 +213,14 @@ impl Drop for Owner {
     }
 }
 
+fn count(stream: impl Read) -> io::Result<u64> {
+    io::copy(&mut stream.take(OUTPUT + 1), &mut io::sink())
+}
+
 fn helper(test: &str) -> io::Result<Command> {
-    let mut cmd = Command::new(std::env::current_exe()?);
+    let mut cmd = Command::new("/proc/self/exe");
     cmd.args(["--exact", test, "--ignored", "--nocapture"])
-        .env_clear()
-        .stdout(Stdio::null());
+        .env_clear();
     Ok(cmd)
 }
 
@@ -106,142 +235,29 @@ fn expect(input: &mut impl Read, expected: u8) -> io::Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "disposable journal owner"]
-fn owner() -> Result<()> {
-    let Ok(side) = std::env::var("LOSS_SIDE") else {
-        return Ok(());
-    };
-    let dir = std::env::current_dir()?;
-    let mut writer = Writer::open(&dir)?;
-    let mut control = io::stdin().lock();
-    let mut witness = io::stderr().lock();
-    let leaf = std::env::var_os("LOSS_LEAF");
-    let load = std::env::var("LOSS_LOAD").map_err(|_| Error::Lost)?;
-    expect(&mut control, b'L')?;
-
-    let source = if leaf.is_some() {
-        FIXTURE
-    } else {
-        "pipe double"
-    };
-
-    let manifest = manifest(source, &side, &load)?;
-    let owner = writer.claim(
-        manifest,
-        b"scratch".to_vec(),
-        now_ms().map_err(|_| Error::Lost)? + WALL_US / 1000,
-    )?;
-    writer.checkpoint(owner, Fact::Dispatch("probe-build".into()))?;
-
-    let mut command = match leaf {
-        Some(leaf) => confined(Path::new(&leaf), &load)?,
-        None => {
-            let mut cmd = helper(DOUBLE)?;
-            cmd.env("LOSS_DOUBLE", "1");
-            cmd
-        }
-    };
-
-    let mut child = command
-        .process_group(0)
-        .stdin(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()?;
-    witness.write_all(b"P")?;
-    witness.write_all(&(child.id() as i32).to_le_bytes())?;
-    expect(&mut control, b'+')?;
-    child.stdin.as_mut().ok_or(Error::Lost)?.write_all(b"+")?;
-    expect(&mut control, b'C')?;
-
-    if side == "After" {
-        writer.checkpoint(owner, Fact::Started(child.id() as i32))?;
+fn exit(code: Option<i32>, signal: Option<i32>) -> io::Result<Exit> {
+    match (code, signal) {
+        (Some(code), None) => Ok(Exit::Code(code)),
+        (None, Some(signal)) => Ok(Exit::Signal(signal)),
+        _ => Err(io::Error::other("unknown exit")),
     }
-
-    witness.write_all(b"B")?;
-    // Keep the write end and the writer live. Never authorize a receipt.
-    let _ = control.read(&mut [0]);
-    drop(child.stdin.take());
-    let _ = child.wait();
-    Err(Error::Lost)
 }
 
-fn manifest(source: &str, side: &str, load: &str) -> Result<String> {
-    // Reuse the reservation and dispatch protocol, never the runner. There
-    // will be no build result and no control can be judged from this probe.
-    let limits = Limits {
-        wall_ms: (WALL_US / 1000).try_into().unwrap(),
-        cpu_ms: (CPU_US / 1000).try_into().unwrap(),
-        memory_bytes: MEMORY.try_into().unwrap(),
-        scratch_bytes: SCRATCH.try_into().unwrap(),
-        processes: std::num::NonZeroU64::MIN,
-        stdout_bytes: 4096_u64.try_into().unwrap(),
-        stderr_bytes: 4096_u64.try_into().unwrap(),
-    };
-    let pins = controls::Pins {
-        mode: Mode::Simulated,
-        runner: "owner-loss-v1".into(),
-        toolchain: "rust-test".into(),
-        policy: format!("{side}-{load}"),
-        build: limits,
-        run: limits,
-    };
-    let evidence = freeze(&CONTROLS, pins.clone(), ("probe", source), "probe")?;
-    Ok(evidence.frozen(&pins, source)?)
-}
-
-fn confined(leaf: &Path, load: &str) -> io::Result<Command> {
-    let mut command = helper(PRESSURE)?;
-    let procs = fs::OpenOptions::new()
-        .write(true)
-        .open(leaf.join("cgroup.procs"))?;
-    command.current_dir("scratch").env("LOSS_PRESSURE", load);
-
-    // SAFETY: the child writes a static byte to an already open descriptor
-    // and returns a raw OS error on failure. No locks, allocation or unwind.
-    // The kernel moves the calling process before exec can run fixture code.
-    unsafe {
-        command.pre_exec(move || match rustix::io::write(&procs, b"0") {
-            Ok(1) => Ok(()),
-            Ok(_) => Err(io::Error::from_raw_os_error(libc::EIO)),
-            Err(e) => Err(e.into()),
-        })
-    };
-
-    Ok(command)
-}
-
-pub(super) fn inspect(dir: &Path, data: &mut Observations) -> Result<()> {
-    let snapshot = Snapshot::inspect(dir)?;
-    let check = snapshot.current().ok_or(Error::Damaged)?;
-
-    if snapshot.damaged || snapshot.history.checks.len() != 1 || check.groups.len() != 1 {
-        return Err(Error::Damaged);
-    }
-
-    data.journal_groups = Some(check.groups[0].clone());
-    data.held_without_receipt = check.held()
-        && check.unresolved() == Some("probe-build")
-        && check.records.is_empty()
-        && check.bundle.is_none()
-        && check.cleanup.is_none();
-    Ok(())
-}
-
-// Only in a dedicated subreaper. Account even for descendants that the
-// owner didn't have time to identify. Never signal a saved PID or PGID.
-pub(super) fn reap(data: &mut Observations) -> io::Result<()> {
+// Only in the dedicated subreaper. Also account for any spawn that the
+// owner did not have time to identify. No saved number authorizes a signal.
+pub(super) fn reap(log: &Log) -> io::Result<()> {
     let start = Instant::now();
 
-    while start.elapsed() < Duration::from_secs(6) {
+    while start.elapsed() < TIMEOUT {
         match wait(WaitOptions::NOHANG) {
-            Ok(Some((pid, status))) => data
-                .reaped
-                .push((pid.as_raw_nonzero().get(), status.terminating_signal())),
+            Ok(Some((pid, status))) => log.record(Event::Reaped {
+                group: pid.as_raw_nonzero().get(),
+                exit: exit(status.exit_status(), status.terminating_signal())?,
+            }),
             Ok(None) => std::thread::sleep(Duration::from_millis(2)),
             Err(Errno::INTR) => continue,
             Err(Errno::CHILD) => {
-                data.no_children = true;
+                log.record(Event::NoChildren);
                 return Ok(());
             }
             Err(e) => return Err(e.into()),
@@ -249,18 +265,4 @@ pub(super) fn reap(data: &mut Observations) -> io::Result<()> {
     }
 
     Err(io::Error::other("unconfirmed reaping"))
-}
-
-#[test]
-#[ignore = "pipe-only child for the ordinary regression"]
-fn stand_in() -> io::Result<()> {
-    if std::env::var_os("LOSS_DOUBLE").is_none() {
-        return Ok(());
-    }
-
-    let mut input = io::stdin().lock();
-    expect(&mut input, b'+')?;
-    io::stderr().write_all(b"R")?;
-    assert_eq!(input.read(&mut [0])?, 0);
-    io::stderr().write_all(b"S")
 }

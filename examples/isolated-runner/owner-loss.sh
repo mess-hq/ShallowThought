@@ -3,11 +3,17 @@
 set -eu
 unset LOSS_PATH LOSS_SHA
 case "$#:${1-}" in
-    1:check) ;;
+    1:check|1:preflight) ;;
     2:observe) export LOSS_PATH=$2 ;;
     3:replay) export LOSS_PATH=$2 LOSS_SHA=$3 ;;
-    *) echo 'usage: owner-loss.sh check | observe NEW-DIR | replay FILE TRUSTED-SHA256' >&2; exit 2 ;;
+    *) echo 'usage: owner-loss.sh check | preflight | observe NEW-DIR | replay FILE TRUSTED-SHA256' >&2; exit 2 ;;
 esac
+for tool in cargo rustc mktemp cat grep rm rmdir; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "BLOCKED · missing $tool · 0 workload launches" >&2
+        exit 1
+    fi
+done
 export LOSS_MODE=$1
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/log" "$scratch/screen"; rmdir "$scratch"' EXIT

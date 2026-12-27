@@ -1,87 +1,29 @@
-//! Raw observations in, one conservative decision out. No stored verdict,
-//! filenames, process handles or instructions to carry out on replay.
+//! Only the ordered facts cross into replay. Each entry commits to its
+//! predecessor, starting with the ticket handed to the owner before launch.
+
+mod counters;
+mod decision;
+mod plan;
 
 use std::fmt::Write;
 use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use super::digest;
-
-pub(super) const FIXTURE_SHA: &str =
-    "7dcabf3ed2fb7ac16d6d9039fe419474eaa8539bbfe5761cb1cc5a22bf9aa2a6";
-
-pub(super) const FIXTURE: &str = include_str!("fixture.rs");
-pub(super) const MEMORY: u64 = 64 << 20;
-pub(super) const SCRATCH: u64 = 1 << 20;
-pub(super) const CPU_US: u64 = 400_000;
-pub(super) const WALL_US: u64 = 2_500_000;
-pub(super) const STOP_CPU: u64 = 200_000;
-pub(super) const STOP_WALL: u64 = 1_500_000;
-pub(super) const CASES: [(Side, Load); 4] = [
-    (Side::Before, Load::Busy),
-    (Side::After, Load::Busy),
-    (Side::Before, Load::Idle),
-    (Side::After, Load::Idle),
-];
+use super::{Completion, Readings, digest};
+pub(super) use counters::*;
+pub(super) use plan::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Side {
-    Before,
-    After,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Load {
-    Busy,
-    Idle,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Policy {
-    pub version: u32,
-    pub fixture_sha256: String,
-    pub memory_bytes: u64,
-    pub swap_bytes: u64,
-    pub tasks: u64,
-    pub cpu_max: String,
-    pub scratch_bytes: u64,
-    pub cpu_us: u64,
-    pub wall_us: u64,
-    pub stop_cpu_us: u64,
-    pub stop_wall_us: u64,
-}
-
-impl Policy {
-    pub fn reviewed() -> Self {
-        Self {
-            version: 1,
-            fixture_sha256: digest(FIXTURE.as_bytes()),
-            memory_bytes: MEMORY,
-            swap_bytes: 0,
-            tasks: 4,
-            cpu_max: "50000 100000".into(),
-            scratch_bytes: SCRATCH,
-            cpu_us: CPU_US,
-            wall_us: WALL_US,
-            stop_cpu_us: STOP_CPU,
-            stop_wall_us: STOP_WALL,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(super) enum Stage {
-    Fixture,
-    CgroupV2,
-    ReadOnlyCgroup,
-    Delegation,
+    Preflight,
     Namespaces,
     InterruptedGuard,
+    AwaitingGuardExit,
     Subreaper,
     ScratchMount,
     Controls,
+    Control,
     Dispatch,
     Membership,
     Checkpoint,
@@ -90,271 +32,320 @@ pub(super) enum Stage {
     Watchdog,
     Reaping,
     FinalCounters,
+    Output,
     Journal,
     Disposal,
+    Evidence,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Exit {
+    Code(i32),
+    Signal(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Cause {
+    Cpu,
+    Wall,
+    ReadFailed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum ReceiptState {
+    Absent,
+    Completed(Completion),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Journal {
+    pub attempt_id: String,
+    pub groups: Vec<i32>,
+    pub receipt: ReceiptState,
+    pub new_work_held: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) enum Event {
+    Controls(Applied),
+    Armed(Sample),
+    Dispatched,
+    Spawned(i32),
+    Verified(i32),
+    Released,
+    Checkpoint {
+        started: bool,
+    },
+    Before(Sample),
+    OwnerExited(Exit),
+    OwnerClosedPipe,
+    After(Sample),
+    Finish,
+    MemoryStep,
+    Stop {
+        cause: Cause,
+        sample: Option<Sample>,
+        sent: bool,
+    },
+    Reaped {
+        group: i32,
+        exit: Exit,
+    },
+    NoChildren,
+    Final(Sample),
+    Output {
+        stdout_bytes: u64,
+        stderr_bytes: u64,
+    },
+    Reopened(Journal),
+    GroupRemoved,
+    TreeRemoved,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Report {
-    pub policy: Policy,
-    pub kernel: String,
-    pub arch: String,
-    pub cgroup_v2: bool,
-    pub read_only: Option<bool>,
-    pub stopped_at: Option<Stage>,
-    pub rows: Vec<Row>,
+pub(super) struct Entry {
+    pub event: Event,
+    pub sha256: String,
 }
 
-impl Report {
-    pub fn met(&self) -> bool {
-        self.cgroup_v2
-            && self.read_only == Some(false)
-            && self.stopped_at.is_none()
-            && self.rows.len() == CASES.len()
-            && self.rows.iter().all(|row| row.problem().is_none())
+impl Entry {
+    fn link(previous: &str, event: &Event) -> String {
+        digest(&serde_json::to_vec(&(previous, event)).unwrap())
     }
-
-    pub fn screen(&self) -> io::Result<String> {
-        let valid = |s: &str| {
-            (1..=128).contains(&s.len())
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
-        };
-
-        if self.policy != Policy::reviewed()
-            || self.policy.fixture_sha256 != FIXTURE_SHA
-            || !valid(&self.kernel)
-            || !valid(&self.arch)
-            || (!self.rows.is_empty() && (!self.cgroup_v2 || self.read_only != Some(false)))
-            || self.rows.len() > CASES.len()
-            || self
-                .rows
-                .iter()
-                .zip(CASES)
-                .any(|(r, case)| (r.side, r.load) != case)
-        {
-            return Err(io::Error::other("unknown host, policy or case order"));
-        }
-
-        let mut out = format!("Linux {} · {} · owner loss v1\n", self.kernel, self.arch);
-        writeln!(out, "Ceilings · {MEMORY} B memory · {SCRATCH} B scratch · {CPU_US} µs CPU · {WALL_US} µs wall").unwrap();
-
-        for row in &self.rows {
-            row.describe(&mut out);
-        }
-
-        if let Some(stage) = self.stopped_at {
-            match stage {
-                Stage::ReadOnlyCgroup if self.cgroup_v2 && self.read_only == Some(true) => out
-                    .push_str("Stopped · cgroup v2 is read-only. No delegated group available.\n"),
-                Stage::InterruptedGuard => out.push_str(
-                    "Guard interrupted · launches and cleanup unknown. Preserve the directory.\n",
-                ),
-                Stage::Reaping | Stage::Disposal => {
-                    out.push_str("Cleanup unconfirmed · preserve the directory.\n")
-                }
-                _ => writeln!(out, "Stopped at {stage:?}").unwrap(),
-            }
-        }
-
-        if self.rows.is_empty()
-            && matches!(
-                self.stopped_at,
-                Some(
-                    Stage::Fixture
-                        | Stage::CgroupV2
-                        | Stage::ReadOnlyCgroup
-                        | Stage::Delegation
-                        | Stage::Namespaces
-                        | Stage::Subreaper
-                )
-            )
-        {
-            out.push_str("0 workload launches · neither checkpoint exercised\n");
-        }
-
-        if self.met() {
-            out.push_str("OBSERVED within bounds on this host only\n");
-        } else {
-            out.push_str("UNVERIFIED · do not rely on these bounds\n");
-        }
-
-        out.push_str("Saved evaluator execution remains ON HOLD.\n");
-        Ok(out)
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Applied {
-    pub memory_max: u64,
-    pub swap_max: u64,
-    pub pids_max: u64,
-    pub cpu_max: String,
-    pub tmpfs_bytes: u64,
-}
-
-impl Applied {
-    pub fn matches(&self) -> bool {
-        let policy = Policy::reviewed();
-        self.memory_max == policy.memory_bytes
-            && self.swap_max == policy.swap_bytes
-            && self.pids_max == policy.tasks
-            && self.cpu_max == policy.cpu_max
-            && self.tmpfs_bytes == policy.scratch_bytes
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Sample {
-    pub wall_us: u64,
-    pub cpu_us: u64,
-    pub memory_peak: u64,
-    pub scratch_used: u64,
-    pub populated: u64,
-    pub members: Vec<i32>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Observations {
-    pub applied: Option<Applied>,
-    pub witnessed_group: Option<i32>,
-    pub before: Option<Sample>,
-    pub owner_signal: Option<i32>,
-    pub after: Option<Sample>,
-    pub trigger: Option<Sample>,
-    pub kill_sent: bool,
-    pub reaped: Vec<(i32, Option<i32>)>,
-    pub no_children: bool,
-    pub end: Option<Sample>,
-    pub journal_groups: Option<Vec<i32>>,
-    pub held_without_receipt: bool,
-    pub group_removed: bool,
-    pub tree_removed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Row {
-    pub side: Side,
-    pub load: Load,
-    pub data: Observations,
+    pub ticket: Ticket,
+    pub events: Vec<Entry>,
 }
 
 impl Row {
-    fn describe(&self, out: &mut String) {
-        let outcome = self.problem().unwrap_or("within bounds");
-        writeln!(out, "{:?} Started · {:?} · {outcome}", self.side, self.load).unwrap();
+    pub fn new(ticket: Ticket) -> Self {
+        Self {
+            ticket,
+            events: vec![],
+        }
+    }
 
-        if let Some(s) = &self.data.end {
-            writeln!(
-                out,
-                "  {} B peak · {} B scratch · {} µs CPU · {} µs wall · populated {}",
-                s.memory_peak, s.scratch_used, s.cpu_us, s.wall_us, s.populated
-            )
+    pub fn record(&mut self, event: Event) {
+        let previous = self
+            .events
+            .last()
+            .map_or(&self.ticket.attempt_id, |e| &e.sha256);
+        let sha256 = Entry::link(previous, &event);
+        self.events.push(Entry { event, sha256 });
+    }
+
+    fn linked(&self, ticket: &Ticket) -> bool {
+        let mut previous = &ticket.attempt_id;
+        self.ticket == *ticket
+            && self.events.iter().all(|entry| {
+                let ok = entry.sha256 == Entry::link(previous, &entry.event);
+                previous = &entry.sha256;
+                ok
+            })
+    }
+
+    fn describe(&self, out: &mut String) {
+        use Event::*;
+
+        let case = self.ticket.case;
+        let outcome = self.problem().unwrap_or("within bounds");
+        writeln!(
+            out,
+            "{case:?} · {} · {outcome}",
+            &self.ticket.attempt_id[..12]
+        )
+        .unwrap();
+
+        for entry in &self.events {
+            match &entry.event {
+                Stop { cause, sent, .. } => writeln!(out, "  Guard stop · {cause:?} · sent {sent}"),
+                After(s) if matches!(case, Case::Memory(_)) => {
+                    writeln!(out, "  Local baseline · {:?}", s.memory_events_local)
+                }
+                MemoryStep => writeln!(out, "  Released finite demand · {DEMAND} B total"),
+                OwnerExited(status) => writeln!(out, "  Owner · {status:?}"),
+                Final(s) => writeln!(
+                    out,
+                    "  {} B peak · {} B scratch · {} µs CPU · {} µs wall · {} peak tasks\n  Final local events · {:?}",
+                    s.memory_peak, s.scratch_used, s.cpu_us, s.wall_us, s.peak_tasks, s.memory_events_local
+                ),
+                Reaped { exit, .. } => writeln!(out, "  Workload · {exit:?}"),
+                Reopened(journal) => writeln!(
+                    out, "  Reopen · {} groups · {} receipt(s) · new work held {}",
+                    journal.groups.len(), usize::from(journal.receipt != ReceiptState::Absent),
+                    journal.new_work_held
+                ),
+                _ => continue,
+            }
             .unwrap();
         }
     }
+}
 
-    pub fn problem(&self) -> Option<&'static str> {
-        let d = &self.data;
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) enum GuardStatus {
+    Stopped(Stage),
+    Exited { code: i32, sha256: String },
+}
 
-        if !d.applied.as_ref().is_some_and(Applied::matches) {
-            return Some("controls unverified");
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Report {
+    pub plan: Plan,
+    pub attempts: [Ticket; 7],
+    pub rechecked: Option<Readings>,
+    pub rows: Vec<Row>,
+    pub guard: GuardStatus,
+}
+
+impl Report {
+    pub fn new(plan: Plan) -> Self {
+        let attempts = plan.tickets();
+        Self {
+            plan,
+            attempts,
+            rechecked: None,
+            rows: vec![],
+            guard: GuardStatus::Stopped(Stage::InterruptedGuard),
         }
-
-        let Some(pid) = d.witnessed_group.filter(|pid| *pid > 0) else {
-            return Some("launch unverified");
-        };
-
-        let expected = match self.side {
-            Side::Before => vec![],
-            Side::After => vec![pid],
-        };
-
-        if d.owner_signal != Some(9)
-            || d.journal_groups.as_ref() != Some(&expected)
-            || !d.held_without_receipt
-        {
-            return Some("owner death or durable checkpoint unverified");
-        }
-
-        let (Some(before), Some(after), Some(stop), Some(end)) =
-            (&d.before, &d.after, &d.trigger, &d.end)
-        else {
-            return Some("missing counter sample");
-        };
-
-        if [before, after, stop]
-            .iter()
-            .any(|s| s.populated != 1 || s.members != [pid])
-        {
-            return Some("live group unverified");
-        }
-
-        if !d.kill_sent
-            || d.reaped != [(pid, Some(9))]
-            || !d.no_children
-            || end.populated != 0
-            || !end.members.is_empty()
-            || !d.group_removed
-            || !d.tree_removed
-        {
-            return Some("cleanup unconfirmed");
-        }
-
-        self.pressure(before, after, stop, end)
     }
 
-    fn pressure(
-        &self,
-        before: &Sample,
-        after: &Sample,
-        stop: &Sample,
-        end: &Sample,
-    ) -> Option<&'static str> {
-        let samples = [before, after, stop, end];
+    // Only the observer can confirm exit. The last complete guard.json
+    // is still provisional, even if it already contains all seven rows.
+    pub fn guard_exited(&mut self, code: Option<i32>) {
+        match (&self.guard, code) {
+            (GuardStatus::Stopped(Stage::AwaitingGuardExit), Some(0)) => {
+                self.guard = self.confirmation();
+            }
+            (GuardStatus::Stopped(_), Some(0)) => {}
+            _ => self.guard = GuardStatus::Stopped(Stage::InterruptedGuard),
+        }
+    }
 
-        if samples.windows(2).any(|pair| {
-            pair[0].cpu_us > pair[1].cpu_us
-                || pair[0].wall_us >= pair[1].wall_us
-                || pair[0].memory_peak > pair[1].memory_peak
-        }) || before.wall_us == 0
-            || before.cpu_us == 0
-            || before.memory_peak == 0
+    pub fn validate(&self) -> io::Result<()> {
+        if !self.plan.valid()
+            || self.attempts != self.plan.tickets()
+            || self.rows.len() > CASES.len()
+            || (matches!(self.guard, GuardStatus::Exited { .. })
+                && self.guard != self.confirmation())
+            || !self
+                .rows
+                .iter()
+                .zip(&self.attempts)
+                .all(|(row, ticket)| row.linked(ticket))
+            || (!self.rows.is_empty()
+                && (!self.plan.preflight.missing().is_empty()
+                    || self.rechecked.as_ref() != Some(&self.plan.preflight)))
         {
-            return Some("inconsistent counters");
+            return Err(io::Error::other(
+                "unknown policy, host or inconsistent observation",
+            ));
         }
 
-        if end.cpu_us > CPU_US
-            || end.wall_us > WALL_US
-            || end.memory_peak > MEMORY
-            || samples.iter().any(|s| s.scratch_used > SCRATCH)
+        Ok(())
+    }
+
+    pub fn met(&self) -> bool {
+        self.plan.origin == Origin::Linux && self.complete()
+    }
+
+    pub fn complete(&self) -> bool {
+        self.validate().is_ok()
+            && matches!(self.guard, GuardStatus::Exited { code: 0, .. })
+            && self.rows.len() == CASES.len()
+            && self.rows.iter().all(|row| row.problem().is_none())
+    }
+
+    pub fn screen(&self) -> io::Result<String> {
+        self.validate()?;
+        let plan = &self.plan;
+        let mut out = format!("Linux {} · {} · owner loss v2\n", plan.kernel, plan.arch);
+        writeln!(
+            out,
+            "Observation {} · build {}",
+            plan.observation_id, plan.build.revision
+        )
+        .unwrap();
+        writeln!(out, "Policy · {MEMORY} B memory ({LOWER} B for memory cases) · {SCRATCH} B scratch · {CPU_US} µs CPU · {WALL_US} µs wall").unwrap();
+
+        if plan.origin == Origin::Synthetic {
+            out.push_str("SYNTHETIC · no host measurement\n");
+        }
+
+        for row in &self.rows {
+            row.describe(&mut out);
+        }
+
+        self.summary(&mut out);
+        out.push_str("Saved evaluator execution remains ON HOLD.\n");
+        Ok(out)
+    }
+
+    fn confirmation(&self) -> GuardStatus {
+        let tips: Vec<_> = self
+            .rows
+            .iter()
+            .map(|row| (&row.ticket, row.events.last().map(|entry| &entry.sha256)))
+            .collect();
+        let exit = ("guard exit", 0, &self.plan.observation_id, tips);
+        GuardStatus::Exited {
+            code: 0,
+            sha256: digest(&serde_json::to_vec(&exit).unwrap()),
+        }
+    }
+
+    fn summary(&self, out: &mut String) {
+        let missing = self
+            .rechecked
+            .as_ref()
+            .unwrap_or(&self.plan.preflight)
+            .missing();
+
+        if self.rows.is_empty()
+            && self.guard == GuardStatus::Stopped(Stage::Preflight)
+            && !missing.is_empty()
         {
-            return Some("resource ceiling exceeded");
+            writeln!(
+                out,
+                "BLOCKED · {}\n0 workload launches · 0 releases",
+                missing.join(" · ")
+            )
+            .unwrap();
+            return;
         }
 
-        if before.scratch_used != SCRATCH / 2
-            || [after, stop, end].iter().any(|s| s.scratch_used != SCRATCH)
-            || before.memory_peak < 8 << 20
-            || after.memory_peak < 16 << 20
-            || after.cpu_us <= before.cpu_us
-        {
-            return Some("post-death pressure unverified");
+        let events = self.rows.iter().flat_map(|r| &r.events);
+        let launched = events
+            .clone()
+            .filter(|e| matches!(e.event, Event::Spawned(_)))
+            .count();
+        let released = events.filter(|e| e.event == Event::Released).count();
+        writeln!(
+            out,
+            "Witnessed · {launched} workload launches · {released} releases"
+        )
+        .unwrap();
+
+        if self.met() {
+            out.push_str("DEMONSTRATED · healthy control and six loss cases on this host only\n");
+            return;
         }
 
-        let triggered = match self.load {
-            Load::Busy => stop.cpu_us >= STOP_CPU && stop.wall_us < STOP_WALL,
-            Load::Idle => stop.wall_us >= STOP_WALL && stop.cpu_us < STOP_CPU,
-        };
-
-        if !triggered || after.cpu_us >= STOP_CPU || after.wall_us >= STOP_WALL {
-            return Some("watchdog trigger unverified");
+        if let GuardStatus::Stopped(stage) = self.guard {
+            writeln!(out, "Stopped at {stage:?}").unwrap();
         }
 
-        None
+        out.push_str(
+            "HOLD · unverified. Counts may be incomplete. Preserve the directory. Do not retry.\n",
+        );
     }
 }

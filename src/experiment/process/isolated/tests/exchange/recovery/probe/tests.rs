@@ -1,29 +1,75 @@
-//! Construct counter readings only in memory. No pressure fixture, mount,
-//! signal or cgroup access on the replay path, including on non-Linux hosts.
+//! Deterministic inputs only. The counter examples have no route to a
+//! host verdict, even a complete, correctly linked set of seven.
+
+mod admission;
+mod limits;
+mod receipts;
 
 use super::*;
+use Event::*;
 
-fn simulated() -> Report {
-    Report {
-        policy: Policy::reviewed(),
-        kernel: "synthetic".into(),
-        arch: "test".into(),
+pub(super) fn suitable() -> Readings {
+    Readings {
+        linux: true,
         cgroup_v2: true,
         read_only: Some(false),
-        stopped_at: None,
-        rows: CASES.map(|(side, load)| row(side, load)).to_vec(),
+        own_leaf: true,
+        create_sibling: true,
+        migrate: true,
+        memory: true,
+        cpu: true,
+        pids: true,
+        leaf_interfaces: true,
+        memory_headroom: true,
+        user_namespace: true,
+        mount_namespace: true,
+        tmpfs: true,
+        subreaper_query: true,
+        unshare: true,
+        mount: true,
+        umount: true,
     }
 }
 
-fn row(side: Side, load: Load) -> Row {
-    let group = 41;
+pub(super) fn plan(nonce: &[u8]) -> Plan {
+    Plan {
+        version: 2,
+        origin: Origin::Synthetic,
+        observation_id: digest(nonce),
+        build: Build {
+            revision: "a".repeat(40),
+            rustc: "rustc test".into(),
+            executable_sha256: digest(b"test executable"),
+        },
+        kernel: "synthetic".into(),
+        arch: "test".into(),
+        policy: Policy::reviewed(),
+        preflight: suitable(),
+    }
+}
+
+pub(super) fn controls(case: Case) -> Applied {
+    Applied {
+        memory_max: case.limit(),
+        swap_max: 0,
+        pids_max: 4,
+        cpu_max: "50000 100000".into(),
+        tmpfs_bytes: SCRATCH,
+        tmpfs_inodes: 8,
+    }
+}
+
+pub(super) fn readings(group: i32) -> (Sample, Sample) {
     let before = Sample {
         wall_us: 50_000,
         cpu_us: 10_000,
         memory_peak: 10 << 20,
+        memory_events_local: MemoryEvents::default(),
         scratch_used: SCRATCH / 2,
         populated: 1,
         members: vec![group],
+        tasks: 2,
+        peak_tasks: 2,
     };
     let after = Sample {
         wall_us: 80_000,
@@ -32,168 +78,171 @@ fn row(side: Side, load: Load) -> Row {
         scratch_used: SCRATCH,
         ..before.clone()
     };
+    (before, after)
+}
 
-    let (wall_us, cpu_us) = match load {
-        Load::Busy => (500_000, STOP_CPU),
-        Load::Idle => (STOP_WALL, 25_000),
+fn intervention(case: Case, after: &Sample) -> (Event, Sample) {
+    let mut end = Sample {
+        cpu_us: 30_000,
+        wall_us: 90_000,
+        populated: 0,
+        tasks: 0,
+        members: vec![],
+        ..after.clone()
     };
 
-    let trigger = Sample {
+    let cause = match case {
+        Case::Healthy => return (Finish, end),
+        Case::Memory(_) => {
+            end.memory_peak = LOWER;
+            end.memory_events_local = MemoryEvents {
+                max: 7,
+                oom: 1,
+                oom_kill: 1,
+            };
+            return (MemoryStep, end);
+        }
+        Case::Busy(_) => Cause::Cpu,
+        Case::Idle(_) => Cause::Wall,
+    };
+
+    let (cpu_us, wall_us) = if cause == Cause::Cpu {
+        (STOP_CPU, 500_000)
+    } else {
+        (25_000, STOP_WALL)
+    };
+
+    let stop = Sample {
         wall_us,
         cpu_us,
         ..after.clone()
     };
-    let end = Sample {
-        wall_us: wall_us + 10_000,
-        cpu_us: cpu_us + 1_000,
-        populated: 0,
-        members: vec![],
-        ..trigger.clone()
-    };
-    let applied = Applied {
-        memory_max: MEMORY,
-        swap_max: 0,
-        pids_max: 4,
-        cpu_max: "50000 100000".into(),
-        tmpfs_bytes: SCRATCH,
-    };
-    let data = Observations {
-        applied: Some(applied),
-        witnessed_group: Some(group),
-        before: Some(before),
-        owner_signal: Some(9),
-        after: Some(after),
-        trigger: Some(trigger),
-        kill_sent: true,
-        reaped: vec![(group, Some(9))],
-        no_children: true,
-        end: Some(end),
-        journal_groups: Some((side == Side::After).then_some(group).into_iter().collect()),
-        held_without_receipt: true,
-        group_removed: true,
-        tree_removed: true,
-    };
-    Row { side, load, data }
+    end.cpu_us = cpu_us + 1_000;
+    end.wall_us = wall_us + 10_000;
+    (
+        Stop {
+            cause,
+            sample: Some(stop),
+            sent: true,
+        },
+        end,
+    )
 }
 
-fn reopen(report: &Report) -> io::Result<String> {
-    let bytes = serde_json::to_vec(report).unwrap();
+pub(super) fn events(ticket: &Ticket) -> Vec<Event> {
+    // Deliberately reuse the PID, including across observations.
+    let group = 41;
+    let case = ticket.case;
+    let healthy = case == Case::Healthy;
+    let (before, after) = readings(group);
+    let (step, end) = intervention(case, &after);
+    let mut events = vec![
+        Controls(controls(case)),
+        Armed(Sample::default()),
+        Dispatched,
+        Spawned(group),
+        Verified(group),
+        Released,
+        Checkpoint {
+            started: case.started(),
+        },
+        Before(before),
+        if healthy {
+            OwnerClosedPipe
+        } else {
+            OwnerExited(Exit::Signal(9))
+        },
+        After(after),
+        step,
+        Reaped {
+            group,
+            exit: if healthy {
+                Exit::Code(0)
+            } else {
+                Exit::Signal(9)
+            },
+        },
+    ];
+
+    let receipt = if healthy {
+        events.push(OwnerExited(Exit::Code(0)));
+        ReceiptState::Completed(Completion {
+            ticket: ticket.clone(),
+            group,
+            exit_code: 0,
+        })
+    } else {
+        ReceiptState::Absent
+    };
+
+    let journal = Journal {
+        attempt_id: ticket.attempt_id.clone(),
+        groups: case.started().then_some(group).into_iter().collect(),
+        receipt,
+        new_work_held: true,
+    };
+    events.extend([
+        NoChildren,
+        Final(end),
+        Output {
+            stdout_bytes: 192,
+            stderr_bytes: 66,
+        },
+        Reopened(journal.clone()),
+        Reopened(journal),
+        GroupRemoved,
+        TreeRemoved,
+    ]);
+    events
+}
+
+fn simulated(nonce: &[u8]) -> Report {
+    let mut report = Report::new(plan(nonce));
+    report.rechecked = Some(suitable());
+
+    for ticket in &report.attempts {
+        let mut row = Row::new(ticket.clone());
+
+        for event in events(ticket) {
+            row.record(event);
+        }
+
+        report.rows.push(row);
+    }
+
+    confirm(&mut report);
+    report
+}
+
+fn confirm(report: &mut Report) {
+    report.guard = GuardStatus::Stopped(Stage::AwaitingGuardExit);
+    report.guard_exited(Some(0));
+}
+
+pub(super) fn reopen(report: &Report) -> io::Result<String> {
+    let bytes = serde_json::to_vec_pretty(report).unwrap();
     replay(&bytes, &digest(&bytes))
 }
 
-#[test]
-fn only_both_sides_and_both_stops_can_meet_the_bounded_question() {
-    let mut report = simulated();
-    let screen = reopen(&report).unwrap();
-    assert!(screen.contains("OBSERVED within bounds on this host only"));
-    assert!(screen.contains("Saved evaluator execution remains ON HOLD"));
-    assert_eq!(screen, reopen(&report).unwrap());
+// Rebuild even the internal event links for semantic tests. Only the
+// decision about this ordered set of readings can reject the mutation.
+#[track_caller]
+fn reject(case: Case, edit: impl FnOnce(&mut Vec<Event>)) {
+    let mut report = simulated(b"counter regression");
+    let row = report
+        .rows
+        .iter_mut()
+        .find(|r| r.ticket.case == case)
+        .unwrap();
+    let mut changed = events(&row.ticket);
+    edit(&mut changed);
+    row.events.clear();
 
-    for count in (0..4).rev() {
-        report.rows.truncate(count);
-        assert!(reopen(&report).unwrap().contains("UNVERIFIED"));
-    }
-}
-
-#[test]
-fn replay_checks_bytes_identity_order_and_shape_before_interpreting_counters() {
-    let mut report = simulated();
-    let bytes = serde_json::to_vec(&report).unwrap();
-    assert!(replay(&bytes, &digest(b"different")).is_err());
-    let mut changed = serde_json::to_value(&report).unwrap();
-    changed["rows"][0]["data"]["passed"] = true.into();
-    let bytes = serde_json::to_vec(&changed).unwrap();
-    assert!(replay(&bytes, &digest(&bytes)).is_err());
-    let bytes = vec![b' '; MAX_BYTES as usize + 1];
-    assert!(replay(&bytes, &digest(&bytes)).is_err());
-
-    for change in [
-        (|r: &mut Report| r.policy.version += 1) as fn(&mut Report),
-        |r| r.policy.fixture_sha256 = digest(b"other"),
-        |r| r.policy.wall_us += 1,
-        |r| r.rows.swap(0, 1),
-        |r| r.rows[1] = r.rows[0].clone(),
-        |r| r.read_only = Some(true),
-        |r| r.kernel.push('\n'),
-    ] {
-        let mut changed = report.clone();
-        change(&mut changed);
-        assert!(reopen(&changed).is_err());
+    for event in changed {
+        row.record(event);
     }
 
-    report.stopped_at = Some(Stage::Disposal);
-    assert!(reopen(&report).unwrap().contains("UNVERIFIED"));
-}
-
-fn unverified(changes: &[fn(&mut Observations)]) {
-    for (index, change) in changes.iter().enumerate() {
-        let mut report = simulated();
-        change(&mut report.rows[1].data);
-        let screen = reopen(&report).unwrap();
-        assert!(screen.contains("UNVERIFIED"), "mutation {index}: {screen}");
-    }
-}
-
-#[test]
-fn a_checkpoint_does_not_establish_identity_survival_or_cleanup() {
-    unverified(&[
-        |d| d.witnessed_group = None,
-        |d| d.journal_groups = Some(vec![]),
-        |d| d.journal_groups = Some(vec![42]),
-        |d| d.held_without_receipt = false,
-        |d| d.owner_signal = Some(15),
-        |d| d.before.as_mut().unwrap().members.push(42),
-        |d| d.after.as_mut().unwrap().populated = 0,
-        |d| d.trigger.as_mut().unwrap().members.clear(),
-        |d| d.kill_sent = false,
-        |d| d.reaped[0].1 = None,
-        |d| d.no_children = false,
-        |d| d.end.as_mut().unwrap().populated = 1,
-        |d| d.end.as_mut().unwrap().members.push(41),
-        |d| d.group_removed = false,
-        |d| d.tree_removed = false,
-    ]);
-    let mut report = simulated();
-    report.rows[0].data.journal_groups = Some(vec![41]);
-    assert!(reopen(&report).unwrap().contains("UNVERIFIED"));
-}
-
-#[test]
-fn a_rate_limit_and_an_early_stop_do_not_prove_the_final_totals() {
-    unverified(&[
-        |d| d.applied = None,
-        |d| d.applied.as_mut().unwrap().swap_max = 1,
-        |d| d.applied.as_mut().unwrap().memory_max += 1,
-        |d| d.applied.as_mut().unwrap().tmpfs_bytes += 1,
-        |d| d.applied.as_mut().unwrap().cpu_max = "max 100000".into(),
-        |d| d.applied.as_mut().unwrap().pids_max += 1,
-        |d| d.before = None,
-        |d| d.after = None,
-        |d| d.trigger = None,
-        |d| d.end = None,
-        |d| d.after.as_mut().unwrap().scratch_used = SCRATCH / 2,
-        |d| d.trigger.as_mut().unwrap().wall_us = 1,
-        |d| d.trigger.as_mut().unwrap().cpu_us = STOP_CPU - 1,
-        |d| d.end.as_mut().unwrap().cpu_us = CPU_US + 1,
-        |d| d.end.as_mut().unwrap().cpu_us = 1,
-        |d| d.end.as_mut().unwrap().wall_us = WALL_US + 1,
-        |d| d.end.as_mut().unwrap().memory_peak = MEMORY + 1,
-        |d| d.trigger.as_mut().unwrap().scratch_used = SCRATCH + 1,
-    ]);
-    let mut report = simulated();
-    report.rows[2].data.trigger.as_mut().unwrap().wall_us -= 1;
-    assert!(reopen(&report).unwrap().contains("UNVERIFIED"));
-}
-
-#[test]
-fn a_read_only_host_records_no_start_and_cannot_substitute_a_double() {
-    let screen = replay(RECORDED, TRUSTED).unwrap();
-    assert!(screen.contains("cgroup v2 is read-only"));
-    assert!(screen.contains("0 workload launches"));
-    assert!(screen.contains("UNVERIFIED"));
-    assert!(!screen.contains("OBSERVED"));
-    let directory = tempfile::tempdir().unwrap();
-    let file = directory.path().join("copy.json");
-    fs::write(&file, RECORDED).unwrap();
-    assert_eq!(screen, replay(&read(&file).unwrap(), TRUSTED).unwrap());
+    assert!(row.problem().is_some(), "{case:?} {:?}", row.events);
+    confirm(&mut report);
+    assert!(reopen(&report).unwrap().contains("HOLD · unverified"));
 }
