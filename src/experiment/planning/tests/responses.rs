@@ -68,6 +68,34 @@ fn selection_is_a_bounded_set_of_known_ids_with_no_tool_or_path_language() {
 }
 
 #[test]
+fn offline_provider_fixtures_expect_what_the_selection_rules_decide() {
+    let lab = Lab::new();
+    let job = lab.request();
+    let request = Request::new(Role::Select, &job.inputs.brief, &job.inputs.inventory, &[]);
+    let decide = |text: &str| match request.validate(text) {
+        Validation::Selected(_) => "selected",
+        Validation::InvalidSelection => "invalid_selection",
+        Validation::InvalidReply => "invalid_reply",
+        Validation::Oversized => "oversized",
+        Validation::Proposal | Validation::Clarification | Validation::Failed => "not a selection",
+    };
+    let replies: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../examples/prov-7/replies.json")).unwrap();
+    assert!(!replies.is_empty());
+
+    for reply in &replies {
+        let text = reply["text"].as_str().unwrap();
+        assert_eq!(decide(text), reply["expect"], "{text}");
+    }
+
+    let choice = r#"{"version":1,"ids":["s001"]}"#;
+    assert_eq!(decide(&format!("{choice:<32768}")), "selected");
+    assert_eq!(decide(&format!("{choice:<32769}")), "oversized");
+    assert_eq!(decide(&"\u{e9}".repeat(16384)), "invalid_reply");
+    assert_eq!(decide(&"\u{e9}".repeat(16385)), "oversized");
+}
+
+#[test]
 fn a_selection_above_the_limit_fails_even_when_every_id_is_eligible() {
     let lab = Lab::new();
 
