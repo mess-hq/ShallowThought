@@ -424,8 +424,9 @@ the question slip for review. A stamp can accompany a rejection. The
 “IT DEPENDS” receipt belongs only on a genuinely unresolved question.
 
 **Optional website adoption ([BRAND.2](https://github.com/mess-hq/mess-hq.github.io/issues/3)).**
-Use a reviewed export on the Shallow Thought project page. Keep the
-recorded case intact. Website adoption can ship independently of the CLI.
+Use the reviewed idle export as a [visual reference](assets/brand/README.md#website-handoff)
+for the website’s own Fig. 01 illustration. Keep the recorded case intact.
+Website adoption can ship independently of the CLI.
 
 **Decision** — Is the employee recognizable at both sizes, and can a
 reader still understand every state with the artwork hidden?

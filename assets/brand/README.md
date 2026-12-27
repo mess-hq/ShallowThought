@@ -73,7 +73,8 @@ font, build-time artwork generator or runtime asset lookup.
 
 [Compare the same layout on paper.](proofs/terminal-light.png) The left
 column pairs the PNGs with text from the xterm.js capture on the right.
-The kit checks that the title, state and prompt match pixel for pixel.
+The kit samples the portraits and seal on both backgrounds and checks
+that the title, state and prompt match pixel for pixel.
 
 | Available space and display | Artwork |
 | --- | --- |
@@ -153,8 +154,9 @@ The three studies use distinct references.
 
 Shallow Thought owns the employee. The MESS website owns the
 [pinned sunburst](https://github.com/mess-hq/mess-hq.github.io/blob/df621b12066ff1f92f6fce963474b1226aff2315/assets/MESS-sunburst.svg).
-The local reference matches that revision exactly, dropping one extra
-trailing newline from the packet. See the existing [project license](../../LICENSE)
+The local SVG matches that revision and the BRAND.1a source byte for byte.
+The earlier BRAND.1 packet included one extra trailing newline.
+See the existing [project license](../../LICENSE)
 and [website license](https://github.com/mess-hq/mess-hq.github.io/blob/df621b12066ff1f92f6fce963474b1226aff2315/LICENSE)
 (Apache-2.0, including section 6 on trademarks). The packet supplies no
 separate art license or individual credits. This guide grants no new rights.

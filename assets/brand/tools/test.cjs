@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { copyFileSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { portrait, poses, hands } = require('../source/character.cjs');
+const { model, portrait, poses, hands } = require('../source/character.cjs');
+const paper = require('../source/on-paper.json');
 const { ids, validate, cells } = require('./grid.cjs');
 const { checkExports } = require('./export.cjs');
 const { layer, rgba } = require('./pixels.cjs');
@@ -135,6 +136,10 @@ function testArms() {
 }
 
 function testLandmarks() {
+  const diagram = structuredClone(model);
+  diagram.glass[2] = 35;
+  assert.throws(() => checkHardware(portrait(), diagram), /glass dimensions/);
+
   function hardware(mutate, reason) {
     const parts = portrait();
     mutate(parts);
@@ -235,16 +240,46 @@ function testExports(tmp, art) {
   console.log('Rejected missing, mis-sized, non-RGBA and stale exports');
 }
 
-// Check the finished sheets, including the clipping and placement of the
-// native art. Both 28 × 8 text areas must match apart from the 4 × 2 seal.
-function testLayouts() {
+// Sampling at the center of each half-unit also covers the receipt type
+// without relying on how a rasterizer rounds a boundary between samples.
+function checkArtwork(id, rows, palette, background, pixel) {
+  const native = rgba(portrait(id));
+  const scaled = n => Math.floor(n * 192 / 512);
+  for (let y = 2; y < 512; y += 4) {
+    for (let x = 2; x < 512; x += 4) {
+      const offset = (y * 512 + x) * 4;
+      const color = native[offset + 3] ? native.readUIntBE(offset, 3) : background;
+      assert.equal(pixel(80 + scaled(x), scaled(y)), color, id + ' native portrait');
+    }
+  }
+  assert.equal(pixel(560, 0), background, 'transparent seal corner');
+  assert.equal(pixel(584, 24), 0xffc16c, 'seal center');
+
+  // Each block half occupies 12 × 12 pixels. Check letter cells in the
+  // emulator buffer instead, since the glyph can cross either half.
+  for (const [y, row] of rows.entries()) {
+    for (const [x, key] of [...row].entries()) {
+      if (/[A-Z]/.test(rows[y - y % 2][x])) continue;
+      const color = key === '.' ? background : parseInt(palette[key].slice(1), 16);
+      assert.equal(pixel(692 + x * 12 + 6, y * 12 + 6), color, id + ' Unicode portrait');
+    }
+  }
+}
+
+// Both 28 × 8 text areas must match apart from the 4 × 2 seal.
+function testLayouts(art) {
   for (const mode of ['light', 'dark']) {
+    const palette = mode === 'light' ? { ...art.palette, ...paper } : art.palette;
+    const background = mode === 'light' ? 0xf6ebcf : 0x1b2323;
     const path = 'proofs/terminal-' + mode + '.png';
     const pixels = execFileSync('magick', [path, '-depth', '8', 'rgb:-'], { maxBuffer: 6_000_000 });
     assert.equal(pixels.length, 1360 * 1326 * 3, path);
     for (const [i, id] of ids.entries()) {
+      const top = 176 + i * 9 * 24;
+      const pixel = (x, y) => pixels.readUIntBE(((top + y) * 1360 + x) * 3, 3);
+      checkArtwork(id, art.frames[id], palette, background, pixel);
       for (let y = 0; y < 8 * 24; y++) {
-        const row = 176 + i * 9 * 24 + y;
+        const row = top + y;
         const strip = (x, w) => pixels.subarray((row * 1360 + x) * 3, (row * 1360 + x + w) * 3);
         const runs = y < 48 ? [[0, 19], [23, 5]] : [[0, 28]];
         for (const [start, width] of runs) {
@@ -255,7 +290,7 @@ function testLayouts() {
       }
     }
   }
-  console.log('Matched title, state and prompt pixels across all ten terminal pairs');
+  console.log('Matched portraits, seals, titles, states and prompts across all ten terminal pairs');
 }
 
 function testInputs(tmp, art) {
@@ -264,7 +299,7 @@ function testInputs(tmp, art) {
   testLandmarks();
   testComparisons();
   testExports(tmp, art);
-  testLayouts();
+  testLayouts(art);
 }
 
 module.exports = { testInputs };

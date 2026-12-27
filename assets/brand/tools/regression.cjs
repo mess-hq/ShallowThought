@@ -27,10 +27,18 @@ function outline(grid, part, x, y, w, h, cuts, leftPanel = false) {
   }
 }
 
-function checkHardware(layers) {
-  outline(layers.case, 'case', 8, 9, 48, 29, [5, 3, 2, 1, 1]);
-  outline(layers.glass, 'glass', 12, 13, 34, 21, [3, 1, 1]);
-  outline(layers.drive, 'drive', 16, 41, 32, 14, [2, 1]);
+function checkHardware(layers, diagram = model) {
+  // The housing derives the glass width from the front panel. Check the
+  // diagram labels and the neutral outlines against the same measurements.
+  for (const [part, bounds, cuts] of [
+    ['case', [8, 9, 48, 29], [5, 3, 2, 1, 1]],
+    ['glass', [12, 13, 34, 21], [3, 1, 1]],
+    ['drive', [16, 41, 32, 14], [2, 1]],
+  ]) {
+    assert.deepEqual(diagram[part], bounds, part + ' dimensions');
+    assert.deepEqual(diagram[part + 'Cuts'], cuts, part + ' corner steps');
+    outline(layers[part], part, ...bounds, cuts);
+  }
   assert.deepEqual(patch(layers.drive, 20, 47, 11, 2), ['kkkkkkkkkkk', 'kkkkkkkkkkk'], 'drive slot');
   assert.deepEqual(patch(layers.drive, 34, 45, 11, 7), Array(7).fill('vvmoomaamgg'), 'drive stripes');
   for (const y of [20, 23, 26]) assert.equal(layers.case[y].slice(53, 55).join(''), 'kk', 'right vents');
