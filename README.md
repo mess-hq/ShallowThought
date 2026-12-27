@@ -894,3 +894,5 @@ git worktree remove "$prior/c"
 See the [contributor guide](AGENTS.md) for engineering rules and checks, the
 [roadmap](ROADMAP.md) for the evidence each milestone requires, and the
 [Apache-2.0 license](LICENSE) for terms of use.
+
+See the [Ministry artwork guide](assets/brand/) for portraits, terminal grids and MESS attribution.
