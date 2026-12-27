@@ -3,62 +3,43 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { ids, exportPoses, checkExports } = require('./export.cjs');
-const { readArt, validate, cells } = require('./grid.cjs');
+const { exportPoses, checkExports } = require('./export.cjs');
+const { ids, readArt } = require('./grid.cjs');
+const { testInputs } = require('./test.cjs');
 
 process.chdir(join(__dirname, '..'));
 const art = readArt();
-const proofNames = ['illustrations', 'light', 'dark', 'mono', 'examples'];
+const proofNames = [
+  'illustrations', 'construction', 'registration', 'shoulders', 'heads', 'contacts', 'grids',
+  'terminal-light', 'terminal-dark', 'light', 'dark', 'mono', 'examples', 'text',
+];
 
 function manifest(root) {
-  checkExports(join(root, 'exports'));
-  const lines = ['path\tdimensions\tbytes\tsha256'];
-  function record(dir, path) {
+  checkExports(join(root, 'exports'), art);
+  assert.deepEqual(fs.readdirSync(join(root, 'proofs')).sort(),
+    proofNames.map(name => name + '.png').sort(), 'proof set');
+  const lines = ['path\tdimensions\tbytes\tsha256\ttransparency'];
+  function record(dir, path, transparency = '-') {
     const data = fs.readFileSync(join(dir, path));
     let size = '-';
     if (path.endsWith('.png')) size = data.readUInt32BE(16) + 'x' + data.readUInt32BE(20);
     if (path.endsWith('.svg')) size = data.toString().match(/viewBox="0 0 (\d+ \d+)"/)[1].replace(' ', 'x');
-    lines.push([path, size, data.length, createHash('sha256').update(data).digest('hex')].join('\t'));
+    lines.push([path, size, data.length, createHash('sha256').update(data).digest('hex'), transparency].join('\t'));
   }
   record('.', 'poses.json');
   for (const file of fs.readdirSync('source').sort()) record('.', 'source/' + file);
-  for (const id of ids) record(root, 'exports/' + id + '.png');
+  record('.', 'tools/baselines.json');
+  record('.', 'tools/level.json');
+  for (const id of ids) record(root, 'exports/' + id + '.png', 'binary');
+  record(root, 'exports/MESS-sunburst.png', 'graded');
+  record(root, 'exports/small-mark.svg', 'binary');
   for (const name of proofNames) record(root, 'proofs/' + name + '.png');
   return lines.join('\n') + '\n';
 }
 
-function testInputs(tmp) {
-  for (const [id, rows] of Object.entries({ ...art.frames, compact: art.compact })) {
-    for (const mono of [false, true]) {
-      const lines = cells(rows, mono && art.monoInk);
-      assert.equal(lines.length, id === 'compact' ? 6 : 8);
-      for (const line of lines) assert.equal(line.length, id === 'compact' ? 15 : 22);
-      if (id === 'inconclusive') {
-        const receipt = lines.slice(-2).map(line => line.map(c => c[0]).join('').replace(/[^A-Z]/g, ''));
-        assert.deepEqual(receipt, ['IT', 'DEPENDS']);
-      }
-    }
-  }
-
-  function rejects(name, mutate, reason) {
-    const copy = structuredClone(art);
-    mutate(copy);
-    assert.throws(() => validate(copy), reason, name);
-    console.log('Rejected ' + name);
-  }
-  rejects('short row', a => a.frames.idle[0] = '.'.repeat(21), /width/);
-  rejects('unknown color', a => delete a.palette.d, /palette/);
-  rejects('wrong letter', a => a.frames.inconclusive[12] = a.frames.inconclusive[12].replace('IT', 'IS'), /receipt/);
-  rejects('missing paper', a => a.frames.inconclusive[15] = '.'.repeat(22), /receipt/);
-  rejects('escape byte', a => a.compact[0] = '\x1b' + a.compact[0].slice(1), /printable ASCII/);
-  for (const id of ids.slice(1)) fs.copyFileSync('exports/' + id + '.png', join(tmp, id + '.png'));
-  assert.throws(() => checkExports(tmp), /export set/);
-  console.log('Rejected missing export');
-}
-
 async function build(root) {
   const { proofs } = require('./proofs.cjs');
-  exportPoses(join(root, 'exports'));
+  exportPoses(join(root, 'exports'), art);
   await proofs(root, art);
   return manifest(root);
 }
@@ -68,13 +49,13 @@ async function main(command) {
     fs.writeFileSync('manifest.tsv', await build('.'));
     return;
   }
-  if (command === 'export') return exportPoses('exports');
+  if (command === 'export') return exportPoses('exports', art);
   assert(['check', 'verify'].includes(command), 'Use check, export, build or verify');
   const expected = fs.readFileSync('manifest.tsv', 'utf8');
   assert.equal(manifest('.'), expected, 'committed assets differ from manifest');
   const tmp = fs.mkdtempSync(join(tmpdir(), 'brand-'));
   try {
-    testInputs(tmp);
+    testInputs(tmp, art);
     if (command === 'verify') {
       for (const dir of ['first', 'second']) {
         assert.equal(await build(join(tmp, dir)), expected, dir + ' build differs from manifest');
@@ -84,7 +65,7 @@ async function main(command) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  console.log('Validated five portraits, compact mark, proofs and manifest');
+  console.log('Validated five portraits and grids, Ministry seal, compact mark, proofs and manifest');
 }
 
 main(process.argv[2]);

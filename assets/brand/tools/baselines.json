@@ -1,0 +1,66 @@
+{
+  "revision": "a5c762649f3bb0e112e4457aa569d9c4886d294a",
+  "poses": {
+    "idle": {
+      "registered": "7b08198d8a118791e870d3376e25b4abad0b0de333ae72325469f2a2d19845d0",
+      "nonHead": "63a4cc9a2369e35c50b2544720373d409f391adef45b49d29d267229b14c1193",
+      "shoulders": [
+        1088,
+        1088
+      ],
+      "rgba": "0bc2eec9e80455f619f20d0ddb4f49a90a18a0bd3b67483f53f4a51d44b0bce3",
+      "headDelta": 25920,
+      "grid": "d1d56accf80c5d2b0731fca30709a0efbef900b86e0286b081d6b44bfbffd802"
+    },
+    "investigating": {
+      "registered": "15e76143e80f2a920ba1ea1834cb31df6f4aa3268ff832460660553bee1abd7f",
+      "nonHead": "3e81dd3a74fc217d8f602ddb812af0b5c5f6a1ce8c88de4a4146a29e9939adc9",
+      "shoulders": [
+        1024,
+        1088
+      ],
+      "rgba": "cc4fca27457864d6e4009b8c852ded5f3c2e10a2059d18610e3cb2f62ec9a699",
+      "headDelta": 27840,
+      "grid": "92cc37c857a9c76e3bbd5beb96693c575e1a7f2e43c4539b89e73cc521241298"
+    },
+    "reviewing": {
+      "registered": "49568599c6e37d2675faecfb0e8f5a5c9b51eed20c2e99d9b9c134787ae3da54",
+      "nonHead": "cb7281c01a60ea48638f42dfa2448b7e9696bc5a545107b3ac77a68d593aec3b",
+      "shoulders": [
+        1088,
+        1088
+      ],
+      "rgba": "033e51399fc534f040263c05b51ab455075519059813f738657799fd40ccfffd",
+      "headDelta": 37888,
+      "grid": "ebb015dacdc35276b5fb4af7661528e19a907d5110438a6be87af26aa0be3c65"
+    },
+    "concluded": {
+      "registered": "3b2cc2b01312b3b83c9427bc588ae9c99668f3e28ea3ca0f89521d19a4430241",
+      "nonHead": "9eefbc285a7e255a1349913dc4a2a630b62fbcea58a07673b1cfc23445dff47c",
+      "shoulders": [
+        1152,
+        1088
+      ],
+      "rgba": "d65e85225257823a573b8154d96000ed5f86c86381535b66323be9e721e4cd7d",
+      "headDelta": 32128,
+      "grid": "4ce62f3c8deba4eb8d55aa1b7196e9bad685e4cd0208cd3976913cc5672737e2"
+    },
+    "inconclusive": {
+      "registered": "ffc735c3582a2236de006d5dd6f93588cca5f1731cd8355ec28744a825730bd8",
+      "nonHead": "2e19ef95f05ad36d1b32eb9b97d12e7d8ae2d57e645399b60dc29a6d7f1bf7d8",
+      "shoulders": [
+        1088,
+        1088
+      ],
+      "rgba": "dbcb5aa238c38d106cddeea8302b47032d15d214943298738b8daa1b2dd5909c",
+      "headDelta": 3776,
+      "grid": "3241bf25475d78127dc60cd18b305584cf10d2bd2f6053dcd79cc9947701b541"
+    }
+  },
+  "fixed": "fbdbdaac1719fbb3931f6a0f707763755bb2f1c7b38233d56bd247d05e261d6a",
+  "compactSvg": "782fc6cbf0a2091b893083ddfd95aa1dd87735c7423281b346479fa6e7a05d68",
+  "seal": {
+    "source": "bdb421ae9b94ab651c8144a110b01b02c836dea3e448c56650d63898ca966f8a",
+    "rgba": "0abc667b22bbee8611179fc8ad28cac63d45dfedc8cebe1a99e1f839da517d2b"
+  }
+}
