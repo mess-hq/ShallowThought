@@ -10,7 +10,7 @@ use super::{
     },
     History,
     history::Binding,
-    validation::Authority,
+    validation::{Authority, GrantUse},
 };
 use crate::experiment::{
     definition::agents::{Cost, DraftSettings, Need},
@@ -114,6 +114,7 @@ impl Terms {
                 &basis,
                 settings,
                 issued_ms.ok_or_else(damaged)?,
+                GrantUse::Fresh,
             )?;
             (Some(authority), request)
         } else {
@@ -170,8 +171,14 @@ impl Terms {
         let redesign = self.stage == Stage::Design && history.design.is_some();
 
         let request = if let Some(saved) = &self.validation {
-            let (expected, request) =
-                Authority::derive(review, prior, basis, settings, saved.issued_ms)?;
+            let (expected, request) = Authority::derive(
+                review,
+                prior,
+                basis,
+                settings,
+                saved.issued_ms,
+                GrantUse::Recorded,
+            )?;
 
             if expected != *saved {
                 return Err(damaged());

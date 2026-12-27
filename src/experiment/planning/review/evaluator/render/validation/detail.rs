@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Admission, Assessment, Error, History, Proposed, Record};
+use super::{Admission, Assessment, Error, History, Proposed, Record, count};
 use crate::experiment::{
     controls::{Answer, State},
     escape::displayed,
@@ -87,8 +87,9 @@ pub(super) fn evidence(
     }
 
     lines.push(format!(
-        "Coverage · {} distinct inputs · {} handles",
-        result.distinct, result.total
+        "Coverage · {} · {} handles",
+        count(result.distinct, "distinct input"),
+        result.total
     ));
 
     if let Some(coverage) = &result.coverage {

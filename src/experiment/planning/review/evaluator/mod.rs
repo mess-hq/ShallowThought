@@ -251,10 +251,21 @@ impl Submission {
         }
 
         let inputs = &self.inputs;
+        let stage = inputs.stage();
         let need = inputs.need();
         let profile = &inputs.settings.profile;
 
-        let current = if inputs.stage() == Some(Stage::Validate) {
+        // An older client could offer a grant for an undersized suite.
+        // Check local eligibility before resolving its recipient.
+        if stage == Some(Stage::Validate)
+            && review.validation_action()? != Action::Preview(Stage::Validate)
+        {
+            return Err(invalid(
+                "no new control review is available. Type evaluator checks",
+            ));
+        }
+
+        let current = if stage == Some(Stage::Validate) {
             DraftSettings::load(home, db, review.draft())?
         } else {
             DraftSettings::confirmed(home, db, review.draft(), need, profile)?
@@ -263,7 +274,7 @@ impl Submission {
         let settings =
             inputs.settings_for(&current, &self.launch, OsStr::from_bytes(&self.path))?;
 
-        let (expected, request) = if let Some(stage) = inputs.stage() {
+        let (expected, request) = if let Some(stage) = stage {
             let issued = inputs
                 .generated
                 .as_ref()
@@ -290,7 +301,7 @@ impl Submission {
             ));
         }
 
-        if inputs.stage() != Some(Stage::Validate) {
+        if stage != Some(Stage::Validate) {
             current.pin(db)?;
         }
 

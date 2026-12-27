@@ -604,9 +604,16 @@ If the author gave different answers to identical observations, the whole
 suite is on hold. Type **`evaluator validation`** to see both claims
 privately. This costs no call.
 
-Otherwise type **`validate checks`** to preview one fresh reviewer for
-the entire proposal. You can do this once the control author succeeded
-and the owner settled the work, even if the evaluator is missing.
+Coverage needs at least **three distinct inputs**. If two of three cases
+repeat the same input, the suite cannot cover all three categories.
+`validate checks` explains the shortfall locally, before any login check
+or review offer. Use **`evaluator validation`** to inspect every case.
+Earlier reviews and possible charges remain visible. An incomplete review
+of a suite below this minimum cannot be retried.
+
+For eligible controls, type **`validate checks`** to preview one fresh
+reviewer for the entire proposal. You can do this once the control author
+succeeded and the owner settled the work, even if the evaluator is missing.
 Replacing only that evaluator later preserves the control review.
 
 1. Check the proposed agent, model, options, cost rating and deadline.
@@ -631,7 +638,7 @@ Replacing only that evaluator later preserves the control review.
 | --- | --- |
 | Controls on hold | Inspect the contradiction, disagreement, reported hint or missing coverage. Preserve the whole suite. No repeat vote is offered. |
 | Needs clarification | Check the reviewer’s question about the rule or intent. If requirements must change, withdraw, change the plan and review it again. |
-| Incomplete | Inspect the cause and possible charge. Resolve [outstanding work](#account-for-a-lost-call) first. Only a settled, current proposal can receive another call under a fresh code. |
+| Incomplete | Inspect the cause and possible charge. Resolve [outstanding work](#account-for-a-lost-call) first. Only a settled, current proposal with enough distinct inputs can receive another call under a fresh code. |
 | Corroborated for these cases | Keep the candidates. Check open collector duties and the limits on inference. Shared errors remain possible. |
 
 A supported `blocked` check is an answer about missing observations.

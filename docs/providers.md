@@ -611,9 +611,19 @@ in verified history. It works after a control-only replacement. Missing,
 withdrawn, superseded, damaged or unsettled work cannot authorize a call.
 The [decision function](../src/experiment/planning/review/evaluator/generated/validation/compare.rs)
 compares exact canonical inputs under that contract, preserving row and list
-order, types, IDs and missing fields. Contradictory normalized proposals
-hold the entire suite locally. Equivalent duplicates keep every handle and
-count once for coverage.
+order, types, IDs and missing fields. It checks for contradictory answers
+first and holds the entire suite if it finds any. Equivalent duplicates
+keep every handle and count once for coverage. Each distinct input can
+support only one of the
+[required categories](../src/experiment/planning/review/evaluator/generated/validation/coverage.rs).
+Fewer than three distinct inputs cause a local hold before profile selection,
+confirmation or login. Three distinct inputs alone do not establish
+coverage. Only the reviewer assigns categories.
+
+The owner checks this minimum again before admitting a new grant. Replay
+verifies earlier v4 grants under their original rules, keeping each result,
+receipt and possible charge. An incomplete review of an undersized suite
+stays in the history and cannot authorize another attempt.
 
 **One disclosure.** `evaluation-control-review-v1` grants one independent
 reviewer call, in a fresh read-only workspace and session, with the same

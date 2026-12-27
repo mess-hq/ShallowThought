@@ -4,6 +4,7 @@
 mod admission;
 mod authority;
 mod decisions;
+mod eligibility;
 
 use super::*;
 use crate::experiment::{

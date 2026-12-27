@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::super::super::{Inputs, Preview, journal};
-use super::super::{Stage, Terms};
+use super::super::{Action, Stage, Terms};
 use super::{Basis, Error, Record, Review, invalid};
 use crate::experiment::{
     definition::agents::{DraftSettings, Seat},
@@ -19,7 +19,15 @@ use crate::experiment::{
 };
 
 impl Preview {
-    pub fn validation(review: &Review, home: &Path, choice: Option<&str>) -> Result<Self, Error> {
+    pub fn validation(
+        review: &Review,
+        home: &Path,
+        choice: Option<&str>,
+    ) -> Result<Option<Self>, Error> {
+        if review.validation_action()? != Action::Preview(Stage::Validate) {
+            return Ok(None);
+        }
+
         let basis = review.preparation_basis()?;
         let db = planning::open(home)?;
         let path = process::search_path();
@@ -65,7 +73,7 @@ impl Preview {
                 (name, display)
             })
             .collect();
-        Ok(preview)
+        Ok(Some(preview))
     }
 
     pub(in super::super::super) fn freeze_validation(

@@ -39,8 +39,6 @@ impl Review {
             lines.extend(consequence(&assessment));
         }
 
-        let pending = assessment.decision == Decision::Pending;
-
         if part == Part::Validation {
             lines.extend(detail::evidence(history, &proposal, &assessment)?);
         }
@@ -61,13 +59,13 @@ impl Review {
             }
         }
 
-        lines.extend(self.progress(record, history, prefix, pending));
-        let next = self.validation_next(record, assessment.decision);
+        lines.extend(self.progress(record, history, prefix, Some(&assessment)));
+        let next = self.validation_next(record, &assessment);
         lines.push(format!("Next              {next}"));
         Ok(lines.join("\n"))
     }
 
-    fn validation_next(&self, record: &Record, decision: Decision) -> &'static str {
+    fn validation_next(&self, record: &Record, assessment: &Assessment) -> &'static str {
         if self
             .preparation(None)
             .is_none_or(|last| last.inputs.id != record.inputs.id)
@@ -77,38 +75,45 @@ impl Review {
             return self.checks_next(record);
         }
 
-        if decision.can_request() {
-            if self.validation_action().is_err() {
-                return "Type validate checks to inspect the blocker. No call without a fresh code.";
-            }
+        let missing_evaluator = matches!(
+            self.checks_action(false),
+            Ok(Action::Preview(Stage::Evaluator))
+        );
 
-            if matches!(
-                self.checks_action(false),
-                Ok(Action::Preview(Stage::Evaluator))
-            ) {
-                return "Type validate checks to preview an independent review. Type prepare checks to preview only the missing evaluator author.";
-            }
-
-            return if decision == Decision::Incomplete {
-                "Type evaluator validation for details. Type validate checks to preview a fresh one-call review."
-            } else {
-                "Type validate checks to preview one independent review call."
-            };
+        if assessment.can_request() {
+            return self.review_offer(assessment.decision, missing_evaluator);
         }
 
-        match decision {
+        match assessment.decision {
+            Decision::Pending | Decision::Incomplete if missing_evaluator => {
+                "Type evaluator validation to inspect the proposed cases. Type prepare checks to preview only the missing evaluator author."
+            }
+            Decision::Pending | Decision::Incomplete => {
+                "Type evaluator validation to inspect the proposed cases."
+            }
             Decision::Clarification => {
                 "Type evaluator validation to inspect the question about intent. Withdraw and revise the plan if requirements change."
             }
-            Decision::Corroborated
-                if matches!(
-                    self.checks_action(false),
-                    Ok(Action::Preview(Stage::Evaluator))
-                ) =>
-            {
+            Decision::Corroborated if missing_evaluator => {
                 "Type prepare checks to preview only the missing evaluator author. Type evaluator validation to inspect the evidence."
             }
             _ => "Type evaluator validation to inspect the evidence privately.",
+        }
+    }
+
+    fn review_offer(&self, decision: Decision, missing_evaluator: bool) -> &'static str {
+        if self.validation_action().is_err() {
+            return "Type validate checks to inspect the blocker. No call without a fresh code.";
+        }
+
+        if missing_evaluator {
+            return "Type validate checks to preview an independent review. Type prepare checks to preview only the missing evaluator author.";
+        }
+
+        if decision == Decision::Incomplete {
+            "Type evaluator validation for details. Type validate checks to preview a fresh one-call review."
+        } else {
+            "Type validate checks to preview one independent review call."
         }
     }
 }
@@ -118,7 +123,8 @@ fn consequence(result: &Assessment) -> Vec<String> {
     let agreed = n - result.disputed;
 
     let mut lines = match result.decision {
-        Decision::Pending => return Vec::new(),
+        Decision::Pending if result.can_request() => return Vec::new(),
+        Decision::Pending => Vec::new(),
         Decision::Contradiction => vec![
             "Controls on hold · contradictory claims for identical inputs · 0 review calls".into(),
         ],
@@ -143,6 +149,23 @@ fn consequence(result: &Assessment) -> Vec<String> {
             vec!["Incomplete · no timely, usable independent answer for this suite.".into()]
         }
     };
+
+    if let Some(minimum) = result.unmet_input_minimum() {
+        let inputs = count(result.distinct, "distinct input");
+
+        let status = if result.decision == Decision::Incomplete {
+            "No further review available."
+        } else {
+            "No review requested."
+        };
+
+        lines.push(format!(
+            "Controls on hold · {inputs} across {n} proposed cases"
+        ));
+        lines.push(format!(
+            "Coverage requires at least {minimum} distinct inputs. {status}"
+        ));
+    }
 
     if let Some(first) = result.differences.first() {
         lines.push(format!(
@@ -176,7 +199,11 @@ fn risk(prefix: &[Record], review: &Record) -> Vec<String> {
     )]
 }
 
-pub(super) fn work(prefix: &[Record], selected: &Record) -> String {
+pub(super) fn work(
+    prefix: &[Record],
+    selected: &Record,
+    assessment: Option<&Assessment>,
+) -> String {
     let mut authors = 0;
     let mut reviews = None;
 
@@ -192,6 +219,8 @@ pub(super) fn work(prefix: &[Record], selected: &Record) -> String {
 
     if let Some(n) = reviews {
         work.push_str(&format!(" · {}", count(n, "review call")));
+    } else if assessment.is_some_and(|a| a.unmet_input_minimum().is_some()) {
+        work.push_str(" · 0 review calls");
     }
 
     work

@@ -219,6 +219,7 @@ class Separation(Case):
     def test_decisions_reopen_without_another_offer(self):
         for mode, result, detail in (
             ("equivalent", "5 of 5 cases agree", "4 distinct inputs · 5 handles"),
+            ("three-inputs", GOOD, "3 distinct inputs · 4 handles"),
             ("sparse", "insufficient coverage", "no support for ambiguous or missing evidence"),
             ("wrong-quantity", WRONG, "sequence · quantities"),
             ("different-citations", WRONG, "sequence · citations"),
@@ -237,12 +238,71 @@ class Separation(Case):
                     view = window.enter(action, result)
                     self.assertNotIn("to allow", view)
                 self.assertEqual(self.spent(), (1, 0))
+                self.assertEqual(len(list(self.lab.login.glob("*.launch"))), 1)
                 self.assertEqual(len(self.rows()), 3)
                 window.close()
                 self.lab.stop()
 
 
 class Consent(Case):
+    def test_too_few_distinct_inputs_hold_before_any_review(self):
+        for mode, distinct in (("one-input", 1), ("two-inputs", 2), ("two-conflict", 2)):
+            with self.subTest(mode=mode):
+                window = self.ready(mode)
+                lab = self.lab
+                original = self.rows()
+                cases = suite(self.pair)
+                self.assertEqual(len(original), 2)
+                self.assertEqual(len(cases), 3)
+                self.assertEqual(len({canonical(c["input"]) for c in cases}), distinct)
+                if mode == "two-inputs":
+                    self.assertEqual([c["id"] for c in cases], ["boundary", "loss", "duplicate"])
+                    self.assertEqual(cases[0], dict(cases[2], id="boundary"))
+                summary, private = self.check_local_hold(window, mode, distinct)
+                self.assertEqual(self.spent(), (0, 0))
+                self.assertEqual(list(lab.login.iterdir()), [])
+                self.assertEqual(self.rows(), original)
+                offline(lab, window)
+                before = lab.database.read_bytes()
+                for _ in range(2):
+                    back = self.reopen()
+                    self.assertEqual(self.check_local_hold(back, mode, distinct), (summary, private))
+                    back.close()
+                    self.assertEqual(lab.database.read_bytes(), before)
+                    self.assertEqual(list(lab.home.iterdir()), [lab.database])
+                    self.assertEqual(self.spent(), (0, 0))
+
+    def check_local_hold(self, window, mode, distinct):
+        inputs = "1 distinct input" if distinct == 1 else "2 distinct inputs"
+        label = (DUPLICATE if mode == "two-conflict"
+                 else f"Controls on hold · {inputs} across 3 proposed cases")
+        for action in ("validate checks", "prepare checks", "evaluator checks"):
+            summary = window.enter(action, label)
+            for hidden in ("to allow", "validate checks to preview", "validation pending",
+                           " · validate checks", "1 model call", "Independent control reviewer",
+                           "cases agree", "Coverage gap", "record-0", "CONTROL_ONLY",
+                           "author case", "7,7,9"):
+                self.assertNotIn(hidden, summary)
+            self.assertIn("Type evaluator validation", summary)
+            self.assertIn("Qualification unavailable", summary)
+            if mode != "two-conflict":
+                self.assertIn("Coverage requires at least 3 distinct inputs. No review requested.", summary)
+                self.assertIn("3 authoring calls · 0 review calls · 0 builds · 0 trials", summary)
+        private = self.private(window)
+        self.assertIn("No independent review recorded", private)
+        self.assertNotIn("Reviewer category", private)
+        self.assertEqual(private.count(" · author case "), 3)
+        for handle, name in self.pair["products"]["proposed"]["mapping"].items():
+            self.assertIn(f"{handle} · author case {name}", private)
+        if mode == "two-conflict":
+            self.assertNotIn("Coverage requires", private)
+            self.assertIn("second author claim", private)
+            self.assertIn("sequence · author holds · 3 IDs", private)
+            self.assertIn("sequence · author fails · 3 IDs", private)
+        self.assertEqual(quoted(window.enter("evaluator blind", BLIND), BLIND), self.public)
+        self.assertNotIn("author case", window.enter("evaluator 1 validation", "No verified"))
+        return summary, private
+
     def test_complete_answer_cannot_fit_and_no_call_is_offered(self):
         # The two narrow failures need 32,773 bytes. Removing two characters from
         # one check name saves 64 bytes across 16 answers and their support.
@@ -394,6 +454,28 @@ class Consent(Case):
 
 
 class History(Case):
+    def test_local_hold_preserves_missing_evaluator_recovery(self):
+        window = self.fresh()
+        lab = self.lab
+        design(window, self.proposal)
+        lab.mode("two-inputs")
+        lab.mode("fail-evaluator", SOL)
+        self.pair = author(window, self.proposal)
+        self.assertIsNone(self.pair["draft"])
+        self.separate(window)
+        view = window.enter("validate checks", "2 distinct inputs across 3 proposed cases")
+        self.assertIn("missing evaluator author", view)
+        self.assertEqual(self.spent(), (0, 0))
+        lab.install()
+        lab.mode("ok")
+        grant(window, window.enter("prepare checks", "allow only this one replacement call"))
+        self.assertTrue(self.saved()["draft"])
+        self.assertEqual([call["role"] for call in lab.calls()], ["evaluator"])
+        self.assertEqual(self.rows()[1][1], self.pair)
+        view = window.enter("validate checks", "4 authoring calls · 0 review calls")
+        self.assertNotIn("to allow", view)
+        self.assertEqual(self.spent(), (1, 0))
+
     def test_control_only_retry_is_the_authority_and_all_models_are_disclosed(self):
         window = self.ready("bad-target")
         self.assertTrue(self.pair["draft"])

@@ -13,7 +13,7 @@ use super::super::{
 use super::{Blind, History, Proposed, design::Guide, prose};
 
 pub use admission::{Admission, Category, Derivation, Issue};
-pub use authority::Authority;
+pub use authority::{Authority, GrantUse};
 pub use compare::{Assessment, Decision};
 pub use coverage::{Coverage, Support};
 pub use recipient::{overlaps, settings};

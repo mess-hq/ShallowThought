@@ -48,6 +48,16 @@ def page_controls(request, interface, mode):
     if mode == "change-pages":
         rows = cases[2]["input"]["observations"]
         rows[1][ids], rows[2][ids] = [7, 7], [9]
+    if mode in ("one-input", "two-inputs", "two-conflict", "three-inputs"):
+        boundary, loss, _, uncertain = cases
+        duplicate = dict(deepcopy(boundary), id="duplicate")
+        cases = [boundary, loss, duplicate]
+        if mode == "one-input":
+            cases[1] = dict(deepcopy(boundary), id="another")
+        if mode == "two-conflict":
+            duplicate["expected"][1]["state"] = "fails"
+        if mode == "three-inputs":
+            cases.append(uncertain)
     if mode in ("contradiction", "equivalent"):
         duplicate = deepcopy(cases[2])
         duplicate.update(id="duplicate", reason="SECOND_PRIVATE", target="delivery")

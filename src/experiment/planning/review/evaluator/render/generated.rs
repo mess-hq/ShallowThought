@@ -7,6 +7,7 @@ use super::{
         contract::Validation,
         generated::{self, Product},
         record::damaged,
+        validation::{Assessment, Decision},
     },
     Part, Record, Review, Stage, diagnostic, validation,
 };
@@ -73,7 +74,7 @@ impl Review {
                     None => "No proposed controls received for this interface.".into(),
                 });
             }
-            _ => lines.extend(self.progress(record, &history, prefix, false)),
+            _ => lines.extend(self.progress(record, &history, prefix, None)),
         }
 
         lines.join("\n")
@@ -95,8 +96,10 @@ impl Review {
         record: &Record,
         history: &History<'_>,
         prefix: &[Record],
-        pending: bool,
+        assessment: Option<&Assessment>,
     ) -> Vec<String> {
+        let pending =
+            assessment.is_some_and(|a| a.decision == Decision::Pending && a.can_request());
         let decided = history.controls.is_some() && !pending;
         let mut lines = Vec::new();
 
@@ -149,7 +152,7 @@ impl Review {
             ));
         }
 
-        let work = validation::work(prefix, record);
+        let work = validation::work(prefix, record, assessment);
         lines.push(format!("Work              {work} · 0 builds · 0 trials"));
         lines.push("Counts possible deliveries for this approval. Billed amount unknown.".into());
 

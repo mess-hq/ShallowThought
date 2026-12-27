@@ -11,6 +11,11 @@ use crate::experiment::planning::{Settings, digest, hash};
 
 const PREVIEW_MS: u64 = 300_000;
 
+pub enum GrantUse {
+    Fresh,
+    Recorded,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Authority {
@@ -32,16 +37,22 @@ impl Authority {
         basis: &Basis,
         settings: &Settings,
         issued_ms: u64,
+        usage: GrantUse,
     ) -> Result<(Self, Request), Error> {
         let history = History::of(prior, basis);
         let proposal = history.proposal(review)?;
+        let assessment = Assessment::derive(&history, &proposal)?;
 
-        if !Assessment::derive(&history, &proposal)?
-            .decision
-            .can_request()
-        {
+        // A v4 grant could predate the input minimum. Verify every original
+        // condition without applying today's spending rule to past work.
+        let eligible = match usage {
+            GrantUse::Fresh => assessment.can_request(),
+            GrantUse::Recorded => assessment.decision.unresolved(),
+        };
+
+        if !eligible {
             return Err(invalid(
-                "these controls already have a decision. Type evaluator checks",
+                "no new control review is available. Type evaluator checks",
             ));
         }
 
@@ -97,17 +108,14 @@ impl History<'_> {
 }
 
 impl Review {
-    /// A local contradiction or a settled decision never needs a provider,
+    /// A local hold or a settled decision never needs a provider,
     /// even if the author's profile no longer exists on this machine.
     pub fn validation_action(&self) -> Result<Action, Error> {
         let basis = self.preparation_basis()?;
         let history = History::of(&self.preparations.list, &basis);
         let proposal = history.proposal(self)?;
 
-        if !Assessment::derive(&history, &proposal)?
-            .decision
-            .can_request()
-        {
+        if !Assessment::derive(&history, &proposal)?.can_request() {
             return Ok(Action::Read);
         }
 

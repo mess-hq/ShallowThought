@@ -38,18 +38,12 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
     }
 
     pub(super) fn validate_checks(&mut self, review: &Review) -> Step<String> {
-        match review.validation_action() {
-            Ok(Action::Read) => return Ok(review.evaluator(None, Part::Checks)),
-            Ok(Action::Preview(Stage::Validate)) => {}
-            Err(error) => return Ok(problem("Control review unavailable", &error)),
-            _ => return Ok(UNAVAILABLE.into()),
-        }
-
         let mut choice = None;
 
         loop {
             let preview = match Preview::validation(review, &self.library.home, choice.as_deref()) {
-                Ok(preview) => preview,
+                Ok(Some(preview)) => preview,
+                Ok(None) => return Ok(review.evaluator(None, Part::Checks)),
                 Err(error) => return Ok(problem("Control review unavailable", &error)),
             };
 

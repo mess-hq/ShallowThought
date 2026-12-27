@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Admission, Coverage, Error, History, Issue, Proposed, damaged};
+use super::{Admission, Coverage, Error, History, Issue, Proposed, coverage::CATEGORIES, damaged};
 use crate::experiment::controls::{Answer, Answers};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,7 +19,7 @@ pub enum Decision {
 }
 
 impl Decision {
-    pub fn can_request(self) -> bool {
+    pub(super) fn unresolved(self) -> bool {
         matches!(self, Self::Pending | Self::Incomplete)
     }
 }
@@ -152,6 +152,17 @@ impl Assessment {
             _ => Decision::Incomplete,
         };
         Ok(result)
+    }
+
+    /// Each canonical input can support at most one category. This limits
+    /// new work without replacing a contradiction or a recorded verdict.
+    pub fn unmet_input_minimum(&self) -> Option<usize> {
+        let minimum = CATEGORIES.len();
+        (self.decision.unresolved() && self.distinct < minimum).then_some(minimum)
+    }
+
+    pub fn can_request(&self) -> bool {
+        self.decision.unresolved() && self.unmet_input_minimum().is_none()
     }
 
     fn compare(

@@ -34,6 +34,8 @@ def event(kind, **fields):
 def serve():
     claude = Path(sys.argv[0]).name == "claude"
     home = Path(os.environ["CLAUDE_CONFIG_DIR" if claude else "CODEX_HOME"])
+    # Count starts even if the client never gets a prompt or a login request.
+    capture(home, "launch", b"")
     args = sys.argv[1:]
     raw = sys.stdin.buffer.read()
     if claude and args[-3:] == ["auth", "status", "--json"]:
