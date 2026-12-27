@@ -1,0 +1,577 @@
+{
+  "plan": {
+    "version": 2,
+    "origin": "Linux",
+    "observation_id": "3f84224e63dc74df2933648ce0c5e457d16c0edd8762c49542f82b39cc4471c4",
+    "build": {
+      "revision": "d71d468646758c0a4fc537060d208a6d03f1f713",
+      "rustc": "rustc 1.100.1",
+      "executable_sha256": "52b6c8cdf33884c51d959021fbf342266a42db0d83769f707527beae204d83cb"
+    },
+    "kernel": "6.12.122+deb13-cloud-arm64",
+    "arch": "aarch64",
+    "policy": {
+      "fixture_sha256": "b588a596e284d419bdfe717f8064dd414863a2fa00654d51c5dd857c76193cfc",
+      "memory_bytes": 67108864,
+      "minimum_headroom_bytes": 134217728,
+      "memory_case_max": 33554432,
+      "memory_case_demand": 50331648,
+      "memory_case_expected": "fresh local max, oom and one oom_kill, SIGKILL without rescue",
+      "swap_bytes": 0,
+      "tasks": 4,
+      "cpu_max": "50000 100000",
+      "scratch_bytes": 1048576,
+      "output_bytes_per_stream": 4096,
+      "cpu_us": 400000,
+      "wall_us": 2500000,
+      "stop_cpu_us": 200000,
+      "stop_wall_us": 1500000
+    },
+    "preflight": {
+      "linux": true,
+      "cgroup_v2": true,
+      "read_only": false,
+      "own_leaf": true,
+      "create_sibling": true,
+      "migrate": true,
+      "memory": true,
+      "cpu": true,
+      "pids": true,
+      "leaf_interfaces": true,
+      "memory_headroom": true,
+      "user_namespace": true,
+      "mount_namespace": true,
+      "tmpfs": true,
+      "subreaper_query": true,
+      "unshare": true,
+      "mount": true,
+      "umount": true
+    }
+  },
+  "attempts": [
+    {
+      "case": "Healthy",
+      "origin": "Linux",
+      "attempt_id": "bdd562c0122db2980800c3abd69b5208b0ed7514220ee5ac538db3e59595d9a1"
+    },
+    {
+      "case": {
+        "Busy": "Before"
+      },
+      "origin": "Linux",
+      "attempt_id": "3fb8f4c7e5318ad3a65d6261bbd4b94573641e284175d067641cb28d67f5cf66"
+    },
+    {
+      "case": {
+        "Busy": "After"
+      },
+      "origin": "Linux",
+      "attempt_id": "c2a395d61b2d7ad2cd70471aca2fb3b7f67be5f7752fa172b956b0d60c14d08d"
+    },
+    {
+      "case": {
+        "Idle": "Before"
+      },
+      "origin": "Linux",
+      "attempt_id": "d66221753ce6227b34bb752f21413313bd5f3c9c3aaaae6c4a104162a1841cc8"
+    },
+    {
+      "case": {
+        "Idle": "After"
+      },
+      "origin": "Linux",
+      "attempt_id": "2e5790a0b2877cf1197e6f270e758d89fbbce8da80cc1fb0cc4d92f71f6e2b87"
+    },
+    {
+      "case": {
+        "Memory": "Before"
+      },
+      "origin": "Linux",
+      "attempt_id": "8d993089cc42766340fe8ee3ea1eb8007c06b985df6626d13483254436ffcf99"
+    },
+    {
+      "case": {
+        "Memory": "After"
+      },
+      "origin": "Linux",
+      "attempt_id": "2d1eb12e587799646ed90fa4170803065c59773db0c46834cd4cbca07b348d05"
+    }
+  ],
+  "rechecked": {
+    "linux": true,
+    "cgroup_v2": true,
+    "read_only": false,
+    "own_leaf": true,
+    "create_sibling": true,
+    "migrate": true,
+    "memory": true,
+    "cpu": true,
+    "pids": true,
+    "leaf_interfaces": true,
+    "memory_headroom": true,
+    "user_namespace": true,
+    "mount_namespace": true,
+    "tmpfs": true,
+    "subreaper_query": true,
+    "unshare": true,
+    "mount": true,
+    "umount": true
+  },
+  "rows": [
+    {
+      "ticket": {
+        "case": "Healthy",
+        "origin": "Linux",
+        "attempt_id": "bdd562c0122db2980800c3abd69b5208b0ed7514220ee5ac538db3e59595d9a1"
+      },
+      "events": [
+        {
+          "event": {
+            "Controls": {
+              "memory_max": 67108864,
+              "swap_max": 0,
+              "pids_max": 4,
+              "cpu_max": "50000 100000",
+              "tmpfs_bytes": 1048576,
+              "tmpfs_inodes": 8
+            }
+          },
+          "sha256": "f435668fa7c83557fa36fb437ee63f8ffef460d75d559be8ae4a5c82dbb1512b"
+        },
+        {
+          "event": {
+            "Armed": {
+              "wall_us": 2364,
+              "cpu_us": 0,
+              "memory_peak": 0,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 0,
+              "tasks": 0,
+              "peak_tasks": 0,
+              "populated": 0,
+              "members": []
+            }
+          },
+          "sha256": "165f6ebe63d183ace8ba49bbd72247f818a1e13e9e88d021930a1da4d1970d9c"
+        },
+        {
+          "event": "Dispatched",
+          "sha256": "d5f5b2d472afaca7c0a33363835b5cdb32bb173e8a7a5a94ddac06778f16bfa0"
+        },
+        {
+          "event": {
+            "Spawned": 5293
+          },
+          "sha256": "420398e1a543fbee0f521b960ae1243909d0be6f6d96320fe774311546a73fad"
+        },
+        {
+          "event": {
+            "Verified": 5293
+          },
+          "sha256": "27df7e684fe9719a667170bda5e2a820d2fe2b62a7ed36c7b67bed5ee9df7f72"
+        },
+        {
+          "event": "Released",
+          "sha256": "ee7d3547793a2f3ffe74e11c24fa2d95ada5fd56d2f0eabba6d4a7802550d66e"
+        },
+        {
+          "event": {
+            "Checkpoint": {
+              "started": true
+            }
+          },
+          "sha256": "23c7f3dc78856cef23e4cc983b20d6be015c0e320aca1065489f4405de13f3f1"
+        },
+        {
+          "event": {
+            "Before": {
+              "wall_us": 33966,
+              "cpu_us": 2048,
+              "memory_peak": 10477568,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 524288,
+              "tasks": 2,
+              "peak_tasks": 2,
+              "populated": 1,
+              "members": [
+                5293
+              ]
+            }
+          },
+          "sha256": "e07d4043d6ef9ea577d2639130989e02f70811ee2cb5ee2ce7446473cf2628b8"
+        },
+        {
+          "event": "OwnerClosedPipe",
+          "sha256": "c57c3db548b4848659d0c4a32994e2aebdf92cfd4f922ec7804d1df4c45ff3a7"
+        },
+        {
+          "event": {
+            "After": {
+              "wall_us": 34851,
+              "cpu_us": 2847,
+              "memory_peak": 19423232,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 1048576,
+              "tasks": 2,
+              "peak_tasks": 2,
+              "populated": 1,
+              "members": [
+                5293
+              ]
+            }
+          },
+          "sha256": "0393fdaa36e1fb4a2593db6fe95c36d9a3efdb23cc66e748944ecc320a6bb169"
+        },
+        {
+          "event": "Finish",
+          "sha256": "8a6ae75335b7f6e27cc6a486e259222778beda1de0afb6ce329b891e8aaae514"
+        },
+        {
+          "event": {
+            "Reaped": {
+              "group": 5293,
+              "exit": {
+                "Code": 0
+              }
+            }
+          },
+          "sha256": "622c7218d2ff7ceeefa694d6c9e65e90a4a815903731d63ed2e62a0894950211"
+        },
+        {
+          "event": {
+            "OwnerExited": {
+              "Code": 0
+            }
+          },
+          "sha256": "56b19ab5c384c3bb733266a37d96f728ca42391219cb82afcb331eadb806935c"
+        },
+        {
+          "event": "NoChildren",
+          "sha256": "696c246fd82c8d0df4116694107710099adc23c01476750bf6136f9d3d6cf925"
+        },
+        {
+          "event": {
+            "Final": {
+              "wall_us": 41249,
+              "cpu_us": 3244,
+              "memory_peak": 19447808,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 1048576,
+              "tasks": 0,
+              "peak_tasks": 2,
+              "populated": 0,
+              "members": []
+            }
+          },
+          "sha256": "ccdd1f853e022f27b7a24458c7d2537e657fbd787a62758fb556abbe3b383238"
+        },
+        {
+          "event": {
+            "Output": {
+              "stdout_bytes": 429,
+              "stderr_bytes": 66
+            }
+          },
+          "sha256": "25d31813784f2eceec86a68804a21285bb3bba39b0fbeb0b6f74ec6c6b8e4f57"
+        },
+        {
+          "event": {
+            "Reopened": {
+              "attempt_id": "bdd562c0122db2980800c3abd69b5208b0ed7514220ee5ac538db3e59595d9a1",
+              "groups": [
+                5293
+              ],
+              "receipt": {
+                "Completed": {
+                  "ticket": {
+                    "case": "Healthy",
+                    "origin": "Linux",
+                    "attempt_id": "bdd562c0122db2980800c3abd69b5208b0ed7514220ee5ac538db3e59595d9a1"
+                  },
+                  "group": 5293,
+                  "exit_code": 0
+                }
+              },
+              "new_work_held": true
+            }
+          },
+          "sha256": "33629cb4a3646b2b6db0be905772e63f42805395e62eae3cb0791cdf054a4750"
+        },
+        {
+          "event": {
+            "Reopened": {
+              "attempt_id": "bdd562c0122db2980800c3abd69b5208b0ed7514220ee5ac538db3e59595d9a1",
+              "groups": [
+                5293
+              ],
+              "receipt": {
+                "Completed": {
+                  "ticket": {
+                    "case": "Healthy",
+                    "origin": "Linux",
+                    "attempt_id": "bdd562c0122db2980800c3abd69b5208b0ed7514220ee5ac538db3e59595d9a1"
+                  },
+                  "group": 5293,
+                  "exit_code": 0
+                }
+              },
+              "new_work_held": true
+            }
+          },
+          "sha256": "a4815f6682aa4e317b0a214e175e30d760924bd9ed6152adf76c9be3dab0cf03"
+        },
+        {
+          "event": "GroupRemoved",
+          "sha256": "c4abd4e53416d3fffb58bf2d903066696785bc34827a3e07ab84d5839c3a09da"
+        },
+        {
+          "event": "TreeRemoved",
+          "sha256": "f819f8289fb8d1c62fc80b069ad4a51e0f8f3abd7352b88dfbe19f02ac3868e7"
+        }
+      ]
+    },
+    {
+      "ticket": {
+        "case": {
+          "Busy": "Before"
+        },
+        "origin": "Linux",
+        "attempt_id": "3fb8f4c7e5318ad3a65d6261bbd4b94573641e284175d067641cb28d67f5cf66"
+      },
+      "events": [
+        {
+          "event": {
+            "Controls": {
+              "memory_max": 67108864,
+              "swap_max": 0,
+              "pids_max": 4,
+              "cpu_max": "50000 100000",
+              "tmpfs_bytes": 1048576,
+              "tmpfs_inodes": 8
+            }
+          },
+          "sha256": "1a12d75a39a440b6b54077e206b394d8d61ca3ce6998e547f2bc8aa48d4bc9d3"
+        },
+        {
+          "event": {
+            "Armed": {
+              "wall_us": 3595,
+              "cpu_us": 0,
+              "memory_peak": 0,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 0,
+              "tasks": 0,
+              "peak_tasks": 0,
+              "populated": 0,
+              "members": []
+            }
+          },
+          "sha256": "bae469716c55719fc18fd8f5f2b29219c4a2e76d939fd748a99bf9d151a5166c"
+        },
+        {
+          "event": "Dispatched",
+          "sha256": "d02a93da4048d2c6452df39bdba70f464ee6e44feb74c4f926eb9eb22ac36b5f"
+        },
+        {
+          "event": {
+            "Spawned": 5301
+          },
+          "sha256": "9ac81a3bb2740040e00c52b2da66a6fa491c61b3a6dc30cb62c9cc207fada122"
+        },
+        {
+          "event": {
+            "Verified": 5301
+          },
+          "sha256": "774b6f648ee3a242a0e273715543fa4e899c503f44ed7e413c923f6becbb55e6"
+        },
+        {
+          "event": "Released",
+          "sha256": "b74b84001b2b0a917274b0690e8976b69b4f0e5c488e23073f348e9f22352cc7"
+        },
+        {
+          "event": {
+            "Checkpoint": {
+              "started": false
+            }
+          },
+          "sha256": "617d0149ac6327b2da186d48043abcd045da6f8e2011819351fe87bd0b673b73"
+        },
+        {
+          "event": {
+            "Before": {
+              "wall_us": 38575,
+              "cpu_us": 2140,
+              "memory_peak": 10432512,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 524288,
+              "tasks": 2,
+              "peak_tasks": 2,
+              "populated": 1,
+              "members": [
+                5301
+              ]
+            }
+          },
+          "sha256": "1034de9d971d3930d84a31db6e3a8ac6c1c61190f9cb31ed5d8b0714624147f3"
+        },
+        {
+          "event": {
+            "OwnerExited": {
+              "Signal": 9
+            }
+          },
+          "sha256": "03e8716e034dd5e5b8ac1f8a2f6abef214645bd80959211aa61df84418f36d21"
+        },
+        {
+          "event": {
+            "After": {
+              "wall_us": 39868,
+              "cpu_us": 2140,
+              "memory_peak": 19345408,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 1048576,
+              "tasks": 2,
+              "peak_tasks": 2,
+              "populated": 1,
+              "members": [
+                5301
+              ]
+            }
+          },
+          "sha256": "a76ff2cf0fd68651043b21bf5790b60daa6774505bfbc0394792d30c7ff59616"
+        },
+        {
+          "event": {
+            "Stop": {
+              "cause": "Cpu",
+              "sample": {
+                "wall_us": 398215,
+                "cpu_us": 202800,
+                "memory_peak": 19345408,
+                "memory_events_local": {
+                  "max": 0,
+                  "oom": 0,
+                  "oom_kill": 0
+                },
+                "scratch_used": 1048576,
+                "tasks": 2,
+                "peak_tasks": 2,
+                "populated": 1,
+                "members": [
+                  5301
+                ]
+              },
+              "sent": true
+            }
+          },
+          "sha256": "c8ec2913d054ab0358e3e64c1bf4cfc0705ed80bf9014c9fa01ee84237ce021e"
+        },
+        {
+          "event": {
+            "Reaped": {
+              "group": 5301,
+              "exit": {
+                "Signal": 9
+              }
+            }
+          },
+          "sha256": "05135d08d8230d0305d45598331fe2a2722b7bd708bdb7c24029321c24ae4599"
+        },
+        {
+          "event": "NoChildren",
+          "sha256": "41ce6865cd877f22ba4e9fa068d0eedbd0854a7a75dbfae6cd67834f9617007c"
+        },
+        {
+          "event": {
+            "Final": {
+              "wall_us": 437822,
+              "cpu_us": 203234,
+              "memory_peak": 19345408,
+              "memory_events_local": {
+                "max": 0,
+                "oom": 0,
+                "oom_kill": 0
+              },
+              "scratch_used": 1048576,
+              "tasks": 0,
+              "peak_tasks": 2,
+              "populated": 0,
+              "members": []
+            }
+          },
+          "sha256": "64480d298d4508b9b25826c62906b15aa937f673a3ab8b9f0a1e8742d60215b3"
+        },
+        {
+          "event": {
+            "Output": {
+              "stdout_bytes": 124,
+              "stderr_bytes": 66
+            }
+          },
+          "sha256": "0d1c3b915dca631f2dc2580eb0a57bea5f13887f36e346251035da290c2e1296"
+        },
+        {
+          "event": {
+            "Reopened": {
+              "attempt_id": "3fb8f4c7e5318ad3a65d6261bbd4b94573641e284175d067641cb28d67f5cf66",
+              "groups": [],
+              "receipt": "Absent",
+              "new_work_held": true
+            }
+          },
+          "sha256": "6333cecdf173ea330707f334cb041b51e7bb25b5428d332455881b7d78868a12"
+        },
+        {
+          "event": {
+            "Reopened": {
+              "attempt_id": "3fb8f4c7e5318ad3a65d6261bbd4b94573641e284175d067641cb28d67f5cf66",
+              "groups": [],
+              "receipt": "Absent",
+              "new_work_held": true
+            }
+          },
+          "sha256": "d4997022aa804f44c3ea32cdf8adb127f0bc98dae47a32948d929e57a1de07e3"
+        },
+        {
+          "event": "GroupRemoved",
+          "sha256": "69c028c7b88961e5a4f93ed43f5660865ee0d4b175503998c701139ba85c897c"
+        },
+        {
+          "event": "TreeRemoved",
+          "sha256": "1fd9a6fd2227c004c77d49079cb9f9a397be2ae34ca911f82c01e74f7c42f7da"
+        }
+      ]
+    }
+  ],
+  "guard": {
+    "Stopped": "Evidence"
+  }
+}

@@ -325,13 +325,19 @@ corroborates four cases in one suite and holds another on one disagreement.
 Both replay without a provider. Shared errors remain possible. No proposal
 becomes a trusted answer key. Live review quality and time saved are open.
 
-**Measure owner loss on Linux (ST.2j.2d.1).** The
-[test-only probe](examples/isolated-runner/owner-loss.md) requires one
-healthy control and six loss attempts. Read-only cgroup v2 blocked the
-Linux 6.18.64 x86_64 host before any pressure workload started. A pipe
-double survived both sides of the group checkpoint. Reopening either
-history blocked new work. Resource bounds and cleanup still need a run
-on a delegated host. Saved evaluator execution remains on hold.
+**Measure owner loss on Linux (ST.2j.2d.1).** Read-only cgroup v2
+blocked the x86_64 host before launch. Pipe doubles survived owner death
+on both sides of the group checkpoint.
+
+**HOLD on ARM64 (ST.2j.2d.2).** The [delegated observation](examples/isolated-runner/owner-loss.md#arm64-observation)
+reached two of seven cases. The healthy control passed. Before `Started`,
+the busy child survived owner death and the guard stopped it. Both
+reopens held new work. CPU read 2,140 µs on both sides of owner death.
+Review how to establish CPU progress across that interval before any
+separately authorized run. Five cases remain unmeasured. The
+[offline replay](examples/isolated-runner/owner-loss.md#replay-the-arm64-result-offline)
+launches no workload. The Go fixture trial and saved evaluator execution
+remain on hold.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
