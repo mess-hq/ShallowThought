@@ -3,9 +3,12 @@
 
 mod attempt;
 mod checks;
+mod disclosure;
 mod draft;
+mod generated;
+mod usage;
 
-use super::{Inputs, Preview, Record, Request, contract::SCHEMA};
+use super::{Inputs, Preview, Record, Request, Stage};
 use crate::experiment::{
     Error,
     escape::{diagnostic, printable},
@@ -25,6 +28,10 @@ const CURRENT_PLAN: &str = "If viewing an earlier revision, type L first.";
 impl Preview {
     /// Every line comes from the terms the grant binds.
     pub fn summary(&self) -> String {
+        if let Some(terms) = &self.inputs.generated {
+            return self.checks_summary(terms);
+        }
+
         let basis = &self.basis;
         let request = &self.request;
         let settings = &self.inputs.settings;
@@ -143,7 +150,7 @@ impl Record {
     }
 
     fn name(&self) -> String {
-        let kind = if self.draft.is_some() {
+        let kind = if self.draft.is_some() && self.version < 3 {
             "Draft"
         } else {
             "Preparation"
@@ -156,6 +163,10 @@ impl Record {
 /// The numbered history and the terminal preview use the same presentation.
 /// In particular, never turn a saved string into terminal control sequences.
 fn inspect(inputs: &Inputs, request: &Request) -> Result<String, Error> {
+    if let Some(terms) = &inputs.generated {
+        return disclosure::inspect_checks(inputs, terms, request);
+    }
+
     let label = inputs
         .settings
         .runtime
@@ -167,7 +178,7 @@ fn inspect(inputs: &Inputs, request: &Request) -> Result<String, Error> {
         inputs.stdin_sha256,
         exact(&stdin),
         inputs.schema_sha256,
-        quote(SCHEMA)
+        quote(request.schema)
     ))
 }
 

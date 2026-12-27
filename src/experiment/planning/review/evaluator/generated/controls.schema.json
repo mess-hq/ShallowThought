@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "answer"],
+  "properties": {
+    "version": { "type": "integer", "enum": [1] },
+    "answer": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "suite"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["controls"] },
+            "suite": { "type": "string", "description": "Complete v1 cases document as JSON text, without markdown." }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason", "missing"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["inability"] },
+            "reason": { "type": "string" },
+            "missing": { "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}

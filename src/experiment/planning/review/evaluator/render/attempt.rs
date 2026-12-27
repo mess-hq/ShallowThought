@@ -133,6 +133,10 @@ impl Record {
     /// A gap prevents replay against the plan. Restrict this to the facts
     /// the active record can establish on its own.
     pub(super) fn pending_cost(&self, review: &Review) -> String {
+        if let Some(terms) = &self.inputs.generated {
+            return self.checks_accounting(review, terms).join("\n");
+        }
+
         let billed = usize::from(self.exposure() == Exposure::Possible);
         format!(
             "{} · {} · Potentially billed {billed} · billed amount unknown",
@@ -142,6 +146,10 @@ impl Record {
     }
 
     pub(super) fn accounting(&self, review: &Review) -> Vec<String> {
+        if let Some(terms) = &self.inputs.generated {
+            return self.checks_accounting(review, terms);
+        }
+
         let basis = &self.basis;
         let inputs = &self.inputs;
         let billed = usize::from(self.exposure() == Exposure::Possible);

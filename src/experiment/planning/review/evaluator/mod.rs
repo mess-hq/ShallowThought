@@ -1,10 +1,11 @@
-//! Ask the planner once for an evaluator of one approved plan. The draft is
+//! Prepare an evaluator for one approved plan. The draft is
 //! inert text. Nothing here compiles, runs, formats or exports it, and no
 //! type in this module converts into work that could.
 
 mod basis;
 mod contract;
 mod dispatch;
+mod generated;
 mod inputs;
 mod journal;
 mod record;
@@ -26,10 +27,12 @@ use crate::experiment::{
 };
 use basis::Basis;
 use contract::Request;
+use generated::{History, Terms};
 use inputs::Inputs;
 use record::Record;
 
 pub(in crate::experiment::planning) use dispatch::Job;
+pub(in crate::experiment) use generated::{Action, Stage};
 pub(super) use journal::Preparations;
 pub(in crate::experiment) use journal::{held, migrate};
 pub(in crate::experiment::planning) use journal::{held_draft, reconcile, settle};
@@ -57,8 +60,8 @@ impl Review {
 
     /// Everything local that a new preparation needs. Admission checks it
     /// again, together with the slot and the settings.
-    pub fn check_prepare(&self) -> Result<(), Error> {
-        self.handoff().map_err(|reason| match reason {
+    fn preparation_basis(&self) -> Result<Basis, Error> {
+        let approved = self.handoff().map_err(|reason| match reason {
             Unavailable::Legacy => invalid(
                 "this approval has no methodology review. Withdraw it, use request to review the method, then approve again",
             ),
@@ -70,10 +73,21 @@ impl Review {
         })?;
         self.check_turn(Role::Ask)?;
         self.preparations.intact()?;
+        Ok(Basis::of(&approved))
+    }
+
+    pub fn check_prepare(&self) -> Result<(), Error> {
+        let basis = self.preparation_basis()?;
 
         if self.prepared() {
             return Err(invalid(
                 "this approval already has an evaluator draft. Use evaluator to read it",
+            ));
+        }
+
+        if History::of(&self.preparations.list, &basis).attempted {
+            return Err(invalid(
+                "use prepare checks to request only the missing author",
             ));
         }
 
@@ -82,8 +96,13 @@ impl Review {
 
     /// The standing approval already has a draft, so asking again opens it.
     pub fn prepared(&self) -> bool {
-        self.preparation(None)
-            .is_some_and(|r| r.counted() && r.draft.is_some() && r.basis.loss(self).is_none())
+        self.preparations.problem.is_none()
+            && self
+                .preparations
+                .list
+                .iter()
+                .rev()
+                .any(|r| r.counted() && r.draft.is_some() && r.basis.loss(self).is_none())
     }
 
     /// Every preparation made under one decision, for whoever retires it.
@@ -110,6 +129,36 @@ pub(in crate::experiment) struct Preview {
 }
 
 impl Preview {
+    pub fn checks(review: &Review, home: &Path, stage: Stage) -> Result<Self, Error> {
+        let launch = Launches::prepare(home, review.draft(), stage.need())?;
+        Self::freeze_checks(review, home, stage, launch, process::search_path())
+    }
+
+    fn freeze_checks(
+        review: &Review,
+        home: &Path,
+        stage: Stage,
+        launch: Launches,
+        path: OsString,
+    ) -> Result<Self, Error> {
+        let basis = review.preparation_basis()?;
+        let db = planning::open(home)?;
+        let assigned = DraftSettings::preview(home, &db, review.draft(), stage.need(), &path)?;
+        let settings = Settings::bind(&assigned, stage.need(), &launch, &path)?;
+        let (terms, request) = Terms::prepare(review, stage, &settings, &assigned)?;
+        let number = journal::next(&db, review.id())?;
+        let inputs = Inputs::bound(&basis, number, &request, settings, Some(terms))?;
+        Ok(Self {
+            basis,
+            inputs,
+            request,
+            earlier: None,
+            costs: assigned.preferences.costs(),
+            launch,
+            path: path.into_vec(),
+        })
+    }
+
     pub fn prepare(review: &Review, home: &Path) -> Result<Self, Error> {
         review.check_prepare()?;
         let launch = Launches::prepare(home, review.draft(), NEED)?;
@@ -175,7 +224,7 @@ impl Submission {
         Binding {
             home: home.into(),
             draft: self.basis.source.draft.clone(),
-            need: NEED,
+            need: self.inputs.need(),
             approved: self.inputs.settings.clone(),
         }
     }
@@ -188,7 +237,7 @@ impl Submission {
             return Err(stale());
         }
 
-        review.check_prepare()?;
+        review.preparation_basis()?;
         slot_free(db)?;
         let number = journal::next(db, review.id())?;
 
@@ -199,12 +248,22 @@ impl Submission {
         }
 
         let inputs = &self.inputs;
-        let request = Request::admissible(review)?;
+        let need = inputs.need();
         let current =
-            DraftSettings::confirmed(home, db, review.draft(), NEED, &inputs.settings.profile)?;
-        let settings = Settings::bind(&current, NEED, &self.launch, OsStr::from_bytes(&self.path))?;
+            DraftSettings::confirmed(home, db, review.draft(), need, &inputs.settings.profile)?;
+        let settings = Settings::bind(&current, need, &self.launch, OsStr::from_bytes(&self.path))?;
 
-        let expected = Inputs::new(&basis, number, &request, settings)?;
+        let (expected, request) = if let Some(stage) = inputs.stage() {
+            let (terms, request) = Terms::prepare(review, stage, &settings, &current)?;
+            (
+                Inputs::bound(&basis, number, &request, settings, Some(terms))?,
+                request,
+            )
+        } else {
+            review.check_prepare()?;
+            let request = Request::admissible(review)?;
+            (Inputs::new(&basis, number, &request, settings)?, request)
+        };
 
         if self.version != request.version
             || expected.settings.seconds > process::BUDGET.as_secs()

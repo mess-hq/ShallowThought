@@ -397,7 +397,7 @@ digests, and the effective evaluator review requirement.
 The owner independently selects the public material and rebuilds the
 request, settings and next preparation number. The v2 binding records
 the name, contract version, check count, plan content, declaration and
-guide digests, and format. For new requests, the preparation ID is
+guide digests, and format. For new v1 and v2 requests, the preparation ID is
 `prepare-` followed by the first 32 hex digits of SHA-256 over compact
 JSON `[basis, number, stdin_sha256, schema_sha256, settings, binding]`
 with `null` here for an unmatched plan. The grant hashes `[basis, inputs]`.
@@ -455,6 +455,153 @@ slot. A damaged history head alone still permits [accounting](questions.md#accou
 for an independently verified attempt. Accounting leaves the damaged
 history untouched. A lost owner before the first attempt owes nothing.
 A client that disconnects changes nothing.
+
+### Generate a contract and propose controls
+
+[`prepare checks`](questions.md#design-checks-for-a-new-question) uses
+the same lookup and transaction boundaries. A reviewed match takes the
+one-call route above. A broken match stops there. Without a match,
+the following grant purposes use request and preparation version 3.
+The legacy encodings remain unchanged. No grant here authorizes a
+subsequent stage, independent validation or execution.
+
+| Purpose | Recipient | Authorized disclosure and return |
+| --- | --- | --- |
+| `evaluation-design-v1` | Planner | Approved basis only. Propose a data-only interface or identify a missing fact. |
+| `evaluation-authors-v1` | Planner and methodology reviewer | Two fresh processes receive that basis and the same checked public bytes. One proposes Go source. The other proposes private cases and expected answers. |
+| `evaluation-evaluator-retry-v1` | Selected planner | Only the missing evaluator assignment, with its original public inputs. |
+| `evaluation-controls-retry-v1` | Selected reviewer | Only the missing control assignment, with its original public inputs. |
+
+**Disclosure.** The approved basis sent to each agent consists of the
+brief, selected excerpts, approved plan and revision, applied corrections,
+methodology limits and exact references. Each assignment adds its own
+instructions and schema. Only the authors get `public_contract`.
+Neither receives raw designer messages, any earlier attempts, peer
+replies, verdicts or private comparison data. The evaluator author
+receives no hidden observations, expectations or reasons. The control
+author receives no source, mapping or claims from the evaluator author.
+The reviewer profile here **authors** controls. Nobody validates their
+answers in this step.
+
+The host starts separate sessions in fresh read-only workspaces even
+for a shared profile, and warns when models coincide. A one-call retry
+compares the new recipient with the recorded model of the successful
+sibling, even if its old profile is no longer available. This limits what
+the host shares. It cannot prevent correlated mistakes or guarantee
+provider isolation. The operator sees the profile, model, options, cost
+rating and any prompt-free login check for each recipient. A rating is
+no monetary cap. **I** shows the exact stdin and response schema for each
+call. Inspection and recipient changes rotate the code.
+
+**Contract.** The [designer schema](../src/experiment/planning/review/evaluator/generated/design.schema.json)
+accepts a version 1 response. The [host](../src/experiment/planning/review/evaluator/generated/design.rs)
+checks 1–32 unique fields beside `id`, with signed integer, boolean,
+text or homogeneous list types. Required fields occur on every row.
+Missing optional values remain absent. Each field has a unit and a
+missing-data rule. Field and quantity units use at most 64 UTF-8 bytes
+on one line, without tabs. The 1–32 checks describe dependencies, all three
+states, citations and up to 16 integer quantities with units. Dependencies
+must resolve without cycles. Each comparison's `hold_fixed`, `measure`
+and `correctness` and the plan's `stop` need at least one check or
+collector duty. The guide includes limits on inference. These checks
+cannot establish that the prose is true or adequate.
+
+The host renders the version 1 declaration and guide as deterministic
+JSON strings, chooses `quantities_v1` and verifies the declaration with
+the existing parser. The investigation-local binding records
+`origin = generated`, its own version, the designer preparation ID and
+submission SHA-256, plan content SHA-256, declaration and guide SHA-256s
+and format. This never adds to the reviewed registry. The second preview
+shows the public files before the two-call decision.
+
+**Admission and recovery.** The owner rederives the approval, review head,
+prior preparation digest, settings and selection revision, ratings, ceilings,
+parallelism, contract binding and each role's stdin and schema digests.
+The generated preparation ID uses the same prefix and truncation as v2
+over `[3, basis, number, stdin_sha256, schema_sha256, settings, generated]`.
+The second request and schema digests are in `generated.second`. The
+grant covers `[basis, inputs]`. A single immediate transaction admits all
+assignments or none and claims the shared slot. The owner freezes both
+requests before either launch. It uses the lower of the selected pool's
+saved and local parallelism, up to two. Without a pool the calls run
+serially. Both share one deadline, the lower of 300 seconds and the
+operator ceiling. Each has 192 KiB of serialized stdin, 64 KiB per
+output stream and 32 KiB per accepted reply. Overflow refuses the
+request or reply in full.
+
+The owner checks authority, history, assignments and time again before
+disclosure, including after a private login check, and at settlement.
+Waiting to acquire the journal writer and verify the approval consumes
+the same deadline. No transaction spans a provider wait. Cancellation,
+expiry or owner loss stops queued work.
+
+A collection failure signals uncertain cleanup without waiting for the
+dispatch lock. The owner checks this signal before recording possible
+delivery and again after commit. A direct prompt stays local while the
+worker serializes it, writes the private input file and rewinds it. The
+worker checks cleanup once more under the lock immediately before handing
+the command to the launcher. A checked provider has a separate gate after
+its prompt-free login. From either handoff the prompt may have left.
+A sibling that already received its prompt can still finish.
+
+If the gate refuses launch, a saved launch-failure receipt establishes
+that the prompt was unsent even with a delivery marker. If saving the
+receipt fails, the owner closes both gates before releasing the lock.
+The marker alone still counts as a possible charge on replay.
+The owner reconciles unsent reservations after a failed send or
+cancellation checkpoint. An unaccounted attempt keeps the slot.
+A late reply or possible charge stays visible. A refused sibling leaves a
+counted result intact. After settlement and any accounting, one missing
+role can receive a fresh grant. Use `agents` to explicitly change its
+recipient. Nothing automatically retries or switches providers.
+Withdrawal, a newer proposal, edits and replacement approval retire
+dependent work even when the plan text matches.
+
+The `Work` line in `evaluator checks` counts possible deliveries in the
+verified preparation history for that approval, through the selected
+preparation. A generic `prepare` that returned an inability still counts.
+Unsent prompts, login checks and other approvals do not. The billed amount
+remains unknown.
+
+**Private replay.** The [journal](../src/experiment/planning/review/evaluator/journal.rs)
+retains each raw reply, observation, validation and receipt. Its
+independent head and active-slot checks still apply. The preparation ID
+binds admission, before any result is known. When the slot is released,
+the same transaction also records the final body digest separately in
+`preparation_outcomes`, created on the first v3 settlement. Replacing
+a terminal row with a self-consistent cancellation cannot reopen a
+counted assignment. These local integrity checks assume a trusted private
+home. They cannot detect a coordinated rewrite of all copies. The first attempt,
+including its role-specific inputs, uses the submission hash above with
+version 3. Each completed attempt also has a digest over
+`[grant, owner, build, index, attempt]`. Offline replay checks the
+verified prefix, re-renders the public files, reconstructs both requests
+and schemas and repeats structural validation. It never consults current
+provider settings to reconstruct evidence. A missing newest record or
+broken link leaves only numbered reads of verified history.
+
+**Proposed controls · independent validation pending.** Claude Code
+receives the [fixed control schema](../src/experiment/planning/review/evaluator/generated/controls.schema.json)
+in its arguments. The field dictionary travels only in private stdin.
+The control author puts the complete v1 cases document in the `suite`
+string. The 32 KiB ceiling includes JSON escaping. The
+[control reader](../src/experiment/planning/review/evaluator/generated/cases.rs)
+passes that original case JSON through `Suite` and the existing expected
+answer parser, then checks 3–16 cases against the frozen field dictionary
+and exact approved quotes. The 1–128 observations per case have unique IDs.
+Lists hold at most 1,024 values. Each observation text value uses at
+most 1,024 UTF-8 bytes, including values within lists. Invalid cases are
+never dropped or repaired. A wrong claim can still fit the contract. Neither the registry
+nor the test-only simulation accepts generated proposals.
+
+`evaluator controls` displays the private reply explicitly.
+`evaluator blind` reconstructs only the approved requirements, exact
+public files and synthetic records. Sorting by serialized input alone
+assigns neutral handles. The private handle-to-case mapping and digest
+of the blind bytes stay in the journal. Labels, targets, reasons,
+expectations, source, transcripts and answer-dependent digests stay
+outside that input. ST.2j.2c.6 owns independent derivation and any
+comparison. This release makes zero calls for it.
 
 ### Simulate qualification offline
 
@@ -812,6 +959,9 @@ effort damaged. Nothing is lost. Return to the newer build or use a fresh
 Protocol 16 adds the evaluator request version and public binding to the
 transient preparation submission. A v1 draft remains readable with the
 new build. Use this build or a later compatible one for v2 history.
+Protocol 17 adds the generated terms and both author assignments to
+that submission. Use a protocol 17 build or a later compatible one for
+v3 history. The v1 and v2 journal encodings are unchanged.
 Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of

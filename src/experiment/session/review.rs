@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use super::{CARET, EARLY, Leave, Runs, Session, Source, Step, evaluator, problem, service};
 use crate::experiment::planning::{
     History, Task,
-    review::{Choice, Preview, Receipt, Review, Role},
+    review::{Choice, Preview, Receipt, Review, Role, evaluator::Action},
 };
 
 const MENU: &str = "Local · show   method   diff   sources   history   L reload   back   q   help";
@@ -20,7 +20,7 @@ history    Read exchanges, decisions and call accounting
 approve    Confirm one supported design and its exact critique locally
 withdraw   Revoke an approval and its evaluator work locally. Records stay
 L          Reload this proposal and check for a reply
-X / A      Cancel a pending call / account for a lost call
+X / A      Cancel a pending request / account for every lost attempt
 back       Return to the draft. Edit it for new sources or a different objective
 q          Quit. A granted call stays with its owner
 ask        Request a grounded answer. The plan and its approval stay unchanged
@@ -29,8 +29,13 @@ request    Request a missing methodology review without regenerating the plan
 perspectives Ask several agents one question separately (one call each)
 perspectives N  Read a saved round locally, including accounting
 prepare    Ask the planner once for an evaluator draft of the approved plan
+prepare checks   Preview a contract design, then two separate author assignments
+prepare checks redesign   Preview a replacement design before any author result counts
 evaluator [N] [checks|source|refs|history]  Read a saved draft locally. Nothing runs it
 evaluator checks  See which controls match the plan, their cost and what blocks use
+evaluator contract  Read the proposed public declaration and guide locally
+evaluator controls  Private view of synthetic inputs and proposed answers
+evaluator blind  Inspect the read-only input for a future reviewer. No call
 Only ask, change, request, perspectives and prepare can send text to agents. Use agents at their previews. Each request needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 
@@ -100,6 +105,9 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 "request" if !historical => self.review_turn(&review, Role::Methodology)?,
                 "perspectives" if !historical => self.perspectives(&review)?,
                 "prepare" if !historical && !review.prepared() => self.prepare(&review)?,
+                "prepare checks" | "prepare checks redesign" if !historical => {
+                    self.prepare_checks(&review, key.ends_with("redesign"))?
+                }
                 "approve" if !historical => self.decision(&review, Choice::Approve)?,
                 "withdraw" if !historical => self.decision(&review, Choice::Withdraw)?,
                 _ => {
@@ -284,6 +292,10 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
             actions.push("prepare");
         }
 
+        if matches!(review.checks_action(false), Ok(Action::Preview(_))) {
+            actions.push("prepare checks");
+        }
+
         if !actions.is_empty() {
             prompt.push_str(&format!(
                 "\nMay be billed · {}   (one confirmation per request)",
@@ -293,11 +305,11 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
     }
 
     if review.cancellable().is_some() {
-        prompt.push_str("\n[X] Cancel call   [L] Check reply");
+        prompt.push_str("\n[X] Cancel request   [L] Check reply");
     }
 
     if review.unsettled().is_some() {
-        prompt.push_str("\n[A] Record that you accounted for this call");
+        prompt.push_str("\n[A] Record that you accounted for every lost attempt");
     }
 
     if historical {

@@ -136,7 +136,13 @@ plans include a reviewed public contract and guide. Use **I** to inspect
 the request and `evaluator 1 history` to reopen it offline. Type
 [`evaluator checks`](docs/questions.md#inspect-evaluator-checks) to see which
 synthetic cases match the plan, what they would cost and what blocks use.
-Nothing runs the draft.
+For a new question, [`prepare checks`](docs/questions.md#design-checks-for-a-new-question)
+previews a contract designer. Inspect the proposal before deciding whether
+to ask two fresh agents for the program and private synthetic cases.
+The [page-order rehearsal](examples/planning/page-order/) shows all three
+assignments offline. Nothing runs the draft. Proposed answers still need
+independent validation.
+
 Use `back` to return to the draft, or `q` to leave. Editing that draft or
 requesting a new proposal retires the approval for good. `tho` names the
 decision first, and an edit needs its own code.

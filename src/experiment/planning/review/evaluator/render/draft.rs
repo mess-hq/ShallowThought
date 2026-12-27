@@ -22,6 +22,9 @@ const UNCHECKED: &str = "Behavior unchecked · Nothing has run against the proje
 pub(in crate::experiment) enum Part {
     Summary,
     Checks,
+    Contract,
+    Controls,
+    Blind,
     Source,
     References,
     History,
@@ -59,6 +62,14 @@ impl Review {
             };
         };
 
+        if record.version == 3 && part != Part::History {
+            return self.generated_read(record, part, number.is_some());
+        }
+
+        if matches!(part, Part::Contract | Part::Controls | Part::Blind) {
+            return "No generated contract or proposed controls for this preparation. Type evaluator checks.".into();
+        }
+
         if part == Part::Checks {
             return self.checks(record);
         }
@@ -77,7 +88,21 @@ impl Review {
             return lines.join("\n");
         }
 
-        let mut lines = vec![record.title(self.offline), self.standing(record)];
+        self.read_draft(record, part)
+    }
+
+    pub(super) fn read_draft(&self, record: &Record, part: Part) -> String {
+        let title = if record.version == 3 && record.draft.is_some() {
+            format!(
+                "{} · {UNCHECKED} · preparation {}",
+                self.draft_name(record),
+                record.inputs.number
+            )
+        } else {
+            record.title(self.offline)
+        };
+
+        let mut lines = vec![title, self.standing(record)];
 
         // The digests above were checked against these bytes on this read.
         match (record.evaluator(self), part) {
@@ -87,7 +112,12 @@ impl Review {
             (None, _) => lines.extend(record.shortfall(self)),
         }
 
-        lines.extend(problem.map(|reason| diagnostic(reason, 512)));
+        lines.extend(
+            self.preparations
+                .problem
+                .as_deref()
+                .map(|reason| diagnostic(reason, 512)),
+        );
         lines.join("\n")
     }
 
@@ -97,6 +127,11 @@ impl Review {
             Some(reason) => vec![diagnostic(reason, 512)],
             None => {
                 let record = self.preparations.list.last()?;
+
+                if record.version == 3 {
+                    return Some(self.generated_read(record, Part::Checks, false));
+                }
+
                 vec![
                     format!("Evaluator · {}", record.headline(self)),
                     self.standing(record),
@@ -176,8 +211,18 @@ impl Review {
         lines.join("\n")
     }
 
-    /// Whether the approval behind this record stands right now.
+    // A late draft can share a preparation with timely controls. Only
+    // the individual draft view should describe that draft as unusable.
     pub(super) fn standing(&self, record: &Record) -> String {
+        if record.draft.is_some() && !record.counted() && record.basis.loss(self).is_none() {
+            return "Historical · it arrived after its call was stopped. It can never be used."
+                .into();
+        }
+
+        self.approval_standing(record)
+    }
+
+    pub(super) fn approval_standing(&self, record: &Record) -> String {
         let basis = &record.basis;
 
         if let Some(loss) = basis.loss(self) {
@@ -185,11 +230,6 @@ impl Review {
                 "Historical · {}. Kept for reading. It can never be used again.",
                 loss.describe()
             );
-        }
-
-        if record.draft.is_some() && !record.counted() {
-            return "Historical · it arrived after its call was stopped. It can never be used."
-                .into();
         }
 
         format!("For approved plan v{} · {}", basis.revision, basis.decision)

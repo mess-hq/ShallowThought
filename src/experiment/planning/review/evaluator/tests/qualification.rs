@@ -242,3 +242,16 @@ fn the_registered_reversal_preparations_have_the_reviewed_author_binding() {
         assert_eq!(home.counts(), (0, 0, 0));
     }
 }
+
+#[test]
+fn generated_proposals_are_ineligible_even_under_a_test_host_association() {
+    let lab = super::checks::complete();
+    let review = lab.read();
+    let record = review.preparation(None).unwrap();
+    let attempt = Association::register(CORRECTED, record);
+    assert!(matches!(
+        attempt.derive(&lab.db(), "no-simulation", None),
+        Err(Failure::Refused("missing or different author contract"))
+    ));
+    assert!(idle(&lab.db()).unwrap());
+}
