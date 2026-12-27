@@ -401,6 +401,53 @@ Reconcile uncertain delivery before any retry.
 **Decision** — Does adaptive investigation produce enough additional
 checkable findings to justify its cost and a live pilot?
 
+## BRAND · Give Shallow Thought a Ministry identity
+
+The [BRAND workstream](https://github.com/mess-hq/ShallowThought/issues/66)
+gives the Ministry of Extremely Serious Science a skeptical employee.
+Shallow Thought owns the orange computer. The Ministry website owns
+the MESS sunburst.
+
+**Prepare the artwork ([BRAND.1](https://github.com/mess-hq/ShallowThought/issues/68)).**
+Start alongside TUI.1. Publish one set of five poses, a compact mark
+and portable terminal artwork. Reserve the magnifier for live work and
+the raised eyebrow for review. A stamp can accompany a rejection. The
+“IT DEPENDS” receipt belongs only on a genuinely unresolved question.
+
+**Optional website adoption ([BRAND.2](https://github.com/mess-hq/mess-hq.github.io/issues/3)).**
+Use a reviewed export on the Shallow Thought project page. Keep the
+recorded case intact. Website adoption can ship independently of the CLI.
+
+**Decision** — Is the employee recognizable at both sizes, and can a
+reader still understand every state with the artwork hidden?
+
+## TUI · Follow an investigation from question to verdict
+
+The [TUI workstream](https://github.com/mess-hq/ShallowThought/issues/67)
+brings the Ministry desk to `tho`. Both workstreams can proceed alongside
+ST.2j and ST.2k. Neither delays the first Sweep investigation in ST.2l.
+
+**Start at the desk.** [TUI.1](https://github.com/mess-hq/ShallowThought/issues/69)
+adds an opt-in interactive view with a plain fallback. Once BRAND.1 and
+TUI.1 land, [TUI.2](https://github.com/mess-hq/ShallowThought/issues/70)
+brings private drafts, recent work and reopening by ID to the home screen.
+
+**Follow the work.** [TUI.3](https://github.com/mess-hq/ShallowThought/issues/71)
+shows recorded progress and lets observers detach and return to the same
+run. [TUI.4](https://github.com/mess-hq/ShallowThought/issues/72) leads
+with the verdict and decisive evidence. Keep verification, publication
+and the research outcome distinct.
+
+**Review a plan.** [TUI.5](https://github.com/mess-hq/ShallowThought/issues/73)
+can proceed alongside TUI.3 and TUI.4 once TUI.2 lands and the ST.2j
+review flow settles. Show critiques and evaluator holds. Preserve the
+existing prompts for sharing, spending and approval.
+
+**Decision ([TUI.6](https://github.com/mess-hq/ShallowThought/issues/74))** —
+After TUI.2 through TUI.5, do offline Linux and macOS checks justify
+enabling the view by default on capable terminals? Keep it opt-in until
+the evidence covers terminal recovery, consent and plain output.
+
 ## Later · Forge
 
 Qualify native execution and containment separately. Demonstrate that work
