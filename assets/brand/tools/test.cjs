@@ -1,7 +1,8 @@
 // Exercise the validators on independent copies. A successful rebuild alone
 // cannot tell us whether a wrong construction would have been rejected.
 const assert = require('node:assert/strict');
-const { copyFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const { copyFileSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { portrait, poses, hands } = require('../source/character.cjs');
 const { ids, validate, cells } = require('./grid.cjs');
@@ -9,6 +10,7 @@ const { checkExports } = require('./export.cjs');
 const { layer, rgba } = require('./pixels.cjs');
 const { checkHardware, checkPose, checkPoses } = require('./regression.cjs');
 const { changes, previous } = require('./shoulders.cjs');
+const { registered, compare } = require('./heads.cjs');
 
 function testGrids(art) {
   for (const [id, rows] of Object.entries({ ...art.frames, compact: art.compact })) {
@@ -39,12 +41,21 @@ function testGrids(art) {
   rejects('missing paper', a => a.frames.inconclusive[15] = '.'.repeat(22), /receipt/);
   rejects('escape byte', a => put(a.compact, 0, 0, '\x1b'), /printable ASCII/);
   rejects('moved grid shoulder', a => put(a.frames.idle, 4, 12, '.'), /grid shoulders/);
-  rejects('stray brow', a => put(a.frames.investigating, 13, 3, 'yy'), /eyebrow/);
+  rejects('stray brow', a => put(a.frames.idle, 13, 3, 'yy'), /eyebrow/);
+  rejects('missing brow', a => put(a.frames.investigating, 14, 3, 'dd'), /eyebrow/);
+  rejects('closed near eye', a => put(a.frames.reviewing, 13, 6, 'dy'), /open eye/);
+  rejects('shifted dial', a => put(a.frames.concluded, 14, 9, 'bby'), /dial/);
+  rejects('flattened case', a => a.frames.idle[1] = a.frames.inconclusive[1], /idle approved grid/);
+  rejects('swapped frames', a => {
+    [a.frames.concluded, a.frames.idle] = [a.frames.idle, a.frames.concluded];
+  }, /idle lid/);
+  rejects('changed orange', a => a.palette.o = '#f96c14', /fixed compact grid/);
+  rejects('changed mono mapping', a => a.monoInk += 'n', /fixed compact grid/);
   rejects('filled lens', a => a.monoInk += 'z', /monochrome lens/);
   rejects('lost lids', a => a.monoInk += 'd', /monochrome eyes/);
   rejects('blank receipt', a => a.monoInk += 'k', /receipt contrast/);
   rejects('low contrast receipt', a => a.palette.p = '#45281a', /receipt ink contrast/);
-  rejects('shifted large eye', a => put(a.frames.idle, 7, 5, 'ddd'), /level lids/);
+  rejects('shifted large eye', a => put(a.frames.idle, 7, 6, 'ddd'), /idle lid/);
   rejects('unregistered stripes', a => {
     for (const rows of Object.values(a.frames)) put(rows, 12, 12, 'mroag');
   }, /drive and stripes/);
@@ -132,9 +143,11 @@ function testLandmarks() {
   hardware(p => p.case[9][8] = 'k', /case corner/);
   hardware(p => p.glass[13][43] = 'd', /glass corner/);
   hardware(p => p.drive[54][46] = 'k', /drive corner/);
+  hardware(p => p.drive.unshift(p.drive.pop()), /drive corner or bounds/);
   hardware(p => p.drive.forEach(row => row.reverse()), /drive slot/);
   hardware(p => p.drive[45].copyWithin(35, 34, 45), /drive stripes/);
   assert.throws(() => portrait('unknown'), /Unknown pose/);
+  assert.throws(() => layer({}, 'margin').pixel('o', 61, 22), /outside clear space/);
 
   const scenes = Object.fromEntries(ids.map(id => [id, portrait(id)]));
   scenes.inconclusive.drive[48][22] = 'm';
@@ -146,6 +159,12 @@ function testLandmarks() {
     assert.throws(() => checkPose(id, scene), reason);
   }
   rejects('idle', p => p.leftArm.forEach(row => row[13] = '.'), /disconnected arm/);
+  rejects('idle', p => p.dial[29][49] = '.', /dial center/);
+  rejects('investigating', p => p.lens[24][16] = 'z', /magnified eye/);
+  rejects('investigating', p => p.case[23][8] = 'r', /exposed vents/);
+  rejects('reviewing', p => p.eyes[22][37] = '.', /open eye/);
+  rejects('concluded', p => p.eyes[25].copyWithin(15, 16, 25), /gaze/);
+  rejects('inconclusive', p => p.eyes[17].fill('.'), /eyebrow/);
   rejects('concluded', p => {
     p.leftArm.forEach((row, y) => row.forEach((key, x) => {
       if (x < 15 && 'ot'.includes(key)) p.stamp[y][x] = 'v';
@@ -160,12 +179,31 @@ function testLandmarks() {
   console.log('Rejected altered chassis, obscured linkage, lost grips, clipped paper and broken lettering');
 }
 
-function testInputs(tmp, art) {
-  testGrids(art);
-  testArms();
-  testLandmarks();
+function testComparisons() {
+  for (const [index, id] of ids.entries()) {
+    const scene = portrait(id);
+    const flat = registered(id, scene);
+    assert.throws(() => compare(id, flat, rgba(flat)), /approved portrait/, id + ' flattened head');
+    const other = portrait(ids[(index + 1) % ids.length]);
+    for (const name of ['case', 'glass', 'eyes', 'dial']) scene[name] = other[name];
+    assert.throws(() => compare(id, scene, rgba(scene)), /approved portrait/, id + ' swapped head');
+  }
 
-  const scene = portrait('idle');
+  // Both changes leave the final image intact. Only the ordered layer
+  // comparison can distinguish these drawings from the approved model.
+  const covered = portrait('inconclusive');
+  const original = rgba(covered);
+  covered.drive[48][23] = 'p';
+  assert(original.equals(rgba(covered)));
+  assert.throws(() => registered('inconclusive', covered), /non-head layers/);
+  const { leftHand, ...rest } = portrait('idle');
+  const reordered = { ...rest, leftHand };
+  assert(rgba(portrait('idle')).equals(rgba(reordered)));
+  assert.throws(() => registered('idle', reordered), /non-head layers/);
+  const { dial, ...body } = portrait('investigating');
+  assert.throws(() => registered('investigating', { ...body, dial }), /head layer order/);
+
+  const scene = registered('idle', portrait('idle'));
   const before = rgba(previous('idle', scene)), after = rgba(scene);
   assert.throws(() => changes('idle', before, before), /both shoulders/);
   after[4 * (352 * 512 + 151)] ^= 1;
@@ -174,14 +212,59 @@ function testInputs(tmp, art) {
   assert.throws(() => changes('idle', before, after), /outside shoulder windows/);
   scene.glass[15][30] = 'y';
   assert.throws(() => previous('idle', scene), /registered reference/);
+  console.log('Checked 10,880 historical shoulder pixels, swapped heads, hidden changes and paint order');
+}
 
+function testExports(tmp, art) {
   const mark = join(tmp, 'small-mark.svg');
+  const seal = join(tmp, 'MESS-sunburst.png');
   copyFileSync('source/small-mark.svg', mark);
-  for (const id of ids.slice(1)) copyFileSync('exports/' + id + '.png', join(tmp, id + '.png'));
+  for (const id of ids) copyFileSync('exports/' + id + '.png', join(tmp, id + '.png'));
   assert.throws(() => checkExports(tmp, art), /export set/);
-  copyFileSync('exports/idle.png', join(tmp, 'idle.png'));
+  copyFileSync('exports/idle.png', seal);
   assert.throws(() => checkExports(tmp, art), /compact SVG differs/);
-  console.log('Rejected drift beyond the shoulder windows, a missing export and a stale SVG');
+  copyFileSync('exports/small-mark.svg', mark);
+  assert.throws(() => checkExports(tmp, art), /width of .*MESS-sunburst/);
+  const bytes = readFileSync('exports/MESS-sunburst.png');
+  bytes[25] = 2;
+  writeFileSync(seal, bytes);
+  assert.throws(() => checkExports(tmp, art), /expected RGBA/);
+  copyFileSync('exports/MESS-sunburst.png', seal);
+  copyFileSync('exports/concluded.png', join(tmp, 'idle.png'));
+  assert.throws(() => checkExports(tmp, art), /idle.png differs from the master/);
+  console.log('Rejected missing, mis-sized, non-RGBA and stale exports');
+}
+
+// Check the finished sheets, including the clipping and placement of the
+// native art. Both 28 × 8 text areas must match apart from the 4 × 2 seal.
+function testLayouts() {
+  for (const mode of ['light', 'dark']) {
+    const path = 'proofs/terminal-' + mode + '.png';
+    const pixels = execFileSync('magick', [path, '-depth', '8', 'rgb:-'], { maxBuffer: 6_000_000 });
+    assert.equal(pixels.length, 1360 * 1326 * 3, path);
+    for (const [i, id] of ids.entries()) {
+      for (let y = 0; y < 8 * 24; y++) {
+        const row = 176 + i * 9 * 24 + y;
+        const strip = (x, w) => pixels.subarray((row * 1360 + x) * 3, (row * 1360 + x + w) * 3);
+        const runs = y < 48 ? [[0, 19], [23, 5]] : [[0, 28]];
+        for (const [start, width] of runs) {
+          const a = strip(332 + start * 12, width * 12);
+          const b = strip(980 + start * 12, width * 12);
+          assert(a.equals(b), id + ' moved text on ' + mode + ' row ' + row);
+        }
+      }
+    }
+  }
+  console.log('Matched title, state and prompt pixels across all ten terminal pairs');
+}
+
+function testInputs(tmp, art) {
+  testGrids(art);
+  testArms();
+  testLandmarks();
+  testComparisons();
+  testExports(tmp, art);
+  testLayouts();
 }
 
 module.exports = { testInputs };

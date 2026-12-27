@@ -7,24 +7,24 @@ of Extremely Serious Science (MESS). The output tray is still too small.
 ![The five portraits on light and charcoal backgrounds with the official Ministry seal](proofs/illustrations.png)
 
 Use the [designer’s guide](DESIGN.md) to draw another gesture, choose a
-size or check a color. The [construction grid](proofs/construction.png),
-[joint map](proofs/contacts.png) and [shoulder study](proofs/shoulders.png)
-show where the parts meet.
+size or check a color. Compare the [five head poses](proofs/heads.png)
+with the level reference, then check the [construction grid](proofs/construction.png)
+and [joint map](proofs/contacts.png).
 
 ## Choosing a portrait
 
-Use [poses.json](poses.json) for a terminal and the linked transparent
-512 × 512 PNGs for illustration. Each PNG reserves at least 24 transparent
-pixels on every side. Keep the square canvas intact. The following descriptions
-are for standalone images. Use empty alt text when the image repeats nearby text.
+Use the linked transparent **512 × 512 PNGs** for illustration and native
+terminal graphics. Each portrait reserves at least 24 transparent pixels
+on every side. Keep the whole square. For Unicode, use the same ID in
+[poses.json](poses.json). Use empty alt text when an image repeats nearby text.
 
 | ID and export | Show when | Short alt text | Original reference in [source/](source/) |
 | --- | --- | --- | --- |
-| [idle](exports/idle.png) | Ready for a question | A sleepy orange computer rests his head on one glove. | `poses.png`, left |
-| [investigating](exports/investigating.png) | A live investigation is confirmed | Shallow Thought peers through a magnifying glass. | `investigating.png` |
-| [reviewing](exports/reviewing.png) | Inspecting a plan or evidence | Shallow Thought raises an eyebrow at a question on a slip. | `poses.png`, middle |
-| [concluded](exports/concluded.png) | A decision is determinate, including a valid rejection | Shallow Thought stamps a sheet of paper. | `poses.png`, right |
-| [inconclusive](exports/inconclusive.png) | Research genuinely leaves the question open | Shallow Thought prints an “IT DEPENDS” receipt. | `it-depends.png` |
+| [idle](exports/idle.png) | Ready for a question | A sleepy orange computer leans into the glove on the left. | `poses.png`, left |
+| [investigating](exports/investigating.png) | A live investigation is confirmed | Shallow Thought peers through a magnifier with one brow raised. | `investigating.png` |
+| [reviewing](exports/reviewing.png) | Inspecting a plan or evidence | Shallow Thought turns to inspect a question slip. | `poses.png`, middle |
+| [concluded](exports/concluded.png) | A decision is determinate, including a valid rejection | Shallow Thought looks down as he stamps the paper. | `poses.png`, right |
+| [inconclusive](exports/inconclusive.png) | Research genuinely leaves the question open | Shallow Thought raises a brow and prints “IT DEPENDS”. | `it-depends.png` |
 
 **Write the condition in words first.** A portrait supplies no finding,
 verification, approval, publication or merge status. Never infer a result
@@ -47,7 +47,7 @@ median CPU time on **each** layout.
 
 ## Placement and attribution
 
-Keep the level orange CRT centered over the cream drive. Preserve the
+Keep the cream drive level as the orange CRT turns and tilts. Preserve the
 half-lidded amber eyes, four stripes, brass elbows, small bezel dial and
 tiny tray. Both shoulder mounts hide behind the drive. Use one portrait in
 a spacious header alongside the product, local context and status. Keep
@@ -55,40 +55,52 @@ orange for identity, amber for attention, teal for confirmed success and
 muted gray for context. Keep all states legible without color.
 
 Place the [official 24-ray sunburst](source/MESS-sunburst.svg) on the right
-when a graphic fits. Keep it separate from the little dial. In terminals
-and anywhere the seal cannot fit, write **MESS**. A quiet header can have
+when a graphic fits. Keep it separate from the little dial. Write **MESS**
+when the seal cannot fit or graphics are unavailable. A quiet header can have
 one remark. Keep the personnel jokes here and out of prompts, evidence,
 machine output, errors, permissions and confirmations. Preserve the existing
 random opening, including the rare multiline case.
 
 ## Terminal handoff
 
-[TUI.2](https://github.com/mess-hq/ShallowThought/issues/70) can embed the
-bytes of [assets/brand/poses.json](poses.json) directly, for example with
-Rust's `include_str!`. The five named `frames`, `compact`, RGB `palette` and
-`monoInk` are all the data needed. No file reads at runtime, generation at
-build time, font installation, probing, image protocols or animation.
-The home screen also depends on [TUI.1](https://github.com/mess-hq/ShallowThought/issues/69).
+[TUI.1](https://github.com/mess-hq/ShallowThought/issues/69) owns capability
+detection, image protocols, rendering, cleanup and live terminal checks.
+[TUI.2](https://github.com/mess-hq/ShallowThought/issues/70) owns the home
+screen. The product can embed the files directly. The kit needs no custom
+font, build-time artwork generator or runtime asset lookup.
 
-1. Reserve **22 × 8 cells** for a 22 × 16 frame. Step down to the armless
-   **15 × 6** [compact mark](exports/small-mark.svg) (15 × 12 pixels),
-   then omit art before displacing a question, full identifier, deadline,
-   warning, action or confirmation.
-   Keep the input area still. Use plain text if block widths are uncertain.
-2. Pair rows from the top. A dot inherits the user's background. Lowercase
+![Five synthetic examples pair native PNG mockups and Unicode captures at the same cell size on charcoal.](proofs/terminal-dark.png)
+
+[Compare the same layout on paper.](proofs/terminal-light.png) The left
+column pairs the PNGs with text from the xterm.js capture on the right.
+The kit checks that the title, state and prompt match pixel for pixel.
+
+| Available space and display | Artwork |
+| --- | --- |
+| **22 × 8 cells**, supported native color | Center the matching [PNG](exports/) with its alpha intact. At a 1:2 cell ratio the square fills 16 × 8 cells. Give the separate [192 × 192 seal](exports/MESS-sunburst.png) 4 × 2 cells, or use MESS alone. |
+| **22 × 8 cells**, uncertain or unavailable graphics | Use the corresponding 22 × 16 frame from [poses.json](poses.json) in color or single ink. |
+| **15 × 6 cells**, tight space or unavailable evidence | Use the upright, armless `compact` grid. The [SVG](exports/small-mark.svg) shows the same 15 × 12 samples. |
+| Less space, uncertain block widths or plain output | Omit artwork. Keep the name, MESS, actual state and available action in words. |
+
+Protect the question, full identifier, deadline, warning, action and
+confirmation before reserving space for art.
+
+### Pair the Unicode rows
+
+1. Pair rows from the top. A dot inherits the user's background. Lowercase
    keys select RGB colors. Two dots give a space. Equal filled halves give
    `█` in the same ink and paper color. Otherwise use `▀` with the upper ink
    and lower background, or `▄` with lower ink when the upper half is empty.
    Reset styling at every line boundary.
-3. A capital in the upper row consumes one ordinary cell, in `k` on cream
+2. A capital in the upper row consumes one ordinary cell, in `k` on cream
    `p` with `p` below. Only the receipt uses letters. At zero-based pixel
    coordinates, `IT` starts at (8, 12) and `DEPENDS` at (6, 14).
-4. When RGB is unavailable, treat keys in `monoInk` as foreground and all
+3. When RGB is unavailable, treat keys in `monoInk` as foreground and all
    other pixels as background. Use inverse video for the receipt letters.
    If that loses legibility, use text only.
 
 The [grid diagram](proofs/grids.png) shows both drawings before pairing.
-The [on-paper colors](source/on-paper.json) adjust only the light proof.
+The [on-paper colors](source/on-paper.json) adjust only the light grid proofs.
 Keep the base RGB palette in the portable data. Open the unscaled xterm.js
 captures at 100% for [light](proofs/light.png),
 [dark](proofs/dark.png) and [monochrome](proofs/mono.png) terminals. Each
@@ -105,15 +117,14 @@ Select another record.
 The [editable character](source/character.cjs) adapts the maintainer’s
 BRAND.1a model sheet and source notes for [#68](https://github.com/mess-hq/ShallowThought/issues/68).
 The [exporter](tools/export.cjs) enlarges each 64 × 64 drawing eight times
-on a fixed canvas. The case stays upright in all five poses, with a common
-idle eye line at both terminal sizes. The [roadmap](../../ROADMAP.md#brand--give-shallow-thought-a-ministry-identity)
-reserves the raised eyebrow for review.
+on a fixed canvas. The idle head leans into the left glove. Investigation
+shows the left panel. Review turns toward the slip. The stamp draws the
+eyes down and left. The receipt pose stays level with one raised brow.
 
 The [portable grids](poses.json) retain the five IDs, palette, monochrome
-mapping and receipt positions. The upright page 7 reduction is the
+mapping and receipt positions. The upright reduction is the
 editable `compact` array. [The product SVG](exports/small-mark.svg) comes
-straight from those rows. The level frames and compact mark stay unchanged
-through the page 8 shoulder refinement.
+straight from those rows. Its bytes stay fixed as the larger poses change.
 
 The maintainer's BRAND.1 packet identifies the three PNG masters as original
 project work. They and the earlier [small mark](source/small-mark.svg) are
@@ -121,18 +132,24 @@ preserved byte for byte. The [old layout](source/pose-layout.json) records
 the original crops and masks. The sheets and masks remain historical
 references. The current build draws every pose from the shared construction.
 
-Two comparisons answer different questions.
+The three studies use distinct references.
 
 - [Registration](proofs/registration.png) overlays the five fitted exports
   at [d4a5f5a](https://github.com/mess-hq/ShallowThought/tree/d4a5f5a83bcc1266cc772e570f5e70c1f326db46/assets/brand)
   with the new drawings at equal scale. The [reference tool](tools/reference.cjs)
   reproduces the old PNGs from the historical inputs and checks their hashes.
-- [Shoulders](proofs/shoulders.png) compares the immediately preceding
-  registered portraits with approved option B. The [comparison tool](tools/shoulders.cjs)
-  restores the old stacking order and caps for this proof only. It checks
-  the result against SHA-256 hashes of the previous decoded 512 × 512 RGBA
-  images, then checks every exported pixel. Both shoulder windows must
-  change. Nothing outside them may change.
+- [Shoulders](proofs/shoulders.png) ends at the level option B portraits
+  at [a5c7626](https://github.com/mess-hq/ShallowThought/tree/a5c762649f3bb0e112e4457aa569d9c4886d294a/assets/brand).
+  The [historical test](tools/shoulders.cjs) restores the former caps and
+  paint order, verifies the original RGBA hashes and checks both 5 × 5
+  windows in every pose. Exactly 10,880 decoded pixels change across the
+  ten windows. All other pixels match.
+- [Heads](proofs/heads.png) starts at that same option B revision. The
+  [comparison](tools/heads.cjs) restores its [four head layers](tools/level.json)
+  for the reference, then checks the new portraits against the approved
+  targets. The [frozen hashes](tools/baselines.json) cover every other
+  layer in paint order before occlusion, both RGBA images and the matching
+  Unicode frame. Rebuilding the manifest never rewrites these references.
 
 Shallow Thought owns the employee. The MESS website owns the
 [pinned sunburst](https://github.com/mess-hq/mess-hq.github.io/blob/df621b12066ff1f92f6fce963474b1226aff2315/assets/MESS-sunburst.svg).
@@ -158,14 +175,19 @@ from that revision. These SHA-256 values identify the **product** references.
 | Reference | PNG SHA-256 |
 | --- | --- |
 | [Original at d4a5f5a](https://github.com/mess-hq/ShallowThought/blob/d4a5f5a83bcc1266cc772e570f5e70c1f326db46/assets/brand/exports/idle.png) | `49e67e0128200e0fa09eb78ecc60007f876d47cfbaa4d85d7eb7cd80f6dcec8a` |
-| [BRAND.1a, hidden mounts](exports/idle.png) | `d11149376403f17050ba1d202d0b6225541d303eff1c35e2dc3c81f1c0207543` |
+| [Hidden mounts at a5c7626](https://github.com/mess-hq/ShallowThought/blob/a5c762649f3bb0e112e4457aa569d9c4886d294a/assets/brand/exports/idle.png) | `d11149376403f17050ba1d202d0b6225541d303eff1c35e2dc3c81f1c0207543` |
+| [BRAND.1a, expressive idle](exports/idle.png) | `6c426c38327fb9f278e5d59f36a53d1e83ceab7a351e137f6dda8919a502ede8` |
 
 ## Offline reproduction
 
-Run from this directory. Export and basic checks use Node.js 24.22.3 and
+Run from this directory. Basic checks use Node.js 24.22.3 and
 ImageMagick 7.1.1-43 Q16 (`magick`, libpng 1.6.48, zlib 1.3.1).
+Export, build and verify also use `rsvg-convert` (librsvg 2.60.0,
+Cairo 1.18.4) to preserve the seal’s antialiased edges. On Debian the
+command comes from `librsvg2-bin`.
 [The manifest](manifest.tsv) records paths, PNG dimensions or SVG view
-boxes, bytes and SHA-256 for sources, grids, exports and proofs.
+boxes, bytes and SHA-256. The last column describes export transparency.
+Portraits and the mark have binary coverage. The seal has graded alpha.
 
 ```sh
 node tools/kit.cjs check
@@ -174,8 +196,9 @@ node tools/kit.cjs export
 
 Full reproduction also uses Chromium 156.0.8078.79 on Debian 13 x86-64,
 DejaVu Sans, Serif and Sans Mono 2.37, xterm.js 6.0.0 and playwright-core 1.62.1 for
-offline captures at 10 × 19 pixels per cell. These tools are independent
-of Cargo and the product. With the packages already provisioned, set
+offline captures at 10 × 19 px per cell and 12 × 24 px in the paired
+terminal sheets. These tools are independent of Cargo and the product.
+With the packages already provisioned, set
 `NODE_PATH` to their `node_modules` directory. To provision once with
 network access, use a separate tool directory.
 
@@ -192,9 +215,10 @@ node tools/kit.cjs verify
 
 `check` validates the manifest, [shared layers and visible contacts](tools/regression.cjs),
 [grid data](tools/grid.cjs) and every exported pixel against its drawing.
-The [negative cases](tools/test.cjs) exercise malformed input, displaced
-mounts, shoulder caps, reversed layers, missing pivots, broken contacts,
-misaligned hardware, clipped paper, both retired marks and stale exports.
+The [negative cases](tools/test.cjs) exercise malformed input, flattened
+or swapped heads, displaced eyes and dials, moved mounts, shoulder caps,
+hidden edits, reversed layers, missing pivots, broken contacts, misaligned
+hardware, clipped paper, both retired marks and stale exports.
 These checks need no browser or npm packages.
 
 `verify` runs those checks and rebuilds twice in fresh temporary

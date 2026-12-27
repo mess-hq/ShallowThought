@@ -1,19 +1,25 @@
 // Check independent landmarks before occlusion, then check which pixels survive.
 // Changing the manifest alone must never bless a shifted chassis or lost grip.
 const assert = require('node:assert/strict');
-const { model, hands, portrait, poses } = require('../source/character.cjs');
+const { model, hands, portrait, poses, attitude, housing } = require('../source/character.cjs');
 const { ids } = require('./grid.cjs');
 
 const patch = (grid, x, y, w, h) => grid.slice(y, y + h).map(row => row.slice(x, x + w).join(''));
 const filled = grid => grid.flat().filter(key => key !== '.').length;
 
-function housing(grid, part, x, y, w, h, cuts) {
+function outline(grid, part, x, y, w, h, cuts, leftPanel = false) {
   for (let j = 0; j < 64; j++) {
     const inset = cuts[Math.min(j - y, y + h - j - 1)] || 0;
     for (let i = 0; i < 64; i++) {
       const inside = j >= y && j < y + h && i >= x + inset && i < x + w - inset;
       assert.equal(grid[j][i] !== '.', inside, part + ' corner or bounds at ' + [i, j]);
       if (!inside || part === 'glass') continue;
+      // When the left panel shows, the top bevel catches the last pixel
+      // below the upper-right cut. Its silhouette still has the same steps.
+      if (leftPanel && j === y + 1 && i === x + w - 5) {
+        assert.equal(grid[j][i], 'f', 'bevel tip');
+        continue;
+      }
       if ([grid[j][i - 1], grid[j][i + 1], grid[j - 1][i], grid[j + 1][i]].includes('.')) {
         assert.equal(grid[j][i], 'k', part + ' keyline');
       }
@@ -22,15 +28,59 @@ function housing(grid, part, x, y, w, h, cuts) {
 }
 
 function checkHardware(layers) {
-  housing(layers.case, 'case', 8, 9, 48, 29, [5, 3, 2, 1, 1]);
-  housing(layers.glass, 'glass', 12, 13, 34, 21, [3, 1, 1]);
-  housing(layers.drive, 'drive', 16, 41, 32, 14, [2, 1]);
+  outline(layers.case, 'case', 8, 9, 48, 29, [5, 3, 2, 1, 1]);
+  outline(layers.glass, 'glass', 12, 13, 34, 21, [3, 1, 1]);
+  outline(layers.drive, 'drive', 16, 41, 32, 14, [2, 1]);
   assert.deepEqual(patch(layers.drive, 20, 47, 11, 2), ['kkkkkkkkkkk', 'kkkkkkkkkkk'], 'drive slot');
   assert.deepEqual(patch(layers.drive, 34, 45, 11, 7), Array(7).fill('vvmoomaamgg'), 'drive stripes');
   for (const y of [20, 23, 26]) assert.equal(layers.case[y].slice(53, 55).join(''), 'kk', 'right vents');
   assert.equal(layers.case[11][12], 'i', 'top-left light');
   assert.equal(layers.dial[31][48], 'i', 'dial center');
   assert.equal(patch(layers.neck, 27, 39, 10, 1)[0], 'krrrrrrrrk', 'centered neck');
+}
+
+// Read landmarks from the approved projection, independently of the shear.
+// Vents give the first sample of each column, including review's step.
+const faces = {
+  idle:          { lids: [[18, 25], [32, 24]], dial: [49, 29], light: [11, 13], vents: [53, 18, 18] },
+  investigating: { lids: [[18, 24], [35, 24]], dial: [50, 30], light: [16, 11], vents: [8, 20, 20], brow: [35, 18] },
+  reviewing:     { lids: [[21, 24]], dial: [45, 29], light: [13, 12], vents: [5, 22, 21], brow: [35, 17] },
+  concluded:     { lids: [[16, 25], [30, 26]], dial: [46, 32], light: [14, 9], vents: [54, 22, 22] },
+  inconclusive:  { lids: [[18, 24], [32, 24]], dial: [48, 31], light: [12, 11], vents: [53, 20, 20], brow: [32, 17] },
+};
+
+function checkHead(id, layers, owner) {
+  const { x, w, left, right } = attitude[id];
+  const local = housing(attitude[id]);
+  outline(local.case, 'case', x, 9, w, 29, [5, 3, 2, 1, 1], left > 0);
+  outline(local.glass, 'glass', x + left + 4, 13, w - left - right - 9, 21, [3, 1, 1]);
+  for (const part of ['case', 'glass']) {
+    assert.equal(filled(layers[part]), filled(local[part]), id + ' projected ' + part);
+  }
+
+  const { lids, brow, dial: [dx, dy], light: [lx, ly], vents } = faces[id];
+  assert.equal(layers.case[ly][lx], 'i', id + ' upper-left glint');
+  for (const col of [0, 1]) {
+    for (const offset of [0, 3, 6]) {
+      const u = vents[0] + col, v = vents[1 + col] + offset;
+      assert(layers.case[v][u] === 'k' && owner(u, v) === 'case', id + ' exposed vents');
+    }
+  }
+  assert.equal(layers.dial[dy][dx], 'i', id + ' dial center');
+  for (const [u, v] of lids) {
+    assert.deepEqual(patch(layers.eyes, u, v, 8, 3), ['yyyyyyyy', 'yyyyyyyy', '..yyyy..'], id + ' gaze');
+  }
+  if (brow) {
+    assert.deepEqual(patch(layers.eyes, ...brow, 8, 3), ['...yyy..', '.yyyyyy.', 'yy....yy'], id + ' eyebrow');
+  }
+  if (id === 'reviewing') {
+    assert.deepEqual(patch(layers.eyes, 37, 22, 5, 3), Array(3).fill('yyyyy'), 'open eye toward slip');
+  }
+  const count = lids.length * 20 + (brow ? 13 : 0) + (id === 'reviewing' ? 15 : 0);
+  assert.equal(filled(layers.eyes), count, id + ' eye and brow area');
+  layers.eyes.forEach((row, y) => row.forEach((pixel, x) => {
+    if (pixel === 'y') assert.notEqual(layers.glass[y][x], '.', id + ' gaze on glass');
+  }));
 }
 
 function checkReceipt({ receipt, type }) {
@@ -118,15 +168,15 @@ function checkPose(id, layers) {
     if (grip === 'rest') assert.equal(layers[hand][58][54], 'k', id + ' resting glove');
   }
 
-  for (const x of [18, 32]) {
-    assert.deepEqual(patch(layers.eyes, x, 24, 8, 3),
-      ['yyyyyyyy', 'yyyyyyyy', '..yyyy..'], id + ' level lids');
-  }
-  assert.equal(filled(layers.eyes), id === 'reviewing' ? 53 : 40, id + ' eyebrow');
+  checkHead(id, layers, owner);
   assert.equal(visible('dial', 'iy'), 5, id + ' visible dial');
+  const hidden = id === 'investigating' ? 20 : 0;
+  assert.equal(visible('eyes', 'y'), filled(layers.eyes) - hidden, id + ' visible gaze');
   if (id === 'investigating') {
     overlap('leftHand', 'lens', 20);
     overlap('lens', 'eyes', 20);
+    assert.deepEqual(patch(layers.lens, 16, 24, 11, 4),
+      ['yyyyyyyyyyy', 'yyyyyyyyyyy', 'zzzyyyyyzzz', 'zzzyyyyyzzz'], 'magnified eye');
     assert.equal(owner(10, 51), 'lens', 'visible handle');
   }
   if (id === 'reviewing') {
@@ -147,6 +197,7 @@ function checkPose(id, layers) {
 
 function checkPoses(scenes) {
   assert.deepEqual(Object.keys(poses), ids);
+  assert.deepEqual(Object.keys(attitude), ids);
   assert.deepEqual(model.shoulders, { left: [16, 46], right: [47, 46] }, 'fixed mounts');
   for (const [grip, wrist] of Object.entries({
     cradleL: [11, 42], cradleR: [52, 42], rest: [54, 52],
@@ -157,7 +208,7 @@ function checkPoses(scenes) {
   for (const id of ids) {
     const scene = scenes[id];
     checkPose(id, scene);
-    for (const part of ['drive', 'neck', 'case', 'glass', 'dial']) {
+    for (const part of ['drive', 'neck']) {
       assert.deepEqual(scene[part], bare[part], id + ' changed ' + part + ' before occlusion');
     }
   }

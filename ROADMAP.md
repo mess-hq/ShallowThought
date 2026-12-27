@@ -420,7 +420,7 @@ the MESS sunburst.
 **Prepare the artwork ([BRAND.1](https://github.com/mess-hq/ShallowThought/issues/68)).**
 Start alongside TUI.1. Publish one set of five poses, a compact mark
 and portable terminal artwork. Reserve the magnifier for live work and
-the raised eyebrow for review. A stamp can accompany a rejection. The
+the question slip for review. A stamp can accompany a rejection. The
 “IT DEPENDS” receipt belongs only on a genuinely unresolved question.
 
 **Optional website adoption ([BRAND.2](https://github.com/mess-hq/mess-hq.github.io/issues/3)).**

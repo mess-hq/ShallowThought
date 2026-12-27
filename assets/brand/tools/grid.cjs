@@ -1,20 +1,35 @@
 const assert = require('node:assert/strict');
+const { hash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
+const baseline = require('./baselines.json');
 
 const ids = ['idle', 'investigating', 'reviewing', 'concluded', 'inconclusive'];
 const patch = (rows, x, y, w, h) => rows.slice(y, y + h).map(row => row.slice(x, x + w));
 
+// The reduction is drawn independently of the 64-unit model. Coordinates
+// are top-left samples before pairing, including the eye inside the lens.
+const expressions = {
+  idle:          { lids: [[7, 6], [12, 5]], dial: [15, 8] },
+  investigating: { lids: [[4, 7], [13, 5]], dial: [16, 8], brow: 14 },
+  reviewing:     { lids: [[8, 6]],          dial: [15, 8], brow: 13 },
+  concluded:     { lids: [[7, 5], [12, 6]], dial: [15, 9] },
+  inconclusive:  { lids: [[7, 5], [12, 5]], dial: [15, 8], brow: 13 },
+};
+
 function checkFrame(id, rows) {
-  assert.equal(rows[1], '....oiooooooooooot....', id + ' level case');
-  assert.equal(rows[2], '...oiodddddddddootr...', id + ' right depth');
+  const { lids, dial: [dx, dy], brow } = expressions[id];
+  for (const [x, y] of lids) {
+    const below = id === 'investigating' && x === 4 ? 'zyz' : 'dyd';
+    assert.deepEqual(patch(rows, x, y, 3, 2), ['yyy', below], id + ' lid at ' + [x, y]);
+  }
+  if (id === 'reviewing') {
+    assert.deepEqual(patch(rows, 13, 5, 2, 2), ['yy', 'yy'], 'reviewing open eye');
+  }
+  assert.deepEqual([...rows[3].matchAll(/y/g)].map(m => m.index),
+    brow ? [brow, brow + 1] : [], id + ' eyebrow');
+  assert.equal(rows[dy].slice(dx - 1, dx + 2), 'byb', id + ' dial');
   assert.equal(rows[10].slice(9, 13), 'rrrr', id + ' neck');
   assert.equal(rows[12][4] + rows[12][17], 'oo', id + ' grid shoulders');
-  assert.equal(rows[8].slice(14, 17), 'byb', id + ' dial');
-  const brow = rows[3].slice(13, 15) + rows[4][12];
-  assert.equal(brow, id === 'reviewing' ? 'yyy' : 'ddd', id + ' eyebrow');
-  for (const x of id === 'investigating' ? [12] : [7, 12]) {
-    assert.deepEqual(patch(rows, x, 5, 3, 2), ['yyy', 'dyd'], id + ' level lids');
-  }
 
   // The receipt occludes exactly nine columns. Verify every other drive
   // pixel against fixed coordinates, even when all five frames change.
@@ -29,19 +44,18 @@ function checkFrame(id, rows) {
   }
 }
 
-function checkMark(rows, idle) {
+function checkMark(rows) {
   assert.equal(rows[0], '.oiooooooooooo.', 'compact level top and glint');
   assert.equal(rows[1], 'ooddddddddddoot', 'compact upper glass');
   for (const row of rows.slice(2, 6)) assert.match(row, /^o[dy]{12}ot$/, 'compact vertical sides');
   assert.equal(rows[6], 'ooddddddddddyot', 'compact lower glass and dial');
   assert.equal(rows[7], '.ttttttttttttt.', 'compact level bottom');
-  for (const [x, source] of [[3, 7], [8, 12]]) {
-    assert.deepEqual(patch(rows, x, 3, 3, 2), patch(idle, source, 5, 3, 2), 'compact idle eyes');
+  for (const x of [3, 8]) {
+    assert.deepEqual(patch(rows, x, 3, 3, 2), ['yyy', 'dyd'], 'compact idle eyes');
   }
   assert.equal(rows.slice(0, 8).join('').match(/y/g).length, 9, 'two lids and one dial');
   assert.equal(rows[8], '.....rrrrr.....', 'compact centered stand');
-  const stripes = idle[12].slice(12, 16);
-  assert.deepEqual(rows.slice(9), ['...iiiim' + stripes + '...', '..mkkkkm' + stripes + 'm..',
+  assert.deepEqual(rows.slice(9), ['...iiiimroag...', '..mkkkkmroagm..',
     '...hhhhhhhhh...'], 'compact drive corners, slot and stripes');
 }
 
@@ -97,8 +111,13 @@ function validate({ palette, monoInk, frames, compact, ...extra }) {
   assert.deepEqual(patch(frames.reviewing, 17, 6, 5, 6),
     ['ppppp', 'pkkkp', 'pppkp', 'ppkpp', 'ppppp', 'ipkpi'], 'question slip');
   assert.deepEqual(patch(frames.concluded, 0, 13, 4, 3), ['vvvv', 'kkkk', 'pppp'], 'stamp on paper');
-  checkMark(compact, frames.idle);
+  checkMark(compact);
   checkReceiptInk(palette);
+  for (const id of ids) {
+    assert.equal(hash('sha256', JSON.stringify(frames[id])), baseline.poses[id].grid, id + ' approved grid');
+  }
+  assert.equal(hash('sha256', JSON.stringify([compact, monoInk, palette])), baseline.fixed,
+    'fixed compact grid, mono ink and palette');
 }
 
 function readArt() {

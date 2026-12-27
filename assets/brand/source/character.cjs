@@ -22,9 +22,22 @@ const hands = {
 const poses = {
   idle:          { left: 'cradleL', right: 'rest' },
   investigating: { left: 'lens',    right: 'rest' },
-  reviewing:     { left: 'cradleL', right: 'slip', brow: true },
+  reviewing:     { left: 'cradleL', right: 'slip' },
   concluded:     { left: 'press',   right: 'cradleR' },
   inconclusive:  { left: 'cradleL', right: 'cradleR', receipt: true },
+};
+
+// The neutral view is for measuring the housing. Each portrait sets its
+// own projected width, visible side, slope and gaze. Brow lift is in units.
+const neutral = {
+  x: model.case[0], w: model.case[2], left: 0, right: 5, angle: 0, eyes: [18, 32], line: 24,
+};
+const attitude = {
+  idle:          { ...neutral, angle: -0.11 },
+  investigating: { ...neutral, x: 7, left: 5, right: 0, eyes: [18, 35], brow: 6 },
+  reviewing:     { x: 4, w: 46, left: 6, right: 0, angle: -0.07, eyes: [21, 35], line: 24, brow: 6, open: true },
+  concluded:     { ...neutral, x: 9, right: 7, angle: 0.095, eyes: [16, 30], line: 26 },
+  inconclusive:  { ...neutral, brow: 7 },
 };
 
 function chassis(layers) {
@@ -45,29 +58,58 @@ function chassis(layers) {
   neck.box('t', 28, 38, 6, 1);
 }
 
-function monitor(layers, brow) {
-  const shell = layer(layers, 'case');
-  shell.box('k', ...model.case, model.caseCuts);
+// Draw in local coordinates first. The front face excludes the exposed
+// side panel, so turning the case also moves the highlight and the vents.
+function housing({ x, w, left, right }) {
+  const parts = {};
+  const front = x + left, span = w - left - right - 1;
+  const shell = layer(parts, 'case');
+  shell.box('k', x, model.case[1], w, model.case[3], model.caseCuts);
   const bevel = [4, 2, 1, 1];
-  shell.box('r', 9, 10, 46, 27, bevel);
-  shell.box('t', 9, 10, 43, 27, bevel);
-  shell.box('o', 9, 10, 42, 26, bevel);
-  shell.box('f', 13, 10, 34, 1);
-  shell.sprite(10, 11, ['..iii', '.ii..', 'aa...', 'aa...']);
-  for (const y of [20, 23, 26]) shell.box('k', 53, y, 2, 1);
+  shell.box('r', x + 1, 10, w - 2, 27, bevel);
+  shell.box('t', front + (left ? 0 : 1), 10, span, 27, bevel);
+  shell.box('o', front + 1, 10, span - 1, 26, bevel);
+  shell.box('f', front + 5, 10, span - 8, 1);
+  shell.sprite(front + 2, 11, ['..iii', '.ii..', 'aa...', 'aa...']);
+  for (const y of [20, 23, 26]) shell.box('k', left ? x + 1 : x + w - 3, y, 2, 1);
 
-  const glass = layer(layers, 'glass');
-  glass.box('d', ...model.glass, model.glassCuts);
-  glass.sprite(13, 14, ['..zzzzzzz', 'zz.......', 'z........']);
+  const glass = layer(parts, 'glass');
+  const inset = model.glass[0] - model.case[0];
+  glass.box('d', front + inset, model.glass[1], span - 2 * inset, model.glass[3], model.glassCuts);
+  glass.sprite(front + inset + 1, 14, ['..zzzzzzz', 'zz.......', 'z........']);
+  return parts;
+}
 
-  const eyes = layer(layers, 'eyes');
-  for (const x of [18, 32]) {
-    eyes.box('y', x, 24, 8, 2);
-    eyes.box('y', x + 2, 26, 4, 1);
+function monitor(layers, view = neutral) {
+  const { x, w, left, right, angle, eyes, line, brow, open } = view;
+  const middle = x + (w - 1) / 2;
+  const shift = y => Math.round((y - 23) * angle);
+  const drop = u => Math.round((u - middle) * angle);
+
+  // Two integer shears keep every pixel, with no holes or soft edges.
+  for (const [name, grid] of Object.entries(housing(view))) {
+    const part = layer(layers, name);
+    grid.forEach((row, y) => row.forEach((key, col) => {
+      if (key === '.') return;
+      const u = col - shift(y);
+      part.pixel(key, u, y + drop(u));
+    }));
   }
-  if (brow) eyes.sprite(32, 18, ['...yyy..', '.yyyyyy.', 'yy....yy']);
 
-  layer(layers, 'dial').sprite(45, 28, [
+  // Snap each lid and the dial as a single sprite to keep the ends square.
+  const face = layer(layers, 'eyes');
+  for (const [i, col] of eyes.entries()) {
+    const y = line + drop(col + 3.5);
+    if (i === 1 && open) {
+      face.box('y', col + 2, y - 1, 5, 3);
+    } else {
+      face.box('y', col, y, 8, 2);
+      face.box('y', col + 2, y + 2, 4, 1);
+    }
+    if (i === 1 && brow) face.sprite(col, y - brow, ['...yyy..', '.yyyyyy.', 'yy....yy']);
+  }
+  const dx = x + w - 1 - right - (left ? 4 : 2), dy = left ? 30 : 31;
+  layer(layers, 'dial').sprite(dx - 3 - shift(dy), dy - 3 + drop(dx), [
     '...k...', '.k.k.k.', '..kyk..', 'kkyiykk', '..kyk..', '.k.k.k.', '...k...',
   ]);
 }
@@ -202,7 +244,7 @@ function portrait(id) {
     for (const side of Object.keys(model.shoulders)) arm(layers, side, pose[side]);
   }
   chassis(layers);
-  monitor(layers, pose?.brow);
+  monitor(layers, attitude[id]);
   if (!pose) return layers;
   if (pose.left === 'lens') magnifier(layers);
   if (pose.left === 'press') stamp(layers);
@@ -212,4 +254,4 @@ function portrait(id) {
   return layers;
 }
 
-module.exports = { model, hands, poses, portrait };
+module.exports = { model, hands, poses, attitude, housing, portrait };

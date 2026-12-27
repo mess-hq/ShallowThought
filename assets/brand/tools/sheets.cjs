@@ -5,9 +5,11 @@ const { join } = require('node:path');
 const { hands, model, portrait, poses } = require('../source/character.cjs');
 const { png } = require('./export.cjs');
 const { ids } = require('./grid.cjs');
-const { rgba } = require('./pixels.cjs');
+const { layer, rgba } = require('./pixels.cjs');
 const { reference } = require('./reference.cjs');
 const { changes, previous } = require('./shoulders.cjs');
+const { registered } = require('./heads.cjs');
+const baseline = require('./baselines.json');
 
 const paper = '#f6ebcf', ink = '#352219', teal = '#20534e', rust = '#a43a15';
 const dark = '#1b2323', cream = '#fff9ec', gold = '#ffb642';
@@ -89,10 +91,10 @@ function registration(files) {
     text(1320, 1082, 'ALL CANVASES   /   256 PX', teal, 'label', 'end'));
 }
 
-function shoulders(files) {
+function shoulders(level) {
   const study = {};
   for (const id of ids) {
-    const after = portrait(id), before = previous(id, after);
+    const after = level[id], before = previous(id, after);
     const a = rgba(before), b = rgba(after);
     const counts = changes(id, a, b);
     const masks = [14, 45].map(left => {
@@ -115,7 +117,7 @@ function shoulders(files) {
     rect(0, 440, 1360, 332, cream) +
     text(40, 487, 'B   /   APPROVED HIDDEN MOUNTS', teal) +
     text(1320, 487, 'Drive over arm roots · brass pivots at the elbows', ink, 'prose', 'end') +
-    row((id, x) => image(files[id], x, 496, 256)) +
+    row((id, x) => image(data(png(level[id])), x, 496, 256)) +
     rect(0, 772, 1360, 222, dark) +
     text(40, 815, 'CHANGED UNITS   /   LEFT + RIGHT', gold) +
     text(1320, 815, 'No changes outside the two 5 × 5 windows', cream, 'prose', 'end') +
@@ -124,6 +126,38 @@ function shoulders(files) {
       text(x + 128, 938, study[id].counts.map(n => n / 64).join('   +   '), cream, 'detail', 'middle')) +
     text(680, 973, 'x 14–18 and 45–49    /    y 44–48    /    Gold marks the units that changed.',
       cream, 'detail', 'middle'));
+}
+
+function heads(level, files) {
+  const cues = ['Lean left', 'Sight the lens', 'Face the slip', 'Watch the stamp', 'Lift one brow'];
+  const guide = y => line('M40 ' + (y + 220) + 'h1280', rust, '6 5', 1);
+  function difference(id, x) {
+    const a = rgba(level[id]), b = rgba(portrait(id));
+    const mask = {}, dots = layer(mask, 'changes');
+    // Only full-unit head pixels change. The half-unit type is fixed.
+    for (let y = 0; y < 64; y++) {
+      for (let col = 0; col < 64; col++) {
+        const i = (y * 512 + col) * 8 * 4;
+        if (a.readUInt32BE(i) !== b.readUInt32BE(i)) dots.pixel('a', col, y);
+      }
+    }
+    return image(files[id], x + 32, 833, 192, 192, 0.3) +
+      image(data(png(mask)), x + 32, 833, 192) +
+      text(x + 128, 1052, baseline.poses[id].headDelta.toLocaleString('en-US') + ' px', cream, 'detail', 'middle');
+  }
+  return sheet('HEAD POSES', 1094,
+    text(40, 128, '01   /   LEVEL REFERENCE   ·   ' + baseline.revision.slice(0, 7), rust) +
+    text(1320, 128, 'Hidden mounts · drive baseline at the foot of row 54', ink, 'prose', 'end') +
+    row((id, x) => image(data(png(level[id])), x, 136, 256)) + guide(136) + names(414) +
+    rect(0, 440, 1360, 334, cream) +
+    text(40, 486, '02   /   EXPRESSIVE PORTRAITS', teal) +
+    text(1320, 486, 'Case, glass, eyes and dial move together', ink, 'prose', 'end') +
+    row((id, x, i) => image(files[id], x, 487, 256) +
+      text(x + 128, 755, cues[i], ink, 'prose', 'middle')) + guide(487) +
+    rect(0, 774, 1360, 320, dark) +
+    text(40, 819, '03   /   CHANGED PIXELS AT 512 × 512', gold) +
+    text(1320, 819, 'Gold marks the difference. The drive, arms and tools stay fixed.', cream, 'prose', 'end') +
+    row(difference));
 }
 
 function construction(art) {
@@ -144,7 +178,7 @@ function construction(art) {
   const swatches = { o: 'Shell', y: 'Eyes', d: 'Glass', i: 'Glove', m: 'Drive',
     v: 'Rust', a: 'Ochre', g: 'Teal', k: 'Ink', p: 'Receipt' };
   return sheet('CONSTRUCTION', 864,
-    text(40, 139, 'A level case on a fixed drive', ink, 'title') +
+    text(40, 139, 'Measure the neutral view', ink, 'title') +
     text(1320, 137, '64 × 64   /   8 PX PER UNIT', teal, 'label', 'end') +
     rect(40, 176, 512, 512, cream) + rect(40, 176, 512, 512, 'url(#grid)') +
     image(data(png(base)), 40, 176, 512) +
@@ -153,7 +187,7 @@ function construction(art) {
     text(296, 223, '48 UNITS', rust, 'detail', 'middle') +
     text(296, 654, '32 UNITS', rust, 'detail', 'middle') +
     line('M296 248V616', teal, '6 6') + cross(172, 548) + cross(420, 548) + corners +
-    text(648, 473, 'Mirror these cuts at all four corners.', ink, 'prose') +
+    text(648, 473, 'Mirror all four corners before tilting the case.', ink, 'prose') +
     text(648, 505, 'Keep the slot, vents, lids and stripes square.', ink, 'prose') +
     line('M648 539H1320', '#bea67d', 'none', 1) +
     text(648, 584, 'HIDDEN MOUNTS   /   (16, 46)    (47, 46)', rust) +
@@ -213,15 +247,15 @@ function grids({ frames, palette, compact, monoInk }, mark, light) {
   }
   const mono = Object.fromEntries(Object.keys(palette).map(key => [key, monoInk.includes(key) ? ink : paper]));
   return sheet('OPTICAL REDUCTIONS', 764,
-    text(40, 138, 'The same expression at two sizes', ink, 'title') +
+    text(40, 138, 'Idle leans. The compact mark stays upright.', ink, 'title') +
     text(1320, 136, 'PAIR ROWS FROM THE TOP', teal, 'label', 'end') +
     rect(0, 176, 1360, 454, dark) +
     text(292, 217, 'IDLE   /   22 × 8 CELLS', cream, 'label', 'middle') +
     text(768, 217, 'COMPACT   /   15 × 6 CELLS', gold, 'label', 'middle') +
     pixels(frames.idle, palette, 72, 232, 20) + image(mark, 618, 292, 300, 240) +
-    line('M618 362H918M72 342H512', cream, '4 6', 1) +
+    line('M618 362H918M72 362H282V342H512', cream, '4 6', 1) +
     line('M768 260V560', cream, '4 6', 1) +
-    text(292, 594, 'Lids on row 5', cream, 'prose', 'middle') +
+    text(292, 594, 'Left lid on row 6 · right lid on row 5', cream, 'prose', 'middle') +
     text(768, 594, 'Lids on row 3 · center at x 7', cream, 'prose', 'middle') +
     rect(1000, 176, 360, 454, paper) +
     text(1180, 217, 'PAPER', teal, 'label', 'middle') + pixels(compact, light, 1090, 236, 12) +
@@ -233,14 +267,45 @@ function grids({ frames, palette, compact, monoInk }, mark, light) {
     text(956, 721, 'The mark carries no verdict.', ink, 'prose'));
 }
 
-async function sheets(page, root, art, light) {
+// Keep the text pixels identical. Clip the Unicode art off the left copy,
+// then center the 16 × 8 PNG in its 22 × 8 slot. One cell is 12 × 24 px.
+function terminal(capture, files, seal, background, foreground) {
+  const light = background === paper;
+  const rule = light ? '#cbb890' : '#475754';
+  const strip = data(capture);
+  const copy = `<svg x="332" y="176" width="336" height="1056">
+    ${image(strip, -24 * 12, 0, 624, 1056)}</svg>`;
+  const panels = ids.map((id, i) => {
+    const y = 176 + i * 9 * 24;
+    return image(files[id], 44 + 3 * 12, y, 192) + image(seal, 44 + 43 * 12, y, 48) +
+      (i ? line('M44 ' + (y - 12) + 'h1272', rule, 'none', 1) : '');
+  }).join('');
+  return sheet('TERMINAL ART   /   ' + (light ? 'PAPER' : 'DARK'), 1326,
+    rect(0, 78, 1360, 1248, background) +
+    text(44, 131, '01   /   NATIVE PNG', light ? rust : gold) +
+    text(668, 131, 'Design mockup', foreground, 'detail', 'end') +
+    text(692, 131, '02   /   UNICODE HALF-BLOCKS', light ? rust : gold) +
+    text(1316, 131, 'xterm.js', foreground, 'detail', 'end') +
+    line('M44 151h1272M44 1256h1272', rule, 'none', 1) +
+    copy + image(strip, 692, 176, 624, 1056) + panels +
+    line('M680 105V1232', rule, 'none', 1) +
+    text(44, 1298, 'SYNTHETIC EXAMPLES', light ? teal : gold) +
+    text(1316, 1298, '22 × 8 cells each   /   12 × 24 px per cell   /   Fixed title, state and prompt',
+      foreground, 'detail', 'end'));
+}
+
+async function sheets(page, root, art, light, layouts) {
   const files = Object.fromEntries(ids.map(id =>
     [id, data(readFileSync(join(root, 'exports', id + '.png')))]));
   const mark = data(readFileSync(join(root, 'exports', 'small-mark.svg')), 'svg+xml');
+  const seal = data(readFileSync(join(root, 'exports', 'MESS-sunburst.png')));
+  const level = Object.fromEntries(ids.map(id => [id, registered(id, portrait(id))]));
   const plates = {
     illustrations: illustrations(files), construction: construction(art),
-    registration: registration(files), shoulders: shoulders(files),
+    registration: registration(files), shoulders: shoulders(level), heads: heads(level, files),
     contacts: contacts(files), grids: grids(art, mark, light),
+    'terminal-light': terminal(layouts.light, files, seal, paper, ink),
+    'terminal-dark': terminal(layouts.dark, files, seal, dark, cream),
   };
   for (const [name, html] of Object.entries(plates)) {
     await page.setContent(html);

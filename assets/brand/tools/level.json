@@ -1,0 +1,101 @@
+{
+  "case": {
+    "x": 8,
+    "y": 9,
+    "rows": [
+      ".....kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.....",
+      "...kkfffffffffffffffffffffffffffffffffftrrrkk...",
+      "..koiiiooooooooooooooooooooooooooooooooootrrrk..",
+      ".koiioooooooooooooooooooooooooooooooooooootrrrk.",
+      ".kaaooooooooooooooooooooooooooooooooooooootrrrk.",
+      "koaaoooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrkkk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrkkk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrkkk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "kooooooooooooooooooooooooooooooooooooooooootrrrk",
+      "ktoooooooooooooooooooooooooooooooooooooooottrrrk",
+      ".kooooooooooooooooooooooooooooooooooooooootrrrk.",
+      ".ktoooooooooooooooooooooooooooooooooooooottrrrk.",
+      "..kttooooooooooooooooooooooooooooooooootttrrrk..",
+      "...kktttttttttttttttttttttttttttttttttttrrrkk...",
+      ".....kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk....."
+    ]
+  },
+  "glass": {
+    "x": 12,
+    "y": 13,
+    "rows": [
+      "...dddddddddddddddddddddddddddd...",
+      ".ddzzzzzzzddddddddddddddddddddddd.",
+      ".zzdddddddddddddddddddddddddddddd.",
+      "dzdddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      "dddddddddddddddddddddddddddddddddd",
+      ".dddddddddddddddddddddddddddddddd.",
+      ".dddddddddddddddddddddddddddddddd.",
+      "...dddddddddddddddddddddddddddd..."
+    ]
+  },
+  "eyes": {
+    "x": 18,
+    "y": 24,
+    "rows": [
+      "yyyyyyyy......yyyyyyyy",
+      "yyyyyyyy......yyyyyyyy",
+      "..yyyy..........yyyy.."
+    ]
+  },
+  "reviewEyes": {
+    "x": 18,
+    "y": 18,
+    "rows": [
+      ".................yyy..",
+      "...............yyyyyy.",
+      "..............yy....yy",
+      "......................",
+      "......................",
+      "......................",
+      "yyyyyyyy......yyyyyyyy",
+      "yyyyyyyy......yyyyyyyy",
+      "..yyyy..........yyyy.."
+    ]
+  },
+  "dial": {
+    "x": 45,
+    "y": 28,
+    "rows": [
+      "...k...",
+      ".k.k.k.",
+      "..kyk..",
+      "kkyiykk",
+      "..kyk..",
+      ".k.k.k.",
+      "...k..."
+    ]
+  }
+}

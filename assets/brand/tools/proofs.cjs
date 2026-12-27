@@ -71,13 +71,42 @@ function examples(art, withArt) {
   ];
 }
 
-async function capture(page, path, lines, theme, receipt) {
-  await page.evaluate(async ({ lines, theme, receipt }) => {
+// One capture supplies both columns of the design sheet. Leave room for
+// a 4 × 2 seal before MESS and a two-column gutter after each portrait.
+function comparison(art, mode) {
+  const frames = portraits(art, mode);
+  const samples = {
+    idle:          ['Ready', 'No active investigation.', 'Ask a question'],
+    investigating: ['Investigating', '7 of 10 wide pairs complete.', 'View progress'],
+    reviewing:     ['Reviewing', 'Do the file lists match?', 'Inspect the evidence'],
+    concluded:     ['Concluded · reject', 'Wide scans used 6% more CPU.', 'Keep the current behavior'],
+    inconclusive:  ['Inconclusive', 'Only 7 pairs before timeout.', 'Collect 10 complete pairs'],
+  };
+  const accent = mode === 'light' ? '164;58;21' : '255;182;66';
+  const lines = [];
+  for (const id of ids) {
+    const [state, reason, action] = samples[id];
+    const copy = ['Shallow Thought         MESS', 'Sweep #92', '', state, reason, '', '> ' + action, ''];
+    if (lines.length) lines.push('');
+    for (const [y, words] of copy.entries()) {
+      assert(words.length <= 28, id + ' sample width');
+      const text = words.padEnd(28);
+      const label = y === 3 ? '\x1b[1;38;2;' + accent + 'm' + text + '\x1b[0m' : text;
+      lines.push(frames[id][y] + '  ' + label);
+    }
+  }
+  return lines;
+}
+
+const specimenSize = { cols: 124, fontSize: 16.61, lineHeight: 1.05, width: 10, height: 19 };
+const comparisonSize = { cols: 52, fontSize: 19.94, lineHeight: 1, width: 12, height: 24 };
+
+async function capture(page, path, lines, theme, receipt, size = specimenSize) {
+  await page.evaluate(async ({ lines, theme, receipt, size }) => {
     document.body.replaceChildren();
     const term = new Terminal({
-      cols: 124, rows: lines.length, theme, fontFamily: 'DejaVu Sans Mono',
-      // Integral 10 x 19 cells keep block edges aligned at device scale 1.
-      fontSize: 16.61, lineHeight: 1.05, scrollback: 0,
+      cols: size.cols, rows: lines.length, theme, fontFamily: 'DejaVu Sans Mono',
+      fontSize: size.fontSize, lineHeight: size.lineHeight, scrollback: 0,
     });
     term.open(document.body);
     await new Promise(done => term.write('\x1b[?25l' + lines.join('\r\n'), done));
@@ -105,14 +134,16 @@ async function capture(page, path, lines, theme, receipt) {
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
     const screen = document.querySelector('.xterm-screen').getBoundingClientRect();
     const rows = [...document.querySelectorAll('.xterm-rows > div')];
-    if (screen.width !== 1240 || screen.height !== 19 * lines.length || rows.length !== lines.length ||
-        rows.some((row, i) => row.getBoundingClientRect().y !== screen.y + i * 19)) {
-      throw new Error('Terminal proof lost its 10 × 19 cell geometry');
+    if (screen.width !== size.cols * size.width || screen.height !== size.height * lines.length ||
+        rows.length !== lines.length ||
+        rows.some((row, i) => row.getBoundingClientRect().y !== screen.y + i * size.height)) {
+      throw new Error('Unexpected terminal geometry ' + screen.width + ' × ' + screen.height);
     }
     window.proofTerminal = term;
-  }, { lines, theme, receipt });
-  await page.locator('.xterm-screen').screenshot({ path });
+  }, { lines, theme, receipt, size });
+  const bytes = await page.locator('.xterm-screen').screenshot({ path });
   await page.evaluate(() => window.proofTerminal.dispose());
+  return bytes;
 }
 
 async function proofs(root, art) {
@@ -120,9 +151,9 @@ async function proofs(root, art) {
   mkdirSync(dir, { recursive: true });
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   try {
-    const page = await browser.newPage({ offline: true, viewport: { width: 1400, height: 1200 } });
+    const page = await browser.newPage({ offline: true, viewport: { width: 1400, height: 1400 } });
     const light = { ...art.palette, ...paper };
-    await sheets(page, root, art, light);
+    const layouts = {};
     await page.setContent('<style>body { margin:0 }</style>');
     await page.addStyleTag({ path: require.resolve('@xterm/xterm/css/xterm.css') });
     await page.addScriptTag({ path: require.resolve('@xterm/xterm') });
@@ -132,6 +163,10 @@ async function proofs(root, art) {
       await capture(page, join(dir, mode + '.png'), sample, theme, {
         mono: mode === 'mono', ink: parseInt(palette.k.slice(1), 16), paper: parseInt(palette.p.slice(1), 16),
       });
+      if (mode !== 'mono') {
+        const lines = comparison({ ...art, palette }, mode);
+        layouts[mode] = await capture(page, undefined, lines, theme, null, comparisonSize);
+      }
     }
     const plain = examples(art, false);
     assert(plain.every(line => /^[ -~]*$/.test(line)), 'text fallback must be printable without styles');
@@ -146,6 +181,7 @@ async function proofs(root, art) {
     }
     await capture(page, join(dir, 'examples.png'), examples(art, true), themes.dark);
     await capture(page, join(dir, 'text.png'), plain, themes.dark);
+    await sheets(page, root, art, light, layouts);
   } finally {
     await browser.close();
   }
