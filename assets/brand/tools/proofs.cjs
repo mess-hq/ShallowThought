@@ -3,7 +3,8 @@ const { chromium } = require('playwright-core');
 const { mkdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { cells } = require('./grid.cjs');
-const { ids } = require('./export.cjs');
+const { model } = require('../source/character.cjs');
+const { ids, png } = require('./export.cjs');
 
 const themes = {
   light: { background: '#fff9ed', foreground: '#342219' },
@@ -88,6 +89,12 @@ async function capture(page, path, lines, theme) {
       }
     }
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const screen = document.querySelector('.xterm-screen').getBoundingClientRect();
+    const rows = [...document.querySelectorAll('.xterm-rows > div')];
+    if (screen.width !== 1240 || screen.height !== 19 * lines.length || rows.length !== lines.length ||
+        rows.some((row, i) => row.getBoundingClientRect().y !== screen.y + i * 19)) {
+      throw new Error('Terminal proof lost its 10 × 19 cell geometry');
+    }
     window.proofTerminal = term;
   }, { lines, theme });
   await page.locator('.xterm-screen').screenshot({ path });
@@ -105,11 +112,11 @@ async function proofs(root, art) {
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1400, height: 900 } });
     const seal = data('source/MESS-sunburst.svg', 'image/svg+xml');
-    const poses = ids.map(id => `<section><img width="208" height="208"
+    const poses = ids.map(id => `<section><img width="256" height="256"
       src="${data(join(root, 'exports', id + '.png'))}"><div>${id}</div></section>`).join('');
     await page.setContent(`<style>
       body { margin:0; font: 16px "DejaVu Sans Mono" }
-      main { width:1200px }
+      main { width:1320px }
       article { padding:20px 20px 25px }
       header { display:flex; align-items:center; gap:14px; margin:0 16px 5px }
       b { margin-right:auto; font-size:19px }
@@ -119,6 +126,8 @@ async function proofs(root, art) {
           <header><b>Shallow Thought</b>Ministry of Extremely Serious Science<img src="${seal}"></header>
           ${poses}</article>`).join('')}</main>`);
     await page.locator('main').screenshot({ path: join(dir, 'illustrations.png') });
+    await construction(page, root);
+    await page.setContent('<style>body { margin:0 }</style>');
     await page.addStyleTag({ path: require.resolve('@xterm/xterm/css/xterm.css') });
     await page.addScriptTag({ path: require.resolve('@xterm/xterm') });
     for (const [mode, theme] of Object.entries(themes)) {
@@ -132,3 +141,52 @@ async function proofs(root, art) {
 }
 
 module.exports = { proofs };
+// Mark the stationary pins on the bare construction. Use the shipped pixels
+// for the contact strip, in registration, to see what crosses each joint.
+async function construction(page, root) {
+  const bare = 'data:image/png;base64,' + png(model()).toString('base64');
+  const gestures = ['Support / rest', 'Grip / rest', 'Point / pinch', 'Press / support', 'Support / support'];
+  const strip = ids.map((id, i) => `
+    <section>
+      <b>${id}</b>
+      <div><img width="256" src="${data(join(root, 'exports', id + '.png'))}"></div>
+      ${gestures[i]}
+    </section>`).join('');
+  await page.setContent(`
+    <style>
+      body { margin:0; font:17px "DejaVu Sans Mono"; color:#301a14 }
+      main { width:1320px; background:#fff9ed }
+      header { padding:26px 40px; background:#301a14; color:#ffedbc; font-weight:bold }
+      header span { float:right; color:#ffb524 }
+      article { display:flex; gap:55px; align-items:center; padding:0 46px }
+      figure { margin:0; background:url(${bare}); height:492px; width:512px }
+      h1 { font: bold 40px "DejaVu Sans"; margin:0 0 30px }
+      p { line-height:1.6; margin:18px 0 }
+      strong { color:#a83b16 }
+      footer { display:flex; padding:28px 20px; background:#222323 }
+      section { color:#fff9ed; text-align:center; font-size:15px }
+      b { color:#ffb524; text-transform:uppercase; letter-spacing:2px }
+      section div { overflow:hidden; height:162px; margin:12px 0 }
+      section div img { margin-top:-90px }
+    </style>
+    <main>
+      <header><span>MESS &nbsp; / &nbsp; 128 × 128</span> SHALLOW THOUGHT &nbsp; / &nbsp; CHARACTER CONSTRUCTION</header>
+      <article>
+        <figure><svg width="512" height="492" fill="#327975" stroke="#fff9ed" stroke-width="3">
+          <path d="M240 48V288 M128 348H384 M124 448H388" stroke="#327975" stroke-dasharray="6 6"/>
+          <circle cx="240" cy="168" r="8"/><circle cx="128" cy="348" r="8"/><circle cx="384" cy="348" r="8"/>
+        </svg></figure>
+        <aside>
+          <h1>One case, five gestures</h1>
+          <p><strong>01 &nbsp; Round the corners in pairs</strong><br>
+            96 × 60 face, radius 14 &nbsp; / &nbsp; 8 deep<br>71 × 41 glass, radius 7</p>
+          <p><strong>02 &nbsp; Tilt around (60, 42)</strong><br>
+            Carry the eyes, dial and glass with the case.<br>Keep the drive level at y = 112.</p>
+          <p><strong>03 &nbsp; Pin the shoulders to the drive</strong><br>
+            Left (32, 87) &nbsp; / &nbsp; Right (96, 87)<br>Move the elbows and wrists to reach the prop.</p>
+        </aside>
+      </article>
+      <footer>${strip}</footer>
+    </main>`);
+  await page.locator('main').screenshot({ path: join(root, 'proofs', 'construction.png') });
+}

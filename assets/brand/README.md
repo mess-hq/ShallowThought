@@ -6,6 +6,9 @@ of Extremely Serious Science (MESS). The output tray is still too small.
 
 ![The five portraits on light and charcoal backgrounds with the official Ministry seal](proofs/illustrations.png)
 
+Use the [designer’s guide](DESIGN.md) for the editable construction,
+palette, shoulder positions, hand contacts and terminal reductions.
+
 ## Choosing a portrait
 
 Use [poses.json](poses.json) for a terminal and the linked transparent
@@ -13,7 +16,7 @@ Use [poses.json](poses.json) for a terminal and the linked transparent
 pixels on every side. Keep the square canvas intact. The following descriptions
 are for standalone images. Use empty alt text when the image repeats nearby text.
 
-| ID and export | Show when | Short alt text | Source in [source/](source/) |
+| ID and export | Show when | Short alt text | Original reference in [source/](source/) |
 | --- | --- | --- | --- |
 | [idle](exports/idle.png) | Ready for a question | A sleepy orange computer rests his head on one glove. | `poses.png`, left |
 | [investigating](exports/investigating.png) | A live investigation is confirmed | Shallow Thought peers through a magnifying glass. | `investigating.png` |
@@ -89,18 +92,20 @@ Record unavailable. Select another record.
 
 ## Sources and distribution
 
+The [editable character](source/character.cjs) uses one 128 × 128 construction
+for all five poses. The PNGs enlarge those pixels four times on a fixed
+canvas. The hand-edited grids in [poses.json](poses.json) preserve the
+original IDs, palette, receipt positions and compact mark.
+
 The maintainer's BRAND.1 packet identifies the three PNG masters as original
 project work. They and the earlier [small mark](source/small-mark.svg) are
-preserved byte for byte. [The layout](source/pose-layout.json) keeps the
-supplied view boxes and translations. The refined paths trace the three
-724-pixel sheet cells in local coordinates, including gaps around the arms.
-The two standalone exports drop faint alpha noise. All five trim, scale to
-a 464-pixel long edge and center on transparent squares.
+preserved byte for byte. The [old layout](source/pose-layout.json) records
+the original crops and masks. The sheets and masks remain historical
+references. The current build draws every pose from the shared construction.
 
-The five hand-drawn grids retain the packet's `terminal/poses.json` rows in
-order. The compact grid follows every rectangle in the SVG. Its stripe
+The compact grid follows every rectangle in the SVG. Its stripe
 shares portrait amber `#ffb820` in place of `#ffb728` to fit 26 palette keys.
-The previously unused `c` now holds the desktop highlight.
+The key `c` holds the desktop highlight.
 
 Shallow Thought owns the employee. The MESS website owns the
 [pinned sunburst](https://github.com/mess-hq/mess-hq.github.io/blob/df621b12066ff1f92f6fce963474b1226aff2315/assets/MESS-sunburst.svg).
@@ -148,8 +153,11 @@ node tools/kit.cjs verify
 `verify` checks the committed kit, then rebuilds twice in fresh temporary
 directories. Both manifests must match. It checks decoded grids, glyphs,
 receipt positions, emulator cell widths, distinct images and transparent
-padding. Temporary cases cover a short row, unknown color, changed receipt
-letter, absent paper, escape byte and missing PNG.
+padding. Each decoded export must match its master pixel for pixel. The
+[construction proof](proofs/construction.png) shows the fixed points and
+the ten hand placements. Temporary cases cover a short row, unknown color,
+changed receipt letter, absent paper, escape byte, missing PNG, displaced
+pins, filled lens, squared corner and lost grip.
 
 After intentional source edits, use `node tools/kit.cjs build` to replace
 the exports, proofs and manifest, then repeat `verify`. Keep the recorded

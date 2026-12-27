@@ -31,7 +31,17 @@ function validate({ palette, monoInk, frames, compact, ...extra }) {
         }
       }
     }
+    if (id === 'compact') continue;
+    assert(rows[11][4] === 'a' && rows[11][17] === 'a', id + ' grid shoulder');
+    assert.equal(rows[11].slice(12, 16), 'roag', id + ' grid stripes');
+    assert.equal(rows[9].slice(9, 13), 'rrrr', id + ' neck');
+    assert.equal(rows[0], '....ooooooooooooor....', id + ' casing');
+    if (id !== 'inconclusive') assert.equal(rows[12].slice(6, 11), 'kkkkk', id + ' slot');
   }
+  assert.deepEqual(frames.investigating.slice(4, 7).map(row => row.slice(2, 10)),
+    ['tlgzzzgt', 'tgzyyyzt', 'tgzzyzzt'], 'magnifier');
+  assert(['t', 'g', 'y'].every(key => monoInk.includes(key)) && !monoInk.includes('z'),
+    'monochrome lens contrast');
 }
 
 function readArt() {

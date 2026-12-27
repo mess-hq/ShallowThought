@@ -4,11 +4,12 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { ids, exportPoses, checkExports } = require('./export.cjs');
+const { testRegressions } = require('./regression.cjs');
 const { readArt, validate, cells } = require('./grid.cjs');
 
 process.chdir(join(__dirname, '..'));
 const art = readArt();
-const proofNames = ['illustrations', 'light', 'dark', 'mono', 'examples'];
+const proofNames = ['illustrations', 'construction', 'light', 'dark', 'mono', 'examples'];
 
 function manifest(root) {
   checkExports(join(root, 'exports'));
@@ -51,6 +52,9 @@ function testInputs(tmp) {
   rejects('wrong letter', a => a.frames.inconclusive[12] = a.frames.inconclusive[12].replace('IT', 'IS'), /receipt/);
   rejects('missing paper', a => a.frames.inconclusive[15] = '.'.repeat(22), /receipt/);
   rejects('escape byte', a => a.compact[0] = '\x1b' + a.compact[0].slice(1), /printable ASCII/);
+  rejects('moved grid shoulder', a => a.frames.idle[11] = a.frames.idle[11].replace('a', 'o'), /grid shoulder/);
+  rejects('filled lens', a => a.monoInk += 'z', /monochrome lens/);
+  testRegressions();
   for (const id of ids.slice(1)) fs.copyFileSync('exports/' + id + '.png', join(tmp, id + '.png'));
   assert.throws(() => checkExports(tmp), /export set/);
   console.log('Rejected missing export');
