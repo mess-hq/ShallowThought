@@ -68,7 +68,7 @@ esac
 /// The check belongs to the file, not its content. Start an empty script, then
 /// write the double over it, so the double itself never runs early. A test can
 /// replace the content again in the same way, but a new file starts over.
-fn double(path: &Path, script: impl AsRef<[u8]>) {
+pub(in crate::experiment) fn double(path: &Path, script: impl AsRef<[u8]>) {
     fs::write(path, "#!/bin/sh\n").unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 

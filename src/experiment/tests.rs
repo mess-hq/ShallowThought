@@ -5,7 +5,7 @@ mod interruptions;
 mod portable;
 mod st1g;
 mod verification;
-pub(super) use interruptions::checkpoint;
+pub(super) use interruptions::{checkpoint, double};
 
 use std::fs;
 use std::path::{Path, PathBuf};
