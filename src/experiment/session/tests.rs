@@ -6,6 +6,7 @@ mod export;
 mod perspectives;
 pub(super) mod review;
 mod setup;
+mod welcome;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

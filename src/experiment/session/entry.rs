@@ -7,9 +7,8 @@ use super::super::{definition, service};
 use super::diagnostic;
 use super::drafts::draft_id;
 
-pub(super) const HINTS: &str = "\
-Type a question to save a private draft. Enter a run or draft ID to return.
-Type /open for a saved question or q then Enter to quit.";
+pub(super) const INSTRUCTIONS: &str = "\
+Type a question to save a private draft. Enter a run or draft ID to return.";
 pub(super) const HELP: &str = "\
 Type a question and press Enter. It becomes a private draft. Nothing runs.
 draft-…      return to a draft
@@ -133,13 +132,14 @@ impl Place {
     pub fn label(&self) -> Option<String> {
         let directory = self.directory.as_ref()?;
         let name = directory.file_name().unwrap_or(directory.as_os_str());
-        let mut label = format!("Working in {}", diagnostic(&name.to_string_lossy(), 48));
+        Some(format!(
+            "Working in {}",
+            diagnostic(&name.to_string_lossy(), 48)
+        ))
+    }
 
-        if let Some((project, _)) = &self.project {
-            label.push_str(&format!(" · project {project}"));
-        }
-
-        Some(label)
+    pub fn project_name(&self) -> Option<&str> {
+        self.project.as_ref().map(|(name, _)| name.as_str())
     }
 }
 

@@ -35,6 +35,8 @@ thiserror = "2"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde", "display"] }
 # Update only the selected roles and profiles without discarding operator comments or formatting.
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
+# Fit escaped directory and project names by terminal cells, including wide characters.
+unicode-width = "0.2"
 
 [dev-dependencies]
 rustix = { version = "1", features = ["pty"] }

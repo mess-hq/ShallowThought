@@ -458,6 +458,20 @@ tho run examples/dedup/sorted.json --out "$results/sorted" --detach --json
 
 ### Terminals and scripts
 
+Run `tho` to see the Ministry welcome and type a question. Press Enter to
+save it as a private draft, or type `q` and press Enter to leave. Use
+`/help` for commands. Press Enter on an empty line to refresh the lists
+after resizing.
+
+With terminal input and output, `tho` and `tho --review` without a question
+use the rich welcome automatically on supported terminals at least 78 columns
+wide and 16 rows tall. A nonempty `NO_COLOR` keeps the layout without color.
+Use `THO_UI=plain tho` for the original line interface. Other values use
+automatic detection. A smaller window, unknown size or missing, dumb or
+unsupported `TERM` also selects the plain prompt. Both interfaces use the
+same line editing, commands and confirmations. This choice never changes
+whether `tho run` watches a run.
+
 | Invocation | Behavior |
 | --- | --- |
 | `tho run` with terminal input and output | Submit once and watch. Closing the view leaves the run going. |

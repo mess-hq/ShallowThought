@@ -22,6 +22,7 @@ pub(crate) mod setup;
 mod share;
 #[cfg(test)]
 mod tests;
+mod welcome;
 #[cfg(test)]
 pub(super) use tests::review::scripted_consent;
 
@@ -41,9 +42,10 @@ use super::{Error, planning::History, process};
 pub(super) use brief::Brief;
 use drafts::Local;
 pub(super) use drafts::{Draft, Drafts, Origin};
-use entry::{Entry, HELP, HINTS, Place};
+use entry::{Entry, HELP, Place};
 use library::Library;
 use runs::{Managed, Runs};
+use welcome::Welcome;
 
 const CARET: &str = "› ";
 const RECENT: u32 = 5;
@@ -106,6 +108,7 @@ struct Session<'a, S, W, R> {
     drafts: Drafts,
     library: Library,
     greeting: &'static str,
+    welcome: fn() -> Welcome,
     code_draw: fn() -> u64,
     project_previews: u64,
     review_flag: bool,
@@ -143,6 +146,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             path: setting.path,
             place: setting.place,
             greeting: greeting::choose(setting.draw, previous.as_deref()),
+            welcome: || Welcome::Plain,
             code_draw: setting.code_draw,
             project_previews: 0,
             review_flag: false,
@@ -206,7 +210,9 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             // After a problem, repeat only the question. Enter brings back
             // the lists.
             let text = match self.notice.take() {
-                Some(notice) => format!("{notice}\n\n{}\n", self.greeting),
+                Some(notice) => {
+                    format!("{notice}\n\n{}\n", (self.welcome)().question(self.greeting))
+                }
                 None => self.front(),
             };
 
@@ -256,14 +262,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
 
     // Shown before the lists, which may have to wait for an owner.
     fn masthead(&mut self) -> Step<()> {
-        let mut text = greeting::BANNER.to_owned();
-
-        if let Some(label) = self.place.label() {
-            text.push_str(&format!("\n{label}"));
-        }
-
-        text.push_str("\n\n");
-        self.show(&text)
+        self.show(&(self.welcome)().masthead(&self.place))
     }
 
     // Lists come first so that a long history cannot push the prompt away.
@@ -291,8 +290,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             Err(error) => parts.push(unavailable("Recent drafts", &error)),
         }
 
-        parts.push(self.greeting.to_owned());
-        parts.push(format!("{HINTS}\n"));
+        parts.push((self.welcome)().prompt(self.greeting));
         parts.join("\n\n")
     }
 
@@ -386,6 +384,12 @@ pub(crate) fn open(
     let setting = Setting::new(Place::opening(review, question))?;
     let mut session = Session::new(Input::stdin(), out, Managed, setting, cancel);
     session.review_flag = review;
+
+    // A supplied question or ID goes straight to its existing workflow.
+    if question.is_none() {
+        session.welcome = Welcome::terminal;
+    }
+
     session.run(question)
 }
 

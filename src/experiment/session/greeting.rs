@@ -1,8 +1,6 @@
 //! One opening line per session. It is decoration, so it never reaches a
 //! brief, a saved definition, a diagnostic or anything a script reads.
 
-pub(super) const BANNER: &str = "Shallow Thought\nMinistry of Extremely Serious Science";
-
 const LINES: [&str; 16] = [
     "What shall we overthink today?",
     "What requires further investigation?",

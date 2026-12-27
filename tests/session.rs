@@ -3,6 +3,8 @@
 
 #[path = "support/console.rs"]
 mod console;
+#[path = "session/welcome.rs"]
+mod welcome;
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -545,11 +547,27 @@ fn redirected_streams_never_open_a_session() {
     let lab = Lab::new();
 
     for (input, output) in [(true, false), (false, true), (false, false)] {
-        for args in [&[][..], &[FERRET], &["unknown"], &["--unknown flag"]] {
+        for (args, ui) in [
+            (&[][..], None),
+            (&[FERRET], None),
+            (&["--review"], None),
+            (&[], Some("plain")),
+            (&[FERRET], Some("plain")),
+            (&["--review"], Some("plain")),
+            (&["unknown"], None),
+            (&["--unknown flag"], None),
+        ] {
             let (_master, tty) = console::terminal_pair();
+            welcome::resize(&tty, 80, 24);
             let mut cmd = Command::new(BIN);
             lab.configure(&mut cmd, &lab.path("tools"));
-            cmd.args(args)
+
+            if let Some(value) = ui {
+                cmd.env("THO_UI", value);
+            }
+
+            cmd.env("TERM", "xterm-256color")
+                .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -566,6 +584,7 @@ fn redirected_streams_never_open_a_session() {
             assert_eq!(result.status.code(), Some(2), "{args:?} {result:?}");
             assert!(result.stdout.is_empty());
             let usage = String::from_utf8(result.stderr).unwrap();
+            assert!(!usage.contains('\x1b'));
             assert!(usage.contains("Usage: tho"), "{usage}");
         }
     }
