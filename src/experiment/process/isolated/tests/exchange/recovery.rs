@@ -5,6 +5,7 @@ mod damage;
 mod history;
 mod journal;
 mod losses;
+mod probe;
 mod process;
 
 use std::cell::RefCell;

@@ -325,6 +325,13 @@ corroborates four cases in one suite and holds another on one disagreement.
 Both replay without a provider. Shared errors remain possible. No proposal
 becomes a trusted answer key. Live review quality and time saved are open.
 
+**Measure owner loss on Linux (ST.2j.2d).** The
+[test-only probe](examples/isolated-runner/owner-loss.md) found a read-only
+cgroup v2 mount on Linux 6.18.64 x86_64 and launched no pressure workload.
+A pipe double survived both sides of the group checkpoint. Reopening either
+history blocked new work. Resource bounds and cleanup still need a run on
+a delegated host. Saved evaluator execution remains on hold.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.

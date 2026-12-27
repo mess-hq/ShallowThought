@@ -1,0 +1,21 @@
+{
+  "policy": {
+    "version": 1,
+    "fixture_sha256": "7dcabf3ed2fb7ac16d6d9039fe419474eaa8539bbfe5761cb1cc5a22bf9aa2a6",
+    "memory_bytes": 67108864,
+    "swap_bytes": 0,
+    "tasks": 4,
+    "cpu_max": "50000 100000",
+    "scratch_bytes": 1048576,
+    "cpu_us": 400000,
+    "wall_us": 2500000,
+    "stop_cpu_us": 200000,
+    "stop_wall_us": 1500000
+  },
+  "kernel": "6.18.64",
+  "arch": "x86_64",
+  "cgroup_v2": true,
+  "read_only": true,
+  "stopped_at": "ReadOnlyCgroup",
+  "rows": []
+}

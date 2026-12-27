@@ -283,14 +283,13 @@ draft execution **on hold**. This rehearsal measures no isolation.
 | CPU and wall time | Both depend on the supervisor. Neither deadline is enforced after death. | Scripted CPU and simulated timeout only. |
 | Cleanup | Seatbelt remains, but nobody guarantees group termination, reaping or file removal. Group numbers can be reused. | Simulated cleanup only. |
 
-Next, on one local Linux test host with delegated cgroups, user namespaces
-and a size-limited scratch volume, try only reviewed resource probes. Put
-the limits and an independent timer outside the owner before launch. Kill
-the owner on both sides of the group checkpoint. Require external readings
-within the declared memory, scratch, cumulative CPU and wall budgets, an
-empty group and no private files left. Each enabled platform still needs a
-reviewed boundary, including process visibility, and proof of those bounds
-through owner loss. A [separate transactional grant](../../docs/providers.md#review-a-frozen-proposal)
+The [Linux owner-loss probe](owner-loss.md) reached a read-only cgroup
+mount on Linux 6.18.64 x86_64. No pressure fixture started. A separate
+pipe double survived the owner at both checkpoints. The resource bounds
+and cleanup of the real workload remain unverified.
+
+Each enabled platform still needs a reviewed boundary, including process
+visibility, and proof of those bounds through owner loss. A [separate transactional grant](../../docs/providers.md#review-a-frozen-proposal)
 must bind the current decision, preparation, submission, manifest, runner
 and budget before any saved draft can run.
 

@@ -1,0 +1,90 @@
+//! ST.2j.2d. Only the opt-in Linux observer can launch the pressure fixture.
+//! The portable reader has no recovery authority, even over a verified report.
+
+mod evidence;
+#[cfg(target_os = "linux")]
+mod fixture;
+#[cfg(target_os = "linux")]
+mod linux;
+mod tests;
+
+use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::DirBuilderExt;
+
+use super::*;
+use evidence::*;
+
+const RECORDED: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/examples/isolated-runner/recorded/owner-loss.json"
+));
+const TRUSTED: &str = "0d740e55bbec8e596de38c2bf5c9d6e6ed3add0c7d98fe83126b78ec4ec535db";
+const MAX_BYTES: u64 = 64 * 1024;
+
+#[test]
+#[ignore = "use examples/isolated-runner/owner-loss.sh"]
+fn on_request() -> io::Result<()> {
+    let var = |key| std::env::var_os(key).filter(|s| !s.is_empty());
+    let Some(screen) = var("LOSS_SCREEN") else {
+        return Ok(());
+    };
+    let mode = std::env::var("LOSS_MODE").unwrap_or_default();
+
+    match (mode.as_str(), var("LOSS_PATH"), var("LOSS_SHA")) {
+        ("check", None, None) => fs::write(screen, replay(RECORDED, TRUSTED)?),
+        ("replay", Some(file), Some(sha)) => fs::write(
+            screen,
+            replay(&read(Path::new(&file))?, &sha.to_string_lossy())?,
+        ),
+        #[cfg(target_os = "linux")]
+        ("observe", Some(dir), None) => observe(Path::new(&dir), Path::new(&screen)),
+        _ => Err(io::Error::other("observe needs Linux. See owner-loss.sh")),
+    }
+}
+
+fn read(file: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(file)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn replay(bytes: &[u8], trusted: &str) -> io::Result<String> {
+    if bytes.len() as u64 > MAX_BYTES || digest(bytes) != trusted {
+        return Err(io::Error::other("size or trusted SHA-256 mismatch"));
+    }
+
+    let report: Report =
+        serde_json::from_slice(bytes).map_err(|_| io::Error::other("invalid observation"))?;
+    Ok(format!(
+        "Offline replay · no workload launched\n{}",
+        report.screen()?
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn observe(dir: &Path, screen: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(dir)?;
+    let report = linux::observe(&dir.canonicalize()?)?;
+    let file = dir.join("owner-loss.json");
+    let bytes = serde_json::to_vec_pretty(&report)?;
+    let sha = digest(&bytes);
+    let result = report.screen()?;
+    fs::write(
+        screen,
+        format!("{result}Evidence not yet verified on disk.\n"),
+    )?;
+    let mut out = fs::File::create_new(&file)?;
+    out.write_all(&bytes)?;
+    out.sync_all()?;
+    replay(&read(&file)?, &sha)?;
+    fs::write(screen, format!("{result}owner-loss.json · SHA-256 {sha}\n"))?;
+
+    if !report.met() {
+        return Err(io::Error::other("Linux resource bounds unverified"));
+    }
+
+    Ok(())
+}
