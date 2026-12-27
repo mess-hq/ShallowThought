@@ -13,8 +13,7 @@ from checker import (
 )
 from contract import BASELINE, LIMIT, ORDERED, PREFIX, digest, encode
 from transcripts import (
-    CONVERSATION, argv, binding, capture, counts, events, frame, judge, launch, lines, settings,
-    step,
+    CONVERSATION, argv, capture, counts, events, frame, judge, launch, lines, settings, step,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -212,6 +211,8 @@ class Transcripts(unittest.TestCase):
                 ("conversation-mismatch", everywhere(7)),
                 ("extra-turn", second_input), ("extra-turn", turns(2)),
                 ("extra-turn", turns(True)), ("extra-turn", turns(1.0)),
+                # A negative index must not smuggle in an earlier user turn.
+                ("unexpected-event", lambda rows: rows.insert(1, step(-1, "user_input"))),
                 ("extra-response", second_response), ("extra-response", reopened),
                 ("extra-response", split_response),
                 ("unexpected-event", no_input),
@@ -359,8 +360,10 @@ class Transcripts(unittest.TestCase):
                 verdict = self.judge(self.candidate(usage(value)))
                 self.assertEqual((verdict.outcome, verdict.usage), ("eligible", None))
                 self.assertEqual(verdict.public()["cost"], "unknown")
-        verdict = self.judge(self.candidate(usage({"output_tokens": 37})))
-        self.assertEqual(verdict.usage, {"scope": "terminal", "output_tokens": 37})
+        # A total may exceed the one part that was reported beside it.
+        for value in ({"output_tokens": 37}, {"input_tokens": 100, "total_tokens": 130}):
+            verdict = self.judge(self.candidate(usage(value)))
+            self.assertEqual(verdict.usage, {"scope": "terminal", **value})
 
         # Cancelled after the response step: keep what complete lines reported.
         partial = lines(events(CANDIDATE, launch())[:5])
@@ -391,7 +394,7 @@ class Transcripts(unittest.TestCase):
 
         # A terminal count below its own steps, or impossible by itself, is not
         # credible. Falling back to the step counts would be a guess.
-        for terminal in (counts(1, 1), {**counts(500, 5), "total_tokens": 1}):
+        for terminal in (counts(1, 1), {**counts(500, 5), "total_tokens": 1}, "free", 7, [100]):
             verdict = self.judge(self.candidate(
                 lambda rows: rows[-1]["result"].update(usage=terminal)))
             self.assertIsNone(verdict.usage)
@@ -440,11 +443,6 @@ class Transcripts(unittest.TestCase):
                 self.assertEqual(event["message"]["content"].encode(), prompt)
         with self.assertRaises(UnicodeDecodeError):
             frame(b"package main\n// \xff\n")
-        # The prompt keeps the digest other providers use. Framing adds its own.
-        bound = binding(frozen)
-        self.assertEqual(bound["prompt_sha256"], digest(frozen))
-        self.assertNotEqual(bound["stdin_sha256"], bound["prompt_sha256"])
-        self.assertNotEqual(binding(frozen + b" ")["stdin_sha256"], bound["stdin_sha256"])
 
     def test_the_command_is_explicit_and_carries_no_prompt(self):
         command = argv(launch())
@@ -487,6 +485,10 @@ class Transcripts(unittest.TestCase):
                 public = judge(trial, cleanup)
                 self.assertEqual((public["outcome"], public["reason"]), expected)
                 self.assertNotIn(folder, json.dumps(public))
+            # A denial may show up only on stderr.
+            (trial / "exit_code").write_text("0\n")
+            (trial / "stderr.txt").write_bytes(NOTICE)
+            self.assertEqual(judge(trial, "cleaned")["reason"], "stderr-notice")
             # A lost exit code stops here. It never becomes a result.
             (trial / "exit_code").write_text("\n")
             with self.assertRaises(ValueError):

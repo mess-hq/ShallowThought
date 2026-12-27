@@ -13,11 +13,10 @@ from pathlib import Path
 import sys
 
 from checker import Capture, Launch, accept_candidate, check
-from contract import BASELINE, PREFIX, digest, encode
+from contract import BASELINE, PREFIX, encode
 
 MODEL = "gemini-4-hydrogen-medium"
 CONVERSATION = "00000000-0000-4000-8000-000000000007"
-FRAMING = "antigravity-user-event-v1"
 
 
 def settings(request):
@@ -44,12 +43,6 @@ def argv(request):
 def frame(prompt):
     """One `user` event, then end of file. Invalid UTF-8 fails before launch."""
     return encode({"event": "user", "message": {"content": prompt.decode("utf-8")}}) + b"\n"
-
-
-def binding(prompt):
-    """Keep the existing prompt digest and bind the new framing beside it."""
-    return {"prompt_sha256": digest(prompt), "framing": FRAMING,
-            "stdin_sha256": digest(frame(prompt))}
 
 
 def counts(tokens_in, tokens_out):
@@ -94,8 +87,9 @@ def capture(rows, **process):
 def judge(trial, cleanup):
     """Apply the rules to the three files an operator saved. Runs nothing."""
     code = int((trial / "exit_code").read_text())
-    # `timeout` exits 124 on expiry. Its 137 could also be another kill.
-    status = {124: "timeout", 137: "signal 9"}.get(code, f"exit {code}")
+    # `timeout` exits 124 on expiry. Its 137 could also be another kill, so
+    # that stays an ordinary failure.
+    status = "timeout" if code == 124 else f"exit {code}"
     observed = Capture((trial / "stdout.ndjson").read_bytes(),
                        (trial / "stderr.txt").read_bytes(), status, cleanup == "cleaned")
     request = replace(launch(), cwd=str((trial / "work").resolve()))

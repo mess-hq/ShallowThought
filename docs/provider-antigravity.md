@@ -15,20 +15,26 @@ collaborator had answered in that thread at review.
 
 A collaborator did say in September that `tools: []` removes every built-in
 tool and subagent declaration ([#1080][i1080]). Later captures by users still
-show one tool, `manage_task`, on releases from 1.4.7 to 1.5.27. We found no
-capture for 1.6.4, so the statement is unconfirmed for this release.
+show one tool, `manage_task`, on releases from 1.4.7 to 1.5.27. The changelog
+gives that tool to agents that "have not opted out of fundamental components"
+(1.1.13), and 1.6.4 mentions the same opt-out. We found no name for the setting
+and no capture for 1.6.4, so the statement is unconfirmed for this release.
 
 **What would change the verdict**
 
-1. **Tools.** One of these two, and each also needs a change on our side:
-   - The CLI reports the selected agent's effective tools before it accepts a
-     prompt. We hand the prompt over at spawn, so acting on that report needs
-     the [startup handshake](#the-decisive-check), in the trial and in PROV.8.
-   - Google confirms, for a named release, a configuration that leaves a
-     headless primary agent no tools at all, `manage_task` included, and
-     documents what `init.tools` means. We require an empty `init.tools`. A
-     fixed catalog would keep failing that rule, so the rule needs a reviewed
-     change.
+1. **Tools.** One of these three. Each also needs a change on our side, in the
+   trial and in PROV.8:
+   - **A startup report** of the selected agent's effective tools, before the
+     CLI accepts a prompt. We hand the prompt over at spawn, so this needs the
+     [startup handshake](#the-decisive-check).
+   - **A report command** that gives the same answer without a prompt. The
+     agent file would have to sit in the dedicated `HOME`, and a launch would
+     need [room for a second check](#the-decisive-check).
+   - **A confirmed configuration.** Google names the setting that opts out of
+     fundamental components and confirms, for a named release, that it leaves
+     a headless primary agent no tools at all. It also documents what
+     `init.tools` means. We require an empty `init.tools`. A fixed catalog
+     would keep failing that rule, so the rule needs a reviewed change.
 2. **Turns.** The trial below sends no schema. For that route, the
    [local capture](#cheaper-evidence-not-authorized) has to show one user turn.
    The schema route needs more: a documented way to turn repair off, or a
@@ -42,16 +48,19 @@ Google could settle most of this in its documentation, without a paid call.
 **The strongest case against this hold.** Google permits headless use from
 another harness. The custom agent seems to work: on 1.6.1 a user found shell,
 file, web and subagent tools, global MCP servers and ambient rules all
-excluded ([#2690][i2690]). On 1.6.4 itself, an agent with `tools: []` made no
-tool call when asked to write a file, while one with `write_file` did
+excluded ([#2690][i2690]). Captures on 1.5.14 and 1.5.27 show that `tools: []`
+left the model only `manage_task`, which lists and stops the agent's own
+background tasks. On 1.6.4 itself, an agent with `tools: []` made no tool call
+when asked to write a file, while one with `write_file` did
 ([#1015][i1015]). A public synthetic prompt has almost nothing to leak. And
 our Claude adapter also trusts a documented flag that it cannot verify first.
 
-**Why the hold stands.** Those two reports carry caveats. On 1.6.1 the MCP and
-task primitives remained, in an agent that had an MCP server. The 1.6.4 author
-says that an agent making no attempt does not show what it was offered. The
-difference from Claude is that several users contradict this control. If the
-startup reports hold, a live run stops at `init.tools` and teaches little. A
+**Why the hold stands.** The two 1.6 reports carry caveats. On 1.6.1 the MCP
+and task primitives remained, in an agent that had an MCP server. The 1.6.4
+author says that an agent making no attempt does not show what it was offered.
+The difference from Claude is that captures contradict the claim of zero tools,
+and that the startup report does not describe the chosen agent. If the startup
+reports hold, a live run stops at `init.tools` and teaches little. A
 [local capture](#cheaper-evidence-not-authorized) would teach more, with no
 account and no charge.
 
@@ -87,6 +96,9 @@ The rolling pages and the release disagree in places:
   (1.1.27) and `finished_reason` (1.4.11).
 - The [custom agent page][agents] omits `inheritCustomizations` (1.1.14) and
   `inheritMcp` (1.1.6). Only the changelog describes them.
+- The [settings page][settings] says startup rewrites `settings.json` and drops
+  keys set to their defaults. The changelog says that was fixed (1.5.32). The
+  page also says that saving a setting keeps only non-default keys.
 - The [CLI reference][reference] marks `--no-server` as 1.6.0 or later. The
   1.6.0 entry adds it, so 1.6.4 has it. Earlier builds may not.
 
@@ -120,9 +132,10 @@ source and expiry.
   saved billing project is restored from there too (1.1.15). Without a D-Bus
   session it skips the keyring (1.1.3) and uses a file. A separate `HOME` is
   only stated to separate logins ([#1080][i1080]), and one Mac user reports
-  that it did ([#2472][i2472]). On a normal OS account it might still reach the
-  personal login. Only a disposable VM or a separate OS user is a boundary we
-  would rely on.
+  that it did on 1.5.27 ([#2472][i2472]). On Windows, a collaborator says all
+  profiles share one stored login ([#1261][i1261]). On a normal OS account a
+  separate `HOME` might still reach the personal login. Only a disposable VM or
+  a separate OS user is a boundary we would rely on.
 - **API keys, cloud billing and endpoints.** The [install page][install]
   documents three switches. A key needs `modelProvider: "gemini"` and
   `GEMINI_API_KEY`. Cloud credentials need `AGY_ADC_AUTH` or saved settings.
@@ -139,7 +152,9 @@ source and expiry.
   [usage panel][usage] shows the plan and, with credits available, the overage
   status. The [credits panel][credits] says `AI Credits not enabled` when
   overages are off. Whether the scripted forms report either is undocumented.
-  Quota left is not the same as a payment route.
+  Quota left is not the same as a payment route. `-p "/hooks"` (1.1.12) lists
+  hooks in the same way, and a collaborator suggests it as a check before the
+  first prompt ([#1261][i1261]).
 - **Fallback.** Documented: headless runs exit on an unknown `--model`, and on
   an unknown `--agent` since 1.3.4. No other fallback control was found.
 
@@ -181,9 +196,9 @@ Answer the request from its own text. Return only what it asks for.
 | Source | Control on 1.6.4 | Status |
 | --- | --- | --- |
 | Built-in tools | `tools: []`, `excludeDefaultComponents: true` | Documented to omit default tools. Stated to remove every declaration ([#1080][i1080]). |
-| `manage_task` | None found | Reported as still declared on 1.4.7, 1.5.10, 1.5.14 and 1.5.27, and run once on 1.5.9 ([#1015][i1015]). On 1.6.1 a user reports that task primitives remained, without naming the tool ([#2690][i2690]). Unknown on 1.6.4. |
+| `manage_task` | An opt-out with no documented name | The changelog mentions opting out of "fundamental components" (1.1.13, 1.6.4). We found no setting for it. Reported as still declared on 1.4.7, 1.5.10, 1.5.14 and 1.5.27, and run once on 1.5.9 ([#1015][i1015]). On 1.6.1 a user reports that task primitives remained, without naming the tool ([#2690][i2690]). Unknown on 1.6.4. |
 | Skills, rules, plugins, subagents, MCP | `inheritCustomizations: false` | Documented in the changelog only. A 1.6.1 user reports that a custom agent excluded global MCP and rules ([#2690][i2690]). |
-| Hooks | None found | The switch does not name hooks, and `excludeDefaultComponents` keeps post-invocation hooks (1.2.1). Headless runs are reported to execute workspace hooks without a trust prompt on 1.4.12 and 1.5.21 ([#1400][i1400]). Unknown on 1.6.4. |
+| Hooks | `inheritCustomizations: false` | Stated to exclude inherited hooks, for 1.3.6 on Windows ([#1261][i1261]). The changelog entry does not name hooks, and `excludeDefaultComponents` keeps post-invocation hooks (1.2.1). Documented: [every hook][hooks] receives the latest user prompt. Headless runs are reported to execute workspace hooks without a trust prompt on 1.4.12 and 1.5.21 ([#1400][i1400]). Unknown on 1.6.4. |
 | Parent folders | Empty workspace outside any repository | Documented: [discovery][discovery] walks up to the repository root. |
 | Slash commands and skills in the prompt | `--disable-slash-commands` | Documented. |
 | Shared server | `--no-server` | Documented. |
@@ -203,8 +218,8 @@ account setting is changed. A preview for real work has to say so.
 
 ### The decisive check
 
-What is fixed before launch: the binary, the agent file, the settings, the
-environment, the workspace and the stdin bytes. What is not: whether the
+What the trial fixes before launch: the binary, the agent file, the settings,
+the environment, the workspace and the stdin bytes. What it cannot: whether the
 runtime resolved that agent to an empty tool list. `init` is a statement made
 after release, and it reportedly lists a catalog rather than the selection.
 
@@ -220,10 +235,17 @@ this, the owner would need to:
 
 That changes the supervisor, recovery and possibly the evidence version. It
 would confirm the agent name, model and mode. It would **not** settle tools
-while `init.tools` ignores the selected agent. A separate report command would
-not fit today either. A `Checked` policy runs its command in an empty folder,
-where the turn's agent file does not exist. Hold the current design. Build the
-handshake only if the first condition is met by a startup report.
+while `init.tools` ignores the selected agent.
+
+**Would a report command help?** It would avoid the handshake. A check shares
+its `HOME` with the model process, so it could see an agent file in the
+documented personal folder, `~/.gemini/config/agents/`. It could not see one
+staged in the turn's own folder. A `Checked` policy also holds
+[one command and one judge][check], so checking tools and billing separately
+needs a second check. No such report is documented today.
+
+Hold the current design. Build either one only if the first condition is met
+that way.
 
 ### Private input
 
@@ -350,12 +372,18 @@ replace a report before the prompt. It can settle the second condition for the
 route without a schema. It cannot lift the hold alone.
 
 **Recommended next step:** this capture, before any paid or signed-in trial.
+If Google names the opt-out for fundamental components first, the capture can
+test that setting too.
 
 ## First trial, not authorized
 
 **Do not run this.** It needs the hold lifted, or a person who accepts the
-open questions in writing, and a separate approval that names the release,
-account, plan, model and machine.
+open questions in writing. Either way it also needs a separate approval that
+names the release, account, plan, model and machine.
+
+Steps 4, 6 and 7 fit what the CLI documents today. If new evidence lifts the
+hold, rewrite them to use it before asking for that approval. For a startup
+report, step 6 has to hold the prompt back until the report is checked.
 
 **Budget.** One account check, one model process, one handoff of a public
 synthetic prompt, zero paid overage, no project data, no retry. Stop at the
@@ -365,8 +393,9 @@ first discrepancy and report it. A second attempt needs a new approval.
    machine. Check that `env -i PATH=/usr/bin:/bin timeout --version` works.
    macOS does not ship that command. Download the 1.6.4 archive for the
    machine and compare its SHA-256 with the table above. Extract it to
-   `$TRIAL/bin`, record the binary's digest and make that folder read-only so
-   the CLI cannot update itself. Stop on any difference.
+   `$TRIAL/bin` and confirm that this gives `$TRIAL/bin/agy`. Record the
+   binary's digest and make that folder read-only so the CLI cannot update
+   itself. Stop on any difference.
 2. **Isolation.** Under `$TRIAL`, outside any repository, create empty `home`,
    `check` and `work` folders. Save the agent file above as
    `work/.agents/agents/text-only.md`, with nothing else in `work`. Set
@@ -388,8 +417,9 @@ first discrepancy and report it. A second attempt needs a new approval.
 4. **Prompt-free check.** Signing in may have changed files. Compare the
    binary's digest, both settings files and the agent file with what steps 1
    and 2 left, and confirm that `work` holds nothing else. Stop on any
-   difference, or if `home/.gemini` now holds hooks, plugins, skills, rules,
-   agents or an MCP file. Then run this once. Expect exit 0, empty stderr and a
+   difference, even a dropped `useG1Credits` key. Stop too if `home/.agents`
+   exists, or if `home/.gemini` now holds hooks, plugins, skills, rules, agents
+   or an MCP file. Then run this once. Expect exit 0, empty stderr and a
    `check` folder that is still empty.
 
    ```sh
@@ -422,8 +452,9 @@ first discrepancy and report it. A second attempt needs a new approval.
    `strict` mode and no tools. One `user_input` step, one `agent_response`
    step, possibly a `checkpoint`. One `result` with `SUCCESS` and
    `num_turns: 1`. Exit 0, empty stderr and no remaining process. Users report
-   `strict` in `init` ([#1015][i1015]), while the headless page names only two
-   other modes. On current reports this stops at `init.tools`.
+   `strict` in `init` on 1.5.9 and 1.5.16 ([#1015][i1015]), while the headless
+   page names only two other modes. On current reports this stops at
+   `init.tools`.
 8. **Judge.** Look for remaining processes from that user. Set `CLEANUP` to
    `cleaned` only if none remains. Any other value, or none, gives
    `unresolved`. From the checkout again, and before moving `$TRIAL`, print the
@@ -453,6 +484,10 @@ Neither follow-up is authorized by this note.
 - a separately approved, successful real trial on a named release
 - the three conditions at the top, resolved with evidence
 - proof of which login a dedicated `HOME` reaches on each supported system
+- an answer for hooks in the operator's `HOME`, including those from plugins.
+  Either evidence on that release that the selected agent runs none, or the
+  refusal in item 5 below. The trial cannot show this, because its `HOME` is
+  empty.
 - a human decision, or an answer from Google, on the terms. They permit
   calling the unmodified CLI as a subagent and forbid using it as a "raw model
   proxy" for an external loop. A tool-free call sits close to that line.
@@ -462,7 +497,9 @@ Neither follow-up is authorized by this note.
 1. **Adapter.** Strict operator settings, a `Checked` policy, the command, the
    agent file staged in the turn's own folder and two bounded decoders. The
    operator chooses the `HOME`. The adapter passes it on and never puts a
-   credential there.
+   credential there. It also turns off the CLI's own updates. Our checks
+   [do not attest to a binary's contents](providers.md), so an update could
+   silently outdate evidence tied to one release.
 2. **Shared framing hook.** An [adapter never receives the prompt][policy]. The
    owner writes it and sets stdin itself, for [generation][start] and for
    [replies][replies]. PROV.8 needs one method that encodes the frozen prompt
@@ -473,9 +510,11 @@ Neither follow-up is authorized by this note.
 4. **Decoder context.** Decoders see two streams and the exit state. To check
    the reported folder or repeated schema they need those values passed in.
    Otherwise those two rules have to go.
-5. **Workspace refusal.** Run state sits [beside the user's output][rundir], so
-   it can be inside a repository. `agy` would then find that repository's rules
-   and hooks. Refuse this before the login check and before the model process.
+5. **Workspace and `HOME` refusal.** Run state sits
+   [beside the user's output][rundir], so it can be inside a repository. `agy`
+   would then find that repository's rules and hooks. Global and plugin hooks
+   in the chosen `HOME` could receive the prompt as well. Refuse both before
+   the login check and before the model process.
 6. **Registration.** One provider tag, using v5 evidence and its `provider`
    field. The tag also travels between client and owner, so the
    [service protocol][protocol] version has to go up.
@@ -485,16 +524,18 @@ Neither follow-up is authorized by this note.
    tokens, and a record is verified before it is saved. Copying Google's counts
    across could lose a finished answer, so decide how to store them first.
 
-Saved formats and the bytes sent to Codex and Claude Code stay as they are. So
-does the supervisor, unless the first condition is met by a startup report.
-Then the handshake above comes on top of this list.
+Saved formats and the bytes sent to Codex and Claude Code stay as they are.
+Whatever meets the first condition adds one more item. A startup report adds
+the handshake, which changes the supervisor. A report command adds a second
+check. A confirmed configuration adds the reviewed `init.tools` rule.
 
 **PROV.8 acceptance**, for generation only:
 
 - owner tests for cancellation, expiry, lost supervisor and paused recovery
 - replay of copied evidence without the CLI
 - a test that Codex and Claude Code stdin is byte for byte the same
-- a test that output inside a repository with a marker hook starts no process
+- tests that a marker hook starts no process, whether it is in the output's
+  repository, in `HOME/.gemini/config/hooks.json` or in a plugin there
 - a test that a turn with more cached than input tokens keeps its answer
 - a test that an older client reports a version mismatch, not a decoding error
 - tests that planning recipients, defaults and pools refuse this runtime.
@@ -516,6 +557,7 @@ preferred routes for their own models. Pi and OpenCode stay on HOLD, and
 [rundir]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/store.rs#L234-L243
 [claudepolicy]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/claude.rs#L53
 [protocol]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/service/mod.rs#L54-L65
+[check]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/provider/contract.rs#L45-L58
 [usagecheck]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/live.rs#L66-L123
 [prompt]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/live.rs#L13-L36
 [claudeauth]: https://github.com/mess-hq/ShallowThought/blob/87c9c27fbe3a5d430ae37b7bd1980e85fd2c38a1/src/experiment/worker/claude/auth.rs#L69-L98
@@ -532,6 +574,8 @@ preferred routes for their own models. Pi and OpenCode stay on HOLD, and
 [agents]: https://antigravity.google/docs/subagents/?tab=cli
 [discovery]: https://antigravity.google/docs/customization-discovery/?tab=cli
 [install]: https://antigravity.google/docs/install/#using-a-gemini-api-key
+[settings]: https://antigravity.google/docs/settings/?tab=cli
+[hooks]: https://antigravity.google/docs/hooks/?tab=cli
 [keyring]: https://antigravity.google/docs/install/#local-silent-keyring-sign-in
 [usage]: https://antigravity.google/docs/cli/commands/usage/
 [credits]: https://antigravity.google/docs/cli/commands/credits/
@@ -539,6 +583,7 @@ preferred routes for their own models. Pi and OpenCode stay on HOLD, and
 [terms]: https://antigravity.google/terms/
 [i1015]: https://github.com/google-antigravity/antigravity-cli/issues/1015
 [i1080]: https://github.com/google-antigravity/antigravity-cli/issues/1080#issuecomment-5787222210
+[i1261]: https://github.com/google-antigravity/antigravity-cli/issues/1261
 [i1352]: https://github.com/google-antigravity/antigravity-cli/issues/1352
 [i1400]: https://github.com/google-antigravity/antigravity-cli/issues/1400
 [i2472]: https://github.com/google-antigravity/antigravity-cli/issues/2472

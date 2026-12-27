@@ -151,9 +151,10 @@ def reported(stdout):
                 if found:
                     steps[step["conversation_id"], step["step_index"]] = found
             elif row["event"] == "result":
-                terminal = credible(row["result"].get("usage"))
-                unusable = terminal is None and any(
-                    (row["result"].get("usage") or {}).values())
+                usage = row["result"].get("usage")
+                terminal = credible(usage)
+                unusable = terminal is None and (
+                    any(usage.values()) if isinstance(usage, dict) else usage is not None)
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue
     total = {}
