@@ -61,7 +61,7 @@ function head(scene, id, roll) {
     eyes.box(amber, x - (reading ? 4 : 8), 3, reading ? 8 : 16, 3);
     eyes.box(amber, x - 4, 6, 8, 3);
   }
-  if (['investigating', 'reviewing', 'inconclusive'].includes(id)) {
+  if (id === 'reviewing') {
     eyes.line(amber, 2.8, [9, -5], [15, -9]);
     eyes.line(amber, 2.8, [15, -9], [19, -8]);
   }

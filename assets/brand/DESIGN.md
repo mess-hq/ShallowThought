@@ -1,8 +1,9 @@
 # Drawing Shallow Thought
 
 Start with the eyes. Shallow Thought has spent 37 years reviewing questions
-at the Ministry. One lifted brow is enough to suggest he has seen this one
-before. Keep the lids heavy even when the stamp comes down.
+at the Ministry. Reserve the raised brow for review, as the
+[roadmap](../../ROADMAP.md#brand--give-shallow-thought-a-ministry-identity)
+specifies. Keep the lids heavy even when the stamp comes down.
 
 ![Front construction with the tilt pivot, level drive and fixed shoulder pins above five pairs of hand contacts](proofs/construction.png)
 

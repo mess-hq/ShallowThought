@@ -59,6 +59,8 @@ function checkPose(id, { masks, colors, owners }) {
     contact('rightHand', right, 60);
   }
 
+  assert.equal(masks.eyes.subarray(0, at(0, 40)).includes(1), id === 'reviewing',
+    id + ' raised eyebrow');
   if (id === 'investigating') contact('lens', 'eyes', 60);
   if (id === 'reviewing') {
     assert(colors[at(111, 73)] === '#ffedbc' && colors[at(111, 75)] === '#301a14' &&

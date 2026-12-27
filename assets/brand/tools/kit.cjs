@@ -53,6 +53,7 @@ function testInputs(tmp) {
   rejects('missing paper', a => a.frames.inconclusive[15] = '.'.repeat(22), /receipt/);
   rejects('escape byte', a => a.compact[0] = '\x1b' + a.compact[0].slice(1), /printable ASCII/);
   rejects('moved grid shoulder', a => a.frames.idle[11] = a.frames.idle[11].replace('a', 'o'), /grid shoulder/);
+  rejects('stray brow', a => a.frames.investigating[2] = a.frames.investigating[2].replace('ddoo', 'yyoo'), /eyebrow/);
   rejects('filled lens', a => a.monoInk += 'z', /monochrome lens/);
   testRegressions();
   for (const id of ids.slice(1)) fs.copyFileSync('exports/' + id + '.png', join(tmp, id + '.png'));

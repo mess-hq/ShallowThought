@@ -36,6 +36,9 @@ function validate({ palette, monoInk, frames, compact, ...extra }) {
     assert.equal(rows[11].slice(12, 16), 'roag', id + ' grid stripes');
     assert.equal(rows[9].slice(9, 13), 'rrrr', id + ' neck');
     assert.equal(rows[0], '....ooooooooooooor....', id + ' casing');
+    const brow = rows[2].slice(13, 15) + rows[3][12];
+    assert.equal(brow, id === 'reviewing' ? 'yyy' : id === 'idle' ? 'ddy' : 'ddd',
+      id + ' eyebrow and eyelid');
     if (id !== 'inconclusive') assert.equal(rows[12].slice(6, 11), 'kkkkk', id + ' slot');
   }
   assert.deepEqual(frames.investigating.slice(4, 7).map(row => row.slice(2, 10)),
