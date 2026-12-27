@@ -2,6 +2,7 @@
 //! append-only invocation log. Checkpoint handshakes exist only in lib tests.
 
 mod daemon;
+pub(in crate::experiment) use daemon::double;
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};

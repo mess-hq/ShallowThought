@@ -4,10 +4,13 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use super::*;
-use crate::experiment::planning::review::evaluator::{
-    Part,
-    contract::Validation,
-    tests::{checks::cases, draft, reply},
+use crate::experiment::{
+    planning::review::evaluator::{
+        Part,
+        contract::Validation,
+        tests::{checks::cases, draft, reply},
+    },
+    tests::double,
 };
 
 const LIMIT: Duration = Duration::from_secs(5);
@@ -33,7 +36,8 @@ while IFS= read -r event; do printf '%s\n' "$event"; done < "$PATH/reply"
 "#;
 
 fn install(lab: &Lab) {
-    fs::write(lab.home.join("offline"), DOUBLE).unwrap();
+    // Its first start must not count against a barrier or the job's deadline.
+    double(&lab.home.join("offline"), DOUBLE);
 
     for name in ["checks", "starts", "input"] {
         fs::write(lab.home.join(name), []).unwrap();
