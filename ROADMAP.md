@@ -428,8 +428,13 @@ brings the Ministry desk to `tho`. Both workstreams can proceed alongside
 ST.2j and ST.2k. Neither delays the first Sweep investigation in ST.2l.
 
 **Start at the desk.** [TUI.1](https://github.com/mess-hq/ShallowThought/issues/69)
-adds an opt-in interactive view with a plain fallback. Once BRAND.1 and
-TUI.1 land, [TUI.2](https://github.com/mess-hq/ShallowThought/issues/70)
+makes the rich welcome the default when standard input and output are
+terminals and the display can fit it. Run `THO_UI=plain tho` to use the
+plain interface. Unsupported or small terminals fall back automatically.
+`NO_COLOR` removes color while keeping the layout. Redirected streams,
+scripts and JSON keep their existing behavior.
+
+Once BRAND.1 and TUI.1 land, [TUI.2](https://github.com/mess-hq/ShallowThought/issues/70)
 brings private drafts, recent work and reopening by ID to the home screen.
 
 **Follow the work.** [TUI.3](https://github.com/mess-hq/ShallowThought/issues/71)
@@ -443,10 +448,11 @@ can proceed alongside TUI.3 and TUI.4 once TUI.2 lands and the ST.2j
 review flow settles. Show critiques and evaluator holds. Preserve the
 existing prompts for sharing, spending and approval.
 
-**Decision ([TUI.6](https://github.com/mess-hq/ShallowThought/issues/74))** —
-After TUI.2 through TUI.5, do offline Linux and macOS checks justify
-enabling the view by default on capable terminals? Keep it opt-in until
-the evidence covers terminal recovery, consent and plain output.
+**Verify the full workflow ([TUI.6](https://github.com/mess-hq/ShallowThought/issues/74)).**
+After TUI.2 through TUI.5, exercise the default and `THO_UI=plain` on
+Linux and macOS. Check terminal recovery, consent, saved evidence and
+scripted output in both modes. Record any regressions and how to
+reproduce them.
 
 ## Later · Forge
 
