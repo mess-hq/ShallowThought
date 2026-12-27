@@ -1,0 +1,21 @@
+[
+  {"text": "{\"version\":1,\"ids\":[\"s001\"]}", "expect": "selected"},
+  {"text": " {\"ids\":[\"s001\"],\"version\":1}\n", "expect": "selected"},
+  {"text": "{\"version\":1,\"ids\":[]}", "expect": "selected"},
+  {"text": "{\"version\":1,\"ids\":[\"s009\"]}", "expect": "invalid_selection"},
+  {"text": "{\"version\":1,\"ids\":[\"s001\",\"s001\"]}", "expect": "invalid_selection"},
+  {"text": "{\"version\":1,\"ids\":[\"S001\"]}", "expect": "invalid_selection"},
+  {"text": "{\"version\":2,\"ids\":[\"s001\"]}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1.0,\"ids\":[\"s001\"]}", "expect": "invalid_reply"},
+  {"text": "{\"version\":true,\"ids\":[\"s001\"]}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1,\"ids\":\"s001\"}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1,\"ids\":[1]}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1,\"ids\":[\"s001\"],\"tool\":\"read_file\"}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1,\"ids\":[],\"ids\":[\"s001\"]}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1,\"ids\":[\"\\ud800\"]}", "expect": "invalid_reply"},
+  {"text": "{\"version\":1,\"ids\":[\"s001\"]}{\"version\":1,\"ids\":[\"s001\"]}", "expect": "invalid_reply"},
+  {"text": "[1,[\"s001\"]]", "expect": "invalid_reply"},
+  {"text": "Choose s001.", "expect": "invalid_reply"},
+  {"text": "", "expect": "invalid_reply"}
+]
