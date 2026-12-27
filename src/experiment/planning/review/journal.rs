@@ -148,13 +148,19 @@ pub(in crate::experiment::planning) fn active(db: &Connection) -> Result<Option<
 }
 
 pub(in crate::experiment::planning) fn reconcile(
-    db: &Connection,
+    db: &mut Connection,
     home: &Path,
 ) -> Result<Option<Hold>, Error> {
-    let Some(held) = active(db)? else {
+    // A person can withdraw an approval while a question is open. Without
+    // one snapshot, that commit between the events and their head reads as
+    // damage, and the owner asks only once.
+    let read = db.transaction()?;
+    let Some(held) = active(&read)? else {
         return Ok(None);
     };
-    let review = load(db, &held.proposal)?;
+    let review = load(&read, &held.proposal)?;
+    // The mark commits on its own connection, which waits for this snapshot.
+    drop(read);
     let pending = review
         .pending()
         .filter(|t| t.id() == held.id)

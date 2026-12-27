@@ -205,7 +205,7 @@ fn interrupted(home: &Path) -> Result<Option<Hold>, Error> {
     };
 
     let Some((record, sha256)) = proposal else {
-        if let Some(hold) = review::reconcile(&db, home)? {
+        if let Some(hold) = review::reconcile(&mut db, home)? {
             return Ok(Some(hold));
         }
 
