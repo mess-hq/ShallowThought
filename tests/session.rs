@@ -557,7 +557,7 @@ fn redirected_streams_never_open_a_session() {
             (&["unknown"], None),
             (&["--unknown flag"], None),
         ] {
-            let (_master, tty) = console::terminal_pair();
+            let (master, tty) = console::terminal_pair();
             welcome::resize(&tty, 80, 24);
             let mut cmd = Command::new(BIN);
             lab.configure(&mut cmd, &lab.path("tools"));
@@ -577,10 +577,13 @@ fn redirected_streams_never_open_a_session() {
             }
 
             if output {
-                cmd.stdout(tty);
+                cmd.stdout(tty.try_clone().unwrap());
             }
 
-            let result = cmd.output().unwrap();
+            let mut child = cmd.spawn().unwrap();
+            console::wait(&mut child);
+            let result = child.wait_with_output().unwrap();
+            welcome::assert_quiet(&master);
             assert_eq!(result.status.code(), Some(2), "{args:?} {result:?}");
             assert!(result.stdout.is_empty());
             let usage = String::from_utf8(result.stderr).unwrap();

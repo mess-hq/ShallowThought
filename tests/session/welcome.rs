@@ -1,5 +1,6 @@
 //! Set the size before spawning so selection sees the intended terminal.
-use rustix::termios::{Winsize, tcgetattr, tcsetwinsize};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 
 use super::*;
 
@@ -13,9 +14,17 @@ pub(super) fn resize(tty: &File, columns: u16, rows: u16) {
     tcsetwinsize(tty, size).unwrap();
 }
 
-fn open(lab: &Lab, term: &str, ui: Option<&str>, mono: Option<&str>) -> (Window, File) {
+// Keep the slave open while inspecting the master so a hangup cannot
+// masquerade as readable output.
+pub(super) fn assert_quiet(master: &File) {
+    let mut fds = [PollFd::new(master, PollFlags::IN)];
+    assert_eq!(poll(&mut fds, Some(&Timespec::default())).unwrap(), 0);
+}
+
+fn open(lab: &Lab, term: &str, ui: Option<&str>, mono: Option<&str>) -> (Window, File, LocalModes) {
     let (master, tty) = console::terminal_pair();
     resize(&tty, 80, 24);
+    let modes = tcgetattr(&tty).unwrap().local_modes;
     let mut cmd = Command::new(BIN);
     lab.configure(&mut cmd, &lab.path("tools"));
     cmd.env("TERM", term).env("THO_HOME", lab.path(".tho"));
@@ -38,7 +47,7 @@ fn open(lab: &Lab, term: &str, ui: Option<&str>, mono: Option<&str>) -> (Window,
         child,
         transcript: String::new(),
     };
-    (window, tty)
+    (window, tty, modes)
 }
 
 #[test]
@@ -57,7 +66,7 @@ fn only_plain_overrides_automatic_selection() {
         ("dumb", None, None, false, false),
         ("xterm-unknown", Some("rich"), None, false, false),
     ] {
-        let (mut window, tty) = open(&lab, terminal, ui, mono);
+        let (mut window, tty, modes) = open(&lab, terminal, ui, mono);
         let text = window.until("Working in sweep");
         assert_eq!(text.contains("/help  Commands"), rich, "{text}");
         assert_eq!(text.contains('─'), rich);
@@ -67,8 +76,10 @@ fn only_plain_overrides_automatic_selection() {
             color
         );
         assert!(text.ends_with("\n› "));
-        let modes = tcgetattr(&tty).unwrap().local_modes;
-        window.quit();
+        assert_eq!(tcgetattr(&tty).unwrap().local_modes, modes);
+        // Keep the master open until the final attribute check.
+        window.send(b"q\n");
+        assert!(window.exited());
         assert_eq!(tcgetattr(&tty).unwrap().local_modes, modes);
         assert!(!lab.path(".tho").exists());
     }
@@ -79,7 +90,7 @@ fn only_plain_overrides_automatic_selection() {
 #[test]
 fn resizing_at_the_prompt_keeps_typed_text_and_drops_early_replies() {
     let lab = Lab::new();
-    let (mut window, tty) = open(&lab, "xterm-256color", None, None);
+    let (mut window, tty, _) = open(&lab, "xterm-256color", None, None);
     window.until("/help  Commands");
 
     for (columns, rows) in [(48, 12), (0, 0)] {

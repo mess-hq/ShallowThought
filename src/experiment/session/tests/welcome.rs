@@ -1,5 +1,24 @@
 use super::*;
 
+#[derive(Default)]
+struct Broken {
+    text: Vec<u8>,
+}
+
+impl Write for Broken {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.text.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.text.windows(5).any(|part| part == b"/help") {
+            return Err(io::Error::other("flush failed"));
+        }
+
+        Ok(())
+    }
+}
+
 fn rich() -> Welcome {
     Welcome::Rich {
         columns: 80,
@@ -42,25 +61,6 @@ fn refresh_and_notices_repeat_the_same_rich_question() {
 
 #[test]
 fn failed_prompt_flush_cannot_accept_a_question() {
-    #[derive(Default)]
-    struct Broken {
-        text: Vec<u8>,
-    }
-
-    impl Write for Broken {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.text.write(bytes)
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            if self.text.windows(5).any(|part| part == b"/help") {
-                return Err(io::Error::other("flush failed"));
-            }
-
-            Ok(())
-        }
-    }
-
     let lab = Lab::new();
     let mut out = Broken::default();
     let input = Input::new(Script(typed(&[SWEEP]).into()));

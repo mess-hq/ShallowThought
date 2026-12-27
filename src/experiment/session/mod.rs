@@ -210,9 +210,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             // After a problem, repeat only the question. Enter brings back
             // the lists.
             let text = match self.notice.take() {
-                Some(notice) => {
-                    format!("{notice}\n\n{}\n", (self.welcome)().question(self.greeting))
-                }
+                Some(note) => format!("{note}\n\n{}\n", (self.welcome)().question(self.greeting)),
                 None => self.front(),
             };
 
