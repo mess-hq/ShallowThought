@@ -242,7 +242,8 @@ pub(super) fn paths(out: &Path) -> Result<(PathBuf, PathBuf), Error> {
     Ok((parent.join(name), parent.join(sibling)))
 }
 
-struct DirectoryLock(File);
+/// A shared or exclusive lock that ends with this guard.
+pub(super) struct DirectoryLock(pub(super) File);
 
 impl Drop for DirectoryLock {
     fn drop(&mut self) {

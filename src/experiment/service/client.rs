@@ -1,7 +1,6 @@
 //! Discovery never launches. Managed requests may start or cooperatively
 //! replace an owner, but the startup handshake contains no experiment action.
 
-use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
@@ -11,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::super::store::DirectoryLock;
 use super::lock::unowned;
 use super::transport::{Failure, Identity, UNKNOWN, call};
 use super::{
@@ -144,7 +144,7 @@ impl Deadline {
 }
 
 enum State {
-    Offline(File),
+    Offline(DirectoryLock),
     Live(Ready),
     Changing,
 }
