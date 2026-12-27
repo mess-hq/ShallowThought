@@ -6,6 +6,7 @@ mod export;
 mod perspectives;
 pub(super) mod review;
 mod setup;
+mod welcome;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -133,6 +134,7 @@ impl Lab {
             path: self.path("bin").into(),
             place: Place::at(Some(self.path("sweep"))),
             draw,
+            display: || None,
             // Repeat the draw so every retry exercises code freshness.
             code_draw: || 482,
         }
@@ -320,6 +322,10 @@ fn duplicate_names_beyond_the_browse_limit_offer_only_the_two_matches() {
     let browse = lab.type_in(&["/open", "", "q"]);
     assert!(!browse.contains("zebra  ("));
     assert_eq!(browse.matches("alpha").count(), 200);
+    let (first, chooser) = browse.split_once(CARET).unwrap();
+    let (_, back) = chooser.split_once(CARET).unwrap();
+    let (_, lists) = first.split_once("\n\n").unwrap();
+    assert_eq!(back, format!("{lists}{CARET}"));
 
     for (number, folder, question) in &entries {
         let path = folder.join("zebra.toml");
@@ -341,7 +347,9 @@ fn duplicate_names_beyond_the_browse_limit_offer_only_the_two_matches() {
     }
 
     let before = lab.drafts().recent(10).unwrap();
-    lab.type_in(&["/open zebra", "", "q"]);
+    let back = lab.type_in(&["/open zebra", "", "", "q"]);
+    assert_eq!(back.matches("Shallow Thought").count(), 2);
+    assert_eq!(back.matches(HINTS).count(), 3);
     let mut moves = typed(&["/open zebra"]);
     moves.push(Move::Meanwhile(Box::new(|| {
         fs::remove_file(entries[0].1.join("zebra.toml")).unwrap();

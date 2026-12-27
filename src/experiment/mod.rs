@@ -38,6 +38,7 @@ pub(crate) mod session;
 mod store;
 mod unique;
 mod verification;
+mod welcome;
 pub(crate) mod worker;
 
 pub use recovery::{resume, status};

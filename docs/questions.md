@@ -18,6 +18,25 @@ to set `review_required = true` on new drafts, including drafts created
 with `/open`. The imported file stays untouched. Either command requires
 terminal input and output. You can quit as soon as the draft is saved.
 
+Bare `tho` and `tho --review` show the Ministry welcome automatically.
+Wait for `› ` and type as usual. The welcome stays in ordinary scrollback.
+After resizing, press Enter on an empty line to refresh the lists and
+fit the welcome to the new size. It stays still while you type.
+
+![The first prompt in kitty with the idle employee, Ministry seal, workspace name and a place to type a question.](welcome.png)
+
+On a direct kitty or iTerm2 terminal, `tho` can show the portrait and seal
+as images. Inside a multiplexer, over SSH or when image support is unclear,
+it uses Unicode blocks. Kitty also needs the terminal to report its pixel
+size so the portrait stays square. Smaller windows get a compact mark or
+just the words. A nonempty `NO_COLOR` keeps the layout in monochrome without
+images.
+
+Use `THO_UI=plain tho` for the plain line interface. This choice lasts for
+that invocation. An empty or unrecognized value leaves selection automatic.
+An unknown or dumb terminal, missing dimensions or too little room for the
+prompt also selects plain output. The same commands work in every layout.
+
 | You type | What happens |
 | --- | --- |
 | A question | It is saved as a new private draft. |

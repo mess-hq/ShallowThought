@@ -41,6 +41,43 @@ fn inspect(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn terminal_hints_cannot_decorate_pipes_or_start_a_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+
+    for args in [
+        &[][..],
+        &["Why is this slower?"],
+        &["--review"],
+        &["versoin"],
+        &["--help"],
+        &["version"],
+        &["list", "--json"],
+    ] {
+        let expected = offline(root, args);
+
+        for ui in ["", "plain", "rich"] {
+            let actual = Command::new(env!("CARGO_BIN_EXE_tho"))
+                .args(args)
+                .current_dir(root)
+                .env_clear()
+                .env("HOME", root)
+                .env("PATH", "")
+                .env("TERM", "xterm-kitty")
+                .env("KITTY_WINDOW_ID", "7")
+                .env("THO_UI", ui)
+                .output()
+                .unwrap();
+            assert_eq!(actual.status, expected.status);
+            assert_eq!(actual.stdout, expected.stdout);
+            assert_eq!(actual.stderr, expected.stderr);
+        }
+    }
+
+    assert!(root.read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn review_help_and_redirected_input_leave_no_private_state() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

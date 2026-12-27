@@ -18,6 +18,8 @@ name = "tho"
 path = "src/main.rs"
 
 [dependencies]
+# Encode the embedded PNGs for both direct terminal transports.
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 # Child-side fcntl must accept raw descriptor numbers that may already be closed.
 libc = "0.2"
@@ -35,6 +37,8 @@ thiserror = "2"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde", "display"] }
 # Update only the selected roles and profiles without discarding operator comments or formatting.
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
+# The welcome fits escaped text in terminal cells, including wide characters.
+unicode-width = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 # Pause a reader between two statements to commit from another connection.
