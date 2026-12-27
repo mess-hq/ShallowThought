@@ -1,5 +1,13 @@
 //! Interleavings that cannot reliably be forced at a terminal.
 
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
 use super::*;
 use crate::experiment::planning::{Hold, reconcile, settle};
 
@@ -127,6 +135,84 @@ fn an_unsettled_turn_holds_the_same_slot_until_human_accounting() {
     let next = lab.send(Role::Ask, "Really?", answer());
     assert_eq!(next.turns.len(), 2);
     assert!(next.turns[0].completion.is_none());
+}
+
+// The owner reads the events and then the head. A person at another terminal
+// may withdraw the approval in between, and the owner reconciles only once.
+#[test]
+fn a_withdrawal_while_the_owner_reads_a_lost_call_is_not_damage() {
+    let lab = Lab::reviewed();
+    lab.decide(Choice::Approve);
+    let job = lab.admit(lab.preview(Role::Ask, "Why?").unwrap()).unwrap();
+    let withdrawal = lab.read().confirm(Choice::Withdraw, false).unwrap();
+    let (reached, between) = mpsc::channel();
+    let mut db = lab.db();
+    pause_before_the_head(&mut db, lab.db(), reached);
+    let home = &lab.home;
+
+    let hold = thread::scope(|scope| {
+        let person = scope.spawn(move || {
+            between.recv().expect("the owner never reached the gap");
+            withdrawal.commit(home).unwrap();
+        });
+        let hold = journal::reconcile(&mut db, home);
+        // A gap that was never reached must fail here rather than hang.
+        drop(db);
+        person.join().unwrap();
+        hold
+    });
+
+    let unsettled = Hold::Unsettled {
+        draft: lab.draft.clone(),
+        proposal: job.id.clone(),
+    };
+    assert_eq!(hold.unwrap(), Some(unsettled));
+    settle(&HomeLock::held(&lab.home), &job.id).unwrap();
+    let saved = lab.read();
+    assert!(saved.problem.is_none());
+    assert_eq!(saved.decisions.len(), 2);
+    assert!(saved.unsettled().is_none());
+}
+
+// Announce the gap between the two reads and let the other writer go first.
+fn pause_before_the_head(db: &mut Connection, probe: Connection, reached: mpsc::Sender<()>) {
+    probe.busy_timeout(Duration::ZERO).unwrap();
+    let before = events(&probe).unwrap();
+    let mut replayed = false;
+    db.authorizer(Some(move |context: AuthContext<'_>| {
+        match context.action {
+            AuthAction::Read {
+                table_name: "review_events",
+                column_name: "body",
+            } => replayed = true,
+            AuthAction::Read {
+                table_name: "review_heads",
+                ..
+            } if replayed => {
+                replayed = false;
+                reached.send(()).unwrap();
+                wait_for_the_writer(&probe, before);
+            }
+            _ => {}
+        }
+
+        Authorization::Allow
+    }))
+    .unwrap();
+}
+
+// A writer that has not committed but waits for this reader refuses new ones.
+fn wait_for_the_writer(probe: &Connection, before: i64) {
+    let until = Instant::now() + Duration::from_secs(5);
+
+    while events(probe) == Some(before) && Instant::now() < until {
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn events(probe: &Connection) -> Option<i64> {
+    let count = "SELECT count(*) FROM review_events";
+    probe.query_row(count, [], |r| r.get(0)).ok()
 }
 
 #[test]
