@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{Request, design::Guide, invalid_reply, name, prose};
 use crate::experiment::{
-    controls::Suite,
+    controls::{Answers, Suite},
     escape::diagnostic,
     evaluate::Object,
     execution::literal,
@@ -35,7 +35,7 @@ impl Submission {
             .ok_or_else(|| invalid_reply("missing generated contract"))?;
         let guide: Guide = serde_json::from_str(&files.guide)
             .map_err(|_| invalid_reply("invalid generated guide"))?;
-        let plan = serde_json::to_string(&request.plan)
+        let plan = serde_json::to_string(&request.authoring()?.plan)
             .map_err(|_| invalid_reply("invalid approved material"))?;
 
         // Suite reads the original JSON before any conversion to Value can
@@ -52,7 +52,7 @@ impl Submission {
             return Err(invalid_reply("expected 3–16 proposed cases"));
         }
 
-        let approved = references(&request.plan);
+        let approved = references(&request.authoring()?.plan);
         let written: Cases = serde_json::from_str(&self.suite)
             .map_err(|_| invalid_reply("invalid proposed observations"))?;
         let mut rows = Vec::new();
@@ -89,6 +89,7 @@ impl Submission {
         let blind_sha256 = hash(&blind).map_err(|_| invalid_reply("invalid blind input"))?;
         Ok(Proposed {
             suite: self.suite,
+            answers: checked.into_answers(),
             blind,
             private: Mapping {
                 mapping,
@@ -146,18 +147,19 @@ struct Quote {
 
 pub(in super::super) struct Proposed {
     pub suite: String,
+    pub answers: BTreeMap<String, Answers>,
     pub blind: Blind,
     pub private: Mapping,
 }
 
-/// This allowlist is the complete input for a future reviewer. No
+/// This allowlist is the complete data input for a reviewer. No
 /// submission, suite hash, case metadata or agent identity belongs here.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(in super::super) struct Blind {
     version: u32,
-    requirements: BTreeMap<String, String>,
-    public_contract: Public<String>,
-    records: BTreeMap<String, Value>,
+    pub requirements: BTreeMap<String, String>,
+    pub public_contract: Public<String>,
+    pub records: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

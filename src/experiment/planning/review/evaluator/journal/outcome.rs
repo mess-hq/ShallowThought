@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use super::{Error, Record, damaged};
 
 pub(super) fn save(tx: &Transaction<'_>, record: &Record, sha: &str) -> Result<(), Error> {
-    if record.version != 3 || record.held() {
+    if record.version < 3 || record.held() {
         return Ok(());
     }
 

@@ -315,17 +315,26 @@ three scripted calls after approval. It preserves a plausible wrong
 answer as a proposal and reopens the same blind input without a provider.
 No generated program runs. Live quality, cost and time saved are unmeasured.
 
+**Review proposed controls independently (ST.2j.2c.6).**
+[`validate checks`](docs/questions.md#review-proposed-controls) holds
+contradictory answers to identical inputs locally. A separate grant allows
+one fresh reviewer to derive answers from the blind observations. The host
+saves the reply before comparing every check and showing coverage gaps.
+The [offline example](examples/planning/page-order/#review-the-answers)
+corroborates four cases in one suite and holds another on one disagreement.
+Both replay without a provider. Shared errors remain possible. No proposal
+becomes a trusted answer key. Live review quality and time saved are open.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
 
 | Milestone | Adds |
 | --- | --- |
-| ST.2j.2c.6 | Derive independent answers from the blind input before revealing the private mapping. Resolve disagreements and determine whether proposed controls are eligible for later checks. |
 | ST.2j.2 | Challenge the draft. Under a separate qualification grant and reviewed isolation, run the frozen program on synthetic inputs whose expected results were fixed independently and withheld from its author. Include plausible wrong programs that keep every declared reference. Make the cost of writing those controls visible. |
 | ST.2j.3 | Review and correct. Bind review to the tested bytes and the current decision, and honor a required evaluator review. A correction makes a new revision with fresh checks. A design change returns to plan review. |
 | ST.2k | Supervise separately authorized experiments and collect evidence. |
-| ST.2l | The first end-to-end investigation, on Sweep. |
+| ST.2l | The first end-to-end investigation, on Sweep #92. |
 
 **Final validation.** Reserve Ferret and Forge for final validation.
 On an unresolved, portable Ferret question compare the fixed plan with

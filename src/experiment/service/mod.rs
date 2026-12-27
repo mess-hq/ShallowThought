@@ -53,15 +53,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 17 carries generated
-// contract terms and independent author assignments in a preparation.
+// of a Request, Reply or Snapshot changes. Version 18 carries the separate
+// blind review grant and its private proposal binding.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
-        return 16;
+        return 17;
     }
 
-    17
+    18
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

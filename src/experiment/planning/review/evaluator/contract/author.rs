@@ -149,6 +149,9 @@ pub(in super::super) enum By {
 pub(in super::super) enum Validation {
     Contract,
     Controls,
+    Reviewed,
+    Clarification,
+    Hint,
     Evaluator,
     Inability,
     InvalidReply,
@@ -212,7 +215,7 @@ impl Request {
         };
 
         match &reply {
-            Reply::Evaluator(draft) => draft.check(&self.references)?,
+            Reply::Evaluator(draft) => draft.check(&self.authoring()?.references)?,
             Reply::Inability { reason, missing } if prose(reason) && prose(missing) => {}
             Reply::Inability { .. } => return Err(unreadable("reason or missing fact")),
         }

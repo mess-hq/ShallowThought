@@ -7,6 +7,7 @@ mod disclosure;
 mod draft;
 mod generated;
 mod usage;
+mod validation;
 
 use super::{Inputs, Preview, Record, Request, Stage};
 use crate::experiment::{
@@ -33,7 +34,9 @@ impl Preview {
         }
 
         let basis = &self.basis;
-        let request = &self.request;
+        let Ok(request) = self.request.authoring() else {
+            return super::record::damaged().to_string();
+        };
         let settings = &self.inputs.settings;
         let cost = self.costs.get(&settings.profile).copied();
 

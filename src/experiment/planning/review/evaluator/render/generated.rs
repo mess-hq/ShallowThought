@@ -7,8 +7,9 @@ use super::{
         contract::Validation,
         generated::{self, Product},
         record::damaged,
+        validation::{Assessment, Decision},
     },
-    Part, Record, Review, Stage, count, diagnostic,
+    Part, Record, Review, Stage, diagnostic, validation,
 };
 use crate::experiment::planning::render::{field, quote};
 
@@ -41,10 +42,22 @@ impl Review {
             .map(|reason| diagnostic(reason, 512))
             .into_iter()
             .collect::<Vec<_>>();
+
+        if history.controls.is_some()
+            && matches!(part, Part::Checks | Part::Validation | Part::Summary)
+        {
+            return self
+                .validation_read(record, &history, prefix, part, lines)
+                .unwrap_or_else(|e| e.to_string());
+        }
+
         lines.push(self.approval_standing(record));
 
         match part {
             Part::Contract => lines.extend(contract(&history)),
+            Part::Validation => lines.push(
+                "No verified proposed controls at this preparation. Type evaluator checks.".into(),
+            ),
             Part::Controls | Part::Blind => {
                 let last = prefix.iter().rev().find(|r| {
                     r.basis == record.basis
@@ -61,7 +74,7 @@ impl Review {
                     None => "No proposed controls received for this interface.".into(),
                 });
             }
-            _ => lines.extend(self.progress(record, &history, prefix)),
+            _ => lines.extend(self.progress(record, &history, prefix, None)),
         }
 
         lines.join("\n")
@@ -78,65 +91,87 @@ impl Review {
         format!("Draft {number}")
     }
 
-    fn progress(&self, record: &Record, history: &History<'_>, prefix: &[Record]) -> Vec<String> {
-        let heading = history.evaluator.map_or_else(
-            || format!("Preparation {}", record.inputs.number),
-            |draft| self.draft_name(draft),
-        );
-        let mut lines = vec![format!("{heading} · Behavior unchecked")];
+    pub(super) fn progress(
+        &self,
+        record: &Record,
+        history: &History<'_>,
+        prefix: &[Record],
+        assessment: Option<&Assessment>,
+    ) -> Vec<String> {
+        let pending =
+            assessment.is_some_and(|a| a.decision == Decision::Pending && a.can_request());
+        let decided = history.controls.is_some() && !pending;
+        let mut lines = Vec::new();
 
-        if history.contract().is_some() {
-            lines.push(format!(
-                "Public contract   Generated from approved plan v{}",
-                record.basis.revision
-            ));
-        } else {
-            lines.push("Public contract   No usable proposal yet".into());
+        if !decided {
+            let heading = history.evaluator.map_or_else(
+                || format!("Preparation {}", record.inputs.number),
+                |draft| self.draft_name(draft),
+            );
+            lines.push(format!("{heading} · Behavior unchecked"));
+
+            if history.contract().is_some() {
+                lines.push(format!(
+                    "Public contract   Generated from approved plan v{}",
+                    record.basis.revision
+                ));
+            } else {
+                lines.push("Public contract   No usable proposal yet".into());
+            }
         }
 
         if let Some(draft) = history.evaluator {
-            lines.push(format!(
-                "Evaluator         Saved as text · preparation {}",
-                draft.inputs.number
-            ));
+            if !decided {
+                lines.push(format!(
+                    "Evaluator         Saved as text · preparation {}",
+                    draft.inputs.number
+                ));
+            }
         } else {
             lines.push("Evaluator         No counted draft".into());
         }
 
-        if let Some(cases) = history.controls.and_then(Record::proposed) {
-            lines.push(format!(
-                "Controls          {} proposed · independent validation pending",
-                cases.mapping.len()
-            ));
-        } else {
-            lines.push("Controls          No counted proposal".into());
+        if !decided {
+            if let Some(cases) = history.controls.and_then(Record::proposed) {
+                lines.push(format!(
+                    "Controls          {} proposed · independent validation pending",
+                    cases.mapping.len()
+                ));
+            } else {
+                lines.push("Controls          No counted proposal".into());
+            }
         }
 
         if let Some(frozen) = history.contract()
             && let Ok(duties) = generated::collector(&frozen.files)
         {
-            lines.push(field("Collector", &duties.join("\n")));
+            let duty = if duties.len() == 1 { "duty" } else { "duties" };
+            lines.push(format!(
+                "Collector         {} open {duty} · type evaluator contract for details",
+                duties.len()
+            ));
         }
 
-        let calls: usize = prefix
-            .iter()
-            .filter(|r| r.basis == record.basis)
-            .map(Record::billed)
-            .sum();
-        let work = count(calls, "authoring call");
-        lines.extend([
-            format!("Work              {work} · 0 builds · 0 trials"),
-            "Counts possible deliveries for this approval. Billed amount unknown. \
-             Qualification unavailable. No experiment authorized."
-                .into(),
-            format!("Before use        {}", record.before_use()),
-        ]);
-        lines.extend(record.assignments(self));
-        lines.push(format!("Next              {}", self.checks_next(record)));
+        let work = validation::work(prefix, record, assessment);
+        lines.push(format!("Work              {work} · 0 builds · 0 trials"));
+        lines.push("Counts possible deliveries for this approval. Billed amount unknown.".into());
+
+        if !decided {
+            lines.push("Qualification unavailable. No experiment authorized.".into());
+            lines.push(format!("Before use        {}", record.before_use()));
+            lines.extend(record.assignments(self, history.controls.is_none()));
+        } else if record.basis.evaluator_review_required {
+            lines.push("Your requested evaluator review is still required.".into());
+        }
+
+        if history.controls.is_none() {
+            lines.push(format!("Next              {}", self.checks_next(record)));
+        }
+
         lines
     }
 
-    fn checks_next(&self, record: &Record) -> &'static str {
+    pub(super) fn checks_next(&self, record: &Record) -> &'static str {
         if self
             .preparation(None)
             .is_none_or(|r| r.inputs.id != record.inputs.id)
@@ -206,7 +241,7 @@ impl Review {
                 && let Ok(Product::Controls(proposal)) = Product::read(&request, text)
             {
                 return Ok(field(
-                    "Private blind input · no reviewer called",
+                    "Private blind input · local projection only",
                     &serde_json::to_string(&proposal.blind)?,
                 ));
             }
@@ -221,7 +256,7 @@ impl Review {
         }
 
         if let Ok(Product::Controls(proposal)) = Product::read(&request, text) {
-            lines.push("Proposed controls · independent validation pending.".into());
+            lines.push("Proposed controls · independent validation pending at authoring. See evaluator validation.".into());
             lines.push(quote(&proposal.suite));
         } else if let Some(issue) = generated::issue(&request, text) {
             lines.push(field("No controls accepted", &issue));
@@ -244,7 +279,7 @@ fn contract(history: &History<'_>) -> Vec<String> {
     };
     let binding = &frozen.binding;
     vec![
-        "Generated public contract · shared only for drafting · quantities_v1".into(),
+        "Generated public contract · quantities_v1".into(),
         format!("Designer submission SHA-256 {}", binding.submission_sha256),
         field(
             &format!("Declaration SHA-256 {}", binding.declaration_sha256),

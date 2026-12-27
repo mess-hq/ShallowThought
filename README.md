@@ -139,9 +139,10 @@ synthetic cases match the plan, what they would cost and what blocks use.
 For a new question, [`prepare checks`](docs/questions.md#design-checks-for-a-new-question)
 previews a contract designer. Inspect the proposal before deciding whether
 to ask two fresh agents for the program and private synthetic cases.
-The [page-order rehearsal](examples/planning/page-order/) shows all three
-assignments offline. Nothing runs the draft. Proposed answers still need
-independent validation.
+Then [`validate checks`](docs/questions.md#review-proposed-controls)
+checks for contradictions locally and previews a separate call to derive
+answers without seeing the proposals. The [page-order rehearsal](examples/planning/page-order/)
+shows how to inspect a disagreement offline. Nothing runs the draft.
 
 Use `back` to return to the draft, or `q` to leave. Editing that draft or
 requesting a new proposal retires the approval for good. `tho` names the
@@ -182,6 +183,7 @@ two terminals and recovery.
 | Question, correction or missing review | A code for the displayed operation, revision, context, recipients and deadline | One read-only call plus a conditional reviewer only for a correction that changes the plan. |
 | Design approval | A local human receipt for the plan and methodology assessment digests | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
 | Evaluator draft | One Go program as text, written for one design approval under its own code | Reading. Its behavior is unchecked and nothing can run it. Withdrawing the approval retires it. |
+| Independent control review | A fresh code for one reviewer and one frozen suite | Derive synthetic answers in one call. Compare locally and keep disagreements. Qualification stays unavailable. |
 | Campaign plan approval | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
 | Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
 

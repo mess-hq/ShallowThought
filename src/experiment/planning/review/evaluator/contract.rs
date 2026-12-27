@@ -61,6 +61,7 @@ pub(super) enum Assignment {
     ContractDesigner,
     Evaluator,
     ControlAuthor,
+    ControlReviewer,
 }
 
 impl Assignment {
@@ -69,6 +70,7 @@ impl Assignment {
             Self::ContractDesigner => "Contract designer",
             Self::Evaluator => "Evaluator author",
             Self::ControlAuthor => "Control author",
+            Self::ControlReviewer => "Independent control reviewer",
         }
     }
 }
@@ -81,15 +83,17 @@ struct Interface {
     files: Public<String>,
 }
 
-/// The frozen approval, rebuilt on every read. Discussion, the critique's
-/// findings, private settings and unselected files have no field here.
+// The reviewer cannot receive any of the authoring fields, even if that
+// disclosure grows later. Flattening preserves the exact v1–v3 wire bytes.
 #[derive(Clone, Serialize)]
-pub(in crate::experiment::planning) struct Request {
-    pub(super) version: u32,
-    pub(super) role: Assignment,
-    #[serde(skip)]
-    pub(super) schema: &'static str,
-    instructions: String,
+#[serde(untagged)]
+enum Material {
+    Author(Box<Authoring>),
+    Review { blind: Box<super::generated::Blind> },
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct Authoring {
     brief: String,
     revision: usize,
     pub plan: Proposal,
@@ -101,6 +105,19 @@ pub(in crate::experiment::planning) struct Request {
     public_contract: Option<Interface>,
 }
 
+/// The frozen approval, rebuilt on every read. Discussion, the critique's
+/// findings, private settings and unselected files have no field here.
+#[derive(Clone, Serialize)]
+pub(in crate::experiment::planning) struct Request {
+    pub(super) version: u32,
+    pub(super) role: Assignment,
+    #[serde(skip)]
+    pub(super) schema: &'static str,
+    instructions: String,
+    #[serde(flatten)]
+    material: Material,
+}
+
 impl Request {
     pub fn new(review: &Review, revision: usize) -> Option<Self> {
         let approved = review.revision(revision)?;
@@ -110,18 +127,57 @@ impl Request {
             role: Assignment::Evaluator,
             schema: SCHEMA,
             instructions: INSTRUCTIONS.into(),
-            public_contract: None,
-            brief: review.brief.clone(),
-            revision,
-            plan: approved.plan.clone(),
-            corrections: approved.corrections.clone(),
-            excerpts: review.selected.clone(),
-            methodology_limits: limits.clone(),
-            references: references(&approved.plan)
-                .into_iter()
-                .map(|(path, _)| path)
-                .collect(),
+            material: Material::Author(Box::new(Authoring {
+                public_contract: None,
+                brief: review.brief.clone(),
+                revision,
+                plan: approved.plan.clone(),
+                corrections: approved.corrections.clone(),
+                excerpts: review.selected.clone(),
+                methodology_limits: limits.clone(),
+                references: references(&approved.plan)
+                    .into_iter()
+                    .map(|(path, _)| path)
+                    .collect(),
+            })),
         })
+    }
+
+    pub(super) fn review(blind: super::generated::Blind) -> Result<Self, Error> {
+        use super::generated::validation;
+        validation::fits(&blind)?;
+        Self {
+            version: 4,
+            role: Assignment::ControlReviewer,
+            schema: validation::SCHEMA,
+            instructions: validation::INSTRUCTIONS.into(),
+            material: Material::Review {
+                blind: Box::new(blind),
+            },
+        }
+        .bounded()
+    }
+
+    pub(super) fn blind(&self) -> Option<&super::generated::Blind> {
+        match &self.material {
+            Material::Review { blind } => Some(blind),
+            _ => None,
+        }
+    }
+
+    pub(super) fn authoring(&self) -> Result<&Authoring, Refusal> {
+        match &self.material {
+            Material::Author(a) => Ok(a),
+            _ => Err(Refusal::new(Validation::InvalidReply, "wrong assignment")),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn authoring_mut(&mut self) -> &mut Authoring {
+        let Material::Author(a) = &mut self.material else {
+            panic!("expected an author assignment");
+        };
+        a
     }
 
     /// Today's limits apply to a new disclosure and never to a saved one.
@@ -130,7 +186,7 @@ impl Request {
         let request = Self::new(review, review.number())
             .ok_or_else(|| invalid("this plan has no methodology review to carry forward"))?;
 
-        let reviewed = reviewed_controls::matching(&super::hash(&request.plan)?);
+        let reviewed = reviewed_controls::matching(&super::hash(&review.latest().plan)?);
         request.select(reviewed)
     }
 
@@ -175,26 +231,34 @@ impl Request {
     }
 
     pub(super) fn binding(&self) -> Option<&Identity> {
-        self.public_contract.as_ref()?.identity.as_ref()
+        self.authoring()
+            .ok()?
+            .public_contract
+            .as_ref()?
+            .identity
+            .as_ref()
     }
 
     pub(super) fn files(&self) -> Option<&Public<String>> {
-        Some(&self.public_contract.as_ref()?.files)
+        Some(&self.authoring().ok()?.public_contract.as_ref()?.files)
     }
 
     pub(super) fn generated(mut self, files: Option<Public<String>>) -> Self {
+        let Material::Author(a) = &mut self.material else {
+            return self;
+        };
         self.version = 3;
 
         if let Some(files) = files {
             self.role = Assignment::Evaluator;
             self.schema = SCHEMA;
             self.instructions = format!("{INSTRUCTIONS} {INTERFACE}");
-            self.public_contract = Some(Interface {
+            a.public_contract = Some(Interface {
                 identity: None,
                 files,
             });
         } else {
-            self.public_contract = None;
+            a.public_contract = None;
             self.role = Assignment::ContractDesigner;
             self.instructions = super::generated::DESIGN.into();
             self.schema = super::generated::DESIGN_SCHEMA;
@@ -212,13 +276,17 @@ impl Request {
     }
 
     fn bind(&mut self, identity: Identity, files: &Public) -> Result<(), Error> {
-        if identity.plan_content_sha256 != super::hash(&self.plan)? {
+        let Material::Author(a) = &mut self.material else {
+            return Err(super::record::damaged());
+        };
+
+        if identity.plan_content_sha256 != super::hash(&a.plan)? {
             return Err(super::record::damaged());
         }
 
         self.version = 2;
         self.instructions = format!("{INSTRUCTIONS} {INTERFACE}");
-        self.public_contract = Some(Interface {
+        a.public_contract = Some(Interface {
             identity: Some(identity),
             files: Public {
                 declaration: files.declaration.into(),

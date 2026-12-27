@@ -30,7 +30,7 @@ fn an_invalid_match_never_reaches_consent() {
     assert!(super::checks::show(&lab, Stage::Design).is_err());
     assert!(super::checks::show(&lab, Stage::Both).is_err());
     assert_eq!(
-        reviewed_controls::matching(&hash(&request.plan).unwrap()),
+        reviewed_controls::matching(&hash(&request.authoring().unwrap().plan).unwrap()),
         Some(&REVERSAL)
     );
 
@@ -71,11 +71,17 @@ fn the_full_escaped_request_must_fit_before_consent() {
     let mut generic = Request::new(&review, 2).unwrap();
     let initial = serde_json::to_vec(&Request::admissible(&review).unwrap()).unwrap();
     let extra = MAX_INPUT - initial.len();
-    generic.methodology_limits.push_str(&"\"".repeat(extra / 2));
-    generic.methodology_limits.push_str(&"x".repeat(extra % 2));
+    generic
+        .authoring_mut()
+        .methodology_limits
+        .push_str(&"\"".repeat(extra / 2));
+    generic
+        .authoring_mut()
+        .methodology_limits
+        .push_str(&"x".repeat(extra % 2));
     let exact = generic.clone().select(Some(&REVERSAL)).unwrap();
     assert_eq!(serde_json::to_vec(&exact).unwrap().len(), MAX_INPUT);
-    generic.methodology_limits.push('x');
+    generic.authoring_mut().methodology_limits.push('x');
     assert!(serde_json::to_vec(&generic).unwrap().len() < MAX_INPUT);
     let error = generic.select(Some(&REVERSAL)).err().unwrap();
     assert!(error.to_string().contains("192 KiB"));
@@ -217,7 +223,7 @@ fn settlement_rejects_a_different_frozen_request_and_retains_a_late_reply() {
     let (mut journal, request) = admit(&lab, &first).unwrap();
     begin(&mut journal);
     let mut wrong = request.clone();
-    wrong.methodology_limits.push(' ');
+    wrong.authoring_mut().methodology_limits.push(' ');
     let timing = Timing {
         now: journal.record.accepted_ms + 1,
         elapsed_ms: 1,

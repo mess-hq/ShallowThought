@@ -20,7 +20,7 @@ const RESPONSE: &str = "Write one version 1 object with a checks array. Report e
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Guide {
+pub(in super::super) struct Guide {
     version: u32,
     record: String,
     response: String,
@@ -29,13 +29,13 @@ pub(super) struct Guide {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Design {
+pub(in super::super) struct Design {
     #[serde(deserialize_with = "literal")]
     kind: Kind,
     fields: Vec<Object<Field>>,
-    checks: Vec<Object<Check>>,
+    pub checks: Vec<Object<Check>>,
     pub collector: Vec<Object<Duty>>,
-    limits: String,
+    pub limits: String,
 }
 
 impl Design {
@@ -88,7 +88,7 @@ impl Design {
             ));
         }
 
-        let approved = references(&request.plan);
+        let approved = references(&request.authoring()?.plan);
         let mut covered = BTreeSet::new();
         let mut names = BTreeSet::new();
 
@@ -219,18 +219,22 @@ impl Type {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Check {
-    name: String,
+pub(in super::super) struct Check {
+    pub name: String,
     depends_on: Vec<String>,
-    holds: String,
-    fails: String,
-    blocked: String,
+    pub holds: String,
+    pub fails: String,
+    pub blocked: String,
     citations: String,
     quantities: Vec<Object<Quantity>>,
-    covers: Vec<String>,
+    pub covers: Vec<String>,
 }
 
 impl Check {
+    pub(super) fn requires_quantities(&self) -> bool {
+        !self.quantities.is_empty()
+    }
+
     fn valid(&self) -> bool {
         name(&self.name)
             && self.quantities.len() <= 16
@@ -255,9 +259,9 @@ struct Quantity {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Duty {
+pub(in super::super) struct Duty {
     pub duty: String,
-    covers: Vec<String>,
+    pub covers: Vec<String>,
 }
 
 fn cover<'a>(

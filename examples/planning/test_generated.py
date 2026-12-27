@@ -24,7 +24,7 @@ def reply(attempt):
 
 
 def blind(window):
-    label = "Private blind input · no reviewer called"
+    label = "Private blind input · local projection only"
     return quoted(window.enter("evaluator blind", label), label)
 
 

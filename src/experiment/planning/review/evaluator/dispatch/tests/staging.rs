@@ -32,13 +32,16 @@ fi
 while IFS= read -r event; do printf '%s\n' "$event"; done < "$PATH/reply"
 "#;
 
-fn offline(lab: &Lab, owner: &HomeLock, delivery: Delivery) -> Job {
+fn install(lab: &Lab) {
     fs::write(lab.home.join("offline"), DOUBLE).unwrap();
 
     for name in ["checks", "starts", "input"] {
         fs::write(lab.home.join(name), []).unwrap();
     }
+}
 
+fn offline(lab: &Lab, owner: &HomeLock, delivery: Delivery) -> Job {
+    install(lab);
     let job = begin_first(lab, owner, delivery);
     let answer = json!({"version":1, "answer":cases(&job.requests[1])});
 
@@ -191,6 +194,51 @@ fn recover(lab: &Lab, job: Job, owner: HomeLock) {
         planning::hash(&expected).unwrap()
     );
     assert!(captures(lab) == captured);
+}
+
+#[test]
+fn withdrawal_after_staging_an_independent_review_prevents_launch() {
+    use crate::experiment::planning::review::{
+        Choice,
+        evaluator::tests::checks::independent::{preview_review, ready},
+    };
+
+    let lab = ready();
+    install(&lab);
+    let owner = HomeLock::held(&lab.home);
+    let job = Job::admit(
+        &owner,
+        preview_review(&lab).grant().unwrap(),
+        "owner",
+        "build",
+        Instant::now(),
+    )
+    .unwrap();
+    let (staged, resume) = pause_after_rewind(&job);
+    thread::scope(|scope| {
+        let reviewer = scope.spawn(|| job.run());
+        staged.recv_timeout(LIMIT).unwrap();
+        assert_eq!(
+            lab.read().preparation(None).unwrap().exposure(),
+            Exposure::Possible
+        );
+        lab.decide(Choice::Withdraw);
+        resume.send(()).unwrap();
+        reviewer.join().unwrap().unwrap();
+    });
+
+    assert!(captures(&lab).iter().all(Vec::is_empty));
+    let review = lab.read();
+    let saved = review.preparation(None).unwrap();
+    assert_eq!(saved.exposure(), Exposure::Unsent);
+    assert!(saved.products.as_ref().unwrap().receipts[0].is_some());
+    assert!(saved.retired.is_some() && saved.admitted_review().is_none());
+    let status = review.evaluator(None, Part::Checks);
+    assert!(
+        status.contains("3 authoring calls · no review calls"),
+        "{status}"
+    );
+    assert!(planning::idle(&lab.db()).unwrap());
 }
 
 #[test]

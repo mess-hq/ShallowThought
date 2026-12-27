@@ -1,6 +1,7 @@
 //! Replay the exact role inputs from the prefix that existed at admission.
 //! The current registry and current agent preferences play no part.
 
+use super::generated::validation::Admission;
 use super::{
     Attempt, Error, Record, Request, Review, Stage, Stop, Validation, damaged, digest,
     generated::Frozen, hash, invalid, judge,
@@ -10,7 +11,7 @@ impl Record {
     /// The owner must be able to account for an intact held row even when
     /// damage elsewhere prevents restoring the full approval.
     pub fn check(&self) -> Result<(), Error> {
-        if !matches!(self.version, 1..=3) {
+        if !matches!(self.version, 1..=4) {
             return Err(invalid(
                 "unsupported evaluator record version. Use the tho build that wrote it",
             ));
@@ -26,11 +27,11 @@ impl Record {
             && self.deadline_ms.checked_sub(self.accepted_ms) == settings.seconds.checked_mul(1000)
             && self.attempt.as_ref().is_none_or(|attempt| {
                 attempt.consistent(&settings.runtime, self.accepted_ms, self.deadline_ms)
-                    && (self.version == 3
+                    && (self.version >= 3
                         || attempt.completion.is_none()
                         || attempt.late == stopped)
             })
-            && self.products.is_some() == (self.version == 3)
+            && self.products.is_some() == (self.version >= 3)
             && self.intact_products()?
             && match self.stop {
                 Some(Stop::Uncertain | Stop::Accounted) => self.outstanding(),
@@ -73,12 +74,17 @@ impl Record {
             }
         }
 
-        Ok((!products.settings_changed || stopped)
+        let timely = terms
+            .validation
+            .as_ref()
+            .is_none_or(|v| v.current(self.accepted_ms));
+        Ok(timely
+            && (!products.settings_changed || stopped)
             && self.attempt.as_ref().is_none_or(valid)
             && products.receipts == [self.receipt(0)?, self.receipt(1)?])
     }
 
-    pub(super) fn receipt(&self, index: usize) -> Result<Option<String>, Error> {
+    pub(in super::super) fn receipt(&self, index: usize) -> Result<Option<String>, Error> {
         let attempt = if index == 0 {
             self.attempt.as_ref()
         } else {
@@ -124,7 +130,13 @@ impl Record {
 
             let proposed = control.as_ref().and_then(|r| self.proposed_mapping(r));
 
-            if products.contract != Frozen::derive(self, &request)? || products.proposed != proposed
+            let review = request
+                .blind()
+                .and_then(|blind| Some(Admission::read(blind, self.message()?.as_ref().ok()?)));
+
+            if products.contract != Frozen::derive(self, &request)?
+                || products.proposed != proposed
+                || products.review != review
             {
                 return Err(damaged());
             }

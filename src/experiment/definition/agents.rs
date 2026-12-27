@@ -47,6 +47,7 @@ impl Role {
 pub(in crate::experiment) enum Seat<'a> {
     Role(Role),
     Research(&'a str),
+    ControlReview(&'a str),
 }
 
 impl Seat<'_> {
@@ -54,6 +55,7 @@ impl Seat<'_> {
         match self {
             Self::Role(role) => role.label(),
             Self::Research(_) => "Research agent",
+            Self::ControlReview(_) => "Independent control reviewer",
         }
     }
 }
@@ -165,6 +167,16 @@ impl Preferences {
         let name = match seat {
             Seat::Role(role) => return self.profile(role),
             Seat::Research(name) => name,
+            Seat::ControlReview(name) => {
+                // This single disclosure never changes a draft assignment.
+                let profile = self
+                    .selected
+                    .agents
+                    .get(name)
+                    .or_else(|| self.env.profile(name))
+                    .ok_or_else(|| invalid("the selected control reviewer is unavailable"))?;
+                return Ok((name, profile));
+            }
         };
 
         let listed = self

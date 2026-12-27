@@ -211,7 +211,7 @@ impl Record {
                 reason,
             });
 
-            if self.version == 3 {
+            if self.version >= 3 {
                 self.stop = self.stop.or(Some(Stop::Cancelled));
             }
         }
@@ -264,7 +264,10 @@ impl Record {
 
     /// The checked reply, or why it was refused. Nothing if none arrived.
     pub fn reply(&self, review: &Review) -> Option<Result<Reply, Refusal>> {
-        if matches!(self.inputs.stage(), Some(Stage::Design | Stage::Controls)) {
+        if matches!(
+            self.inputs.stage(),
+            Some(Stage::Design | Stage::Controls | Stage::Validate)
+        ) {
             return None;
         }
 

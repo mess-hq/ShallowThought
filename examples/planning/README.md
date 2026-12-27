@@ -18,7 +18,7 @@ To ask for the program that would check the approved plan and read it
 offline, follow the [evaluator walkthrough](evaluator-92/).
 For a question without a reviewed interface, follow the
 [page-order walkthrough](page-order/) from contract design through separate
-evaluator and control authors, recovery and offline replay.
+evaluator and control authors, blind review, recovery and offline replay.
 The [earlier review session](review-92/) also includes a question about
 the synthetic results. Its archived call counts predate methodology review.
 
