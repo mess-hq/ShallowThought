@@ -8,7 +8,7 @@ const poses = {
   idle:          { roll: -7, left: [14, 99], right: [115, 89], grips: ['cup', 'rest'] },
   investigating: { roll:  0, left: [22, 104], right: [115, 89], grips: ['lens', 'rest'] },
   reviewing:     { roll:  0, left: [25, 106], right: [115, 103], grips: ['point', 'slip'] },
-  concluded:     { roll:  4, left: [11, 77], right: [115, 100], grips: ['stamp', 'cup'] },
+  concluded:     { roll:  4, left: [11, 69], right: [115, 100], grips: ['stamp', 'cup'] },
   inconclusive:  { roll: -4, left: [13, 99], right: [115, 99], grips: ['cup', 'cup'] },
 };
 

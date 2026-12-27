@@ -157,7 +157,7 @@ padding. Each decoded export must match its master pixel for pixel. The
 [construction proof](proofs/construction.png) shows the fixed points and
 the ten hand placements. Temporary cases cover a short row, unknown color,
 changed receipt letter, absent paper, escape byte, missing PNG, displaced
-pins, filled lens, squared corner and lost grip.
+pins, filled lens, squared corner, obscured arm and lost grip.
 
 After intentional source edits, use `node tools/kit.cjs build` to replace
 the exports, proofs and manifest, then repeat `verify`. Keep the recorded

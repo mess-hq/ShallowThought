@@ -5,6 +5,7 @@ const size = 128;
 function canvas() {
   const colors = Array(size * size).fill(null);
   const masks = {};
+  const owners = Array(colors.length).fill(null);
 
   function layer(name, [cx, cy] = [0, 0], degrees = 0, mirror = false) {
     const mask = masks[name] ??= new Uint8Array(colors.length);
@@ -17,6 +18,7 @@ function canvas() {
         if (inside((mirror ? -1 : 1) * (x * cos + y * sin), y * cos - x * sin)) {
           colors[i] = color;
           mask[i] = 1;
+          owners[i] = name;
         }
       }
     }
@@ -52,7 +54,7 @@ function canvas() {
     });
     return buffer;
   }
-  return { colors, masks, layer, rgba };
+  return { colors, masks, owners, layer, rgba };
 }
 
 module.exports = { canvas, size };

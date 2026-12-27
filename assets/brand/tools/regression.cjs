@@ -24,7 +24,7 @@ function corners({ masks }) {
   }
 }
 
-function checkPose(id, { masks, colors }) {
+function checkPose(id, { masks, colors, owners }) {
   function contact(a, b, minimum) {
     const count = masks[a].reduce((n, pixel, i) => n + (pixel & masks[b][i]), 0);
     assert(count >= minimum, id + ' contact ' + a + ' / ' + b);
@@ -32,12 +32,20 @@ function checkPose(id, { masks, colors }) {
 
   for (const [side, x] of [['left', 32], ['right', 96]]) {
     const arm = side + 'Arm', hand = side + 'Hand';
-    assert(masks[arm][at(x, 87)] && colors[at(x, 87)] === '#a83b16' &&
-      colors[at(x - 2, 87)] === '#dc7925' && colors[at(x + 2, 87)] === '#dc7925',
-      id + ' ' + side + ' shoulder');
+    // A single sample can stay inside the two-pixel hub after a one-unit shift.
+    for (const y of [86, 87]) {
+      for (const offset of [-2, -1, 0, 1]) {
+        const i = at(x + offset, y);
+        const color = offset === -2 || offset === 1 ? '#dc7925' : '#a83b16';
+        assert(owners[i] === arm && colors[i] === color, id + ' ' + side + ' shoulder');
+      }
+    }
+    const exposed = owners.reduce((n, owner, i) => n + Number(owner === arm &&
+      (colors[i] === '#fa6d16' || colors[i] === '#c54b15')), 0);
+    assert(exposed >= 8, id + ' visible ' + arm);
     contact(arm, 'drive', 20);
     contact(hand, arm, 30);
-    assert(masks[hand].some((v, i) => v && colors[i] === '#ffedbc'), id + ' visible ' + hand);
+    assert(owners.some((owner, i) => owner === hand && colors[i] === '#ffedbc'), id + ' visible ' + hand);
   }
 
   const [left, right] = {
@@ -68,13 +76,22 @@ function testRegressions() {
   corners(upright);
   upright.masks.case[at(12, 12)] = 1;
   assert.throws(() => corners(upright), /case corner/);
-  const idle = portrait('idle');
-  idle.colors[at(32, 87)] = null;
-  assert.throws(() => checkPose('idle', idle), /shoulder/);
+  for (const [side, x] of [['left', 32], ['right', 96]]) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const idle = portrait('idle');
+      const pin = idle.layer(side + 'Arm');
+      pin.dot('#dc7925', x + dx, 87 + dy, 3);
+      pin.dot('#a83b16', x + dx, 87 + dy, 1.5);
+      assert.throws(() => checkPose('idle', idle), /shoulder/);
+    }
+  }
+  const press = portrait('concluded');
+  press.layer('stamp').box('#a83b16', 6, 62, 23, 32);
+  assert.throws(() => checkPose('concluded', press), /visible leftArm/);
   const review = portrait('reviewing');
   review.masks.slip.fill(0);
   assert.throws(() => checkPose('reviewing', review), /rightHand \/ slip/);
-  console.log('Rejected squared corner, displaced shoulder and lost grip');
+  console.log('Rejected squared corner, shifted pins, hidden arm and lost grip');
 }
 
 module.exports = { corners, checkPose, testRegressions };

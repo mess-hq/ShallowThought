@@ -83,7 +83,7 @@ space, contrast or glyph widths make the art impractical.
 2. Run [the offline build and verification](README.md#offline-reproduction).
    The manifest records exact bytes. [Construction checks](tools/regression.cjs)
    independently compare the upright corner pixels, shoulder locations,
-   overlaps between parts before occlusion, and visible details after drawing.
+   overlaps between parts before occlusion, and visible arms and grips after drawing.
    A deliberate change to a landmark needs a corresponding test and proof.
 3. Compare the five exports at equal scale. Watch the drive baseline, pin
    centers and stripe order. Look for a detached wrist, a paper edge through
