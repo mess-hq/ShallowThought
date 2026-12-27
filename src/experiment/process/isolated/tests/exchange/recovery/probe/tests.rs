@@ -3,6 +3,7 @@
 
 mod admission;
 mod limits;
+pub(super) mod progress;
 mod receipts;
 
 use super::*;
@@ -33,7 +34,7 @@ pub(super) fn suitable() -> Readings {
 
 pub(super) fn plan(nonce: &[u8]) -> Plan {
     Plan {
-        version: 2,
+        version: Version::V3,
         origin: Origin::Synthetic,
         observation_id: digest(nonce),
         build: Build {
@@ -197,7 +198,11 @@ pub(super) fn events(ticket: &Ticket) -> Vec<Event> {
 }
 
 fn simulated(nonce: &[u8]) -> Report {
-    let mut report = Report::new(plan(nonce));
+    simulated_plan(plan(nonce))
+}
+
+fn simulated_plan(plan: Plan) -> Report {
+    let mut report = Report::new(plan);
     report.rechecked = Some(suitable());
 
     for ticket in &report.attempts {
@@ -226,9 +231,8 @@ pub(super) fn reopen(report: &Report) -> io::Result<String> {
 
 // Rebuild even the internal event links for semantic tests. Only the
 // decision about this ordered set of readings can reject the mutation.
-#[track_caller]
-fn reject(case: Case, edit: impl FnOnce(&mut Vec<Event>)) {
-    let mut report = simulated(b"counter regression");
+pub(super) fn changed(plan: Plan, case: Case, edit: impl FnOnce(&mut Vec<Event>)) -> Report {
+    let mut report = simulated_plan(plan);
     let row = report
         .rows
         .iter_mut()
@@ -242,7 +246,34 @@ fn reject(case: Case, edit: impl FnOnce(&mut Vec<Event>)) {
         row.record(event);
     }
 
-    assert!(row.problem().is_some(), "{case:?} {:?}", row.events);
     confirm(&mut report);
-    assert!(reopen(&report).unwrap().contains("HOLD · unverified"));
+    report
+}
+
+#[track_caller]
+fn reject(case: Case, edit: impl FnOnce(&mut Vec<Event>)) {
+    let report = changed(plan(b"counter regression"), case, edit);
+    let row = report.rows.iter().find(|r| r.ticket.case == case).unwrap();
+    let reason = row
+        .check(report.validate().unwrap())
+        .expect_err("mutated row must fail");
+    assert_outcome(&report, case, Some(reason));
+}
+
+#[track_caller]
+pub(super) fn assert_outcome(report: &Report, case: Case, expected: Option<Problem>) -> String {
+    let version = report.validate().unwrap();
+    let row = report.rows.iter().find(|r| r.ticket.case == case).unwrap();
+    assert_eq!(row.check(version).err(), expected, "{case:?}");
+    assert_eq!(report.complete(), expected.is_none(), "{case:?}");
+    let screen = reopen(report).unwrap();
+    let outcome = expected.map_or_else(|| "within bounds".into(), |reason| reason.to_string());
+    let prefix = &row.ticket.attempt_id[..12];
+    assert!(
+        screen.contains(&format!("{case:?} · {prefix} · {outcome}\n")),
+        "{screen}"
+    );
+    assert!(screen.contains("SYNTHETIC") && screen.contains("HOLD · unverified"));
+    assert!(!screen.contains("DEMONSTRATED"));
+    screen
 }

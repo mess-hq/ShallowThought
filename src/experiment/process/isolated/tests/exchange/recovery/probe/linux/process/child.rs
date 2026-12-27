@@ -134,7 +134,14 @@ fn stand_in() -> io::Result<()> {
     fs::File::create_new("released")?;
     witness.write_all(b"R")?;
     assert_eq!(io::stdin().read(&mut [0])?, 0);
-    witness.write_all(b"S")?;
+
+    if Path::new("missing-reply").try_exists()? {
+        witness.shutdown(Shutdown::Write)?;
+    } else if Path::new("wrong-reply").try_exists()? {
+        witness.write_all(b"X")?;
+    } else {
+        witness.write_all(b"S")?;
+    }
 
     match kind.as_str() {
         "healthy" => {

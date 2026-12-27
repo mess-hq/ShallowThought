@@ -47,6 +47,8 @@ impl Ticket {
         };
         let pins = controls::Pins {
             mode: Mode::Simulated,
+            // The fixture and journal protocol are unchanged. The attempt
+            // ID in the ticket binds the decision version through the plan.
             runner: "owner-loss-v2".into(),
             toolchain: "rust-test".into(),
             policy: digest(&serde_json::to_vec(self)?),

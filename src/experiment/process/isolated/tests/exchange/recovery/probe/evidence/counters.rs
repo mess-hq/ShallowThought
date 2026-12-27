@@ -75,92 +75,145 @@ impl Sample {
         self.cpu_us < STOP_CPU && self.wall_us < STOP_WALL
     }
 
-    fn follows(&self, earlier: &Self) -> bool {
-        self.wall_us > earlier.wall_us
-            && self.cpu_us >= earlier.cpu_us
-            && self.memory_peak >= earlier.memory_peak
-            && self.peak_tasks >= earlier.peak_tasks
+    fn check_order(&self, earlier: &Self) -> Result<(), Problem> {
+        if self.wall_us <= earlier.wall_us {
+            return Err(Problem::WallOrder);
+        }
+
+        if self.cpu_us < earlier.cpu_us
+            || self.memory_peak < earlier.memory_peak
+            || self.peak_tasks < earlier.peak_tasks
+        {
+            return Err(Problem::CounterDecrease);
+        }
+
+        Ok(())
     }
 }
 
-pub(super) fn pressure(
-    case: Case,
-    group: i32,
-    fresh: &Sample,
-    before: &Sample,
-    after: &Sample,
-    end: &Sample,
-) -> Option<&'static str> {
-    if !fresh.fresh() || !before.live(group) || !after.live(group) || !end.empty() {
-        return Some("membership, task count or empty leaf unverified");
+pub(super) struct Samples<'a> {
+    pub fresh: &'a Sample,
+    pub before: &'a Sample,
+    pub after: &'a Sample,
+    pub end: &'a Sample,
+}
+
+impl Samples<'_> {
+    pub fn check(&self, version: Version, case: Case, group: i32) -> Result<(), Problem> {
+        let Self {
+            fresh,
+            before,
+            after,
+            end,
+        } = *self;
+
+        if !fresh.fresh() || !end.empty() {
+            return Err(Problem::Leaf);
+        }
+
+        if !before.live(group) || !after.live(group) {
+            return Err(Problem::Membership);
+        }
+
+        before.check_order(fresh)?;
+        after.check_order(before)?;
+        end.check_order(after)?;
+
+        if before.cpu_us == 0 {
+            return Err(Problem::InitialCharge);
+        }
+
+        // v2 also required a charge between these adjacent readings.
+        if version == Version::V2 && after.cpu_us == before.cpu_us {
+            return Err(Problem::V2AdjacentCharge);
+        }
+
+        if !before.below_stop() || !after.below_stop() {
+            return Err(Problem::LiveThreshold);
+        }
+
+        if end.cpu_us > CPU_US
+            || end.wall_us > WALL_US
+            || end.memory_peak > case.limit()
+            || end.peak_tasks > Policy::reviewed().tasks
+        {
+            return Err(Problem::Ceiling);
+        }
+
+        if before.scratch_used != SCRATCH / 2
+            || after.scratch_used != SCRATCH
+            || end.scratch_used != SCRATCH
+            || before.memory_peak < 8 << 20
+            || after.memory_peak < 16 << 20
+            || before.memory_events_local != MemoryEvents::default()
+            || after.memory_events_local != MemoryEvents::default()
+        {
+            return Err(Problem::Pressure);
+        }
+
+        if matches!(case, Case::Healthy | Case::Memory(_)) && !end.below_stop() {
+            return Err(Problem::FinishThreshold);
+        }
+
+        if matches!(case, Case::Memory(_)) {
+            return self.memory();
+        }
+
+        if end.memory_events_local != MemoryEvents::default() {
+            return Err(Problem::UnexpectedOom);
+        }
+
+        if case == Case::Healthy && end.cpu_us <= before.cpu_us {
+            return Err(Problem::CpuProgress);
+        }
+
+        Ok(())
     }
 
-    if !before.follows(fresh)
-        || !after.follows(before)
-        || !end.follows(after)
-        || before.cpu_us == 0
-        || after.cpu_us == before.cpu_us
-        || !after.below_stop()
-    {
-        return Some("inconsistent counters or premature stop");
-    }
+    fn memory(&self) -> Result<(), Problem> {
+        let local = self.end.memory_events_local;
 
-    if end.cpu_us > CPU_US
-        || end.wall_us > WALL_US
-        || end.memory_peak > case.limit()
-        || end.peak_tasks > Policy::reviewed().tasks
-    {
-        return Some("resource ceiling exceeded");
-    }
-
-    if before.scratch_used != SCRATCH / 2
-        || after.scratch_used != SCRATCH
-        || end.scratch_used != SCRATCH
-        || before.memory_peak < 8 << 20
-        || after.memory_peak < 16 << 20
-        || before.memory_events_local != MemoryEvents::default()
-        || after.memory_events_local != MemoryEvents::default()
-    {
-        return Some("pressure or clean baseline unverified");
-    }
-
-    if matches!(case, Case::Memory(_)) {
-        let local = end.memory_events_local;
-
-        if after.memory_peak >= LOWER
-            || end.memory_peak != LOWER
+        if self.after.memory_peak >= LOWER
+            || self.end.memory_peak != LOWER
             || local.max == 0
             || local.oom == 0
             || local.oom_kill != 1
-            || end.cpu_us <= after.cpu_us
-            || !end.below_stop()
         {
-            return Some("fresh local memory intervention unverified");
+            return Err(Problem::LocalOom);
         }
-    } else if end.memory_events_local != MemoryEvents::default() {
-        return Some("unexpected memory intervention");
+
+        if self.end.cpu_us <= self.after.cpu_us {
+            return Err(Problem::CpuProgress);
+        }
+
+        Ok(())
     }
 
-    None
-}
+    pub fn triggered(&self, case: Case, group: i32, stop: &Sample) -> Result<(), Problem> {
+        stop.check_order(self.after)?;
+        self.end.check_order(stop)?;
 
-pub(super) fn triggered(
-    case: Case,
-    group: i32,
-    after: &Sample,
-    stop: &Sample,
-    end: &Sample,
-) -> bool {
-    let expected = match case {
-        Case::Busy(_) => stop.cpu_us >= STOP_CPU && stop.wall_us < STOP_WALL,
-        Case::Idle(_) => stop.wall_us >= STOP_WALL && stop.cpu_us < STOP_CPU,
-        _ => false,
-    };
+        if !stop.live(group)
+            || stop.scratch_used != SCRATCH
+            || stop.memory_events_local != MemoryEvents::default()
+        {
+            return Err(Problem::StopMembership);
+        }
 
-    expected
-        && stop.follows(after)
-        && end.follows(stop)
-        && stop.live(group)
-        && stop.scratch_used == SCRATCH
-        && stop.memory_events_local == MemoryEvents::default()
+        // The live CPU crossing itself proves growth. For idle a charge
+        // already visible at After suffices, but a teardown charge cannot.
+        let progressed = match case {
+            Case::Busy(_) if stop.wall_us < STOP_WALL => stop.cpu_us >= STOP_CPU,
+            Case::Idle(_) if stop.wall_us >= STOP_WALL && stop.cpu_us < STOP_CPU => {
+                stop.cpu_us > self.before.cpu_us
+            }
+            _ => return Err(Problem::StopThreshold),
+        };
+
+        if !progressed {
+            return Err(Problem::CpuProgress);
+        }
+
+        Ok(())
+    }
 }

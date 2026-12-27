@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Completion, Readings, digest};
 pub(super) use counters::*;
+pub(super) use decision::Problem;
 pub(super) use plan::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,17 +153,19 @@ impl Row {
             })
     }
 
-    fn describe(&self, out: &mut String) {
+    fn describe(&self, version: Version, out: &mut String) {
         use Event::*;
 
         let case = self.ticket.case;
-        let outcome = self.problem().unwrap_or("within bounds");
-        writeln!(
-            out,
-            "{case:?} · {} · {outcome}",
-            &self.ticket.attempt_id[..12]
-        )
-        .unwrap();
+        let prefix = &self.ticket.attempt_id[..12];
+        let outcome = self
+            .check(version)
+            .map_or_else(|reason| reason.to_string(), |()| "within bounds".into());
+        writeln!(out, "{case:?} · {prefix} · {outcome}").unwrap();
+
+        if version == Version::V3 {
+            self.describe_cpu(out);
+        }
 
         for entry in &self.events {
             match &entry.event {
@@ -187,6 +190,43 @@ impl Row {
             }
             .unwrap();
         }
+    }
+
+    fn describe_cpu(&self, out: &mut String) {
+        let (checkpoint, needs_stop) = match self.ticket.case {
+            Case::Healthy => ("Before → Final", false),
+            Case::Busy(_) => ("After → live CPU Stop", true),
+            Case::Idle(_) => ("Before → live wall Stop", true),
+            Case::Memory(_) => ("After → Final", false),
+        };
+
+        let (mut before, mut after, mut end) = (None, None, None);
+        let mut stops = Vec::new();
+
+        for entry in &self.events {
+            match &entry.event {
+                Event::Before(s) => before = Some(s.cpu_us),
+                Event::After(s) => after = Some(s.cpu_us),
+                Event::Stop { sample, .. } => stops.push(sample.as_ref().map(|s| s.cpu_us)),
+                Event::Final(s) => end = Some(s.cpu_us),
+                _ => {}
+            }
+        }
+
+        let cpu =
+            |value: Option<u64>| value.map_or_else(|| "missing".into(), |v| format!("{v} µs"));
+        write!(out, "  CPU progress · {checkpoint}").unwrap();
+        write!(out, " · Before {} · After {}", cpu(before), cpu(after)).unwrap();
+
+        if needs_stop && stops.is_empty() {
+            stops.push(None);
+        }
+
+        for stop in stops {
+            write!(out, " · Stop {}", cpu(stop)).unwrap();
+        }
+
+        writeln!(out, " · Final {}", cpu(end)).unwrap();
     }
 }
 
@@ -231,7 +271,7 @@ impl Report {
         }
     }
 
-    pub fn validate(&self) -> io::Result<()> {
+    pub fn validate(&self) -> io::Result<Version> {
         if !self.plan.valid()
             || self.attempts != self.plan.tickets()
             || self.rows.len() > CASES.len()
@@ -251,7 +291,7 @@ impl Report {
             ));
         }
 
-        Ok(())
+        Ok(self.plan.version)
     }
 
     pub fn met(&self) -> bool {
@@ -259,16 +299,22 @@ impl Report {
     }
 
     pub fn complete(&self) -> bool {
-        self.validate().is_ok()
-            && matches!(self.guard, GuardStatus::Exited { code: 0, .. })
+        let Ok(version) = self.validate() else {
+            return false;
+        };
+        matches!(self.guard, GuardStatus::Exited { code: 0, .. })
             && self.rows.len() == CASES.len()
-            && self.rows.iter().all(|row| row.problem().is_none())
+            && self.rows.iter().all(|row| row.check(version).is_ok())
     }
 
     pub fn screen(&self) -> io::Result<String> {
-        self.validate()?;
+        let version = self.validate()?;
         let plan = &self.plan;
-        let mut out = format!("Linux {} · {} · owner loss v2\n", plan.kernel, plan.arch);
+        let number = u32::from(version);
+        let mut out = format!(
+            "Linux {} · {} · owner loss v{number}\n",
+            plan.kernel, plan.arch
+        );
         writeln!(
             out,
             "Observation {} · build {}",
@@ -282,7 +328,7 @@ impl Report {
         }
 
         for row in &self.rows {
-            row.describe(&mut out);
+            row.describe(version, &mut out);
         }
 
         self.summary(&mut out);

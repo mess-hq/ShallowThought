@@ -333,11 +333,21 @@ on both sides of the group checkpoint.
 reached two of seven cases. The healthy control passed. Before `Started`,
 the busy child survived owner death and the guard stopped it. Both
 reopens held new work. CPU read 2,140 µs on both sides of owner death.
-Review how to establish CPU progress across that interval before any
-separately authorized run. Five cases remain unmeasured. The
+The v2 reader requires an increase between those samples. Five cases
+remain unmeasured. The
 [offline replay](examples/isolated-runner/owner-loss.md#replay-the-arm64-result-offline)
-launches no workload. The Go fixture trial and saved evaluator execution
-remain on hold.
+launches no workload.
+
+**Prove CPU progress offline (ST.2j.2d.3).** The [v3 probe](examples/isolated-runner/owner-loss.md#cpu-progress-in-v3)
+checks survival independently of CPU accounting. Equal adjacent readings
+require progress by normal completion, at the live CPU or wall stop,
+or from the clean memory baseline to the final reading, as appropriate.
+An idle child with growth only at teardown remains inconclusive.
+Synthetic checks leave v1 **BLOCKED** and v2 **HOLD** unchanged.
+
+**Next decision (ST.2j.2d.4).** A new seven-case observation on a reviewed
+build requires fresh authorization. Keep the VM stopped. The Go fixture
+trial and saved or generated evaluator execution remain on hold.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)

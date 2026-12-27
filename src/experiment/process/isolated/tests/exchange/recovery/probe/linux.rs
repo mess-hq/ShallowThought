@@ -32,7 +32,7 @@ pub(super) fn observe(dir: &Path) -> io::Result<Report> {
     let mut nonce = [0; 32];
     fs::File::open("/dev/urandom")?.read_exact(&mut nonce)?;
     let plan = Plan {
-        version: 2,
+        version: Version::V3,
         origin: Origin::Linux,
         observation_id: digest(&nonce),
         build: build()?,
@@ -125,11 +125,7 @@ fn guard() -> io::Result<()> {
     let raw = std::env::var("LOSS_PLAN").map_err(io::Error::other)?;
     let plan: Plan = serde_json::from_str(&raw)?;
 
-    if !plan.valid()
-        || plan.origin != Origin::Linux
-        || plan.build != build()?
-        || !plan.preflight.missing().is_empty()
-    {
+    if !admitted(&plan, &build()?) {
         return Err(io::Error::other("unverified guard plan"));
     }
 
@@ -138,6 +134,14 @@ fn guard() -> io::Result<()> {
     let stopped = run(&mut report).err().unwrap_or(Stage::AwaitingGuardExit);
     report.guard = GuardStatus::Stopped(stopped);
     progress::save(&report)
+}
+
+fn admitted(plan: &Plan, running: &Build) -> bool {
+    plan.version == Version::V3
+        && plan.valid()
+        && plan.origin == Origin::Linux
+        && &plan.build == running
+        && plan.preflight.missing().is_empty()
 }
 
 fn run(report: &mut Report) -> Observed {

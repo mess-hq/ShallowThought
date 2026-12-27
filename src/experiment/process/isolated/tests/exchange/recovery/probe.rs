@@ -83,8 +83,8 @@ fn replay(bytes: &[u8], trusted: &str) -> io::Result<String> {
         return Err(io::Error::other("size or trusted SHA-256 mismatch"));
     }
 
-    // This is the sole historical input. Its exact digest fixes the old
-    // policy and fixture even after both change. It cannot reach v2 acceptance.
+    // Only these exact bytes have a v1 interpretation. All later versions
+    // must pass the full report and ticket checks below.
     if trusted == TRUSTED && bytes == RECORDED {
         return Ok("Offline replay · no workload launched\n\
                    Historical v1 · Linux 6.18.64 · x86_64 · cgroup v2 is read-only\n\

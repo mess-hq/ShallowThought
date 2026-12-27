@@ -121,6 +121,12 @@ pub(super) fn series(
     mut persist: impl FnMut(&Report) -> io::Result<()>,
     attempt: impl Fn(&Ticket, &Log) -> Observed + Sync,
 ) -> Observed {
+    let version = report.validate().map_err(|_| Stage::Evidence)?;
+
+    if version != Version::V3 || !report.rows.is_empty() {
+        return Err(Stage::Evidence);
+    }
+
     for ticket in report.attempts.clone() {
         report.rows.push(Row::new(ticket.clone()));
         persist(report).map_err(|_| Stage::Evidence)?;
@@ -146,7 +152,7 @@ pub(super) fn series(
 
         status?;
 
-        if failure.published() || report.rows.last().unwrap().problem().is_some() {
+        if failure.published() || report.rows.last().unwrap().check(version).is_err() {
             return Err(Stage::Evidence);
         }
     }

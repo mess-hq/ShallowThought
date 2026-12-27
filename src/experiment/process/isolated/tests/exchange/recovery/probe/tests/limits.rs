@@ -207,7 +207,10 @@ fn every_observation_is_required_once_and_in_order() {
                 row.record(event);
             }
 
-            assert!(row.problem().is_some(), "{case:?} missing index {index}");
+            assert!(
+                row.check(Version::V3).is_err(),
+                "{case:?} missing index {index}"
+            );
         }
     }
 }

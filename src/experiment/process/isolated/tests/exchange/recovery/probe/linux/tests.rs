@@ -4,6 +4,7 @@
 
 mod durability;
 mod persistence;
+mod series;
 
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -143,6 +144,7 @@ fn double_guard() {
         "output" => durability::exercise(Stage::Output),
         "progress" => durability::exercise(Stage::Evidence),
         "confirmed" => durability::exercise(Stage::InterruptedGuard),
+        "survivor" => series::survival(),
         "checkpoints" => {
             normal();
             failed_control(Fault::FailedControl, Stage::Control);
@@ -275,13 +277,13 @@ fn failure(point: Point, spawns: usize, releases: usize) {
 fn normal() {
     let (row, result) = exercise(Case::Healthy, None);
     assert_eq!(result, Ok(()));
-    assert_eq!(row.problem(), None, "{row:#?}");
+    assert_eq!(row.check(Version::V3), Ok(()), "{row:#?}");
 }
 
 fn failed_control(fault: Fault, expected: Stage) {
     let (row, result) = exercise(Case::Healthy, Some(fault));
     assert_eq!(result, Err(expected));
-    assert!(row.problem().is_some());
+    assert!(row.check(Version::V3).is_err());
     let facts: Vec<_> = row.events.iter().map(|e| &e.event).collect();
     assert!(facts.iter().any(|e| matches!(
         e, Event::Reaped { exit: Exit::Code(code), .. } if *code != 0
@@ -336,7 +338,7 @@ fn loss(side: Side) {
         }
     );
     assert!(
-        row.problem().is_some(),
+        row.check(Version::V3).is_err(),
         "no resource intervention in a pipe test"
     );
 }
@@ -354,7 +356,10 @@ fn memory(side: Side) {
             Event::MemoryStep
         ]
     )));
-    assert!(row.problem().is_some(), "a pipe double cannot prove an OOM");
+    assert!(
+        row.check(Version::V3).is_err(),
+        "a pipe double cannot prove an OOM"
+    );
     let (failed, outcome) = exercise(case, Some(Fault::Read(Point::After)));
     assert_eq!(outcome, Err(Stage::Survivor));
     assert!(!failed.events.iter().any(|e| e.event == Event::MemoryStep));
