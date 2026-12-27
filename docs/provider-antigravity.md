@@ -19,6 +19,9 @@ show one tool, `manage_task`, on releases from 1.4.7 to 1.5.27. The changelog
 gives that tool to agents that "have not opted out of fundamental components"
 (1.1.13), and 1.6.4 mentions the same opt-out. We found no name for the setting
 and no capture for 1.6.4, so the statement is unconfirmed for this release.
+On 1.2.16, one user saw an agent with `tools: []` attempt `run_command`, which
+permissions then denied ([#1015][c1015]). That agent did not set
+`excludeDefaultComponents`. Ours does.
 
 **What would change the verdict**
 
@@ -197,7 +200,7 @@ Answer the request from its own text. Return only what it asks for.
 | --- | --- | --- |
 | Built-in tools | `tools: []`, `excludeDefaultComponents: true` | Documented to omit default tools. Stated to remove every declaration ([#1080][i1080]). |
 | `manage_task` | An opt-out with no documented name | The changelog mentions opting out of "fundamental components" (1.1.13, 1.6.4). We found no setting for it. Reported as still declared on 1.4.7, 1.5.10, 1.5.14 and 1.5.27, and run once on 1.5.9 ([#1015][i1015]). On 1.6.1 a user reports that task primitives remained, without naming the tool ([#2690][i2690]). Unknown on 1.6.4. |
-| Skills, rules, plugins, subagents, MCP | `inheritCustomizations: false` | Documented in the changelog only. A 1.6.1 user reports that a custom agent excluded global MCP and rules ([#2690][i2690]). |
+| Skills, rules, plugins, subagents, MCP | `inheritCustomizations: false` | Documented in the changelog only. Whether it also drops skills that ship with the CLI is not stated (1.1.14). A 1.6.1 user reports that a custom agent excluded global MCP and rules ([#2690][i2690]). |
 | Hooks | `inheritCustomizations: false` | Stated to exclude inherited hooks, for 1.3.6 on Windows ([#1261][i1261]). The changelog entry does not name hooks, and `excludeDefaultComponents` keeps post-invocation hooks (1.2.1). Documented: [every hook][hooks] receives the latest user prompt. Headless runs are reported to execute workspace hooks without a trust prompt on 1.4.12 and 1.5.21 ([#1400][i1400]). Unknown on 1.6.4. |
 | Parent folders | Empty workspace outside any repository | Documented: [discovery][discovery] walks up to the repository root. |
 | Slash commands and skills in the prompt | `--disable-slash-commands` | Documented. |
@@ -244,8 +247,22 @@ staged in the turn's own folder. A `Checked` policy also holds
 [one command and one judge][check], so checking tools and billing separately
 needs a second check. No such report is documented today.
 
-Hold the current design. Build either one only if the first condition is met
-that way.
+**What each route changes.** One route is enough. Each changes the
+[trial](#first-trial-not-authorized) and adds to the
+[PROV.8 list](#prov8-and-prov9).
+
+| Route | Trial steps | PROV.8 |
+| --- | --- | --- |
+| Startup report | 6 holds the prompt back until the report is checked. 7 expects the report, and 8 has to accept it. | The handshake. Recovery has to tell "started, not disclosed" from "disclosed", so generation may need a new evidence version. |
+| Report command | 2 saves the agent file in `home/.gemini/config/agents/` and nowhere else. 4 expects it there and runs the report as a second prompt-free check. | A second check. The agent file moves from the turn's folder to `HOME`, and both processes must use the same recorded bytes. |
+| Confirmed configuration | 2 adds the named setting to the agent file. | The same setting. |
+
+On any route, if `init.tools` still lists a fixed catalog, steps 7 and 8 and
+PROV.8 also need the reviewed rule for it. Otherwise the judge rejects every
+answer.
+
+Hold the current design. Build the handshake or the second check only if the
+first condition is met that way.
 
 ### Private input
 
@@ -381,9 +398,11 @@ test that setting too.
 open questions in writing. Either way it also needs a separate approval that
 names the release, account, plan, model and machine.
 
-Steps 4, 6 and 7 fit what the CLI documents today. If new evidence lifts the
-hold, rewrite them to use it before asking for that approval. For a startup
-report, step 6 has to hold the prompt back until the report is checked.
+The steps fit what the CLI documents today. If new evidence lifts the hold,
+rewrite them to use it before asking for that approval. The
+[route table](#the-decisive-check) names the steps for tools. New billing
+evidence changes step 4, and another release changes step 1 and its digests.
+Count any added check in the budget.
 
 **Budget.** One account check, one model process, one handoff of a public
 synthetic prompt, zero paid overage, no project data, no retry. Stop at the
@@ -417,10 +436,19 @@ first discrepancy and report it. A second attempt needs a new approval.
 4. **Prompt-free check.** Signing in may have changed files. Compare the
    binary's digest, both settings files and the agent file with what steps 1
    and 2 left, and confirm that `work` holds nothing else. Stop on any
-   difference, even a dropped `useG1Credits` key. Stop too if `home/.agents`
-   exists, or if `home/.gemini` now holds hooks, plugins, skills, rules, agents
-   or an MCP file. Then run this once. Expect exit 0, empty stderr and a
-   `check` folder that is still empty.
+   difference, even a dropped `useG1Credits` key.
+
+   Stop too if a customization appeared anywhere the
+   [discovery page][discovery] lists for personal ones: `home/.agents`, a
+   `skills` folder in `home/.gemini` or `home/.gemini/antigravity-cli`, an
+   `AGENTS.md` or `GEMINI.md` in `home/.gemini` or its `config` folder, or
+   hooks, plugins, skills, rules, agents, workflows, their JSON manifests or an
+   MCP file in that `config` folder. Skills that ship with the CLI do not count.
+   Users report them under `home/.gemini/antigravity-cli/builtin` on 1.5.19 and
+   1.6.1 ([#2006][i2006], [#2720][i2720]). Record that folder and go on.
+
+   Then run this once. Expect exit 0, empty stderr and a `check` folder that is
+   still empty.
 
    ```sh
    cd "$TRIAL/check" && env -i HOME="$TRIAL/home" PATH=/usr/bin:/bin AGY_CLI_DISABLE_AUTO_UPDATE=1 "$TRIAL/bin/agy" login --status </dev/null
@@ -434,9 +462,10 @@ first discrepancy and report it. A second attempt needs a new approval.
    python3 -B examples/prov-7/transcripts.py > "$TRIAL/stdin.ndjson"
    ```
 
-6. **One launch.** Repeat the comparison from step 4 first. The deadline is 120
-   seconds, then five more to stop. The last line saves the exit code, because
-   there is no second launch to recover it from.
+6. **One launch.** First repeat every comparison and stop rule from step 4, but
+   not its command. The deadline is 120 seconds, then five more to stop. The
+   last line saves the exit code, because there is no second launch to recover
+   it from.
 
    ```sh
    cd "$TRIAL/work" && env -i HOME="$TRIAL/home" PATH=/usr/bin:/bin AGY_CLI_DISABLE_AUTO_UPDATE=1 \
@@ -484,9 +513,8 @@ Neither follow-up is authorized by this note.
 - a separately approved, successful real trial on a named release
 - the three conditions at the top, resolved with evidence
 - proof of which login a dedicated `HOME` reaches on each supported system
-- an answer for hooks in the operator's `HOME`, including those from plugins.
-  Either evidence on that release that the selected agent runs none, or the
-  refusal in item 5 below. The trial cannot show this, because its `HOME` is
+- a list, for that release, of every place hooks can load from, so that item 5
+  below can refuse them all. The trial cannot show this, because its `HOME` is
   empty.
 - a human decision, or an answer from Google, on the terms. They permit
   calling the unmodified CLI as a subagent and forbid using it as a "raw model
@@ -494,8 +522,9 @@ Neither follow-up is authorized by this note.
 
 **Smallest change.** It is more than one adapter file:
 
-1. **Adapter.** Strict operator settings, a `Checked` policy, the command, the
-   agent file staged in the turn's own folder and two bounded decoders. The
+1. **Adapter.** Strict operator settings, a `Checked` policy, the command, two
+   bounded decoders and the agent file. That file is staged in the turn's own
+   folder, unless the [report-command route](#the-decisive-check) moves it. The
    operator chooses the `HOME`. The adapter passes it on and never puts a
    credential there. It also turns off the CLI's own updates. Our checks
    [do not attest to a binary's contents](providers.md), so an update could
@@ -512,9 +541,12 @@ Neither follow-up is authorized by this note.
    Otherwise those two rules have to go.
 5. **Workspace and `HOME` refusal.** Run state sits
    [beside the user's output][rundir], so it can be inside a repository. `agy`
-   would then find that repository's rules and hooks. Global and plugin hooks
-   in the chosen `HOME` could receive the prompt as well. Refuse both before
-   the login check and before the model process.
+   would then find that repository's rules and hooks. Hooks that the chosen
+   `HOME` loads could receive the prompt as well. Those are global hooks and the
+   hooks of any plugin, even one stored elsewhere that its
+   [`plugins.json`][discovery] names. Refuse all of these before the login check
+   and again before the model process. The second refusal needs new owner code,
+   because an adapter is last asked [before the check starts][prepare].
 6. **Registration.** One provider tag, using v5 evidence and its `provider`
    field. The tag also travels between client and owner, so the
    [service protocol][protocol] version has to go up.
@@ -524,18 +556,24 @@ Neither follow-up is authorized by this note.
    tokens, and a record is verified before it is saved. Copying Google's counts
    across could lose a finished answer, so decide how to store them first.
 
-Saved formats and the bytes sent to Codex and Claude Code stay as they are.
-Whatever meets the first condition adds one more item. A startup report adds
-the handshake, which changes the supervisor. A report command adds a second
-check. A confirmed configuration adds the reviewed `init.tools` rule.
+The route that meets the first condition [adds to this
+list](#the-decisive-check). Saved formats and the bytes sent to Codex and Claude
+Code stay as they are, with one possible exception. The handshake changes the
+supervisor and may need a new evidence version. Existing records must still
+replay unchanged.
 
 **PROV.8 acceptance**, for generation only:
 
 - owner tests for cancellation, expiry, lost supervisor and paused recovery
-- replay of copied evidence without the CLI
+- replay of copied evidence without the CLI, and of existing records unchanged
+- tests that missing, malformed or negative evidence on the plan or overages
+  releases no prompt, and the same for tools on the two report routes
+- a test that a mismatched `init.tools` rejects the answer
 - a test that Codex and Claude Code stdin is byte for byte the same
 - tests that a marker hook starts no process, whether it is in the output's
-  repository, in `HOME/.gemini/config/hooks.json` or in a plugin there
+  repository, in `HOME/.gemini/config/hooks.json`, in a plugin there, or in a
+  plugin elsewhere that `HOME/.gemini/config/plugins.json` names. One that
+  appears during the login check must still stop the model process.
 - a test that a turn with more cached than input tokens keeps its answer
 - a test that an older client reports a version mismatch, not a decoding error
 - tests that planning recipients, defaults and pools refuse this runtime.
@@ -543,7 +581,9 @@ check. A confirmed configuration adds the reviewed `init.tools` rule.
   keep it that way.
 
 **PROV.9** covers planning, review, evaluator preparation, research, synthesis
-and worker pools. Each needs its own evidence. Codex and Claude Code stay the
+and worker pools. Each needs its own evidence. Planning and review records save
+the hash of the unframed request as `stdin_sha256`. Framing would make that name
+untrue, so settle it first. Codex and Claude Code stay the
 preferred routes for their own models. Pi and OpenCode stay on HOLD, and
 [PROV.6](provider-architecture.md#prov6--entry-and-exit-criteria) stays closed.
 
@@ -582,10 +622,13 @@ preferred routes for their own models. Pi and OpenCode stay on HOLD, and
 [plans]: https://antigravity.google/docs/plans/
 [terms]: https://antigravity.google/terms/
 [i1015]: https://github.com/google-antigravity/antigravity-cli/issues/1015
+[c1015]: https://github.com/google-antigravity/antigravity-cli/issues/1015#issuecomment-5975646600
 [i1080]: https://github.com/google-antigravity/antigravity-cli/issues/1080#issuecomment-5787222210
 [i1261]: https://github.com/google-antigravity/antigravity-cli/issues/1261
 [i1352]: https://github.com/google-antigravity/antigravity-cli/issues/1352
 [i1400]: https://github.com/google-antigravity/antigravity-cli/issues/1400
+[i2006]: https://github.com/google-antigravity/antigravity-cli/issues/2006
 [i2472]: https://github.com/google-antigravity/antigravity-cli/issues/2472
 [i2690]: https://github.com/google-antigravity/antigravity-cli/issues/2690
+[i2720]: https://github.com/google-antigravity/antigravity-cli/issues/2720
 [i2859]: https://github.com/google-antigravity/antigravity-cli/issues/2859
