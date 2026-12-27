@@ -74,6 +74,7 @@ impl Coverage {
         }
 
         let mut unique = BTreeMap::new();
+        let mut cited = BTreeSet::new();
 
         for (handle, input) in &blind.records {
             let derived = records.get(handle).ok_or_else(damaged)?;
@@ -94,11 +95,17 @@ impl Coverage {
                     .cite(category, canonical);
 
                 for path in &support.references {
+                    // Equal inputs may cite different links. Credit each link
+                    // once per input, to the first handle that cited it.
+                    if !cited.insert((canonical, path)) {
+                        continue;
+                    }
+
                     coverage
                         .references
                         .get_mut(path)
                         .ok_or_else(damaged)?
-                        .cite(category, canonical);
+                        .cite(category, handle);
                 }
             }
         }

@@ -156,8 +156,9 @@ cost and human time saved remain unmeasured.
 
 ## What the regressions establish
 
-The [release tests](../test_generated.py) use fresh investigations with
-the same binary. The [Rust tests](../../../src/experiment/planning/review/evaluator/tests/checks.rs)
+The [authoring](../test_generated.py) and [independent review](../test_validation.py)
+release tests use fresh investigations with the same binary.
+The [Rust tests](../../../src/experiment/planning/review/evaluator/tests/checks.rs)
 exercise malformed inputs, bounded dictionaries and recovery under the
 same transaction rules.
 
@@ -166,6 +167,8 @@ same transaction rules.
 | Disclosure | Compare the actual stdin and schemas with each inspection and the approved material. Cancel, send EOF or use a stale code at either gate. |
 | Independence | Reverse completion order, serialize delivery and use one profile twice. Changing only source or a private answer leaves the opposite input byte-identical. A renamed field reaches both authors in stdin and stays out of command arguments and schemas. |
 | Blind review | Changing only an answer, ID, reason, target, case order or evaluator source preserves the reviewer input. Changing the pages within the same handle changes the independent derivation. Test both clients and renamed fields and checks. |
+| Shared mistake | Pair the wrong author with a reviewer that compares only ID multiplicities. Both miss the reorder. Reopening shows corroboration for these cases, a shared-error warning and no qualification. |
+| Reply size | Before consent, account for required quantities and cite a field on the same row as its observation ID. Refuse a suite whose shortest complete reply exceeds 32 KiB. Keep a fitting proposal eligible. |
 | Partial work | An invalid design spends one call. A refused control reply leaves a draft. Only a fresh one-call confirmation sends a missing assignment. Selecting the successful author's model as a replacement warns about correlated mistakes. |
 | Races | Race confirmations and a perspectives round. Redesign or withdraw under a pending code. Withdraw before dispatch, during login and after delivery. Detach, lose the owner, account and reopen twice. |
 | [Prompt delivery](../../../src/experiment/planning/review/evaluator/dispatch/tests/staging.rs) | Lose peer cleanup during commit or after the direct prompt is staged. Check process starts separately from stdin. A saved launch failure means unsent. A missing receipt leaves the possible charge visible. An author already given its input can finish. |

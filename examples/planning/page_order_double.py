@@ -67,6 +67,16 @@ def page_design(request, mode):
     }
     if mode == "impossible":
         result["checks"].extend({**result["checks"][0], "name": f"extra{n}"} for n in range(9))
+    if mode.startswith("limit-"):
+        # One quantity-free check and nine quantity-bearing checks. All may cite plan.stop.
+        result["checks"][0]["covers"].append(stop)
+        result["checks"].extend({**result["checks"][1], "name": f"sequence{n}"} for n in range(8))
+        if mode != "limit-fits":
+            result["checks"][-1]["name"] += "xx"
+        if mode == "limit-rows":
+            result["fields"].append({"name": "x", "kind": "integer", "required": False,
+                                     "unit": "page", "description": "Optional page index.",
+                                     "missing": "The page index is unknown."})
     if mode == "gap":
         result["collector"][0]["covers"] = [correct]
     if mode == "cycle":

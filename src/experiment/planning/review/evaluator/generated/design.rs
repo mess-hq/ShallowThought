@@ -231,6 +231,10 @@ pub(in super::super) struct Check {
 }
 
 impl Check {
+    pub(super) fn requires_quantities(&self) -> bool {
+        !self.quantities.is_empty()
+    }
+
     fn valid(&self) -> bool {
         name(&self.name)
             && self.quantities.len() <= 16

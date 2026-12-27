@@ -58,6 +58,44 @@ fn equal_inputs_count_once_even_when_the_claim_order_and_labels_differ() {
 }
 
 #[test]
+fn duplicate_coverage_names_the_first_record_that_actually_cited_each_link() {
+    let lab = proposed(|suite| {
+        let mut duplicate = suite["cases"][1].clone();
+        duplicate["id"] = json!("another");
+        suite["cases"].as_array_mut().unwrap().push(duplicate);
+    });
+    review_with(&lab, |answer| {
+        let records = answer["records"].as_array_mut().unwrap();
+        records[1]["support"][0]["references"] = json!(["plan.comparisons[1].measure"]);
+        records[2]["support"][0]["references"] = json!(["plan.comparisons[1].correctness"]);
+        records.reverse();
+    });
+
+    let before = lab.saved();
+    let private = view(&lab);
+    assert_eq!(decision(&lab).decision, Decision::Corroborated);
+    assert!(private.contains("3 distinct inputs · 4 handles"));
+
+    for (link, witness) in [
+        ("plan.comparisons[1].measure", "record-02"),
+        ("plan.comparisons[1].correctness", "record-03"),
+        ("plan.stop", "record-02"),
+    ] {
+        let line = private
+            .lines()
+            .find(|line| line.starts_with(&format!("Reference {link} ·")))
+            .unwrap();
+        assert!(
+            line.contains(&format!(" · counterexample {witness} · ")),
+            "{line}"
+        );
+    }
+
+    assert_eq!(view(&lab), private);
+    assert_eq!(lab.saved(), before);
+}
+
+#[test]
 fn equality_preserves_types_ids_missing_fields_and_both_array_orders() {
     let lab = ready();
     let review = lab.read();

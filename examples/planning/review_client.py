@@ -54,7 +54,8 @@ def serve():
     (home / f"{n}.recipient").write_text(json.dumps([provider, model]))
     (home / f"{n}.process").write_text(json.dumps([os.getpid(), str(Path.cwd())]))
     barrier(home, "delivery")
-    result = derive(json.loads(raw)["blind"])
+    result = derive(json.loads(raw)["blind"],
+                    multiplicities_only=(home / "multiplicities-only").exists())
     if (home / "bad-unit").exists():
         for record in result["answer"]["records"]:
             for check in record["checks"]:

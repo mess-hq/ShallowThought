@@ -41,7 +41,7 @@ class Case(unittest.TestCase):
 
     def ready(self, mode="ok", single=False):
         window = self.fresh(single)
-        if mode in ("rename", "impossible"):
+        if mode in ("rename", "impossible") or mode.startswith("limit-"):
             self.lab.mode(mode)
         self.designer = design(window, self.proposal)
         self.lab.mode(mode)
@@ -189,6 +189,33 @@ class Separation(Case):
             self.assertNotEqual(renamed[0], wire[0])
             self.assertEqual(renamed[1], wire[1])
 
+    def test_matching_errors_only_corroborate_the_synthetic_cases(self):
+        window = self.ready("wrong")
+        lab = self.lab
+        (lab.login / "multiplicities-only").touch()
+        saved, _ = self.review(window)
+        rows = self.public["records"]["record-01"]["observations"]
+        self.assertEqual(rows[0]["ids"], [7, 7, 9])
+        self.assertEqual([item for row in rows[1:] for item in row["ids"]], [7, 9, 7])
+        self.assertEqual(derivations(saved)["record-01"]["answers"]["sequence"]["state"], "holds")
+        offline(lab, window)
+        before = lab.database.read_bytes()
+        for _ in range(2):
+            back = self.reopen()
+            view = back.enter("validate checks", GOOD)
+            for text in ("Shared mistakes remain possible", "Qualification unavailable",
+                         "3 authoring calls · 1 review call · 0 builds · 0 trials"):
+                self.assertIn(text, view)
+            self.assertNotIn("to allow", view)
+            case = self.private(back).split("record-01 · author case reordered\n")[1]
+            first = case.split("record-02 · author case")[0]
+            for text in ("sequence · author holds · 3 IDs", "sequence · reviewer holds · 3 IDs",
+                         "ID multiplicities agree."):
+                self.assertIn(text, first)
+            back.close()
+            self.assertEqual(self.spent(), (1, 0))
+            self.assertEqual(lab.database.read_bytes(), before)
+
     def test_decisions_reopen_without_another_offer(self):
         for mode, result, detail in (
             ("equivalent", "5 of 5 cases agree", "4 distinct inputs · 5 handles"),
@@ -214,15 +241,26 @@ class Separation(Case):
                 window.close()
                 self.lab.stop()
 
+
 class Consent(Case):
     def test_complete_answer_cannot_fit_and_no_call_is_offered(self):
-        window = self.ready("impossible")
-        self.assertEqual(len(self.public["records"]), 16)
-        view = window.enter("validate checks", "even a minimal complete review would exceed 32 KiB")
-        self.assertNotIn("allow one independent review", view)
-        self.assertEqual(len(self.rows()), 2)
-        self.assertEqual(self.spent(), (0, 0))
-
+        # The two narrow failures need 32,773 bytes. Removing two characters from
+        # one check name saves 64 bytes across 16 answers and their support.
+        for mode in ("impossible", "limit-quantities", "limit-rows", "limit-fits"):
+            with self.subTest(mode=mode):
+                window = self.ready(mode)
+                self.assertEqual(len(self.public["records"]), 16)
+                if mode == "limit-fits":
+                    preview(window)
+                    window.enter("", "Cancelled")
+                else:
+                    view = window.enter("validate checks")
+                    self.assertNotIn("allow one independent review", view)
+                    self.assertIn("even a minimal complete review would exceed 32 KiB", view)
+                self.assertEqual(len(self.rows()), 2)
+                self.assertEqual(self.spent(), (0, 0))
+                window.close()
+                self.lab.stop()
 
     def test_cancel_inspect_reselect_eof_and_stale_confirmation(self):
         window = self.ready()

@@ -8,7 +8,7 @@ use serde_json::{Value, json, value::RawValue};
 
 use super::{Blind, Error, Guide, Validation, damaged, invalid, prose};
 use crate::experiment::{
-    controls::{Answers, Derived, admit_answers},
+    controls::{Answers, Derived, State, admit_answers},
     evaluate::Object,
     execution::literal,
     planning::review::evaluator::contract::MAX_REPLY,
@@ -285,16 +285,16 @@ pub(super) fn fits(blind: &Blind) -> Result<(), Error> {
 
     for (handle, input) in &blind.records {
         let rows = input["observations"].as_array().ok_or_else(damaged)?;
-        let id = rows
+        // The same row ID is required in both the answer and its location.
+        // Row IDs and field names are restricted to unescaped ASCII names.
+        let (id, field) = rows
             .iter()
-            .filter_map(|r| r["id"].as_str())
-            .min_by_key(|s| s.len())
-            .ok_or_else(damaged)?;
-        let field = rows
-            .iter()
-            .filter_map(Value::as_object)
-            .flat_map(|m| m.keys())
-            .min_by_key(|s| s.len())
+            .filter_map(|row| {
+                let id = row.get("id")?.as_str()?;
+                let field = row.as_object()?.keys().min_by_key(|key| key.len())?;
+                Some((id, field))
+            })
+            .min_by_key(|(id, field)| 2 * id.len() + field.len())
             .ok_or_else(damaged)?;
         let mut checks = Vec::new();
         let mut support = Vec::new();
@@ -305,7 +305,15 @@ pub(super) fn fits(blind: &Blind) -> Result<(), Error> {
                 .iter()
                 .min_by_key(|s| s.len())
                 .ok_or_else(damaged)?;
-            checks.push(json!({"name":c.name,"state":"holds","observations":[id],"quantities":[]}));
+
+            // With any declared quantity, only blocked can omit its value.
+            let state = if c.requires_quantities() {
+                State::Blocked
+            } else {
+                State::Holds
+            };
+
+            checks.push(json!({"name":c.name,"state":state,"observations":[id],"quantities":[]}));
             support.push(json!({"check":c.name,"references":[path],"reason":"x",
                 "locations":[{"observation":id,"field":field,"position":0}]}));
         }

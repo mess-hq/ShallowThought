@@ -4,14 +4,14 @@ import json
 from collections import Counter
 
 
-def derive(blind):
+def derive(blind, *, multiplicities_only=False):
     public = blind["public_contract"]
     guide = json.loads(public["guide"])["interface"]
     fields = {field["kind"]: field["name"] for field in guide["fields"]}
     rules = {rule["name"]: rule for rule in guide["checks"]}
     checks = json.loads(public["declaration"])["checks"]
     return {"version": 1, "answer": {"kind": "answers", "records": [
-        assess_pages(handle, data["observations"], fields, rules, checks)
+        assess_pages(handle, data["observations"], fields, rules, checks, multiplicities_only)
         for handle, data in blind["records"].items()
     ]}}
 
@@ -20,7 +20,7 @@ def location(row, field, position=0):
     return {"observation": row["id"], "field": field, "position": position}
 
 
-def assess_pages(handle, rows, fields, rules, checks):
+def assess_pages(handle, rows, fields, rules, checks, multiplicities_only):
     original, *pages = rows
     ids, complete, part = fields["integers"], fields["boolean"], fields["text"]
     source = original[ids]
@@ -41,9 +41,12 @@ def assess_pages(handle, rows, fields, rules, checks):
 
     state, reason, positions = "blocked", "The delivery prerequisite is unmet.", evidence
     if delivery == "holds":
-        state = "holds" if source == values else "fails"
+        # The negative control deliberately loses order, using only the supplied rows.
+        agrees = Counter(source) == Counter(values) if multiplicities_only else source == values
+        state = "holds" if agrees else "fails"
         positions = [location(row, ids) for row in rows]
-        reason = "All IDs including duplicates agree in delivery order."
+        reason = ("ID multiplicities agree." if multiplicities_only else
+                  "All IDs including duplicates agree in delivery order.")
         if state == "fails":
             reason = "The number of delivered IDs differs from the original."
             for offset, (left, (right, page, pos)) in enumerate(zip(source, delivered), 1):

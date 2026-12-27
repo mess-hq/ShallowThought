@@ -57,7 +57,7 @@ def page_controls(request, interface, mode):
         if mode == "contradiction":
             duplicate["expected"][0]["state"] = "holds"
         cases.append(duplicate)
-    if mode == "impossible":
+    if mode == "impossible" or mode.startswith("limit-"):
         # A small legal proposal can still need more support than a reviewer can send.
         template = cases[3]
         cases = []
@@ -66,7 +66,11 @@ def page_controls(request, interface, mode):
             case.update(id=f"case-{n}", reason="Completion unknown.")
             case["exercises"] = [case["exercises"][1]]
             case["input"]["observations"] = [{"id": "a", "part": "source", ids: [n]}]
-            case["expected"] = [{"name": c["name"], "state": "blocked", "observations": ["a"],
+            if mode == "limit-rows":
+                # The one-character field is on a different row from the shortest ID.
+                case["input"]["observations"].append({"id": "bb", "part": "page", ids: [], "x": 1})
+            seen = [r["id"] for r in case["input"]["observations"]]
+            case["expected"] = [{"name": c["name"], "state": "blocked", "observations": seen,
                                  "quantities": []} for c in interface["checks"]]
             cases.append(case)
     if mode == "sparse":
