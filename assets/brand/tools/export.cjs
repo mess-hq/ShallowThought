@@ -1,54 +1,62 @@
-const { createHash } = require('node:crypto');
-// Offline only. Run from assets/brand.
+// Offline only. All product files are derived from the model or the grid.
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { mkdirSync, readdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { portrait } = require('../source/character.cjs');
+const { ids } = require('./grid.cjs');
+const { width, rgba } = require('./pixels.cjs');
+const { previous, changes } = require('./shoulders.cjs');
+const { checkPoses } = require('./regression.cjs');
 
-const ids = ['idle', 'investigating', 'reviewing', 'concluded', 'inconclusive'];
-const { corners, checkPose } = require('./regression.cjs');
-const { portrait, poses } = require('../source/character.cjs');
-const { size } = require('./pixels.cjs');
-
-function magick(...args) {
-  return execFileSync('magick', args, { maxBuffer: 2 ** 21 });
+function png(layers) {
+  return execFileSync('magick', ['-size', width + 'x' + width, '-depth', '8', 'rgba:-',
+    '-strip', '-define', 'png:exclude-chunks=all', 'PNG32:-'], { input: rgba(layers) });
 }
 
-function png(scene) {
-  return execFileSync('magick', ['-size', size + 'x' + size, '-depth', '8', 'rgba:-',
-    '-scale', '512x512', '-strip', '-define', 'png:exclude-chunks=all', 'PNG32:-'],
-    { input: scene.rgba() });
+function compactSvg({ compact, palette }) {
+  const lines = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 15 12" width="480" height="384" shape-rendering="crispEdges" role="img">',
+    '<title>Shallow Thought · compact mark</title>',
+  ];
+  compact.forEach((row, y) => {
+    for (const run of row.matchAll(/([a-z])\1*/g)) {
+      lines.push(`  <rect x="${run.index}" y="${y}" width="${run[0].length}" height="1" fill="${palette[run[1]]}"/>`);
+    }
+  });
+  return lines.join('\n') + '\n</svg>\n';
 }
 
-function exportPoses(dir) {
+function exportPoses(dir, art) {
   mkdirSync(dir, { recursive: true });
-  assert.deepEqual(Object.keys(poses), ids);
-  for (const id of ids) {
-    writeFileSync(join(dir, id + '.png'), png(portrait(id)));
-  }
+  for (const id of ids) writeFileSync(join(dir, id + '.png'), png(portrait(id)));
+  writeFileSync(join(dir, 'small-mark.svg'), compactSvg(art));
 }
 
-function checkExports(dir) {
-  assert.deepEqual(readdirSync(dir).sort(), ids.map(id => id + '.png').sort(), 'export set');
+function checkExports(dir, art) {
+  const files = [...ids.map(id => id + '.png'), 'small-mark.svg'];
+  assert.deepEqual(readdirSync(dir).sort(), files.sort(), 'export set');
+  const mark = readFileSync(join(dir, 'small-mark.svg'), 'utf8');
+  assert.equal(mark, compactSvg(art), 'compact SVG differs from poses.json');
   const images = new Set();
+  const poses = Object.fromEntries(ids.map(id => [id, portrait(id)]));
+  checkPoses(poses);
   for (const id of ids) {
     const path = join(dir, id + '.png');
     const png = readFileSync(path);
     assert.equal(png.readUInt32BE(16), 512, path);
     assert.equal(png.readUInt32BE(20), 512, path);
     assert.equal(png[25], 6, 'expected RGBA in ' + path);
-    const pixels = magick(path, '-depth', '8', 'rgba:-');
+    const pixels = execFileSync('magick', [path, '-depth', '8', 'rgba:-'], { maxBuffer: 2 ** 21 });
     assert.equal(pixels.length, 512 * 512 * 4);
     images.add(createHash('sha256').update(pixels).digest('hex'));
-    const scene = portrait(id);
-    if (['investigating', 'reviewing'].includes(id)) corners(scene);
-    checkPose(id, scene);
-    const original = scene.rgba();
+    changes(id, rgba(previous(id, poses[id])), pixels);
+    const original = rgba(poses[id]);
     let visible = 0;
     for (let i = 0; i < pixels.length; i += 4) {
       const x = i / 4 % 512, y = Math.floor(i / 2048);
-      const source = ((y >> 2) * size + (x >> 2)) * 4;
-      if (pixels.readUInt32BE(i) !== original.readUInt32BE(source)) {
+      if (pixels.readUInt32BE(i) !== original.readUInt32BE(i)) {
         assert.fail(path + ' differs from the master at ' + [x, y]);
       }
       if (!pixels[i + 3]) continue;
@@ -60,4 +68,4 @@ function checkExports(dir) {
   assert.equal(images.size, 5, 'duplicate illustration');
 }
 
-module.exports = { ids, png, exportPoses, checkExports };
+module.exports = { png, exportPoses, checkExports };

@@ -1,60 +1,73 @@
-// Small integer-pixel canvas. Sample at pixel centers so a rotated case keeps
-// a hard silhouette. Retain coverage before occlusion for construction checks.
-const size = 128;
+// A layer keeps its palette keys, including pixels hidden by later layers.
+// The paper's small type can use half units without resampling the machine.
+const assert = require('node:assert/strict');
+const { palette } = require('../poses.json');
 
-function canvas() {
-  const colors = Array(size * size).fill(null);
-  const masks = {};
-  const owners = Array(colors.length).fill(null);
+const size = 64, scale = 8, guard = 3;
+const width = size * scale;
 
-  function layer(name, [cx, cy] = [0, 0], degrees = 0, mirror = false) {
-    const mask = masks[name] ??= new Uint8Array(colors.length);
-    const angle = degrees * Math.PI / 180;
-    const cos = Math.cos(angle), sin = Math.sin(angle);
+function layer(layers, name, density = 1) {
+  assert(!Object.hasOwn(layers, name), 'duplicate layer ' + name);
+  const side = size * density;
+  const grid = Array.from({ length: side }, () => Array(side).fill('.'));
+  layers[name] = grid;
 
-    function paint(color, inside) {
-      for (let i = 0; i < colors.length; i++) {
-        const x = i % size + 0.5 - cx, y = Math.floor(i / size) + 0.5 - cy;
-        if (inside((mirror ? -1 : 1) * (x * cos + y * sin), y * cos - x * sin)) {
-          colors[i] = color;
-          mask[i] = 1;
-          owners[i] = name;
-        }
+  function pixel(key, x, y) {
+    assert(Object.hasOwn(palette, key), name + ' palette ' + key);
+    const margin = guard * density;
+    assert(x >= margin && x < side - margin && y >= margin && y < side - margin,
+      name + ' outside clear space at ' + [x, y]);
+    grid[y][x] = key;
+  }
+
+  // Mirror each row's cut at all four corners. No cuts gives square ends.
+  function box(key, x, y, w, h, cuts = []) {
+    for (let j = 0; j < h; j++) {
+      const inset = cuts[Math.min(j, h - j - 1)] || 0;
+      for (let i = inset; i < w - inset; i++) pixel(key, x + i, y + j);
+    }
+  }
+
+  function sprite(x, y, rows, flip = false) {
+    rows.forEach((row, j) => [...row].forEach((key, i) => {
+      if (key !== '.') pixel(key, x + (flip ? row.length - 1 - i : i), y + j);
+    }));
+  }
+
+  function disk(key, x, y, r) {
+    for (let j = -r; j <= r; j++) {
+      for (let i = -r; i <= r; i++) {
+        if (i * i + j * j <= (r + 0.2) ** 2) pixel(key, x + i, y + j);
       }
     }
-
-    function box(color, x, y, w, h, radius = 0) {
-      if (!radius) return paint(color, (px, py) => px >= x && px < x + w && py >= y && py < y + h);
-      paint(color, (px, py) => {
-        const dx = Math.max(x + radius - px, 0, px - x - w + radius);
-        const dy = Math.max(y + radius - py, 0, py - y - h + radius);
-        return dx * dx + dy * dy <= radius * radius;
-      });
-    }
-
-    function dot(color, x, y, radius) {
-      paint(color, (px, py) => (px - x) ** 2 + (py - y) ** 2 <= radius ** 2);
-    }
-
-    function line(color, width, [x, y], [endX, endY]) {
-      const dx = endX - x, dy = endY - y;
-      paint(color, (px, py) => {
-        const t = Math.max(0, Math.min(1, ((px - x) * dx + (py - y) * dy) / (dx * dx + dy * dy)));
-        return (px - x - t * dx) ** 2 + (py - y - t * dy) ** 2 <= width * width / 4;
-      });
-    }
-
-    return { box, dot, line };
   }
 
-  function rgba() {
-    const buffer = Buffer.alloc(colors.length * 4);
-    colors.forEach((color, i) => {
-      if (color) buffer.writeUInt32BE(parseInt(color.slice(1) + 'ff', 16), i * 4);
-    });
-    return buffer;
+  function rod(key, [x, y], [u, v], radius) {
+    const steps = Math.max(Math.abs(x - u), Math.abs(y - v));
+    assert(steps > 0, name + ' needs distinct joints');
+    for (let i = 0; i <= steps; i++) {
+      disk(key, x + Math.round((u - x) * i / steps), y + Math.round((v - y) * i / steps), radius);
+    }
   }
-  return { colors, masks, owners, layer, rgba };
+
+  return { pixel, box, sprite, disk, rod };
 }
 
-module.exports = { canvas, size };
+// Paint on one fixed, initially transparent square. Never fit to bounds.
+function rgba(layers) {
+  const pixels = Buffer.alloc(width * width * 4);
+  for (const grid of Object.values(layers)) {
+    const step = width / grid.length;
+    grid.forEach((row, y) => row.forEach((key, x) => {
+      if (key === '.') return;
+      const color = parseInt(palette[key].slice(1) + 'ff', 16);
+      for (let j = 0; j < step; j++) {
+        const start = (y * step + j) * width + x * step;
+        for (let i = start; i < start + step; i++) pixels.writeUInt32BE(color, i * 4);
+      }
+    }));
+  }
+  return pixels;
+}
+
+module.exports = { size, guard, scale, width, layer, rgba };

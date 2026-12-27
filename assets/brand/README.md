@@ -6,8 +6,10 @@ of Extremely Serious Science (MESS). The output tray is still too small.
 
 ![The five portraits on light and charcoal backgrounds with the official Ministry seal](proofs/illustrations.png)
 
-Use the [designer’s guide](DESIGN.md) for the editable construction,
-palette, shoulder positions, hand contacts and terminal reductions.
+Use the [designer’s guide](DESIGN.md) to draw another gesture, choose a
+size or check a color. The [construction grid](proofs/construction.png),
+[joint map](proofs/contacts.png) and [shoulder study](proofs/shoulders.png)
+show where the parts meet.
 
 ## Choosing a portrait
 
@@ -33,6 +35,8 @@ permission. State what failed or which decision is needed.
 
 ![Labeled examples of a rejection, incomplete research and a missing record](proofs/examples.png)
 
+[Read the same three examples with the artwork hidden.](proofs/text.png)
+
 These are examples only. Reporting progress every 32 files requires ten
 paired scans per layout, identical paths and sizes, and at least 5% lower
 median CPU time on **each** layout.
@@ -43,8 +47,9 @@ median CPU time on **each** layout.
 
 ## Placement and attribution
 
-Keep the tilted orange CRT, half-lidded amber eyes, cream drive, four stripes,
-brass joints, small bezel dial and tiny tray. Use one fixed portrait area in
+Keep the level orange CRT centered over the cream drive. Preserve the
+half-lidded amber eyes, four stripes, brass elbows, small bezel dial and
+tiny tray. Both shoulder mounts hide behind the drive. Use one portrait in
 a spacious header alongside the product, local context and status. Keep
 orange for identity, amber for attention, teal for confirmed success and
 muted gray for context. Keep all states legible without color.
@@ -66,8 +71,9 @@ build time, font installation, probing, image protocols or animation.
 The home screen also depends on [TUI.1](https://github.com/mess-hq/ShallowThought/issues/69).
 
 1. Reserve **22 × 8 cells** for a 22 × 16 frame. Step down to the armless
-   **15 × 6** desktop (15 × 12 pixels), then omit art before displacing a
-   question, full identifier, deadline, warning, action or confirmation.
+   **15 × 6** [compact mark](exports/small-mark.svg) (15 × 12 pixels),
+   then omit art before displacing a question, full identifier, deadline,
+   warning, action or confirmation.
    Keep the input area still. Use plain text if block widths are uncertain.
 2. Pair rows from the top. A dot inherits the user's background. Lowercase
    keys select RGB colors. Two dots give a space. Equal filled halves give
@@ -81,21 +87,33 @@ The home screen also depends on [TUI.1](https://github.com/mess-hq/ShallowThough
    other pixels as background. Use inverse video for the receipt letters.
    If that loses legibility, use text only.
 
-Open the unscaled xterm.js captures at 100% for [light](proofs/light.png),
+The [grid diagram](proofs/grids.png) shows both drawings before pairing.
+The [on-paper colors](source/on-paper.json) adjust only the light proof.
+Keep the base RGB palette in the portable data. Open the unscaled xterm.js
+captures at 100% for [light](proofs/light.png),
 [dark](proofs/dark.png) and [monochrome](proofs/mono.png) terminals. Each
 includes the compact mark and this no-art fallback.
 
 ```text
 Shallow Thought   MESS
-Record unavailable. Select another record.
+Record unavailable. The evidence file is missing.
+Select another record.
 ```
 
 ## Sources and distribution
 
-The [editable character](source/character.cjs) uses one 128 × 128 construction
-for all five poses. The PNGs enlarge those pixels four times on a fixed
-canvas. The hand-edited grids in [poses.json](poses.json) preserve the
-original IDs, palette, receipt positions and compact mark.
+The [editable character](source/character.cjs) adapts the maintainer’s
+BRAND.1a model sheet and source notes for [#68](https://github.com/mess-hq/ShallowThought/issues/68).
+The [exporter](tools/export.cjs) enlarges each 64 × 64 drawing eight times
+on a fixed canvas. The case stays upright in all five poses, with a common
+idle eye line at both terminal sizes. The [roadmap](../../ROADMAP.md#brand--give-shallow-thought-a-ministry-identity)
+reserves the raised eyebrow for review.
+
+The [portable grids](poses.json) retain the five IDs, palette, monochrome
+mapping and receipt positions. The upright page 7 reduction is the
+editable `compact` array. [The product SVG](exports/small-mark.svg) comes
+straight from those rows. The level frames and compact mark stay unchanged
+through the page 8 shoulder refinement.
 
 The maintainer's BRAND.1 packet identifies the three PNG masters as original
 project work. They and the earlier [small mark](source/small-mark.svg) are
@@ -103,9 +121,18 @@ preserved byte for byte. The [old layout](source/pose-layout.json) records
 the original crops and masks. The sheets and masks remain historical
 references. The current build draws every pose from the shared construction.
 
-The compact grid follows every rectangle in the SVG. Its stripe
-shares portrait amber `#ffb820` in place of `#ffb728` to fit 26 palette keys.
-The key `c` holds the desktop highlight.
+Two comparisons answer different questions.
+
+- [Registration](proofs/registration.png) overlays the five fitted exports
+  at [d4a5f5a](https://github.com/mess-hq/ShallowThought/tree/d4a5f5a83bcc1266cc772e570f5e70c1f326db46/assets/brand)
+  with the new drawings at equal scale. The [reference tool](tools/reference.cjs)
+  reproduces the old PNGs from the historical inputs and checks their hashes.
+- [Shoulders](proofs/shoulders.png) compares the immediately preceding
+  registered portraits with approved option B. The [comparison tool](tools/shoulders.cjs)
+  restores the old stacking order and caps for this proof only. It checks
+  the result against SHA-256 hashes of the previous decoded 512 × 512 RGBA
+  images, then checks every exported pixel. Both shoulder windows must
+  change. Nothing outside them may change.
 
 Shallow Thought owns the employee. The MESS website owns the
 [pinned sunburst](https://github.com/mess-hq/mess-hq.github.io/blob/df621b12066ff1f92f6fce963474b1226aff2315/assets/MESS-sunburst.svg).
@@ -115,10 +142,23 @@ and [website license](https://github.com/mess-hq/mess-hq.github.io/blob/df621b12
 (Apache-2.0, including section 6 on trademarks). The packet supplies no
 separate art license or individual credits. This guide grants no new rights.
 
-For optional [BRAND.2 adoption](https://github.com/mess-hq/mess-hq.github.io/issues/3),
-pin the reviewed product commit, copy only the needed `exports/<id>.png`
-and verify its SHA-256 against [manifest.tsv](manifest.tsv) at that commit.
-The contact sheets are review evidence.
+## Website handoff
+
+[BRAND.2](https://github.com/mess-hq/mess-hq.github.io/issues/3) uses its
+own approved illustration for Fig. 01. Keep the arch, skyline, railway,
+sunset, keyboard, loose cable, supporting hand and printed texture in
+frame. Preserve the caption, motto and Case 001. Keep the employee in
+one place. Do not add a second portrait or replace the scene with a
+product export.
+
+For visual comparison, pin the product commit and verify
+`assets/brand/exports/idle.png` against [manifest.tsv](manifest.tsv)
+from that revision. These SHA-256 values identify the **product** references.
+
+| Reference | PNG SHA-256 |
+| --- | --- |
+| [Original at d4a5f5a](https://github.com/mess-hq/ShallowThought/blob/d4a5f5a83bcc1266cc772e570f5e70c1f326db46/assets/brand/exports/idle.png) | `49e67e0128200e0fa09eb78ecc60007f876d47cfbaa4d85d7eb7cd80f6dcec8a` |
+| [BRAND.1a, hidden mounts](exports/idle.png) | `d11149376403f17050ba1d202d0b6225541d303eff1c35e2dc3c81f1c0207543` |
 
 ## Offline reproduction
 
@@ -133,7 +173,7 @@ node tools/kit.cjs export
 ```
 
 Full reproduction also uses Chromium 156.0.8078.79 on Debian 13 x86-64,
-DejaVu Sans Mono 2.37, xterm.js 6.0.0 and playwright-core 1.62.1 for
+DejaVu Sans, Serif and Sans Mono 2.37, xterm.js 6.0.0 and playwright-core 1.62.1 for
 offline captures at 10 × 19 pixels per cell. These tools are independent
 of Cargo and the product. With the packages already provisioned, set
 `NODE_PATH` to their `node_modules` directory. To provision once with
@@ -150,14 +190,20 @@ export CHROMIUM=/usr/bin/chromium
 node tools/kit.cjs verify
 ```
 
-`verify` checks the committed kit, then rebuilds twice in fresh temporary
-directories. Both manifests must match. It checks decoded grids, glyphs,
-receipt positions, emulator cell widths, distinct images and transparent
-padding. Each decoded export must match its master pixel for pixel. The
-[construction proof](proofs/construction.png) shows the fixed points and
-the ten hand placements. Temporary cases cover a short row, unknown color,
-changed receipt letter, absent paper, escape byte, missing PNG, displaced
-pins, filled lens, squared corner, obscured arm and lost grip.
+`check` validates the manifest, [shared layers and visible contacts](tools/regression.cjs),
+[grid data](tools/grid.cjs) and every exported pixel against its drawing.
+The [negative cases](tools/test.cjs) exercise malformed input, displaced
+mounts, shoulder caps, reversed layers, missing pivots, broken contacts,
+misaligned hardware, clipped paper, both retired marks and stale exports.
+These checks need no browser or npm packages.
+
+`verify` runs those checks and rebuilds twice in fresh temporary
+directories. Both manifests must match the committed hashes. It also
+compares the rasterized SVG to the compact grid, checks the terminal
+buffer for wraps, cell widths and receipt colors, and captures all
+three treatments with the same text fallback. The receipt checks use
+a minimum 4.5∶1 ink-to-paper contrast ratio in both color treatments
+and inverse video in monochrome.
 
 After intentional source edits, use `node tools/kit.cjs build` to replace
 the exports, proofs and manifest, then repeat `verify`. Keep the recorded
