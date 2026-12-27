@@ -52,10 +52,12 @@ checks the same decisions through both native protocols without a live call.
 
 Put a [release build](#build-and-run-from-source) of `tho` on your PATH. In
 any directory, run `tho` and type what you want to know. A link is text and
-is never fetched. The first line under the title changes between sessions.
+is never fetched. The greeting changes between sessions. On a capable
+terminal the [Ministry welcome](docs/questions.md#at-the-first-prompt)
+appears automatically. For the plain version shown here, use `THO_UI=plain tho`.
 
 ```text
-$ tho
+$ THO_UI=plain tho
 Shallow Thought
 Ministry of Extremely Serious Science
 Working in sweep
@@ -72,7 +74,7 @@ Question  Investigate https://github.com/ziflex/sweep/issues/92
 
 No research has started.
 [Enter] Finish   [E] Edit   [C] Add context   [R] Request review
-[G] Generate proposal
+[G] Generate proposal   agents
 ```
 
 Type **c** to add context in your own words, or **r** to ask for a review of
@@ -470,6 +472,11 @@ tho run examples/dedup/sorted.json --out "$results/sorted" --detach --json
 | `tho "SEVERAL WORDS"` with terminal input and output | Save that question as a draft and continue from there. A single word is read as a command. |
 | `tho --review` with terminal input and output | Open the prompt, optionally with a quoted question, draft ID or proposal ID. New drafts request evaluator review. |
 | Any of these three draft invocations with a stream redirected | Print an error or usage on stderr and exit 2. Nothing is saved. |
+
+The question prompt uses the available space and falls back to plain text
+on unknown or dumb terminals, or when it cannot fit. Set `NO_COLOR` to a
+nonempty value for monochrome. `THO_UI=plain` only changes the welcome.
+It has no effect on whether `tho run` watches a run.
 
 When interactive `tho run` displays a final verdict, it exits 0 for a pass
 or rejection and 1 for an unresolved result. Detaching after acceptance

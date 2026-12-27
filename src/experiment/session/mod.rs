@@ -37,6 +37,7 @@ use super::service::{
     self,
     input::{Event, Input, Source},
 };
+use super::welcome::{self, Display, Welcome};
 use super::{Error, planning::History, process};
 pub(super) use brief::Brief;
 use drafts::Local;
@@ -59,6 +60,7 @@ struct Setting {
     path: OsString,
     place: Place,
     draw: u64,
+    display: fn() -> Option<Display>,
     code_draw: fn() -> u64,
 }
 
@@ -69,6 +71,7 @@ impl Setting {
             path: process::search_path(),
             place,
             draw: draw(),
+            display: Display::current,
             code_draw: draw,
         })
     }
@@ -96,6 +99,12 @@ impl From<io::Error> for Leave {
 
 type Step<T> = Result<T, Leave>;
 
+enum Front {
+    Arrival,
+    Refresh,
+    Lists,
+}
+
 struct Session<'a, S, W, R> {
     input: Input<S>,
     out: &'a mut W,
@@ -106,6 +115,7 @@ struct Session<'a, S, W, R> {
     drafts: Drafts,
     library: Library,
     greeting: &'static str,
+    display: fn() -> Option<Display>,
     code_draw: fn() -> u64,
     project_previews: u64,
     review_flag: bool,
@@ -143,6 +153,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             path: setting.path,
             place: setting.place,
             greeting: greeting::choose(setting.draw, previous.as_deref()),
+            display: setting.display,
             code_draw: setting.code_draw,
             project_previews: 0,
             review_flag: false,
@@ -177,9 +188,9 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
     }
 
     fn converse(&mut self, question: Option<&str>) -> Step<()> {
-        self.masthead()?;
-
         if let Some(question) = question {
+            self.show(&welcome::plain(self.place.label().as_deref()))?;
+
             if self.review_flag {
                 match Entry::read(question) {
                     Entry::Proposal(id) => {
@@ -202,18 +213,22 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             }
         }
 
+        // Backing out of a saved-question chooser restores just the
+        // lists. Only arrival and an explicit refresh need a masthead.
+        let mut front = Front::Arrival;
+
         loop {
             // After a problem, repeat only the question. Enter brings back
             // the lists.
-            let text = match self.notice.take() {
-                Some(notice) => format!("{notice}\n\n{}\n", self.greeting),
-                None => self.front(),
+            let line = match self.notice.take() {
+                Some(notice) => self.ask(&format!("{notice}\n\n{}\n", self.greeting), CARET)?,
+                None => self.front(front)?,
             };
 
-            let line = self.ask(&text, CARET)?;
+            front = Front::Lists;
 
             match Entry::read(&line) {
-                Entry::Refresh => self.masthead()?,
+                Entry::Refresh => front = Front::Refresh,
                 Entry::Help => self.notice = Some(HELP.into()),
                 Entry::Unclear(reason) => self.notice = Some(reason.into()),
                 Entry::Run(id) => match self.runs.check(&id) {
@@ -254,20 +269,46 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
         }
     }
 
-    // Shown before the lists, which may have to wait for an owner.
-    fn masthead(&mut self) -> Step<()> {
-        let mut text = greeting::BANNER.to_owned();
-
-        if let Some(label) = self.place.label() {
-            text.push_str(&format!("\n{label}"));
+    // Sample size at a natural refresh, never while someone is typing. Show
+    // the masthead before the lists, which may have to wait for an owner.
+    fn front(&mut self, front: Front) -> Step<String> {
+        if matches!(front, Front::Lists) {
+            let page = Welcome::lists(self.greeting, HINTS);
+            let text = page.prompt(self.recent());
+            return self.ask(&text, CARET);
         }
 
-        text.push_str("\n\n");
-        self.show(&text)
+        let page = Welcome::new(
+            (self.display)(),
+            self.place.label().as_deref(),
+            self.greeting,
+            HINTS,
+        );
+
+        if matches!(front, Front::Refresh) {
+            self.after_enter(Some(&page))?;
+        }
+
+        self.show(&page.header)
+            .inspect_err(|_| page.reset_style(|s| self.show(s)))?;
+        page.draw(|s| self.show(s))?;
+        let prompt = page.prompt(self.recent());
+        let answer = self.ask_lines(&prompt, CARET, Some(&page));
+
+        // Retire placements before dispatch, including attach and consent.
+        // A cleanup failure must not hide an earlier error or disconnection.
+        if matches!(answer, Err(Leave::Failed(_) | Leave::Lost)) {
+            page.reset_style(|s| self.show(s));
+            let _ = page.retire(|s| self.show(s));
+        } else {
+            page.retire(|s| self.show(s))?;
+        }
+
+        answer
     }
 
     // Lists come first so that a long history cannot push the prompt away.
-    fn front(&mut self) -> String {
+    fn recent(&mut self) -> Vec<String> {
         let mut parts = Vec::new();
         let runs = self.runs.recent();
         self.watching = runs.is_ok();
@@ -291,9 +332,7 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
             Err(error) => parts.push(unavailable("Recent drafts", &error)),
         }
 
-        parts.push(self.greeting.to_owned());
-        parts.push(format!("{HINTS}\n"));
-        parts.join("\n\n")
+        parts
     }
 
     // The receipt follows the commit. Without one there is only a reason.
@@ -325,22 +364,47 @@ impl<'a, S: Source, W: Write, R: Runs> Session<'a, S, W, R> {
 
     /// Shows a prompt and waits for one complete line. Every prompt accepts
     /// `q`, so leaving never depends on where someone is.
-    fn ask(&mut self, mut prompt: &str, caret: &str) -> Step<String> {
+    fn ask(&mut self, prompt: &str, caret: &str) -> Step<String> {
+        self.ask_lines(prompt, caret, None)
+    }
+
+    fn ask_lines(&mut self, mut prompt: &str, caret: &str, page: Option<&Welcome>) -> Step<String> {
+        let lines = |text| match page {
+            Some(page) => page.lines(text),
+            None => text,
+        };
+
+        let notice = lines(PASTED.to_owned());
+
         loop {
-            self.present(prompt, PASTED)?;
+            self.present_body(&lines(format!("{prompt}\n")), &notice)?;
             self.show(caret)?;
 
-            match self.line()? {
+            prompt = match self.line()? {
                 Ok(line) => return Ok(line),
-                Err(reason) => prompt = reason,
-            }
+                Err(reason) => reason,
+            };
+
+            self.after_enter(page)?;
         }
+    }
+
+    fn after_enter(&mut self, page: Option<&Welcome>) -> Step<()> {
+        if page.is_some_and(Welcome::needs_newline) {
+            self.show("\n")?;
+        }
+
+        Ok(())
+    }
+
+    fn present(&mut self, prompt: &str, notice: &str) -> Step<()> {
+        self.present_body(&format!("{prompt}\n"), notice)
     }
 
     // A line can arrive while a long prompt is still being written. Flush
     // the body before clearing both queues, then invite the next reply.
-    fn present(&mut self, prompt: &str, notice: &str) -> Step<()> {
-        self.show(&format!("{prompt}\n"))?;
+    fn present_body(&mut self, body: &str, notice: &str) -> Step<()> {
+        self.show(body)?;
 
         if self.input.discard()? {
             self.show(notice)?;

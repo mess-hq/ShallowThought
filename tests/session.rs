@@ -3,6 +3,8 @@
 
 #[path = "support/console.rs"]
 mod console;
+#[path = "session/welcome.rs"]
+mod welcome;
 
 use std::fs::{self, File};
 use std::io::Write;
