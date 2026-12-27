@@ -20,7 +20,7 @@
                 "required": ["handle", "category", "checks", "support"],
                 "properties": {
                   "handle": { "type": "string" },
-                  "category": { "type": "string", "enum": ["ordinary", "counterexample", "missing"] },
+                  "category": { "type": "string", "enum": ["ordinary", "plausible_counterexample", "missing"] },
                   "checks": {
                     "type": "array",
                     "items": {

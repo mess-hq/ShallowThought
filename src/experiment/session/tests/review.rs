@@ -55,7 +55,11 @@ fn a_queued_correct_code_a_late_yes_and_a_reused_code_approve_nothing() {
         "4824821",
         "q",
     ]);
-    assert!(text.contains("Only ask, change, request, perspectives and prepare can send"));
+    assert!(text.contains(
+        "Only ask, change, request, perspectives, prepare and validate checks can send text to agents."
+    ));
+    assert!(text.contains("validate checks  Check duplicate claims locally"));
+    assert!(text.contains("evaluator [N] validation  Private answers"));
     assert!(text.contains(EARLY));
     assert!(text.contains("Type 4824821 to confirm"));
     assert!(text.contains("Type 4824822 to confirm"));

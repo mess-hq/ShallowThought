@@ -113,7 +113,7 @@ pub enum Issue {
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     Ordinary,
-    Counterexample,
+    PlausibleCounterexample,
     Missing,
 }
 
@@ -121,7 +121,7 @@ impl Category {
     pub fn name(self) -> &'static str {
         match self {
             Self::Ordinary => "ordinary",
-            Self::Counterexample => "counterexample",
+            Self::PlausibleCounterexample => "counterexample",
             Self::Missing => "ambiguous or missing evidence",
         }
     }

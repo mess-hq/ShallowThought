@@ -29,7 +29,16 @@ impl Review {
             lines.push(self.approval_standing(record));
         }
 
-        lines.extend(consequence(&assessment));
+        if !self.offline
+            && history
+                .validation
+                .is_some_and(|r| r.held() && r.stop.is_none())
+        {
+            lines.push("Independent control review in progress · Qualification unavailable".into());
+        } else {
+            lines.extend(consequence(&assessment));
+        }
+
         let pending = assessment.decision == Decision::Pending;
 
         if part == Part::Validation {

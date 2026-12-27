@@ -192,7 +192,7 @@ class Separation(Case):
     def test_decisions_reopen_without_another_offer(self):
         for mode, result, detail in (
             ("equivalent", "5 of 5 cases agree", "4 distinct inputs · 5 handles"),
-            ("sparse", "insufficient coverage", "ambiguous or missing evidence missing"),
+            ("sparse", "insufficient coverage", "no support for ambiguous or missing evidence"),
             ("wrong-quantity", WRONG, "sequence · quantities"),
             ("different-citations", WRONG, "sequence · citations"),
             ("wrong-prerequisite", WRONG, "delivery · state"),
@@ -299,7 +299,10 @@ class Consent(Case):
         window = self.ready("wrong")
         lab = self.lab
         (lab.login / "hold-delivery").touch()
-        peers = (window, self.reopen())
+        # One confirmation from --review and one from the ordinary interactive prompt.
+        interactive = lab.open(lab.empty)
+        interactive.enter(self.proposal, "Plan v2 · approved")
+        peers = (window, interactive)
         prompts = [preview(w) for w in peers]
         for w, prompt in zip(peers, prompts, strict=True):
             w.send(code(prompt))
@@ -308,6 +311,8 @@ class Consent(Case):
         for w in peers:
             w.close()
         back = self.reopen()
+        live = back.enter("evaluator checks", "Independent control review in progress")
+        self.assertNotIn("Incomplete", live)
         back.enter("validate checks", "Control review unavailable")
         self.assertTrue(self.rows()[2][0])
         self.assertEqual(len(self.rows()), 3)

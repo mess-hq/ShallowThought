@@ -70,7 +70,7 @@ fn derive(request: &Request) -> Value {
         } else if rows[1]["count"] == rows[0]["count"] {
             ("holds", "holds", "ordinary")
         } else {
-            ("fails", "holds", "counterexample")
+            ("fails", "holds", "plausible_counterexample")
         };
 
         let quantities = if state == "blocked" {

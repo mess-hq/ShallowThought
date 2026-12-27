@@ -54,7 +54,7 @@ def assess_pages(handle, rows, fields, rules, checks):
                         reason += " Length and multiplicities agree."
                     break
 
-    category = {"blocked": "missing", "holds": "ordinary", "fails": "counterexample"}[state]
+    category = {"blocked": "missing", "holds": "ordinary", "fails": "plausible_counterexample"}[state]
     answers, support = [], []
     for check in checks:
         name = check["name"]

@@ -170,18 +170,7 @@ impl Record {
             return;
         };
 
-        let state = match done.validation {
-            Validation::Evaluator => "draft received",
-            Validation::Contract => "contract received",
-            Validation::Controls => "proposed cases received",
-            Validation::Reviewed => "answers received",
-            Validation::Hint => "independence in doubt",
-            Validation::Clarification => "clarification requested",
-            Validation::Inability => "unable to complete",
-            Validation::Oversized => "reply exceeds 32 KiB",
-            Validation::Failed => "provider attempt failed",
-            _ => "reply refused",
-        };
+        let state = outcome(done.validation);
 
         let late = if attempt.late {
             " · historical only, not counted"
@@ -240,5 +229,20 @@ impl Record {
         {
             lines.push(field("  Agent response", &issue));
         }
+    }
+}
+
+fn outcome(validation: Validation) -> &'static str {
+    match validation {
+        Validation::Evaluator => "draft received",
+        Validation::Contract => "contract received",
+        Validation::Controls => "proposed cases received",
+        Validation::Reviewed => "answers received",
+        Validation::Hint => "independence in doubt",
+        Validation::Clarification => "clarification requested",
+        Validation::Inability => "unable to complete",
+        Validation::Oversized => "reply exceeds 32 KiB",
+        Validation::Failed => "provider attempt failed",
+        _ => "reply refused",
     }
 }

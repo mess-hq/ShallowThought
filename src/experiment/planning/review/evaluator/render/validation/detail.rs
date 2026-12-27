@@ -222,7 +222,7 @@ fn categories(value: &Support) -> String {
     }
 
     for gap in value.gaps() {
-        claims.push(format!("{} missing", gap.name()));
+        claims.push(format!("no support for {}", gap.name()));
     }
 
     claims.join(" · ")

@@ -152,7 +152,7 @@ fn missing_coverage_holds_agreeing_answers_without_a_second_try() {
         assert_eq!(result.decision, Decision::Sparse);
         assert_eq!(result.disputed, 0);
         assert!(summary(&lab).contains("insufficient coverage"));
-        assert!(view(&lab).contains("ambiguous or missing evidence missing"));
+        assert!(view(&lab).contains("no support for ambiguous or missing evidence"));
         assert_eq!(lab.read().validation_action().unwrap(), Action::Read);
     }
 }

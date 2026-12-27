@@ -9,7 +9,7 @@ use crate::experiment::evaluate::Object;
 
 pub const CATEGORIES: [Category; 3] = [
     Category::Ordinary,
-    Category::Counterexample,
+    Category::PlausibleCounterexample,
     Category::Missing,
 ];
 
@@ -131,7 +131,7 @@ impl Coverage {
                 }
 
                 Some(format!(
-                    "Missing {} support for {key}.",
+                    "Coverage gap · {key} lacks support for {}.",
                     support.gaps().next()?.name()
                 ))
             })

@@ -26,7 +26,7 @@ pub const INSTRUCTIONS: &str = "\
     rule or missing research decision return clarification. For other inability return inability. \
     In each case give the relevant approved reference path and the smallest reason or ambiguity. \
     Otherwise return answers for every handle once. Classify each input against the broader claim \
-    as ordinary, counterexample or missing (ambiguous or missing evidence). A prerequisite can \
+    as ordinary, plausible_counterexample or missing (ambiguous or missing evidence). A prerequisite can \
     hold in a counterexample. Give every declared check once. Cite the in-scope observation IDs \
     once each, including when blocked. Report all declared signed 64-bit integer quantities in \
     their exact units, or [] if blocked. Missing observations can justify a blocked answer. \
