@@ -1,5 +1,7 @@
 //! Lost owners, a shared slot, damaged rows and an upgrade.
 
+use std::{thread, time::Duration};
+
 use super::*;
 use crate::experiment::{
     planning::{self, Hold},
@@ -71,6 +73,29 @@ fn an_owner_lost_before_any_intent_owes_nothing() {
     let history = lab.read().history();
     assert!(history.contains("stopped before an agent started"));
     assert!(history.contains("Potentially billed 0"));
+}
+
+// The owner reconciles once after a failed job. Any writer active at that
+// moment used to leave the slot blocked until the daemon restarted.
+#[test]
+fn reconciling_waits_for_another_writer_and_frees_the_slot() {
+    let lab = approved();
+    admit(&lab, &granted(&lab)).unwrap();
+    let owner = HomeLock::held(&lab.home);
+    let writer = lab.db();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let hold = thread::scope(|scope| {
+        scope.spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            writer.execute_batch("COMMIT").unwrap();
+        });
+        planning::reconcile(&owner)
+    });
+    assert_eq!(hold, None);
+    let review = lab.read();
+    let record = review.preparation(None).unwrap();
+    assert_eq!(record.stop, Some(Stop::Interrupted));
+    assert!(idle(&lab.db()).unwrap());
 }
 
 #[test]

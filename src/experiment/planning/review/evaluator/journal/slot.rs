@@ -150,14 +150,19 @@ fn verify_legacy_heads(db: &Connection) -> Result<(), Error> {
 pub(in crate::experiment::planning) fn reconcile(
     db: &mut Connection,
 ) -> Result<Option<Hold>, Error> {
-    let tx = db.transaction()?;
-    let Some((mut record, sha256)) = active(&tx)? else {
+    let read = db.transaction()?;
+    let Some((mut record, sha256)) = active(&read)? else {
         return Ok(None);
     };
+    drop(read);
     let outcome = record.interrupted();
 
     if record.stop != outcome {
         record.stop = outcome;
+        // SQLite never waits to turn a read into a write. Upgrading the one
+        // above would fail as soon as anyone else is writing, and the owner
+        // asks only once. The digest rejects a record that changed between.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         replace(&tx, &record, &sha256)?;
         tx.commit()?;
     }
