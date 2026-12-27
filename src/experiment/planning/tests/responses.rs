@@ -91,6 +91,8 @@ fn offline_provider_fixtures_expect_what_the_selection_rules_decide() {
     let choice = r#"{"version":1,"ids":["s001"]}"#;
     assert_eq!(decide(&format!("{choice:<32768}")), "selected");
     assert_eq!(decide(&format!("{choice:<32769}")), "oversized");
+    assert_eq!(decide(&"\u{e9}".repeat(16384)), "invalid_reply");
+    assert_eq!(decide(&"\u{e9}".repeat(16385)), "oversized");
 }
 
 #[test]

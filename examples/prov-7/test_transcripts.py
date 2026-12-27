@@ -140,6 +140,8 @@ class Transcripts(unittest.TestCase):
                 observed = self.candidate(advertise)
                 self.assertEqual(naive(observed), naive(self.candidate()))
                 self.rejects("tools-reported", observed)
+        # A startup event without the report is not a report of no tools.
+        self.rejects("malformed-stream", self.candidate(lambda rows: rows[0]["init"].pop("tools")))
 
     def test_startup_must_match_the_request(self):
         for key, reason in (("agent", "agent-mismatch"), ("model", "model-mismatch"),
@@ -192,16 +194,22 @@ class Transcripts(unittest.TestCase):
         def no_input(rows):
             del rows[1]
 
-        def blank_conversation(rows):
-            rows[0]["conversation_id"] = rows[-1]["result"]["conversation_id"] = ""
-            for row in rows[1:-1]:
-                row["step_update"]["conversation_id"] = ""
+        def everywhere(value):
+            def change(rows):
+                rows[0]["conversation_id"] = rows[-1]["result"]["conversation_id"] = value
+                for row in rows[1:-1]:
+                    row["step_update"]["conversation_id"] = value
+            return change
+
+        def unknown_kind(rows):
+            rows.insert(3, {"event": "notice", "notice": {"conversation_id": CONVERSATION}})
 
         for reason, change in (
                 ("conversation-mismatch", conversation(0, "init")),
                 ("conversation-mismatch", conversation(3, "step_update")),
                 ("conversation-mismatch", conversation(-1, "result")),
-                ("conversation-mismatch", blank_conversation),
+                ("conversation-mismatch", everywhere("")),
+                ("conversation-mismatch", everywhere(7)),
                 ("extra-turn", second_input), ("extra-turn", turns(2)),
                 ("extra-turn", turns(True)), ("extra-turn", turns(1.0)),
                 ("extra-response", second_response), ("extra-response", reopened),
@@ -217,6 +225,9 @@ class Transcripts(unittest.TestCase):
                 ("unexpected-event", lambda rows: rows[2]["step_update"].update(retry=1)),
                 ("unexpected-event", lambda rows: rows[2].update(retry=1)),
                 ("unexpected-event", lambda rows: rows[2]["step_update"].update(step_index=2.0)),
+                ("unexpected-event", lambda rows: rows[1]["step_update"].update(step_index=-1)),
+                ("unexpected-event", unknown_kind),
+                ("malformed-stream", lambda rows: rows[2].update(step_update=[])),
                 ("unexpected-event", lambda rows: rows[5]["step_update"].update(text_delta="x")),
                 ("unexpected-event", lambda rows: rows.insert(1, step(0, "checkpoint"))),
                 ("unexpected-event", lambda rows: rows.insert(
@@ -287,6 +298,7 @@ class Transcripts(unittest.TestCase):
                 ("malformed-stream", clean.replace(b'"num_turns":1', b'"num_turns":NaN')),
                 ("malformed-stream", clean.replace(b"seen values", b"seen \xff values")),
                 ("malformed-stream", b"[]\n" + clean),
+                ("malformed-stream", b"[" * 50_000 + b"\n" + clean),
                 ("malformed-stream", clean.replace(b'"step_index":0,', b"")),
                 ("incomplete-stream", clean[:-1]),
                 ("incomplete-stream", clean[:-40]),
@@ -336,10 +348,13 @@ class Transcripts(unittest.TestCase):
             return change
 
         for value in (None, {}, counts(0, 0), {**counts(5, 5), "total_tokens": 11},
-                      {"output_tokens": -5}, {"output_tokens": True}, {"output_tokens": 1.5},
+                      {"cache_read_tokens": -5}, {"output_tokens": True}, {"output_tokens": 1.5},
                       {**counts(5, 5), "thinking_tokens": 6}, {"output_tokens": 10**9 + 1},
                       {"input_tokens": 100, "output_tokens": 30, "total_tokens": 1},
-                      {"output_tokens": 5, "thinking_tokens": 50}, "free"):
+                      {"output_tokens": 5, "thinking_tokens": 50},
+                      {"input_tokens": 100, "total_tokens": 1},
+                      {"output_tokens": 50, "total_tokens": 1},
+                      {"thinking_tokens": 50, "total_tokens": 10}, "free"):
             with self.subTest(value=value):
                 verdict = self.judge(self.candidate(usage(value)))
                 self.assertEqual((verdict.outcome, verdict.usage), ("eligible", None))
@@ -368,10 +383,18 @@ class Transcripts(unittest.TestCase):
         rows[-1]["result"]["usage"] = total
         self.assertEqual(self.judge(capture(rows)).usage, {"scope": "terminal", **total})
 
-        # A total below its own steps is not credible, and neither is a guess.
-        verdict = self.judge(self.candidate(
-            lambda rows: rows[-1]["result"].update(usage=counts(1, 1))))
-        self.assertIsNone(verdict.usage)
+        # Counts that differ in kind must not add up to an impossible sum.
+        rows[4]["step_update"]["usage"] = {"input_tokens": 100}
+        rows[5]["step_update"]["usage"] = counts(3, 4)
+        verdict = self.judge(Capture(lines(rows[:6]), status="cancelled"))
+        self.assertEqual((verdict.usage, verdict.accounted_steps), (None, 2))
+
+        # A terminal count below its own steps, or impossible by itself, is not
+        # credible. Falling back to the step counts would be a guess.
+        for terminal in (counts(1, 1), {**counts(500, 5), "total_tokens": 1}):
+            verdict = self.judge(self.candidate(
+                lambda rows: rows[-1]["result"].update(usage=terminal)))
+            self.assertIsNone(verdict.usage)
 
     def test_the_whole_stream_has_to_fit(self):
         clean = self.candidate().stdout
@@ -393,6 +416,10 @@ class Transcripts(unittest.TestCase):
         accept = accept_selection(INVENTORY)
         for size, expected in ((MAX_REPLY, "selected"), (MAX_REPLY + 1, "oversized")):
             self.assertEqual(selection(CHOICE.ljust(size), INVENTORY), expected)
+        # The limit counts bytes, and each of these characters takes two.
+        for size, expected in ((MAX_REPLY, "invalid_reply"), (MAX_REPLY + 2, "oversized")):
+            self.assertEqual(selection("\u00e9" * (size // 2), INVENTORY), expected)
+        self.assertEqual(selection("[" * 30_000, INVENTORY), "invalid_reply")
         # `response` adds one newline of its own to the reply.
         whole = capture(events(CHOICE.ljust(MAX_REPLY - 1), launch()))
         self.assertGreater(len(whole.stdout), LIMIT)
@@ -438,6 +465,10 @@ class Transcripts(unittest.TestCase):
         self.assertEqual(["agy", "--no-server", *shlex.split(flags.replace("\\\n", " "))],
                          argv(launch()))
         self.assertIn(digest(frame(PREFIX + BASELINE)), note)
+        # A renamed agent would spend the only launch on an unknown name.
+        agent = launch().agent
+        self.assertIn(f"```markdown\n---\nname: {agent}\n", note)
+        self.assertIn(f"`work/.agents/agents/{agent}.md`", note)
 
     def test_saved_trial_files_are_judged_by_the_same_rules(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -446,14 +477,20 @@ class Transcripts(unittest.TestCase):
             (trial / "stdout.ndjson").write_bytes(lines(events(CANDIDATE, request)))
             (trial / "stderr.txt").write_bytes(b"")
             for code, cleanup, expected in (
-                    ("0", "cleaned", ("eligible", None)),
-                    ("0", "unknown", ("unresolved", "cleanup-unconfirmed")),
-                    ("124", "cleaned", ("rejected", "expired")),
-                    ("137", "cleaned", ("rejected", "process-failed")),
-                    ("3", "cleaned", ("rejected", "process-failed"))):
-                public = judge(trial, code, cleanup)
+                    (0, "cleaned", ("eligible", None)),
+                    (0, "", ("unresolved", "cleanup-unconfirmed")),
+                    (0, "unknown", ("unresolved", "cleanup-unconfirmed")),
+                    (124, "cleaned", ("rejected", "expired")),
+                    (137, "cleaned", ("rejected", "process-failed")),
+                    (3, "cleaned", ("rejected", "process-failed"))):
+                (trial / "exit_code").write_text(f"{code}\n")
+                public = judge(trial, cleanup)
                 self.assertEqual((public["outcome"], public["reason"]), expected)
                 self.assertNotIn(folder, json.dumps(public))
+            # A lost exit code stops here. It never becomes a result.
+            (trial / "exit_code").write_text("\n")
+            with self.assertRaises(ValueError):
+                judge(trial, "cleaned")
 
     def test_private_text_stays_out_of_public_diagnostics(self):
         def mark(rows):

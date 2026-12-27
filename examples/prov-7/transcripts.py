@@ -2,6 +2,9 @@
 
 Event shapes follow Google's headless page and the 1.6.4 changelog, read on
 2026-12-26. Counts, identifiers and tool names are invented.
+
+`judge` is the one part that reads real output, if a separately approved trial
+ever saves any. It applies the same rules and runs nothing.
 """
 
 from dataclasses import replace
@@ -88,10 +91,11 @@ def capture(rows, **process):
     return Capture(lines(rows), **process)
 
 
-def judge(trial, code, cleanup):
-    """Apply the rules to files an operator saved. Reads two files, runs nothing."""
+def judge(trial, cleanup):
+    """Apply the rules to the three files an operator saved. Runs nothing."""
+    code = int((trial / "exit_code").read_text())
     # `timeout` exits 124 on expiry. Its 137 could also be another kill.
-    status = {"124": "timeout", "137": "signal 9"}.get(code, f"exit {code}")
+    status = {124: "timeout", 137: "signal 9"}.get(code, f"exit {code}")
     observed = Capture((trial / "stdout.ndjson").read_bytes(),
                        (trial / "stderr.txt").read_bytes(), status, cleanup == "cleaned")
     request = replace(launch(), cwd=str((trial / "work").resolve()))
@@ -100,9 +104,9 @@ def judge(trial, code, cleanup):
 
 if __name__ == "__main__":
     # Alone: the public prompt for a separately authorized trial, as exact
-    # stdin. With a trial folder, exit code and cleanup word: the public result.
+    # stdin. With a trial folder and a cleanup word: the public result.
     if len(sys.argv) == 1:
         sys.stdout.buffer.write(frame(PREFIX + BASELINE))
     else:
-        folder, code, cleanup = sys.argv[1:]
-        print(json.dumps(judge(Path(folder), code, cleanup)))
+        folder, cleanup = sys.argv[1:]
+        print(json.dumps(judge(Path(folder), cleanup)))

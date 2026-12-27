@@ -115,6 +115,17 @@ def accept_selection(inventory):
     return accept
 
 
+def consistent(found):
+    """Whether the reported counts can all be true. An absent one counts as zero."""
+    output, thinking = found.get("output_tokens"), found.get("thinking_tokens", 0)
+    if output is not None and thinking > output:
+        return False
+    least = found.get("input_tokens", 0) + max(output or 0, thinking)
+    total = found.get("total_tokens", least)
+    whole = {"input_tokens", "output_tokens"} <= found.keys()
+    return total == least if whole else total >= least
+
+
 def credible(usage):
     """Keep reported counts. Absent or initialized zeros never become zero cost.
 
@@ -125,14 +136,7 @@ def credible(usage):
     found = {k: usage[k] for k in COUNTS if k in usage}
     if not all(type(n) is int and 0 <= n <= MAX_TOKENS for n in found.values()):
         return None
-    # Compare only what was reported. A missing count contradicts nothing.
-    if ({"input_tokens", "output_tokens", "total_tokens"} <= found.keys()
-            and found["input_tokens"] + found["output_tokens"] != found["total_tokens"]):
-        return None
-    if ({"thinking_tokens", "output_tokens"} <= found.keys()
-            and found["thinking_tokens"] > found["output_tokens"]):
-        return None
-    return found if any(found.values()) else None
+    return found if any(found.values()) and consistent(found) else None
 
 
 def reported(stdout):
@@ -160,7 +164,8 @@ def reported(stdout):
         terminal, unusable = None, True
     if terminal:
         return {"scope": "terminal", **terminal}, len(steps)
-    if total and not unusable:
+    # Steps that report different fields can add up to an impossible sum.
+    if total and consistent(total) and not unusable:
         return {"scope": "partial", **total}, len(steps)
     return None, len(steps)
 
