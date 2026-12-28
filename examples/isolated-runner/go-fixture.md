@@ -394,8 +394,10 @@ approval and candidate. The [offline reader](go-fixture.sh) checks the
 plan and guard bytes, reconstructs both cold audits from the copied
 SQLite evidence and replays the checker. Its output must match both
 guest reads byte for byte. A wrong digest must fail without any verdict.
-For a successful experiment the original console must contain one matching
-summary immediately before the digest, with no competing verdict or checker line.
+For a successful experiment the original console must match the full
+summary and digest. Only the delegated controller list and the preflight
+line for the approved policy may precede them. Any extra evidence or
+unexpected output keeps the experiment on **HOLD**.
 Only a successful verification writes `VERIFIED`. A failed transfer,
 invalid file or disagreement leaves **HOLD**. Retain all partial copies
 privately and use only read-only inspection. Do not report an unverified

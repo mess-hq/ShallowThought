@@ -25,7 +25,6 @@ def block(needle):
 
 CAPTURE = block("delegated observe 2>&1")
 BACKUP = block("go_recovery.py backup")
-PREAMBLE = b"cpu memory pids\n"
 REMINDER = "HOLD · preserve this reservation and its evidence · no retry\n".encode()
 
 # Use the actual wrapper and its pipeline, with only a fixed stand-in
@@ -34,7 +33,7 @@ OBSERVER = r"""
 delegated() {
     test "$1" = observe || return 99
     echo observation >> "$TRACE"
-    echo cpu memory pids
+    printf '%s' "$PREAMBLE"
     (cd "$STUB" && "$WRAPPER" inspect "$SIMULATED")
 }
 """
@@ -139,10 +138,13 @@ class Recovery(unittest.TestCase):
         return result.stdout + result.stderr
 
     def record(self, status=17, ok=True, script=CAPTURE):
-        approval = hashlib.sha256((self.mac / "selection.json").read_bytes()).hexdigest()
+        selection = (self.mac / "selection.json").read_bytes()
+        approval = hashlib.sha256(selection).hexdigest()
+        policy = json.loads(selection)["policy_sha256"]
+        self.preamble = f"cpu memory pids\nRead-only preflight · 0 workload starts · policy SHA-256 {policy}\n"
         self.console.with_suffix(".exit").write_text(f"{status}\n")
-        self.bash(OBSERVER + script, ok, SIMULATED=str(self.console), APPROVAL=approval)
-        expected = PREAMBLE + self.console.read_bytes() + (REMINDER if status else b"")
+        self.bash(OBSERVER + script, ok, SIMULATED=str(self.console), APPROVAL=approval, PREAMBLE=self.preamble)
+        expected = self.preamble.encode() + self.console.read_bytes() + (REMINDER if status else b"")
         self.assertEqual((self.capture / "console").read_bytes(), expected)
         self.observed = self.trace.read_text()
         self.assertRegex(self.observed, r"^observation\n[0-9]+ ST_GO_ACTION=inspect\n$")
@@ -245,13 +247,21 @@ class Recovery(unittest.TestCase):
         self.recover()
 
     def test_console_requires_one_complete_uncontested_summary(self):
-        for prefix, suffix in ((b"NOT ", b""), (b"HOLD\n", b""),
-                               (b"Checker failed\n", b""), (b"", b"Checker failed\n")):
+        conflicts = [
+            "HOLD\n",
+            "Checker failed\n",
+            "Cleanup recorded · guard exit unconfirmed · preserve the directory · no retry\n",
+            "Observer saw exit 1 · protocol incomplete\n",
+            "build · 0 Started · no receipt · charge possible\n",
+            "n-is-1 · 0 Started · unstarted\n",
+        ]
+        cases = [("NOT ", "")] + [(line, "") for line in conflicts] + [("", line) for line in conflicts]
+        for prefix, suffix in cases:
             with self.subTest(prefix=prefix, suffix=suffix):
                 self.prepare("complete")
                 self.record(0)
                 console = self.capture / "console"
-                console.write_bytes(PREAMBLE + prefix + self.console.read_bytes() + suffix)
+                console.write_bytes((self.preamble + prefix).encode() + self.console.read_bytes() + suffix.encode())
                 out = self.recover(cleanup="confirmed")
                 self.assertIn("console agrees False", out)
                 self.assertIn("Experiment · HOLD · simulated", out)

@@ -136,17 +136,17 @@ def verify(mac, copy, trusted, approval):
     return report, summary
 
 
-def console_agrees(console, summary, trusted, observer):
-    before, pin_line, after = console.partition(PIN + trusted.encode() + b"\n")
-    if not pin_line or not before.endswith(summary):
-        return False
-    prefix = before.removesuffix(summary)
-    if prefix and not prefix.endswith(b"\n"):
-        return False
-    # A failed observer adds this reminder after printing its report.
+def console_agrees(console, summary, trusted, observer, policy):
+    # Delegation prints the enabled controllers. Preflight prints the
+    # approved policy. Everything else must match the replay and its pin.
+    controllers, _, rest = console.partition(b"\n")
+    if sorted(controllers.split()) == [b"cpu", b"memory", b"pids"]:
+        console = rest
+    preflight = f"Read-only preflight · 0 workload starts · policy SHA-256 {policy}\n".encode()
+    console = console.removeprefix(preflight)
     if observer:
-        after = after.removeprefix("HOLD · preserve this reservation and its evidence · no retry\n".encode())
-    return not re.search(rb"\b(?:DEMONSTRATED|SIMULATED|HOLD|BLOCKED|Checker)\b", prefix + after)
+        console = console.removesuffix("HOLD · preserve this reservation and its evidence · no retry\n".encode())
+    return console == summary + PIN + trusted.encode() + b"\n"
 
 
 def backup(mac, cleanup):
@@ -166,7 +166,8 @@ def backup(mac, cleanup):
     if verdict != "HOLD":
         require((verdict, mode) in (("DEMONSTRATED", "reviewed_fixture"), ("SIMULATED", "simulated"))
                 and exited and guard["cleaned"] is True, "inconsistent success evidence")
-    agrees = console_agrees(contents(mac / "observation/console"), summary, trusted, observer)
+    console = contents(mac / "observation/console")
+    agrees = console_agrees(console, summary, trusted, observer, selection["policy_sha256"])
     if observer or unresolved or cleanup != "confirmed" or not agrees:
         verdict = "HOLD"
     label = "scripted readings" if verdict == "SIMULATED" else mode
