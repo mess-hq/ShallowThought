@@ -1,7 +1,6 @@
 """A recording runtime and independent observations. No shell or process operations."""
 
 import shutil
-from functools import cached_property
 
 from journal import FIXTURE, create_file, digest, encode, private_dir, read_file, require, sync_dir
 
@@ -23,11 +22,16 @@ def inventory(directory, modes):
 class Double:
     def __init__(self, book):
         self.book = book
+        self._plan = None
 
-    @cached_property
+    @property
     def plan(self):
-        # A competing client must acquire its lock before the first journal read.
-        return self.book.plan("A")
+        # Load the frozen plan lazily so a client can take its own lock first.
+        # Python 3.11's cached_property holds a shared lock while waiting on
+        # the journal, but a journal writer may also need this plan.
+        if self._plan is None:
+            self._plan = self.book.plan("A")
+        return self._plan
 
     @property
     def row(self):

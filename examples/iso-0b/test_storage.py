@@ -503,6 +503,49 @@ class StoragePeak(unittest.TestCase):
         self.assertEqual(entries, [("A2", "step-2")] if allowed else [])
         self.assertEqual(accepted, ["A2"] if allowed else [])
 
+    def test_cold_status_cannot_block_inventory_or_removal(self):
+        for operation in ("inventory", "removal"):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.first(root)
+                book = self.interrupt(root, "rename")
+                self.stop_for_inventory(book).storage("A1")
+                self.cold_status(book, operation)
+
+    def cold_status(self, book, operation):
+        root = book.root
+        reader = Owner(root)
+        read = reader.book.plan
+        paused, proceed = Event(), Event()
+        calls = 0
+
+        def pause_on_cold_plan(agent):
+            nonlocal calls
+            plan = read(agent)
+            calls += 1
+            # Baseline reads the plan directly, then through the cold runtime.
+            # Pause after the read so even a blocked writer can unwind on timeout.
+            if calls == 2:
+                paused.set()
+                self.assertTrue(proceed.wait(10))
+            return plan
+
+        writer = Double(Journal(root)).storage if operation == "inventory" else Owner(root).retire
+        start = len(book.events())
+        with patch.object(reader.book, "plan", pause_on_cold_plan), ThreadPoolExecutor(2) as pool:
+            view = pool.submit(reader.status)
+            try:
+                self.assertTrue(paused.wait(10))
+                pool.submit(writer, "A1").result(timeout=5)
+                after = files(root)
+            finally:
+                proceed.set()
+            self.assertEqual(view.result(timeout=10), Owner(root).status())
+        self.assertEqual(files(root), after)
+        events = [e["event"] for e in book.events()[start:]]
+        expected = ["remove-intent", "remove", "removed", "release-intent", "release", "released"]
+        self.assertEqual(events, ["reclaimable"] if operation == "inventory" else expected)
+
     def test_foreign_inventory_after_a_valid_one_blocks_removal(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -105,7 +105,9 @@ and report them after pressure rose. Replay then charged 24 absent bytes
 and lost the proof of confirmed cleanup. The [observer](doubles.py) now
 holds the journal's sequence lock from inspection through the inventory
 receipt. If removal happens first, inspection finds no tree and appends
-nothing. A conflicting inventory still blocks removal.
+nothing. A conflicting inventory still blocks removal. Each observer
+caches the frozen plan locally so a first status read and a writer never
+wait for each other through Python 3.11's shared property lock.
 
 The [storage tests](test_storage.py) pause the second observer and check
 contention from a separate journal handle. Across all five configurations,
