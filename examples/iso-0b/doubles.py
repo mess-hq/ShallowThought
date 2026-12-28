@@ -131,8 +131,11 @@ class Double:
         self.observe(attempt, "group-empty", identity=self.identity(attempt), descendants=0, helpers=0)
 
     def storage(self, attempt, *, foreign=False):
-        self.observe(attempt, "reclaimable", identity=self.identity("B1" if foreign else attempt),
-                     mounts=0, owned=self.owned_bytes(attempt))
+        # Publishing a pre-removal count after deletion would charge absent files.
+        with self.book.writing():
+            identity = self.identity("B1" if foreign else attempt)
+            self.observe(attempt, "reclaimable", identity=identity,
+                         mounts=0, owned=self.owned_bytes(attempt))
 
     def owned_bytes(self, attempt):
         require(attempt in ("A1", "A2", "B1"), "unknown workspace")

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import checkpoint
 from account import totals
 from doubles import Double
-from journal import LIMIT, Journal
+from journal import FIXTURE, LIMIT, Journal
 from owner import Owner
 from rehearsal import damage, finish, requests, retire_first, save, startup
 
@@ -35,8 +35,8 @@ def authority(book):
 
 
 class StoragePeak(unittest.TestCase):
-    def first(self, root):
-        book = Journal.create(root, "msb-mac", "success")
+    def first(self, root, row="msb-mac"):
+        book = Journal.create(root, row, "success")
         startup(book, "success")
         save(book, "success")
         return book
@@ -131,6 +131,11 @@ class StoragePeak(unittest.TestCase):
             self.interrupt(root, "rename")
             self.recover(root, 0)
 
+    def assert_writer_blocked(self, book):
+        lock = book.sequence(fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with self.assertRaises(BlockingIOError), lock:
+            pass
+
     def test_pressure_cannot_split_the_draft_write_from_its_receipt(self):
         for delta in (0, 1):
             with self.subTest(delta=delta), tempfile.TemporaryDirectory() as temp:
@@ -155,9 +160,7 @@ class StoragePeak(unittest.TestCase):
                         work = length(reader.work / "A1")
                         self.assertEqual(work, 24)
                         # The second writer must contend before the receipt is visible.
-                        lock = reader.sequence(fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        with self.assertRaises(BlockingIOError), lock:
-                            pass
+                        self.assert_writer_blocked(reader)
                     finally:
                         proceed.set()
                     amount = 2**33 + delta - 65536 - work
@@ -369,17 +372,154 @@ class StoragePeak(unittest.TestCase):
                 self.assertFalse(requests(book, "success")[1])
                 self.assertFalse(book.has("A2", "dispatch", "action"))
 
+    def stop_for_inventory(self, book):
+        runtime = Double(book)
+        runtime.witness("before")
+        self.assertEqual(Owner(book.root).retire("A1"), "stop")
+        runtime.exit("A1", None, 8)
+        runtime.empty("A1")
+        runtime.usage("A1", 2, final=True, at=9)
+        return runtime
+
+    def test_inventory_and_receipt_cannot_straddle_removal(self):
+        timings = ("single", "early", "paused")
+        cases = product(FIXTURE["configurations"], timings, (False, True), (0, 1))
+        for row, timing, lost, delta in cases:
+            case = self.subTest(row=row, timing=timing, lost=lost, delta=delta)
+            with case, tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.first(root, row)
+                self.inventory_race(self.interrupt(root, "rename"), timing, lost, delta)
+
+    def paused_inventory(self, book):
+        observer = Double(Journal(book.root))
+        measure, observe = observer.owned_bytes, observer.observe
+        measured, proceed = Event(), Event()
+
+        def pause(attempt):
+            count = measure(attempt)
+            self.assertEqual(count, 24)
+            measured.set()
+            self.assertTrue(proceed.wait(10))
+            return count
+
+        def publish(*args, **data):
+            # Locking only the read would still leave a gap before record().
+            self.assert_writer_blocked(book)
+            return observe(*args, **data)
+
+        with (patch.object(observer, "owned_bytes", pause),
+              patch.object(observer, "observe", publish), ThreadPoolExecutor(1) as pool):
+            pending = pool.submit(observer.storage, "A1")
+            try:
+                self.assertTrue(measured.wait(10))
+                # Removal and pressure both need this lock on a different handle.
+                self.assert_writer_blocked(book)
+            finally:
+                proceed.set()
+            pending.result(timeout=10)
+
+    def inventory_race(self, book, timing, lost, delta):
+        root = book.root
+        sentinel = book.work / "B1" / "scratch" / "sentinel"
+        sibling = (book.last("B1", "live", "observer"), sentinel.read_bytes())
+        runtime = self.stop_for_inventory(book)
+        start = len(book.events())
+        runtime.storage("A1")
+        if timing == "early":
+            Double(Journal(root)).storage("A1")
+        elif timing == "paused":
+            self.paused_inventory(book)
+
+        result = Owner(root).retire("A1", lose_reply=lost)
+        self.assertEqual(result, "removal" if lost else "Confirmed")
+        self.assertFalse((book.work / "A1").exists())
+        self.assertEqual(runtime.witness("after"), book.last("B1", "witness-before", "observer"))
+        # If removal wins, a fresh inspection cannot publish the old count.
+        with self.assertRaises(FileNotFoundError):
+            runtime.storage("A1")
+
+        self.pressure_after_removal(book, lost, 2**33 + delta)
+        rows = Journal(root).events()[start:]
+        order = ["reclaimable"] * (1 if timing == "single" else 2) + ["remove-intent", "remove"]
+        order += ["hold"] if lost else ["removed", "release-intent", "release", "released"]
+        self.assertEqual([e["event"] for e in rows if e["attempt"] == "A1"],
+                         order + ["disk-pressure", "disk-pressure"])
+        self.recover_after_removal(root, start, lost, delta)
+        self.assertTrue(runtime.running("B1"))
+        self.assertEqual((book.last("B1", "live", "observer"), sentinel.read_bytes()), sibling)
+
+    def pressure_after_removal(self, book, lost, peak):
+        root = book.root
+        retained = length(book.store)
+        for pressure in (peak - 65536 - retained, 0):
+            Double(book).observe("A1", "disk-pressure", bytes=pressure)
+            reading = book.last("A1", "disk-pressure", "observer")
+            self.assertEqual(reading["workspace_bytes"], 0)
+            self.assertEqual(reading["checkpoint_bytes"], retained)
+            before = files(root)
+            for _ in range(2):
+                a = Owner(root).status()["A"]
+                self.assertEqual(a["state"], "Unknown" if lost else "Confirmed")
+                self.assertEqual(a["reservations"], ["A1"] if lost else [])
+                used = a["account"]
+                self.assertEqual(used["storage_peak"], peak)
+                self.assertEqual((used["workspace_bytes"], used["removed_bytes"]),
+                                 (24, 0) if lost else (0, 24))
+                if lost:
+                    self.assertIsNone(a["remaining"]["storage_bytes"])
+            self.assertEqual(files(root), before)
+
+        self.assertEqual(totals(Journal(root).events(), "A")["storage_peak"], peak)
+
+    def recover_after_removal(self, root, start, lost, delta):
+        allowed = not lost and delta == 0
+        grant, sent = requests(Journal(root), "success")
+        self.assertEqual(sent, allowed)
+        if sent:
+            finish(Journal(root), "A2", "success")
+        reason = "cleanup" if lost else "budget"
+        for _ in range(2):
+            self.assertEqual(Owner(root).retire("A1"), "removal" if lost else "Confirmed")
+            self.assertEqual(Owner(root).resume(grant), "duplicate" if allowed else reason)
+            if sent:
+                self.assertEqual(Owner(root).terminal("A2"), "duplicate")
+            a = Owner(root).status()["A"]
+            self.assertEqual(a["account"]["storage_peak"], 2**33 + delta)
+            self.assertEqual(bool(a["accepted"]), allowed)
+            self.assertEqual(a["reservations"], ["A1"] if lost else [])
+            self.assertEqual(a["state"], "Unknown" if lost else "Confirmed")
+
+        rows = Journal(root).events()[start:]
+        actions = [(e["attempt"], e["event"]) for e in rows if e["source"] == "action"]
+        expected = [("A1", "remove")]
+        if not lost:
+            expected.append(("A1", "release"))
+        if allowed:
+            expected.extend([("A2", "dispatch"), ("A2", "remove"), ("A2", "release")])
+        self.assertEqual(actions, expected)
+        entries = [(e["attempt"], e["data"]["step"]) for e in rows if e["event"] == "entry"]
+        accepted = [e["attempt"] for e in rows if e["event"] == "accepted"]
+        self.assertEqual(entries, [("A2", "step-2")] if allowed else [])
+        self.assertEqual(accepted, ["A2"] if allowed else [])
+
+    def test_foreign_inventory_after_a_valid_one_blocks_removal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            book = self.first(root)
+            self.stop_for_inventory(book).storage("A1")
+            Double(Journal(root)).storage("A1", foreign=True)
+            self.assertEqual(Owner(root).retire("A1"), "storage")
+            self.assertFalse(book.has("A1", "remove", "action"))
+            self.assertFalse(book.has("A1", "release", "action"))
+            self.assertEqual(Owner(root).status()["A"]["reservations"], ["A1"])
+
     def test_incomplete_inventory_cannot_authorize_removal_or_release(self):
         for size in ({}, {"owned": None}, {"owned": False}, {"owned": -1}, {"owned": 24.0}):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 book = self.first(root)
-                runtime = Double(book)
-                runtime.witness("before")
-                self.assertEqual(Owner(root).retire("A1"), "stop")
-                runtime.exit("A1", None, 8)
-                runtime.empty("A1")
-                runtime.usage("A1", 2, final=True, at=9)
+                runtime = self.stop_for_inventory(book)
                 runtime.observe("A1", "reclaimable", identity=runtime.identity("A1"),
                                 mounts=0, **size)
                 peak = 65536 + length(book.store) + length(book.work / "A1")

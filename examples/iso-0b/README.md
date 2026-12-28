@@ -98,6 +98,24 @@ file lengths and rejects ten edits covering missing or stale measurements,
 lowered peaks and unauthorized dispatches, including refusals. The five
 saved records contain no pressure events and stay unchanged.
 
+## ISO.0b.1b · Inventory during removal
+
+At `58e17a7`, a second observer could measure A1's 24 bytes before removal
+and report them after pressure rose. Replay then charged 24 absent bytes
+and lost the proof of confirmed cleanup. The [observer](doubles.py) now
+holds the journal's sequence lock from inspection through the inventory
+receipt. If removal happens first, inspection finds no tree and appends
+nothing. A conflicting inventory still blocks removal.
+
+The [storage tests](test_storage.py) pause the second observer and check
+contention from a separate journal handle. Across all five configurations,
+one inventory, an early duplicate and a paused duplicate give the same
+result. With confirmed cleanup, A1 releases once before pressure rises.
+With a lost reply, A1 remains `Unknown` with 24 bytes outstanding and zero
+confirmed removed. In both cases the absent files add zero to the peak.
+Only confirmed cleanup at the exact limit permits A2 to finish. A one-byte
+overrun survives pressure relief and a cold reopen.
+
 ## What survives
 
 [The host](journal.py) freezes the plan, assignment, baseline, policy and
