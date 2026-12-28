@@ -28,7 +28,7 @@ impl Images {
             return None;
         }
 
-        let side = Square::fit(display.size, Art::Full.rows())?;
+        let side = Square::portrait(display.size)?;
         let left = Art::Full.cols().checked_sub(side.cols)? / 2;
         Some(Self {
             portrait: Transfer::new(protocol, portrait, side, left, 0)?,
@@ -43,19 +43,17 @@ impl Images {
         row: usize,
         first_free: usize,
     ) -> Option<usize> {
-        let side = Square::fit(display.size, 2)?;
-        let width = side.cols.max(MESS.len());
-        let left = display.width().checked_sub(width)?;
+        let left = display.width().checked_sub(MESS.len())?;
 
         if left < first_free {
             return None;
         }
 
-        // A square normally spans four columns. Center the narrower item
-        // to the nearest cell when the terminal reports a different ratio.
-        let col = left + (width - side.cols).div_ceil(2);
-        self.seal = Some(Transfer::new(display.native?, SEAL, side, col, row)?);
-        Some(left + (width - MESS.len()) / 2)
+        let side = Square::seal(display.size)?;
+        let col = left + (MESS.len() - side.cols) / 2;
+        let top = (row + 2).checked_sub(side.rows)?;
+        self.seal = Some(Transfer::new(display.native?, SEAL, side, col, top)?);
+        Some(left)
     }
 
     pub(super) fn draw<E>(&self, mut send: impl FnMut(&str) -> Result<(), E>) -> Result<(), E> {
@@ -165,13 +163,16 @@ impl Transfer {
         let keys = format!("I={number},p={placement}");
         self.remove
             .push_str(&format!("\x1b_Ga=d,d=N,{keys},q=2\x1b\\"));
-        // Specifying both dimensions stretches the PNG at fractional cell
-        // ratios. In that case let kitty infer width from the row count.
-        let mut first = format!("a=T,t=d,f=100,{keys},C=1,r={},", side.rows);
 
-        if side.exact {
-            first.push_str(&format!("c={},", side.cols));
-        }
+        // Kitty stretches to fill both dimensions. Give it only the
+        // controlling axis when the other one includes a partial cell.
+        let sizing = match side.fit {
+            Fit::Exact => format!("r={},c={}", side.rows, side.cols),
+            Fit::Height => format!("r={}", side.rows),
+            Fit::Width => format!("c={}", side.cols),
+        };
+
+        let mut first = format!("a=T,t=d,f=100,{keys},C=1,{sizing},");
 
         // RFC 4648 output is ASCII. Continuations may specify only m and q.
         for start in (0..data.len()).step_by(CHUNK) {
@@ -186,30 +187,65 @@ impl Transfer {
     }
 }
 
+enum Fit {
+    Exact,
+    Height,
+    Width,
+}
+
 struct Square {
     cols: usize,
     rows: usize,
-    exact: bool,
+    fit: Fit,
 }
 
 impl Square {
-    fn fit(size: Winsize, rows: usize) -> Option<Self> {
-        // iTerm2 can center the image in the kit's conventional 1:2
-        // box even if the PTY exposes only rows and columns.
-        let (width, height) = match (size.ws_xpixel, size.ws_ypixel) {
-            (0, 0) => (1, 2),
-            (x, y) if x >= size.ws_col && y >= size.ws_row => (
-                u64::from(x) * u64::from(size.ws_row),
-                u64::from(y) * u64::from(size.ws_col),
-            ),
-            _ => return None,
-        };
-
+    fn portrait(size: Winsize) -> Option<Self> {
+        let (width, height) = cell_ratio(size)?;
+        let rows = Art::Full.rows();
         let pixels = height * rows as u64;
         Some(Self {
             cols: pixels.div_ceil(width) as usize,
             rows,
-            exact: pixels.is_multiple_of(width),
+            fit: if pixels.is_multiple_of(width) {
+                Fit::Exact
+            } else {
+                Fit::Height
+            },
         })
+    }
+
+    fn seal(size: Winsize) -> Option<Self> {
+        // Fit the square to the label's width. A wider image box can
+        // leave all its padding on the right. In short cells we can use
+        // one blank row above the title or center a two-column square.
+        let (width, height) = cell_ratio(size)?;
+
+        let cols = [MESS.len(), 2]
+            .into_iter()
+            .find(|&cols| width * cols as u64 <= 3 * height)?;
+        let pixels = width * cols as u64;
+        Some(Self {
+            cols,
+            rows: pixels.div_ceil(height) as usize,
+            fit: if pixels.is_multiple_of(height) {
+                Fit::Exact
+            } else {
+                Fit::Width
+            },
+        })
+    }
+}
+
+fn cell_ratio(size: Winsize) -> Option<(u64, u64)> {
+    // Keep fractional cell sizes until the final division. With no pixel
+    // measurements, iTerm2 uses the kit's conventional 1:2 box.
+    match (size.ws_xpixel, size.ws_ypixel) {
+        (0, 0) => Some((1, 2)),
+        (x, y) if x >= size.ws_col && y >= size.ws_row => Some((
+            u64::from(x) * u64::from(size.ws_row),
+            u64::from(y) * u64::from(size.ws_col),
+        )),
+        _ => None,
     }
 }
