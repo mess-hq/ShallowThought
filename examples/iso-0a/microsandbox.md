@@ -29,9 +29,14 @@ as applicable). Verify the derivation and filesystem contents before admission.
 matching tag alone is insufficient. The [release CLI features][features]
 embed the guest agent without enabling the SDK host archive installer.
 [Preparation][prepare] and [ordinary launch][resolve] therefore resolve the
-local pair. [Resolution][pair] rejects a library-only override or a missing
-file. An executable alone may select an adjacent library. Keep [both paths][paths]
-explicit and disallow setup, repair and downloads.
+local pair. When `MSB_PATH` is unset, [the CLI][self-path] normally sets it
+to its own executable before the SDK [reads the environment][env] and
+[applies managed settings][layers]. Supplying just `MSB_LIBKRUNFW_PATH`
+to the CLI can therefore yield a complete pair. [Resolution][pair] rejects
+a configured library without an effective executable or a missing file in
+the selected pair. An executable alone may select an adjacent library.
+For this study require [both paths][paths] explicitly, verify the effective
+pair and disallow setup, repair and downloads.
 
 ## Prospective invocation for a separately approved guard check
 
@@ -66,10 +71,13 @@ argument. Preserve it as a single string, including when changing fixtures.
  "-c", "printf \"iso-a\\n\" && printf \"trace\\n\" >&2 && exit 7"]
 ```
 
-[Network defaults][network] deny both directions. Exclude additional rules,
-ports, proxies, vsock mappings and config files. Require a read-only host
-source as well as the [read-only bind][bind]. [Root disk size][root]
-bounds one upper. Separately bound host cache, logs, tmpfs and other writes.
+The [default policy][default] uses [Public][public], which permits DNS and
+public egress and allows ingress by default. In the array above,
+[`--no-net`][network] sets both directions to deny. [Additional rules][rules]
+can still allow traffic. Exclude them along with ports, proxies, vsock
+mappings and config files. Require a read-only host source as well as the
+[read-only bind][bind]. [Root disk size][root] bounds one upper. Separately
+bound host cache, logs, tmpfs and other writes.
 
 ## What the replies mean
 
@@ -135,12 +143,18 @@ The Windows CLI and DLL still host Linux. No Windows execution was checked.
 [features]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/Cargo.toml#L19-L59
 [prepare]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/runtime/spawn.rs#L224-L237
 [resolve]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/runtime/spawn.rs#L337-L350
+[self-path]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/bin/main.rs#L375-L382
+[env]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/config/mod.rs#L721-L750
+[layers]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/config/layers.rs#L199-L243
 [pair]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/setup/runtime.rs#L225-L282
 [paths]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/docs/sdk/setup.mdx#L390-L397
 [info]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/context/metadata.rs#L11-L67
 [local]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/context/profile.rs#L198-L239
 [context]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/lib/commands/context.rs#L82-L92
-[network]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/lib/commands/common.rs#L1189-L1208
+[default]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/network/lib/model/policy/types.rs#L1024-L1028
+[public]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/network/lib/model/policy/types.rs#L330-L365
+[network]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/lib/commands/common.rs#L1189-L1213
+[rules]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/lib/commands/common.rs#L6274-L6297
 [bind]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/docs/sandboxes/volumes.mdx#L84-L110
 [root]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/lib/commands/common.rs#L1798-L1835
 [reuse]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/lib/commands/run.rs#L118-L175

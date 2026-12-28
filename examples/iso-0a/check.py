@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 
-RECORD_SHA256 = "8c82277e9df4e3b9618242feaa7a084e7be843c11b600ca4ba9222de0e6334a1"
+RECORD_SHA256 = "9bd86235fb57630f741aa8f3981a683418268dcf27b57256947d5d72437836eb"
 CASES = {
     # Host, execution target, expected backend, ownership profile, evidence beyond source.
     "msb-mac": ("macos/arm64", "linux/arm64", "hvf", "cli", "cli-build-blocked"),

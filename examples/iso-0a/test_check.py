@@ -148,7 +148,10 @@ class Handoffs(unittest.TestCase):
 
         cli = example("microsandbox")
         guest = example("tokimo")
-        self.assertEqual(cli[1:3], ["--local", "run"])
+        self.assertEqual(cli[:3], ["<MSB_PATH>", "--local", "run"])
+        self.assertEqual(cli[cli.index("--pull") + 1], "never")
+        network = [arg for arg in cli if arg.startswith(("--net", "--no-net"))]
+        self.assertEqual(network, ["--no-net"])
         self.assertEqual(cli[cli.index("--entrypoint") + 1], "/bin/sh")
         marker = r'printf "iso-a\n" && printf "trace\n" >&2 && exit 7'
         self.assertEqual(guest, ["/bin/sh", "-c", marker])
