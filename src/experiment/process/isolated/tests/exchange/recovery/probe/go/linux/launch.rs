@@ -46,28 +46,26 @@ impl Image {
         budget: Budget,
         streams: &mut Streams,
     ) -> Result<()> {
-        let step = host.row()?.step()?;
-        let balance = budget.balance(&step.before);
-        confine(&mut self.command, resources(balance.writable))?;
-        let (socket, peer) = UnixStream::pair()?;
-        let timeout = Some(Duration::from_micros(balance.wall_us));
-        socket.set_read_timeout(timeout)?;
-        peer.set_read_timeout(timeout)?;
-        gate(&mut self.command, self.procs, peer);
-        let (spawn, released) = std::thread::scope(|scope| {
-            let controller = scope.spawn(|| {
-                let result = release(host, watch, budget, &socket);
-                let _ = socket.shutdown(Shutdown::Write);
-                result
-            });
-            let child = self.command.spawn();
-            drop(self.command);
-            (child, controller.join().unwrap_or(Err(Error::Lost)))
-        });
-        let mut child = spawn.inspect_err(|_| {
-            if let Ok(step) = host.row().and_then(Row::step) {
-                step.spawn_failed = true;
-            }
+        let balance = budget.balance(&host.row()?.step()?.before);
+        let (mut child, released) = host.spawn(|host| {
+            confine(&mut self.command, resources(balance.writable))?;
+            let (socket, peer) = UnixStream::pair()?;
+            let timeout = Some(Duration::from_micros(balance.wall_us));
+            socket.set_read_timeout(timeout)?;
+            peer.set_read_timeout(timeout)?;
+            gate(&mut self.command, self.procs, peer);
+
+            std::thread::scope(|scope| {
+                let controller = std::thread::Builder::new().spawn_scoped(scope, || {
+                    let result = release(host, watch, budget, &socket);
+                    let _ = socket.shutdown(Shutdown::Write);
+                    result
+                })?;
+                let child = self.command.spawn();
+                drop(self.command);
+                let released = controller.join().unwrap_or(Err(Error::Lost));
+                child.map(|child| (child, released))
+            })
         })?;
         let verified = released.and_then(|()| confirm(host, &mut child, &self.file));
         let mark = streams.mark();

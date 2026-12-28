@@ -35,13 +35,19 @@ removing its original directory. Neither launches a workload.
 The Linux-only pipe tests use the Rust test image. Across eight scenarios
 expect eight SQLite owner helpers and eleven gated child spawns, nine of
 which reach a harmless stand-in. One case also uses a simulated build
-before the run helper. Counters and membership are injected.
+before the run helper. A separate socket setup check uses an inert file
+and starts no child. Counters and membership are injected.
 No namespaces, mounts, delegated writes, Go or pressure are required for
 these tests. CPU stops, Go owner loss and resource enforcement for Go
 remain simulated. The 100 ms regression charges 70 ms to the compiler.
 A linker gets 30 ms and stops at 100 ms cumulative. Charging 100 ms to
 the compiler permits zero linker starts. Resetting the counter would
 allow another 70 ms at the first crossing.
+
+If the linker cannot start, confirmed cleanup permits one `io_error`
+receipt retaining the compiler charge and output. A lost exec witness
+after release leaves the attempt unresolved even after cleanup. Neither
+path yields an artifact or starts a run.
 
 ## What the reviewer selects
 

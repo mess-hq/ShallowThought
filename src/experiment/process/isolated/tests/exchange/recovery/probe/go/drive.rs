@@ -130,6 +130,18 @@ impl<'a> Host<'a> {
         self.guard.rows.last_mut().ok_or(Error::Damaged)
     }
 
+    /// Only setup and spawn errors establish that the image did not run.
+    /// Once there is a child, a failed release or witness is a separate result.
+    pub fn spawn<T>(&mut self, start: impl FnOnce(&mut Self) -> io::Result<T>) -> Result<T> {
+        match start(self) {
+            Ok(child) => Ok(child),
+            Err(error) => {
+                self.row()?.step()?.spawn_failed = true;
+                Err(error.into())
+            }
+        }
+    }
+
     pub fn started(&mut self) -> Result<()> {
         let pid = self.row()?.step()?.spawned.ok_or(Error::Damaged)?;
         (self.checkpoint)(Fact::Started(pid))?;

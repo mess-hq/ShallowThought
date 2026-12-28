@@ -71,10 +71,17 @@ fn only_a_clean_build_can_return_a_handle() {
     for (double, status) in [
         (CompilerFailed, Status::Exit),
         (LinkerMissing, Status::IoError),
+        (LinkerSetupFailed, Status::IoError),
     ] {
         let report = observed(double);
         let summary = report.summary().unwrap();
-        assert!(summary.contains("1/4 confirmed exec · 1/3 receipts"));
+        assert!(summary.starts_with("HOLD"));
+        assert!(
+            summary.contains("1/4 confirmed exec · 1/3 receipts"),
+            "{double:?} · {summary}"
+        );
+        assert!(summary.contains("build · 1 Started · receipt verified"));
+        assert_eq!(report.guard.rows.len(), 1);
         assert_eq!(summary.matches("unstarted").count(), 2);
         assert_eq!(report.guard.disposal, Some(Disposal::NoArtifact));
         let build = &report.guard.rows[0];
@@ -87,6 +94,8 @@ fn only_a_clean_build_can_return_a_handle() {
         assert_eq!(receipt.diagnostics.launches.len(), 1);
 
         if status == Status::IoError {
+            let link = &build.steps[1];
+            assert!(link.spawn_failed && link.spawned.is_none() && link.released.is_none());
             assert_eq!(record.stdout, b"compiler output");
             let inputs = report.guard.plan.candidate.inputs().0;
             assert_eq!(
@@ -97,6 +106,19 @@ fn only_a_clean_build_can_return_a_handle() {
             assert_eq!(record.code, Some(2));
         }
     }
+}
+
+#[test]
+fn missing_exec_confirmation_is_not_a_known_spawn_failure() {
+    let report = observed(LostExecWitness);
+    let build = &report.guard.rows[0];
+    assert!(build.disposed() && !build.stopped_before_link());
+    assert!(build.receipt.is_none() && report.guard.artifact().is_none());
+    let summary = report.summary().unwrap();
+    assert!(summary.starts_with("HOLD"));
+    assert!(summary.contains("2 spawned · 2 released · 1/4 confirmed exec · 0/3 receipts"));
+    assert!(summary.contains("build · 1 Started · no receipt · charge possible"));
+    assert_eq!(summary.matches("unstarted").count(), 2);
 }
 
 #[test]

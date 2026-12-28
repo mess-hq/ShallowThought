@@ -142,7 +142,9 @@ impl Row {
         let Some(compiler) = self.steps.first() else {
             return false;
         };
-        compiler.program == toolchain::COMPILE
+        self.stop == Some(Stop::Io)
+            && self.disposed()
+            && compiler.program == toolchain::COMPILE
             && compiler.started
             && compiler.reaped == Some(Exit::Code(0))
             && compiler.after.is_some()
@@ -152,6 +154,7 @@ impl Row {
                     linker.program == toolchain::LINK
                         && linker.spawn_failed
                         && !linker.started
+                        && linker.reaped.is_none()
                         && linker.executed_sha256.is_none()
                 }
                 _ => false,

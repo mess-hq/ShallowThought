@@ -13,6 +13,8 @@ pub(super) enum Double {
     WrongZero,
     CompilerFailed,
     LinkerMissing,
+    LinkerSetupFailed,
+    LostExecWitness,
     LostBeforeLink,
     LostBeforeStarted,
     LostAfterStarted,
@@ -130,14 +132,6 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
             return Err(Error::Lost);
         }
 
-        if link && double == Double::LinkerMissing {
-            let row = host.row()?;
-            row.stage(program, &sha, reading.clone())?.spawn_failed = true;
-            row.stop = Some(Stop::Io);
-            ensure(row.stopped_before_link())?;
-            break;
-        }
-
         let cancelled = |live| {
             double == Double::Cancel(index, live) || link && double == Double::CancelLink(live)
         };
@@ -147,12 +141,10 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
             break;
         }
 
-        host.row()?.stage(program, &sha, reading.clone())?.spawned = Some(group);
-        host.persist()?;
-        release(host, group, budget, double)?;
+        host.row()?.stage(program, &sha, reading.clone())?;
 
-        if !(link && double == Double::LostBeforeStarted) {
-            host.started()?;
+        if !launch(host, group, budget, double, link)? {
+            break;
         }
 
         let lost = link && matches!(double, Double::LostBeforeStarted | Double::LostAfterStarted);
@@ -195,6 +187,46 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
     )
 }
 
+fn launch(
+    host: &mut Host<'_>,
+    group: i32,
+    budget: Budget,
+    double: Double,
+    link: bool,
+) -> Result<bool> {
+    host.persist()?;
+    let launch = host.spawn(|host| {
+        match (link, double) {
+            // Inject socket and spawn errors without real descriptor pressure.
+            (true, Double::LinkerSetupFailed) => Err(io::Error::from_raw_os_error(libc::EMFILE)),
+            (true, Double::LinkerMissing) => Err(io::ErrorKind::NotFound.into()),
+            _ => Ok(release(host, group, budget, double)),
+        }
+    });
+
+    match launch {
+        Ok(released) => released?,
+        Err(Error::Io(_)) => {
+            host.row()?.stop = Some(Stop::Io);
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    }
+
+    if link && double == Double::LostExecWitness {
+        let row = host.row()?;
+        row.stop = Some(Stop::Io);
+        row.step()?.reaped = Some(Exit::Signal(9));
+        return Ok(false);
+    }
+
+    if !(link && double == Double::LostBeforeStarted) {
+        host.started()?;
+    }
+
+    Ok(true)
+}
+
 fn finish(
     host: &mut Host<'_>,
     phase: tempfile::TempDir,
@@ -210,7 +242,9 @@ fn finish(
     row.leaf_removed = true;
     row.unmounted = true;
     row.tree_removed = true;
-    let lost = row.stop == Some(Stop::Owner) || lost_receipt;
+    let lost = row.stop == Some(Stop::Owner)
+        || row.stop == Some(Stop::Io) && !row.stopped_before_link()
+        || lost_receipt;
     host.persist()?;
 
     if lost {
@@ -237,6 +271,8 @@ fn image(host: &Host<'_>, dir: &Path, program: &str, double: Double) -> Result<S
 }
 
 fn release(host: &mut Host<'_>, group: i32, budget: Budget, double: Double) -> Result<()> {
+    host.row()?.step()?.spawned = Some(group);
+    host.persist()?;
     let step = host.row()?.step()?;
     let mut live = step.before.clone();
     live.usage.members = vec![group];
@@ -255,7 +291,11 @@ fn release(host: &mut Host<'_>, group: i32, budget: Budget, double: Double) -> R
 
     step.released = Some(live);
     step.left = Some(left);
-    step.executed_sha256 = Some(step.staged_sha256.clone());
+
+    if step.program != "link" || double != Double::LostExecWitness {
+        step.executed_sha256 = Some(step.staged_sha256.clone());
+    }
+
     host.persist()
 }
 
@@ -295,7 +335,7 @@ fn product(
         step.stderr = b"scratch held 0 bytes".to_vec();
     } else if step.program == "link" {
         host.seal(&product)?;
-    } else if double == Double::LinkerMissing {
+    } else if matches!(double, Double::LinkerMissing | Double::LinkerSetupFailed) {
         step.stdout = b"compiler output".to_vec();
     }
 

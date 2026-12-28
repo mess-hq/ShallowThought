@@ -285,7 +285,7 @@ fn finish(
         );
         let accounted = row.steps.iter().all(|s| s.started && s.reaped.is_some());
 
-        if (row.stop == Some(Stop::Io) && row.stopped_before_link()) || (stopped && accounted) {
+        if row.stopped_before_link() || (stopped && accounted) {
             // A linker that never started still leaves a charged compiler.
             Ok(())
         } else {
