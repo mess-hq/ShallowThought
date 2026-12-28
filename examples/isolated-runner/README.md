@@ -3,8 +3,9 @@
 An internal rehearsal of the execution half of ST.2j.2. It builds one
 reviewed Go program, runs it on separate inputs and writes down what
 happened. It never reads an answer. The [checker](../evaluator-controls/README.md)
-does, and [one exchange](#let-the-checker-judge-it) between the two was
-observed. No `tho` command reaches either, and the runner accepts only the
+does. The [macOS exchange](#let-the-checker-judge-it) and the separate
+[Linux ARM64 observation](go-fixture.md#arm64-go-observation) both used
+`trial.go`. No `tho` command reaches either, and the runner accepts only the
 four [fixtures](fixtures) named in [pins.json](pins.json).
 
 Start reading at [the runner](../../src/experiment/process/isolated/runner.rs).
@@ -49,7 +50,14 @@ measured the file afterwards.
 
 ## One build and two fresh runs on Linux ARM64
 
-Run [the deterministic example](go-fixture.sh) without Go or a guest.
+**DEMONSTRATED for `trial.go` on one guest.** The independently verified
+[Linux ARM64 observation](go-fixture.md#arm64-go-observation) recorded
+one compiler, one linker, two fresh runs of one artifact and three
+receipts. Both controls matched. Each run used its full 4 KiB scratch
+allocation. The private evidence stays offline and the guest stays
+stopped. A new observation requires separate authorization.
+
+The [deterministic example](go-fixture.sh) needs neither Go nor a guest.
 
 ```sh
 examples/isolated-runner/go-fixture.sh check
@@ -59,11 +67,9 @@ The **simulated** build shares one CPU counter, clock, scratch mount
 and stream budget across compiler and linker. Four simulated starts
 produce three receipts, one artifact and two matches. The negative
 control gives a well-formed wrong answer for zero and scores 1/2.
-**Linux Go unmeasured · zero real Go workload starts.** See the
-[Mac and Lima runbook](go-fixture.md) for the policy, evidence,
+The zero real starts reported by `check` refer to this simulation.
+See the [Mac and Lima runbook](go-fixture.md) for the approved limits,
 read-only preflight, interruption recovery and independent replay.
-Keep the retained guest stopped pending separate authorization.
-Only a reviewed selection can admit one observation of `trial.go`.
 
 ## Let the checker judge it
 
@@ -224,6 +230,10 @@ policy is in force. It does not try every rule again.
 
 ## What was shown where
 
+This table covers the ordinary runner and its doubles. The separate
+[Linux ARM64 test](go-fixture.md#arm64-go-observation) exercised one
+fixed program through a test-only observer.
+
 | Control or outcome | macOS, Apple silicon | Linux |
 | --- | --- | --- |
 | Build once, run twice, identical rebuild | observed | unavailable |
@@ -244,9 +254,10 @@ The host could reach the file, the directory, the socket, both ports and the
 other process at the time. The demonstration checks that. For the remaining
 attempts it checks only that the program was refused.
 
-**Linux has no backend.** Every request returns `unavailable` and names the
-missing controls. Namespaces with cgroups could enforce the same boundary,
-but need delegated cgroups and an unprivileged user namespace that some
+**The ordinary runner has no Linux backend.** On Linux it returns
+`unavailable` and names the missing controls. Namespaces with cgroups
+could enforce the same boundary, but need delegated cgroups and an
+unprivileged user namespace that some
 distributions turn off. Containers would work on both systems and add a
 privileged daemon and an image to trust. Seatbelt was the smallest option
 that could be tried out on a machine at hand.
