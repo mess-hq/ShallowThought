@@ -34,8 +34,8 @@ The tests run the original 55 schedules and two interrupted refreshes on
 all five configurations. They replay 285 copies after deleting the source
 trees and reproduce the five saved records byte for byte. They also exercise
 competing clients, rejected actions, actual sync order, sync failures and
-25 edited success records with repaired numbering and byte counts. No Git checkout,
-network, candidate, account, guest command or real-time delay is needed.
+25 edited success records with repaired numbering and byte counts. No Git
+checkout, network, candidate, account, guest command or real-time delay is needed.
 The fixture commands are inert strings from the handoff.
 
 ### Calls from the recovery marker through the end of each trace
@@ -59,23 +59,30 @@ At `7954420`, a second publication interrupted at rename left 1,226 bytes
 on disk. The last size receipt covered only 581. After pressure fell, replay
 lost 645 bytes of the peak and could admit A2 after a breach.
 
-Each A `disk-pressure` observation now includes `checkpoint_bytes` measured
-under the same sequence lock as publication. One synced append binds both
-quantities, even when a partial write left no write receipt. The lock also
-keeps A1's draft creation and size receipt together. A gap leaves workspace
-usage unknown. Replay charges the 64 KiB journal reservation, live workspace
-and retained files against the pressure immediately before and after the
-change. Cleanup can free current space. The peak survives. An unreadable
-inventory or a missing measurement blocks new work even after a later good
-reading. Status retries a read if the journal changed during inspection.
-It writes no receipts.
+Each A `disk-pressure` observation now includes `workspace_bytes` and
+`checkpoint_bytes`. The host measures logical file lengths and syncs all
+three quantities in one append under the same sequence lock as staging,
+publication and removal. This captures partial writes even before a write
+receipt. Replay adds the 64 KiB journal reservation and both inventories
+to the pressure immediately before and after the change. Cleanup frees
+current space while the peak survives.
+
+Measuring a file confers no authority to use or remove it. Applied dispatch
+and staging must be consecutive, as must A1 entry and its draft receipt.
+An unreadable inventory, missing measurement or gap blocks new work even
+after a later good reading. Status retries a read if the journal changed
+during inspection. It writes no receipts.
 
 [Direct controls](test_storage.py) interrupt generation two at `partial`,
 `sync-stage`, `rename`, `sync-parent` and `lost-ack`, with and without
 polling. Only `lost-ack` commits that generation. Reaching the limit before
 the refresh and clearing pressure first also permits one continuation.
+If pressure persists through A1 removal, the 24 bytes freed cover A2's
+20-byte workspace. Clearing pressure after intent leaves that 24-byte
+reservation intact. A smaller allowance blocks dispatch.
+
 The two generated traces use `rename`. [Replay](check.py) reconstructs
-file lengths and rejects eight edits covering missing or stale measurements,
+file lengths and rejects ten edits covering missing or stale measurements,
 lowered peaks and unauthorized dispatches, including refusals. The five
 saved records contain no pressure events and stay unchanged.
 

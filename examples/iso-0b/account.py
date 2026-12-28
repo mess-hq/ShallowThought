@@ -14,28 +14,41 @@ def totals(events, agent):
     require(deadline == LIMIT["wall_s"], "changed deadline")
     invalid = {}
 
-    def byte_count(value):
+    def byte_count(value, known=0):
         if type(value) is int and value >= 0:
             return value
         # Keep known charges, but withhold any allowance even if the next reading is valid.
         invalid["invalid_storage"] = True
-        return 0
+        return known
+
+    def inventory_bytes(files, names):
+        if not isinstance(files, dict):
+            invalid["invalid_storage"] = True
+            return 0
+        if files.keys() != names:
+            invalid["invalid_storage"] = True
+        return sum(byte_count(f.get("bytes") if isinstance(f, dict) else None)
+                   for f in files.values())
 
     def retention(value):
-        count = byte_count(value)
+        count = byte_count(value, retained)
         if count > LIMIT["checkpoint_bytes"]:
             invalid["invalid_storage"] = True
         return count
+
+    def followed_by(index, kind):
+        # A launch or draft write holds the sequence through its receipt. A
+        # delayed receipt cannot prove the workspace size during the gap.
+        if index + 1 >= len(events):
+            return False
+        receipt = events[index + 1]
+        return (receipt["source"] == "observer" and receipt["event"] == kind
+                and receipt["attempt"] == events[index]["attempt"])
 
     for attempt in (("A1", "A2") if agent == "A" else ("B1",)):
         receipts = Receipts(events, attempt)
         if not receipts.valid_usage:
             invalid["invalid_usage"] = True
-        # Entry and the draft receipt share one writer. A torn pair leaves the
-        # workspace charge unknown even when a later pressure reading succeeds.
-        if (attempt == "A1" and "entry" in receipts.observer
-                and receipts.when("scratch-write") != receipts.when("entry") + 1):
-            invalid["invalid_storage"] = True
         for charge in receipts.charges:
             cpu += charge["cpu_s"]
             memory = max(memory, charge["peak_bytes"])
@@ -44,14 +57,22 @@ def totals(events, agent):
         if e["attempt"][0] != agent:
             continue
         kind, data = e["event"], e["data"]
+        if e["source"] == "action" and kind == "dispatch":
+            applied = data.get("applied")
+            if type(applied) is not bool or (applied and not followed_by(index, "staged")):
+                invalid["invalid_storage"] = True
         if e["source"] != "observer":
             continue
+        if kind == "entry" and e["attempt"] == "A1" and not followed_by(index, "scratch-write"):
+            invalid["invalid_storage"] = True
         if kind == "capture":
             stdout += len(data["stdout"].encode())
             stderr += len(data["stderr"].encode())
-        elif kind == "staged":
-            inputs = sum(byte_count(f.get("bytes")) for f in data["inputs"].values())
-            work += inputs + byte_count(data["scratch"]["sentinel"].get("bytes"))
+            continue
+        if kind == "staged":
+            names = {"seed", "progress"} if e["attempt"] == "A2" else {"seed"}
+            inputs = inventory_bytes(data.get("inputs"), names)
+            work += inputs + inventory_bytes(data.get("scratch"), {"sentinel"})
             if e["attempt"] == "A2":
                 restored += inputs
         elif kind == "scratch-write":
@@ -67,12 +88,20 @@ def totals(events, agent):
         elif kind == "checkpoint-size":
             retained = retention(data.get("bytes"))
         elif kind == "disk-pressure":
+            # Keep measured overlap distinct from the receipts that authorize
+            # removal. Both pressure levels shared this inventory at the change.
+            measured = byte_count(data.get("workspace_bytes"), work)
+            if measured != work:
+                invalid["invalid_storage"] = True
             if agent == "A":
-                # An interrupted write can precede a decrease. Charge its bytes
-                # against the outgoing level before installing the new reading.
                 retained = retention(data.get("checkpoint_bytes"))
-                peak = max(peak, LIMIT["journal_bytes"] + work + retained + other)
-            other = byte_count(data.get("bytes"))
+            occupied = LIMIT["journal_bytes"] + measured + retained
+            peak = max(peak, occupied + other)
+            other = byte_count(data.get("bytes"), other)
+            peak = max(peak, occupied + other)
+            continue
+        else:
+            continue
         peak = max(peak, LIMIT["journal_bytes"] + work + retained + other)
     return dict(deadline=deadline, at=events[-1]["t"], cpu_s=cpu, memory_bytes=memory,
                 tasks=tasks, stdout_bytes=stdout, stderr_bytes=stderr, workspace_bytes=work,

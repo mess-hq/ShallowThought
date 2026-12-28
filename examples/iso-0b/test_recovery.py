@@ -414,7 +414,7 @@ class CopiedRecords(unittest.TestCase):
                         if e.get("attempt") == "A2" and e["event"] == "dispatch")
         over = sample("refresh-over", "msb-mac")
         for case, raw in (("refresh-limit", allowed), ("refresh-over", over)):
-            edits = ["peak", "missing", "stale"]
+            edits = ["peak", "missing", "stale", "workspace"]
             if case == "refresh-over":
                 edits.extend(("dispatch", "refused"))
             for edit in edits:
@@ -424,8 +424,11 @@ class CopiedRecords(unittest.TestCase):
                     if edit == "peak":
                         footer["status"]["A"]["account"]["storage_peak"] -= 1
                         expected = "checkpoint inventory and operator status"
-                    elif edit in ("missing", "stale"):
-                        del pressure["checkpoint_bytes"]
+                    elif edit in ("missing", "stale", "workspace"):
+                        if edit == "missing":
+                            del pressure["checkpoint_bytes"]
+                        if edit == "workspace":
+                            pressure["workspace_bytes"] -= 1
                         if edit == "stale":
                             old = next(e for e in events if e["event"] == "checkpoint-size")
                             pressure["checkpoint_bytes"] = old["data"]["bytes"]

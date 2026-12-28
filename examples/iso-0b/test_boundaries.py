@@ -436,6 +436,8 @@ class Boundaries(unittest.TestCase):
                             ("scratch-write", {"bytes": -10}),
                             ("removed", {"bytes": 100}),
                             ("checkpoint-size", {"bytes": -3000}),
+                            ("staged", {}),
+                            ("staged", {"inputs": {}, "scratch": {"sentinel": {"bytes": 11}}}),
                             ("staged", {"inputs": {"seed": {"bytes": -4}},
                                         "scratch": {"sentinel": {"bytes": 0}}})):
             with self.subTest(event=event):

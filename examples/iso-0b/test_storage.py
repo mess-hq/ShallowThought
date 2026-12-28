@@ -4,6 +4,7 @@ import fcntl
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -16,6 +17,9 @@ from owner import Owner
 from rehearsal import damage, finish, requests, retire_first, save, startup
 
 
+CUTS = ("partial", "sync-stage", "rename", "sync-parent", "lost-ack")
+
+
 def length(directory):
     return sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
 
@@ -23,6 +27,11 @@ def length(directory):
 def files(root):
     return {p.relative_to(root): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
             for p in root.rglob("*")}
+
+
+def authority(book):
+    return dict(assignment="task-A", checkpoint=book.last("A1", "commit")["digest"],
+                next_step=2, authority="synthetic-continuation")
 
 
 class StoragePeak(unittest.TestCase):
@@ -107,15 +116,13 @@ class StoragePeak(unittest.TestCase):
         self.assertEqual((book.last("B1", "live", "observer"), sentinel.read_bytes()), sibling)
 
     def test_interrupted_refresh_with_and_without_polling(self):
-        for cut in ("partial", "sync-stage", "rename", "sync-parent", "lost-ack"):
-            for delta in (0, 1):
-                for poll in (False, True):
-                    case = self.subTest(cut=cut, delta=delta, poll=poll)
-                    with case, tempfile.TemporaryDirectory() as temp:
-                        root = Path(temp)
-                        self.first(root)
-                        self.pulse(self.interrupt(root, cut), delta, poll)
-                        self.recover(root, delta)
+        for cut, delta, poll in product(CUTS, (0, 1), (False, True)):
+            case = self.subTest(cut=cut, delta=delta, poll=poll)
+            with case, tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.first(root)
+                self.pulse(self.interrupt(root, cut), delta, poll)
+                self.recover(root, delta)
 
     def test_pressure_cleared_before_refresh_never_overlaps_new_files(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -203,7 +210,10 @@ class StoragePeak(unittest.TestCase):
                 runtime.enter("A1")
             runtime.capture("A1", 7)
             runtime.usage("A1", 7)
+            pressure = 2**33 + 1 - 65536 - length(book.work / "A1")
+            Double(Journal(root)).observe("A1", "disk-pressure", bytes=pressure)
             Double(Journal(root)).observe("A1", "disk-pressure", bytes=0)
+            self.assertEqual(Owner(root).status()["A"]["account"]["storage_peak"], 2**33 + 1)
             self.assertIsNone(Owner(root).status()["A"]["remaining"]["storage_bytes"])
             # A late receipt cannot establish the workspace size during the gap.
             runtime.observe("A1", "scratch-write", bytes=11)
@@ -211,6 +221,60 @@ class StoragePeak(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid storage"):
                 Owner(root).checkpoint()
             self.assertFalse(book.has("A1", "approve"))
+
+    def test_missing_or_late_staging_receipt_never_authorizes_work_or_acceptance(self):
+        for attempt, late, over in product(("A1", "A2", "B1"), (False, True), (False, True)):
+            case = self.subTest(attempt=attempt, late=late, over=over)
+            with case, tempfile.TemporaryDirectory() as temp:
+                self.interrupt_staging(Path(temp), attempt, late, over)
+
+    def interrupt_staging(self, root, attempt, late, over):
+        if attempt == "A2":
+            book = self.first(root)
+            retire_first(book, "success")
+        else:
+            book = Journal.create(root, "msb-mac", "success")
+            if attempt == "A1":
+                Owner(root).start("B1")
+        owner = Owner(root)
+        receipt = {}
+
+        def lose_receipt(who, event, **data):
+            self.assertEqual((who, event), (attempt, "staged"))
+            receipt.update(data)
+            raise OSError("lost staging receipt")
+
+        failure = self.assertRaisesRegex(OSError, "lost staging receipt")
+        with patch.object(owner.runtime, "observe", lose_receipt), failure:
+            if attempt == "A2":
+                owner.resume(authority(book))
+            else:
+                owner.start(attempt)
+
+        runtime = Double(Journal(root))
+        if over:
+            size = length(book.work / attempt) + length(book.store)
+            runtime.observe(attempt, "disk-pressure", bytes=2**33 + 1 - 65536 - size)
+            runtime.observe(attempt, "disk-pressure", bytes=0)
+        runtime.receipt(attempt)
+        if late:
+            runtime.observe(attempt, "staged", **receipt)
+        status = Owner(root).status()[attempt[0]]
+        if over:
+            self.assertEqual(status["account"]["storage_peak"], 2**33 + 1)
+        self.assertIsNone(status["remaining"]["storage_bytes"])
+        if attempt == "A1":
+            with self.assertRaisesRegex(ValueError, "invalid storage"):
+                save(book, "success")
+            self.assertFalse(book.has("A1", "approve"))
+            retire_first(book, "success")
+            self.assertFalse(requests(book, "success")[1])
+            self.assertFalse(book.has("A2", "dispatch", "action"))
+        else:
+            finish(book, attempt, "success")
+        self.assertTrue(book.has(attempt, "removed", "observer"))
+        self.assertFalse(book.has(attempt, "release", "action"))
+        self.assertFalse(book.has(attempt, "accepted"))
 
     def test_first_pressure_decrease_after_a_cut_charges_the_previous_level(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -234,11 +298,6 @@ class StoragePeak(unittest.TestCase):
         self.first(root)
         book = self.interrupt(root, "rename")
         retire_first(book, "success")
-        owner = Owner(root)
-        grant = dict(assignment="task-A", checkpoint=book.last("A1", "commit")["digest"],
-                     next_step=2, authority="synthetic-continuation")
-        armed = Event()
-        original = owner.book.sequence
 
         def observe():
             if change in ("limit", "over"):
@@ -249,6 +308,49 @@ class StoragePeak(unittest.TestCase):
                 damage(Journal(root), change)
             else:
                 Double(Journal(root)).observe("A2", change)
+
+        self.resume_once(book, observe, at_lock, expected)
+        if change in ("limit", "over"):
+            peak = Owner(root).status()["A"]["account"]["storage_peak"]
+            self.assertEqual(peak, 2**33 + int(change == "over"))
+
+    def test_pressure_decrease_cannot_cancel_or_enlarge_a_valid_reservation(self):
+        timings = ("before", "after-intent", "at-lock", "never", "less", "insufficient", "clock")
+        for cut, timing in product(CUTS, timings):
+            with self.subTest(cut=cut, timing=timing), tempfile.TemporaryDirectory() as temp:
+                self.decrease(Path(temp), cut, timing)
+
+    def decrease(self, root, cut, timing):
+        self.first(root)
+        book = self.interrupt(root, cut)
+        available = 2**33 - 65536 - length(book.store)
+        workspace = length(book.work / "A1")
+        pressure = available - workspace
+        Double(book).observe("A1", "disk-pressure", bytes=pressure)
+        retire_first(Journal(root), "success")
+
+        def change():
+            amount = {"less": pressure + 1, "insufficient": available - 19}.get(timing, 0)
+            Double(Journal(root)).observe("A1", "disk-pressure", bytes=amount)
+            if timing == "clock":
+                Double(Journal(root)).observe("A1", "clock", at=10)
+
+        if timing == "before":
+            change()
+        observe = None if timing in ("before", "never") else change
+        expected = "budget" if timing in ("less", "insufficient", "clock") else "dispatched"
+        self.resume_once(book, observe, timing == "at-lock", expected)
+        budget = book.last("A2", "intent")["budget"]
+        self.assertEqual(budget["storage_bytes"], available if timing == "before" else workspace)
+        if expected == "dispatched":
+            self.assertEqual(book.last("A2", "dispatch", "action")["budget"], budget)
+        self.assertEqual(Owner(root).status()["A"]["account"]["storage_peak"], 2**33)
+
+    def resume_once(self, book, observe, at_lock, expected):
+        root = book.root
+        owner, grant = Owner(root), authority(book)
+        armed = Event()
+        original = owner.book.sequence
 
         def before_lock(mode):
             if mode == fcntl.LOCK_EX and armed.is_set():
@@ -264,12 +366,9 @@ class StoragePeak(unittest.TestCase):
             finish(Journal(root), "A2", "success")
             self.assertIsNotNone(Owner(root).status()["A"]["accepted"])
         self.assertEqual(Owner(root).resume(grant), "duplicate")
-        if change in ("limit", "over"):
-            peak = Owner(root).status()["A"]["account"]["storage_peak"]
-            self.assertEqual(peak, 2**33 + int(change == "over"))
-        calls = [e for e in book.events() if e["source"] == "action"
-                 and e["event"] == "dispatch" and e["attempt"] == "A2"]
-        self.assertEqual(len(calls), int(expected == "dispatched"))
+        events = [e["event"] for e in book.events() if e["attempt"] == "A2"]
+        for kind in ("dispatch", "entry", "accepted"):
+            self.assertEqual(events.count(kind), int(expected == "dispatched"))
 
     def test_status_cannot_pair_old_pressure_with_a_later_refresh(self):
         with tempfile.TemporaryDirectory() as temp:

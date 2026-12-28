@@ -238,8 +238,9 @@ class Audit:
         # The same inventory spans both sides of this pressure transition.
         size = self.retained()
         require(size <= 4096, "over checkpoint allowance")
-        self.observe("A1", "disk-pressure", bytes=amount, checkpoint_bytes=size)
         used = self.used["A"]
+        self.observe("A1", "disk-pressure", bytes=amount, checkpoint_bytes=size,
+                     workspace_bytes=used["workspace_bytes"])
         occupied = 65536 + used["workspace_bytes"] + size
         peak = occupied + max(used["other_bytes"], amount)
         used["storage_peak"] = max(used["storage_peak"], peak)

@@ -247,6 +247,10 @@ class Owner:
                 updated = allowance(checkpoint.charged(self.book, rows), "A2")
             except (OSError, ValueError):
                 return self.hold("A2", "invalid")
+            # Freeing space cannot revoke or enlarge the frozen reservation.
+            # A smaller allowance or any other budget change still vetoes launch.
+            if updated["storage_bytes"] is not None:
+                updated["storage_bytes"] = min(updated["storage_bytes"], budget["storage_bytes"])
             if budget != updated:
                 return self.hold("A2", "budget")
             self.runtime.launch("A2", target, budget, inputs, reply)

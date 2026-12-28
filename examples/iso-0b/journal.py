@@ -61,9 +61,14 @@ def private_dir(path):
     require(path.lstat().st_mode == stat.S_IFDIR | 0o700, "private directory required")
 
 
-def read_file(path, limit, mode=0o600):
+def private_file(path, mode):
     info = path.lstat()
     require(info.st_mode == stat.S_IFREG | mode and info.st_nlink == 1, "unexpected file")
+    return info
+
+
+def read_file(path, limit, mode=0o600):
+    private_file(path, mode)
     with path.open("rb") as handle:
         data = handle.read(limit + 1)
     require(len(data) <= limit, "oversized file")
@@ -84,6 +89,27 @@ def observed_checkpoint_size(store):
     # An unreadable inventory is a gap in the ledger, never a zero-byte receipt.
     try:
         return checkpoint_size(store)
+    except (OSError, ValueError):
+        return None
+
+
+def observed_workspace_size(work, agent):
+    # Count lengths only. Even an interrupted launch can leave input and scratch
+    # files before staging is confirmed. A size never supplies proof of ownership.
+    try:
+        private_dir(work)
+        total = 0
+        for tree in work.iterdir():
+            if tree.name not in ATTEMPTS or tree.name[0] != agent:
+                continue
+            private_dir(tree)
+            for folder in tree.iterdir():
+                private_dir(folder)
+                require(folder.name in ("input", "scratch"), "unexpected workspace")
+                mode = 0o400 if folder.name == "input" else 0o600
+                for path in folder.iterdir():
+                    total += private_file(path, mode).st_size
+        return total
     except (OSError, ValueError):
         return None
 
@@ -219,10 +245,11 @@ class Journal:
         if at is not None:
             require(type(at) is int and at >= now, "clock moved backwards")
             now = at
-        if source == "observer" and attempt[0] == "A" and event == "disk-pressure":
-            # Publication holds this same sequence lock. A cut can leave bytes before
-            # even the first write receipt, so bind the inventory to the pressure change.
-            data["checkpoint_bytes"] = observed_checkpoint_size(self.store)
+        if source == "observer" and event == "disk-pressure":
+            # Staging, publication and removal hold this same sequence lock.
+            data["workspace_bytes"] = observed_workspace_size(self.work, attempt[0])
+            if attempt[0] == "A":
+                data["checkpoint_bytes"] = observed_checkpoint_size(self.store)
         line = encode(dict(n=len(rows), t=now, source=source, attempt=attempt,
                            event=event, data=data)) + b"\n"
         if self.size(attempt[0]) + len(line) > LIMIT["journal_bytes"]:
