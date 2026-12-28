@@ -43,7 +43,8 @@ unicode-width = { version = "0.2", default-features = false }
 [dev-dependencies]
 # Pause a reader between two statements to commit from another connection.
 rusqlite = { version = "0.44", default-features = false, features = ["hooks"] }
-rustix = { version = "1", features = ["pty"] }
+# Query the Linux page size before committing a 4 KiB tmpfs trial.
+rustix = { version = "1", features = ["param", "pty"] }
 
 # Fingerprint the running binary even in process tests. Unoptimized hashing
 # of several concurrent debug executables can exhaust the startup deadline.

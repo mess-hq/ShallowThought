@@ -114,5 +114,7 @@ fn both_tools_share_each_stream_down_to_the_last_byte() {
         assert_eq!(streams.mark(), (4096, 4096));
         assert_eq!(streams.stdout.truncated, extra_out != 0);
         assert_eq!(streams.stderr.truncated, extra_err != 0);
+        assert_eq!(streams.stdout.discarded, extra_out as u64);
+        assert_eq!(streams.stderr.discarded, extra_err as u64);
     }
 }

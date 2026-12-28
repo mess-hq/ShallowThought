@@ -97,6 +97,8 @@ impl Image {
         step.stdout = streams.stdout.bytes[mark.0..].to_vec();
         step.stderr = streams.stderr.bytes[mark.1..].to_vec();
         step.truncated = streams.truncated();
+        step.stdout_discarded = streams.stdout.discarded;
+        step.stderr_discarded = streams.stderr.discarded;
         step.cleanup_us = cleanup.elapsed().as_micros() as u64;
 
         if step.truncated {
@@ -160,7 +162,7 @@ fn release(
     host.row()?.step()?.spawned = Some(pid);
     // No release request is outstanding while a write can fail.
     host.persist()?;
-    let reading = watch.release(pid, socket.try_clone()?)?;
+    let reading = watch.release(pid, socket.try_clone()?, &host.row()?.step()?.before)?;
     let step = host.row()?.step()?;
     step.left = Some(budget.balance(&reading));
     step.released = Some(reading);

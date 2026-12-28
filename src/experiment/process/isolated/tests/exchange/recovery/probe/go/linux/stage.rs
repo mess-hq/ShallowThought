@@ -128,6 +128,7 @@ fn protect(root: &Path, set: bool) -> Result<()> {
 }
 
 fn identify(lab: &Path, distribution: &str) -> Result<(Candidate, Toolchain)> {
+    ensure(rustix::param::page_size() as u64 == PAGE)?;
     let root = lab.join("tools");
     protect(&root, false)?;
     let tools = Toolchain::open(&root)?;
@@ -147,6 +148,7 @@ fn identify(lab: &Path, distribution: &str) -> Result<(Candidate, Toolchain)> {
         arch: std::env::consts::ARCH.into(),
         distribution_sha256: distribution.into(),
         toolchain: tools.identity().into(),
+        importcfg: Product::of_bytes(tools.imports()?.as_bytes()),
         files: tools.inventory().clone(),
         policy: Policy::fixed(),
     };

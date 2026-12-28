@@ -318,7 +318,7 @@ fn a_different_input_build_or_owner_cannot_use_the_handle() {
         input_sha256: Some(&input_sha),
     };
     let linked = root.path().join("linked");
-    fs::write(&linked, b"link").unwrap();
+    fs::write(&linked, exercise::LINKED).unwrap();
     host.seal(&linked).unwrap();
     host.admit(request, Some(input)).unwrap();
     assert!(host.admit(request, Some(CONTROLS[1].1)).is_err());

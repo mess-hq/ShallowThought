@@ -27,6 +27,10 @@ impl Reading {
             && a.memory_events_local.oom_kill <= b.memory_events_local.oom_kill
     }
 
+    pub fn storage(&self) -> (u64, u64) {
+        (self.logical, self.usage.scratch_used)
+    }
+
     pub fn fresh(&self) -> bool {
         self.usage.empty()
             && self.usage.cpu_us == 0

@@ -10,7 +10,7 @@ mod timer;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -32,6 +32,11 @@ pub(super) fn preflight(lab: Option<&Path>, pin: Option<&str>) -> Result<String>
 
     if std::env::consts::ARCH != "aarch64" || rustix::process::geteuid().is_root() {
         println!("BLOCKED · ordinary Linux ARM64 user required");
+        return Err(Error::Lost);
+    }
+
+    if rustix::param::page_size() as u64 != PAGE {
+        println!("BLOCKED · private run scratch requires 4 KiB pages");
         return Err(Error::Lost);
     }
 
@@ -122,7 +127,7 @@ fn observe_reserved(dir: &Path, plan: Plan, trusted: &str) -> Result<String> {
         &serde_json::to_vec(&Guard::new(plan.clone())?)?,
     )?;
     let (mut pipe, peer) = UnixStream::pair()?;
-    let mut child = Command::new(host::UNSHARE)
+    let child = Command::new(host::UNSHARE)
         .args([
             "--user",
             "--map-root-user",
@@ -141,11 +146,31 @@ fn observe_reserved(dir: &Path, plan: Plan, trusted: &str) -> Result<String> {
         .stdin(Stdio::from(OwnedFd::from(peer)))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
-    let committed = serve(&mut pipe, writer, owner);
-    drop(pipe);
-    let exit = child.wait()?.code().filter(|_| committed.is_ok());
-    let report = Report::collect(dir, &plan, exit)?;
+        .spawn();
+
+    let witness = match child {
+        Ok(mut child) => {
+            let protocol_complete = serve(&mut pipe, writer, owner).is_ok();
+            drop(pipe);
+            let status = child.wait()?;
+            report::Witness {
+                status: status
+                    .code()
+                    .map(Exit::Code)
+                    .or_else(|| status.signal().map(Exit::Signal)),
+                protocol_complete,
+            }
+        }
+        Err(_) => {
+            drop(writer);
+            report::Witness {
+                status: None,
+                protocol_complete: false,
+            }
+        }
+    };
+
+    let report = Report::collect(dir, &plan, Some(witness))?;
     let bytes = serde_json::to_vec(&report)?;
     save(dir, FINAL, &bytes)?;
     let sha = digest(&bytes);

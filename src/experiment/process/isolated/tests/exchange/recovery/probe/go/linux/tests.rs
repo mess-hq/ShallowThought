@@ -243,10 +243,7 @@ impl Rig {
         let before = watch.before()?;
 
         if program == "link" {
-            trial.row()?.step()?.product = Some(Product {
-                bytes: 7,
-                sha256: digest(b"compile"),
-            });
+            trial.row()?.step()?.product = Some(Product::of_bytes(exercise::OBJECT));
         }
 
         trial.row()?.stage(program, &sha, before)?;

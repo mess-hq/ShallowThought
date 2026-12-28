@@ -38,7 +38,12 @@ fn successful_exchange_and_plausible_wrong_answer() {
         let record = Record::decode(receipt.raw.as_bytes()).unwrap();
         assert_eq!(record.mode, Mode::Simulated);
         assert_eq!(record.artifact_sha256, guard.artifact());
-        assert_eq!(receipt.diagnostics.scratch_bytes, Some([11, 7, 8][i]));
+        let inputs = guard.plan.candidate.inputs().0;
+        let products = (exercise::OBJECT.len() + exercise::LINKED.len()) as u64;
+        assert_eq!(
+            receipt.diagnostics.scratch_bytes,
+            Some([inputs + products, 7, 8][i])
+        );
         assert_eq!(record.cpu_ms, Some([91, 70, 70][i]));
         assert_eq!(record.peak_bytes, Some(4 << 20));
     }
@@ -83,7 +88,11 @@ fn only_a_clean_build_can_return_a_handle() {
 
         if status == Status::IoError {
             assert_eq!(record.stdout, b"compiler output");
-            assert_eq!(receipt.diagnostics.scratch_bytes, Some(7));
+            let inputs = report.guard.plan.candidate.inputs().0;
+            assert_eq!(
+                receipt.diagnostics.scratch_bytes,
+                Some(inputs + exercise::OBJECT.len() as u64)
+            );
         } else {
             assert_eq!(record.code, Some(2));
         }
@@ -273,7 +282,14 @@ fn a_failed_save_poisoning_the_guard_blocks_all_disposal_and_later_receipts() {
             .unwrap()
             .any(|entry| entry.unwrap().path().join("artifact").is_file())
     );
-    assert!(inspect(dir).unwrap().starts_with("HOLD"));
+    let summary = inspect(dir).unwrap();
+    assert_eq!(summary, inspect(dir).unwrap());
+    assert!(summary.starts_with("HOLD") && summary.contains("3/3 receipts"));
+    assert!(summary.contains("PASSED THE LISTED CONTROLS · 2/2"));
+    assert!(summary.contains("Cleanup unconfirmed"));
+    let saved: Guard = serde_json::from_slice(&read(&dir.join(PROGRESS)).unwrap()).unwrap();
+    let copy = serde_json::to_vec(&Report::collect(dir, &saved.plan, None).unwrap()).unwrap();
+    assert_eq!(summary, replay_file(&copy, &digest(&copy)).unwrap());
     let snapshot = Snapshot::inspect(dir).unwrap();
     assert_eq!(snapshot.current().unwrap().records.len(), 3);
     assert!(snapshot.current().unwrap().held());

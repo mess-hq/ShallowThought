@@ -13,11 +13,29 @@ pub(super) struct Product {
 }
 
 impl Product {
+    pub fn of_bytes(bytes: &[u8]) -> Self {
+        Self {
+            bytes: bytes.len() as u64,
+            sha256: digest(bytes),
+        }
+    }
+
+    pub fn valid_for(&self, name: &str) -> bool {
+        let minimum = match name {
+            toolchain::COMPILE => 68,
+            toolchain::LINK => 64,
+            "artifact" => 0,
+            _ => return false,
+        };
+
+        self.bytes > minimum && valid_hash(&self.sha256)
+    }
+
     pub fn archive(path: &Path) -> Result<Self> {
         let object = Self::of(path)?;
         let mut header = [0; 8];
         fs::File::open(path)?.read_exact(&mut header)?;
-        ensure(&header == b"!<arch>\n" && object.bytes > 68)?;
+        ensure(&header == b"!<arch>\n" && object.valid_for(toolchain::COMPILE))?;
         Ok(object)
     }
 
@@ -27,7 +45,7 @@ impl Product {
         fs::File::open(path)?.read_exact(&mut header)?;
         // ELF64, little endian, ET_EXEC or ET_DYN and EM_AARCH64.
         ensure(
-            image.bytes > 64
+            image.valid_for(toolchain::LINK)
                 && header[..7] == *b"\x7fELF\x02\x01\x01"
                 && matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
                 && u16::from_le_bytes([header[18], header[19]]) == 183,
@@ -66,6 +84,8 @@ pub(super) struct Step {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub truncated: bool,
+    pub stdout_discarded: u64,
+    pub stderr_discarded: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,11 +257,26 @@ impl Row {
         })
     }
 
+    /// Attribute late charges at an empty handoff to the following tool.
+    /// Keep that part visible, and round only when making v1 diagnostics.
+    pub fn charges(&self) -> impl Iterator<Item = (&Step, Option<u64>, u64)> {
+        let mut previous = 0;
+        self.steps.iter().map(move |step| {
+            let gap = step.before.usage.cpu_us.saturating_sub(previous);
+            let delta = step.after.as_ref().and_then(|after| {
+                let cpu = after.usage.cpu_us;
+                let charge = cpu.checked_sub(previous);
+                previous = cpu;
+                charge
+            });
+            (step, delta, gap)
+        })
+    }
+
     fn launches(&self) -> Result<Vec<Launch>> {
-        let mut cpu = 0;
         let mut launches = vec![];
 
-        for step in self.steps.iter().filter(|step| step.started) {
+        for (step, delta, _) in self.charges().filter(|(step, _, _)| step.started) {
             let after = &step.after.as_ref().ok_or(Error::Damaged)?.usage;
 
             let end = match step.reaped.ok_or(Error::Damaged)? {
@@ -255,10 +290,9 @@ impl Row {
                 reached: Some(true),
                 end,
                 cleanup_ms: step.cleanup_us / 1000,
-                cpu_ms: Some(after.cpu_us.checked_sub(cpu).ok_or(Error::Damaged)? / 1000),
+                cpu_ms: Some(delta.ok_or(Error::Damaged)? / 1000),
                 peak_bytes: Some(after.memory_peak),
             });
-            cpu = after.cpu_us;
         }
 
         Ok(launches)

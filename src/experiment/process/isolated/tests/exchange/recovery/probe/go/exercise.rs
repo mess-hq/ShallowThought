@@ -3,6 +3,10 @@
 
 use super::*;
 
+// Distinguish the inert products from the tools and each other.
+pub(super) const OBJECT: &[u8] = &[0x41; 128];
+pub(super) const LINKED: &[u8] = &[0x42; 256];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Double {
     Correct,
@@ -44,6 +48,7 @@ pub(super) fn plan(seed: &[u8]) -> Plan {
         kernel: "simulated".into(),
         arch: "aarch64".into(),
         instance_sha256: digest(b"simulated guest and lab"),
+        importcfg: Product::of_bytes(b"simulated import map"),
         distribution_sha256: digest(b"simulated distribution"),
         toolchain: toolchain::fingerprint(RELEASE, &tools).unwrap(),
         files: tools,
@@ -86,7 +91,11 @@ pub(super) fn capture(dir: &Path, double: Double) -> Result<Report> {
     let result = host.run(|host, input, _| attempt(host, input, double));
     drop(host);
     drop(writer);
-    Report::collect(dir, &plan, result.is_ok().then_some(0))
+    Report::collect(
+        dir,
+        &plan,
+        result.is_ok().then_some(report::Witness::SUCCESS),
+    )
 }
 
 pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) -> Result<()> {
@@ -99,6 +108,11 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
     row.applied = Some(applied);
     row.since_us = since_us;
     let mut reading = Reading::default();
+
+    if index == 0 {
+        (reading.logical, reading.usage.scratch_used) = host.guard.plan.candidate.inputs();
+    }
+
     let phase = tempfile::tempdir_in(host.dir)?;
 
     let programs: &[(i32, &str)] = match index {
@@ -173,6 +187,20 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
         reading.usage.wall_us += 500;
     }
 
+    finish(
+        host,
+        phase,
+        reading,
+        index == 1 && double == Double::LostBeforeReceipt,
+    )
+}
+
+fn finish(
+    host: &mut Host<'_>,
+    phase: tempfile::TempDir,
+    reading: Reading,
+    lost_receipt: bool,
+) -> Result<()> {
     let row = host.row()?;
     row.no_children = true;
     row.final_reading = Some(reading);
@@ -182,7 +210,7 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
     row.leaf_removed = true;
     row.unmounted = true;
     row.tree_removed = true;
-    let lost = row.stop == Some(Stop::Owner) || (index == 1 && double == Double::LostBeforeReceipt);
+    let lost = row.stop == Some(Stop::Owner) || lost_receipt;
     host.persist()?;
 
     if lost {
@@ -240,12 +268,18 @@ fn product(
 ) -> Result<()> {
     let step = host.row()?.step()?;
     let product = dir.join(&step.program);
-    let bytes = input.unwrap_or(&step.program).as_bytes();
+
+    let bytes = match step.program.as_str() {
+        "compile" => OBJECT,
+        "link" => LINKED,
+        _ => input.ok_or(Error::Damaged)?.as_bytes(),
+    };
+
     fs::write(&product, bytes)?;
     step.product = Some(Product::of(&product)?);
     step.reaped = Some(Exit::Code(0));
     reading.logical += bytes.len() as u64;
-    reading.usage.scratch_used += 4096;
+    reading.usage.scratch_used += PAGE;
     step.after = Some(reading.clone());
 
     if let Some(input) = input {

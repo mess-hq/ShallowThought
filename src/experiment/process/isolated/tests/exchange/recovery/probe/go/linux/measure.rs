@@ -40,7 +40,7 @@ impl Lab<'_> {
         trial.persist()?;
         ensure(matches)?;
         let scratch = boundary.root.join("scratch");
-        self.inputs(&scratch, input)?;
+        self.inputs(&scratch, input, &trial.guard.plan.candidate.importcfg)?;
         let surface = Leaf {
             boundary: &boundary,
             expected: &expected,
@@ -87,12 +87,13 @@ impl Lab<'_> {
         finish(trial, boundary, budget, final_reading, result)
     }
 
-    fn inputs(&self, scratch: &Path, input: Option<&str>) -> Result<()> {
+    fn inputs(&self, scratch: &Path, input: Option<&str>, config: &Product) -> Result<()> {
         if input.is_some() {
             File::create_new(scratch.join("scratch"))?;
         } else {
             ensure(self.tools.intact()?)?;
             let imports = self.tools.imports()?;
+            ensure(&Product::of_bytes(imports.as_bytes()) == config)?;
 
             for (name, bytes) in [(toolchain::SOURCE, TRIAL), (toolchain::IMPORTS, &imports)] {
                 let path = scratch.join(name);
@@ -206,7 +207,12 @@ impl Work<'_> {
                 Product::archive(&self.boundary.root.join("scratch").join(toolchain::OBJECT))?;
             let step = trial.row()?.step()?;
             ensure(step.product.as_ref() == Some(&object))?;
-            report::verify::launch(&self.budget, None, step)?;
+            let after = report::verify::launch(&self.budget, None, step)?;
+            ensure(after.storage() == before.storage())?;
+        } else if name == toolchain::COMPILE {
+            ensure(before.storage() == trial.guard.plan.candidate.inputs())?;
+        } else {
+            ensure(before.storage() == (0, 0))?;
         }
 
         trial.row()?.stage(name, sha, before)?;

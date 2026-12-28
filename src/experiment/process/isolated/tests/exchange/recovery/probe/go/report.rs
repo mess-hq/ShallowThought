@@ -1,68 +1,26 @@
 //! Portable verification. A successful exit belongs to the observer, never
 //! to the last saved guard prefix. Only the checker judges the answers.
 
+mod audit;
 pub(super) mod verify;
 
 use std::fmt::Write as _;
 
 use super::*;
-use recovery::history::{Check, History};
+use audit::Audit;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Audit {
-    attempts: Vec<String>,
-    groups: Vec<Vec<i32>>,
-    receipts: Vec<String>,
-    unresolved: Option<String>,
-    bundle: Option<String>,
-    disposal: Option<Disposal>,
-    cleanup: Option<bool>,
+pub(super) struct Witness {
+    pub status: Option<Exit>,
+    pub protocol_complete: bool,
 }
 
-impl Audit {
-    fn from(check: &Check, guard: &Guard) -> Result<Self> {
-        ensure(
-            check.frozen() == guard.manifest
-                && check.owner == 1
-                && check.home == hash(&guard.plan)?.as_bytes()
-                && check.deadline_ms == guard.plan.deadline_ms
-                && check.probe.is_none()
-                && !check.cleared,
-        )?;
-        Ok(Self {
-            attempts: check.ids.clone(),
-            groups: check.groups.clone(),
-            receipts: check.records.iter().map(hash).collect::<Result<_>>()?,
-            unresolved: check.unresolved().map(str::to_owned),
-            bundle: check.bundle.as_ref().map(|(s, _)| digest(s.as_bytes())),
-            disposal: check.disposal,
-            cleanup: check.cleanup,
-        })
-    }
-
-    fn cold(dir: &Path, guard: &Guard) -> Result<Self> {
-        let snapshot = Snapshot::inspect(dir)?;
-        ensure(!snapshot.damaged && snapshot.history.checks.len() == 1)?;
-        Self::from(snapshot.current().ok_or(Error::Damaged)?, guard)
-    }
-
-    fn trace(&self) -> String {
-        let mut out = String::new();
-
-        for (index, name) in ["build", ZERO, ONE].into_iter().enumerate() {
-            let status = match (self.receipts.get(index), self.groups.get(index)) {
-                (Some(_), _) => "receipt verified",
-                (None, Some(_)) => "no receipt · charge possible",
-                _ => "unstarted",
-            };
-
-            let groups = self.groups.get(index).map_or(0, Vec::len);
-            writeln!(out, "{name} · {groups} Started · {status}").unwrap();
-        }
-
-        out
-    }
+impl Witness {
+    pub const SUCCESS: Self = Self {
+        status: Some(Exit::Code(0)),
+        protocol_complete: true,
+    };
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,12 +28,12 @@ impl Audit {
 pub(super) struct Report {
     pub guard: Guard,
     cold: [Audit; 2],
-    pub exit: Option<i32>,
+    pub witness: Option<Witness>,
     pub confirmation: Option<String>,
 }
 
 impl Report {
-    pub fn collect(dir: &Path, plan: &Plan, exit: Option<i32>) -> Result<Self> {
+    pub fn collect(dir: &Path, plan: &Plan, witness: Option<Witness>) -> Result<Self> {
         let guard: Guard = serde_json::from_slice(&read(&dir.join(PROGRESS))?)?;
         ensure(&guard.plan == plan && guard.manifest == plan.manifest()?)?;
         let first = Audit::cold(dir, &guard)?;
@@ -84,11 +42,11 @@ impl Report {
         let mut report = Self {
             guard,
             cold: [first, second],
-            exit,
+            witness,
             confirmation: None,
         };
 
-        if exit == Some(0) {
+        if witness == Some(Witness::SUCCESS) {
             report.confirmation = Some(report.binding()?);
         }
 
@@ -139,22 +97,7 @@ impl Report {
             )
             .unwrap();
         } else {
-            let cleanup = self.cold[0].cleanup == Some(true)
-                && guard.cleaned
-                && guard.rows.iter().all(Row::disposed)
-                && self.cold[0].disposal == guard.disposal
-                && matches!(
-                    guard.disposal,
-                    Some(Disposal::Released | Disposal::NoArtifact)
-                );
-            let exit = self.exit == Some(0) && self.confirmation.as_ref() == Some(&self.binding()?);
-            writeln!(
-                out,
-                "Cleanup {} · guard exit {} · preserve the directory · no retry",
-                if cleanup { "recorded" } else { "unconfirmed" },
-                if exit { "recorded" } else { "unconfirmed" },
-            )
-            .unwrap();
+            self.describe_hold(&mut out)?;
         }
 
         out.push_str("Saved evaluator execution remains on hold.\n");
@@ -162,80 +105,80 @@ impl Report {
     }
 
     pub(super) fn binding(&self) -> Result<String> {
-        hash(&("linux-go-guard-exit-v1", &self.guard, &self.cold, self.exit))
+        hash(&(
+            "linux-go-guard-exit-v1",
+            &self.guard,
+            &self.cold,
+            self.witness,
+        ))
     }
 
     fn verified(&self) -> Result<bool> {
-        if self.exit != Some(0)
-            || self.confirmation.as_ref() != Some(&self.binding()?)
-            || self.cold[0] != self.cold[1]
-            || !self.reconstruct().is_ok_and(|a| self.cold[0] == a)
-        {
-            return Ok(false);
-        }
-
-        Ok(verify::exchange(&self.guard).is_ok())
+        Ok(self.confirmed()?
+            && self.cold[0].confirms(&self.guard)
+            && verify::exchange(&self.guard).is_ok())
     }
 
-    fn reconstruct(&self) -> Result<Audit> {
+    fn confirmed(&self) -> Result<bool> {
+        Ok(self.witness == Some(Witness::SUCCESS)
+            && self.confirmation.as_ref() == Some(&self.binding()?))
+    }
+
+    fn describe_hold(&self, out: &mut String) -> Result<()> {
+        let cleanup = self.cold[0].confirms(&self.guard);
+        let exit = self.confirmed()?;
+        writeln!(
+            out,
+            "Cleanup {} · guard exit {} · preserve the directory · no retry",
+            if cleanup { "recorded" } else { "unconfirmed" },
+            if exit { "recorded" } else { "unconfirmed" },
+        )
+        .unwrap();
+
+        if let Some(witness) = self.witness {
+            let status = match witness.status {
+                Some(Exit::Code(code)) => format!("exit {code}"),
+                Some(Exit::Signal(signal)) => format!("signal {signal}"),
+                None => "spawn failed".into(),
+            };
+
+            let protocol = if witness.protocol_complete {
+                "complete"
+            } else {
+                "incomplete"
+            };
+
+            writeln!(out, "Observer saw {status} · protocol {protocol}").unwrap();
+        }
+
+        writeln!(out, "Last guard stage · {}", self.last_stage()).unwrap();
+        Ok(())
+    }
+
+    // A closed vocabulary keeps paths and unverified strings out of the
+    // console. Report the last durable stage, never guess the failing syscall.
+    fn last_stage(&self) -> &'static str {
         let guard = &self.guard;
-        let mut history = History::default();
-        history.apply(
-            1,
-            Fact::Claim {
-                manifest: guard.manifest.clone(),
-                home: hash(&guard.plan)?.into_bytes(),
-                deadline_ms: guard.plan.deadline_ms,
-            },
-        )?;
 
-        for row in &guard.rows {
-            history.apply(2, Fact::Dispatch(row.attempt.clone()))?;
-
-            for group in row.groups() {
-                history.apply(2, Fact::Started(group))?;
-            }
-
-            if let Some(receipt) = &row.receipt {
-                history.apply(2, Fact::Received(Box::new(receipt.clone())))?;
-            }
+        match guard.rows.last() {
+            None => "guard admission",
+            Some(row) if row.applied.is_none() => "boundary setup",
+            Some(row) if row.steps.is_empty() => "input staging",
+            Some(row) if !row.disposed() => "workload or boundary cleanup",
+            Some(row) if row.receipt.is_none() => "receipt",
+            _ if guard.bundle.is_none() => "bundle",
+            _ if !guard.cleaned => "artifact disposal or cleanup",
+            _ => "final verification",
         }
-
-        if let Some(raw) = &guard.bundle {
-            history.apply(2, Fact::Bundle(raw.clone()))?;
-        }
-
-        if let Some(disposal) = guard.disposal {
-            history.apply(2, Fact::Disposal(disposal))?;
-        }
-
-        if guard.cleaned {
-            history.apply(2, Fact::Cleaned(true))?;
-        }
-
-        Audit::from(history.checks.first().ok_or(Error::Damaged)?, guard)
     }
 
     fn checker(&self) -> Result<(bool, String)> {
         let guard = &self.guard;
         ensure(guard.manifest == guard.plan.manifest()?)?;
-        let Some(raw) = &guard.bundle else {
+        let Some(checked) = self.cold[0].replay(guard)? else {
             return Ok((false, "no complete bundle".into()));
         };
 
-        // Rebuild from the exact receipts as well as replaying the copy.
-        let evidence = Evidence::from_frozen(&guard.manifest)?;
-        let mut rows = guard.rows.iter();
-        let (expected, _) = evidence.submit(&mut Ledger::default(), |request, _| {
-            let row = rows.next().ok_or(Error::Damaged)?;
-            let receipt = row.receipt.as_ref().ok_or(Error::Damaged)?;
-            ensure(
-                row.attempt == request.attempt && receipt.sha256 == digest(receipt.raw.as_bytes()),
-            )?;
-            Ok::<_, Error>(receipt.delivery())
-        })?;
-        ensure(expected == raw.as_bytes() && rows.next().is_none())?;
-        let checked = replay(&expected, &digest(&expected))?;
         let finding = checked.findings.first().ok_or(Error::Damaged)?;
         let matched = finding
             .judgments
@@ -250,7 +193,7 @@ impl Report {
         let mut verdict = format!("{decision} · {matched}/2{why}");
 
         for (index, (case, input, _)) in CONTROLS.iter().enumerate() {
-            let Some(receipt) = guard.rows.get(index + 1).and_then(|r| r.receipt.as_ref()) else {
+            let Some(receipt) = self.cold[0].receipts.get(index + 1) else {
                 continue;
             };
             let record = Record::decode(receipt.raw.as_bytes()).map_err(|_| Error::Damaged)?;
@@ -276,8 +219,17 @@ impl Report {
 }
 
 fn describe(out: &mut String, row: &Row, policy: &Policy, index: usize) {
-    for step in &row.steps {
-        let (Some(left), Some(end)) = (&step.left, &step.after) else {
+    for (step, delta, gap) in row.charges() {
+        if step.truncated {
+            writeln!(
+                out,
+                "  Observed overage · {} B stdout / {} B stderr",
+                step.stdout_discarded, step.stderr_discarded
+            )
+            .unwrap();
+        }
+
+        let (Some(left), Some(end), Some(delta)) = (&step.left, &step.after, delta) else {
             continue;
         };
 
@@ -286,8 +238,7 @@ fn describe(out: &mut String, row: &Row, policy: &Policy, index: usize) {
             _ => "unknown image",
         };
 
-        let delta = end.usage.cpu_us.saturating_sub(step.before.usage.cpu_us);
-        writeln!(out, "  {name} · {} µs CPU / {} µs wall / {} B writable left at release · {delta} µs step · {} µs cumulative · {} µs throttled · {} B peak · {} B logical / {} B allocated",
+        writeln!(out, "  {name} · {} µs CPU / {} µs wall / {} B writable left at release · {delta} µs step including {gap} µs handoff · {} µs cumulative · {} µs throttled · {} B peak · {} B logical / {} B allocated",
             left.cpu_us, left.wall_us, left.writable, end.usage.cpu_us, end.throttled_us,
             end.usage.memory_peak, end.logical, end.usage.scratch_used).unwrap();
     }

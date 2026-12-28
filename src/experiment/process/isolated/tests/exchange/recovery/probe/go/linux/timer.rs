@@ -66,7 +66,7 @@ impl Surface for Leaf<'_> {
 
 enum Action {
     Before,
-    Release(i32, UnixStream),
+    Release(i32, UnixStream, (u64, u64)),
     Drained,
     Halt(Stop),
 }
@@ -83,8 +83,8 @@ impl Watch {
         self.issue(Action::Before)
     }
 
-    pub fn release(&self, pid: i32, gate: UnixStream) -> Result<Reading> {
-        self.issue(Action::Release(pid, gate))
+    pub fn release(&self, pid: i32, gate: UnixStream, before: &Reading) -> Result<Reading> {
+        self.issue(Action::Release(pid, gate, before.storage()))
     }
 
     pub fn drained(&self) -> Result<Reading> {
@@ -166,7 +166,7 @@ impl Timer<'_> {
                 });
             }
 
-            if let Some(Action::Release(pid, _)) = action
+            if let Some(Action::Release(pid, ..)) = action
                 && !self.surface.verify(*pid)
             {
                 return Err(Stop::Counters);
@@ -234,7 +234,9 @@ impl Timer<'_> {
 
 fn respond(action: Action, current: &Reading) -> std::result::Result<(), Stop> {
     match action {
-        Action::Release(pid, gate) if current.usage.live(pid) => {
+        Action::Release(pid, gate, storage)
+            if current.usage.live(pid) && current.storage() == storage =>
+        {
             let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
 
             if send(&gate, b"+", flags) == Ok(1) {

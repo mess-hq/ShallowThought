@@ -93,46 +93,39 @@ pub(in super::super) fn attempt(
     )?;
 
     if index == 0 {
-        let source = &row.steps[0].before;
+        let compiler = &row.steps[0];
+        let linker = &row.steps[1];
+        let object = compiler.product.as_ref().ok_or(Error::Damaged)?;
         return ensure(
             row.input_sha256.is_none()
-                && (plan.mode == Mode::Simulated
-                    || source.logical > TRIAL.len() as u64 && source.usage.scratch_used >= 8192)
-                && last.logical >= build_bytes(row)?,
+                && compiler.before.storage() == plan.candidate.inputs()
+                && linker.object_sha256.as_ref() == Some(&object.sha256),
         );
     }
 
     let input = CONTROLS.get(index - 1).ok_or(Error::Damaged)?.1.as_bytes();
     let scratch = row.steps[0].product.as_ref().ok_or(Error::Damaged)?;
     ensure(
-        row.steps[0].before.logical == 0
-            && row.steps[0].before.usage.scratch_used == 0
+        row.steps[0].before.storage() == (0, 0)
             && scratch.sha256 == digest(input)
             && scratch.bytes == input.len() as u64
             && last.logical == scratch.bytes
-            && last.usage.scratch_used == 4096
+            && last.usage.scratch_used == PAGE
             && row.input_sha256.as_ref() == Some(&scratch.sha256),
     )
 }
 
-fn build_bytes(row: &Row) -> Result<u64> {
-    let [a, b] = &row.steps[..] else {
-        return Err(Error::Damaged);
-    };
-    let first = a.product.as_ref().ok_or(Error::Damaged)?;
-    let second = b.product.as_ref().ok_or(Error::Damaged)?;
-    let after = a.after.as_ref().ok_or(Error::Damaged)?;
-    ensure(
-        a.before.logical.checked_add(first.bytes) == Some(after.logical)
-            && b.object_sha256.as_ref() == Some(&first.sha256)
-            && b.before.logical.checked_add(second.bytes)
-                == row.final_reading.as_ref().map(|s| s.logical)
-            && after.logical == b.before.logical
-            && after.usage.scratch_used == b.before.usage.scratch_used
-            && after.usage.scratch_used > 0
-            && b.before.usage.cpu_us >= after.usage.cpu_us,
-    )?;
-    first.bytes.checked_add(second.bytes).ok_or(Error::Damaged)
+// At a quiescent checkpoint the inputs and preceding products remain.
+// Every nonempty output must own at least a page. An executable may
+// contain sparse padding, so its logical extent is an upper bound on pages.
+fn retained(start: &Reading, end: &Reading, product: &Product) -> bool {
+    let first = start.usage.scratch_used;
+    let last = end.usage.scratch_used;
+    let pages = last.saturating_sub(first) / PAGE;
+    first.is_multiple_of(PAGE)
+        && last.is_multiple_of(PAGE)
+        && (1..=product.bytes.div_ceil(PAGE)).contains(&pages)
+        && start.logical.checked_add(product.bytes) == Some(end.logical)
 }
 
 pub(in super::super) fn launch<'a>(
@@ -151,9 +144,11 @@ pub(in super::super) fn launch<'a>(
             && step.started
             && step.reaped == Some(Exit::Code(0))
             && !step.truncated
-            && product.bytes > 0
-            && valid_hash(&product.sha256)
-            && (previous.is_some() || start.fresh())
+            && step.stdout_discarded == 0
+            && step.stderr_discarded == 0
+            && product.valid_for(&step.program)
+            && retained(start, end, product)
+            && previous.map_or_else(|| start.fresh(), |p| p.storage() == start.storage())
             && start.usage.empty()
             && release.usage.live(pid)
             && end.usage.empty()
@@ -161,8 +156,7 @@ pub(in super::super) fn launch<'a>(
             && end.usage.memory_peak > 0
             && end.usage.wall_us > release.usage.wall_us
             && step.cleanup_us <= end.usage.wall_us.saturating_sub(release.usage.wall_us)
-            && start.logical == release.logical
-            && start.usage.scratch_used == release.usage.scratch_used
+            && start.storage() == release.storage()
             && budget.check(previous, Some(start), true, false).is_ok()
             && budget
                 .check(Some(start), Some(release), true, false)

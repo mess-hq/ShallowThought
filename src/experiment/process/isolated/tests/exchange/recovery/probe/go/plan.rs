@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::experiment::process::isolated::tests::{at_least_one, pins};
 
+pub(super) const PAGE: u64 = 4096;
 pub(super) const RELEASE: &str = "go1.27.4-linux-arm64";
 pub(super) const SOURCE_SHA: &str =
     "9f3b419baa1ff79f2f1c3caa93e7a93c85c55d2fbd238268513286bdcffec2c5";
@@ -48,6 +49,7 @@ pub(super) struct Policy {
     pub cpu_max: String,
     pub tick_us: u64,
     pub inodes: u64,
+    pub page_bytes: u64,
     pub swap: u64,
 }
 
@@ -71,13 +73,14 @@ impl Policy {
             preparation: LIST.map(str::to_owned).into(),
             preparation_environment: setup_environment("<preparation>"),
             build: limits(60_000, 30_000, 1 << 30, 32 << 20, 4096),
-            run: limits(30_000, 500, 64 << 20, 4096, 256),
+            run: limits(30_000, 500, 64 << 20, PAGE, 256),
             outer_us: 180_000_000,
             headroom: 2 << 30,
             tasks: 32,
             cpu_max: "100000 100000".into(),
             tick_us: 5_000,
             inodes: 32,
+            page_bytes: PAGE,
             swap: 0,
         }
     }
@@ -108,6 +111,7 @@ pub(super) struct Candidate {
     pub instance_sha256: String,
     pub distribution_sha256: String,
     pub toolchain: String,
+    pub importcfg: Product,
     pub files: BTreeMap<PathBuf, String>,
     pub policy: Policy,
 }
@@ -144,12 +148,26 @@ impl Candidate {
             .iter()
             .all(|name| self.files.contains_key(Path::new(name)))
             && self.policy == Policy::fixed()
+            && valid_hash(&self.importcfg.sha256)
+            && (1..self.policy.build.scratch_bytes.get()).contains(&self.importcfg.bytes)
+            && self.inputs().1 < self.policy.build.scratch_bytes.get()
             && digest(TRIAL.as_bytes()) == SOURCE_SHA
             && pins::reviewed()
                 .fixtures
                 .get("trial.go")
                 .map(String::as_str)
                 == Some(SOURCE_SHA)
+    }
+
+    /// The source and import map are separate, densely written files.
+    /// Count their pages separately, including the last partial pages.
+    pub fn inputs(&self) -> (u64, u64) {
+        let source = TRIAL.len() as u64;
+        let imports = self.importcfg.bytes;
+        (
+            source + imports,
+            (source.div_ceil(PAGE) + imports.div_ceil(PAGE)) * PAGE,
+        )
     }
 }
 

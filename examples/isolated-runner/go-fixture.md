@@ -28,7 +28,9 @@ execs, three durable receipts, one reused digest and 2/2 matches. It
 starts zero workload helpers. A separate double says `holds` for zero
 and cites `n`. The checker rejects that answer, giving 1/2. The other
 readers still show the macOS pass and Rust v1 **BLOCKED**, v2 **HOLD**,
-v3 **DEMONSTRATED**. The examples discard temporary doubles.
+v3 **DEMONSTRATED**. The examples discard temporary doubles. The
+portable test also starts two fresh readers of a copied record after
+removing its original directory. Neither launches a workload.
 
 The Linux-only pipe tests use the Rust test image. Across eight scenarios
 expect eight SQLite owner helpers and eleven gated child spawns, nine of
@@ -67,8 +69,13 @@ Review the [policy](../../src/experiment/process/isolated/tests/exchange/recover
 and the complete tool inventory before selecting anything. The outer
 deadline is 180 s. The guard counts handoff time, native cumulative
 `usage_usec`, throttling separately, one memory peak and both logical
-and allocated scratch including the archive. One CPU of bandwidth
-(100,000 µs per 100,000 µs) and `GOMAXPROCS=1` limit parallelism.
+and allocated scratch including the archive. Each tool's CPU charge
+includes any usage posted since the previous exit. The summary shows
+that handoff portion separately. Stable readings preserve the source
+and import map and add at least one 4 KiB page per nonempty product.
+On truncation each stream retains its prefix and reports how many
+excess bytes were actually read. One CPU of bandwidth (100,000 µs
+per 100,000 µs) and `GOMAXPROCS=1` limit parallelism.
 The 32-task cap leaves room for runtime and system threads. The guard
 checks one intended process separately. Swap is off. A 5 ms sampler
 bounds polling cost but can overshoot. Final counters still have to pass.
@@ -172,7 +179,7 @@ python3 -IB -m json.tool "$mac/candidate.json"
 uses only that distribution to run offline `go list -export` with a
 new cache. It creates read-only `tools` with the two programs, version
 and prebuilt standard library. Its candidate includes the distribution,
-every file digest, target, Rust executable, revision, flags, both
+every file digest, import map size and digest, target, Rust executable, revision, flags, both
 environments and ceilings. A digest binds the guest machine ID and
 original lab directory without publishing either. Keep that directory
 in place. Compare the console, Mac digest, staged hashes, archive
@@ -280,7 +287,10 @@ read-only. Once the owner and guard have exited, use only the
 `inspect` command below from the guest repository root. Preserve all
 files, including partial writes, the sole journal, prior tool tree and
 the spent marker. No digest from a copied file can replace the console
-witness. A missing exit or missing receipt stays **HOLD**. An unresolved
+witness. A missing exit or missing receipt stays **HOLD**. Inspection
+can recover a committed checker verdict even when the corresponding
+guard save or acknowledgment failed. A damaged journal leaves work
+beyond its verified prefix unknown. An unresolved
 service, leaf, mount or private file requires a human cleanup decision.
 
 ```bash
@@ -346,7 +356,8 @@ assert plan["approved_sha256"] == sys.argv[2]
 assert plan["selection"]["observation"] == sys.argv[3]
 assert plan == guard["plan"] and guard == report["guard"]
 assert report["cold"][0] == report["cold"][1]
-assert report["exit"] == 0 and guard["cleaned"]
+assert report["witness"] == {"status": {"Code": 0}, "protocol_complete": True}
+assert guard["cleaned"]
 PY
 examples/isolated-runner/go-fixture.sh replay "$file" "$trusted" > "$mac/mac-read"
 cmp "$mac/mac-read" "$mac/verified/read-1"
