@@ -193,34 +193,51 @@ class StoragePeak(unittest.TestCase):
             self.recover(root, 0)
 
     def test_interrupted_draft_without_a_receipt_has_no_storage_allowance(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            book = Journal.create(root, "msb-mac", "success")
-            startup(book, "success")
-            runtime = Double(book)
-            original = runtime.observe
+        for before in (False, True):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as temp:
+                self.lose_draft(Path(temp), before)
 
-            def lose_receipt(attempt, event, **data):
-                if event == "scratch-write":
-                    raise OSError("lost scratch receipt")
-                return original(attempt, event, **data)
+    def lose_draft(self, root, before):
+        book = Journal.create(root, "msb-mac", "success")
+        startup(book, "success")
+        runtime = Double(book)
+        original = runtime.observe
 
-            failure = self.assertRaisesRegex(OSError, "lost scratch receipt")
-            with patch.object(runtime, "observe", lose_receipt), failure:
-                runtime.enter("A1")
-            runtime.capture("A1", 7)
-            runtime.usage("A1", 7)
-            pressure = 2**33 + 1 - 65536 - length(book.work / "A1")
+        def lose_receipt(attempt, event, **data):
+            if event == "scratch-write":
+                raise OSError("lost scratch receipt")
+            return original(attempt, event, **data)
+
+        pressure = 2**33 + 1 - 65536 - 24
+        if before:
+            runtime.observe("A1", "disk-pressure", bytes=pressure)
+        failure = self.assertRaisesRegex(OSError, "lost scratch receipt")
+        with patch.object(runtime, "observe", lose_receipt), failure:
+            runtime.enter("A1")
+        runtime.capture("A1", 7)
+        runtime.usage("A1", 7)
+        self.assertEqual(length(book.work / "A1"), 24)
+        if not before:
             Double(Journal(root)).observe("A1", "disk-pressure", bytes=pressure)
-            Double(Journal(root)).observe("A1", "disk-pressure", bytes=0)
-            self.assertEqual(Owner(root).status()["A"]["account"]["storage_peak"], 2**33 + 1)
-            self.assertIsNone(Owner(root).status()["A"]["remaining"]["storage_bytes"])
-            # A late receipt cannot establish the workspace size during the gap.
-            runtime.observe("A1", "scratch-write", bytes=11)
-            self.assertIsNone(Owner(root).status()["A"]["remaining"]["storage_bytes"])
-            with self.assertRaisesRegex(ValueError, "invalid storage"):
-                Owner(root).checkpoint()
-            self.assertFalse(book.has("A1", "approve"))
+        self.held_peak(book, "A1", 2**33 + 1)
+        Double(Journal(root)).observe("A1", "disk-pressure", bytes=0)
+        self.held_peak(book, "A1", 2**33 + 1)
+        # A late receipt cannot establish the workspace size during the gap.
+        runtime.observe("A1", "scratch-write", bytes=11)
+        self.held_peak(book, "A1", 2**33 + 1)
+        with self.assertRaisesRegex(ValueError, "invalid storage"):
+            Owner(root).checkpoint()
+        self.assertFalse(book.has("A1", "approve"))
+
+    def held_peak(self, book, attempt, peak):
+        before = files(book.root)
+        for _ in range(2):
+            view = Owner(book.root).status()[attempt[0]]
+            self.assertEqual(view["account"]["storage_peak"], peak)
+            self.assertIsNone(view["remaining"]["storage_bytes"])
+            self.assertEqual(view["reservations"], [attempt])
+            self.assertIsNone(view["accepted"])
+        self.assertEqual(files(book.root), before)
 
     def test_missing_or_late_staging_receipt_never_authorizes_work_or_acceptance(self):
         for attempt, late, over in product(("A1", "A2", "B1"), (False, True), (False, True)):
@@ -228,14 +245,20 @@ class StoragePeak(unittest.TestCase):
             with case, tempfile.TemporaryDirectory() as temp:
                 self.interrupt_staging(Path(temp), attempt, late, over)
 
-    def interrupt_staging(self, root, attempt, late, over):
+    def lose_staging(self, root, attempt, before=False):
         if attempt == "A2":
             book = self.first(root)
+            if before:
+                book = self.interrupt(root, "rename")
             retire_first(book, "success")
         else:
             book = Journal.create(root, "msb-mac", "success")
             if attempt == "A1":
                 Owner(root).start("B1")
+        if before:
+            required = {"A1": 24, "A2": 20, "B1": 13}[attempt]
+            amount = 2**33 - 65536 - length(book.store) - required
+            Double(book).observe(attempt, "disk-pressure", bytes=amount)
         owner = Owner(root)
         receipt = {}
 
@@ -250,7 +273,10 @@ class StoragePeak(unittest.TestCase):
                 owner.resume(authority(book))
             else:
                 owner.start(attempt)
+        return book, receipt
 
+    def interrupt_staging(self, root, attempt, late, over):
+        book, receipt = self.lose_staging(root, attempt)
         runtime = Double(Journal(root))
         if over:
             size = length(book.work / attempt) + length(book.store)
@@ -275,6 +301,100 @@ class StoragePeak(unittest.TestCase):
         self.assertTrue(book.has(attempt, "removed", "observer"))
         self.assertFalse(book.has(attempt, "release", "action"))
         self.assertFalse(book.has(attempt, "accepted"))
+
+    def test_pressure_spanning_unconfirmed_staging_and_cleanup(self):
+        cases = product(("A1", "A2", "B1"), ("before", "limit", "over"), (False, True))
+        for attempt, timing, poll in cases:
+            case = self.subTest(attempt=attempt, timing=timing, poll=poll)
+            with case, tempfile.TemporaryDirectory() as temp:
+                self.held_pressure(Path(temp), attempt, timing, poll)
+
+    def held_pressure(self, root, attempt, timing, poll):
+        book, receipt = self.lose_staging(root, attempt, timing == "before")
+        runtime = Double(Journal(root))
+        target = 2**33 + int(timing == "over")
+        base = 65536 + length(book.store)
+        staged = length(book.work / attempt)
+        if timing != "before":
+            amount = target - base - (24 if attempt == "A1" else staged)
+            runtime.observe(attempt, "disk-pressure", bytes=amount)
+        pressure = book.last(attempt, "disk-pressure", "observer")["bytes"]
+        if poll:
+            self.held_peak(book, attempt, base + staged + pressure)
+        runtime.receipt(attempt)
+        if attempt == "A1":
+            with self.assertRaisesRegex(ValueError, "invalid storage"):
+                save(book, "success")
+            self.assertEqual(base + length(book.work / attempt) + pressure, target)
+            if timing != "before":
+                self.assertEqual(totals(book.events(), "A")["storage_peak"], target)
+            if poll:
+                self.held_peak(book, attempt, target)
+            retire_first(book, "success")
+            self.assertFalse(requests(book, "success")[1])
+            self.assertFalse(book.has("A2", "dispatch", "action"))
+        else:
+            finish(book, attempt, "success")
+        self.assertFalse((book.work / attempt).exists())
+        removed = book.last(attempt, "removed", "observer")["bytes"]
+        self.assertEqual(base + removed + pressure, target)
+        self.assertEqual(totals(Journal(root).events(), attempt[0])["storage_peak"], target)
+        if poll:
+            self.held_peak(book, attempt, target)
+        runtime.observe(attempt, "disk-pressure", bytes=0)
+        self.held_peak(book, attempt, target)
+        # The delayed receipt is evidence of the original files, never a new write.
+        runtime.observe(attempt, "disk-pressure", bytes=target - base)
+        runtime.observe(attempt, "staged", **receipt)
+        runtime.observe(attempt, "disk-pressure", bytes=0)
+        self.held_peak(book, attempt, target)
+        self.assertFalse(book.has(attempt, "release", "action"))
+
+    def test_unconfirmed_removal_never_adds_absent_files_to_later_pressure(self):
+        for delta in (0, 1):
+            with self.subTest(delta=delta), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.first(root)
+                book = self.interrupt(root, "rename")
+                retire_first(book, "removal-lost")
+                self.assertFalse((book.work / "A1").exists())
+                target = 2**33 + delta
+                amount = target - 65536 - length(book.store)
+                Double(book).observe("A1", "disk-pressure", bytes=amount)
+                self.held_peak(book, "A1", target)
+                used = Owner(root).status()["A"]["account"]
+                self.assertEqual((used["workspace_bytes"], used["removed_bytes"]), (24, 0))
+                Double(book).observe("A1", "disk-pressure", bytes=0)
+                self.held_peak(book, "A1", target)
+                self.assertFalse(requests(book, "success")[1])
+                self.assertFalse(book.has("A2", "dispatch", "action"))
+
+    def test_incomplete_inventory_cannot_authorize_removal_or_release(self):
+        for size in ({}, {"owned": None}, {"owned": False}, {"owned": -1}, {"owned": 24.0}):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                book = self.first(root)
+                runtime = Double(book)
+                runtime.witness("before")
+                self.assertEqual(Owner(root).retire("A1"), "stop")
+                runtime.exit("A1", None, 8)
+                runtime.empty("A1")
+                runtime.usage("A1", 2, final=True, at=9)
+                runtime.observe("A1", "reclaimable", identity=runtime.identity("A1"),
+                                mounts=0, **size)
+                peak = 65536 + length(book.store) + length(book.work / "A1")
+                self.held_peak(book, "A1", peak)
+                self.assertEqual(Owner(root).retire("A1"), "storage")
+                self.assertFalse(book.has("A1", "remove", "action"))
+                # A valid inventory can authorize removal without repairing the gap.
+                runtime.storage("A1")
+                self.assertEqual(Owner(root).retire("A1"), "budget")
+                self.assertTrue(book.has("A1", "removed", "observer"))
+                self.assertFalse(book.has("A1", "release", "action"))
+                runtime.witness("after")
+                self.held_peak(book, "A1", peak)
+                self.assertFalse(requests(book, "success")[1])
+                self.assertFalse(book.has("A2", "dispatch", "action"))
 
     def test_first_pressure_decrease_after_a_cut_charges_the_previous_level(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -313,6 +433,13 @@ class StoragePeak(unittest.TestCase):
         if change in ("limit", "over"):
             peak = Owner(root).status()["A"]["account"]["storage_peak"]
             self.assertEqual(peak, 2**33 + int(change == "over"))
+        if change == "over":
+            before = files(root)
+            for _ in range(2):
+                view = Owner(root).status()["A"]
+                self.assertEqual((view["state"], view["reservations"]), ("Unknown", ["A2"]))
+                self.assertEqual(view["next"], "hold budget")
+            self.assertEqual(files(root), before)
 
     def test_pressure_decrease_cannot_cancel_or_enlarge_a_valid_reservation(self):
         timings = ("before", "after-intent", "at-lock", "never", "less", "insufficient", "clock")

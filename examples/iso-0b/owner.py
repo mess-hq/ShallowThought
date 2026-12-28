@@ -1,7 +1,7 @@
 """Decisions reconstructed from the host journal. Actions are never receipts."""
 
 import checkpoint
-from account import allowance, checked, fits, storage_blocked, totals
+from account import allowance, checked, fits, include_workspace_peak, storage_blocked, totals
 from doubles import Double, sentinel
 from journal import FIXTURE, LIMIT, Changed, Full, Journal, digest, encode, frozen, require
 from receipts import Receipts
@@ -313,6 +313,8 @@ class Owner:
                         available = True
                 except (OSError, ValueError):
                     pass
+            else:
+                include_workspace_peak(used, self.book, agent)
             released = current.owner.get("released")
             if current.confirmed():
                 state = "Confirmed"
@@ -327,9 +329,10 @@ class Owner:
                     lost = "scratch" if available else "step-1"
                 else:
                     lost = "step-2" if agent == "A" else "B-done"
+            hold = current.owner.get("hold", {}).get("data", {}).get("reason")
             if accepted:
                 action = "done"
-            elif current.removed() and storage_blocked(used):
+            elif storage_blocked(used) and (current.removed() or hold == "budget"):
                 action = "hold budget"
             elif pending or state == "Unknown":
                 action = "observe" if state == "Live" else "reconcile " + current.attempt

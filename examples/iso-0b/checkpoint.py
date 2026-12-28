@@ -2,7 +2,7 @@
 
 import os
 
-from account import checked, storage_left, totals
+from account import checked, include_workspace_peak, storage_left, totals
 from journal import (
     FIXTURE, LIMIT, Full, digest, encode, observed_checkpoint_size, private_dir, read_file, require,
     sync_dir,
@@ -38,7 +38,7 @@ def charged(book, rows):
     # Account for bytes left by a cut even when no observer had time to journal them.
     used = totals(rows, "A")
     used["checkpoint_bytes"] = size(book.store)
-    used["storage_peak"] = max(used["storage_peak"], LIMIT["storage_bytes"] - storage_left(used))
+    include_workspace_peak(used, book, "A")
     return used
 
 

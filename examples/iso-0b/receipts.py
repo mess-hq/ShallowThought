@@ -68,7 +68,9 @@ class Receipts:
                 and last_live < self.when("leader-exit") < self.when("group-empty"))
 
     def reclaimable(self):
+        owned = (self.seen("reclaimable") or {}).get("owned")
         return (self.terminated() and self.matches("reclaimable", mounts=0)
+                and type(owned) is int and owned >= 0
                 and self.when("group-empty") < self.when("reclaimable"))
 
     def removed(self):

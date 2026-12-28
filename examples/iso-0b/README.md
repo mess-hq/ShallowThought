@@ -67,11 +67,20 @@ receipt. Replay adds the 64 KiB journal reservation and both inventories
 to the pressure immediately before and after the change. Cleanup frees
 current space while the peak survives.
 
+The outstanding workspace charge can differ from the files present after
+an interruption. For the peak, replay carries measured lengths through
+subsequent writes and uses the verified inventory before removal. This
+preserves overlap even if pressure was already present before a write and
+stayed constant through cleanup. Status measures the live files and retries
+if the journal changed during inspection. It writes no receipts.
+
 Measuring a file confers no authority to use or remove it. Applied dispatch
 and staging must be consecutive, as must A1 entry and its draft receipt.
+A late receipt describes an earlier write. It cannot add the bytes again.
 An unreadable inventory, missing measurement or gap blocks new work even
-after a later good reading. Status retries a read if the journal changed
-during inspection. It writes no receipts.
+after a later good reading. A valid inventory can still permit owned removal.
+Without a removal receipt the charge remains outstanding, even when the
+files are absent.
 
 [Direct controls](test_storage.py) interrupt generation two at `partial`,
 `sync-stage`, `rename`, `sync-parent` and `lost-ack`, with and without
@@ -80,6 +89,9 @@ the refresh and clearing pressure first also permits one continuation.
 If pressure persists through A1 removal, the 24 bytes freed cover A2's
 20-byte workspace. Clearing pressure after intent leaves that 24-byte
 reservation intact. A smaller allowance blocks dispatch.
+When the final dispatch check detects an overrun after intent, status
+shows `hold budget` and keeps the unresolved A2 reservation. Reopening
+cannot retry the intent.
 
 The two generated traces use `rename`. [Replay](check.py) reconstructs
 file lengths and rejects ten edits covering missing or stale measurements,
