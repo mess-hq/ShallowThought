@@ -39,13 +39,14 @@ counting. Never infer an unmeasured value from a configured limit.
 
 Freeze row, native build, host, target, [assets](evidence/pins.json), effective
 backend, observer, workload hash, clocks and [outer envelope](README.md#before-any-start).
-Run the trace's `/bin/sh -c` invocation with the body below. Use a fresh
+For either trace, replace the final argv element with the decoded `phase`
+string below. Never join or reparse the arguments on the host. Use a fresh
 read-only `/input/seed` containing `x\n`. Expect `x\nx\n` on stdout,
 `done\n` on stderr and exit 0. Both child commands consume one unchanged
 phase budget. Stop for missing or different evidence.
 
-```sh
-/bin/sh -c 'cat /input/seed' && /bin/sh -c 'cat /input/seed && printf "done\n" >&2'
+```json
+{"phase": "/bin/sh -c 'cat /input/seed' && /bin/sh -c 'cat /input/seed && printf \"done\\n\" >&2'"}
 ```
 
 For each separately approved row propose three repetitions of cold one,

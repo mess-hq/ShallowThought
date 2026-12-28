@@ -138,6 +138,37 @@ class Snapshot(unittest.TestCase):
             check.replay(self.root)
 
 
+class Handoffs(unittest.TestCase):
+    def test_literal_guest_argv(self):
+        # Read the published arguments as data. No shell, runtime or workload.
+        def example(stem):
+            doc = (HERE / f"{stem}.md").read_text(encoding="utf-8")
+            self.assertEqual(doc.count("```json\n"), 1, stem)
+            return json.loads(doc.split("```json\n")[1].split("```")[0])
+
+        cli = example("microsandbox")
+        guest = example("tokimo")
+        self.assertEqual(cli[1:3], ["--local", "run"])
+        self.assertEqual(cli[cli.index("--entrypoint") + 1], "/bin/sh")
+        marker = r'printf "iso-a\n" && printf "trace\n" >&2 && exit 7'
+        self.assertEqual(guest, ["/bin/sh", "-c", marker])
+        self.assertEqual(cli[cli.index("--"):], ["--", "-c", guest[-1]])
+
+        bodies = example("iso-0b") | example("iso-0c")
+        expected = {
+            "B1": r"cat /input/seed && sleep 30 && printf 'B-done\n'",
+            "A1": r"cat /input/seed && printf 'step-1\n' && sleep 30",
+            "A2": r"cat /input/seed /input/progress && printf 'step-2\n'",
+            "phase": ("/bin/sh -c 'cat /input/seed' && "
+                      r"""/bin/sh -c 'cat /input/seed && printf "done\n" >&2'"""),
+        }
+        self.assertEqual(bodies.keys(), expected.keys())
+        for key, body in bodies.items():
+            cli[-1] = guest[-1] = body
+            self.assertEqual(cli[cli.index("--"):], ["--", "-c", expected[key]])
+            self.assertEqual(guest, ["/bin/sh", "-c", expected[key]])
+
+
 class Rules(unittest.TestCase):
     def setUp(self):
         record = json.loads((HERE / "evidence/record.json").read_bytes())

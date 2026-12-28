@@ -28,17 +28,23 @@ surviving owner and an approved native test.
    2 GiB, 256 tasks, 8 GiB and 4 KiB per stream **across attempts**. Reserve
    cleanup time. Cap the external checkpoint plus manifest at 4 KiB and host
    journal at 64 KiB per assignment. Charge both against storage.
-3. Use the pinned invocation with the following replacement shell bodies
-   under `/bin/sh -c`. For this trial replace the guard check's five-second
+3. For either trace, replace the final argv element with the worker's
+   decoded JSON string below. Never join or reparse the arguments on
+   the host. For this trial replace the guard check's five-second
    command limit with 35 s for B1 and A1, 5 s for A2, always shortened to
    preserve the shared deadline and cleanup reserve. Stage only that worker's
    approved files at `/input`. Start B1 first. Abort if it exits before deletion.
 
-   | Worker | Body | Required output |
-   | --- | --- | --- |
-   | B1 | `cat /input/seed && sleep 30 && printf 'B-done\n'` | `B\nB-done\n` |
-   | A1 | `cat /input/seed && printf 'step-1\n' && sleep 30` | `A\nstep-1\n` before interruption |
-   | A2 | `cat /input/seed /input/progress && printf 'step-2\n'` | `A\nstep-1\nstep-2\n` |
+   ```json
+   {
+     "B1": "cat /input/seed && sleep 30 && printf 'B-done\\n'",
+     "A1": "cat /input/seed && printf 'step-1\\n' && sleep 30",
+     "A2": "cat /input/seed /input/progress && printf 'step-2\\n'"
+   }
+   ```
+
+   Require `B\nB-done\n` from B1, `A\nstep-1\n` before interrupting A1
+   and `A\nstep-1\nstep-2\n` from A2. Both B1 and A2 must exit 0.
 
 4. Have the host validate A1's exact prefix and approve only `step-1\n` as
    progress. Bind it by digest, length, contract, assignment, source attempt,

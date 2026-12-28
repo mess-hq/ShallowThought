@@ -18,7 +18,7 @@ The [VM builder][vm] uses msb_krun 0.1.48 and libkrunfw 5.6.1
 
 | Row | Required ordinary-user environment | Target |
 | --- | --- | --- |
-| msb-mac | [Apple silicon][mac], Hypervisor.framework, darwin-aarch64 CLI + dylib. [Release signing][sign] is ad hoc. Verify the actual signature and [hypervisor and library-validation entitlements][entitlements] under local policy. | Linux arm64 |
+| msb-mac | [Apple silicon][mac], [macOS 14.0 deployment target][floor], Hypervisor.framework, darwin-aarch64 CLI + dylib. [Release signing][sign] is ad hoc. Verify the actual signature and [hypervisor and library-validation entitlements][entitlements] under local policy. | Linux arm64 |
 | msb-linux | [glibc 2.28+][linux], read/write access to working `/dev/kvm`, [linux-x86_64 CLI + shared library][linux-build]. No device setup in this study. | Linux x86_64 |
 
 Pin [Alpine 3.23.8][oci] by platform manifest, config and compressed layer.
@@ -26,8 +26,12 @@ Supply a **private, pre-populated** cache matching that exact image reference,
 including the catalog metadata and derived layer data (EROFS, fsmeta, VMDK
 as applicable). Verify the derivation and filesystem contents before admission.
 [Pull never][never] returns `NotCached` on a cache miss. An OCI tar or a
-matching tag alone is insufficient. A missing pair fails [local resolution][resolve].
-Keep [both paths][paths] explicit and disallow setup, repair and downloads.
+matching tag alone is insufficient. The [release CLI features][features]
+embed the guest agent without enabling the SDK host archive installer.
+[Preparation][prepare] and [ordinary launch][resolve] therefore resolve the
+local pair. [Resolution][pair] rejects a library-only override or a missing
+file. An executable alone may select an adjacent library. Keep [both paths][paths]
+explicit and disallow setup, repair and downloads.
 
 ## Prospective invocation for a separately approved guard check
 
@@ -49,11 +53,17 @@ if local support is absent. The [context report][context] describes policy,
 not a boot. Record the running machine process, actual loaded pair and
 HVF or KVM use independently. Abort on mismatch or uncertainty.
 
-```sh
-"$MSB_PATH" --local run --name "$fresh" --pull never --no-net \
-  --cpus 1 --memory 512M --root-disk 256M --no-stdin --no-tty \
-  --stream --quiet --timeout 5s --entrypoint /bin/sh \
-  -v "$baseline:/input:ro" "$image" -- -c 'printf "iso-a\n" && printf "trace\n" >&2 && exit 7'
+Pass this JSON argument array directly to the host process launcher without
+a host shell. Replace the angle-bracket placeholders in the decoded strings.
+Use a baseline path without colons. Only the guest shell parses the final
+argument. Preserve it as a single string, including when changing fixtures.
+
+```json
+["<MSB_PATH>", "--local", "run", "--name", "<fresh>", "--pull", "never",
+ "--no-net", "--cpus", "1", "--memory", "512M", "--root-disk", "256M",
+ "--no-stdin", "--no-tty", "--stream", "--quiet", "--timeout", "5s",
+ "--entrypoint", "/bin/sh", "-v", "<baseline>:/input:ro", "<image>", "--",
+ "-c", "printf \"iso-a\\n\" && printf \"trace\\n\" >&2 && exit 7"]
 ```
 
 [Network defaults][network] deny both directions. Exclude additional rules,
@@ -115,13 +125,17 @@ The Windows CLI and DLL still host Linux. No Windows execution was checked.
 [vm]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/runtime/lib/runner/vm.rs#L2168-L2208
 [kernel]: https://github.com/superradcompany/libkrunfw/blob/f0493b6f1873ed6031bc0bb87568db0095a6d3b6/Makefile
 [mac]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/docs/troubleshooting/macos.mdx#L7-L41
+[floor]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/.github/workflows/release-macos.yml#L58-L61
 [sign]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/.github/workflows/release-macos.yml#L90-L125
 [entitlements]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/msb-entitlements.plist
 [linux]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/docs/troubleshooting/linux.mdx#L7-L54
 [linux-build]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/.github/workflows/release-linux.yml#L114-L143
 [oci]: https://github.com/docker-library/repo-info/blob/c8aa7723896b28d496f182cd51a8a6c2617bc8bf/repos/alpine/remote/3.23.md
 [never]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/image/lib/registry/client.rs#L626-L671
-[resolve]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/context/local/sandbox/create.rs#L518-L533
+[features]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/crates/cli/Cargo.toml#L19-L59
+[prepare]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/runtime/spawn.rs#L224-L237
+[resolve]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/runtime/spawn.rs#L337-L350
+[pair]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/setup/runtime.rs#L225-L282
 [paths]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/docs/sdk/setup.mdx#L390-L397
 [info]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/context/metadata.rs#L11-L67
 [local]: https://github.com/superradcompany/microsandbox/blob/0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0/sdk/rust/lib/context/profile.rs#L198-L239

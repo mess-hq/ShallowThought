@@ -67,7 +67,15 @@ the following argv as JSON.
 Bind the returned `JobId` to the attempt. Match [Stdout, Stderr and Exit][events]
 with code 7 and no signal, separate from boot events. Drain and count both
 streams continuously. The [receiver][sub] supplies no hard byte bound.
-A disconnect, missing terminal event or dead caller leaves the result unknown.
+Avoid concurrent `is_process_running` polls. [Mac][mac-poll], [CH][ch-poll]
+and [Bubblewrap][bw-poll] all consume [exit state][take] also needed by
+event subscribers. The [Mac][mac-pump] and [CH][ch-pump] pumps take separate
+locks for the two streams and exit. An exit can precede the last output.
+Keep draining within the deadline until both captures are independently
+complete. Test that order offline and require a missing exit to remain
+unknown even with a liveness reply. A disconnect or owner loss before
+complete evidence also leaves the result unknown.
+
 `signal_shell` targets one job. `stop_vm` requests teardown. Verify all
 descendants, helper exits and mounts externally before removing any private copy.
 
@@ -136,6 +144,12 @@ No service or Windows runtime was tested.
 [shell]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/api/mod.rs#L450-L503
 [events]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/api/mod.rs#L319-L348
 [sub]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/api/mod.rs#L508-L515
+[mac-poll]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/backends/macos/sandbox.rs#L383-L392
+[ch-poll]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/backends/linux/ch/backend.rs#L366-L375
+[bw-poll]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/backends/linux/bwrap/sandbox.rs#L943-L955
+[take]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/init/client/mod.rs#L467-L482
+[mac-pump]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/backends/macos/sandbox.rs#L813-L863
+[ch-pump]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/backends/linux/ch/backend.rs#L826-L875
 [ent]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/packaging/macos/vz.entitlements
 [sign]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/scripts/macos/codesign-and-run.sh#L11-L17
 [vz]: https://github.com/tokimo-lab/tokimo-package-sandbox/blob/cd088a117a5c62e66fefcceb5915bd81280a250d/src/backends/macos/vm.rs#L85-L219
