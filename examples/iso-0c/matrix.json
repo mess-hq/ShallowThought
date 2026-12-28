@@ -1,0 +1,548 @@
+{
+  "schema": "iso-0c.1/matrix/1",
+  "base": "a136d0756f5c6034369a3d3a5e007f476c0b1104",
+  "kind": "source-review",
+  "iso_0a_sha256": {
+    "iso-0c.md": "b648e9bb0e738580af99aaa71cbf57063e4fcb71f34011ecc9a423910816c534",
+    "matrix.json": "50f5693e84ddd0850091c1950265ee676a2359e18fe46b66811bc91492387594",
+    "evidence/pins.json": "f4df3aa63531f9cedb8973b229236a95a77b2a2f67f0465a7750f0379ca1a0e0",
+    "evidence/record.json": "9bd86235fb57630f741aa8f3981a683418268dcf27b57256947d5d72437836eb",
+    "check.py": "f404f0e2f35026d25a1b427d94444c2403554b24d66880b8f57905884c3e8827"
+  },
+  "sources": {
+    "documentation": "Apple developer documentation and Linux 6.12 manuals, read 2026-12-28",
+    "implementation": {
+      "xnu": "ac9718fb1af618d5ce8678d0dc6e8a58f252216f",
+      "linux": "adc218676eef25575469234709c2d87185ca223a"
+    },
+    "host_observation": null
+  },
+  "policy": {
+    "asked": {
+      "wall_ms": 60000,
+      "cpu_ms": 30000,
+      "memory_bytes": 2147483648,
+      "processes": 256,
+      "scratch_bytes": 8589934592,
+      "stdout_bytes": 4096,
+      "stderr_bytes": 4096
+    },
+    "held": {
+      "wall_ms": 60000,
+      "cpu_ms": 30000,
+      "memory_bytes": 2147483648,
+      "processes": 256,
+      "scratch_bytes": 8589934592,
+      "stdout_bytes": 4096,
+      "stderr_bytes": 4096
+    },
+    "command_ms": 5000,
+    "cleanup_reserve_ms": 10000,
+    "retention_bytes": 65536
+  },
+  "run": {
+    "starts": 0,
+    "active_backend": null,
+    "cleanup": "not-started",
+    "delivery": "none",
+    "measurement": null
+  },
+  "controls": {
+    "wall_ms": {
+      "unit": "ms",
+      "scope": "Intent through staging, both children, final waits, cleanup and receipt.",
+      "owner": "Outside watchdog",
+      "requires": "Surviving monotonic timer independent of owner and blocked readers."
+    },
+    "cpu_ms": {
+      "unit": "ms",
+      "scope": "Cumulative CPU of all threads including early helpers, both steps and disposal.",
+      "owner": "Outside accountant and stop authority",
+      "requires": "Exclusive charge set, native precision, preventive margin and inter-step admission."
+    },
+    "memory_bytes": {
+      "unit": "bytes",
+      "scope": "Concurrent charged memory including VM backing, services, shared files and queues.",
+      "owner": "Host memory controller and observer",
+      "requires": "Cap, high-water mark, swap policy and local OOM history for every charged domain."
+    },
+    "processes": {
+      "unit": "tasks",
+      "scope": "Simultaneous host threads and distinct guest tasks including boot and survivors.",
+      "owner": "Host plus trusted guest task controller for VMs",
+      "requires": "Finite disjoint shares, immutable membership, retained peaks and limit-hit counters."
+    },
+    "scratch_bytes": {
+      "unit": "bytes",
+      "scope": "Peak private allocation from first copy through pending disposal.",
+      "owner": "Host quota owner and guest filesystem guard where applicable",
+      "requires": "Map every writable mount, file, cache, log, temporary area and evidence store."
+    },
+    "stdout_bytes": {
+      "unit": "raw bytes",
+      "scope": "Every stdout writer across setup, both steps, helpers and shutdown.",
+      "owner": "Outside stdout drain and trusted writer counters",
+      "requires": "Bounded buffers end to end, writer IDs, sequence, retained prefix, truncation and EOF."
+    },
+    "stderr_bytes": {
+      "unit": "raw bytes",
+      "scope": "Every stderr writer across setup, both steps, helpers and shutdown.",
+      "owner": "Outside stderr drain and trusted writer counters",
+      "requires": "Independent byte budget and queues, sequence, retained prefix, truncation and EOF."
+    },
+    "teardown": {
+      "unit": "disposition",
+      "scope": "Original attempt, all descendants, services, VM or namespace, mounts and private state.",
+      "owner": "Outside observer and reaper",
+      "requires": "Birth-bound stop authority, final usage and matching durable receipt outside disposal."
+    }
+  },
+  "platforms": {
+    "macos/arm64": {
+      "wall_ms": {
+        "observe": "ContinuousClock elapsed in the parent",
+        "enforce": "Outside timer with cleanup reserve",
+        "after_loss": "Parent can retain elapsed intervals while alive.",
+        "gap": "Timer alone cannot stop the VM or bound scheduling lag.",
+        "next": "Trace deadline delivery during a blocked write.",
+        "source": "macos.md#observation-and-limits"
+      },
+      "cpu_ms": {
+        "observe": "Permitted PID usage, child waits and optional vCPU samples",
+        "enforce": "Per-process CPU rlimit is insufficient",
+        "after_loss": "Parent can keep returned waits, not all orphan CPU.",
+        "gap": "Unseen helpers, overlapping child usage and no aggregate trigger.",
+        "next": "Reconcile an orphan and its last CPU charge without adding waits twice.",
+        "source": "macos.md#observation-and-limits"
+      },
+      "memory_bytes": {
+        "observe": "Per-task resident size and lifetime footprint",
+        "enforce": "Guest setting and per-map limit only",
+        "after_loss": "Only recorded samples or returned maxima survive reap.",
+        "gap": "No simultaneous host cap, aggregate peak, swap or local OOM proof.",
+        "next": "Locate a durable host-wide account scoped to this attempt.",
+        "source": "macos.md#observation-and-limits"
+      },
+      "processes": {
+        "observe": "Task thread snapshots and kqueue exits",
+        "enforce": "UID process limit is insufficient",
+        "after_loss": "Registered events can survive owner exit in another subscriber.",
+        "gap": "No recursive tracking or host and guest task split.",
+        "next": "Identify an enforceable group and its retained peak.",
+        "source": "macos.md#observation-and-limits"
+      },
+      "scratch_bytes": {
+        "observe": "Pre-existing APFS allocation and mount inventory",
+        "enforce": "Dedicated volume quota plus separate temporary budgets",
+        "after_loss": "Volume survives, attribution needs an exclusive mapping.",
+        "gap": "Snapshots, guest tmpfs or external logs can remain.",
+        "next": "Match all writable routes and pending frees to quotas.",
+        "source": "macos.md#observation-and-limits"
+      },
+      "stdout_bytes": {
+        "observe": "Parent stdout reads and source counts",
+        "enforce": "Cap and stop at each original path",
+        "after_loss": "Only received bytes persist if the VM channel dies.",
+        "gap": "A relay can discard part of stdout.",
+        "next": "Match raw writer sequence to independent stdout EOF.",
+        "source": "macos.md#two-process-proposal"
+      },
+      "stderr_bytes": {
+        "observe": "Parent stderr reads and source counts",
+        "enforce": "Separate stderr cap and stop",
+        "after_loss": "Partial stderr can survive, final count can be lost.",
+        "gap": "Forwarding or merged diagnostics can hide stderr loss.",
+        "next": "Reconcile original stderr writers with an idle stdout sink.",
+        "source": "macos.md#two-process-proposal"
+      },
+      "teardown": {
+        "observe": "Parent waits, kqueue, VM callbacks and file inventory",
+        "enforce": "Group signals and in-process VM operations are partial",
+        "after_loss": "A helper may survive the owner but its loss can remove VM control.",
+        "gap": "No independent all-helper wait and final VM account.",
+        "next": "Review the split-custody failure table.",
+        "source": "macos.md#two-process-proposal"
+      }
+    },
+    "linux/amd64": {
+      "wall_ms": {
+        "observe": "Outside CLOCK_BOOTTIME elapsed",
+        "enforce": "Separate watchdog closes admission and triggers subtree stop",
+        "after_loss": "Guard can retain deadlines and final elapsed on one boot.",
+        "gap": "Suspend, scheduling and stop delay remain unbounded.",
+        "next": "Check reserve against worst stop and disposal delay.",
+        "source": "linux.md#counters"
+      },
+      "cpu_ms": {
+        "observe": "Live and final cpu.stat usage_usec deltas",
+        "enforce": "cpu.max shapes rate only, external early stop required",
+        "after_loss": "Guard must retain the same leaf through final read.",
+        "gap": "Lag, parallel burn and outside service charges can overrun.",
+        "next": "Bound lag and margin before admitting either step.",
+        "source": "linux.md#counters"
+      },
+      "memory_bytes": {
+        "observe": "memory.current, memory.peak, swap and memory.events.local",
+        "enforce": "memory.max with headroom and zero swap",
+        "after_loss": "Read unreset peaks and event deltas before leaf removal.",
+        "gap": "Temporary excess, racing watermark and shared charges.",
+        "next": "Audit charge ownership and an independent conservative bound.",
+        "source": "linux.md#counters"
+      },
+      "processes": {
+        "observe": "pids.current, pids.peak and pids.events per limiting domain",
+        "enforce": "pids.max gates TID creation, prohibit migration",
+        "after_loss": "Read final watermark and hits on the retained leaf.",
+        "gap": "Approximate or missing peaks and externally moved tasks.",
+        "next": "Reconcile first-helper membership and all task shares.",
+        "source": "linux.md#counters"
+      },
+      "scratch_bytes": {
+        "observe": "Quota reports, mount identities and allocation ledger",
+        "enforce": "Pre-existing hard quotas plus capped tmpfs",
+        "after_loss": "Keep quotas through disposal and check outstanding references.",
+        "gap": "Project details can be denied, other mounts may escape coverage.",
+        "next": "Require a finite sum for every writable route.",
+        "source": "linux.md#storage"
+      },
+      "stdout_bytes": {
+        "observe": "Source stdout byte ledger and pipe reads",
+        "enforce": "Bound stdout queues and stop on overflow or gaps",
+        "after_loss": "Require all writer closures and independently retained counts.",
+        "gap": "A pipe misses redirected or lost output.",
+        "next": "Match original stdout totals across both steps to EOF.",
+        "source": "linux.md#counters"
+      },
+      "stderr_bytes": {
+        "observe": "Source stderr byte ledger and pipe reads",
+        "enforce": "Bound stderr separately and stop on excess or gaps",
+        "after_loss": "Verify stderr closure even after command exit.",
+        "gap": "Log merging can invalidate stderr attribution.",
+        "next": "Reconcile each stderr writer with no credit from stdout.",
+        "source": "linux.md#counters"
+      },
+      "teardown": {
+        "observe": "cgroup.events, waits, final counters and inventories",
+        "enforce": "External cgroup.kill authority on a sealed non-root domain",
+        "after_loss": "Parent reaper needs custody through positive emptiness.",
+        "gap": "Kill alone cannot establish waits, release or residual storage.",
+        "next": "Check stop permissions and every reference holder.",
+        "source": "linux.md#termination"
+      }
+    }
+  },
+  "rows": {
+    "msb-mac": {
+      "host": "macos/arm64",
+      "target": "linux/arm64",
+      "engine": "HVF machine and agentd",
+      "expected_backend": "hvf",
+      "request": "msb --local",
+      "network": "--no-net",
+      "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+      "image": "docker.io/library/alpine@sha256:5dda816445facf5f7282dc7689a333278834c74265ba25db2e2eb90509e3a9dd",
+      "assets": {
+        "v0.8.7": {
+          "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+          "sha256": {
+            "microsandbox-darwin-aarch64.tar.gz": "1956b5435c507b37953a03042d4ef9b82a9874a7016432a893552cd927f8a37f"
+          }
+        },
+        "oci": {
+          "release": "3.23.8",
+          "manifest": "sha256:5dda816445facf5f7282dc7689a333278834c74265ba25db2e2eb90509e3a9dd",
+          "config": "sha256:0afd8daadd431397404442538c18d53bbe815ed278047eccf79fcb929b3ab856",
+          "layer": "sha256:0aeae9e5c96856ad8a51ac2a81bf4ce73766c2199992b92fd9302dd7ec7a38de"
+        },
+        "krun": {
+          "revision": "6ef82d24963646c5f25d7d29b89dc546a7bfdec3",
+          "version": "0.1.48"
+        },
+        "firmware": {
+          "revision": "f0493b6f1873ed6031bc0bb87568db0095a6d3b6",
+          "version": "5.6.1",
+          "linux": "6.12.118"
+        }
+      },
+      "basis": [
+        "source",
+        "release-metadata",
+        "cli-build-blocked"
+      ],
+      "iso_0a": {
+        "decision": "HOLD",
+        "first_gap": "mac-phase"
+      },
+      "prerequisite": {
+        "id": "mac-phase",
+        "state": "unresolved",
+        "gap": "No complete machine and helper account across reparenting.",
+        "next": "Trace independent birth records and final waits through CLI loss."
+      },
+      "installation": {
+        "state": "missing",
+        "gap": "No verified signed arm64 msb and firmware pair or materialized arm64 image in a private runtime home.",
+        "next": "Verify the pinned Mac pair, entitlements and private offline OCI cache."
+      },
+      "trace": "lifecycle.md#msb-mac",
+      "runtime": {
+        "wall_ms": "CLI timeout covers command receive, not setup or every write.",
+        "cpu_ms": "vcpu_time_ns omits CLI, host services and teardown.",
+        "memory_bytes": "Guest RAM and optional resident sample only.",
+        "processes": "vCPU count omits machine threads, agentd and guest jobs.",
+        "scratch_bytes": "Managed upper omits runtime logs, private home and cache.",
+        "stdout_bytes": "Agent relay to CLI can return zero on stdout write failure.",
+        "stderr_bytes": "Stderr write failure can also return zero. Machine stderr may rotate privately.",
+        "teardown": "HVF destroy belongs to the machine. Name lookup cannot prove independent release."
+      }
+    },
+    "tokimo-mac": {
+      "host": "macos/arm64",
+      "target": "linux/arm64",
+      "engine": "Virtualization.framework and guest init",
+      "expected_backend": "macos",
+      "request": "Mac platform",
+      "network": "NetworkPolicy::Blocked",
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "image": "tokimo-linux-rootfs-arm64.tar.zst",
+      "assets": {
+        "vm-kernel-0.2.1": {
+          "revision": "9296b42c2fa830a5c3252c4287c9509c70714015",
+          "sha256": {
+            "tokimo-linux-kernel-arm64.tar.zst": "399709d36d7cde06be50728f4aff0751881015faa5a534b8465e3b861856d2cd"
+          }
+        },
+        "vm-rootfs-0.2.1": {
+          "revision": "e19ec7ccb3fbc4a46dd12dfeea2fdd4cd4138fbb",
+          "sha256": {
+            "tokimo-linux-rootfs-arm64.tar.zst": "09cf7ae6c54a7aab55d2ade66375c1e6a211a7afb81cb93bd44d8a23f8b9e1ba"
+          }
+        }
+      },
+      "basis": [
+        "source",
+        "release-metadata",
+        "caller-linked"
+      ],
+      "iso_0a": {
+        "decision": "HOLD",
+        "first_gap": "mac-phase"
+      },
+      "prerequisite": {
+        "id": "mac-phase",
+        "state": "unresolved",
+        "gap": "No surviving terminal VM and service receipt after caller loss.",
+        "next": "Identify who can verify the original VM after the object disappears."
+      },
+      "installation": {
+        "state": "missing",
+        "gap": "No entitled VZ executable or verified arm64 kernel, initrd and Debian tree.",
+        "next": "Verify the final executable's signing and the pre-staged base with its ordinary-user ownership map."
+      },
+      "trace": "lifecycle.md#tokimo-mac",
+      "runtime": {
+        "wall_ms": "Command contact omits copy, boot shell and shutdown.",
+        "cpu_ms": "vCPU count supplies no host total.",
+        "memory_bytes": "Guest memory setting omits caller and services.",
+        "processes": "Caller threads, boot shell and init require separate host and guest limits.",
+        "scratch_bytes": "Private copy, temporary files and optional serial log.",
+        "stdout_bytes": "Job vectors and subscriber queues supply no end-to-end byte cap.",
+        "stderr_bytes": "Stderr drains separately from Exit and can lag it.",
+        "teardown": "VZ request, delay and object drop supply no independent stop completion."
+      }
+    },
+    "msb-linux": {
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "engine": "KVM machine and agentd",
+      "expected_backend": "kvm",
+      "request": "msb --local",
+      "network": "--no-net",
+      "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+      "image": "docker.io/library/alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+      "assets": {
+        "v0.8.7": {
+          "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+          "sha256": {
+            "microsandbox-linux-x86_64.tar.gz": "7a7b6914f58bc0806585b128ce99b26088b2572a42be87531ef4424281b42572"
+          }
+        },
+        "oci": {
+          "release": "3.23.8",
+          "manifest": "sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+          "config": "sha256:164b5c6a230f645862b6123e07cf0a67f2f03371696aa82a12ccf3589e87c016",
+          "layer": "sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2"
+        },
+        "krun": {
+          "revision": "6ef82d24963646c5f25d7d29b89dc546a7bfdec3",
+          "version": "0.1.48"
+        },
+        "firmware": {
+          "revision": "f0493b6f1873ed6031bc0bb87568db0095a6d3b6",
+          "version": "5.6.1",
+          "linux": "6.12.118"
+        }
+      },
+      "basis": [
+        "source",
+        "release-metadata",
+        "cli-graph"
+      ],
+      "iso_0a": {
+        "decision": "BLOCKED",
+        "first_gap": "linux-host"
+      },
+      "prerequisite": {
+        "id": "linux-host",
+        "state": "missing",
+        "gap": "No authorized disposable delegated x86_64 host.",
+        "next": "Review delegation, KVM metadata and CLI pair."
+      },
+      "installation": {
+        "state": "missing",
+        "gap": "No Linux x86_64 KVM host with the pinned CLI pair and materialized amd64 image.",
+        "next": "Verify ordinary-user KVM access, glibc, the Linux pair and private offline OCI cache."
+      },
+      "trace": "lifecycle.md#msb-linux",
+      "runtime": {
+        "wall_ms": "CLI timeout covers command receive, not setup or every write.",
+        "cpu_ms": "vcpu_time_ns omits CLI, host services and teardown.",
+        "memory_bytes": "Guest RAM and optional resident sample only.",
+        "processes": "vCPU count omits machine threads, agentd and guest jobs.",
+        "scratch_bytes": "Managed upper omits runtime logs, private home and cache.",
+        "stdout_bytes": "Agent relay to CLI can return zero on stdout write failure.",
+        "stderr_bytes": "Stderr write failure can also return zero. Machine stderr may rotate privately.",
+        "teardown": "Name-based stop can retarget. Require original machine, helpers, guest and private home release."
+      }
+    },
+    "tokimo-ch": {
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "engine": "Cloud Hypervisor KVM, virtiofsd and guest init",
+      "expected_backend": "ch",
+      "request": "force ch",
+      "network": "NetworkPolicy::Blocked",
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "image": "tokimo-linux-rootfs-x86_64.tar.zst",
+      "assets": {
+        "vm-kernel-0.2.1": {
+          "revision": "9296b42c2fa830a5c3252c4287c9509c70714015",
+          "sha256": {
+            "tokimo-linux-kernel-x86_64.tar.zst": "ee5d8836ed48c70ccafa1a36afa6b1e1419395ce8b8d10b97871a12125169009"
+          }
+        },
+        "vm-rootfs-0.2.1": {
+          "revision": "e19ec7ccb3fbc4a46dd12dfeea2fdd4cd4138fbb",
+          "sha256": {
+            "tokimo-linux-rootfs-x86_64.tar.zst": "4974c941ecec78fb66f83b7c1136e56e597da8a501b8d5821288aedf1ab404d3"
+          }
+        },
+        "v51.1": {
+          "revision": "9503e1ade908083ff0162d4cb40875894bd65943",
+          "sha256": {
+            "cloud-hypervisor-static": "a153dafae80bae92545c4a9165782454b6c03958dae5b128ca9b6e9f5102397d"
+          }
+        },
+        "virtiofsd-v1.13.3": {
+          "revision": "8aab0d09e503f9bb39b76a489d348d97d833d963",
+          "sha256": {
+            "tokimo-virtiofsd-x86_64.tar.zst": "4a8f97bc5a6bf700a892e049acbd43505bca0fca2a3663b4f2ea6cca466a4300"
+          }
+        }
+      },
+      "basis": [
+        "source",
+        "release-metadata",
+        "cross-check-blocked"
+      ],
+      "iso_0a": {
+        "decision": "BLOCKED",
+        "first_gap": "linux-host"
+      },
+      "prerequisite": {
+        "id": "linux-host",
+        "state": "missing",
+        "gap": "No authorized disposable delegated x86_64 host.",
+        "next": "Review delegation, both helper paths and KVM and vsock prerequisites."
+      },
+      "installation": {
+        "state": "missing",
+        "gap": "No native x86_64 host with verified CH, virtiofsd, device access and Linux base.",
+        "next": "Repeat the ch build natively and check probe and boot helper paths, devices, namespaces and base."
+      },
+      "trace": "lifecycle.md#tokimo-ch",
+      "runtime": {
+        "wall_ms": "Command contact omits copy, boot shell and shutdown.",
+        "cpu_ms": "CH vCPU count omits caller, early virtiofsd and log threads.",
+        "memory_bytes": "Shared VM mapping needs attribution alongside full host services.",
+        "processes": "Caller threads, boot shell and init require separate host and guest limits.",
+        "scratch_bytes": "Include private copy and separate temporary sidecar directory.",
+        "stdout_bytes": "Job vectors can grow. Both helper pipes feed line-based stderr.",
+        "stderr_bytes": "Tagged mixed helper output cannot reconstruct original stderr.",
+        "teardown": "Best-effort paired drop can miss a helper on early failure."
+      }
+    },
+    "tokimo-bwrap": {
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "engine": "Bubblewrap namespaces on the host kernel",
+      "expected_backend": "bwrap",
+      "request": "force bwrap",
+      "network": "NetworkPolicy::Blocked",
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "image": "tokimo-linux-rootfs-x86_64.tar.zst",
+      "assets": {
+        "vm-kernel-0.2.1": {
+          "revision": "9296b42c2fa830a5c3252c4287c9509c70714015",
+          "sha256": {
+            "tokimo-linux-kernel-x86_64.tar.zst": "ee5d8836ed48c70ccafa1a36afa6b1e1419395ce8b8d10b97871a12125169009",
+            "tokimo-sandbox-host-linux-amd64-musl.tar.zst": "ac260f1a12c260571fbf9bb6b57968990e278e9a2e1de5b8b55c450a7fd0075e"
+          }
+        },
+        "vm-rootfs-0.2.1": {
+          "revision": "e19ec7ccb3fbc4a46dd12dfeea2fdd4cd4138fbb",
+          "sha256": {
+            "tokimo-linux-rootfs-x86_64.tar.zst": "4974c941ecec78fb66f83b7c1136e56e597da8a501b8d5821288aedf1ab404d3"
+          }
+        },
+        "v0.13.1": {
+          "revision": "362936aea0d5c6e70f7af75d2d44b5a914cb4ba2",
+          "sha256": {
+            "bubblewrap-0.13.1.tar.xz": "0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d"
+          }
+        }
+      },
+      "basis": [
+        "source",
+        "release-metadata",
+        "cross-check-blocked"
+      ],
+      "iso_0a": {
+        "decision": "BLOCKED",
+        "first_gap": "linux-host"
+      },
+      "prerequisite": {
+        "id": "linux-host",
+        "state": "missing",
+        "gap": "No authorized disposable delegated x86_64 host.",
+        "next": "Review delegation, namespace policy, temporary mounts and FUSE."
+      },
+      "installation": {
+        "state": "missing",
+        "gap": "No native x86_64 host with pinned bwrap, allowed user namespaces, FUSE, host-bin and Linux base.",
+        "next": "Repeat the bwrap build natively and check the executable, namespace policy, devices, helper directory and base."
+      },
+      "trace": "lifecycle.md#tokimo-bwrap",
+      "runtime": {
+        "wall_ms": "Shutdown wait covers one child only.",
+        "cpu_ms": "No VM. Count caller, keeper and namespace descendants in one leaf.",
+        "memory_bytes": "VM settings have no namespace memory effect.",
+        "processes": "Host TIDs include monitor, PID 1, boot shell and all helpers.",
+        "scratch_bytes": "Writable binds and multiple tmpfs mounts have no proven combined cap.",
+        "stdout_bytes": "Helper stdout can go to null. Jobs use buffered events.",
+        "stderr_bytes": "Inherited helper stderr and job event bytes need distinct writer counts.",
+        "teardown": "Keeper death and child wait cannot prove namespace, FUSE and mount release."
+      }
+    }
+  }
+}
