@@ -246,20 +246,23 @@ fn exit(code: Option<i32>, signal: Option<i32>) -> io::Result<Exit> {
 // Only in the dedicated subreaper. Also account for any spawn that the
 // owner did not have time to identify. No saved number authorizes a signal.
 pub(super) fn reap(log: &Log) -> io::Result<()> {
+    reap_all(|group, exit| log.record(Event::Reaped { group, exit }))?;
+    log.record(Event::NoChildren);
+    Ok(())
+}
+
+pub(in super::super) fn reap_all(mut record: impl FnMut(i32, Exit)) -> io::Result<()> {
     let start = Instant::now();
 
     while start.elapsed() < TIMEOUT {
         match wait(WaitOptions::NOHANG) {
-            Ok(Some((pid, status))) => log.record(Event::Reaped {
-                group: pid.as_raw_nonzero().get(),
-                exit: exit(status.exit_status(), status.terminating_signal())?,
-            }),
+            Ok(Some((pid, status))) => record(
+                pid.as_raw_nonzero().get(),
+                exit(status.exit_status(), status.terminating_signal())?,
+            ),
             Ok(None) => std::thread::sleep(Duration::from_millis(2)),
             Err(Errno::INTR) => continue,
-            Err(Errno::CHILD) => {
-                log.record(Event::NoChildren);
-                return Ok(());
-            }
+            Err(Errno::CHILD) => return Ok(()),
             Err(e) => return Err(e.into()),
         }
     }

@@ -17,6 +17,8 @@ const TURN: usize = 256 * 1024;
 pub(super) struct Stream {
     pub bytes: Vec<u8>,
     pub truncated: bool,
+    /// Observed overage only. Unread pipe bytes are never inferred.
+    pub discarded: u64,
     cap: usize,
     pipe: Option<File>,
 }
@@ -26,6 +28,7 @@ impl Stream {
         Self {
             bytes: vec![],
             truncated: false,
+            discarded: 0,
             cap: usize::try_from(cap).unwrap_or(usize::MAX),
             pipe: None,
         }
@@ -57,6 +60,7 @@ impl Stream {
             let kept = count.min(self.cap - self.bytes.len());
             self.bytes.extend_from_slice(&chunk[..kept]);
             self.truncated |= kept < count;
+            self.discarded = self.discarded.saturating_add((count - kept) as u64);
             taken += count;
 
             if taken >= TURN {
@@ -111,6 +115,8 @@ impl Streams {
     pub fn rewind(&mut self, (stdout, stderr): (usize, usize)) -> Option<Vec<u8>> {
         self.stdout.bytes.truncate(stdout);
         self.stdout.truncated = false;
+        self.stdout.discarded = 0;
+        self.stderr.discarded = 0;
         let said = self.stderr.bytes.split_off(stderr);
         let cut = std::mem::take(&mut self.stderr.truncated);
         (!cut).then_some(said)

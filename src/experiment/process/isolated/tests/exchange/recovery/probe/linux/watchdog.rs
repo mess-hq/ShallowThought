@@ -109,18 +109,20 @@ impl Watchdog<'_> {
 
         self.log.record(Event::Armed(fresh));
 
-        loop {
-            match requests.recv_timeout(self.remaining().min(Duration::from_millis(5))) {
-                Ok((action, reply)) => {
+        service(
+            requests,
+            || self.remaining().min(Duration::from_millis(5)),
+            |request| {
+                if let Some((action, reply)) = request {
                     self.act(action)?;
                     reply.send(()).map_err(|_| Trip(Cause::Cancelled, None))?;
-                }
-                Err(RecvTimeoutError::Timeout) => {
+                } else {
                     self.read(Point::Poll)?;
                 }
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
-            }
-        }
+
+                Ok(())
+            },
+        )
     }
 
     fn act(&self, action: Action) -> std::result::Result<(), Trip> {
@@ -203,6 +205,22 @@ impl Watchdog<'_> {
         // The final counters and ECHILD, never the stop write, settle cleanup.
         for (_, reply) in requests {
             drop(reply);
+        }
+    }
+}
+
+/// Both guards run all gate writes on the independent sampler. Disconnection
+/// retires it only after the supervising side has finished with the children.
+pub(in super::super) fn service<T, E>(
+    requests: &Receiver<T>,
+    interval: impl Fn() -> Duration,
+    mut sample: impl FnMut(Option<T>) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    loop {
+        match requests.recv_timeout(interval()) {
+            Ok(action) => sample(Some(action))?,
+            Err(RecvTimeoutError::Timeout) => sample(None)?,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
 }

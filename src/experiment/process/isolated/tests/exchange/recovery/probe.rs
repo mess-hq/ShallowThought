@@ -4,6 +4,7 @@
 mod evidence;
 #[cfg(target_os = "linux")]
 mod fixture;
+mod go;
 #[cfg(target_os = "linux")]
 mod linux;
 mod preflight;

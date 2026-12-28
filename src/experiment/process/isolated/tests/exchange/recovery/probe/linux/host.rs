@@ -7,18 +7,18 @@ use rustix::process::child_subreaper;
 use super::*;
 
 const CGROUP: &str = "/sys/fs/cgroup";
-pub(super) const UNSHARE: &str = "/usr/bin/unshare";
+pub(in super::super) const UNSHARE: &str = "/usr/bin/unshare";
 pub(super) const MOUNT: &str = "/usr/bin/mount";
 pub(super) const UMOUNT: &str = "/usr/bin/umount";
 
-pub(super) fn inspect() -> (Readings, Option<PathBuf>) {
+pub(in super::super) fn inspect() -> (Readings, Option<PathBuf>) {
     let mut checks = Readings {
         linux: true,
         cgroup_v2: statfs(CGROUP).is_ok_and(|s| s.f_type == libc::CGROUP2_SUPER_MAGIC),
         read_only: statvfs(CGROUP)
             .ok()
             .map(|s| s.f_flag.contains(StatVfsMountFlags::RDONLY)),
-        memory_headroom: host_headroom(),
+        memory_headroom: host_headroom(HEADROOM),
         user_namespace: namespace("user") && unprivileged_users(),
         mount_namespace: namespace("mnt"),
         tmpfs: fs::read_to_string("/proc/filesystems").is_ok_and(|s| {
@@ -44,7 +44,7 @@ pub(super) fn inspect() -> (Readings, Option<PathBuf>) {
     (checks, parent)
 }
 
-fn membership() -> Option<PathBuf> {
+pub(in super::super) fn membership() -> Option<PathBuf> {
     let membership = fs::read_to_string("/proc/self/cgroup").ok()?;
     let rel = membership.trim_end_matches('\n').strip_prefix("0::/")?;
 
@@ -104,18 +104,22 @@ fn executable(file: &str) -> bool {
 // Refuse a tight host or ancestor before creating a leaf. The workload
 // must encounter its own lower ceiling first. Headroom is a point-in-time
 // check, so a dedicated, otherwise idle delegation is still required.
-fn host_headroom() -> bool {
+fn host_headroom(required: u64) -> bool {
     fs::read_to_string("/proc/meminfo").is_ok_and(|text| {
         text.lines()
             .find_map(|line| line.strip_prefix("MemAvailable:"))
             .and_then(|rest| rest.trim().strip_suffix(" kB"))
             .and_then(|kb| kb.parse::<u64>().ok())
-            .is_some_and(|kb| kb >= HEADROOM / 1024)
+            .is_some_and(|kb| kb >= required / 1024)
     })
 }
 
 pub(super) fn headroom(parent: &Path) -> bool {
-    host_headroom() && ancestor_headroom(parent)
+    enough(parent, HEADROOM)
+}
+
+pub(in super::super) fn enough(parent: &Path, required: u64) -> bool {
+    host_headroom(required) && available(parent, Path::new(CGROUP), required)
 }
 
 fn ancestor_headroom(parent: &Path) -> bool {
@@ -123,6 +127,10 @@ fn ancestor_headroom(parent: &Path) -> bool {
 }
 
 fn visible_headroom(parent: &Path, root: &Path) -> bool {
+    available(parent, root, HEADROOM)
+}
+
+fn available(parent: &Path, root: &Path, required: u64) -> bool {
     parent.starts_with(root)
         && parent
             .ancestors()
@@ -146,7 +154,7 @@ fn visible_headroom(parent: &Path, root: &Path) -> bool {
                     .parse::<u64>()
                     .ok()
                     .zip(current)
-                    .is_some_and(|(limit, used)| limit.saturating_sub(used) >= HEADROOM)
+                    .is_some_and(|(limit, used)| limit.saturating_sub(used) >= required)
             })
 }
 

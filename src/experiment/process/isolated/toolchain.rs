@@ -83,6 +83,11 @@ impl Toolchain {
         self.digests.get(Path::new(name)).map_or("", String::as_str)
     }
 
+    /// Relative names and bytes for independent review before a Linux trial.
+    pub fn inventory(&self) -> &BTreeMap<PathBuf, String> {
+        &self.digests
+    }
+
     pub fn library(&self) -> PathBuf {
         self.root.join(LIBRARY)
     }
@@ -143,6 +148,13 @@ fn digests(root: &Path) -> io::Result<BTreeMap<PathBuf, String>> {
 
 fn identify(root: &Path, digests: &BTreeMap<PathBuf, String>) -> io::Result<String> {
     let version = fs::read_to_string(root.join(VERSION))?;
+    fingerprint(&version, digests)
+}
+
+pub(super) fn fingerprint(
+    version: &str,
+    digests: &BTreeMap<PathBuf, String>,
+) -> io::Result<String> {
     let mut listing = String::new();
 
     for (file, sha256) in digests {
