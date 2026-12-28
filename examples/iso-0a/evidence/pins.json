@@ -1,0 +1,148 @@
+{
+  "schema": "iso-0a/pins/1",
+  "microsandbox": {
+    "repository": "https://github.com/superradcompany/microsandbox",
+    "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+    "source_tar_gz_sha256": "1ececc9f6dd4fef6f538e750d74e9a801133b204c6c3df9363cc210767137edf"
+  },
+  "tokimo": {
+    "repository": "https://github.com/tokimo-lab/tokimo-package-sandbox",
+    "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+    "source_tar_gz_sha256": "c24a133802272101f5d76c2c972577252aca6250af8416b9125148b219fa9657"
+  },
+  "firmware": {
+    "repository": "https://github.com/superradcompany/libkrunfw",
+    "revision": "f0493b6f1873ed6031bc0bb87568db0095a6d3b6",
+    "version": "5.6.1",
+    "linux": "6.12.118"
+  },
+  "krun": {
+    "repository": "https://github.com/superradcompany/libkrun",
+    "revision": "6ef82d24963646c5f25d7d29b89dc546a7bfdec3",
+    "crate": "msb_krun",
+    "version": "0.1.48"
+  },
+  "alpine": {
+    "source": "https://github.com/docker-library/repo-info/blob/c8aa7723896b28d496f182cd51a8a6c2617bc8bf/repos/alpine/remote/3.23.md",
+    "image": "docker.io/library/alpine",
+    "release": "3.23.8",
+    "linux/amd64": {
+      "manifest": "sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+      "config": "sha256:164b5c6a230f645862b6123e07cf0a67f2f03371696aa82a12ccf3589e87c016",
+      "layer": "sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2",
+      "layer_bytes": 3852589
+    },
+    "linux/arm64": {
+      "manifest": "sha256:5dda816445facf5f7282dc7689a333278834c74265ba25db2e2eb90509e3a9dd",
+      "config": "sha256:0afd8daadd431397404442538c18d53bbe815ed278047eccf79fcb929b3ab856",
+      "layer": "sha256:0aeae9e5c96856ad8a51ac2a81bf4ce73766c2199992b92fd9302dd7ec7a38de",
+      "layer_bytes": 4190221
+    }
+  },
+  "releases": {
+    "v0.8.7": {
+      "url": "https://github.com/superradcompany/microsandbox/releases/tag/v0.8.7",
+      "assets": {
+        "microsandbox-darwin-aarch64.tar.gz": {
+          "bytes": 36475359,
+          "sha256": "1956b5435c507b37953a03042d4ef9b82a9874a7016432a893552cd927f8a37f"
+        },
+        "msb-darwin-aarch64": {
+          "bytes": 49154432,
+          "sha256": "5f2392c9ff838fb6df111d9c178592b5362c57eb29401ebdb0f04c6d58fed1ac"
+        },
+        "libkrunfw-darwin-aarch64.dylib": {
+          "bytes": 24933536,
+          "sha256": "ffce321daf9a1d17c4d6fe6d54104ccce45815630ae6daa81e281050d8055da7"
+        },
+        "agentd-aarch64": {
+          "bytes": 2429424,
+          "sha256": "7d4d4163f30fd81a90f2d1520c6d6d03793a4424c43344654a89d12e011f6f1b"
+        },
+        "microsandbox-linux-x86_64.tar.gz": {
+          "bytes": 35782138,
+          "sha256": "7a7b6914f58bc0806585b128ce99b26088b2572a42be87531ef4424281b42572"
+        },
+        "msb-linux-x86_64": {
+          "bytes": 66124984,
+          "sha256": "bb2eca72f33bd845c65c7f693d4e12a2e1c0bab3d6c931aef84af6173b15fc5e"
+        },
+        "libkrunfw-linux-x86_64.so": {
+          "bytes": 21628880,
+          "sha256": "2b7ac057570c7b83ea418ddb88e5b6f1767427c3bf341837cc47123fdc83e161"
+        },
+        "agentd-x86_64": {
+          "bytes": 2958312,
+          "sha256": "7835f28caffc7ec6cef95dba0f7503608c7705fe01cfed4e9621d3b59ecef1a5"
+        }
+      }
+    },
+    "vm-kernel-0.2.1": {
+      "url": "https://github.com/tokimo-lab/tokimo-package-sandbox/releases/tag/vm-kernel-0.2.1",
+      "assets": {
+        "tokimo-linux-kernel-arm64.tar.zst": {
+          "bytes": 17400486,
+          "sha256": "399709d36d7cde06be50728f4aff0751881015faa5a534b8465e3b861856d2cd"
+        },
+        "tokimo-linux-kernel-x86_64.tar.zst": {
+          "bytes": 17073662,
+          "sha256": "ee5d8836ed48c70ccafa1a36afa6b1e1419395ce8b8d10b97871a12125169009"
+        },
+        "tokimo-sandbox-host-linux-amd64-musl.tar.zst": {
+          "bytes": 886336,
+          "sha256": "ac260f1a12c260571fbf9bb6b57968990e278e9a2e1de5b8b55c450a7fd0075e"
+        }
+      },
+      "revision": "9296b42c2fa830a5c3252c4287c9509c70714015",
+      "source_tar_gz_sha256": "5d791a83623ea375eec158d586ab5b7f29e6040a7adecd9342da2c8177b28450"
+    },
+    "vm-rootfs-0.2.1": {
+      "url": "https://github.com/tokimo-lab/tokimo-package-sandbox/releases/tag/vm-rootfs-0.2.1",
+      "assets": {
+        "tokimo-linux-rootfs-arm64.tar.zst": {
+          "bytes": 627524416,
+          "sha256": "09cf7ae6c54a7aab55d2ade66375c1e6a211a7afb81cb93bd44d8a23f8b9e1ba"
+        },
+        "tokimo-linux-rootfs-x86_64.tar.zst": {
+          "bytes": 652395335,
+          "sha256": "4974c941ecec78fb66f83b7c1136e56e597da8a501b8d5821288aedf1ab404d3"
+        }
+      },
+      "revision": "e19ec7ccb3fbc4a46dd12dfeea2fdd4cd4138fbb"
+    },
+    "virtiofsd-v1.13.3": {
+      "url": "https://github.com/tokimo-lab/tokimo-package-sandbox/releases/tag/virtiofsd-v1.13.3",
+      "assets": {
+        "tokimo-virtiofsd-x86_64.tar.zst": {
+          "bytes": 1060535,
+          "sha256": "4a8f97bc5a6bf700a892e049acbd43505bca0fca2a3663b4f2ea6cca466a4300"
+        }
+      },
+      "revision": "8aab0d09e503f9bb39b76a489d348d97d833d963"
+    },
+    "v51.1": {
+      "url": "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/tag/v51.1",
+      "assets": {
+        "cloud-hypervisor-static": {
+          "bytes": 4989648,
+          "sha256": "a153dafae80bae92545c4a9165782454b6c03958dae5b128ca9b6e9f5102397d"
+        },
+        "ch-remote-static": {
+          "bytes": 1745528,
+          "sha256": "a1a978e16bdb4ec762e92cab00f4983f9ce722d7b191ac3a40f102feafcd9713"
+        }
+      },
+      "revision": "9503e1ade908083ff0162d4cb40875894bd65943"
+    },
+    "v0.13.1": {
+      "url": "https://github.com/containers/bubblewrap/releases/tag/v0.13.1",
+      "assets": {
+        "bubblewrap-0.13.1.tar.xz": {
+          "bytes": 129472,
+          "sha256": "0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d"
+        }
+      },
+      "revision": "362936aea0d5c6e70f7af75d2d44b5a914cb4ba2"
+    }
+  }
+}

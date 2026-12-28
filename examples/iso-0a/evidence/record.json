@@ -1,0 +1,111 @@
+{
+  "schema": "iso-0a/record/1",
+  "base": "d184ea12086e57b2bd5c103bceb36e718b002603",
+  "date_utc": "2026-12-28",
+  "provenance": {
+    "host": "macOS 26.7.3, Darwin 25.6.0, arm64",
+    "rustc": "1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "1.100.1 (3acc79c0c 2026-11-05)",
+    "python": "3.15.3",
+    "native": "aarch64-apple-darwin",
+    "cross": "x86_64-unknown-linux-gnu",
+    "host_checks": {
+      "sysctl -n kern.hv_support": 1,
+      "msb_on_path": false,
+      "codesign_on_path": true,
+      "staged_candidate_roots": 0,
+      "authorized_disposable_linux_host": false
+    },
+    "scope": "Local metadata, source and disposable Cargo work only. The Mac was a build host. No disposable runtime installation, guest image or independent guard was provided. No other lab was consulted.",
+    "pins": "Git refs and codeload source bytes, GitHub release API asset names, sizes and SHA-256, Docker Library repo-info. Release assets and image bytes were not fetched or authenticated.",
+    "builds": "Direct Cargo exits and selected output in cargo.txt. Build scripts ran on macOS. No candidate binary ran.",
+    "reference": "#99 committed fixed Rust observation only, excluded from candidate facts."
+  },
+  "run": {
+    "starts": 0,
+    "active_backend": null,
+    "cleanup": "not-started",
+    "delivery": "none",
+    "measurement": null
+  },
+  "gates": {
+    "reconcile": {
+      "state": "unresolved",
+      "gap": "A possible start, delivery or cleanup lies outside this preflight snapshot.",
+      "next": "Preserve the outstanding charge and evidence. Reconcile independently before any new work."
+    },
+    "cli-identity": {
+      "state": "unresolved",
+      "gap": "A new CLI stop or remove resolves a name again. No independent binding to the original attempt across reuse.",
+      "next": "Review an exclusive per-attempt catalog and external process receipt against a stale-name transcript before deletion."
+    },
+    "handle-identity": {
+      "state": "unresolved",
+      "gap": "The registry and JobId live in the caller process. A new owner cannot recover stop authority from the session string.",
+      "next": "Show a surviving custodian can bind, stop and account for one specific attempt without trusting its session name."
+    },
+    "mac-phase": {
+      "state": "unresolved",
+      "gap": "No independent whole-phase CPU, memory, task and stop boundary established for the VM and its helpers on macOS.",
+      "next": "Specify a surviving Mac observer with attributable host and guest totals and positive termination evidence before any boot."
+    },
+    "linux-host": {
+      "state": "missing",
+      "gap": "No authorized disposable x86_64 Linux host with a delegated cgroup v2 subtree and independent observer.",
+      "next": "On a separately authorized host verify delegation, controller coverage, private storage quota and stop access without starting a worker."
+    },
+    "msb-mac": {
+      "state": "missing",
+      "gap": "No verified signed arm64 msb and firmware pair or materialized arm64 image in a private runtime home.",
+      "next": "Verify the pinned Mac pair, entitlements and private offline OCI cache."
+    },
+    "msb-linux": {
+      "state": "missing",
+      "gap": "No Linux x86_64 KVM host with the pinned CLI pair and materialized amd64 image.",
+      "next": "Verify ordinary-user KVM access, glibc, the Linux pair and private offline OCI cache."
+    },
+    "tokimo-mac": {
+      "state": "missing",
+      "gap": "No entitled VZ executable or verified arm64 kernel, initrd and Debian tree.",
+      "next": "Verify the final executable's signing and the pre-staged base with its ordinary-user ownership map."
+    },
+    "tokimo-ch": {
+      "state": "missing",
+      "gap": "No native x86_64 host with verified CH, virtiofsd, device access and Linux base.",
+      "next": "Repeat the ch build natively and check probe and boot helper paths, devices, namespaces and base."
+    },
+    "tokimo-bwrap": {
+      "state": "missing",
+      "gap": "No native x86_64 host with pinned bwrap, allowed user namespaces, FUSE, host-bin and Linux base.",
+      "next": "Repeat the bwrap build natively and check the executable, namespace policy, devices, helper directory and base."
+    },
+    "phase-accounting": {
+      "state": "unresolved",
+      "gap": "No candidate evidence covers all seven limits, surviving stop and cleanup across descendants.",
+      "next": "Review the whole-phase guard and attribution plan in ISO.0c before an opt-in trial."
+    },
+    "private-recovery": {
+      "state": "unresolved",
+      "gap": "Private checkpoint durability, bounded restoration and reconciliation are host work.",
+      "next": "Review the journal, replacement admission and retention bounds in ISO.0b."
+    },
+    "common": {
+      "state": "unresolved",
+      "gap": "No verified offline admission, bounded fixture, independent stop and accounting package for this host.",
+      "next": "Freeze exact inputs, a surviving guard, charge limits and positive cleanup checks before seeking authorization."
+    }
+  },
+  "inputs_sha256": {
+    "evidence/pins.json": "f4df3aa63531f9cedb8973b229236a95a77b2a2f67f0465a7750f0379ca1a0e0",
+    "evidence/cargo.txt": "29be33b98a30411c54648398d625d706c96c85137fb8c81c1fed4429852cb7c1",
+    "probes/prepare.py": "a26a54d847a7e9cd17c9bba5c90471695d2757e43f561a4eca95d8b64196d44a",
+    "probes/caller.rs": "b343b6274bd57761e19c0615dbfa7014af845d95b20b01d0662ea5c42a9b3cd1",
+    "probes/README.md": "fbf08e070db4b560e9335579fb55197448cca49f02f616b6ca3d5f0c2360ca11",
+    "README.md": "e981f31285b5d450c482ef968c30205cd162704d0e36c48fc07f18295506daeb",
+    "microsandbox.md": "d23d2e92791e436d9e8b0e9d5e8147599cc01760f3627fd8054aa660cb179e81",
+    "tokimo.md": "6f679c80b056785937f9219b014e31c9e62f0e03df3165afb8cb6c92e397a13d",
+    "iso-0b.md": "9c2c66c4221b544c0598cc30af648f6776d0ef747a8c3ddd91d5e7477d7aa07c",
+    "iso-0c.md": "b648e9bb0e738580af99aaa71cbf57063e4fcb71f34011ecc9a423910816c534"
+  },
+  "controls_sha256": "6fa25a337755d0b9b08267ae1ae1cdd3955975f43ac3a54d26a38ef498baec36"
+}
