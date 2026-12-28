@@ -37,14 +37,19 @@ checker validates the frozen matrix and derives each resource result
 in [handoff order][rules]. An unresolved guarantee gives **HOLD**, a missing
 prerequisite gives **BLOCKED**. A possible effect takes priority and requires
 reconciliation. Version 1 rejects any live claim. Digests bind canonical
-JSON for the header, each row identity and each control across both hosts.
-The ISO.0a hashes identify upstream inputs. Replay checks consistency
-without fetching those files or authenticating the documents or a host.
+JSON for the header, row identities and claims by scope and control. For
+multiple edits replay lists changed scopes and controls independently.
+Keep the original input and compare it with the pinned matrix before
+replaying a clean copy. The ISO.0a hashes identify upstream inputs. Replay
+checks consistency without fetching those files or authenticating the
+documents or a host.
 
 The [synthetic checks](test_check.py) exercise the [integer model](simulation.py)
-separately. Each interval has increments for elapsed time, CPU and output,
-plus simultaneous peaks for the other resources. A missing terminal account
-leaves partial charges and the reservation outstanding. Coverage, independent
+separately. Every charged interval must supply all seven counters, including
+explicit zeros. Elapsed time, CPU and output are increments. The others
+are simultaneous peaks. Each gap identifies the row, affected control or
+command, reason and next check. A missing terminal account leaves partial
+charges and the reservation outstanding. Coverage, independent
 waits, stream continuity and guest reconciliation are fixture assumptions.
 The model tests the decisions made from those facts. It cannot establish
 the facts, enforce a limit or authorize a trial.

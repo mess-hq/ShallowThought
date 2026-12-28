@@ -17,8 +17,8 @@ NO_RUN = {
     "delivery": "none", "measurement": None,
 }
 
-# Pin source identities, each candidate projection and each complete column of
-# claims separately. Held budgets and derived verdicts are checked by rule.
+# Pin identities separately. Check claims along both axes so a changed
+# statement can be located without storing a second copy of the matrix.
 HEADER = "ca05eabfe5bc60fa2a1a3745c28c36ca44835f3c09d4305fb807c12a3a0b5e51"
 ROWS = {
     "msb-mac": "68e2e2a2fd6d2c3a846035594a993592fd10637a47e6bd170c146279b4d426fd",
@@ -36,6 +36,16 @@ CONTROLS = {
     "stdout_bytes": "9133896abffa5e0e890d04454f63a3d9669872dc3ea0dfb76b497f43148b8afd",
     "stderr_bytes": "44c29d950fe2f146567e42fcd283177a1760c3ccf7da20f6c5a7a0e4e1ac12f3",
     "teardown": "a298c0512e9cfb8390c29bc7ee679ce78fde579cf6cea407861294e61f09e515",
+}
+SCOPES = {
+    "all rows": "ee0082c23151d7aa05b00afc2b800c1e32409ff3b5b590e36696814c03258fd4",
+    "macos/arm64": "002d83cd43a1b2c2d8bee208803c0ae6a9462e0041d325e510551b67d6644ee6",
+    "linux/amd64": "2834927ca095996326c55f781cfd76a4e5d95552949537c6557fbeee11c8aa92",
+    "msb-mac": "5ec7be0edf0c2f4532c6e346857e1e13f2882256858a4c273054bb6c2dcb62a4",
+    "tokimo-mac": "147ef80d18fb3ab5a51010cd133093fc44b0895850afde51e9ac27ce961fe975",
+    "msb-linux": "3a789979a52a0e21fa8f70544a0cf4e286ced79f9a39e3a3ebaa0ac5dd83a65f",
+    "tokimo-ch": "2fb5dadd5cd2a2919676ea164cd642532172213203ba1f070b02c6195db8cdab",
+    "tokimo-bwrap": "6fa4a92baa1f149a1d9d62dffebd140a79a6d16d95c3b61583861e15b52c67b5",
 }
 
 
@@ -131,8 +141,43 @@ def expand(matrix, name, key):
             "source": host["source"], "trace": row["trace"]}
 
 
-def replay(root):
-    matrix = read(root / "matrix.json")
+def verify_controls(matrix):
+    """Check every claim, even behind a blocked prerequisite."""
+    rows = matrix["rows"]
+    platforms = matrix["platforms"]
+    controls = matrix["controls"]
+    fields(platforms, ("macos/arm64", "linux/amd64"), "host designs")
+    fields(controls, CONTROLS, "whole-phase controls")
+    for host, entries in platforms.items():
+        fields(entries, CONTROLS, host)
+        for key, details in entries.items():
+            fields(details, ("observe", "enforce", "after_loss", "gap", "next", "source"),
+                   f"{host} {key}")
+
+    runtimes = {name: row["runtime"] for name, row in rows.items()}
+    scopes = {"all rows": controls, **platforms, **runtimes}
+    changed = []
+    for scope, expected in SCOPES.items():
+        if digest(scopes[scope]) != expected:
+            if scope in platforms:
+                affected = ", ".join(name for name in ROWS if rows[name]["host"] == scope)
+                scope = f"{scope} ({affected})"
+            changed.append(scope)
+
+    columns = []
+    for key, expected in CONTROLS.items():
+        fields(controls[key], ("unit", "scope", "owner", "requires"), f"all rows {key}")
+        evidence = [controls[key], {h: p[key] for h, p in platforms.items()},
+                    {name: claims[key] for name, claims in runtimes.items()}]
+        if digest(evidence) != expected:
+            columns.append(key)
+    # Multiple edits can affect different intersections. Report the two
+    # sets independently instead of guessing which pairs changed.
+    require(not changed and not columns,
+            f"changed control evidence in {', '.join(changed)} for {', '.join(columns)}")
+
+
+def validate(matrix):
     header = ("schema", "base", "kind", "iso_0a_sha256", "sources")
     fields(matrix, (*header, "policy", "run", "controls", "platforms", "rows"), "matrix")
     require(digest({k: matrix[k] for k in header}) == HEADER,
@@ -142,16 +187,7 @@ def replay(root):
             "unsupported run or measurement, hold charges and reconcile possible effects")
 
     rows = matrix["rows"]
-    platforms = matrix["platforms"]
     fields(rows, ROWS, "configuration set")
-    fields(platforms, ("macos/arm64", "linux/amd64"), "host designs")
-    fields(matrix["controls"], CONTROLS, "whole-phase controls")
-    for host, entries in platforms.items():
-        fields(entries, CONTROLS, host)
-        for key, details in entries.items():
-            fields(details, ("observe", "enforce", "after_loss", "gap", "next", "source"),
-                   f"{host} {key}")
-
     for name, expected in ROWS.items():
         row = rows[name]
         require(type(row) is dict, f"{name} needs a row")
@@ -159,15 +195,16 @@ def replay(root):
         require(digest({k: v for k, v in row.items() if k != "runtime"}) == expected,
                 f"{name} changed configuration, asset, starting outcome or prerequisite")
 
-    # Check even the controls hidden behind a missing prerequisite.
-    for key, expected in CONTROLS.items():
-        common = matrix["controls"][key]
-        fields(common, ("unit", "scope", "owner", "requires"), key)
-        evidence = [common, {h: p[key] for h, p in platforms.items()},
-                    {r: t["runtime"][key] for r, t in rows.items()}]
-        require(digest(evidence) == expected, f"{key} changed control evidence")
-
+    verify_controls(matrix)
     return matrix
+
+
+def replay(root):
+    try:
+        return validate(read(root / "matrix.json"))
+    except ValueError as error:
+        raise ValueError(f"{error}. Preserve the input and compare with the pinned matrix "
+                         "before replaying a clean copy.") from error
 
 
 def main():

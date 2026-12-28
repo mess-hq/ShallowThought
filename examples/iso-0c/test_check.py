@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import check
@@ -28,8 +28,9 @@ class Snapshot(unittest.TestCase):
         return check.replay(self.root)
 
     def reject(self, matrix, reason):
-        with self.assertRaisesRegex(ValueError, reason):
+        with self.assertRaisesRegex(ValueError, reason) as error:
             self.copy(matrix)
+        return str(error.exception)
 
     def test_five_independent_rows_and_expanded_evidence(self):
         rows = self.source["rows"]
@@ -83,6 +84,30 @@ class Snapshot(unittest.TestCase):
         self.reject(self.source | {"base": "main"}, "source snapshot")
         self.reject(self.source | {"iso_0a_sha256": {}}, "source snapshot")
         self.reject(self.source | {"approved": True}, "unexpected field")
+
+    def test_changed_evidence_identifies_affected_scope_and_recovery(self):
+        for name in check.ROWS:
+            for key in CONTROLS:
+                with self.subTest(row=name, control=key):
+                    changed = deepcopy(self.source)
+                    changed["rows"][name]["runtime"][key] = "verified"
+                    message = self.reject(changed, key)
+                    self.assertIn(name, message)
+                    self.assertIn("pinned", message)
+                    for other in check.ROWS:
+                        if other != name:
+                            self.assertNotIn(other, message)
+
+        for host in self.source["platforms"]:
+            changed = deepcopy(self.source)
+            changed["platforms"][host]["memory_bytes"]["after_loss"] = "verified"
+            message = self.reject(changed, "memory_bytes")
+            self.assertIn(host, message)
+            for name, row in self.source["rows"].items():
+                self.assertEqual(name in message, row["host"] == host)
+        changed = deepcopy(self.source)
+        changed["controls"]["processes"]["unit"] = "leaders"
+        self.assertIn("all rows", self.reject(changed, "processes"))
 
     def test_no_promotion_of_claims_or_simulations(self):
         for key in CONTROLS:
@@ -145,10 +170,10 @@ def example_preflight():
 
 # Values are independent of the arithmetic under test. The last interval
 # includes observed retirement work. The two commands are always one phase.
-PREP = Interval(50, 2000, 1 << 20, 3, 128)
-ONE = Interval(100, 70000, 8 << 20, 7, 256, 2)
+PREP = Interval(50, 2000, 1 << 20, 3, 128, 0, 0)
+ONE = Interval(100, 70000, 8 << 20, 7, 256, 2, 0)
 TWO = Interval(50, 30000, 4 << 20, 5, 1024, 2, 5)
-RETIRE = Interval(10, 4000, 1 << 20, 2, 64)
+RETIRE = Interval(10, 4000, 1 << 20, 2, 64, 0, 0)
 TOTAL = {"wall_ms": 210, "cpu_us": 106000, "memory_bytes": 8 << 20, "processes": 7,
          "scratch_bytes": 1024, "stdout_bytes": 4, "stderr_bytes": 5}
 
@@ -180,7 +205,7 @@ class Synthetic(unittest.TestCase):
         result = simulate(self.matrix, name, **(args | overrides))
         for row, control, reason, follow in result["gaps"]:
             self.assertEqual(row, name)
-            self.assertIn(control, CONTROLS)
+            self.assertIn(control, (*CONTROLS, "command"))
             self.assertTrue(reason and follow)
         self.assertIs(result["retry"], False)
         return result
@@ -204,6 +229,23 @@ class Synthetic(unittest.TestCase):
             case = self.matrix["rows"][name]
             self.assertIn(check.assess(case, check.NO_RUN)[0], ("HOLD", "BLOCKED"))
 
+    def test_partial_intervals_cannot_silently_drop_charges(self):
+        @dataclass(frozen=True)
+        class Partial:
+            wall_ms: int
+
+        for phase, interval in (("prepare", PREP), ("first", ONE), ("second", TWO),
+                                ("cleanup", RETIRE)):
+            with self.subTest(phase=phase):
+                # The terminal CPU agrees with the incomplete sum. Even then the
+                # interval must supply its own independent counter evidence.
+                end = receipt(self.matrix, self.name)
+                end.usage["cpu_us"] -= interval.cpu_us
+                with self.assertRaisesRegex(ValueError, f"{self.name} {phase}.*Interval"):
+                    self.model(**{phase: Partial(interval.wall_ms)}, final=end)
+                with self.assertRaisesRegex(ValueError, f"{self.name} {phase}.*cpu_us"):
+                    self.model(**{phase: replace(interval, cpu_us=False)})
+
     def test_asymmetric_synthetic_readiness(self):
         # Only one hypothetical row has all prerequisites. No dispatch for the other.
         outcomes = {}
@@ -212,6 +254,21 @@ class Synthetic(unittest.TestCase):
                                     ("common", "met"), ("phase-accounting", "met")])
             outcomes[name] = gate[0] if gate else self.model(name=name)["result"]
         self.assertEqual(outcomes, {"tokimo-bwrap": "SIMULATED_COMPLETE", "msb-linux": "BLOCKED"})
+
+    def test_receipt_cannot_redefine_the_pinned_backend(self):
+        self.matrix["rows"][self.name]["expected_backend"] = "bwrap"
+        # Even a mutually consistent simulated intent and receipt must refer
+        # to the original row. Changing CH to Bwrap would drop the guest check.
+        end = replace(receipt(self.matrix, self.name), guest=None)
+        with self.assertRaisesRegex(ValueError, self.name):
+            self.model(final=end)
+
+    def test_inventory_order_has_no_authority(self):
+        end = receipt(self.matrix, self.name)
+        reverse = replace(end, members=end.members[::-1], writable=end.writable[::-1])
+        self.assertEqual(self.model(final=reverse), self.model(final=end))
+        self.unknown(self.model(final=replace(end, members=end.members + ("worker",))), "processes")
+        self.unknown(self.model(final=replace(end, writable=end.writable + ("tmp",))), "scratch_bytes")
 
     def test_cpu_allowance_is_not_renewed(self):
         self.matrix["policy"]["held"]["cpu_ms"] = 100
@@ -331,6 +388,26 @@ class Synthetic(unittest.TestCase):
         result = self.model(exit_code=7)
         self.assertEqual((result["command"], result["cleanup"]), ("exit 7", "Confirmed"))
         self.assertEqual(result["result"], "HOLD")
+        self.assertEqual([g[1] for g in result["gaps"]], ["command"])
+
+    def test_missing_evidence_requests_the_corresponding_check(self):
+        end = receipt(self.matrix, self.name)
+        for change, control, expected in (
+            ({"guest": None}, "teardown", "guest"),
+            ({"subject": end.subject | {"attempt": "old"}}, "teardown", "attempt"),
+            ({"usage": end.usage | {"cpu_us": None}}, "cpu_ms", "final cpu_us"),
+            ({"reaped": False}, "teardown", "wait"),
+            ({"empty": False}, "teardown", "member"),
+            ({"storage_clear": False}, "teardown", "storage"),
+            ({"mounts_released": False}, "teardown", "mount"),
+            ({"bounded_queues": ()}, "stdout_bytes", "queue"),
+            ({"complete_streams": ()}, "stderr_bytes", "writer"),
+        ):
+            with self.subTest(check=expected):
+                result = self.model(final=replace(end, **change))
+                self.unknown(result, control)
+                follow = [g[3].lower() for g in result["gaps"] if g[1] == control]
+                self.assertTrue(any(expected in step for step in follow), follow)
 
     def test_final_usage_and_identity_must_match(self):
         end = receipt(self.matrix, self.name)
