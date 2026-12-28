@@ -1,8 +1,126 @@
-# ST.2j.2d.3 · What survives the owner on Linux?
+# ST.2j.2d.4 · What survives the owner on Linux?
 
-**ARM64 remains on HOLD.** The [v2 observation](#arm64-observation) ended
-after two launches. Five cases remain unmeasured. The v3 change has
-only offline evidence and adds zero pressure launches.
+**DEMONSTRATED on this ARM64 guest for the fixed Rust fixture.** The
+guard accounted for the healthy child and all six interrupted workloads.
+We recommend reviewing a separate fixed Go fixture trial with shared
+compile and link limits. That trial needs its own approval.
+Saved and generated evaluator execution, qualification and Sweep remain
+on hold.
+
+## ARM64 v3 observation
+
+**Busy before `Started`** survived owner death with **3,835 µs CPU at
+both `Before` and `After`**. The same child reached **202,335 µs CPU at
+334,932 µs wall** while still the sole member. The guard sent the CPU
+stop and reaped it after `SIGKILL`. That live crossing satisfied
+[v3](#cpu-progress-in-v3). The [v2 HOLD](#arm64-observation) still stands
+under its original rule. Neither observation explains the equal readings.
+
+The [observer file](recorded/owner-loss-arm64-v3.json) records one fresh
+series from Healthy, with seven launches, seven releases and no retries.
+No case went unmeasured. In a **case name**, before or after refers to
+the durable `Started` checkpoint. The **samples** `Before` and `After`
+bracket owner separation. Each pair below is cumulative **CPU / elapsed
+wall** in microseconds. A dash means the guard sent no stop.
+
+| Case and attempt prefix | Armed | Before | After | Live stop | Final |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Healthy · `c3fc3a417ca2` | 0 / 40,745 | 5,099 / 147,981 | 6,267 / 149,668 | — | 7,242 / 172,127 |
+| Busy before · `ba30c6fb0a6f` | 0 / 4,966 | 3,835 / 35,314 | 3,835 / 37,301 | 202,335 / 334,932 | 202,774 / 383,614 |
+| Busy after · `fa00cd53867f` | 0 / 3,098 | 3,588 / 35,759 | 3,588 / 37,357 | 202,144 / 387,096 | 203,759 / 389,562 |
+| Idle before · `d8989f4f93a0` | 0 / 4,190 | 3,616 / 34,154 | 4,605 / 36,014 | 4,605 / 1,500,955 | 5,385 / 1,502,494 |
+| Idle after · `0a4eb0aa21a1` | 0 / 6,941 | 3,848 / 48,594 | 5,107 / 50,494 | 5,107 / 1,500,072 | 5,831 / 1,501,822 |
+| Memory before · `d572ca85a25c` | 0 / 5,202 | 3,383 / 44,859 | 5,266 / 47,553 | — | 28,163 / 72,242 |
+| Memory after · `651b6fe70e0e` | 0 / 4,543 | 3,478 / 38,722 | 4,871 / 40,926 | — | 25,274 / 62,630 |
+
+Both busy children crossed 200 ms CPU live. Both idle children had
+already gained CPU by `After` and held that reading to the live wall stop.
+Each memory child was still live at the clean `After` sample below 32 MiB.
+Only then did the guard allow 48 MiB total demand. Both memory leaves peaked at
+exactly 32 MiB with one local OOM kill and no guard rescue.
+
+Memory peaks below are bytes. All started at zero. At each live stop
+the peak still matched `After`. Local events are final **max / oom /
+oom_kill** counts, all zero through `After` and at every live stop.
+**K** means `SIGKILL`. A group or receipt always matched the attempt.
+
+| Case | Peak at Before / After / Final | Local events | Cause | Owner / child | Both journal reopens | Cleanup |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| Healthy | 10,461,184 / 19,431,424 / 19,431,424 | 0 / 0 / 0 | Pipe closed, normal finish | 0 / 0 | Group, one receipt | Clear |
+| Busy before | 10,551,296 / 19,222,528 / 19,222,528 | 0 / 0 / 0 | CPU stop sent | K / K | Intent only | Clear |
+| Busy after | 10,514,432 / 19,447,808 / 19,447,808 | 0 / 0 / 0 | CPU stop sent | K / K | Group, no receipt | Clear |
+| Idle before | 10,514,432 / 19,378,176 / 19,378,176 | 0 / 0 / 0 | Wall stop sent | K / K | Intent only | Clear |
+| Idle after | 10,461,184 / 19,447,808 / 19,447,808 | 0 / 0 / 0 | Wall stop sent | K / K | Group, no receipt | Clear |
+| Memory before | 10,469,376 / 19,456,000 / 33,554,432 | 36 / 1 / 1 | Local OOM | K / K | Intent only | Clear |
+| Memory after | 10,289,152 / 19,443,712 / 33,554,432 | 36 / 1 / 1 | Local OOM | K / K | Group, no receipt | Clear |
+
+All seven rows showed one intended member across separation. The
+[observer][measure] and [fixture][fixture] bind the ordered `R` and `S`
+replies to the samples. Scratch grew from 512 KiB to 1 MiB and the extra
+byte failed with `ENOSPC`. The [shared controls](#shared-controls-in-v2-and-v3)
+held in every row. Peak tasks were two. Stdout / stderr used 429 / 66
+bytes for Healthy and 124 / 66 for each loss.
+
+All 14 reopens held new work. Intent alone recorded no group or receipt
+even though the child had run. **Clear** means no children, an empty and
+removed leaf, scratch unmounted and the private tree removed. Separate
+guest checks found no remaining probe processes, service cgroups, scratch
+mounts or workload directories. The guest was stopped after backup with
+its disk retained.
+
+### V3 setup and effort
+
+The clean [merge of #97][v3-build] ran offline on Debian 13.8, Linux
+`6.12.122+deb13-cloud-arm64` (`aarch64`), ext4, systemd `257.13-1~deb13u1`
+and Rust 1.100.1 (`20ddd0171`). Lima 2.3.2 used Apple Virtualization,
+four vCPUs, 8 GiB RAM, a 48 GiB disk and no Mac directory mounts.
+The overlapping offline probe and isolated suites passed 49 and 165
+tests respectively, with 6 and 8 ignored. Both included the Linux
+`After` limit and case-two stop checks. Historical v1 replayed as
+**BLOCKED** and v2 as **HOLD**.
+
+Preflight verified CPU, memory and pids delegation to the guest user.
+Linux reported 7,795,340 KiB available just before dispatch. Both
+observer and guard confirmed at least 128 MiB of headroom on the host
+and in every visible bounded ancestor.
+
+On 2026-12-28 UTC, setup from the Mac start marker through preflight took
+about 99 s (01:27:10–01:28:49), including 52 s from lab preparation
+through the tests and preflight. The observation command took about 5 s
+(01:29:06–01:29:11). The seven measured windows totaled 4,084,491 µs wall
+and 478,428 µs CPU. Automated setup and observation required **0 active
+human minutes** after authorization. Brief preparation and review time
+were outside this measurement.
+
+### Replay v3 offline
+
+The Mac retained the [printed SHA-256](recorded/owner-loss-arm64-v3.sha256)
+before transfer. From the repository root with the pinned toolchain and
+cached crates, run the reader against the exact observer bytes.
+
+```sh
+examples/isolated-runner/owner-loss.sh replay \
+  examples/isolated-runner/recorded/owner-loss-arm64-v3.json \
+  973a37f5f517fa1e0b7e5b81d5a5dd941a4e45bf5d1e210ca85bf5c743564cbb
+```
+
+Expect `Offline replay · no workload launched`, observation
+`f670e4d28ac52773b128860ce3333e9e6f62f5f927fd6a0b1af3a741b8d8f411`,
+seven rows within bounds and **DEMONSTRATED**. Two guest readers on a
+read-only copy and a separate Mac build of the same revision produced
+byte-identical output. The decision and all rows matched the original
+console. A wrong digest returned 1 with no verdict or stdout.
+
+The guest launcher and Mac transport both exited 0. All 23 transferred
+files matched the private manifest. The test executable named by the
+guest build had SHA-256
+`11c7e2d062b6e685f809cf9281fb97f0fd43122c71ca19ae24099c7a241d6afe`,
+matching the plan. The [fixture][fixture] matched its [pinned digest][plan].
+An independent calculation reproduced all seven tickets, 134 event links
+and the observer's confirmation of guard exit 0. The private guard file
+still said `AwaitingGuardExit`. Only the final observer file and its
+separately captured digest are published. Any further observation needs
+new authorization.
 
 ## CPU progress in v3
 
@@ -48,11 +166,6 @@ use the same decision. v2 still requires an increase from `Before` to
 the busy readings below to fresh tickets. Only v2 rejects the flat
 pair. Raising just `After` to 2,141 µs passes in both versions.
 Even a complete synthetic series stays **HOLD** at host level.
-
-**Next decision · ST.2j.2d.4.** A new seven-case observation needs
-fresh authorization on a reviewed build. Keep the VM stopped and retain
-the original attempt and revision-pinned launcher. The Go fixture trial
-and execution of saved or generated evaluators remain on hold.
 
 ## ARM64 observation
 
@@ -325,6 +438,7 @@ fixture. It leaves hostile programs, filesystem and network isolation,
 process visibility, other kernels and macOS open. There is no production
 backend, qualification grant or permission to run saved evaluators.
 
+[v3-build]: https://github.com/mess-hq/ShallowThought/commit/aa6bdfe88a1ec74591afcd843f25c51ddff2a2ab
 [measured]: https://github.com/mess-hq/ShallowThought/commit/d71d468646758c0a4fc537060d208a6d03f1f713
 [pressure]: https://github.com/mess-hq/ShallowThought/blob/d71d468646758c0a4fc537060d208a6d03f1f713/src/experiment/process/isolated/tests/exchange/recovery/probe/evidence/counters.rs#L86-L106
 [series]: https://github.com/mess-hq/ShallowThought/blob/d71d468646758c0a4fc537060d208a6d03f1f713/src/experiment/process/isolated/tests/exchange/recovery/probe/linux/progress.rs#L147-L151

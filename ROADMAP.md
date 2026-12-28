@@ -337,7 +337,7 @@ becomes a trusted answer key. Live review quality and time saved are open.
 blocked the x86_64 host before launch. Pipe doubles survived owner death
 on both sides of the group checkpoint.
 
-**HOLD on ARM64 (ST.2j.2d.2).** The [delegated observation](examples/isolated-runner/owner-loss.md#arm64-observation)
+**HOLD on ARM64 with v2 (ST.2j.2d.2).** The [delegated observation](examples/isolated-runner/owner-loss.md#arm64-observation)
 reached two of seven cases. The healthy control passed. Before `Started`,
 the busy child survived owner death and the guard stopped it. Both
 reopens held new work. CPU read 2,140 µs on both sides of owner death.
@@ -353,9 +353,19 @@ or from the clean memory baseline to the final reading, as appropriate.
 An idle child with growth only at teardown remains inconclusive.
 Synthetic checks leave v1 **BLOCKED** and v2 **HOLD** unchanged.
 
-**Next decision (ST.2j.2d.4).** A new seven-case observation on a reviewed
-build requires fresh authorization. Keep the VM stopped. The Go fixture
-trial and saved or generated evaluator execution remain on hold.
+**DEMONSTRATED on one ARM64 guest with v3 (ST.2j.2d.4).** The
+[fixed Rust fixture](examples/isolated-runner/owner-loss.md#arm64-v3-observation)
+passed Healthy and all six losses in one series. Busy before `Started`
+read 3,835 µs CPU on both sides of owner death. The same live child
+reached 202,335 µs CPU before the guard stopped it. Both idle cases
+reached the live wall stop and each memory case recorded one local
+OOM kill. Cleanup and guard exit were confirmed. Three
+[offline replays](examples/isolated-runner/owner-loss.md#replay-v3-offline)
+agreed. The guest is stopped with its disk retained.
+
+**Next decision.** Review a separate fixed Go fixture trial with shared
+compile and link limits. Running it needs fresh approval. Saved and
+generated evaluator execution, qualification and Sweep remain on hold.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
