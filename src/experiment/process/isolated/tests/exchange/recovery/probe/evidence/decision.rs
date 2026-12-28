@@ -42,6 +42,8 @@ pub enum Problem {
     LiveThreshold,
     #[error("resource ceiling exceeded")]
     Ceiling,
+    #[error("After memory peak must be below the case limit")]
+    AfterMemory,
     #[error("survival unverified · pressure or clean baseline missing")]
     Pressure,
     #[error("stop threshold reached before finish")]

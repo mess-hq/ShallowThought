@@ -1,9 +1,50 @@
 use super::*;
 
+#[track_caller]
+fn check_peaks(case: Case, after: u64, later: u64, v2: Option<Problem>, v3: Option<Problem>) {
+    for (version, expected) in [(Version::V2, v2), (Version::V3, v3)] {
+        let mut plan = plan(b"memory peaks");
+        plan.version = version;
+        let report = changed(plan, case, |events| memory_peaks(events, after, later));
+        assert_outcome(&report, case, expected);
+    }
+}
+
+#[test]
+fn v3_rejects_the_memory_limit_at_after_but_allows_it_later() {
+    let ceiling = Some(Problem::Ceiling);
+
+    for case in [
+        Case::Healthy,
+        Case::Busy(Side::Before),
+        Case::Busy(Side::After),
+        Case::Idle(Side::Before),
+        Case::Idle(Side::After),
+    ] {
+        let limit = case.limit();
+        assert_eq!(limit, 64 << 20);
+        let below = limit - 4096;
+        let above = limit + 4096;
+        check_peaks(case, below, limit, None, None);
+        check_peaks(case, limit, limit, None, Some(Problem::AfterMemory));
+        check_peaks(case, above, above, ceiling, ceiling);
+        check_peaks(case, below, above, ceiling, ceiling);
+    }
+}
+
 #[test]
 fn memory_requires_a_new_local_oom_after_the_live_baseline_on_both_sides() {
     for side in [Side::Before, Side::After] {
         let case = Case::Memory(side);
+        assert_eq!(case.limit(), 32 << 20);
+        check_peaks(case, LOWER - 4096, LOWER, None, None);
+        check_peaks(
+            case,
+            LOWER,
+            LOWER,
+            Some(Problem::LocalOom),
+            Some(Problem::AfterMemory),
+        );
 
         for mutate in [
             (|s: &mut Sample| s.memory_events_local = MemoryEvents::default()) as fn(&mut Sample),

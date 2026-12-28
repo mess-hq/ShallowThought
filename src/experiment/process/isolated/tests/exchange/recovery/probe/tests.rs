@@ -82,6 +82,19 @@ pub(super) fn readings(group: i32) -> (Sample, Sample) {
     (before, after)
 }
 
+pub(super) fn memory_peaks(events: &mut [Event], after: u64, later: u64) {
+    for event in events {
+        match event {
+            After(s) => s.memory_peak = after,
+            Stop {
+                sample: Some(s), ..
+            }
+            | Final(s) => s.memory_peak = later,
+            _ => {}
+        }
+    }
+}
+
 fn intervention(case: Case, after: &Sample) -> (Event, Sample) {
     let mut end = Sample {
         cpu_us: 30_000,
