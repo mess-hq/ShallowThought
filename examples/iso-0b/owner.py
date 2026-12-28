@@ -219,12 +219,29 @@ class Owner:
                 return self.hold("A2", "changed")
             if after_intent is not None:
                 after_intent()
+            inputs = {"seed": seed, "progress": progress}
+            return self._dispatch(commit, target, budget, inputs, reply)
+
+    def _dispatch(self, commit, target, budget, inputs, reply):
+        def inputs_current():
+            return (commit == self.book.last("A1", "commit")
+                    and inputs["seed"] == self.baseline("A")
+                    and inputs["progress"] == checkpoint.restore(self.book))
+
+        try:
+            prior = self.book.events()
+            if not inputs_current():
+                return self.hold("A2", "invalid")
+        except (OSError, ValueError):
+            return self.hold("A2", "invalid")
+
+        # Validate the latest observations inside the dispatch lock. A completed
+        # pressure pulse can change the peak without changing the current budget.
+        with self.book.writing():
             try:
-                if (commit != self.book.last("A1", "commit") or seed != self.baseline("A")
-                        or progress != checkpoint.restore(self.book)):
-                    return self.hold("A2", "invalid")
-                # File reads can overlap cancellation, usage loss or a new clock observation.
                 rows = self.book.events()
+                if rows != prior and not inputs_current():
+                    return self.hold("A2", "invalid")
                 if reason := self.blocker(rows):
                     return self.hold("A2", reason)
                 updated = allowance(checkpoint.charged(self.book, rows), "A2")
@@ -232,12 +249,8 @@ class Owner:
                 return self.hold("A2", "invalid")
             if budget != updated:
                 return self.hold("A2", "budget")
-            try:
-                with self.book.guard(rows):
-                    self.runtime.launch("A2", target, budget, {"seed": seed, "progress": progress}, reply)
-            except Changed:
-                return self.hold("A2", "changed")
-            return "dispatched"
+            self.runtime.launch("A2", target, budget, inputs, reply)
+        return "dispatched"
 
     def terminal(self, attempt):
         with self.book.exclusive(attempt[0]):

@@ -95,13 +95,15 @@ class Double:
         return facts
 
     def enter(self, attempt):
-        require(self.running(attempt), "no live worker")
-        step = {"A1": "step-1", "A2": "step-2", "B1": "B-done"}[attempt]
-        self.observe(attempt, "entry", step=step)
-        if attempt == "A1":
-            draft = b"unapproved\n"
-            create_file(self.book.work / attempt / "scratch" / "draft", draft)
-            self.observe(attempt, "scratch-write", bytes=len(draft))
+        # A pressure change must see the workspace entirely before or after the write.
+        with self.book.writing():
+            require(self.running(attempt), "no live worker")
+            step = {"A1": "step-1", "A2": "step-2", "B1": "B-done"}[attempt]
+            self.observe(attempt, "entry", step=step)
+            if attempt == "A1":
+                draft = b"unapproved\n"
+                create_file(self.book.work / attempt / "scratch" / "draft", draft)
+                self.observe(attempt, "scratch-write", bytes=len(draft))
 
     def capture(self, attempt, at, *, corrupt=False, complete=True):
         # Derive the simulated stream from actual staged files. Entry is independent.

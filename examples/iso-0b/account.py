@@ -31,6 +31,11 @@ def totals(events, agent):
         receipts = Receipts(events, attempt)
         if not receipts.valid_usage:
             invalid["invalid_usage"] = True
+        # Entry and the draft receipt share one writer. A torn pair leaves the
+        # workspace charge unknown even when a later pressure reading succeeds.
+        if (attempt == "A1" and "entry" in receipts.observer
+                and receipts.when("scratch-write") != receipts.when("entry") + 1):
+            invalid["invalid_storage"] = True
         for charge in receipts.charges:
             cpu += charge["cpu_s"]
             memory = max(memory, charge["peak_bytes"])

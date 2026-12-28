@@ -146,20 +146,26 @@ class Journal:
             yield
 
     @contextmanager
-    def guard(self, rows, agent=None):
-        """Validate the read prefix and hold the sequence through the simulated effect."""
+    def writing(self):
+        """Serialize a fresh observation or decision with all of its file effects."""
         with self.sequence(fcntl.LOCK_EX):
-            current = self._read()
-            # Only independent writes at the same virtual time can commute.
-            if (current[:len(rows)] != rows or current[-1]["t"] != rows[-1]["t"]
-                    or any(not agent or e["attempt"][0] == agent for e in current[len(rows):])):
-                raise Changed
             previous = getattr(self._writer, "active", False)
             self._writer.active = True
             try:
                 yield
             finally:
                 self._writer.active = previous
+
+    @contextmanager
+    def guard(self, rows, agent=None):
+        """Validate the read prefix and hold the sequence through the simulated effect."""
+        with self.writing():
+            current = self._read()
+            # Only independent writes at the same virtual time can commute.
+            if (current[:len(rows)] != rows or current[-1]["t"] != rows[-1]["t"]
+                    or any(not agent or e["attempt"][0] == agent for e in current[len(rows):])):
+                raise Changed
+            yield
 
     def events(self):
         with self.sequence(fcntl.LOCK_SH):

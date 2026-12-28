@@ -1,8 +1,11 @@
 """Cold recovery controls for simultaneous workspace, checkpoint and pressure charges."""
 
+import fcntl
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import checkpoint
@@ -10,7 +13,7 @@ from account import totals
 from doubles import Double
 from journal import LIMIT, Journal
 from owner import Owner
-from rehearsal import finish, requests, retire_first, save, startup
+from rehearsal import damage, finish, requests, retire_first, save, startup
 
 
 def length(directory):
@@ -121,6 +124,94 @@ class StoragePeak(unittest.TestCase):
             self.interrupt(root, "rename")
             self.recover(root, 0)
 
+    def test_pressure_cannot_split_the_draft_write_from_its_receipt(self):
+        for delta in (0, 1):
+            with self.subTest(delta=delta), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                book = Journal.create(root, "msb-mac", "success")
+                startup(book, "success")
+                writer = Double(book)
+                reader = Journal(root)
+                written, proceed = Event(), Event()
+                original = writer.observe
+
+                def pause(attempt, event, **data):
+                    if event == "scratch-write":
+                        written.set()
+                        self.assertTrue(proceed.wait(10))
+                    return original(attempt, event, **data)
+
+                with patch.object(writer, "observe", pause), ThreadPoolExecutor(1) as pool:
+                    pending = pool.submit(writer.enter, "A1")
+                    try:
+                        self.assertTrue(written.wait(10))
+                        work = length(reader.work / "A1")
+                        self.assertEqual(work, 24)
+                        # The second writer must contend before the receipt is visible.
+                        lock = reader.sequence(fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        with self.assertRaises(BlockingIOError), lock:
+                            pass
+                    finally:
+                        proceed.set()
+                    amount = 2**33 + delta - 65536 - work
+                    Double(reader).observe("A1", "disk-pressure", bytes=amount)
+                    Double(reader).observe("A1", "disk-pressure", bytes=0)
+                    pending.result()
+
+                writer.capture("A1", 7)
+                writer.usage("A1", 7)
+                self.assertEqual(totals(reader.events(), "A")["storage_peak"], 2**33 + delta)
+                if delta:
+                    with self.assertRaisesRegex(ValueError, "invalid storage"):
+                        Owner(root).checkpoint()
+                    self.assertFalse(book.has("A1", "approve"))
+                    retire_first(reader, "success")
+                    self.assertFalse(requests(reader, "success")[1])
+                    self.assertFalse(book.has("A2", "dispatch", "action"))
+                else:
+                    Owner(root).checkpoint()
+                    self.interrupt(root, "rename")
+                    self.recover(root, 0)
+
+    def test_pressure_that_clears_before_the_draft_does_not_overlap_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            book = Journal.create(root, "msb-mac", "success")
+            startup(book, "success")
+            room = 2**33 - 65536 - length(book.work / "A1")
+            Double(book).observe("A1", "disk-pressure", bytes=room)
+            Double(book).observe("A1", "disk-pressure", bytes=0)
+            save(book, "success")
+            self.interrupt(root, "rename")
+            self.recover(root, 0)
+
+    def test_interrupted_draft_without_a_receipt_has_no_storage_allowance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            book = Journal.create(root, "msb-mac", "success")
+            startup(book, "success")
+            runtime = Double(book)
+            original = runtime.observe
+
+            def lose_receipt(attempt, event, **data):
+                if event == "scratch-write":
+                    raise OSError("lost scratch receipt")
+                return original(attempt, event, **data)
+
+            failure = self.assertRaisesRegex(OSError, "lost scratch receipt")
+            with patch.object(runtime, "observe", lose_receipt), failure:
+                runtime.enter("A1")
+            runtime.capture("A1", 7)
+            runtime.usage("A1", 7)
+            Double(Journal(root)).observe("A1", "disk-pressure", bytes=0)
+            self.assertIsNone(Owner(root).status()["A"]["remaining"]["storage_bytes"])
+            # A late receipt cannot establish the workspace size during the gap.
+            runtime.observe("A1", "scratch-write", bytes=11)
+            self.assertIsNone(Owner(root).status()["A"]["remaining"]["storage_bytes"])
+            with self.assertRaisesRegex(ValueError, "invalid storage"):
+                Owner(root).checkpoint()
+            self.assertFalse(book.has("A1", "approve"))
+
     def test_first_pressure_decrease_after_a_cut_charges_the_previous_level(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -130,28 +221,55 @@ class StoragePeak(unittest.TestCase):
             Double(book).observe("A1", "disk-pressure", bytes=1)
             self.assertEqual(Owner(root).status()["A"]["account"]["storage_peak"], expected)
 
-    def test_peak_between_intent_and_dispatch_is_rechecked(self):
-        for delta in (0, 1):
-            with self.subTest(delta=delta), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                self.first(root)
-                book = self.interrupt(root, "rename")
-                retire_first(book, "success")
-                grant = dict(assignment="task-A", checkpoint=book.last("A1", "commit")["digest"],
-                             next_step=2, authority="synthetic-continuation")
+    def test_final_dispatch_check_uses_the_latest_pressure_and_authority(self):
+        for change, expected in (("limit", "dispatched"), ("over", "budget"),
+                                 ("cancel", "cancelled"), ("usage-lost", "usage"),
+                                 ("changed-bytes", "invalid")):
+            for at_lock in (False, True):
+                case = self.subTest(change=change, at_lock=at_lock)
+                with case, tempfile.TemporaryDirectory() as temp:
+                    self.check_dispatch(Path(temp), change, expected, at_lock)
 
-                def pulse():
-                    amount = 2**33 + delta - 65536 - length(book.store)
-                    Double(Journal(root)).observe("A2", "disk-pressure", bytes=amount)
-                    Double(Journal(root)).observe("A2", "disk-pressure", bytes=0)
+    def check_dispatch(self, root, change, expected, at_lock):
+        self.first(root)
+        book = self.interrupt(root, "rename")
+        retire_first(book, "success")
+        owner = Owner(root)
+        grant = dict(assignment="task-A", checkpoint=book.last("A1", "commit")["digest"],
+                     next_step=2, authority="synthetic-continuation")
+        armed = Event()
+        original = owner.book.sequence
 
-                result = Owner(root).resume(grant, after_intent=pulse)
-                self.assertEqual(result, "budget" if delta else "dispatched")
-                self.assertEqual(Owner(root).resume(grant), "duplicate")
-                self.assertEqual(Owner(root).status()["A"]["account"]["storage_peak"], 2**33 + delta)
-                calls = [e for e in book.events() if e["source"] == "action"
-                         and e["event"] == "dispatch" and e["attempt"] == "A2"]
-                self.assertEqual(len(calls), int(delta == 0))
+        def observe():
+            if change in ("limit", "over"):
+                amount = 2**33 + int(change == "over") - 65536 - length(book.store)
+                Double(Journal(root)).observe("A2", "disk-pressure", bytes=amount)
+                Double(Journal(root)).observe("A2", "disk-pressure", bytes=0)
+            elif change == "changed-bytes":
+                damage(Journal(root), change)
+            else:
+                Double(Journal(root)).observe("A2", change)
+
+        def before_lock(mode):
+            if mode == fcntl.LOCK_EX and armed.is_set():
+                armed.clear()
+                observe()
+            return original(mode)
+
+        with patch.object(owner.book, "sequence", before_lock):
+            result = owner.resume(grant, after_intent=armed.set if at_lock else observe)
+        self.assertFalse(armed.is_set())
+        self.assertEqual(result, expected)
+        if result == "dispatched":
+            finish(Journal(root), "A2", "success")
+            self.assertIsNotNone(Owner(root).status()["A"]["accepted"])
+        self.assertEqual(Owner(root).resume(grant), "duplicate")
+        if change in ("limit", "over"):
+            peak = Owner(root).status()["A"]["account"]["storage_peak"]
+            self.assertEqual(peak, 2**33 + int(change == "over"))
+        calls = [e for e in book.events() if e["source"] == "action"
+                 and e["event"] == "dispatch" and e["attempt"] == "A2"]
+        self.assertEqual(len(calls), int(expected == "dispatched"))
 
     def test_status_cannot_pair_old_pressure_with_a_later_refresh(self):
         with tempfile.TemporaryDirectory() as temp:

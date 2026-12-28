@@ -60,13 +60,15 @@ on disk. The last size receipt covered only 581. After pressure fell, replay
 lost 645 bytes of the peak and could admit A2 after a breach.
 
 Each A `disk-pressure` observation now includes `checkpoint_bytes` measured
-under the same sequence lock as publication. One synced append binds both quantities,
-even when a partial write left no write receipt. Replay charges the 64 KiB
-journal reservation, live workspace and retained files against the pressure
-immediately before and after the change. Cleanup can free current space.
-The peak survives. An unreadable inventory or a missing measurement blocks
-new work even after a later good reading. Status retries a read if the
-journal changed during inspection. It writes no receipts.
+under the same sequence lock as publication. One synced append binds both
+quantities, even when a partial write left no write receipt. The lock also
+keeps A1's draft creation and size receipt together. A gap leaves workspace
+usage unknown. Replay charges the 64 KiB journal reservation, live workspace
+and retained files against the pressure immediately before and after the
+change. Cleanup can free current space. The peak survives. An unreadable
+inventory or a missing measurement blocks new work even after a later good
+reading. Status retries a read if the journal changed during inspection.
+It writes no receipts.
 
 [Direct controls](test_storage.py) interrupt generation two at `partial`,
 `sync-stage`, `rename`, `sync-parent` and `lost-ack`, with and without
@@ -119,10 +121,11 @@ Cancellation and lost usage stop new work for that assignment. The initial
 launch, checkpoint and provider send also check the original time limit.
 Separate synthetic authority binds A2 to the assignment, checkpoint digest
 and next step. Admission rechecks cancellation, effects, usage and time
-under a host lock. The reservation precedes dispatch. An intent alone can
-mean work happened, so repeated requests never retry it. A2 gets only
-read-only seed and progress. Independent entry observations count one
-execution of each A step. A second step-one entry blocks acceptance.
+under the dispatch lock. If the journal changed during restore, the host
+also rechecks the approved inputs. The reservation precedes dispatch.
+An intent alone can mean work happened, so repeated requests never retry
+it. A2 gets only read-only seed and progress. Independent observations
+count one execution of each A step. A second step-one entry blocks acceptance.
 Complete streams and exit 0 yield exactly
 `A\nstep-1\nstep-2\n` and `B\nB-done\n`. Late A1 claims cannot win.
 
