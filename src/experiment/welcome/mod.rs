@@ -265,10 +265,8 @@ impl Header {
         portrait: Portrait,
         accent: &str,
     ) -> (String, Option<Images>) {
-        let mess = screen.width() - MESS.len();
-
-        let images = if self.art == Art::Full {
-            Images::prepare(screen, portrait.png, self.title, mess)
+        let mut images = if self.art == Art::Full {
+            Images::prepare(screen, portrait.png)
         } else {
             None
         };
@@ -281,9 +279,23 @@ impl Header {
 
         let gutter = self.art.gutter();
         let blank = " ".repeat(self.art.cols());
-        let gap = " ".repeat(mess - self.art.cols() - gutter.len() - TITLE.len());
-        self.copy
-            .insert(0, format!("{accent}{TITLE}{RESET}{gap}{MESS}"));
+        let indent = self.art.cols() + gutter.len();
+        let mut title = format!("{accent}{TITLE}{RESET}");
+
+        // In a full header the Ministry occupies the second line. Use the
+        // third for the label only when the workspace has left it free.
+        if let Some(images) = &mut images
+            && let Some(line) = self.copy.get_mut(1).filter(|s| s.is_empty())
+            && let Some(col) = images.add_seal(screen, self.title, indent + MINISTRY.len() + 2)
+        {
+            *line = format!("{}{MESS}", " ".repeat(col - indent));
+        } else {
+            let gap = screen.width() - indent - TITLE.len() - MESS.len();
+            title.push_str(&" ".repeat(gap));
+            title.push_str(MESS);
+        }
+
+        self.copy.insert(0, title);
         // Clear only the visible page on arrival and explicit refresh.
         // Leave saved scrollback and the terminal's input modes alone.
         let mut header = format!("{RESET}\x1b[2J\x1b[H");

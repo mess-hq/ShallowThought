@@ -91,7 +91,7 @@ fn every_iterm_transfer_is_inline_complete_and_uses_the_reserved_cells() {
         let view = page(Protocol::Iterm, pose);
         let mut bytes = Vec::new();
         view.draw(writing(&mut bytes)).unwrap();
-        let expected = [(pose.png, 8, 3, 16, 8), (SEAL, 7, 70, 4, 2)];
+        let expected = [(pose.png, 8, 3, 16, 8), (SEAL, 6, 75, 4, 2)];
         let mut wire = String::new();
 
         for (png, up, left, width, height) in expected {
@@ -113,6 +113,7 @@ fn every_kitty_chunk_is_quiet_and_only_owned_placements_are_retired() {
         let mut bytes = Vec::new();
         view.draw(writing(&mut bytes)).unwrap();
         let wire = String::from_utf8(bytes).unwrap();
+        assert!(wire.contains("\x1b7\x1b[6A\r\x1b[75C\x1b_G"));
         let mut transfers = wire.split_terminator("\x1b8");
         let mut cleanup = String::new();
 
@@ -165,6 +166,55 @@ fn check_chunks(transfer: &str, png: &[u8], cols: usize, rows: usize, cleanup: &
     }
 
     assert_eq!(BASE64_STANDARD.decode(encoded).unwrap(), png);
+}
+
+#[test]
+fn the_seal_and_label_share_a_center_across_cell_shapes() {
+    for (height, seal, label) in [(10, 76, 75), (19, 75, 75), (20, 75, 75), (26, 73, 74)] {
+        for protocol in [Protocol::Iterm, Protocol::Kitty] {
+            let mut display = screen(80, 24);
+            display.native = Some(protocol);
+            display.size.ws_ypixel = 24 * height;
+            let view = Welcome::new(Some(display), Some("Working in sweep"), "Question?", "Next");
+            let mut wire = Vec::new();
+            view.draw(writing(&mut wire)).unwrap();
+            let wire = String::from_utf8(wire).unwrap();
+            assert!(wire.contains(&format!("\x1b7\x1b[6A\r\x1b[{seal}C")));
+            let header = text(&view.header);
+            assert_eq!(
+                header.lines().nth(4).unwrap(),
+                format!("{}MESS", " ".repeat(label))
+            );
+            assert_eq!(header.matches(MESS).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn crowded_headers_keep_the_portrait_and_inline_label_without_covering_text() {
+    let long = "界".repeat(125);
+
+    for (cols, workspace) in [(66, "Working in sweep"), (80, long.as_str())] {
+        let mut display = screen(cols, 24);
+        display.native = Some(Protocol::Kitty);
+        let view = Welcome::new(Some(display), Some(workspace), "Question?", "Next");
+        let mut wire = Vec::new();
+        view.draw(writing(&mut wire)).unwrap();
+        view.retire(writing(&mut wire)).unwrap();
+        let wire = String::from_utf8(wire).unwrap();
+        assert_eq!(wire.matches("a=T,").count(), 1);
+        assert_eq!(wire.matches("a=d,").count(), 1);
+        let header = text(&view.header);
+        let title = header.lines().find(|s| s.contains(TITLE)).unwrap();
+        assert!(title.ends_with(MESS));
+        assert!(header.contains(MINISTRY));
+        assert!(
+            header
+                .split_whitespace()
+                .collect::<String>()
+                .contains(&workspace.replace(' ', ""))
+        );
+    }
 }
 
 #[test]
