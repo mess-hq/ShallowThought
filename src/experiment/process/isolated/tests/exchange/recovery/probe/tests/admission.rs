@@ -51,7 +51,7 @@ fn mixing_two_valid_runs_or_reordering_facts_breaks_the_inner_links() {
     assert!(reopen(&changed).is_err());
 
     for change in [
-        (|r: &mut Report| r.plan.version += 1) as fn(&mut Report),
+        (|r: &mut Report| r.plan.version = Version::V2) as fn(&mut Report),
         |r| r.plan.build.executable_sha256 = digest(b"other executable"),
         |r| r.plan.build.revision = "b".repeat(40),
         |r| r.plan.build.rustc = "rustc different".into(),
@@ -94,6 +94,10 @@ fn replay_checks_the_envelope_before_consuming_any_readings() {
 #[test]
 fn only_the_exact_historical_refusal_replays_as_v1() {
     let screen = replay(RECORDED, TRUSTED).unwrap();
+    assert_eq!(
+        digest(screen.as_bytes()),
+        "8b91e682c08e9828d2739cab0aa37de45ddaeb4285ad7c495e3b1a93dda3a6b3"
+    );
     assert!(screen.contains("cgroup v2 is read-only"));
     assert!(screen.contains("0 workload launches"));
     assert!(screen.contains("UNVERIFIED") && screen.contains("Historical v1"));
@@ -106,6 +110,74 @@ fn only_the_exact_historical_refusal_replays_as_v1() {
     let mut changed = RECORDED.to_vec();
     changed.push(b' ');
     assert!(replay(&changed, &digest(&changed)).is_err());
+}
+
+#[test]
+fn the_original_two_row_v2_hold_replays_byte_for_byte() {
+    let bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/isolated-runner/recorded/owner-loss-arm64-v2.json"
+    ));
+    let trusted = "32bba0ea66fd303b140174d9118b4b9e2bfb7143d50d93843c68b1d792a87489";
+    let screen = replay(bytes, trusted).unwrap();
+    assert_eq!(
+        digest(screen.as_bytes()),
+        "3ddba2759e18421faeabb6daaec4383e0ab8f902087f6db50649d76289733a3e"
+    );
+    assert!(screen.contains("Healthy · bdd562c0122d · within bounds"));
+    assert!(
+        screen.contains("Busy(Before) · 3fb8f4c7e531 · inconsistent counters or premature stop")
+    );
+    assert!(
+        screen.contains("Witnessed · 2 workload launches · 2 releases\nStopped at Evidence\nHOLD")
+    );
+    assert!(replay(bytes, TRUSTED).is_err());
+}
+
+#[test]
+fn the_version_precedes_every_ticket_and_cannot_be_switched_on_replay() {
+    let current = simulated(b"same nonce");
+    let mut plan = current.plan.clone();
+    plan.version = Version::V2;
+    let historical = simulated_plan(plan);
+    assert!(current.complete() && historical.complete());
+
+    for (a, b) in [(&historical, &current), (&current, &historical)] {
+        let mut changed = a.clone();
+        changed.plan.version = b.plan.version;
+        assert!(reopen(&changed).is_err());
+
+        for index in 0..CASES.len() {
+            assert_ne!(a.attempts[index], b.attempts[index]);
+            let mut mixed = a.clone();
+            mixed.rows[index] = b.rows[index].clone();
+            confirm(&mut mixed);
+            assert!(reopen(&mixed).is_err());
+            mixed.attempts[index] = b.attempts[index].clone();
+            assert!(reopen(&mixed).is_err());
+        }
+    }
+
+    let mut value = serde_json::to_value(&current).unwrap();
+
+    for version in [0, 1, 4, u32::MAX] {
+        value["plan"]["version"] = version.into();
+        assert!(serde_json::from_value::<Plan>(value["plan"].clone()).is_err());
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert!(replay(&bytes, &digest(&bytes)).is_err());
+    }
+}
+
+#[test]
+fn even_new_tickets_cannot_authorize_a_different_policy() {
+    for version in [Version::V2, Version::V3] {
+        let mut plan = plan(b"new tickets");
+        plan.version = version;
+        plan.policy.stop_cpu_us += 1;
+        let report = simulated_plan(plan);
+        assert!(!report.complete());
+        assert!(reopen(&report).is_err());
+    }
 }
 
 // Exercise the command's output and exit decision with no handle to the

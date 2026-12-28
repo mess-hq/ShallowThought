@@ -4,8 +4,64 @@
 use super::Event::*;
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Problem {
+    #[error("missing or out-of-order survival evidence")]
+    SurvivalSequence,
+    #[error("controls, launch or checkpoint unverified")]
+    Launch,
+    #[error("survival unverified · owner separation missing")]
+    Separation,
+    #[error("wrong or missing intervention or reaping")]
+    ReapingSequence,
+    #[error("wrong workload reaped")]
+    ReapedGroup,
+    #[error("owner did not complete normally")]
+    OwnerExit,
+    #[error("wrong workload exit")]
+    WorkloadExit,
+    #[error("reaping, final readings, journal or cleanup unconfirmed")]
+    Cleanup,
+    #[error("unexpected output")]
+    Output,
+    #[error("durable history unverified")]
+    History,
+    #[error("fresh baseline or empty leaf unverified")]
+    Leaf,
+    #[error("survival unverified · live membership or task count")]
+    Membership,
+    #[error("wall timestamps did not increase")]
+    WallOrder,
+    #[error("counter decrease")]
+    CounterDecrease,
+    #[error("missing initial CPU charge")]
+    InitialCharge,
+    #[error("inconsistent counters or premature stop")]
+    V2AdjacentCharge,
+    #[error("stop threshold reached by a live checkpoint")]
+    LiveThreshold,
+    #[error("resource ceiling exceeded")]
+    Ceiling,
+    #[error("survival unverified · pressure or clean baseline missing")]
+    Pressure,
+    #[error("stop threshold reached before finish")]
+    FinishThreshold,
+    #[error("fresh local memory intervention unverified")]
+    LocalOom,
+    #[error("unexpected memory intervention")]
+    UnexpectedOom,
+    #[error("insufficient CPU progress")]
+    CpuProgress,
+    #[error("live workload unverified at stop")]
+    StopMembership,
+    #[error("wrong intervention · stop thresholds do not match")]
+    StopThreshold,
+    #[error("wrong or missing intervention")]
+    Intervention,
+}
+
 impl Row {
-    pub fn problem(&self) -> Option<&'static str> {
+    pub fn check(&self, version: Version) -> Result<(), Problem> {
         let events: Vec<_> = self.events.iter().map(|entry| &entry.event).collect();
         let [
             Controls(applied),
@@ -18,32 +74,60 @@ impl Row {
             Before(before),
             separation,
             After(after),
-            intervention,
-            Reaped { group: child, exit },
-            tail @ ..,
+            rest @ ..,
         ] = events.as_slice()
         else {
-            return Some("incomplete or out-of-order attempt");
+            return Err(Problem::SurvivalSequence);
         };
         let case = self.ticket.case;
 
-        if !applied.matches(case)
-            || *group <= 0
-            || member != group
-            || child != group
-            || *started != case.started()
-        {
-            return Some("controls, launch or checkpoint unverified");
+        if !applied.matches(case) || *group <= 0 || member != group || *started != case.started() {
+            return Err(Problem::Launch);
         }
 
-        let tail = if case == Case::Healthy {
-            let [OwnerExited(Exit::Code(0)), rest @ ..] = tail else {
-                return Some("owner did not complete normally");
-            };
+        let separated = match case {
+            Case::Healthy => matches!(separation, OwnerClosedPipe),
+            _ => matches!(separation, OwnerExited(Exit::Signal(9))),
+        };
 
-            rest
+        if !separated {
+            return Err(Problem::Separation);
+        }
+
+        let [intervention, Reaped { group: child, exit }, tail @ ..] = rest else {
+            return Err(Problem::ReapingSequence);
+        };
+
+        if child != group {
+            return Err(Problem::ReapedGroup);
+        }
+
+        let expected = if case == Case::Healthy {
+            Exit::Code(0)
         } else {
-            tail
+            Exit::Signal(9)
+        };
+
+        if *exit != expected {
+            return Err(Problem::WorkloadExit);
+        }
+
+        let end = self.final_sample(*group, tail)?;
+        let samples = counters::Samples {
+            fresh,
+            before,
+            after,
+            end,
+        };
+        samples.check(version, case, *group)?;
+        intervention_check(case, *group, intervention, &samples)
+    }
+
+    fn final_sample<'a>(&self, group: i32, tail: &[&'a Event]) -> Result<&'a Sample, Problem> {
+        let tail = match (self.ticket.case, tail) {
+            (Case::Healthy, [OwnerExited(Exit::Code(0)), rest @ ..]) => rest,
+            (Case::Healthy, _) => return Err(Problem::OwnerExit),
+            _ => tail,
         };
 
         let [
@@ -59,41 +143,21 @@ impl Row {
             TreeRemoved,
         ] = tail
         else {
-            return Some("reaping, final readings, journal or cleanup unconfirmed");
+            return Err(Problem::Cleanup);
         };
 
         if *stdout_bytes > OUTPUT
             || *stderr_bytes > OUTPUT
             || *stderr_bytes != self.ticket.attempt_id.len() as u64 + 2
         {
-            return Some("unexpected output");
+            return Err(Problem::Output);
         }
 
-        if first != second || !self.consistent(first, *group) {
-            return Some("durable history unverified");
+        if first != second || !self.consistent(first, group) {
+            return Err(Problem::History);
         }
 
-        if let Some(reason) = counters::pressure(case, *group, fresh, before, after, end) {
-            return Some(reason);
-        }
-
-        if case == Case::Healthy {
-            return (!matches!(separation, OwnerClosedPipe)
-                || !matches!(intervention, Finish)
-                || *exit != Exit::Code(0)
-                || !end.below_stop())
-            .then_some("healthy control did not finish normally");
-        }
-
-        if !matches!(separation, OwnerExited(Exit::Signal(9))) || *exit != Exit::Signal(9) {
-            return Some("owner or workload death unverified");
-        }
-
-        if !expected(case, *group, intervention, after, end) {
-            return Some("wrong or missing intervention");
-        }
-
-        None
+        Ok(end)
     }
 
     fn consistent(&self, journal: &Journal, group: i32) -> bool {
@@ -122,22 +186,30 @@ impl Row {
     }
 }
 
-fn expected(case: Case, group: i32, event: &Event, after: &Sample, end: &Sample) -> bool {
-    let cause = match case {
-        Case::Memory(_) => return *event == MemoryStep,
-        Case::Busy(_) => Cause::Cpu,
-        Case::Idle(_) => Cause::Wall,
-        Case::Healthy => return false,
-    };
-
-    let Stop {
-        cause: actual,
-        sample: Some(stop),
-        sent: true,
-    } = event
-    else {
-        return false;
-    };
-
-    cause == *actual && counters::triggered(case, group, after, stop, end)
+fn intervention_check(
+    case: Case,
+    group: i32,
+    event: &Event,
+    samples: &counters::Samples<'_>,
+) -> Result<(), Problem> {
+    match (case, event) {
+        (Case::Healthy, Finish) | (Case::Memory(_), MemoryStep) => Ok(()),
+        (
+            Case::Busy(_),
+            Stop {
+                cause: Cause::Cpu,
+                sample: Some(stop),
+                sent: true,
+            },
+        )
+        | (
+            Case::Idle(_),
+            Stop {
+                cause: Cause::Wall,
+                sample: Some(stop),
+                sent: true,
+            },
+        ) => samples.triggered(case, group, stop),
+        _ => Err(Problem::Intervention),
+    }
 }

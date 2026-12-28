@@ -1,11 +1,50 @@
-# ST.2j.2d.2 · What survives the owner on Linux?
+# ST.2j.2d.3 · What survives the owner on Linux?
 
-**HOLD on Linux ARM64, 27 December 2026.** The healthy control passed.
-When the owner died before recording the group, the child stayed alive
-and filled scratch. The guard stopped it, but the CPU readings around
-owner death were identical. The [pinned reader][pressure] requires an increase.
-The series ended there with two witnessed launches and two releases.
-Keep the Go fixture trial and saved evaluator execution on hold.
+**ARM64 remains on HOLD.** The [v2 observation](#arm64-observation) ended
+after two launches. Five cases remain unmeasured. The v3 change has
+only offline evidence and adds zero pressure launches.
+
+## CPU progress in v3
+
+Equal CPU readings around owner loss can coexist with independent
+evidence of survival. The [observer][measure] checks the attempt ID,
+sole membership, the child's `R` reply and the selected journal checkpoint
+before recording `Before`. The healthy owner closes its pipe deliberately.
+For a loss the guard must confirm the owner's `SIGKILL`.
+
+Replay trusts the observer and the [fixed fixture][fixture]. After EOF
+the child touches the second allocation, fills scratch and checks that
+one extra byte fails with `ENOSPC`. The observer records `After` only
+after receiving exactly `S` and taking the sample. That event attests to
+both steps. The same child must be live, scratch must grow from 512 KiB
+to 1 MiB, the two memory peaks must reach at least 8 and 16 MiB and local
+memory events must stay clean. Later CPU charges cannot fill a gap.
+
+The [row decision][decision] checks a fresh empty baseline, positive
+`Before` CPU, strictly increasing wall timestamps and nondecreasing CPU,
+memory peak and peak tasks through every sample, including a live stop.
+Both `Before` and `After` must stay below 200 ms CPU and 1.5 s wall.
+Each row prints the CPU checkpoints and readings, including missing ones.
+
+| Case | Where the guard must see additional accounted CPU |
+| --- | --- |
+| Healthy | `Final` exceeds `Before` at normal completion below both stop thresholds. |
+| Busy | The same live child reaches 200 ms CPU before 1.5 s wall. A crossing first seen after reaping is too late. |
+| Idle | At the live wall stop CPU exceeds `Before` and stays below 200 ms. Growth by `After` suffices even if the counter then stays flat during sleep. A charge first seen during teardown leaves the case on **HOLD**. |
+| Memory | `Final` exceeds the clean `After` baseline and stays below both stop thresholds. The gated demand and fresh local OOM evidence remain mandatory. |
+
+The [plan][plan] binds the version before deriving all seven tickets.
+Only v3 can start a new series. The guard, report and offline reader
+use the same decision. v2 still requires an increase from `Before` to
+`After` in every case. The [synthetic regression][regression] gives
+the busy readings below to fresh tickets. Only v2 rejects the flat
+pair. Raising just `After` to 2,141 µs passes in both versions.
+Even a complete synthetic series stays **HOLD** at host level.
+
+**Next decision · ST.2j.2d.4.** A new seven-case observation needs
+fresh authorization on a reviewed build. Keep the VM stopped and retain
+the original attempt and revision-pinned launcher. The Go fixture trial
+and execution of saved or generated evaluators remain on hold.
 
 ## ARM64 observation
 
@@ -32,9 +71,10 @@ The first rejection comes from `after.cpu_us == before.cpu_us` in
 398,215 µs wall. The guard sent the CPU stop and reaped the child after
 `SIGKILL`. That later increase cannot satisfy the earlier comparison.
 The [series][series] stops on a rejected row even when cleanup succeeds.
-The recording cannot explain why the readings were equal. First review
-how to witness CPU progress across this short interval. Any probe change
-needs separate review and another observation needs fresh authorization.
+The recording cannot explain why the readings were equal. The [sampler][boundary]
+reads CPU before several other fields and timestamps the sample at the
+end. The 1,293 µs interval separates wall timestamps. The live stop shows
+200,660 µs of additional accounted CPU but cannot locate individual cycles.
 
 Both workloads stayed within the final ceilings and filled the 1 MiB
 scratch mount. Swap was disabled for each leaf. Local `max`, `oom` and
@@ -113,8 +153,8 @@ Use the repository root, pinned Rust toolchain and cached locked crates.
 These checks need no saved source, provider credentials or Go tools.
 
 ```sh
-cargo test --locked --lib exchange::recovery::probe
-cargo test --locked --lib experiment::process::isolated
+cargo test --offline --locked --lib exchange::recovery::probe
+cargo test --offline --locked --lib experiment::process::isolated
 examples/isolated-runner/owner-loss.sh check
 examples/isolated-runner/owner-loss.sh replay \
   examples/isolated-runner/recorded/owner-loss.json \
@@ -124,8 +164,9 @@ examples/isolated-runner/owner-loss.sh preflight
 
 `check` and `replay` stay offline. Status 0 means the reader reproduced
 a decision, including a refusal. Only the exact pinned v1 bytes have a
-historical interpretation. They cannot meet v2. Replay neither consults
-the current host nor acts on any recorded identity.
+historical v1 interpretation. The [ARM64 replay](#replay-the-arm64-result-offline)
+uses the full v2 reader. Replay neither consults the current host nor acts
+on any recorded identity.
 
 `preflight` inspects the current host. Status 1 names missing prerequisites.
 Status 0 means setup appears possible. Neither result establishes a bound.
@@ -170,6 +211,8 @@ reaping, retained journal and **HOLD** on replay.
 
 ## One explicit observation on a prepared host
 
+This procedure is reserved for a separately authorized v3 observation.
+
 Use an authorized, disposable Linux host, a trusted private local directory
 and an ordinary user in its own cgroup v2 leaf. The unified mount must be
 at `/sys/fs/cgroup`. The parent must already delegate sibling creation
@@ -211,7 +254,7 @@ replays. A full observation uses seven fresh boundaries in sequence.
 The seven wall ceilings sum to 17.5 seconds of measured windows, excluding
 the build, setup and disposal. There is no automatic retry or fallback.
 
-## How to read a v2 result
+## Shared controls in v2 and v3
 
 The [guard][guard] stays outside each workload group. It opens that
 leaf's kill control and reads back its [limits][boundary]. The [owner][owner]
@@ -288,6 +331,10 @@ backend, qualification grant or permission to run saved evaluators.
 [owner]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/linux/process/child.rs
 [boundary]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/linux/boundary.rs
 [reader]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/evidence.rs
+[plan]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/evidence/plan.rs
+[decision]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/evidence/decision.rs
+[measure]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/linux/measure.rs
+[regression]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/tests/progress.rs
 [counters]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/evidence/counters.rs
 [fixture]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/fixture.rs
 [receipt]: ../../src/experiment/process/isolated/tests/exchange/recovery/probe/receipt.rs

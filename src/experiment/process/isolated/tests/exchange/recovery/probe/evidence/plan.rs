@@ -63,6 +63,32 @@ pub enum Origin {
     Synthetic,
 }
 
+// The numeric encoding is part of every attempt ID, including v2 recordings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub enum Version {
+    V2 = 2,
+    V3 = 3,
+}
+
+impl TryFrom<u32> for Version {
+    type Error = &'static str;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        match value {
+            2 => Ok(Self::V2),
+            3 => Ok(Self::V3),
+            _ => Err("unknown owner-loss version"),
+        }
+    }
+}
+
+impl From<Version> for u32 {
+    fn from(version: Version) -> Self {
+        version as Self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -117,7 +143,7 @@ pub struct Build {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
-    pub version: u32,
+    pub version: Version,
     pub origin: Origin,
     pub observation_id: String,
     pub build: Build,
@@ -146,8 +172,7 @@ impl Plan {
 
         let hex = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
 
-        self.version == 2
-            && self.policy == Policy::reviewed()
+        self.policy == Policy::reviewed()
             && self.policy.fixture_sha256 == FIXTURE_SHA
             && label(&self.kernel)
             && label(&self.arch)
