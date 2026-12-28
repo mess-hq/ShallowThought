@@ -7,6 +7,16 @@ from journal import FIXTURE, LIMIT, Changed, Full, Journal, digest, encode, froz
 from receipts import Receipts
 
 
+def stopped(rows, agent):
+    observations = {row["event"] for row in rows if row["source"] == "observer"
+                    and row["attempt"][0] == agent}
+    if "cancel" in observations:
+        return "cancelled"
+    if "usage-lost" in observations:
+        return "usage"
+    return None
+
+
 class Owner:
     def __init__(self, root):
         self.book = Journal(root)
@@ -36,6 +46,7 @@ class Owner:
             if self.book.size(attempt[0]) + 8192 > LIMIT["journal_bytes"]:
                 raise Full("journal")
             rows = self.book.events()
+            require(not stopped(rows, attempt[0]), "assignment stopped")
             seed = self.baseline(attempt[0])
             used = totals(rows, attempt[0])
             require(fits(used, attempt), "outside envelope")
@@ -45,12 +56,19 @@ class Owner:
                 self.decide(attempt, "intent", target=target, budget=budget)
                 self.runtime.launch(attempt, target, budget, {"seed": seed}, reply)
 
+    def active_first(self, rows):
+        first = Receipts(rows, "A1")
+        require(first.live() and not stopped(rows, "A"), "assignment stopped")
+        require(rows[-1]["t"] < first.intent["budget"]["command_end"], "command expired")
+        require(first.matches("usage", final=False) and first.output_proven(), "unapproved prefix")
+        checked(totals(rows, "A"))
+        return first
+
     def checkpoint(self, cut=None):
         with self.book.exclusive():
             rows = self.book.events()
             self.baseline("A")
-            a = Receipts(rows, "A1")
-            require(a.live() and a.matches("usage") and a.output_proven(), "unapproved prefix")
+            a = self.active_first(rows)
             if "commit" in a.owner:
                 checkpoint.restore(self.book)
             with self.book.guard(rows, "A"):
@@ -59,8 +77,8 @@ class Owner:
     def provider(self):
         with self.book.exclusive():
             rows = self.book.events()
-            a = Receipts(rows, "A1")
-            require(a.live() and "send-intent" not in a.owner, "no retry")
+            a = self.active_first(rows)
+            require("send-intent" not in a.owner, "no retry")
             with self.book.guard(rows, "A"):
                 self.decide("A1", "send-intent", request="external-1")
                 self.runtime.deliver()
@@ -147,11 +165,11 @@ class Owner:
         rows = self.book.events() if rows is None else rows
         a, b = Receipts(rows, "A1"), Receipts(rows, "B1")
         pending = Receipts(rows, "A2")
-        if "cancel" in a.observer or "cancel" in pending.observer:
-            return "cancelled"
+        if reason := stopped(rows, "A"):
+            return reason
         if "send-intent" in a.owner:
             return "delivery"
-        if not a.final_usage() or not pending.valid_usage or "usage-lost" in pending.observer:
+        if not a.final_usage() or not pending.valid_usage:
             return "usage"
         if not a.confirmed():
             return "cleanup"
@@ -297,7 +315,9 @@ class Owner:
             left = allowance(used, terminal)
             effects = ["external-1"] if "send-intent" in first.owner else []
             journal_bytes = sum(len(encode(e)) + 1 for e in events if e["attempt"][0] == agent)
-            storage = max(0, left["storage_bytes"]) if measured else None
+            storage = left["storage_bytes"] if measured else None
+            if storage is not None:
+                storage = max(0, storage)
             if not measured:
                 used["checkpoint_bytes"] = None
             cpu = None if used.get("invalid_usage") else max(0, left["cpu_s"])

@@ -11,7 +11,13 @@ class Interrupted(Exception):
 
 
 def commits(events):
-    return [e["data"] for e in events if e["source"] == "owner" and e["event"] == "commit"]
+    return [e["data"] for e in events if e["source"] == "owner"
+            and e["attempt"] == "A1" and e["event"] == "commit"]
+
+
+def proposals(events):
+    return [(i, e["data"]["manifest"]) for i, e in enumerate(events)
+            if e["source"] == "owner" and e["attempt"] == "A1" and e["event"] == "approve"]
 
 
 def manifest(events):
@@ -80,6 +86,12 @@ def check_inventory(book, rows, generation):
 
 def publish(book, cut=None):
     rows = book.events()
+    # Approval precedes mkdir. Even an empty store can have an outstanding proposal.
+    count = len(commits(rows))
+    require(len(proposals(rows)) == count, "outstanding proposal")
+    private_dir(book.store)
+    require({p.name for p in book.store.iterdir()} == {str(i) for i in range(1, count + 1)},
+            "unexpected inventory")
     info = manifest(rows)
     used = info["account"]
     checked(used)
@@ -142,10 +154,11 @@ def restore(book):
     current = history[-1]
     generation = len(history)
     require(current["generation"] == generation, "stale commit")
-    index = next(i for i, e in enumerate(rows) if e["event"] == "approve"
-                 and e["data"]["manifest"]["generation"] == generation)
+    matches = [(i, item) for i, item in proposals(rows) if item["generation"] == generation]
+    require(len(matches) == 1, "ambiguous approval")
+    index, approved = matches[0]
     expected = manifest(rows[:index])
-    require(encode(rows[index]["data"]["manifest"]) == encode(expected), "approval drift")
+    require(encode(approved) == encode(expected), "approval drift")
     check_inventory(book, rows, generation)
     directory = book.store / str(generation)
     metadata = read_file(directory / "manifest", LIMIT["checkpoint_bytes"])

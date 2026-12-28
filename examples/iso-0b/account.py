@@ -13,6 +13,14 @@ def totals(events, agent):
                     and e["attempt"] == agent + "1" and e["event"] == "freeze")
     require(deadline == LIMIT["wall_s"], "changed deadline")
     invalid = {}
+
+    def byte_count(value):
+        if type(value) is int and value >= 0:
+            return value
+        # Keep known charges, but withhold any allowance even if the next reading is valid.
+        invalid["invalid_storage"] = True
+        return 0
+
     for attempt in (("A1", "A2") if agent == "A" else ("B1",)):
         receipts = Receipts(events, attempt)
         if not receipts.valid_usage:
@@ -21,7 +29,7 @@ def totals(events, agent):
             cpu += charge["cpu_s"]
             memory = max(memory, charge["peak_bytes"])
             tasks = max(tasks, charge["tasks"])
-    for e in events:
+    for index, e in enumerate(events):
         if e["attempt"][0] != agent:
             continue
         kind, data = e["event"], e["data"]
@@ -31,19 +39,26 @@ def totals(events, agent):
             stdout += len(data["stdout"].encode())
             stderr += len(data["stderr"].encode())
         elif kind == "staged":
-            inputs = sum(f["bytes"] for f in data["inputs"].values())
-            work += inputs + data["scratch"]["sentinel"]["bytes"]
+            inputs = sum(byte_count(f.get("bytes")) for f in data["inputs"].values())
+            work += inputs + byte_count(data["scratch"]["sentinel"].get("bytes"))
             if e["attempt"] == "A2":
                 restored += inputs
         elif kind == "scratch-write":
-            work += data["bytes"]
+            work += byte_count(data.get("bytes"))
         elif kind == "removed":
-            work -= data["bytes"]
-            removed += data["bytes"]
+            # Only a matching removal can discharge the one active workspace.
+            count = byte_count(data.get("bytes"))
+            if count != work or not Receipts(events[:index + 1], e["attempt"]).removed():
+                invalid["invalid_storage"] = True
+                continue
+            work -= count
+            removed += count
         elif kind == "checkpoint-size":
-            retained = data["bytes"]
+            retained = byte_count(data.get("bytes"))
+            if retained > LIMIT["checkpoint_bytes"]:
+                invalid["invalid_storage"] = True
         elif kind == "disk-pressure":
-            other = data["bytes"]
+            other = byte_count(data.get("bytes"))
         peak = max(peak, LIMIT["journal_bytes"] + work + retained + other)
     return dict(deadline=deadline, at=events[-1]["t"], cpu_s=cpu, memory_bytes=memory,
                 tasks=tasks, stdout_bytes=stdout, stderr_bytes=stderr, workspace_bytes=work,
@@ -62,7 +77,8 @@ def allowance(used, attempt):
     deadline = used["deadline"]
     end = min(used["at"] + FIXTURE["command_s"][attempt], deadline - LIMIT["cleanup_s"])
     result.update(deadline=deadline, command_end=end, memory_bytes=LIMIT["memory_bytes"],
-                  tasks=LIMIT["tasks"], storage_bytes=storage_left(used))
+                  tasks=LIMIT["tasks"],
+                  storage_bytes=None if used.get("invalid_storage") else storage_left(used))
     return result
 
 
@@ -71,7 +87,7 @@ def fits(used, attempt):
     # Fresh files, output, observed CPU including teardown, and command duration.
     need = {"A1": (24, 9, 9, 7), "A2": (20, 16, 4, 3), "B1": (13, 9, 4, 30)}
     storage, output, cpu, duration = need[attempt]
-    return (not used.get("invalid_usage")
+    return (not used.get("invalid_usage") and not used.get("invalid_storage")
             and left["command_end"] >= used["at"] + duration and left["cpu_s"] >= cpu
             and left["stderr_bytes"] > 0
             and left["stdout_bytes"] >= output and left["storage_bytes"] >= storage
@@ -82,6 +98,7 @@ def fits(used, attempt):
 
 def checked(used):
     require(not used.get("invalid_usage"), "invalid usage")
+    require(not used.get("invalid_storage"), "invalid storage")
     for field in ("cpu_s", "memory_bytes", "tasks", "stdout_bytes", "stderr_bytes",
                   "checkpoint_bytes"):
         require(0 <= used[field] <= LIMIT[field], "charge out of bounds")

@@ -73,7 +73,8 @@ removal and final usage. Later liveness invalidates stale cleanup evidence.
 A missing reply or workspace cannot discharge a reservation.
 A late, corrupt or incomplete stream keeps its reservation even if removal
 was confirmed. Charges must be nonnegative integer observations for the
-original identity. An invalid reading leaves the remaining CPU unknown.
+original identity. An invalid reading leaves the affected CPU or storage
+allowance unknown. A later reading cannot erase the gap.
 
 [Publication](checkpoint.py) validates `A\nstep-1\n` and writes only
 `step-1\n` plus a manifest bound to the assignment, source, generation,
@@ -83,9 +84,13 @@ record are synced before ACK. The 4 KiB limit includes all staged and
 retained generations. A cold read counts even partially written files before
 any recovery write. Only an approved next generation may remain as an
 uncommitted orphan. It stays charged and the preceding commit remains usable.
+The host refuses to replace an outstanding proposal, even if directory
+creation failed before any bytes reached disk.
 A damaged checkpoint keeps its historical step number but puts step one at
 risk. Quarantine it without falling back or repeating work.
 
+Cancellation and lost usage stop new work for that assignment. The initial
+launch, checkpoint and provider send also check the original time limit.
 Separate synthetic authority binds A2 to the assignment, checkpoint digest
 and next step. Admission rechecks cancellation, effects, usage and time
 under a host lock. The reservation precedes dispatch. An intent alone can

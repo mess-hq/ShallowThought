@@ -399,6 +399,134 @@ class Boundaries(unittest.TestCase):
                 self.assertEqual(self.actions("A2", "release"), int(phase == "acceptance"))
                 self.assertFalse(self.book.has("A2", "accepted"))
 
+    def test_unknown_storage_blocks_admission_and_settlement(self):
+        for phase in ("admit", "release", "accept"):
+            for size in (-1048576, False, 0.5, 0):
+                with self.subTest(phase=phase, size=size):
+                    self.setup_pair()
+                    retire_first(self.book, "success")
+                    if phase != "admit":
+                        self.assertTrue(requests(self.book, "success")[1])
+                    if phase == "accept":
+                        with patch.object(Owner, "terminal", return_value="deferred"):
+                            finish(self.book, "A2", "success")
+                        self.assertEqual(self.actions("A2", "release"), 1)
+                    attempt = "A1" if phase == "admit" else "A2"
+                    self.runtime.observe(attempt, "disk-pressure", bytes=size)
+                    valid = type(size) is int and size == 0
+                    if not valid:
+                        # Later readings cannot erase uncertainty about an earlier charge.
+                        self.runtime.observe(attempt, "disk-pressure", bytes=0)
+                        self.assertIsNone(Owner(self.root).status()["A"]["remaining"]["storage_bytes"])
+                    if phase == "admit":
+                        self.assertEqual(requests(self.book, "success")[1], valid)
+                        self.assertEqual(self.actions("A2", "dispatch"), int(valid))
+                        if valid:
+                            budget = self.book.last("A2", "intent")["budget"]
+                            self.assertEqual(budget["storage_bytes"], 2**33 - 65536 - 581)
+                    elif phase == "release":
+                        finish(self.book, "A2", "success")
+                        self.assertEqual(self.actions("A2", "release"), int(valid))
+                    else:
+                        Owner(self.root).terminal("A2")
+                    self.assertEqual(self.book.has("A2", "accepted"), valid and phase != "admit")
+
+    def test_storage_receipts_cannot_invent_a_credit(self):
+        for event, data in (("disk-pressure", {"bytes": -1048576}),
+                            ("scratch-write", {"bytes": -10}),
+                            ("removed", {"bytes": 100}),
+                            ("checkpoint-size", {"bytes": -3000}),
+                            ("staged", {"inputs": {"seed": {"bytes": -4}},
+                                        "scratch": {"sentinel": {"bytes": 0}}})):
+            with self.subTest(event=event):
+                self.setup_pair()
+                retire_first(self.book, "success")
+                attempt = "A1" if event == "disk-pressure" else "A2"
+                self.runtime.observe(attempt, event, **data)
+                self.assertFalse(requests(self.book, "success")[1])
+                self.assertFalse(self.book.has("A2", "intent"))
+                self.assertIsNone(Owner(self.root).status()["A"]["remaining"]["storage_bytes"])
+
+    def test_outstanding_proposal_survives_a_repeated_checkpoint_request(self):
+        for cut in ("before-mkdir", "sync-stage", "rename"):
+            with self.subTest(cut=cut):
+                self.setup_pair()
+                if cut == "before-mkdir":
+                    with patch.object(Path, "mkdir", side_effect=OSError("injected no space")):
+                        with self.assertRaisesRegex(OSError, "injected no space"):
+                            Owner(self.root).checkpoint()
+                else:
+                    with self.assertRaises(checkpoint.Interrupted):
+                        Owner(self.root).checkpoint(cut)
+                self.runtime.usage("A1", 1)
+                before = self.book.events()
+                self.assertEqual(checkpoint.restore(Journal(self.root)), b"step-1\n")
+                with self.assertRaisesRegex(ValueError, "outstanding proposal"):
+                    Owner(self.root).checkpoint()
+                self.assertEqual(self.book.events(), before)
+                self.assertEqual(self.book.last("A1", "ack")["generation"], 1)
+                self.assertEqual(checkpoint.restore(Journal(self.root)), b"step-1\n")
+                retire_first(self.book, "success")
+                self.assertTrue(requests(self.book, "success")[1])
+                self.assertEqual(self.book.last("A2", "intent")["budget"]["cpu_s"], 20)
+
+    def test_first_publication_requires_an_empty_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Journal.create(Path(tmp), "msb-mac", "success")
+            startup(book, "success")
+            (book.store / "unapproved").mkdir(mode=0o700)
+            with self.assertRaisesRegex(ValueError, "unexpected inventory"):
+                save(book, "success")
+            for event in ("approve", "commit", "ack"):
+                self.assertFalse(book.has("A1", event))
+            self.assertFalse((book.store / "1").exists())
+
+    def test_unverified_first_step_cannot_send_or_commit(self):
+        for case in ("no-usage", "early-final", "bad-prefix"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                book = Journal.create(Path(tmp), "msb-mac", "success")
+                startup(book, "success")
+                d = Double(book)
+                d.enter("A1")
+                d.capture("A1", 7, corrupt=case == "bad-prefix")
+                if case != "no-usage":
+                    d.usage("A1", 7, final=case == "early-final")
+                before = book.events()
+                with self.assertRaisesRegex(ValueError, "unapproved prefix"):
+                    Owner(book.root).provider()
+                with self.assertRaisesRegex(ValueError, "unapproved prefix"):
+                    Owner(book.root).checkpoint()
+                self.assertEqual(book.events(), before)
+
+    def test_start_and_send_require_current_authority(self):
+        for event in ("cancel", "usage-lost", "clock", "other-assignment"):
+            for operation in ("start", "send", "checkpoint"):
+                with self.subTest(event=event, operation=operation), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    book = Journal.create(root, "msb-mac", "success")
+                    Owner(root).start("B1")
+                    d = Double(book)
+                    if operation != "start":
+                        Owner(root).start("A1")
+                        save(book, "success")
+                    if event == "other-assignment":
+                        d.observe("B1", "cancel")
+                    else:
+                        d.observe("A1", event, at=60 if event == "clock" else None)
+                    before = book.events()
+                    owner = Owner(root)
+                    action = {"start": lambda: owner.start("A1"), "send": owner.provider,
+                              "checkpoint": owner.checkpoint}[operation]
+                    if event == "other-assignment":
+                        action()
+                        wanted = {"start": "dispatch", "send": "send", "checkpoint": "ack"}[operation]
+                        self.assertEqual([r["event"] for r in book.events()[len(before):]
+                                          if r["event"] == wanted], [wanted])
+                    else:
+                        with self.assertRaises(ValueError):
+                            action()
+                        self.assertEqual(book.events(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
