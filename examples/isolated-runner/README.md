@@ -286,12 +286,18 @@ uses a fixed Rust workload.
 | Cleanup | Seatbelt remains, but nobody guarantees group termination, reaping or file removal. Group numbers can be reused. | Simulated cleanup only. |
 
 The [Linux owner-loss probe](owner-loss.md) stopped before launch on a
-read-only x86_64 host. On [delegated ARM64](owner-loss.md#arm64-observation)
+read-only x86_64 host. In [ARM64 v2](owner-loss.md#arm64-observation)
 the healthy control passed. The busy child survived owner death before
 `Started` and the guard stopped it. Both journal reopens showed intent
 alone and refused new work. The two CPU readings around owner death
 were equal, so the series stopped at **HOLD** with five cases unmeasured.
-[Replay the recording offline](owner-loss.md#replay-the-arm64-result-offline).
+[Replay v2 offline](owner-loss.md#replay-the-arm64-result-offline).
+
+The [fresh ARM64 v3 observation](owner-loss.md#arm64-v3-observation)
+accounted for all seven fixed Rust workloads. The busy child again had
+equal adjacent readings, then crossed the CPU threshold while live.
+[Replay v3 offline](owner-loss.md#replay-v3-offline). This result applies
+only to the tested guest and fixture.
 
 Each enabled platform still needs a reviewed boundary, including process
 visibility, and proof of those bounds through owner loss. A [separate transactional grant](../../docs/providers.md#review-a-frozen-proposal)
