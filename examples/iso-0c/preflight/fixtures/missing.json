@@ -1,0 +1,13 @@
+{
+  "schema": "iso-0c.2/tokimo-bwrap/1",
+  "source": "fixture",
+  "authority": "missing",
+  "prior_work": "none",
+  "evidence": null,
+  "claim": {
+    "decision": "BLOCKED",
+    "direct_inspections": 0, "operator_reports": 0,
+    "candidate_starts": 0, "guest_starts": 0, "workload_starts": 0,
+    "launch": false
+  }
+}
