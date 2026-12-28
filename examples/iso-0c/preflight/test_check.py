@@ -345,11 +345,58 @@ class Preflight(unittest.TestCase):
         self.blocked("budget.worst_delay_us uncollected")
         budget["worst_delay_us"] = 120000
         self.blocked("CPU preventive margin leaves no work")
+        budget["cleanup_cpu_us"] = "uncollected"
+        report = self.blocked("CPU preventive margin unknown")
+        self.assertNotIn("CPU preventive margin leaves no work", report)
+        budget["worst_delay_us"] = 121000
+        self.assertIn("CPU preventive margin unknown", self.blocked("CPU preventive margin leaves no work"))
 
     def test_paper_total_requires_a_disjoint_mapping(self):
         self.values["storage"]["disjoint_domains"] = "uncollected"
         report = self.blocked("storage.disjoint_domains uncollected")
         self.assertNotIn("mapped storage caps", report)
+
+    def test_missing_observer_share_cannot_hide_tighter_ancestors(self):
+        self.values["observer"].update(pids_max="denied", quota_us="uncollected")
+        self.parent.update(pids_max=60, free_tasks=52, quota_us=49999, free_mcpu=499)
+        report = self.blocked("combined tasks unknown")
+        for detail in ("pids_max tighter", "free_tasks insufficient", "quota_us tighter",
+                       "free_mcpu insufficient"):
+            self.assertIn("ancestor 2." + detail, report)
+        # The known worker and the eight requested spare observer slots
+        # just fit. The missing sibling caps still prevent a conclusion.
+        self.parent.update(pids_max=240, free_tasks=232, quota_us=50000, free_mcpu=500)
+        report = self.blocked("observer.pids_max denied")
+        self.assertNotIn("ancestor 2.", report)
+        self.assertNotIn("paper reservations", report)
+        self.parent["free_tasks"] -= 1
+        self.blocked("ancestor 2.free_tasks insufficient")
+
+    def test_unknown_mount_keeps_definite_storage_overrun(self):
+        self.values["storage"]["tmpfs"]["dev"]["hard_bytes"] = "absent"
+        quota = self.values["quotas"]["private"]
+        quota["hard_bytes"] = (8 << 30) + 1
+        report = self.blocked("aggregate storage exceeds bound")
+        self.assertIn("aggregate storage unknown", report)
+        self.assertNotIn("mapped storage caps", report)
+        quota["hard_bytes"] = (7 << 30) + (64 << 20)
+        self.assertNotIn("aggregate storage exceeds", self.blocked("aggregate storage unknown"))
+        # Known domains exceed the limit only if disjoint.
+        quota["hard_bytes"] += 1
+        self.blocked("aggregate storage exceeds bound")
+        self.values["storage"]["disjoint_domains"] = "uncollected"
+        self.assertNotIn("aggregate storage exceeds", self.blocked("aggregate storage unknown"))
+        quota["hard_bytes"] = (8 << 30) + 1
+        self.blocked("aggregate storage exceeds bound on one domain alone")
+
+    def test_unknown_stream_share_cannot_hide_known_excess(self):
+        for stream in ("stdout", "stderr"):
+            values = self.values[stream]
+            values.update(worker_bytes=4097, observer_bytes="uncollected")
+            report = self.blocked(f"{stream} raw bytes exceeds bound")
+            self.assertIn(f"{stream} raw bytes unknown", report)
+            values["worker_bytes"] = 4096
+            self.assertNotIn(f"{stream} raw bytes exceeds", self.blocked(f"{stream} raw bytes unknown"))
 
     def test_storage_ceiling_includes_outside_quota_once(self):
         self.assertIn("mapped storage caps 8589934592 bytes", check.report(self.record))

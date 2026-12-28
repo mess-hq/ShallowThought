@@ -75,7 +75,9 @@ as `authority`. The missing fixture has a separate synthetic authority marker.
   Use nonnegative integers in named units, explicit zeros, `yes` or `no`
   for documented comparisons, or `absent`, `denied`, `malformed`,
   `uncollected` or `lost` for missing readings. Keep every field. Use
-  `max` only for an unlimited hard limit or CPU quota.
+  `max` only for an unlimited hard limit or CPU quota. A partial total
+  stays unknown even if known charges alone already exceed a bound.
+  The report retains both gaps.
 
 | Source group | What to project from the [checklist](../linux.md) |
 | --- | --- |

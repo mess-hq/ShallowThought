@@ -278,36 +278,39 @@ class Review:
             name = f"ancestor {i}"
             for key in ("pids_current", "memory_current_bytes", "swap_current_bytes"):
                 counts = [child[key] for child in children]
-                if finite(parent[key], *counts):
-                    self.check(sum(counts) <= parent[key], f"{name}.{key} below child occupancy")
-            self.capacity(name, parent, work, watch, data["budget"].get("memory_margin_bytes"))
+                if finite(parent[key]):
+                    self.check(known_sum(*counts) <= parent[key], f"{name}.{key} below child occupancy")
+            self.capacity(name, parent, work, watch, data["budget"])
         return work, watch
 
-    def capacity(self, name, parent, work, watch, margin):
-        # The parent's usage already includes both children. Reserve only
-        # their remaining capacity plus the preventive memory margin.
-        for limit, current, free, extra in (
-            ("memory_max_bytes", "memory_current_bytes", "free_bytes", margin),
-            ("pids_max", "pids_current", "free_tasks", 0),
+    def capacity(self, name, parent, work, watch, plan):
+        # The parent's usage already includes both children. The observer
+        # must still have its requested spare even if its cap is unknown.
+        for limit, current, free, reserve, extra in (
+            ("memory_max_bytes", "memory_current_bytes", "free_bytes",
+             plan.get("observer_spare_bytes"), plan.get("memory_margin_bytes")),
+            ("pids_max", "pids_current", "free_tasks", plan.get("observer_spare_tasks"), 0),
         ):
-            if not finite(work[limit], watch[limit], work[current], watch[current]):
-                continue
-            need = sum(max(0, node[limit] - node[current]) for node in (work, watch))
-            # Check even the lower bound when the proposal lacks a margin.
-            # The budget check independently requires a positive margin.
-            if finite(extra):
-                need += extra
-            if finite(parent[current], parent[limit]):
-                self.check(need + parent[current] <= parent[limit],
+            spare = known_sum(reserve)
+            if finite(watch[limit], watch[current]):
+                spare = max(spare, watch[limit] - watch[current])
+            if finite(work[limit], work[current]):
+                spare += max(0, work[limit] - work[current])
+            # Current usage overlaps the child caps. These are two lower
+            # bounds on the same reservation, even with a partial baseline.
+            required = max(known_sum(work[limit], watch[limit]),
+                           known_sum(parent[current], spare))
+            if finite(parent[limit]):
+                self.check(known_sum(required, extra) <= parent[limit],
                            f"{name}.{limit} tighter than combined reservation")
             if finite(parent[free]):
-                self.check(need <= parent[free], f"{name}.{free} insufficient headroom")
-        if rate(work) is not None and rate(watch) is not None:
-            combined = rate(work) + rate(watch)
-            if rate(parent) is not None:
-                self.check(combined <= rate(parent), f"{name}.quota_us tighter CPU bandwidth")
-            if finite(parent["free_mcpu"]):
-                self.check(combined <= parent["free_mcpu"], f"{name}.free_mcpu insufficient")
+                self.check(known_sum(spare, extra) <= parent[free],
+                           f"{name}.{free} insufficient headroom")
+        combined = known_sum(rate(work), rate(watch))
+        if rate(parent) is not None:
+            self.check(combined <= rate(parent), f"{name}.quota_us tighter CPU bandwidth")
+        if finite(parent["free_mcpu"]):
+            self.check(combined <= parent["free_mcpu"], f"{name}.free_mcpu insufficient")
 
     def access(self, values):
         rights = "placement_before_helper admission migration subtree_stop reaping"
@@ -351,21 +354,24 @@ class Review:
         self.within("observer task headroom", watch["pids_max"],
                     watch["pids_current"], b["observer_spare_tasks"])
         # Use the task cap as a conservative parallel bound, never the average CPU rate.
-        if finite(work["pids_max"], b["worst_delay_us"], b["cleanup_cpu_us"],
-                  b["burst_and_precision_us"], b["worker_cpu_us"]) and work["pids_max"] >= TASK_FLOOR:
-            margin = (work["pids_max"] * b["worst_delay_us"] + b["cleanup_cpu_us"]
-                      + b["burst_and_precision_us"])
-            self.check(margin < b["worker_cpu_us"], "CPU preventive margin leaves no work")
-            self.totals.append(f"worker preventive margin {margin} us")
+        delay = None
+        if finite(work["pids_max"], b["worst_delay_us"]) and work["pids_max"] >= TASK_FLOOR:
+            delay = work["pids_max"] * b["worst_delay_us"]
+        costs = delay, b["cleanup_cpu_us"], b["burst_and_precision_us"]
+        if finite(b["worker_cpu_us"]):
+            self.check(known_sum(*costs) < b["worker_cpu_us"], "CPU preventive margin leaves no work")
+        if finite(*costs, b["worker_cpu_us"]):
+            self.totals.append(f"worker preventive margin {sum(costs)} us")
         else:
             self.gaps.append("CPU preventive margin unknown")
         return held
 
     def within(self, label, cap, *charges):
-        if finite(cap, *charges):
-            self.check(sum(charges) <= cap, f"{label} exceeds bound")
-        else:
+        if not finite(cap, *charges):
             self.gaps.append(f"{label} unknown")
+        if finite(cap):
+            detail = "" if finite(*charges) else " on known charges alone"
+            self.check(known_sum(*charges) <= cap, f"{label} exceeds bound{detail}")
 
     def storage(self, quotas, plan, held, work):
         fields(quotas, DOMAINS, "quotas")
@@ -393,12 +399,18 @@ class Review:
             tmpfs.append(self.destination(f"tmpfs.{name}", mount, mount, proposed=True))
 
         self.within("tmpfs memory", work["memory_max_bytes"], *tmpfs)
-        if plan["disjoint_domains"] == "yes" and finite(*caps, *tmpfs):
-            total = sum(caps) + sum(tmpfs)
-            self.within("aggregate storage", held["scratch_bytes"], total)
-            self.totals.append(f"mapped storage caps {total} bytes")
+        domains = caps + tmpfs
+        if plan["disjoint_domains"] == "yes":
+            self.within("aggregate storage", held["scratch_bytes"], *domains)
+            if finite(*domains):
+                self.totals.append(f"mapped storage caps {sum(domains)} bytes")
         else:
+            # Without disjointness, only an individual cap can establish excess.
             self.gaps.append("aggregate storage unknown")
+            cap = held["scratch_bytes"]
+            if finite(cap):
+                self.check(all(size <= cap for size in domains if finite(size)),
+                           "aggregate storage exceeds bound on one domain alone")
 
     def destination(self, name, quota, need, proposed=False):
         for unit in ("bytes", "inodes"):
@@ -440,6 +452,11 @@ class Review:
 
 def finite(*values):
     return all(type(v) is int for v in values)
+
+
+def known_sum(*values):
+    """Known nonnegative terms can prove excess. Never use a subtotal to prove fit."""
+    return sum(v for v in values if type(v) in (int, Fraction))
 
 
 def rate(node):
