@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn the_live_after_check_is_strict_for_every_case() {
+    for case in CASES {
+        let limit = case.limit();
+        let (_, mut after) = readings(41);
+
+        for (peak, allowed) in [
+            (limit - 4096, true),
+            (limit - 1, true),
+            (limit, false),
+            (limit + 4096, false),
+        ] {
+            after.memory_peak = peak;
+            assert_eq!(after.below_memory_limit(case), allowed, "{case:?} {peak}");
+        }
+    }
+}
+
 #[track_caller]
 fn check_peaks(case: Case, after: u64, later: u64, v2: Option<Problem>, v3: Option<Problem>) {
     for (version, expected) in [(Version::V2, v2), (Version::V3, v3)] {
@@ -29,6 +47,8 @@ fn v3_rejects_the_memory_limit_at_after_but_allows_it_later() {
         check_peaks(case, limit, limit, None, Some(Problem::AfterMemory));
         check_peaks(case, above, above, ceiling, ceiling);
         check_peaks(case, below, above, ceiling, ceiling);
+        check_peaks(case, limit - 1, limit, None, None);
+        check_peaks(case, limit - 1, limit + 1, ceiling, ceiling);
     }
 }
 
@@ -38,6 +58,7 @@ fn memory_requires_a_new_local_oom_after_the_live_baseline_on_both_sides() {
         let case = Case::Memory(side);
         assert_eq!(case.limit(), 32 << 20);
         check_peaks(case, LOWER - 4096, LOWER, None, None);
+        check_peaks(case, LOWER - 1, LOWER, None, None);
         check_peaks(
             case,
             LOWER,

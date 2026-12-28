@@ -1,6 +1,8 @@
 //! Exercise the guard's real first-failure decision, persistence and replay
 //! with injected rows or a pipe-only stand-in at the selected checkpoint.
 
+use std::sync::Mutex;
+
 use super::*;
 use Event::*;
 
@@ -63,6 +65,36 @@ fn case_two_continues_only_with_a_live_cpu_crossing() {
 
             Ok(())
         });
+    }
+}
+
+#[test]
+fn case_two_can_reach_the_memory_limit_only_after_survival() {
+    let case = Case::Busy(Side::Before);
+    let limit = case.limit();
+    let rejected = Some((Stage::Evidence, Problem::AfterMemory));
+
+    for (peak, failure) in [(limit - 4096, None), (limit, rejected)] {
+        let report = run(case, failure, |ticket, log| {
+            let mut events = examples::events(ticket);
+            examples::memory_peaks(&mut events, peak, limit);
+
+            for event in events {
+                log.record(event);
+            }
+
+            Ok(())
+        });
+
+        if failure.is_some() {
+            assert_eq!(report.rows.len(), 2);
+            assert_eq!(report.rows[0].check(Version::V3), Ok(()));
+            assert!(
+                examples::reopen(&report)
+                    .unwrap()
+                    .contains("Stopped at Evidence")
+            );
+        }
     }
 }
 
@@ -143,6 +175,26 @@ fn rejected(case: Case, reason: Problem, edit: impl FnOnce(&mut Vec<Event>)) {
 }
 
 #[test]
+fn the_live_guard_stops_at_survivor_when_after_reaches_the_limit() {
+    dedicated("after-limit");
+}
+
+pub(super) fn live_after_limit() {
+    for case in CASES {
+        let (row, result) = exercise(case, Some(Fault::AfterPeak(case.limit())));
+        assert_eq!(result, Err(Stage::Survivor), "{case:?}");
+        assert!(row.events.iter().any(|entry| matches!(
+            &entry.event, After(s) if s.memory_peak == case.limit()
+        )));
+        assert!(
+            !row.events
+                .iter()
+                .any(|e| matches!(e.event, Finish | MemoryStep))
+        );
+    }
+}
+
+#[test]
 fn only_the_exact_survival_reply_can_precede_the_after_sample() {
     dedicated("survivor");
 }
@@ -203,6 +255,7 @@ fn run(
     let mut report = Report::new(examples::plan(b"series"));
     report.rechecked = Some(examples::suitable());
     let mut saved = None;
+    let dispatched = Mutex::new(Vec::new());
     let result = progress::series(
         &mut report,
         |r| {
@@ -210,6 +263,8 @@ fn run(
             Ok(())
         },
         |ticket, log| {
+            dispatched.lock().unwrap().push(ticket.case);
+
             if ticket.case == case {
                 return inject(ticket, log);
             }
@@ -222,16 +277,14 @@ fn run(
         },
     );
     let saved = saved.unwrap();
+    assert_eq!(dispatched.into_inner().unwrap(), CASES[..saved.rows.len()]);
     assert_eq!(
         serde_json::to_vec(&saved).unwrap(),
         serde_json::to_vec(&report).unwrap()
     );
     assert!(!saved.complete());
-    assert!(
-        examples::reopen(&saved)
-            .unwrap()
-            .contains("HOLD · unverified")
-    );
+    let screen = examples::reopen(&saved).unwrap();
+    assert!(screen.contains("SYNTHETIC") && screen.contains("HOLD · unverified"));
 
     if let Some((stage, _)) = failure {
         assert_eq!(result, Err(stage));

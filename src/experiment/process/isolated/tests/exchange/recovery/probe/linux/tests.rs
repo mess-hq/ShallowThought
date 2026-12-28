@@ -20,6 +20,7 @@ const DOUBLE_GUARD: &str =
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fault {
     Read(Point),
+    AfterPeak(u64),
     FailedControl,
 }
 
@@ -61,7 +62,11 @@ impl Surface for Double<'_> {
         }
 
         let group = self.group.load(Ordering::Acquire);
-        let (before, after) = examples::readings(group);
+        let (before, mut after) = examples::readings(group);
+
+        if let Some(Fault::AfterPeak(peak)) = self.fail {
+            after.memory_peak = peak;
+        }
 
         match point {
             Point::Arm | Point::Admission | Point::Poll => Ok(Sample::default()),
@@ -145,6 +150,7 @@ fn double_guard() {
         "progress" => durability::exercise(Stage::Evidence),
         "confirmed" => durability::exercise(Stage::InterruptedGuard),
         "survivor" => series::survival(),
+        "after-limit" => series::live_after_limit(),
         "checkpoints" => {
             normal();
             failed_control(Fault::FailedControl, Stage::Control);

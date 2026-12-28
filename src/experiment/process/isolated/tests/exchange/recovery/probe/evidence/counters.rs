@@ -75,6 +75,10 @@ impl Sample {
         self.cpu_us < STOP_CPU && self.wall_us < STOP_WALL
     }
 
+    pub fn below_memory_limit(&self, case: Case) -> bool {
+        self.memory_peak < case.limit()
+    }
+
     fn check_order(&self, earlier: &Self) -> Result<(), Problem> {
         if self.wall_us <= earlier.wall_us {
             return Err(Problem::WallOrder);
@@ -155,7 +159,17 @@ impl Samples<'_> {
             return Err(Problem::FinishThreshold);
         }
 
-        if matches!(case, Case::Memory(_)) {
+        // v2 required a strict After baseline only for local OOM evidence.
+        let memory_case = matches!(case, Case::Memory(_));
+
+        if (version == Version::V3 || memory_case) && !after.below_memory_limit(case) {
+            return Err(match version {
+                Version::V2 => Problem::LocalOom,
+                Version::V3 => Problem::AfterMemory,
+            });
+        }
+
+        if memory_case {
             return self.memory();
         }
 
@@ -171,18 +185,14 @@ impl Samples<'_> {
     }
 
     fn memory(&self) -> Result<(), Problem> {
-        let local = self.end.memory_events_local;
+        let end = self.end;
+        let local = end.memory_events_local;
 
-        if self.after.memory_peak >= LOWER
-            || self.end.memory_peak != LOWER
-            || local.max == 0
-            || local.oom == 0
-            || local.oom_kill != 1
-        {
+        if end.memory_peak != LOWER || local.max == 0 || local.oom == 0 || local.oom_kill != 1 {
             return Err(Problem::LocalOom);
         }
 
-        if self.end.cpu_us <= self.after.cpu_us {
+        if end.cpu_us <= self.after.cpu_us {
             return Err(Problem::CpuProgress);
         }
 

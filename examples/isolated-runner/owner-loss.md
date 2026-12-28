@@ -20,6 +20,14 @@ both steps. The same child must be live, scratch must grow from 512 KiB
 to 1 MiB, the two memory peaks must reach at least 8 and 16 MiB and local
 memory events must stay clean. Later CPU charges cannot fill a gap.
 
+The live guard and v3 replay require the `After` memory peak to stay
+**strictly below** 64 MiB for healthy, busy and idle cases, or 32 MiB for
+memory cases. Equality stops the live guard at `Survivor`. A completed row
+with that reading fails at `Evidence`. The [final peak][counters] may reach
+the limit but must never exceed it. Both memory cases must reach exactly
+32 MiB after the gated 48 MiB demand and show fresh local OOM events.
+Historical v2 replay applies the strict `After` check only to memory cases.
+
 The [row decision][decision] checks a fresh empty baseline, positive
 `Before` CPU, strictly increasing wall timestamps and nondecreasing CPU,
 memory peak and peak tasks through every sample, including a live stop.
