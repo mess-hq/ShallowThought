@@ -2,103 +2,7 @@
 //! readable v2 bundle for the very same preparation can still be wrong.
 
 use super::*;
-use double::Fault;
 use owner::Ticket;
-
-#[test]
-fn an_invalid_reply_cannot_settle_the_effect_or_release_the_slot() {
-    for (at, fault) in [
-        (0, Fault::MissingArtifact),
-        (1, Fault::MissingArtifact),
-        (1, Fault::WrongArtifact),
-        (1, Fault::WrongInput),
-        (1, Fault::WrongGrant),
-    ] {
-        let home = Home::new(CORRECTED);
-        let owner = home.owner();
-        let consent = home.consent();
-        let ticket = owner.admit(&consent).unwrap();
-        let mut double = simulated_runner();
-        double.fault = Some((at, fault));
-        assert!(
-            owner.drive(&ticket, &mut double, |_| Ok(())).is_err(),
-            "{fault:?}"
-        );
-        assert_eq!(double.calls.len(), at + 1);
-        drop(owner);
-
-        for _ in 0..2 {
-            let successor = home.owner();
-            let read = reopen(&home.lab.home, &ticket.preparation, &ticket.id).unwrap();
-            assert!(read.result.is_none() && read.state.pending());
-            assert!(read.report().contains("Rejected reply retained"));
-            assert_eq!(read.state.intents.len(), at + 1);
-            assert!(matches!(&read.state.end, Some(End::Rejected { raw, .. })
-                if Some(raw) == double.last.as_ref()));
-            assert_eq!(home.counts(), (1, 6, 1));
-            assert!(!idle(&home.lab.db()).unwrap());
-            assert!(successor.admit(&consent).is_err());
-            assert!(successor.drive(&ticket, &mut double, |_| Ok(())).is_err());
-            assert_eq!(double.calls.len(), at + 1);
-        }
-    }
-}
-
-#[test]
-fn the_right_attempt_id_cannot_send_another_input_artifact_or_program() {
-    let home = Home::new(CORRECTED);
-    let owner = home.owner();
-    let consent = home.consent();
-    let ticket = owner.admit(&consent).unwrap();
-    let mut double = simulated_runner();
-    let program = &consent.record.terms.assignment.programs[0];
-    let trial = &program.runs[0];
-    owner
-        .drive(&ticket, &mut double, |point| {
-            if point == Point::BeforeIntent(1) {
-                let state = State::load(&home.lab.db(), &ticket.preparation, &ticket.id)?;
-                let build = state.intents[0].receipt.as_ref().unwrap();
-                let execution =
-                    crate::experiment::execution::Record::decode(build.raw.as_bytes()).unwrap();
-                let request = controls::Request {
-                    attempt: &trial.attempt,
-                    source_sha256: &program.source_sha256,
-                    input_sha256: Some(&trial.input_sha256),
-                    artifact: execution.artifact_sha256.as_deref(),
-                };
-                let before = home.lab.saved();
-
-                for changed in [
-                    controls::Request {
-                        source_sha256: &trial.input_sha256,
-                        ..request
-                    },
-                    controls::Request {
-                        artifact: None,
-                        ..request
-                    },
-                    controls::Request {
-                        artifact: Some(&program.source_sha256),
-                        ..request
-                    },
-                    controls::Request {
-                        input_sha256: Some(&program.source_sha256),
-                        ..request
-                    },
-                ] {
-                    assert!(matches!(
-                        owner.intent(&ticket, changed),
-                        Err(Failure::Refused("wrong execution request"))
-                    ));
-                    assert_eq!(home.lab.saved(), before);
-                }
-            }
-
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(double.calls.len(), 6);
-}
 
 fn settled(home: &Home, owner: &Owner<'_>, double: &mut Double) -> Ticket {
     let ticket = owner.admit(&home.consent()).unwrap();
@@ -238,6 +142,31 @@ fn damaged_journal_bytes_cannot_borrow_a_valid_bundle() {
 }
 
 #[test]
+fn cold_read_rechecks_the_reported_usage_even_with_a_fresh_row_checksum() {
+    let home = Home::new(CORRECTED);
+    let owner = home.owner();
+    let mut double = simulated_runner();
+    let ticket = settled(&home, &owner, &mut double);
+    drop(owner);
+    let mut state = State::load(&home.lab.db(), &ticket.preparation, &ticket.id).unwrap();
+    let receipt = state.intents[1].receipt.as_mut().unwrap();
+    let mut record = crate::experiment::execution::Record::decode(receipt.raw.as_bytes()).unwrap();
+    record.peak_bytes = Some(record.limits.memory_bytes.get() + 1);
+    receipt.raw = String::from_utf8(record.encode().unwrap()).unwrap();
+    write_state(&home, &state);
+    let cold = proof::copy(&home);
+
+    for _ in 0..2 {
+        assert!(matches!(
+            reopen(cold.path(), &ticket.preparation, &ticket.id),
+            Err(Failure::Refused("inconsistent phase usage"))
+        ));
+    }
+
+    assert_eq!(double.calls.len(), 6);
+}
+
+#[test]
 fn a_missing_newest_settlement_never_restores_an_earlier_preview() {
     let home = Home::new(CORRECTED);
     let owner = home.owner();
@@ -322,12 +251,65 @@ fn an_unreadable_previous_bundle_blocks_the_next_confirmation() {
 }
 
 #[test]
+fn every_prior_settlement_must_still_verify_for_the_next_grant() {
+    let home = Home::new(CORRECTED);
+    let owner = home.owner();
+    let mut double = simulated_runner();
+    let first = settled(&home, &owner, &mut double);
+    let second = settled(&home, &owner, &mut double);
+    let third = home.consent();
+    let read = |ticket: &Ticket| reopen(&home.lab.home, &ticket.preparation, &ticket.id);
+    let original = bundle(&home, &first.id);
+    replace(&home, &first.id, b"{}");
+    assert!(read(&second).is_err());
+    let preview = home.preview();
+    let admission = owner.admit(&third);
+    assert_eq!((preview.is_ok(), admission.is_ok()), (false, false));
+    assert_eq!(home.counts(), (2, 12, 0));
+    assert_eq!(double.calls.len(), 12);
+
+    replace(&home, &first.id, &original);
+    assert!(read(&second).unwrap().current);
+    let ticket = owner.admit(&third).unwrap();
+    owner.drive(&ticket, &mut double, |_| Ok(())).unwrap();
+    assert!(read(&ticket).unwrap().current);
+    let latest = bundle(&home, &ticket.id);
+    replace(&home, &ticket.id, b"{}");
+    assert!(!read(&second).unwrap().current);
+    replace(&home, &ticket.id, &latest);
+    replace(&home, &first.id, b"{}");
+    assert!(read(&ticket).is_err());
+    replace(&home, &first.id, &original);
+    assert!(read(&ticket).unwrap().current);
+
+    home.lab
+        .db()
+        .execute("DELETE FROM simulations WHERE id=?", [&first.id])
+        .unwrap();
+    assert!(read(&second).is_err() && read(&ticket).is_err());
+    assert!(home.preview().is_err());
+    assert_eq!(home.counts(), (2, 18, 0));
+    assert_eq!(double.calls.len(), 18);
+}
+
+#[test]
 fn changed_prior_evidence_stops_work_without_losing_an_inflight_receipt() {
+    damage_during_delivery(1);
+    damage_during_delivery(2);
+}
+
+fn damage_during_delivery(count: i64) {
     let home = Home::new(CORRECTED);
     let owner = home.owner();
     let mut double = simulated_runner();
     let old = settled(&home, &owner, &mut double);
     let bytes = bundle(&home, &old.id);
+
+    for _ in 1..count {
+        settled(&home, &owner, &mut double);
+    }
+
+    let dispatched = double.calls.len();
     let ticket = owner.admit(&home.consent()).unwrap();
     let outcome = owner.drive(&ticket, &mut double, |point| {
         if point == Point::Delivery(0) {
@@ -337,7 +319,7 @@ fn changed_prior_evidence_stops_work_without_losing_an_inflight_receipt() {
         Ok(())
     });
     assert!(outcome.is_err());
-    assert_eq!(double.calls.len(), 7);
+    assert_eq!(double.calls.len(), dispatched + 1);
     replace(&home, &old.id, &bytes);
     let read = reopen(&home.lab.home, &ticket.preparation, &ticket.id).unwrap();
     assert_eq!(read.state.end, Some(End::Retired));
@@ -345,7 +327,7 @@ fn changed_prior_evidence_stops_work_without_losing_an_inflight_receipt() {
     let receipt = read.state.intents[0].receipt.as_ref().unwrap();
     assert!(receipt.late);
     assert_eq!(receipt.raw.as_bytes(), double.last.as_deref().unwrap());
-    assert_eq!(home.counts(), (2, 12, 0));
+    assert_eq!(home.counts(), (count + 1, 6 * (count + 1), 0));
 }
 
 #[test]

@@ -25,6 +25,7 @@ pub(super) enum Fault {
     WrongInput,
     WrongGrant,
     Truncated,
+    Counters { cpu_ms: u64, peak_bytes: u64 },
 }
 
 /// This log counts dispatches independently of intents and receipts.
@@ -131,12 +132,17 @@ impl Double {
                 Fault::WrongInput => record.input_sha256 = Some(digest(b"other input")),
                 Fault::WrongGrant => record.attempt = "other-qualification-2".into(),
                 Fault::Truncated => record.truncated = true,
+                Fault::Counters { cpu_ms, peak_bytes } => {
+                    record.elapsed_ms = record.elapsed_ms.max(cpu_ms);
+                    record.cpu_ms = Some(cpu_ms);
+                    record.peak_bytes = Some(peak_bytes);
+                }
             }
         }
 
         let bytes = record.encode().unwrap();
         self.last = Some(bytes.clone());
-        (bytes, elapsed_ms)
+        (bytes, record.elapsed_ms)
     }
 }
 

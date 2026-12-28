@@ -742,13 +742,16 @@ authorizes an experiment.
    revision, plan content, assessment, decision, preparation, author grant,
    request, schema, complete submission and source identities. It rebuilds
    the suite assignment, comparison rule and manifest, including the
-   attempt IDs and runner pins. Prior settlement, target, capability,
-   shared slot, clock and cancellation must still agree. Consumption,
-   owner, slot, budget, manifest and every reservation commit together.
+   attempt IDs and runner pins. Each earlier grant for this preparation
+   must still link to its predecessor and verify against its own receipts.
+   Target, capability, shared slot, clock and cancellation must still agree.
+   Consumption, owner, slot, budget, manifest and every reservation commit together.
    The grant allows zero retries, model calls and project operations.
 3. **Dispatch.** Each intent commits before the double sees its execution
    metadata and assigned input. The host derives the next request from
    the recorded prefix. Every trial uses the same simulated build artifact.
+   For a clean exit, the host compares elapsed time and any reported CPU
+   time and peak memory with the phase limits. Missing counters stay unknown.
    Only the host knows the cases, expected answers and verdict. Withdrawal
    before intent prevents dispatch. After intent the host retains the
    receipt and charge, stops and withholds the verdict. It rechecks

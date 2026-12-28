@@ -12,6 +12,7 @@ use super::{
 };
 use crate::experiment::{
     controls::{Evidence, Request},
+    execution::Cleanup,
     planning::review::slot_free,
     service::HomeLock,
     store,
@@ -213,7 +214,7 @@ impl State {
         };
 
         // Even a late observation can leave an effect unresolved.
-        if receipt.unknown_cleanup(intent.at_ms)? {
+        if receipt.verify(intent.at_ms)? == Cleanup::Unknown {
             self.end = Some(End::Uncertain);
         }
 

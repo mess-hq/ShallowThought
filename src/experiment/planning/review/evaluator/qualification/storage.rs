@@ -30,16 +30,30 @@ pub(in super::super) struct Receipt {
 }
 
 impl Receipt {
-    pub(super) fn unknown_cleanup(&self, started_ms: u64) -> Result<bool> {
+    pub(super) fn verify(&self, started_ms: u64) -> Result<Cleanup> {
         let record = Record::decode(self.raw.as_bytes()).map_err(controls::Error::from)?;
         require(
             self.at_ms
                 .checked_sub(started_ms)
-                .is_some_and(|elapsed| elapsed >= record.elapsed_ms)
-                && (!record.clean() || record.elapsed_ms <= record.limits.wall_ms.get()),
+                .is_some_and(|elapsed| elapsed >= record.elapsed_ms),
             "inconsistent phase time",
         )?;
-        Ok(record.cleanup == Cleanup::Unknown)
+
+        // These receipts have no runner diagnostics. A clean exit cannot
+        // contradict a measured limit. Unreported counters remain unknown.
+        if record.clean() {
+            let limits = record.limits;
+            require(
+                record.elapsed_ms <= limits.wall_ms.get()
+                    && record.cpu_ms.is_none_or(|ms| ms <= limits.cpu_ms.get())
+                    && record
+                        .peak_bytes
+                        .is_none_or(|n| n <= limits.memory_bytes.get()),
+                "inconsistent phase usage",
+            )?;
+        }
+
+        Ok(record.cleanup)
     }
 }
 
@@ -207,7 +221,7 @@ impl State {
                 }
 
                 last = receipt.at_ms;
-                uncertain = receipt.unknown_cleanup(intent.at_ms)?;
+                uncertain = receipt.verify(intent.at_ms)? == Cleanup::Unknown;
             } else {
                 require(i + 1 == self.intents.len(), "gap in observations")?;
                 last = intent.at_ms;
@@ -274,29 +288,44 @@ pub(super) fn latest(db: &Connection, preparation: &str) -> Result<Option<String
     Ok(latest)
 }
 
-/// Recheck the predecessor even while this grant holds the latest position.
-/// Its body digest was part of the terms shown before admission.
+/// An existing grant committed to exactly the prefix that preceded it.
 pub(super) fn predecessor(db: &Connection, preparation: &str, id: &str) -> Result<Option<String>> {
-    let prior = db.query_row(
-        "SELECT (SELECT id FROM simulations WHERE preparation=?1
-         AND rowid < (SELECT rowid FROM simulations WHERE id=?2) ORDER BY rowid DESC LIMIT 1)",
-        (preparation, id),
-        |row| row.get(0),
-    )?;
-    settled(db, preparation, prior)
+    verified_prefix(db, preparation, Some(id))
 }
 
 pub(super) fn previous(db: &Connection, preparation: &str) -> Result<Option<String>> {
-    settled(db, preparation, latest(db, preparation)?)
+    latest(db, preparation)?;
+    verified_prefix(db, preparation, None)
 }
 
-fn settled(db: &Connection, preparation: &str, prior: Option<String>) -> Result<Option<String>> {
-    prior
-        .map(|id| {
-            let prior = State::load(db, preparation, &id)?;
-            require(!prior.held(), "previous qualification unsettled")?;
-            prior.verified(db)?;
-            Ok(hash(&prior)?)
-        })
-        .transpose()
+/// A readable head cannot vouch for an earlier bundle. Walk the chain
+/// once, stopping before the requested grant on historical reads.
+fn verified_prefix(
+    db: &Connection,
+    preparation: &str,
+    before: Option<&str>,
+) -> Result<Option<String>> {
+    let mut history =
+        db.prepare("SELECT id FROM simulations WHERE preparation=? ORDER BY rowid")?;
+    let mut previous = None;
+
+    for row in history.query_map([preparation], |r| r.get::<_, String>(0))? {
+        let id = row?;
+
+        if Some(id.as_str()) == before {
+            return Ok(previous);
+        }
+
+        let prior = State::load(db, preparation, &id)?;
+        require(!prior.held(), "previous qualification unsettled")?;
+        require(
+            prior.consent.terms.previous == previous,
+            "broken qualification history",
+        )?;
+        prior.verified(db)?;
+        previous = Some(hash(&prior)?);
+    }
+
+    require(before.is_none(), "missing qualification")?;
+    Ok(previous)
 }
