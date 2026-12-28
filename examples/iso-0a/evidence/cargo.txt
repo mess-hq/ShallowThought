@@ -1,0 +1,132 @@
+2026-12-28 UTC | native aarch64-apple-darwin | rustc and cargo 1.100.1
+Local command exits and output excerpts. Scratch prefixes, thread IDs and build noise omitted.
+See probes/README.md for the manifests, feature sets, acquisition and replay commands.
+
+product Cargo.toml sha256 489889778d5db7458a75b38c0746b2bef2b4f1a00a1dfba9e534bd7290a9deea
+product Cargo.lock sha256 a013fbc0d72e0c42443053599dccaf8795e75bf749705a8310bfa103766a1750
+microsandbox Cargo.lock sha256 9ab11c027315674d8845b5b0bcf0e928a2779f19c4deaf6a3b279f68d20e1549
+Tokimo source has no Cargo.lock.
+
+CLI release features | cargo tree --locked --target aarch64-apple-darwin | exit 0
+│   │   └── msb_krun v0.1.48
+│       │       │   │   │   │           │   └── libsqlite3-sys v0.40.0
+│   │       │       │   └── msb_krun_hvf v0.1.48
+├── microsandbox feature "local"
+├── microsandbox feature "cloud"
+CLI release features | cargo tree --locked --target x86_64-unknown-linux-gnu | exit 0
+│   │   └── msb_krun v0.1.48
+│       │       │   │   │   │           │   └── libsqlite3-sys v0.40.0
+│   │       │   └── kvm-ioctls v0.25.1
+├── microsandbox feature "local"
+├── microsandbox feature "cloud"
+CLI release features | cargo check --locked --offline | exit 101
+error: failed to run custom build command for `microsandbox-filesystem v0.8.7 (ms/crates/filesystem)`
+ms/crates/filesystem/../../build/agentd is missing, but this tree has the guest agent sources, so this build will not embed a released agentd. The guest agent is compiled into the host binary, and a released artifact comes from a different revision of this tree.
+
+host | generate-lockfile, fetch --locked, tree --locked --offline | exit 0 each
+Locking 11 packages to highest Rust 1.100.1 compatible versions
+consumer Cargo.lock sha256 dfb3712fbb4c84f532eafbadc452966f5c5ed6e77bace0ae6b2ef2c161e4d631
+└── rusqlite feature "bundled"
+└── rusqlite feature "hooks"
+├── rusqlite v0.44.0
+│   │   ├── libsqlite3-sys v0.41.0
+cargo check --locked --offline | exit 0
+Checking probe-host v0.0.0 (host)
+Finished `dev` profile [unoptimized] target(s) in 6.30s
+
+sdk | generate-lockfile, fetch --locked, tree --locked --offline | exit 0 each
+Locking 584 packages to highest Rust 1.100.1 compatible versions
+consumer Cargo.lock sha256 58897ce67dc24feb77b5dd1a2e6941c68bd92664ad81b311071f563b752c8aaa
+└── microsandbox feature "local"
+│   │       │   │   │   │       └── sqlx-sqlite v0.9.1
+│   │       │   │   │   │           │   └── libsqlite3-sys v0.40.0
+cargo check --locked --offline | exit 101
+error[E0425]: cannot find value `SECRETS_UNAVAILABLE_WITHOUT_NET` in this scope
+--> ms/sdk/rust/lib/sandbox/modify/local.rs:2101:17
+error: could not compile `microsandbox` (lib) due to 1 previous error; 3 warnings emitted
+
+sdk-net | generate-lockfile, fetch --locked, tree --locked --offline | exit 0 each
+Locking 612 packages to highest Rust 1.100.1 compatible versions
+consumer Cargo.lock sha256 8cab3b9036cd0cdcde3571b49ada6591d28a3f30cf33e00dda77053cfc851b0f
+├── microsandbox feature "local"
+└── microsandbox feature "net"
+│   │   │       │   │   │   │       └── sqlx-sqlite v0.9.1
+│   │   │       │   │   │   │           │   └── libsqlite3-sys v0.40.0
+cargo check --locked --offline | exit 0
+Checking probe-sdk-net v0.0.0 (sdk-net)
+Finished `dev` profile [unoptimized] target(s) in 1m 10s
+warning: unused imports: `AtomicBool` and `Ordering`
+warning: associated function `remote` is never used
+
+tokimo | generate-lockfile, fetch --locked, tree --locked --offline | exit 0 each
+Locking 135 packages to highest Rust 1.100.1 compatible versions
+consumer Cargo.lock sha256 71e8846b0f19b39072b7e53be2333e9f01026e7ef19b4f76202ff846a964e087
+│   └── arcbox-vz v0.1.6
+│   ├── smoltcp v0.13.1
+cargo check --locked --offline | exit 0
+Checking probe-tokimo v0.0.0 (tokimo)
+Finished `dev` profile [unoptimized] target(s) in 18.10s
+warning: unused import: `crate::vfs_protocol::LockType`
+
+tokimo-host | generate-lockfile, fetch --locked, tree --locked --offline | exit 0 each
+Locking 141 packages to highest Rust 1.100.1 compatible versions
+consumer Cargo.lock sha256 1453f00234d1364c4e88aa0ea93b93e597acc66b04879862323a2ec24d21c980
+└── rusqlite feature "bundled"
+└── rusqlite feature "hooks"
+├── rusqlite v0.44.0
+│   │   ├── libsqlite3-sys v0.41.0
+│   │   └── arcbox-vz v0.1.6
+│   │   ├── smoltcp v0.13.1
+cargo check --locked --offline | exit 0
+Checking probe-tokimo-host v0.0.0 (tokimo-host)
+Finished `dev` profile [unoptimized] target(s) in 1.25s
+
+tokimo | cargo build --lib --locked --offline | exit 0
+Compiling probe-tokimo v0.0.0 (tokimo)
+Finished `dev` profile [unoptimized] target(s) in 13.75s
+tokimo | cargo build --bin link --locked --offline | exit 0
+Compiling probe-tokimo v0.0.0 (tokimo)
+Finished `dev` profile [unoptimized] target(s) in 1.31s
+file | Mach-O 64-bit executable arm64
+nm | global text symbol for probe_tokimo::configure present (address and mangling omitted)
+otool -L | no Virtualization.framework load command (dynamic lookup in arcbox-vz)
+tokimo | cargo check --lib --locked --offline --features ch | macOS exit 101
+error: select ch or bwrap on Linux only
+tokimo | cargo check --lib --locked --offline --features bwrap | macOS exit 101
+error: select ch or bwrap on Linux only
+tokimo | cargo check --lib --locked --offline --target x86_64-unknown-linux-gnu --features ch | exit 101
+error: failed to run custom build command for `fuser v0.15.1`
+fuser-0.15.1/build.rs:7:5
+not implemented: Building without libfuse is only supported on Linux
+tokimo | cargo check --lib --locked --offline --target x86_64-unknown-linux-gnu --features bwrap | exit 101
+error: failed to run custom build command for `fuser v0.15.1`
+fuser-0.15.1/build.rs:7:5
+not implemented: Building without libfuse is only supported on Linux
+
+both | cargo generate-lockfile | exit 101
+error: failed to select a version for `libsqlite3-sys`.
+    ... required by package `sqlx-sqlite v0.9.1`
+    ... which satisfies dependency `sqlx-sqlite = "=0.9.1"` of package `sqlx v0.9.1`
+    ... which satisfies dependency `sqlx = "^0.9.1"` of package `microsandbox-db v0.8.7 (ms/crates/db)`
+    ... which satisfies path dependency `microsandbox-db` of package `microsandbox v0.8.7 (ms/sdk/rust)`
+    ... which satisfies path dependency `microsandbox` of package `probe-both v0.0.0 (both)`
+versions that meet the requirements `>=0.30.1, <0.41.0` are: 0.40.0, 0.39.1, 0.39.0, 0.38.2, 0.38.1, 0.38.0, 0.37.0, 0.36.0, 0.35.0, 0.34.0, 0.33.0, 0.32.0, 0.31.0, 0.30.1
+
+package `libsqlite3-sys` links to the native library `sqlite3`, but it conflicts with a previous package which links to `sqlite3` as well:
+package `libsqlite3-sys v0.41.0`
+    ... which satisfies dependency `libsqlite3-sys = "^0.41.0"` of package `rusqlite v0.44.0`
+    ... which satisfies dependency `rusqlite = "=0.44.0"` of package `probe-both v0.0.0 (both)`
+note: only one package in the dependency graph may specify the same links value to ensure that only one copy of a native library is linked in the final binary
+for more information, see https://doc.rust-lang.org/cargo/reference/resolver.html#links
+help: try to adjust your dependencies so that only one package uses the `links = "sqlite3"` value
+
+failed to select a version for `libsqlite3-sys` which could resolve this conflict
+both | cargo generate-lockfile --offline after staging controls | exit 101
+versions that meet the requirements `>=0.30.1, <0.41.0` are: 0.40.0
+package `libsqlite3-sys` links to the native library `sqlite3`, but it conflicts with a previous package which links to `sqlite3` as well:
+
+both-net | cargo generate-lockfile | exit 101
+Same diagnostic as both, consumer probe-both-net.
+both-net | cargo generate-lockfile --offline after staging controls | exit 101
+versions that meet the requirements `>=0.30.1, <0.41.0` are: 0.40.0
+package `libsqlite3-sys` links to the native library `sqlite3`, but it conflicts with a previous package which links to `sqlite3` as well:

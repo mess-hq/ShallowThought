@@ -1,0 +1,264 @@
+{
+  "schema": "iso-0a/matrix/1",
+  "base": "d184ea12086e57b2bd5c103bceb36e718b002603",
+  "controls": {
+    "all": {
+      "local_selection": "shared",
+      "offline_assets": "host-provided",
+      "network_policy": "shared",
+      "read_only_input": "shared",
+      "command_exit": "runtime-provided",
+      "logical_attempt_identity": "host-provided",
+      "checkpoint_and_results": "host-provided",
+      "wall_ms": "host-provided",
+      "cpu_ms": "host-provided",
+      "processes": "host-provided",
+      "stdout_bytes": "host-provided",
+      "stderr_bytes": "host-provided",
+      "cancel": "shared",
+      "independent_stop_after_owner_loss": "unknown",
+      "cleanup_confirmation": "host-provided",
+      "physical_disk_accounting": "host-provided"
+    },
+    "cli": {
+      "cross_process_lookup_by_name": "runtime-provided",
+      "stop_by_immutable_attempt_id": "unsupported",
+      "vcpu_count": "runtime-provided",
+      "memory_bytes": "shared",
+      "scratch_bytes": "shared",
+      "guest_cpu_counter": "runtime-provided"
+    },
+    "tokimo-vm": {
+      "cross_process_lookup_by_name": "unsupported",
+      "stop_by_immutable_attempt_id": "unsupported",
+      "vcpu_count": "runtime-provided",
+      "memory_bytes": "shared",
+      "scratch_bytes": "host-provided",
+      "guest_cpu_counter": "unknown"
+    },
+    "namespace": {
+      "cross_process_lookup_by_name": "unsupported",
+      "stop_by_immutable_attempt_id": "unsupported",
+      "vcpu_count": "unsupported",
+      "memory_bytes": "host-provided",
+      "scratch_bytes": "host-provided",
+      "guest_cpu_counter": "unsupported"
+    }
+  },
+  "cases": {
+    "msb-mac": {
+      "host": "macos/arm64",
+      "target": "linux/arm64",
+      "profile": "cli",
+      "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+      "releases": {
+        "v0.8.7": [
+          "microsandbox-darwin-aarch64.tar.gz"
+        ]
+      },
+      "image": "docker.io/library/alpine@sha256:5dda816445facf5f7282dc7689a333278834c74265ba25db2e2eb90509e3a9dd",
+      "selected_asset_bytes": 40665580,
+      "request": "msb --local",
+      "expected_backend": "hvf",
+      "network": "--no-net",
+      "basis": [
+        "source",
+        "release-metadata",
+        "cli-build-blocked"
+      ],
+      "unavailable": "No verified signed arm64 msb and firmware pair or materialized arm64 image in a private runtime home.",
+      "starts": 0,
+      "active_backend": null,
+      "cleanup": "not-started",
+      "delivery": "none",
+      "measurement": null,
+      "lifecycle": {
+        "decision": "HOLD",
+        "first_gap": "cli-identity",
+        "reason": "A new CLI stop or remove resolves a name again. No independent binding to the original attempt across reuse.",
+        "next": "Review an exclusive per-attempt catalog and external process receipt against a stale-name transcript before deletion."
+      },
+      "resources": {
+        "decision": "HOLD",
+        "first_gap": "mac-phase",
+        "reason": "No independent whole-phase CPU, memory, task and stop boundary established for the VM and its helpers on macOS.",
+        "next": "Specify a surviving Mac observer with attributable host and guest totals and positive termination evidence before any boot."
+      }
+    },
+    "msb-linux": {
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "profile": "cli",
+      "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+      "releases": {
+        "v0.8.7": [
+          "microsandbox-linux-x86_64.tar.gz"
+        ]
+      },
+      "image": "docker.io/library/alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+      "selected_asset_bytes": 39634727,
+      "request": "msb --local",
+      "expected_backend": "kvm",
+      "network": "--no-net",
+      "basis": [
+        "source",
+        "release-metadata",
+        "cli-graph"
+      ],
+      "unavailable": "No Linux x86_64 KVM host with the pinned CLI pair and materialized amd64 image.",
+      "starts": 0,
+      "active_backend": null,
+      "cleanup": "not-started",
+      "delivery": "none",
+      "measurement": null,
+      "lifecycle": {
+        "decision": "HOLD",
+        "first_gap": "cli-identity",
+        "reason": "A new CLI stop or remove resolves a name again. No independent binding to the original attempt across reuse.",
+        "next": "Review an exclusive per-attempt catalog and external process receipt against a stale-name transcript before deletion."
+      },
+      "resources": {
+        "decision": "BLOCKED",
+        "first_gap": "linux-host",
+        "reason": "No authorized disposable x86_64 Linux host with a delegated cgroup v2 subtree and independent observer.",
+        "next": "On a separately authorized host verify delegation, controller coverage, private storage quota and stop access without starting a worker."
+      }
+    },
+    "tokimo-mac": {
+      "host": "macos/arm64",
+      "target": "linux/arm64",
+      "profile": "tokimo-vm",
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "releases": {
+        "vm-kernel-0.2.1": [
+          "tokimo-linux-kernel-arm64.tar.zst"
+        ],
+        "vm-rootfs-0.2.1": [
+          "tokimo-linux-rootfs-arm64.tar.zst"
+        ]
+      },
+      "image": "tokimo-linux-rootfs-arm64.tar.zst",
+      "selected_asset_bytes": 644924902,
+      "request": "Mac platform",
+      "expected_backend": "macos",
+      "network": "NetworkPolicy::Blocked",
+      "basis": [
+        "source",
+        "release-metadata",
+        "caller-linked"
+      ],
+      "unavailable": "No entitled VZ executable or verified arm64 kernel, initrd and Debian tree.",
+      "starts": 0,
+      "active_backend": null,
+      "cleanup": "not-started",
+      "delivery": "none",
+      "measurement": null,
+      "lifecycle": {
+        "decision": "HOLD",
+        "first_gap": "handle-identity",
+        "reason": "The registry and JobId live in the caller process. A new owner cannot recover stop authority from the session string.",
+        "next": "Show a surviving custodian can bind, stop and account for one specific attempt without trusting its session name."
+      },
+      "resources": {
+        "decision": "HOLD",
+        "first_gap": "mac-phase",
+        "reason": "No independent whole-phase CPU, memory, task and stop boundary established for the VM and its helpers on macOS.",
+        "next": "Specify a surviving Mac observer with attributable host and guest totals and positive termination evidence before any boot."
+      }
+    },
+    "tokimo-ch": {
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "profile": "tokimo-vm",
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "releases": {
+        "vm-kernel-0.2.1": [
+          "tokimo-linux-kernel-x86_64.tar.zst"
+        ],
+        "vm-rootfs-0.2.1": [
+          "tokimo-linux-rootfs-x86_64.tar.zst"
+        ],
+        "v51.1": [
+          "cloud-hypervisor-static"
+        ],
+        "virtiofsd-v1.13.3": [
+          "tokimo-virtiofsd-x86_64.tar.zst"
+        ]
+      },
+      "image": "tokimo-linux-rootfs-x86_64.tar.zst",
+      "selected_asset_bytes": 675519180,
+      "request": "force ch",
+      "expected_backend": "ch",
+      "network": "NetworkPolicy::Blocked",
+      "basis": [
+        "source",
+        "release-metadata",
+        "cross-check-blocked"
+      ],
+      "unavailable": "No native x86_64 host with verified CH, virtiofsd, device access and Linux base.",
+      "starts": 0,
+      "active_backend": null,
+      "cleanup": "not-started",
+      "delivery": "none",
+      "measurement": null,
+      "lifecycle": {
+        "decision": "HOLD",
+        "first_gap": "handle-identity",
+        "reason": "The registry and JobId live in the caller process. A new owner cannot recover stop authority from the session string.",
+        "next": "Show a surviving custodian can bind, stop and account for one specific attempt without trusting its session name."
+      },
+      "resources": {
+        "decision": "BLOCKED",
+        "first_gap": "linux-host",
+        "reason": "No authorized disposable x86_64 Linux host with a delegated cgroup v2 subtree and independent observer.",
+        "next": "On a separately authorized host verify delegation, controller coverage, private storage quota and stop access without starting a worker."
+      }
+    },
+    "tokimo-bwrap": {
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "profile": "namespace",
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "releases": {
+        "vm-kernel-0.2.1": [
+          "tokimo-linux-kernel-x86_64.tar.zst",
+          "tokimo-sandbox-host-linux-amd64-musl.tar.zst"
+        ],
+        "vm-rootfs-0.2.1": [
+          "tokimo-linux-rootfs-x86_64.tar.zst"
+        ],
+        "v0.13.1": [
+          "bubblewrap-0.13.1.tar.xz"
+        ]
+      },
+      "image": "tokimo-linux-rootfs-x86_64.tar.zst",
+      "selected_asset_bytes": 670484805,
+      "request": "force bwrap",
+      "expected_backend": "bwrap",
+      "network": "NetworkPolicy::Blocked",
+      "basis": [
+        "source",
+        "release-metadata",
+        "cross-check-blocked"
+      ],
+      "unavailable": "No native x86_64 host with pinned bwrap, allowed user namespaces, FUSE, host-bin and Linux base.",
+      "starts": 0,
+      "active_backend": null,
+      "cleanup": "not-started",
+      "delivery": "none",
+      "measurement": null,
+      "lifecycle": {
+        "decision": "HOLD",
+        "first_gap": "handle-identity",
+        "reason": "The registry and JobId live in the caller process. A new owner cannot recover stop authority from the session string.",
+        "next": "Show a surviving custodian can bind, stop and account for one specific attempt without trusting its session name."
+      },
+      "resources": {
+        "decision": "BLOCKED",
+        "first_gap": "linux-host",
+        "reason": "No authorized disposable x86_64 Linux host with a delegated cgroup v2 subtree and independent observer.",
+        "next": "On a separately authorized host verify delegation, controller coverage, private storage quota and stop access without starting a worker."
+      }
+    }
+  }
+}

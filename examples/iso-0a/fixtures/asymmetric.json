@@ -1,0 +1,7 @@
+{
+  "kind": "simulation",
+  "case": "tokimo-ch",
+  "assume_met": ["linux-host", "tokimo-ch", "common", "phase-accounting"],
+  "lifecycle": "HOLD",
+  "resources": "READY FOR TRIAL"
+}
