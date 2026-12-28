@@ -15,10 +15,19 @@ import checkpoint
 from doubles import Double
 from journal import FIXTURE, FIXTURE_BYTES, Full, Journal, create_file, encode
 from owner import Owner
-from rehearsal import CASES, SAMPLES, export, retire_first, run, save, startup
+from rehearsal import CASES, SAMPLES, export, retire_first, run, sample, save, startup
 
 
 HERE = Path(__file__).resolve().parent
+
+
+def renumber(header, events, footer):
+    for n, event in enumerate(events):
+        event["n"] = n
+    for agent in "AB":
+        footer["status"][agent]["journal_bytes"] = sum(
+            len(encode(e)) + 1 for e in events if e["attempt"][0] == agent)
+    return b"".join(encode(r) + b"\n" for r in (header, *events, footer))
 
 
 class LostReply(unittest.TestCase):
@@ -244,8 +253,8 @@ class CopiedRecords(unittest.TestCase):
     def test_every_schedule_survives_removal(self):
         self.assertEqual(set(CASES), check.CASES)
         self.assertEqual(SAMPLES, check.SAMPLES)
-        schedules = dict.fromkeys([*((c, "msb-mac") for c in CASES),
-                                   *(("reused", row) for row in FIXTURE["configurations"]), *SAMPLES])
+        schedules = [(case, row) for case in CASES for row in FIXTURE["configurations"]]
+        self.assertTrue(set(SAMPLES) <= set(schedules))
         with tempfile.TemporaryDirectory() as temp:
             copy = Path(temp)
             shutil.copyfile(HERE / "fixture.json", copy / "fixture.json")
@@ -280,16 +289,23 @@ class CopiedRecords(unittest.TestCase):
                     if case == "reused":
                         self.assertEqual(replay.actions, {})
                         self.assertEqual(expected["A"]["reservations"], ["A1"])
-                    if case in ("success", "lost-ack", "interrupted-update", "exact-receipt",
-                                "competing-ab", "competing-ba", "late-first", "late-last",
-                                "exit-first"):
+                    if case in ("refresh-limit", "refresh-over"):
+                        target = 2**33 + int(case == "refresh-over")
+                        self.assertEqual(a["account"]["storage_peak"], target)
+                    if case == "refresh-over":
+                        self.assertEqual((a["next"], a["reservations"]), ("hold budget", ["A1"]))
+                        self.assertEqual(replay.actions, dict(stop=1, remove=1))
+                        self.assertEqual(replay.entries, {"step-1": 1})
+                    if case in ("success", "lost-ack", "interrupted-update", "refresh-limit",
+                                "exact-receipt", "competing-ab", "competing-ba", "late-first",
+                                "late-last", "exit-first"):
                         self.assertEqual(replay.actions, dict(stop=1, remove=3, dispatch=1, release=3))
                         self.assertEqual(replay.entries, {"step-1": 1, "step-2": 1, "B-done": 1})
                         self.assertEqual(set(replay.accepted), {"A", "B"})
                         self.assertEqual(expected["A"]["remaining"]["cpu_s"], 17)
                     elif case != "reused":
                         self.assertNotIn("A", replay.accepted)
-            print(f"{len(schedules)} copied schedules, {len(SAMPLES)} checked-in records")
+            print(f"{len(CASES)} schedules, {len(schedules)} copies, {len(SAMPLES)} saved records")
 
     def test_replay_is_independent_of_record_order_and_reader_count(self):
         def replay(pair):
@@ -386,16 +402,42 @@ class CopiedRecords(unittest.TestCase):
                     footer["status"]["A"]["account"]["tasks"] = 0
                 elif case == "extra":
                     data("ack")["unknown"] = True
-                for n, event in enumerate(events):
-                    event["n"] = n
-                for agent in "AB":
-                    footer["status"][agent]["journal_bytes"] = sum(
-                        len(encode(e)) + 1 for e in events if e["attempt"][0] == agent)
-                edited = b"".join(encode(r) + b"\n" for r in (header, *events, footer))
+                edited = renumber(header, events, footer)
                 self.assertNotEqual(edited, sample)
                 with self.assertRaises(ValueError):
                     check.Audit(edited, FIXTURE_BYTES, "success", "msb-mac").replay()
         print(f"{len(cases)} altered records rejected")
+
+    def test_refresh_replay_rejects_lower_peaks_and_even_refused_dispatches(self):
+        allowed = sample("refresh-limit", "msb-mac")
+        dispatch = next(e for e in map(json.loads, allowed.splitlines())
+                        if e.get("attempt") == "A2" and e["event"] == "dispatch")
+        over = sample("refresh-over", "msb-mac")
+        for case, raw in (("refresh-limit", allowed), ("refresh-over", over)):
+            edits = ["peak", "missing", "stale"]
+            if case == "refresh-over":
+                edits.extend(("dispatch", "refused"))
+            for edit in edits:
+                with self.subTest(case=case, edit=edit):
+                    header, *events, footer = map(json.loads, raw.splitlines())
+                    pressure = next(e["data"] for e in events if e["event"] == "disk-pressure")
+                    if edit == "peak":
+                        footer["status"]["A"]["account"]["storage_peak"] -= 1
+                        expected = "checkpoint inventory and operator status"
+                    elif edit in ("missing", "stale"):
+                        del pressure["checkpoint_bytes"]
+                        if edit == "stale":
+                            old = next(e for e in events if e["event"] == "checkpoint-size")
+                            pressure["checkpoint_bytes"] = old["data"]["bytes"]
+                        expected = "observer A1 disk-pressure"
+                    else:
+                        data = dispatch["data"] | {"applied": edit == "dispatch"}
+                        events.insert(-1, dispatch | {"data": data})
+                        expected = "owner A2 hold"
+                    edited = renumber(header, events, footer)
+                    self.assertNotEqual(edited, raw)
+                    with self.assertRaisesRegex(ValueError, "expected " + expected):
+                        check.Audit(edited, FIXTURE_BYTES, case, "msb-mac").replay()
 
     def test_ambiguous_delivery_and_inputs_are_not_editable(self):
         raw = (HERE / "evidence/tokimo-ch-delivery-lost.jsonl").read_bytes()

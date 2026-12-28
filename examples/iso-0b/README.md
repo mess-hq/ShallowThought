@@ -19,7 +19,7 @@ Copy this directory anywhere on macOS or Linux. From the copy run this
 command with Python 3.11+ and its standard library.
 
 ```sh
-python3 -IB check.py && python3 -B -m unittest test_recovery test_boundaries
+python3 -IB check.py && python3 -B -m unittest test_recovery test_boundaries test_storage
 ```
 
 [check.py](check.py) alone reads the [fixture](fixture.json) and five
@@ -30,11 +30,11 @@ It requires canonical LF JSON lines, including the observed entries and
 operator view. This checks consistency given a trusted checker. It cannot
 authenticate a host or prove native behavior.
 
-The tests run 55 schedules in 61 case/configuration pairs, including name
-reuse on all five rows. They replay a copy after deleting each source and
-reproduce the five saved records byte for byte. They also exercise competing
-clients, rejected actions, actual sync order, sync failures and 25 edited
-success records with repaired numbering and byte counts. No Git checkout,
+The tests run the original 55 schedules and two interrupted refreshes on
+all five configurations. They replay 285 copies after deleting the source
+trees and reproduce the five saved records byte for byte. They also exercise
+competing clients, rejected actions, actual sync order, sync failures and
+25 edited success records with repaired numbering and byte counts. No Git checkout,
 network, candidate, account, guest command or real-time delay is needed.
 The fixture commands are inert strings from the handoff.
 
@@ -50,6 +50,32 @@ remove / dispatch / release**. Initial launches precede the marker.
 | [Continuation](evidence/msb-mac-success.jsonl) | 1 / 3 / 1 / 3 | 1 / 3 / 1 / 3 | Stop only A1. A2 and B1 exit 0 and settle normally |
 | [Lost checkpoint ACK](evidence/tokimo-ch-lost-ack.jsonl) | 1 / 3 / 1 / 3 | 1 / 3 / 1 / 3 | Recover the commit once |
 | [Accepted send, lost reply](evidence/tokimo-ch-delivery-lost.jsonl) | 1 / 1 / 0 / 0 | 1 / 1 / 0 / 0 | Local removal confirmed. Reconcile the external effect |
+| Generated `refresh-limit` | 1 / 3 / 1 / 3 | 1 / 3 / 1 / 3 | Peak exactly 8 GiB. A2 finished once |
+| Generated `refresh-over` | 1 / 1 / 0 / 0 | 1 / 1 / 0 / 0 | One byte over. Remove A1's workspace and retain its reservation |
+
+## ISO.0b.1a · Storage during a refresh
+
+At `7954420`, a second publication interrupted at rename left 1,226 bytes
+on disk. The last size receipt covered only 581. After pressure fell, replay
+lost 645 bytes of the peak and could admit A2 after a breach.
+
+Each A `disk-pressure` observation now includes `checkpoint_bytes` measured
+under the same sequence lock as publication. One synced append binds both quantities,
+even when a partial write left no write receipt. Replay charges the 64 KiB
+journal reservation, live workspace and retained files against the pressure
+immediately before and after the change. Cleanup can free current space.
+The peak survives. An unreadable inventory or a missing measurement blocks
+new work even after a later good reading. Status retries a read if the
+journal changed during inspection. It writes no receipts.
+
+[Direct controls](test_storage.py) interrupt generation two at `partial`,
+`sync-stage`, `rename`, `sync-parent` and `lost-ack`, with and without
+polling. Only `lost-ack` commits that generation. Reaching the limit before
+the refresh and clearing pressure first also permits one continuation.
+The two generated traces use `rename`. [Replay](check.py) reconstructs
+file lengths and rejects eight edits covering missing or stale measurements,
+lowered peaks and unauthorized dispatches, including refusals. The five
+saved records contain no pressure events and stay unchanged.
 
 ## What survives
 

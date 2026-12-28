@@ -3,7 +3,11 @@
 import os
 
 from account import checked, storage_left, totals
-from journal import FIXTURE, LIMIT, Full, digest, encode, private_dir, read_file, require, sync_dir
+from journal import (
+    FIXTURE, LIMIT, Full, digest, encode, observed_checkpoint_size, private_dir, read_file, require,
+    sync_dir,
+)
+from journal import checkpoint_size as size
 
 
 class Interrupted(Exception):
@@ -30,16 +34,6 @@ def manifest(events):
                 length=len(progress), sha256=digest(progress), account=totals(events, "A"))
 
 
-def size(store):
-    private_dir(store)
-    total = 0
-    for folder in store.iterdir():
-        private_dir(folder)
-        for path in folder.iterdir():
-            total += len(read_file(path, LIMIT["checkpoint_bytes"] - total))
-    return total
-
-
 def charged(book, rows):
     # Account for bytes left by a cut even when no observer had time to journal them.
     used = totals(rows, "A")
@@ -50,9 +44,12 @@ def charged(book, rows):
 
 def reconcile(book):
     """Capture current retention before cleanup can lower the observed peak."""
-    recorded = totals(book.events(), "A")["checkpoint_bytes"]
-    measured = size(book.store)
-    if recorded != measured:
+    used = totals(book.events(), "A")
+    measured = observed_checkpoint_size(book.store)
+    # Preserve uncertainty without blocking a separately proven workspace removal.
+    if measured is None and used.get("invalid_storage"):
+        return
+    if used["checkpoint_bytes"] != measured:
         book.record("observer", "A1", "checkpoint-size", bytes=measured)
 
 

@@ -1,0 +1,199 @@
+"""Cold recovery controls for simultaneous workspace, checkpoint and pressure charges."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import checkpoint
+from account import totals
+from doubles import Double
+from journal import LIMIT, Journal
+from owner import Owner
+from rehearsal import finish, requests, retire_first, save, startup
+
+
+def length(directory):
+    return sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
+
+
+def files(root):
+    return {p.relative_to(root): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in root.rglob("*")}
+
+
+class StoragePeak(unittest.TestCase):
+    def first(self, root):
+        book = Journal.create(root, "msb-mac", "success")
+        startup(book, "success")
+        save(book, "success")
+        return book
+
+    def interrupt(self, root, cut):
+        with self.assertRaisesRegex(checkpoint.Interrupted, f"^{cut}$"):
+            Owner(root).checkpoint(cut)
+        book = Journal(root)
+        self.assertEqual(book.last("A1", "commit")["generation"], 2 if cut == "lost-ack" else 1)
+        self.assertEqual(book.last("A1", "ack")["generation"], 1)
+        return book
+
+    def pulse(self, book, delta, poll):
+        target = 2**33 + delta
+        retained = length(book.store)
+        work = length(book.work / "A1")
+        self.assertEqual((LIMIT["journal_bytes"], work), (65536, 24))
+        Double(book).observe("A1", "disk-pressure", bytes=target - 65536 - work - retained)
+        if poll:
+            before = files(book.root)
+            for _ in range(2):
+                a = Owner(book.root).status()["A"]
+                self.assertEqual(a["account"]["storage_peak"], target)
+                self.assertEqual(a["account"]["checkpoint_bytes"], retained)
+            self.assertEqual(files(book.root), before)
+        Double(Journal(book.root)).observe("A1", "disk-pressure", bytes=0)
+        cold = Journal(book.root)
+        self.assertEqual(totals(cold.events(), "A")["storage_peak"], target)
+        a = Owner(book.root).status()["A"]
+        self.assertEqual(a["account"]["storage_peak"], target)
+        self.assertEqual(a["remaining"]["storage_bytes"], 2**33 - 65536 - work - retained)
+
+    def recover(self, root, delta):
+        allowed = delta == 0
+        book = Journal(root)
+        retained = length(book.store)
+        self.assertEqual(checkpoint.restore(book), b"step-1\n")
+        sentinel = book.work / "B1" / "scratch" / "sentinel"
+        sibling = (book.last("B1", "live", "observer"), sentinel.read_bytes())
+        retire_first(book, "success")
+        self.assertFalse((book.work / "A1").exists())
+        self.assertEqual(book.last("B1", "witness-before", "observer"),
+                         book.last("B1", "witness-after", "observer"))
+        a = Owner(root).status()["A"]
+        self.assertEqual(a["account"]["storage_peak"], 2**33 + delta)
+        self.assertEqual(a["account"]["removed_bytes"], 24)
+        self.assertEqual(a["reservations"], [] if allowed else ["A1"])
+        self.assertEqual(a["next"], "request authority" if allowed else "hold budget")
+        grant, sent = requests(Journal(root), "success")
+        self.assertEqual(sent, allowed)
+        self.assertEqual(book.has("A2", "intent"), allowed)
+        if sent:
+            budget = book.last("A2", "intent")["budget"]
+            self.assertEqual((budget["storage_bytes"], budget["deadline"], budget["cpu_s"]),
+                             (2**33 - 65536 - retained, 60, 21))
+            finish(Journal(root), "A2", "success")
+        for _ in range(2):
+            self.assertEqual(Owner(root).retire("A1"), "Confirmed" if allowed else "budget")
+            self.assertEqual(Owner(root).resume(grant), "duplicate" if allowed else "budget")
+            a = Owner(root).status()["A"]
+            self.assertEqual(a["account"]["storage_peak"], 2**33 + delta)
+            self.assertEqual(a["next"], "done" if allowed else "hold budget")
+            self.assertEqual(bool(a["accepted"]), allowed)
+        rows = Journal(root).events()
+        actions = [(e["attempt"], e["event"]) for e in rows if e["source"] == "action"]
+        self.assertEqual(actions.count(("A1", "remove")), 1)
+        self.assertEqual(actions.count(("A1", "release")), int(allowed))
+        # A refused dispatch is still a request. Never filter on "applied".
+        self.assertEqual(actions.count(("A2", "dispatch")), int(allowed))
+        self.assertEqual(sum(e["event"] == "entry" and e["data"]["step"] == "step-1"
+                             for e in rows), 1)
+        self.assertEqual(sum(e["event"] == "entry" and e["data"]["step"] == "step-2"
+                             for e in rows), int(allowed))
+        self.assertEqual(sum(e["attempt"] == "A2" and e["event"] == "accepted"
+                             for e in rows), int(allowed))
+        self.assertTrue(Double(book).running("B1"))
+        self.assertEqual((book.last("B1", "live", "observer"), sentinel.read_bytes()), sibling)
+
+    def test_interrupted_refresh_with_and_without_polling(self):
+        for cut in ("partial", "sync-stage", "rename", "sync-parent", "lost-ack"):
+            for delta in (0, 1):
+                for poll in (False, True):
+                    case = self.subTest(cut=cut, delta=delta, poll=poll)
+                    with case, tempfile.TemporaryDirectory() as temp:
+                        root = Path(temp)
+                        self.first(root)
+                        self.pulse(self.interrupt(root, cut), delta, poll)
+                        self.recover(root, delta)
+
+    def test_pressure_cleared_before_refresh_never_overlaps_new_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.pulse(self.first(root), 0, False)
+            self.interrupt(root, "rename")
+            self.recover(root, 0)
+
+    def test_first_pressure_decrease_after_a_cut_charges_the_previous_level(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Double(self.first(root)).observe("A1", "disk-pressure", bytes=4096)
+            book = self.interrupt(root, "partial")
+            expected = 65536 + length(book.work / "A1") + length(book.store) + 4096
+            Double(book).observe("A1", "disk-pressure", bytes=1)
+            self.assertEqual(Owner(root).status()["A"]["account"]["storage_peak"], expected)
+
+    def test_peak_between_intent_and_dispatch_is_rechecked(self):
+        for delta in (0, 1):
+            with self.subTest(delta=delta), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.first(root)
+                book = self.interrupt(root, "rename")
+                retire_first(book, "success")
+                grant = dict(assignment="task-A", checkpoint=book.last("A1", "commit")["digest"],
+                             next_step=2, authority="synthetic-continuation")
+
+                def pulse():
+                    amount = 2**33 + delta - 65536 - length(book.store)
+                    Double(Journal(root)).observe("A2", "disk-pressure", bytes=amount)
+                    Double(Journal(root)).observe("A2", "disk-pressure", bytes=0)
+
+                result = Owner(root).resume(grant, after_intent=pulse)
+                self.assertEqual(result, "budget" if delta else "dispatched")
+                self.assertEqual(Owner(root).resume(grant), "duplicate")
+                self.assertEqual(Owner(root).status()["A"]["account"]["storage_peak"], 2**33 + delta)
+                calls = [e for e in book.events() if e["source"] == "action"
+                         and e["event"] == "dispatch" and e["attempt"] == "A2"]
+                self.assertEqual(len(calls), int(delta == 0))
+
+    def test_status_cannot_pair_old_pressure_with_a_later_refresh(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            book = self.first(root)
+            room = 2**33 - 65536 - length(book.work / "A1") - length(book.store)
+            Double(book).observe("A1", "disk-pressure", bytes=room)
+            charged = checkpoint.charged
+
+            def change_between_reads(reader, rows):
+                if book.last("A1", "disk-pressure", "observer")["bytes"]:
+                    Double(book).observe("A1", "disk-pressure", bytes=0)
+                    self.interrupt(root, "rename")
+                return charged(reader, rows)
+
+            with patch.object(checkpoint, "charged", change_between_reads):
+                a = Owner(root).status()["A"]
+            self.assertEqual(a["account"]["storage_peak"], 2**33)
+            self.assertEqual(a, Owner(root).status()["A"])
+
+    def test_unmeasured_pressure_keeps_its_hold_but_allows_owned_removal(self):
+        for repair_first in (False, True):
+            with self.subTest(repair_first=repair_first), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.first(root)
+                book = self.interrupt(root, "rename")
+                orphan = book.store / "2" / "progress"
+                orphan.chmod(0o400)
+                Double(book).observe("A1", "disk-pressure", bytes=1)
+                if repair_first:
+                    orphan.chmod(0o600)
+                Double(book).observe("A1", "disk-pressure", bytes=0)
+                retire_first(Journal(root), "success")
+                orphan.chmod(0o600)
+                self.assertTrue(book.has("A1", "removed", "observer"))
+                self.assertFalse(book.has("A1", "release", "action"))
+                self.assertFalse(requests(Journal(root), "success")[1])
+                self.assertFalse(book.has("A2", "dispatch", "action"))
+                a = Owner(root).status()["A"]
+                self.assertEqual(a["reservations"], ["A1"])
+                self.assertIsNone(a["remaining"]["storage_bytes"])
+
+
+if __name__ == "__main__":
+    unittest.main()

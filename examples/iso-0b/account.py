@@ -21,6 +21,12 @@ def totals(events, agent):
         invalid["invalid_storage"] = True
         return 0
 
+    def retention(value):
+        count = byte_count(value)
+        if count > LIMIT["checkpoint_bytes"]:
+            invalid["invalid_storage"] = True
+        return count
+
     for attempt in (("A1", "A2") if agent == "A" else ("B1",)):
         receipts = Receipts(events, attempt)
         if not receipts.valid_usage:
@@ -54,10 +60,13 @@ def totals(events, agent):
             work -= count
             removed += count
         elif kind == "checkpoint-size":
-            retained = byte_count(data.get("bytes"))
-            if retained > LIMIT["checkpoint_bytes"]:
-                invalid["invalid_storage"] = True
+            retained = retention(data.get("bytes"))
         elif kind == "disk-pressure":
+            if agent == "A":
+                # An interrupted write can precede a decrease. Charge its bytes
+                # against the outgoing level before installing the new reading.
+                retained = retention(data.get("checkpoint_bytes"))
+                peak = max(peak, LIMIT["journal_bytes"] + work + retained + other)
             other = byte_count(data.get("bytes"))
         peak = max(peak, LIMIT["journal_bytes"] + work + retained + other)
     return dict(deadline=deadline, at=events[-1]["t"], cpu_s=cpu, memory_bytes=memory,
@@ -69,6 +78,10 @@ def totals(events, agent):
 def storage_left(used):
     return (LIMIT["storage_bytes"] - LIMIT["journal_bytes"] - used["checkpoint_bytes"]
             - used["workspace_bytes"] - used["other_bytes"])
+
+
+def storage_blocked(used):
+    return used.get("invalid_storage", False) or used["storage_peak"] > LIMIT["storage_bytes"]
 
 
 def allowance(used, attempt):
@@ -87,20 +100,18 @@ def fits(used, attempt):
     # Fresh files, output, observed CPU including teardown, and command duration.
     need = {"A1": (24, 9, 9, 7), "A2": (20, 16, 4, 3), "B1": (13, 9, 4, 30)}
     storage, output, cpu, duration = need[attempt]
-    return (not used.get("invalid_usage") and not used.get("invalid_storage")
+    return (not used.get("invalid_usage") and not storage_blocked(used)
             and left["command_end"] >= used["at"] + duration and left["cpu_s"] >= cpu
             and left["stderr_bytes"] > 0
             and left["stdout_bytes"] >= output and left["storage_bytes"] >= storage
-            and used["storage_peak"] <= LIMIT["storage_bytes"]
             and used["memory_bytes"] <= LIMIT["memory_bytes"] and used["tasks"] <= LIMIT["tasks"]
             and used["checkpoint_bytes"] <= LIMIT["checkpoint_bytes"])
 
 
 def checked(used):
     require(not used.get("invalid_usage"), "invalid usage")
-    require(not used.get("invalid_storage"), "invalid storage")
+    require(not storage_blocked(used), "invalid storage")
     for field in ("cpu_s", "memory_bytes", "tasks", "stdout_bytes", "stderr_bytes",
                   "checkpoint_bytes"):
         require(0 <= used[field] <= LIMIT[field], "charge out of bounds")
-    require(used["storage_peak"] <= LIMIT["storage_bytes"] and used["workspace_bytes"] >= 0
-            and used["at"] <= used["deadline"], "outside phase")
+    require(used["workspace_bytes"] >= 0 and used["at"] <= used["deadline"], "outside phase")

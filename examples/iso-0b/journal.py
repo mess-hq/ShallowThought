@@ -70,6 +70,24 @@ def read_file(path, limit, mode=0o600):
     return data
 
 
+def checkpoint_size(store):
+    private_dir(store)
+    total = 0
+    for folder in store.iterdir():
+        private_dir(folder)
+        for path in folder.iterdir():
+            total += len(read_file(path, LIMIT["checkpoint_bytes"] - total))
+    return total
+
+
+def observed_checkpoint_size(store):
+    # An unreadable inventory is a gap in the ledger, never a zero-byte receipt.
+    try:
+        return checkpoint_size(store)
+    except (OSError, ValueError):
+        return None
+
+
 def frozen(agent, row):
     return dict(fixture=FIXTURE_SHA, configuration=row, plan=FIXTURE["plan"], run=FIXTURE["run"],
                 role=FIXTURE["role"], agent=agent, assignment=f"task-{agent}",
@@ -195,6 +213,10 @@ class Journal:
         if at is not None:
             require(type(at) is int and at >= now, "clock moved backwards")
             now = at
+        if source == "observer" and attempt[0] == "A" and event == "disk-pressure":
+            # Publication holds this same sequence lock. A cut can leave bytes before
+            # even the first write receipt, so bind the inventory to the pressure change.
+            data["checkpoint_bytes"] = observed_checkpoint_size(self.store)
         line = encode(dict(n=len(rows), t=now, source=source, attempt=attempt,
                            event=event, data=data)) + b"\n"
         if self.size(attempt[0]) + len(line) > LIMIT["journal_bytes"]:

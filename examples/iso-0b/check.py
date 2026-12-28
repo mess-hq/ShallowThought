@@ -22,7 +22,7 @@ CASES = START | CUTS | DAMAGED | DENIED.keys() | {
     "foreign-storage", "removal-lost", "usage-lost", "delivery-lost", "no-authority",
     "wrong-authority", "expired", "cancelled", "cpu-spent", "intent-only", "cancel-at-dispatch",
     "expire-at-dispatch", "usage-at-dispatch", "dispatch-lost", "success", "competing-ab",
-    "corrupt-output", "late-output",
+    "corrupt-output", "late-output", "refresh-limit", "refresh-over",
     "competing-ba", "late-first", "late-last", "exit-first", "missing-exit", "truncated", "bad-exit",
 }
 PROGRESS = b"step-1\n"
@@ -124,6 +124,7 @@ class Audit:
         agent = who[0]
         require(agent not in self.held and len(self.held) < 2, "unsettled reservation")
         budget = self.remaining(agent)
+        require(self.used[agent]["storage_peak"] <= 2**33, "historical storage overrun")
         work = {"A1": 7, "A2": 3, "B1": 30}[who]
         require(budget.pop("wall_s") >= work + 10 and budget["cpu_s"] >= (9 if who == "A1" else 4),
                 "no work budget")
@@ -232,6 +233,18 @@ class Audit:
         self.used["A"]["checkpoint_bytes"] = size
         self.remaining("A")
 
+    def pressure(self, amount):
+        # Rebuild file lengths from the approved bytes and the exact write cut.
+        # The same inventory spans both sides of this pressure transition.
+        size = self.retained()
+        require(size <= 4096, "over checkpoint allowance")
+        self.observe("A1", "disk-pressure", bytes=amount, checkpoint_bytes=size)
+        used = self.used["A"]
+        occupied = 65536 + used["workspace_bytes"] + size
+        peak = occupied + max(used["other_bytes"], amount)
+        used["storage_peak"] = max(used["storage_peak"], peak)
+        used.update(checkpoint_bytes=size, other_bytes=amount)
+
     def interrupted(self, reason):
         self.observe("A1", "interrupted", boundary=reason)
         self.observe("A1", "inspection", step=int(bool(self.committed)), retained=self.retained())
@@ -279,13 +292,17 @@ class Audit:
         if case == "journal-full":
             self.observe("A1", "occupied", padding="x" * (62000 - self.journal["A"]))
         if case == "disk-full":
-            self.used["A"]["other_bytes"] = self.remaining("A")["storage_bytes"]
-            self.observe("A1", "disk-pressure", bytes=self.used["A"]["other_bytes"])
+            self.pressure(self.remaining("A")["storage_bytes"])
         if case in DENIED:
             return self.interrupted(DENIED[case])
         self.publication(case if case in CUTS else None)
         if case in ("interrupted-update", "stale-generation"):
             self.publication("rename" if case == "interrupted-update" else None)
+        if case in ("refresh-limit", "refresh-over"):
+            self.publication("rename")
+            target = 2**33 + int(case == "refresh-over")
+            self.pressure(target - 65536 - self.used["A"]["workspace_bytes"] - self.retained())
+            self.pressure(0)
 
     def release(self, who, cleanup):
         self.owner(who, "release-intent")
@@ -311,6 +328,8 @@ class Audit:
             self.owner(who, "hold", reason=self.case.split("-")[0])
         elif not self.complete[who]:
             self.owner(who, "hold", reason="incomplete")
+        elif used["storage_peak"] > 2**33:
+            self.owner(who, "hold", reason="budget")
         else:
             self.release(who, "Confirmed")
 
@@ -390,6 +409,8 @@ class Audit:
             refusal = "usage"
         elif case == "delivery-lost":
             refusal = "delivery"
+        elif self.used["A"]["storage_peak"] > 2**33:
+            refusal = "budget"
         elif "A" in self.held:
             refusal = "cleanup"
         elif not self.committed:
@@ -475,7 +496,9 @@ class Audit:
                 lost = "B-done"
             elif self.entries["step-2"] or self.held.get("A") == "A2":
                 lost = "step-2"
-            if a in self.held:
+            if self.used[a]["storage_peak"] > 2**33:
+                action = "hold budget"
+            elif a in self.held:
                 action = "observe" if state == "Live" else "reconcile " + self.held[a]
             elif self.case in DAMAGED:
                 action = "quarantine"

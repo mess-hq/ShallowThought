@@ -23,7 +23,8 @@ ADMISSION = ("no-authority", "wrong-authority", "expired", "cancelled", "cpu-spe
              "cancel-at-dispatch", "expire-at-dispatch", "usage-at-dispatch", "dispatch-lost")
 RESULT = ("success", "competing-ab", "competing-ba", "late-first", "late-last", "exit-first",
           "missing-exit", "truncated", "bad-exit", "corrupt-output", "late-output")
-CASES = START + CUTS + PROOF + PROGRESS + ADMISSION + RESULT
+REFRESH = ("refresh-limit", "refresh-over")
+CASES = START + CUTS + PROOF + PROGRESS + ADMISSION + RESULT + REFRESH
 SAMPLES = (("reused", "msb-mac"), ("reused", "tokimo-ch"), ("success", "msb-mac"),
            ("delivery-lost", "tokimo-ch"), ("lost-ack", "tokimo-ch"))
 
@@ -70,9 +71,9 @@ def save(book, case):
         runtime.observe("A1", "disk-pressure",
                         bytes=LIMIT["storage_bytes"] - LIMIT["journal_bytes"] - 24)
     cut = case if case in CUTS else None
-    if case in ("interrupted-update", "stale-generation"):
+    if case in ("interrupted-update", "stale-generation", *REFRESH):
         Owner(book.root).checkpoint()
-        if case == "interrupted-update":
+        if case != "stale-generation":
             cut = "rename"
     try:
         Owner(book.root).checkpoint(cut)
@@ -87,6 +88,12 @@ def save(book, case):
         runtime.observe("A1", "interrupted", boundary=str(error))
         runtime.observe("A1", "inspection", step=view["last_step"],
                         retained=view["account"]["checkpoint_bytes"])
+    if case in REFRESH:
+        runtime = Double(Journal(book.root))
+        room = (LIMIT["storage_bytes"] - LIMIT["journal_bytes"]
+                - runtime.owned_bytes("A1") - checkpoint.size(book.store))
+        runtime.observe("A1", "disk-pressure", bytes=room + int(case == "refresh-over"))
+        runtime.observe("A1", "disk-pressure", bytes=0)
 
 
 def retire_first(book, case):

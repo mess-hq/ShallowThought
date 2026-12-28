@@ -1,7 +1,7 @@
 """Decisions reconstructed from the host journal. Actions are never receipts."""
 
 import checkpoint
-from account import allowance, checked, fits, totals
+from account import allowance, checked, fits, storage_blocked, totals
 from doubles import Double, sentinel
 from journal import FIXTURE, LIMIT, Changed, Full, Journal, digest, encode, frozen, require
 from receipts import Receipts
@@ -172,6 +172,8 @@ class Owner:
         if not a.final_usage() or not pending.valid_usage:
             return "usage"
         if not a.confirmed():
+            if a.removed() and storage_blocked(totals(rows, "A")):
+                return "budget"
             return "cleanup"
         # B may finish later, but must still be the same live worker across deletion.
         if not (b.matches("witness-after", running=True)
@@ -264,6 +266,16 @@ class Owner:
     def status(self):
         """Read-only. Remaining CPU is an upper bound when a reservation is outstanding."""
         events = self.book.events()
+        # Publication and pressure changes both extend the bounded journal. Retry
+        # if the file reads could have crossed one of those transitions.
+        while True:
+            report = self._status(events)
+            current = self.book.events()
+            if current == events:
+                return report
+            events = current
+
+    def _status(self, events):
         report = {}
         for agent, terminal in (("A", "A2"), ("B", "B1")):
             first = Receipts(events, agent + "1")
@@ -300,6 +312,8 @@ class Owner:
                     lost = "step-2" if agent == "A" else "B-done"
             if accepted:
                 action = "done"
+            elif current.removed() and storage_blocked(used):
+                action = "hold budget"
             elif pending or state == "Unknown":
                 action = "observe" if state == "Live" else "reconcile " + current.attempt
             elif state == "NotStarted":
