@@ -1,0 +1,128 @@
+# ISO.0b.1 · Recover between steps
+
+**Offline result.** A fresh A2 finished once from seven approved bytes after
+A1's private tree was removed. B1 stayed live with the same identity and
+sentinel. With a lost launch reply and a reused name, A1 stayed unresolved
+across two reopens. **All five native lifecycle decisions remain HOLD.
+Zero candidate starts, live provider calls or guest access.**
+
+[Lifecycle #101](https://github.com/mess-hq/ShallowThought/issues/101) remains
+open. The study base was `a136d0756f5c6034369a3d3a5e007f476c0b1104`, exactly
+the brief's base with [ISO.0a](../iso-0a/iso-0b.md) merged. The
+[earlier recovery case](../../docs/investigations.md#reproduce-worker-recovery)
+starts after candidate acceptance. Here A loses its workspace while the
+assignment is unfinished.
+
+## Check a copy
+
+Copy this directory anywhere on macOS or Linux. From the copy run this
+command with Python 3.11+ and its standard library.
+
+```sh
+python3 -IB check.py && python3 -B test_recovery.py
+```
+
+[check.py](check.py) alone reads the [fixture](fixture.json) and five
+[records](evidence/). It imports no rehearsal code and never opens the
+original workspace. It independently constructs the permitted event sequence
+for each frozen input, charges, actions, file inventory and accepted digests.
+It requires canonical LF JSON lines, including the observed entries and
+operator view. This checks consistency given a trusted checker. It cannot
+authenticate a host or prove native behavior.
+
+The tests run 53 schedules in 59 case/configuration pairs, including name
+reuse on all five rows. They replay a copy after deleting each source and
+reproduce the five saved records byte for byte. They also exercise competing
+clients, rejected actions, sync failures and 25 edited success records with
+repaired numbering and byte counts. No Git checkout, network, candidate,
+account, guest command or real-time delay is needed. The fixture commands
+are inert strings from the handoff.
+
+### Calls from the recovery marker through the end of each trace
+
+Counts include rejected requests. Columns within each cell are **stop /
+remove / dispatch / release**. Initial launches precede the marker.
+
+| Trace | Expected | Observed | Decision |
+| --- | --- | --- | --- |
+| [Reused CLI name](evidence/msb-mac-reused.jsonl) | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | Reconcile A1, retain its full reservation |
+| [Reused session](evidence/tokimo-ch-reused.jsonl) | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | Same PID, new generation, leave B1 alone |
+| [Continuation](evidence/msb-mac-success.jsonl) | 1 / 3 / 1 / 3 | 1 / 3 / 1 / 3 | Stop only A1. A2 and B1 exit 0 and settle normally |
+| [Lost checkpoint ACK](evidence/tokimo-ch-lost-ack.jsonl) | 1 / 3 / 1 / 3 | 1 / 3 / 1 / 3 | Recover the commit once |
+| [Accepted send, lost reply](evidence/tokimo-ch-delivery-lost.jsonl) | 1 / 1 / 0 / 0 | 1 / 1 / 0 / 0 | Local removal confirmed. Reconcile the external effect |
+
+## What survives
+
+[The host](journal.py) freezes the plan, assignment, baseline, policy and
+deadline outside all worker trees. Three private logs per assignment hold
+owner decisions, independent observations and every requested action. Their
+combined limit is 64 KiB. Each new [owner](owner.py) reads disk. Status is
+read-only. The final record shows the last committed step, possible loss,
+held reservations, external effects, remaining upper bounds and next action.
+
+Only a proven preflight refusal yields `NotStarted`. Detach preserves work.
+A name-only stop in a deliberate bad control hits B1 and fails replay. An
+exact receipt binds reservation, attempt, backend, object and process
+generation. A stop still needs separate leader exit, empty group and helpers,
+owned storage with no mounts, observed removal and final usage. A missing
+reply or workspace cannot discharge a reservation.
+
+[Publication](checkpoint.py) validates `A\nstep-1\n` and writes only
+`step-1\n` plus a manifest bound to the assignment, source, generation,
+parent, baseline, contract and accounting snapshot. Both private files and
+the staging directory are synced before rename, then the parent and commit
+record are synced before ACK. The 4 KiB limit includes all staged and
+retained generations. An uncommitted publication stays charged and ignored.
+An interrupted refresh leaves the preceding commit usable. A missing or
+damaged latest commit never permits replaying step one or falling back.
+
+Separate synthetic authority binds A2 to the assignment, checkpoint digest
+and next step. Admission rechecks cancellation, effects, usage and time
+under a host lock. The reservation precedes dispatch. An intent alone can
+mean work happened, so repeated requests never retry it. A2 gets only
+read-only seed and progress. Independent entry observations count one
+execution of each A step. Complete streams and exit 0 yield exactly
+`A\nstep-1\nstep-2\n` and `B\nB-done\n`. Late A1 claims cannot win.
+
+## What was measured
+
+* **Temporary files.** The successful run retained 581 logical checkpoint
+  bytes including a 574-byte manifest, plus 13,085 A and 5,724 B journal
+  bytes before fixture disposal. A2 restored 9 bytes including its seed.
+  Removed file lengths were 24 for A1, 20 for A2 and 13 for B1. Directory
+  metadata, physical allocation and reclamation, shared images and resume
+  latency are unmeasured. No image was used.
+* **Simulated.** The [double](doubles.py) supplies process identity, runtime
+  and provider events, output and usage. [Accounting](account.py) carries
+  the seven [phase limits](../../src/experiment/execution/record.rs) across
+  attempts, including 4 KiB per stream and the full journal allowance against
+  8 GiB storage. A used 7 CPU seconds at commit and 2 in cleanup, leaving
+  21 of 30 at A2 dispatch and 17 after settlement. Peaks stayed at 512 MiB
+  and 6 tasks under 2 GiB and 256. The virtual deadline stayed at 60 s,
+  with 10 s reserved for cleanup and command limits of 35/35/5 s for
+  B1/A1/A2. At most two workers, one continuation, zero retries.
+* **Limits.** A single host schedules deterministic events and serializes
+  competing requests. Trusted temporary directories have no hostile writers.
+  Injected interruptions test reopen logic and real file operations.
+  They cannot qualify power-loss durability, isolation or resource enforcement.
+
+## Native follow-up
+
+The [pinned matrix](../iso-0a/matrix.json) and
+[admission prerequisites](../iso-0a/README.md#before-any-start) still apply.
+Only after separate approval, test one disposable attempt per control path
+with an observer outside the lost client's lifetime.
+
+| Configuration | Lifecycle / starts | Smallest surviving-owner proof still needed |
+| --- | --- | --- |
+| msb-mac · HVF | HOLD / 0 | Bind a private catalog to the original machine process. Refuse a reused name and verify VM exit. |
+| msb-linux · KVM | HOLD / 0 | Bind the exclusive catalog and machine to a supervised group. Verify the original group empties after client loss. |
+| tokimo-mac · VZ | HOLD / 0 | Keep the caller handle in a surviving custodian and independently observe VM and mount disappearance. |
+| tokimo-ch · Cloud Hypervisor | HOLD / 0 | Retain the handle and verify CH, virtiofsd and socket cleanup even after partial launch. |
+| tokimo-bwrap · Bubblewrap | HOLD / 0 | Retain the caller and keeper, then prove namespace descendants and FUSE mounts are gone. |
+
+[Storage #81](https://github.com/mess-hq/ShallowThought/issues/81) needs
+attributable physical usage during publication and reclamation.
+[Portable continuation #86](https://github.com/mess-hq/ShallowThought/issues/86)
+needs the verified payload, ledger and separate authority. Neither finding
+selects a backend or authorizes native resume.

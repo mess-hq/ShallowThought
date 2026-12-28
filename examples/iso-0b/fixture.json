@@ -1,0 +1,87 @@
+{
+  "schema": "iso-0b/fixture/1",
+  "base": "a136d0756f5c6034369a3d3a5e007f476c0b1104",
+  "matrix_sha256": "50f5693e84ddd0850091c1950265ee676a2359e18fe46b66811bc91492387594",
+  "configurations": {
+    "msb-mac": {
+      "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+      "host": "macos/arm64",
+      "target": "linux/arm64",
+      "backend": "hvf",
+      "gap": "cli-identity",
+      "decision": "HOLD",
+      "starts": 0
+    },
+    "msb-linux": {
+      "revision": "0d33a45a4f2aaea690da2aeef0d5b8a81317dbd0",
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "backend": "kvm",
+      "gap": "cli-identity",
+      "decision": "HOLD",
+      "starts": 0
+    },
+    "tokimo-mac": {
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "host": "macos/arm64",
+      "target": "linux/arm64",
+      "backend": "macos",
+      "gap": "handle-identity",
+      "decision": "HOLD",
+      "starts": 0
+    },
+    "tokimo-ch": {
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "backend": "ch",
+      "gap": "handle-identity",
+      "decision": "HOLD",
+      "starts": 0
+    },
+    "tokimo-bwrap": {
+      "revision": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+      "host": "linux/amd64",
+      "target": "linux/amd64",
+      "backend": "bwrap",
+      "gap": "handle-identity",
+      "decision": "HOLD",
+      "starts": 0
+    }
+  },
+  "run": "synthetic-01",
+  "plan": "two-workers",
+  "role": "writer",
+  "policy": "offline-only",
+  "approval": "first-attempt-only",
+  "commands": {
+    "B1": "cat /input/seed && sleep 30 && printf 'B-done\\n'",
+    "A1": "cat /input/seed && printf 'step-1\\n' && sleep 30",
+    "A2": "cat /input/seed /input/progress && printf 'step-2\\n'"
+  },
+  "command_s": {
+    "A1": 35,
+    "B1": 35,
+    "A2": 5
+  },
+  "limits": {
+    "workers": 2,
+    "retries": 0,
+    "continuations": 1,
+    "wall_s": 60,
+    "cleanup_s": 10,
+    "cpu_s": 30,
+    "memory_bytes": 2147483648,
+    "tasks": 256,
+    "storage_bytes": 8589934592,
+    "stdout_bytes": 4096,
+    "stderr_bytes": 4096,
+    "checkpoint_bytes": 4096,
+    "journal_bytes": 65536
+  },
+  "seeds": {
+    "A": "A\n",
+    "B": "B\n"
+  },
+  "progress": "step-1\n"
+}

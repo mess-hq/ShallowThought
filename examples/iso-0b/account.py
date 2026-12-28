@@ -1,0 +1,79 @@
+"""Charge observations over the entire assignment, including staging and teardown."""
+
+from journal import FIXTURE, LIMIT, require
+
+
+def totals(events, agent):
+    cpu = memory = tasks = stdout = stderr = work = removed = restored = retained = other = 0
+    # Keep the entire journal allowance available, including space for cleanup.
+    peak = LIMIT["journal_bytes"]
+    deadline = None
+    for e in events:
+        if e["attempt"][0] != agent:
+            continue
+        kind, data = e["event"], e["data"]
+        if kind == "freeze":
+            deadline = data["deadline"]
+        if e["source"] != "observer":
+            continue
+        if kind == "usage":
+            cpu += data["cpu_s"]
+            memory = max(memory, data["peak_bytes"])
+            tasks = max(tasks, data["tasks"])
+        elif kind == "capture":
+            stdout += len(data["stdout"].encode())
+            stderr += len(data["stderr"].encode())
+        elif kind == "staged":
+            inputs = sum(f["bytes"] for f in data["inputs"].values())
+            work += inputs + data["scratch"]["sentinel"]["bytes"]
+            if e["attempt"] == "A2":
+                restored += inputs
+        elif kind == "scratch-write":
+            work += data["bytes"]
+        elif kind == "removed":
+            work -= data["bytes"]
+            removed += data["bytes"]
+        elif kind == "checkpoint-size":
+            retained = data["bytes"]
+        elif kind == "disk-pressure":
+            other = data["bytes"]
+        peak = max(peak, LIMIT["journal_bytes"] + work + retained + other)
+    return dict(deadline=deadline, at=events[-1]["t"], cpu_s=cpu, memory_bytes=memory,
+                tasks=tasks, stdout_bytes=stdout, stderr_bytes=stderr, workspace_bytes=work,
+                removed_bytes=removed, restored_bytes=restored, checkpoint_bytes=retained,
+                other_bytes=other, storage_peak=peak)
+
+
+def storage_left(used):
+    return (LIMIT["storage_bytes"] - LIMIT["journal_bytes"] - used["checkpoint_bytes"]
+            - used["workspace_bytes"] - used["other_bytes"])
+
+
+def allowance(used, attempt):
+    # Memory and task caps are simultaneous peaks, unlike CPU and stream totals.
+    result = {k: LIMIT[k] - used[k] for k in ("cpu_s", "stdout_bytes", "stderr_bytes")}
+    deadline = used["deadline"]
+    end = min(used["at"] + FIXTURE["command_s"][attempt], deadline - LIMIT["cleanup_s"])
+    result.update(deadline=deadline, command_end=end, memory_bytes=LIMIT["memory_bytes"],
+                  tasks=LIMIT["tasks"], storage_bytes=storage_left(used))
+    return result
+
+
+def fits(used, attempt):
+    left = allowance(used, attempt)
+    # Fixed fixture sizes include the fresh sentinel and A1's unapproved scratch.
+    need = {"A1": (24, 9), "A2": (20, 16), "B1": (13, 9)}
+    storage, output = need[attempt]
+    return (left["command_end"] > used["at"] and left["cpu_s"] > 0 and left["stderr_bytes"] > 0
+            and left["stdout_bytes"] >= output and left["storage_bytes"] >= storage
+            and used["storage_peak"] <= LIMIT["storage_bytes"]
+            and used["memory_bytes"] <= LIMIT["memory_bytes"] and used["tasks"] <= LIMIT["tasks"]
+            and used["checkpoint_bytes"] <= LIMIT["checkpoint_bytes"])
+
+
+def checked(used):
+    for field in ("cpu_s", "memory_bytes", "tasks", "stdout_bytes", "stderr_bytes",
+                  "checkpoint_bytes"):
+        require(0 <= used[field] <= LIMIT[field], "charge out of bounds")
+    require(used["storage_peak"] <= LIMIT["storage_bytes"] and used["workspace_bytes"] >= 0
+            and used["at"] <= used["deadline"], "outside phase")

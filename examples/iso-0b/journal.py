@@ -1,0 +1,166 @@
+"""Private host files. One deterministic writer, with serialized continuation requests."""
+
+import fcntl
+import hashlib
+import json
+import os
+import stat
+from contextlib import contextmanager
+from pathlib import Path
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+FIXTURE_BYTES = Path(__file__).with_name("fixture.json").read_bytes()
+FIXTURE_SHA = digest(FIXTURE_BYTES)
+require(FIXTURE_SHA == "2f40603d305ead57f8194ea5bcca92ba37b8d202679aca4d9bdbc224a05a47b9",
+        "fixture changed")
+FIXTURE = json.loads(FIXTURE_BYTES)
+LIMIT = FIXTURE["limits"]
+SOURCES = ("owner", "observer", "action")
+ATTEMPTS = ("A1", "B1", "A2")
+
+
+class Full(Exception):
+    """No room for a complete operation."""
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def create_file(path, data, mode=0o600):
+    with path.open("xb") as handle:
+        os.fchmod(handle.fileno(), mode)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def private_dir(path):
+    require(path.lstat().st_mode == stat.S_IFDIR | 0o700, "private directory required")
+
+
+def read_file(path, limit, mode=0o600):
+    info = path.lstat()
+    require(info.st_mode == stat.S_IFREG | mode and info.st_nlink == 1, "unexpected file")
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    require(len(data) <= limit, "oversized file")
+    return data
+
+
+def frozen(agent, row):
+    return dict(fixture=FIXTURE_SHA, configuration=row, plan=FIXTURE["plan"], run=FIXTURE["run"],
+                role=FIXTURE["role"], agent=agent, assignment=f"task-{agent}",
+                baseline=digest(FIXTURE["seeds"][agent].encode()), policy=FIXTURE["policy"],
+                approval=FIXTURE["approval"], deadline=LIMIT["wall_s"])
+
+
+class Journal:
+    def __init__(self, root):
+        self.root = root
+        self.host = root / "host"
+        self.work = root / "work"
+        self.store = self.host / "checkpoints"
+
+    @classmethod
+    def create(cls, root, row, case):
+        private_dir(root)
+        require(not any(root.iterdir()) and row in FIXTURE["configurations"], "fresh root required")
+        book = cls(root)
+        for directory in (book.host, book.work, book.store):
+            directory.mkdir(mode=0o700)
+        for agent in "AB":
+            for source in SOURCES:
+                create_file(book.path(agent, source), b"")
+        sync_dir(book.host)
+        sync_dir(root)
+        for agent in "AB":
+            book.record("owner", agent + "1", "freeze", case=case, **frozen(agent, row))
+        return book
+
+    def path(self, agent, source):
+        require(agent in ("A", "B") and source in SOURCES, "unknown log")
+        return self.host / f"{agent}.{source}"
+
+    @contextmanager
+    def exclusive(self, agent="A"):
+        # A single surviving host serializes competing clients, even across reopens.
+        with self.path(agent, "owner").open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+
+    def events(self):
+        private_dir(self.root)
+        private_dir(self.host)
+        rows = []
+        for agent in "AB":
+            total = 0
+            for source in SOURCES:
+                data = read_file(self.path(agent, source), LIMIT["journal_bytes"] - total)
+                total += len(data)
+                for line in data.splitlines(keepends=True):
+                    event = json.loads(line)
+                    require(encode(event) + b"\n" == line and event["source"] == source
+                            and event["attempt"] in ATTEMPTS and event["attempt"][0] == agent,
+                            "damaged journal")
+                    rows.append(event)
+        rows.sort(key=lambda e: e["n"])
+        previous = 0
+        for n, event in enumerate(rows):
+            require(type(event["n"]) is int and type(event["t"]) is int
+                    and event["n"] == n and previous <= event["t"], "broken event order")
+            previous = event["t"]
+        return rows
+
+    def last(self, attempt, kind, source="owner"):
+        return next((e["data"] for e in reversed(self.events()) if e["attempt"] == attempt
+                     and e["event"] == kind and e["source"] == source), None)
+
+    def has(self, attempt, event, source="owner"):
+        # An empty payload is still an event, including cancellation or stop intent.
+        return self.last(attempt, event, source) is not None
+
+    def size(self, agent):
+        return sum(self.path(agent, s).stat().st_size for s in SOURCES)
+
+    def record(self, source, attempt, event, *, at=None, **data):
+        require(attempt in ATTEMPTS, "unexpected attempt")
+        rows = self.events()
+        now = rows[-1]["t"] if rows else 0
+        if at is not None:
+            require(type(at) is int and at >= now, "clock moved backwards")
+            now = at
+        line = encode(dict(n=len(rows), t=now, source=source, attempt=attempt,
+                           event=event, data=data)) + b"\n"
+        if self.size(attempt[0]) + len(line) > LIMIT["journal_bytes"]:
+            raise Full("journal")
+        path = self.path(attempt[0], source)
+        with path.open("ab", buffering=0) as handle:
+            end = handle.tell()
+            try:
+                if handle.write(line) != len(line):
+                    raise OSError("short journal write")
+                os.fsync(handle.fileno())
+            except OSError:
+                # No acknowledgement on error. If rollback fails, abort the study.
+                handle.truncate(end)
+                os.fsync(handle.fileno())
+                raise
+        return data
