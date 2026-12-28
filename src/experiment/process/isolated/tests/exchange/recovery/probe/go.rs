@@ -1,0 +1,81 @@
+//! Fixed Linux ARM64 exchange. Only the explicitly selected test can enter
+//! the observer. A copied report and its independent digest confer no rights.
+
+mod budget;
+mod drive;
+mod exercise;
+#[cfg(target_os = "linux")]
+mod linux;
+mod phase;
+mod plan;
+mod report;
+mod tests;
+
+use std::io::Read;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::super::{self as recovery, *};
+use super::{Applied, Build, Exit, MemoryEvents, Readings, Sample};
+use crate::experiment::execution::{Mode, valid_hash};
+use crate::experiment::process::isolated::toolchain::{self, file_sha256};
+use budget::*;
+use drive::{Guard, Host, claim, save};
+use phase::*;
+use plan::*;
+use report::{Report, inspect, replay_file};
+
+const MAX_FILE: u64 = 4 << 20;
+const PROGRESS: &str = "go-guard.json";
+#[cfg(target_os = "linux")]
+const FINAL: &str = "go-fixture.json";
+
+fn ensure(condition: bool) -> Result<()> {
+    condition.then_some(()).ok_or(Error::Damaged)
+}
+
+fn hash(data: &impl Serialize) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(data)?))
+}
+
+fn read(file: &Path) -> Result<Vec<u8>> {
+    ensure(fs::symlink_metadata(file)?.is_file())?;
+    let mut data = vec![];
+    fs::File::open(file)?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut data)?;
+    ensure(data.len() as u64 <= MAX_FILE)?;
+    Ok(data)
+}
+
+#[test]
+#[ignore = "use examples/isolated-runner/go-fixture.sh"]
+fn on_request() -> Result<()> {
+    let Ok(action) = std::env::var("ST_GO_ACTION") else {
+        return Ok(());
+    };
+    let dir = std::env::var_os("ST_GO_PATH").map(PathBuf::from);
+    let sha = std::env::var("ST_GO_DIGEST").ok();
+
+    let output = match (action.as_str(), dir.as_deref(), sha.as_deref()) {
+        ("check", None, None) => exercise::check()?,
+        ("replay", Some(path), Some(trusted)) => replay_file(&read(path)?, trusted)?,
+        ("inspect", Some(path), None) => inspect(path)?,
+        #[cfg(target_os = "linux")]
+        ("preflight", lab, pin) => linux::preflight(lab, pin)?,
+        #[cfg(target_os = "linux")]
+        ("prepare", Some(lab), Some(pin)) => linux::prepare(lab, pin)?,
+        #[cfg(target_os = "linux")]
+        ("observe", Some(lab), Some(pin)) => linux::observe(lab, pin)?,
+        _ => {
+            println!(
+                "BLOCKED · Linux ARM64 and an explicit selection required · 0 workload starts"
+            );
+            return Err(Error::Lost);
+        }
+    };
+
+    print!("{output}");
+    Ok(())
+}

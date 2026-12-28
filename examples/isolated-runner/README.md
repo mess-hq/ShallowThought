@@ -47,6 +47,24 @@ that applies them needs a new runner version instead. `tho-isolated-2` is the
 first that stops a program over its scratch limit. `tho-isolated-1` only
 measured the file afterwards.
 
+## One build and two fresh runs on Linux ARM64
+
+Run [the deterministic example](go-fixture.sh) without Go or a guest.
+
+```sh
+examples/isolated-runner/go-fixture.sh check
+```
+
+The **simulated** build shares one CPU counter, clock, scratch mount
+and stream budget across compiler and linker. Four simulated starts
+produce three receipts, one artifact and two matches. The negative
+control gives a well-formed wrong answer for zero and scores 1/2.
+**Linux Go unmeasured · zero real Go workload starts.** See the
+[Mac and Lima runbook](go-fixture.md) for the policy, evidence,
+read-only preflight, interruption recovery and independent replay.
+Keep the retained guest stopped pending separate authorization.
+Only a reviewed selection can admit one observation of `trial.go`.
+
 ## Let the checker judge it
 
 Two controls were fixed before anything was built. Zero is not positive and

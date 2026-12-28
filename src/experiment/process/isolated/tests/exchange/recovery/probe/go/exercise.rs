@@ -1,0 +1,269 @@
+//! No command, tool installation or pressure. Only the observations are
+//! injected. The assignment, handle, receipts, journal and checker are real.
+
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Double {
+    Correct,
+    WrongZero,
+    CompilerFailed,
+    LinkerMissing,
+    LostBeforeLink,
+    LostBeforeStarted,
+    LostAfterStarted,
+    LostBeforeReceipt,
+    ChangedCopy,
+    Cancel(usize, bool),
+    CancelLink(bool),
+    LostCounter,
+    SaveFailed,
+}
+
+pub(super) fn plan(seed: &[u8]) -> Plan {
+    let build = super::super::tests::plan(seed).build;
+    let policy = Policy::fixed();
+    let mut tools = [
+        "compile",
+        "link",
+        "std/encoding/json.a",
+        "std/fmt.a",
+        "std/io.a",
+        "std/os.a",
+        "std/runtime.a",
+    ]
+    .map(|s| (PathBuf::from(s), digest(s.as_bytes())))
+    .into_iter()
+    .collect::<std::collections::BTreeMap<_, _>>();
+    tools.insert("VERSION".into(), digest(format!("{RELEASE}\n").as_bytes()));
+    let candidate = Candidate {
+        build: Build {
+            rustc: "rustc 1.100.1".into(),
+            ..build
+        },
+        kernel: "simulated".into(),
+        arch: "aarch64".into(),
+        instance_sha256: digest(b"simulated guest and lab"),
+        distribution_sha256: digest(b"simulated distribution"),
+        toolchain: toolchain::fingerprint(RELEASE, &tools).unwrap(),
+        files: tools,
+        policy,
+    };
+    let selection = Selection {
+        observation: digest(seed),
+        revision: candidate.build.revision.clone(),
+        executable_sha256: candidate.build.executable_sha256.clone(),
+        candidate_sha256: hash(&candidate).unwrap(),
+        policy_sha256: hash(&candidate.policy).unwrap(),
+    };
+    Plan {
+        mode: Mode::Simulated,
+        candidate,
+        approved_sha256: hash(&selection).unwrap(),
+        selection,
+        preflight: super::super::tests::suitable(),
+        deadline_ms: 180_000,
+    }
+}
+
+pub(super) fn check() -> Result<String> {
+    let root = tempfile::tempdir()?;
+    let report = capture(root.path(), Double::Correct)?;
+    let bytes = serde_json::to_vec(&report)?;
+    let reopened = replay_file(&bytes, &digest(&bytes))?;
+    ensure(reopened == report.summary()? && reopened.starts_with("SIMULATED"))?;
+    Ok(format!(
+        "{reopened}Linux Go unmeasured · zero real Go workload starts · zero workload helpers\n"
+    ))
+}
+
+pub(super) fn capture(dir: &Path, double: Double) -> Result<Report> {
+    let plan = plan(format!("{double:?}").as_bytes());
+    let (mut writer, owner) = claim(dir, &plan)?;
+    let mut checkpoint = |fact| writer.checkpoint(owner, fact);
+    let mut persist = |guard: &Guard| save(dir, PROGRESS, &serde_json::to_vec(guard)?);
+    let mut host = Host::new(dir, plan.clone(), &mut checkpoint, &mut persist)?;
+    let result = host.run(|host, input, _| attempt(host, input, double));
+    drop(host);
+    drop(writer);
+    Report::collect(dir, &plan, result.is_ok().then_some(0))
+}
+
+pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) -> Result<()> {
+    let index = host.guard.rows.len() - 1;
+    let policy = &host.guard.plan.candidate.policy;
+    let applied = policy.applied(index);
+    let since_us = index as u64 * 200_000;
+    let budget = Budget::new(policy, index, since_us);
+    let row = host.row()?;
+    row.applied = Some(applied);
+    row.since_us = since_us;
+    let mut reading = Reading::default();
+    let phase = tempfile::tempdir_in(host.dir)?;
+
+    let programs: &[(i32, &str)] = match index {
+        0 => &[(41, "compile"), (42, "link")],
+        1 => &[(43, "artifact")],
+        2 => &[(44, "artifact")],
+        _ => return Err(Error::Damaged),
+    };
+
+    for &(group, program) in programs {
+        let sha = image(host, phase.path(), program, double)?;
+        let link = program == "link";
+
+        if link && double == Double::LostBeforeLink {
+            return Err(Error::Lost);
+        }
+
+        if link && double == Double::LinkerMissing {
+            let row = host.row()?;
+            row.stage(program, &sha, reading.clone())?.spawn_failed = true;
+            row.stop = Some(Stop::Io);
+            ensure(row.stopped_before_link())?;
+            break;
+        }
+
+        let cancelled = |live| {
+            double == Double::Cancel(index, live) || link && double == Double::CancelLink(live)
+        };
+
+        if let Err(stop) = budget.check(None, Some(&reading), true, cancelled(false)) {
+            host.row()?.stop = Some(stop);
+            break;
+        }
+
+        host.row()?.stage(program, &sha, reading.clone())?.spawned = Some(group);
+        host.persist()?;
+        release(host, group, budget, double)?;
+
+        if !(link && double == Double::LostBeforeStarted) {
+            host.started()?;
+        }
+
+        let lost = link && matches!(double, Double::LostBeforeStarted | Double::LostAfterStarted);
+        reading.usage.cpu_us += if link { 20_011 } else { 70_991 };
+        reading.usage.wall_us += if link { 30_000 } else { 90_000 };
+        reading.usage.peak_tasks = 5;
+        reading.usage.memory_peak = 4 << 20;
+        reading.throttled_us += 9;
+        let stop = budget
+            .check(None, Some(&reading), false, cancelled(true))
+            .err();
+
+        if lost || stop.is_some() {
+            let row = host.row()?;
+            row.stop = stop.or(Some(Stop::Owner));
+            row.kill_sent = Some(true);
+            row.step()?.reaped = Some(Exit::Signal(9));
+            row.step()?.after = Some(reading.clone());
+            break;
+        }
+
+        if double == Double::CompilerFailed {
+            let step = host.row()?.step()?;
+            step.reaped = Some(Exit::Code(2));
+            step.stderr = b"compile failed".to_vec();
+            step.after = Some(reading.clone());
+            break;
+        }
+
+        product(host, phase.path(), input, double, &mut reading)?;
+        host.persist()?;
+        reading.usage.wall_us += 500;
+    }
+
+    let row = host.row()?;
+    row.no_children = true;
+    row.final_reading = Some(reading);
+    host.persist()?;
+    phase.close()?;
+    let row = host.row()?;
+    row.leaf_removed = true;
+    row.unmounted = true;
+    row.tree_removed = true;
+    let lost = row.stop == Some(Stop::Owner) || (index == 1 && double == Double::LostBeforeReceipt);
+    host.persist()?;
+
+    if lost {
+        return Err(Error::Lost);
+    }
+
+    Ok(())
+}
+
+fn image(host: &Host<'_>, dir: &Path, program: &str, double: Double) -> Result<String> {
+    if program != "artifact" {
+        return Ok(digest(program.as_bytes()));
+    }
+
+    let copy = dir.join("copy");
+    let wanted = host.copy_program(&copy)?;
+
+    if double == Double::ChangedCopy {
+        fs::write(&copy, b"different")?;
+    }
+
+    ensure(file_sha256(&copy)? == wanted)?;
+    Ok(wanted)
+}
+
+fn release(host: &mut Host<'_>, group: i32, budget: Budget, double: Double) -> Result<()> {
+    let step = host.row()?.step()?;
+    let mut live = step.before.clone();
+    live.usage.members = vec![group];
+    live.usage.tasks = 1;
+    live.usage.peak_tasks = live.usage.peak_tasks.max(1);
+    live.usage.populated = 1;
+    live.usage.wall_us += 100;
+    let sample = (double != Double::LostCounter).then_some(&live);
+    let left = budget
+        .check(Some(&step.before), sample, true, false)
+        .map_err(|_| Error::Interrupted)?;
+
+    if double == Double::SaveFailed {
+        return Err(Error::Interrupted);
+    }
+
+    step.released = Some(live);
+    step.left = Some(left);
+    step.executed_sha256 = Some(step.staged_sha256.clone());
+    host.persist()
+}
+
+fn product(
+    host: &mut Host<'_>,
+    dir: &Path,
+    input: Option<&str>,
+    double: Double,
+    reading: &mut Reading,
+) -> Result<()> {
+    let step = host.row()?.step()?;
+    let product = dir.join(&step.program);
+    let bytes = input.unwrap_or(&step.program).as_bytes();
+    fs::write(&product, bytes)?;
+    step.product = Some(Product::of(&product)?);
+    step.reaped = Some(Exit::Code(0));
+    reading.logical += bytes.len() as u64;
+    reading.usage.scratch_used += 4096;
+    step.after = Some(reading.clone());
+
+    if let Some(input) = input {
+        let n = serde_json::from_str::<Value>(input)?["n"]
+            .as_i64()
+            .ok_or(Error::Damaged)?;
+        step.stdout = if n > 0 || double == Double::WrongZero {
+            HOLDS
+        } else {
+            FAILS
+        }
+        .to_vec();
+        step.stderr = b"scratch held 0 bytes".to_vec();
+    } else if step.program == "link" {
+        host.seal(&product)?;
+    } else if double == Double::LinkerMissing {
+        step.stdout = b"compiler output".to_vec();
+    }
+
+    Ok(())
+}

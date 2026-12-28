@@ -1,13 +1,13 @@
 //! A disposable Linux subreaper owns the boundary independently of the
 //! SQLite writer. Only observe may enter namespaces or start a workload.
 
-mod boundary;
-mod host;
+pub(super) mod boundary;
+pub(super) mod host;
 mod measure;
-mod process;
+pub(super) mod process;
 mod progress;
 mod tests;
-mod watchdog;
+pub(super) mod watchdog;
 
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
@@ -90,7 +90,7 @@ pub(super) fn observe(dir: &Path) -> io::Result<Report> {
     Ok(observed)
 }
 
-fn build() -> io::Result<Build> {
+pub(super) fn build() -> io::Result<Build> {
     Ok(Build {
         revision: env!("THO_BUILD_COMMIT").into(),
         rustc: env!("THO_BUILD_RUSTC").into(),
@@ -98,7 +98,15 @@ fn build() -> io::Result<Build> {
     })
 }
 
-fn namespaces() -> io::Result<String> {
+pub(super) fn become_reaper() -> Observed {
+    set_child_subreaper(Some(getpid())).map_err(|_| Stage::Subreaper)?;
+    child_subreaper()
+        .map_err(|_| Stage::Subreaper)?
+        .ok_or(Stage::Subreaper)?;
+    Ok(())
+}
+
+pub(super) fn namespaces() -> io::Result<String> {
     let user = fs::metadata("/proc/self/ns/user")?.ino();
     let mount = fs::metadata("/proc/self/ns/mnt")?.ino();
     Ok(format!("{user} {mount}"))
@@ -149,11 +157,7 @@ fn run(report: &mut Report) -> Observed {
     let ready = checks.missing().is_empty();
     report.rechecked = Some(checks);
     let parent = parent.filter(|_| ready).ok_or(Stage::Preflight)?;
-    set_child_subreaper(Some(getpid())).map_err(|_| Stage::Subreaper)?;
-
-    if child_subreaper().map_err(|_| Stage::Subreaper)?.is_none() {
-        return Err(Stage::Subreaper);
-    }
+    become_reaper()?;
 
     progress::series(report, progress::save, |ticket, log| {
         let mut boundary = boundary::Boundary::new(&parent).map_err(|_| Stage::Controls)?;

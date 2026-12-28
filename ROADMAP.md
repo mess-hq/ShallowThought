@@ -363,9 +363,17 @@ OOM kill. Cleanup and guard exit were confirmed. Three
 [offline replays](examples/isolated-runner/owner-loss.md#replay-v3-offline)
 agreed. The guest is stopped with its disk retained.
 
-**Next decision.** Review a separate fixed Go fixture trial with shared
-compile and link limits. Running it needs fresh approval. Saved and
-generated evaluator execution, qualification and Sweep remain on hold.
+**Simulated Go exchange (ST.2j.2d.5).** The [fixed trial](examples/isolated-runner/go-fixture.md)
+reuses one build for two fresh runs. The double records four starts,
+three receipts and two matches. With 70 ms of a 100 ms CPU allowance
+spent on compilation, the linker has 30 ms left. The guard stops at
+100 ms cumulative. Linux Go remains unmeasured, with zero real starts.
+
+**Next decision.** Review the revision and limits for one ARM64 fixture
+observation. Trusted setup needs permission to start the retained guest.
+Observation needs a separately approved Linux toolchain, executable
+and reservation. Saved and generated evaluator execution, qualification
+and Sweep remain on hold.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)

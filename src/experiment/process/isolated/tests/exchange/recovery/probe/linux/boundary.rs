@@ -8,7 +8,7 @@ use rustix::process::{Pid, getpgid};
 
 use super::*;
 
-pub(super) struct Boundary {
+pub(in super::super) struct Boundary {
     pub root: PathBuf,
     pub leaf: PathBuf,
     kill: Option<File>,
@@ -30,27 +30,16 @@ impl Boundary {
         })
     }
 
-    pub fn arm(&mut self, case: Case, log: &Log) -> Observed {
-        let scratch = self.root.join("scratch");
-        fs::create_dir(&scratch).map_err(|_| Stage::ScratchMount)?;
-        let mount = Command::new(host::MOUNT)
-            .args([
-                "-i",
-                "-t",
-                "tmpfs",
-                "-o",
-                "size=1M,nr_inodes=8,mode=0700,nosuid,nodev,noexec",
-                "tmpfs",
-            ])
-            .arg(&scratch)
-            .status();
-
-        if !mount.is_ok_and(|s| s.success()) {
-            return Err(Stage::ScratchMount);
-        }
-
-        self.mounted = true;
-        let applied = self.configure(case).map_err(|_| Stage::Controls)?;
+    pub(super) fn arm(&mut self, case: Case, log: &Log) -> Observed {
+        let policy = Policy::reviewed();
+        let applied = self.apply(&Applied {
+            memory_max: case.limit(),
+            swap_max: policy.swap_bytes,
+            pids_max: policy.tasks,
+            cpu_max: policy.cpu_max,
+            tmpfs_bytes: SCRATCH,
+            tmpfs_inodes: 8,
+        })?;
         let ok = applied.matches(case);
         log.record(Event::Controls(applied));
 
@@ -61,16 +50,41 @@ impl Boundary {
         Ok(())
     }
 
-    fn configure(&mut self, case: Case) -> io::Result<Applied> {
-        let policy = Policy::reviewed();
+    pub fn apply(&mut self, requested: &Applied) -> Observed<Applied> {
+        let scratch = self.root.join("scratch");
+        fs::create_dir(&scratch).map_err(|_| Stage::ScratchMount)?;
+        let mount = Command::new(host::MOUNT)
+            .args([
+                "-i",
+                "-t",
+                "tmpfs",
+                "-o",
+                &format!(
+                    "size={},nr_inodes={},mode=0700,nosuid,nodev,noexec",
+                    requested.tmpfs_bytes, requested.tmpfs_inodes
+                ),
+                "tmpfs",
+            ])
+            .arg(&scratch)
+            .status();
+
+        if !mount.is_ok_and(|s| s.success()) {
+            return Err(Stage::ScratchMount);
+        }
+
+        self.mounted = true;
+        self.configure(requested).map_err(|_| Stage::Controls)
+    }
+
+    fn configure(&mut self, requested: &Applied) -> io::Result<Applied> {
         self.kill = Some(writable(self.leaf.join("cgroup.kill"))?);
         writable(self.leaf.join("cgroup.procs"))?;
 
         for (name, value) in [
-            ("memory.max", case.limit().to_string()),
-            ("memory.swap.max", policy.swap_bytes.to_string()),
-            ("pids.max", policy.tasks.to_string()),
-            ("cpu.max", policy.cpu_max),
+            ("memory.max", requested.memory_max.to_string()),
+            ("memory.swap.max", requested.swap_max.to_string()),
+            ("pids.max", requested.pids_max.to_string()),
+            ("cpu.max", requested.cpu_max.clone()),
         ] {
             writable(self.leaf.join(name))?.write_all(value.as_bytes())?;
         }
@@ -78,7 +92,7 @@ impl Boundary {
         self.controls()
     }
 
-    fn controls(&self) -> io::Result<Applied> {
+    pub fn controls(&self) -> io::Result<Applied> {
         let scratch = self.root.join("scratch");
         let stat = statvfs(&scratch)?;
 
@@ -100,7 +114,13 @@ impl Boundary {
         })
     }
 
-    pub fn dispose(mut self, log: &Log) -> io::Result<()> {
+    pub(super) fn dispose(self, log: &Log) -> io::Result<()> {
+        self.remove(|| log.record(Event::GroupRemoved))?;
+        log.record(Event::TreeRemoved);
+        Ok(())
+    }
+
+    pub fn remove(mut self, removed: impl FnOnce()) -> io::Result<()> {
         if counter(&self.leaf, "cgroup.events", "populated ")? != 0
             || counter(&self.leaf, "pids.current", "")? != 0
             || !members(&self.leaf)?.is_empty()
@@ -115,7 +135,7 @@ impl Boundary {
             return Err(io::Error::other("group remains"));
         }
 
-        log.record(Event::GroupRemoved);
+        removed();
 
         if self.mounted
             && !Command::new(host::UMOUNT)
@@ -133,27 +153,10 @@ impl Boundary {
             return Err(io::Error::other("private tree remains"));
         }
 
-        log.record(Event::TreeRemoved);
-        Ok(())
-    }
-}
-
-impl Surface for Boundary {
-    fn verify(&self, group: i32, case: Case) -> io::Result<()> {
-        let pid = Pid::from_raw(group).ok_or_else(|| io::Error::other("no process"))?;
-
-        if !host::headroom(self.leaf.parent().unwrap())
-            || getpgid(Some(pid))? != pid
-            || members(&self.leaf)? != [group]
-            || !self.controls()?.matches(case)
-        {
-            return Err(io::Error::other("different workload or controls"));
-        }
-
         Ok(())
     }
 
-    fn sample(&self, start: Instant, _: Point) -> io::Result<Sample> {
+    pub fn reading(&self, start: Instant) -> io::Result<Sample> {
         let stat = statvfs(self.root.join("scratch"))?;
         let events = fs::read_to_string(self.leaf.join("memory.events.local"))?;
         Ok(Sample {
@@ -173,9 +176,33 @@ impl Surface for Boundary {
         })
     }
 
-    fn stop(&self) -> bool {
+    pub fn terminate(&self) -> bool {
         // The open control file still identifies this leaf after name reuse.
         self.kill.as_ref().is_some_and(kill)
+    }
+}
+
+impl Surface for Boundary {
+    fn verify(&self, group: i32, case: Case) -> io::Result<()> {
+        let pid = Pid::from_raw(group).ok_or_else(|| io::Error::other("no process"))?;
+
+        if !host::headroom(self.leaf.parent().unwrap())
+            || getpgid(Some(pid))? != pid
+            || members(&self.leaf)? != [group]
+            || !self.controls()?.matches(case)
+        {
+            return Err(io::Error::other("different workload or controls"));
+        }
+
+        Ok(())
+    }
+
+    fn sample(&self, start: Instant, _: Point) -> io::Result<Sample> {
+        self.reading(start)
+    }
+
+    fn stop(&self) -> bool {
+        self.terminate()
     }
 }
 
@@ -194,7 +221,7 @@ pub(super) fn members(leaf: &Path) -> io::Result<Vec<i32>> {
         .collect()
 }
 
-fn counter(leaf: &Path, file: &str, key: &str) -> io::Result<u64> {
+pub(in super::super) fn counter(leaf: &Path, file: &str, key: &str) -> io::Result<u64> {
     value(&fs::read_to_string(leaf.join(file))?, key)
 }
 

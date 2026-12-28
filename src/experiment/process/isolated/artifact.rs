@@ -88,6 +88,12 @@ impl Artifact {
         }
     }
 
+    /// An interrupted guard must retain the private copy until the captured
+    /// prefix is durable. An explicit dispose still closes the directory.
+    pub fn retain_on_drop(&mut self) {
+        self.dir.disable_cleanup(true);
+    }
+
     pub fn dispose(self) -> io::Result<()> {
         self.dir.close()
     }

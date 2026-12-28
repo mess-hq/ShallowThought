@@ -34,7 +34,7 @@ pub(super) enum Disposal {
     Failed,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Receipt {
     pub raw: String,
@@ -62,7 +62,7 @@ impl Receipt {
         }
     }
 
-    fn delivery(&self) -> Delivery {
+    pub(super) fn delivery(&self) -> Delivery {
         Delivery {
             bytes: self.raw.as_bytes().to_owned(),
             notes: Notes {
