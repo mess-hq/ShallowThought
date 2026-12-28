@@ -170,22 +170,48 @@ fn check_chunks(transfer: &str, png: &[u8], cols: usize, rows: usize, cleanup: &
 
 #[test]
 fn the_seal_and_label_share_a_center_across_cell_shapes() {
-    for (height, seal, label) in [(10, 76, 75), (19, 75, 75), (20, 75, 75), (26, 73, 74)] {
+    // Two rows of 14 × 34 cells used to produce a five-column box.
+    // Check the rendered square, including which axis controls its size.
+    for (cw, ch, cols, rows) in [
+        (14, 34, 4, 2),
+        (10, 25, 4, 2),
+        (10, 26, 4, 2),
+        (10, 20, 4, 2),
+        (10, 19, 4, 3),
+        (10, 10, 2, 2),
+    ] {
         for protocol in [Protocol::Iterm, Protocol::Kitty] {
             let mut display = screen(80, 24);
             display.native = Some(protocol);
-            display.size.ws_ypixel = 24 * height;
+            display.size.ws_xpixel = 80 * cw;
+            display.size.ws_ypixel = 24 * ch;
             let view = Welcome::new(Some(display), Some("Working in sweep"), "Question?", "Next");
             let mut wire = Vec::new();
             view.draw(writing(&mut wire)).unwrap();
             let wire = String::from_utf8(wire).unwrap();
-            assert!(wire.contains(&format!("\x1b7\x1b[6A\r\x1b[{seal}C")));
+            let seal = wire.split("\x1b7").nth(2).unwrap();
+            let up = 4 + rows;
+            let movement = seal.strip_prefix(&format!("\x1b[{up}A\r\x1b[")).unwrap();
+            let left = movement.split_once('C').unwrap().0.parse::<u16>().unwrap();
+
+            let sizing = match protocol {
+                Protocol::Iterm => format!(";width={cols};height={rows};preserveAspectRatio=1:"),
+                Protocol::Kitty if cols * cw == rows * ch => format!(",C=1,r={rows},c={cols},q=2,"),
+                Protocol::Kitty => format!(",C=1,c={cols},q=2,"),
+            };
+
+            assert!(seal.contains(&sizing), "{protocol:?} {cw} × {ch}");
+            assert!(cols * cw <= rows * ch);
+
             let header = text(&view.header);
-            assert_eq!(
-                header.lines().nth(4).unwrap(),
-                format!("{}MESS", " ".repeat(label))
-            );
+            let label = header.lines().nth(4).unwrap();
+            assert_eq!(label, format!("{}MESS", " ".repeat(75)));
             assert_eq!(header.matches(MESS).count(), 1);
+            let label_left = label.find(MESS).unwrap() as u16;
+            assert_eq!(
+                (2 * left + cols) * cw,
+                (2 * label_left + MESS.len() as u16) * cw
+            );
         }
     }
 }
@@ -194,8 +220,13 @@ fn the_seal_and_label_share_a_center_across_cell_shapes() {
 fn crowded_headers_keep_the_portrait_and_inline_label_without_covering_text() {
     let long = "界".repeat(125);
 
-    for (cols, workspace) in [(66, "Working in sweep"), (80, long.as_str())] {
+    for (cols, height, workspace) in [
+        (66, 20, "Working in sweep"),
+        (80, 20, long.as_str()),
+        (80, 6, "Working in sweep"),
+    ] {
         let mut display = screen(cols, 24);
+        display.size.ws_ypixel = 24 * height;
         display.native = Some(Protocol::Kitty);
         let view = Welcome::new(Some(display), Some(workspace), "Question?", "Next");
         let mut wire = Vec::new();
@@ -244,7 +275,7 @@ fn unsafe_geometry_and_invalid_inputs_fall_back_before_emission() {
     let mut wire = Vec::new();
     view.draw(writing(&mut wire)).unwrap();
     let wire = String::from_utf8(wire).unwrap();
-    assert!(wire.contains(",r=8,q=2,") && wire.contains(",r=2,q=2,"));
+    assert!(wire.contains(",r=8,q=2,") && wire.contains(",c=4,q=2,"));
 }
 
 #[test]
