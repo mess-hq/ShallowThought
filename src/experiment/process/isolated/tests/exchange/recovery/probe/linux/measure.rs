@@ -141,7 +141,7 @@ fn survivor(
         .map_err(|_| Stage::Survivor)?;
     let eligible = after.live(group)
         && after.below_stop()
-        && after.memory_peak < case.limit()
+        && after.below_memory_limit(case)
         && after.memory_events_local == MemoryEvents::default();
     log.record(Event::After(after));
 
