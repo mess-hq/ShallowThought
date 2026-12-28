@@ -7,7 +7,7 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use rustix::termios::Winsize;
 
 use super::display::Protocol;
-use super::{Art, Display};
+use super::{Art, Display, MESS};
 
 const SEAL: &[u8] = include_bytes!("../../../assets/brand/exports/MESS-sunburst.png");
 const CHUNK: usize = 4096;
@@ -18,12 +18,7 @@ pub(super) struct Images {
 }
 
 impl Images {
-    pub(super) fn prepare(
-        display: Display,
-        portrait: &'static [u8],
-        title_row: usize,
-        mess_col: usize,
-    ) -> Option<Self> {
+    pub(super) fn prepare(display: Display, portrait: &'static [u8]) -> Option<Self> {
         let protocol = display.native?;
 
         // iTerm2 can preserve the aspect ratio in a fixed box. Kitty
@@ -35,19 +30,32 @@ impl Images {
 
         let side = Square::fit(display.size, Art::Full.rows())?;
         let left = Art::Full.cols().checked_sub(side.cols)? / 2;
-        let portrait = Transfer::new(protocol, portrait, side, left, 0)?;
-        let small = Square::fit(display.size, 2)?;
+        Some(Self {
+            portrait: Transfer::new(protocol, portrait, side, left, 0)?,
+            seal: None,
+        })
+    }
 
-        let seal = if title_row > 0
-            && let Some(col) = mess_col.checked_sub(small.cols + 1)
-            && col > Art::Full.cols() + 2 + super::TITLE.len()
-        {
-            Some(Transfer::new(protocol, SEAL, small, col, title_row - 1)?)
-        } else {
-            None
-        };
+    /// Return the column for MESS on the line immediately below the seal.
+    pub(super) fn add_seal(
+        &mut self,
+        display: Display,
+        row: usize,
+        first_free: usize,
+    ) -> Option<usize> {
+        let side = Square::fit(display.size, 2)?;
+        let width = side.cols.max(MESS.len());
+        let left = display.width().checked_sub(width)?;
 
-        Some(Self { portrait, seal })
+        if left < first_free {
+            return None;
+        }
+
+        // A square normally spans four columns. Center the narrower item
+        // to the nearest cell when the terminal reports a different ratio.
+        let col = left + (width - side.cols).div_ceil(2);
+        self.seal = Some(Transfer::new(display.native?, SEAL, side, col, row)?);
+        Some(left + (width - MESS.len()) / 2)
     }
 
     pub(super) fn draw<E>(&self, mut send: impl FnMut(&str) -> Result<(), E>) -> Result<(), E> {

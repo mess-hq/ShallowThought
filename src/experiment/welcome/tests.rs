@@ -133,7 +133,10 @@ fn all_five_poses_keep_the_text_coordinates_and_meaning_without_color_or_images(
             assert!(native.images.is_some());
             assert_eq!(full.question, native.question);
 
-            assert_eq!(beside_art(&header), beside_art(&text(&native.header)));
+            let mut expected = beside_art(&header);
+            expected[2] = format!("  {TITLE}");
+            expected[4] = format!("{}{MESS}", " ".repeat(75 - 22));
+            assert_eq!(beside_art(&text(&native.header)), expected);
         }
 
         display.native = None;

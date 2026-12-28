@@ -183,7 +183,12 @@ fn a_rich_welcome_clears_only_the_visible_pane_and_fills_it_after_resize() {
         assert!(!frame.contains("\x1b[3J"));
         let (_, page) = frame.split_once(clear).unwrap();
         assert!(page.contains("Shallow Thought"));
-        assert!(page.contains(&format!("\x1b[{}C\x1b]1337;", cols - 10)));
+        let column = cols - 1 - "MESS".len();
+        assert!(page.contains(&format!("\x1b[6A\r\x1b[{column}C\x1b]1337;")));
+        assert_eq!(
+            page.lines().nth(4).unwrap(),
+            format!("{}MESS\x1b[0m", " ".repeat(column))
+        );
         assert_eq!(page.matches('─').count(), cols - 1);
         let gap = rows - page.lines().count();
         assert!(page.contains(&format!("\x1b[{gap}B")));

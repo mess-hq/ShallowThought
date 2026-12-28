@@ -25,16 +25,17 @@ After resizing, press Enter on an empty line to clear the visible pane
 and redraw at the new size. The welcome stays still while you type.
 Saved scrollback is left alone.
 
-![An 80-column welcome with the employee at top left, the MESS seal at top right and the question prompt on the last row.](welcome.png)
+![An 80-column welcome with the employee at top left, the sunburst above MESS at top right and the question prompt on the last row.](welcome.png)
 
 *Rendered from an 80 × 24 terminal capture with simulated iTerm2 capabilities.*
 
-On a direct kitty or iTerm2 terminal, `tho` can show the portrait and seal
-as images. Inside a multiplexer, over SSH or when image support is unclear,
-it uses Unicode blocks. Kitty also needs the terminal to report its pixel
-size so the portrait stays square. Smaller windows get a compact mark or
-just the words. A nonempty `NO_COLOR` keeps the layout in monochrome without
-images.
+On a direct kitty or iTerm2 terminal, `tho` can show the portrait and the
+Ministry sunburst centered above MESS. If the seal would cover text,
+MESS stays on the title line. Inside a multiplexer, over SSH or when
+image support is unclear, `tho` uses Unicode blocks. Kitty also needs the
+terminal to report its pixel size so the portrait stays square. Smaller
+windows get a compact mark or just the words. A nonempty `NO_COLOR` keeps
+the layout in monochrome without images.
 
 Use `THO_UI=plain tho` for the plain line interface. This choice lasts for
 that invocation. An empty or unrecognized value leaves selection automatic.
