@@ -2,12 +2,60 @@ use super::*;
 
 #[test]
 fn verified_bytes_are_portable_and_never_start_work() {
+    for (double, counts, charge) in [
+        (
+            SaveFailed(41),
+            "1 confirmed spawn · 0 confirmed releases · compiler release unknown · 0/4 confirmed exec · 0/3 receipts",
+            "build",
+        ),
+        (
+            SaveFailed(42),
+            "2 confirmed spawns · 1 confirmed release · linker release unknown · 1/4 confirmed exec · 0/3 receipts",
+            "build",
+        ),
+        (
+            SaveFailed(43),
+            "3 confirmed spawns · 2 confirmed releases · n-is-0 release unknown · 2/4 confirmed exec · 1/3 receipts",
+            ZERO,
+        ),
+        (
+            SaveFailed(44),
+            "4 confirmed spawns · 3 confirmed releases · n-is-1 release unknown · 3/4 confirmed exec · 2/3 receipts",
+            ONE,
+        ),
+        (
+            Correct,
+            "4 confirmed spawns · 4 confirmed releases · 4/4 confirmed exec · 3/3 receipts",
+            "",
+        ),
+    ] {
+        portable(double, counts, charge);
+    }
+}
+
+fn portable(double: Double, counts: &str, charge: &str) {
     let root = tempfile::tempdir().unwrap();
-    let guard = capture(root.path(), Correct).unwrap();
-    assert!(inspect(root.path()).unwrap().starts_with("HOLD"));
+    let guard = capture(root.path(), double).unwrap();
+    let inspected = inspect(root.path()).unwrap();
+    assert!(inspected.starts_with("HOLD"));
+    assert!(inspected.contains(counts), "{inspected}");
     let raw = serde_json::to_vec(&guard).unwrap();
     let trusted = digest(&raw);
     let summary = guard.summary().unwrap();
+    assert!(summary.contains(counts));
+
+    if double == Correct {
+        assert!(summary.starts_with("SIMULATED"));
+        assert!(!summary.contains("unknown") && !summary.contains("charge possible"));
+    } else {
+        assert_eq!(summary, inspected);
+        assert!(
+            summary
+                .lines()
+                .any(|line| line.starts_with(charge) && line.ends_with("charge possible"))
+        );
+    }
+
     drop(root);
     let copy = tempfile::tempdir().unwrap();
     let file = copy.path().join("copy.json");

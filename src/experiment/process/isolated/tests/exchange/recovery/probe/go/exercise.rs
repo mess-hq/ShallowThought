@@ -23,7 +23,7 @@ pub(super) enum Double {
     Cancel(usize, bool),
     CancelLink(bool),
     LostCounter,
-    SaveFailed,
+    SaveFailed(i32),
 }
 
 pub(super) fn plan(seed: &[u8]) -> Plan {
@@ -285,7 +285,7 @@ fn release(host: &mut Host<'_>, group: i32, budget: Budget, double: Double) -> R
         .check(Some(&step.before), sample, true, false)
         .map_err(|_| Error::Interrupted)?;
 
-    if double == Double::SaveFailed {
+    if double == Double::SaveFailed(group) {
         return Err(Error::Interrupted);
     }
 

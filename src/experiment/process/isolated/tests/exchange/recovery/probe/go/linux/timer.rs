@@ -1,6 +1,7 @@
 //! The watchdog owns the only nonblocking write that releases an exec.
 //! It never calls the journal, progress sink, child wait or stream pump.
 
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -126,6 +127,7 @@ pub(super) struct Timer<'a> {
     pub start: Instant,
     pub budget: Budget,
     pub tick: Duration,
+    pub gate_sends: Option<&'a AtomicUsize>,
 }
 
 impl Timer<'_> {
@@ -191,7 +193,7 @@ impl Timer<'_> {
             }
 
             if let Some((action, reply)) = request {
-                respond(action, current)?;
+                respond(action, current, self.gate_sends)?;
                 reply.send(current.clone()).map_err(|_| Stop::Cancelled)?;
             }
 
@@ -232,7 +234,11 @@ impl Timer<'_> {
     }
 }
 
-fn respond(action: Action, current: &Reading) -> std::result::Result<(), Stop> {
+fn respond(
+    action: Action,
+    current: &Reading,
+    gate_sends: Option<&AtomicUsize>,
+) -> std::result::Result<(), Stop> {
     match action {
         Action::Release(pid, gate, storage)
             if current.usage.live(pid) && current.storage() == storage =>
@@ -240,6 +246,12 @@ fn respond(action: Action, current: &Reading) -> std::result::Result<(), Stop> {
             let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
 
             if send(&gate, b"+", flags) == Ok(1) {
+                // The pipe test observes the syscall independently of the
+                // controller's reply and save. Never block the watchdog.
+                if let Some(count) = gate_sends {
+                    count.fetch_add(1, Ordering::Release);
+                }
+
                 return Ok(());
             }
         }

@@ -52,6 +52,7 @@ impl Lab<'_> {
             start,
             budget,
             tick,
+            gate_sends: None,
         };
         let mut streams = Streams::new(&budget.limits);
         let (result, trip) = clock.supervise(|watch| {

@@ -28,7 +28,6 @@ use report::{Report, inspect, replay_file};
 
 const MAX_FILE: u64 = 4 << 20;
 const PROGRESS: &str = "go-guard.json";
-#[cfg(target_os = "linux")]
 const FINAL: &str = "go-fixture.json";
 
 fn ensure(condition: bool) -> Result<()> {
@@ -61,6 +60,7 @@ fn on_request() -> Result<()> {
     let output = match (action.as_str(), dir.as_deref(), sha.as_deref()) {
         ("check", None, None) => exercise::check()?,
         ("replay", Some(path), Some(trusted)) => replay_file(&read(path)?, trusted)?,
+        ("verify-copy", Some(dir), Some(trusted)) => report::verify_copy(dir, trusted)?,
         ("inspect", Some(path), None) => inspect(path)?,
         #[cfg(target_os = "linux")]
         ("preflight", lab, pin) => linux::preflight(lab, pin)?,

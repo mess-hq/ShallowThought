@@ -1,3 +1,4 @@
+mod backup;
 mod limits;
 mod replay;
 
@@ -116,20 +117,28 @@ fn missing_exec_confirmation_is_not_a_known_spawn_failure() {
     assert!(build.receipt.is_none() && report.guard.artifact().is_none());
     let summary = report.summary().unwrap();
     assert!(summary.starts_with("HOLD"));
-    assert!(summary.contains("2 spawned · 2 released · 1/4 confirmed exec · 0/3 receipts"));
+    assert!(summary.contains("2 confirmed spawns · 2 confirmed releases · linker exec unknown · 1/4 confirmed exec · 0/3 receipts"));
     assert!(summary.contains("build · 1 Started · no receipt · charge possible"));
     assert_eq!(summary.matches("unstarted").count(), 2);
 }
 
 #[test]
 fn cold_reopens_have_no_authority_even_with_a_late_result() {
+    assert_eq!(
+        observed(LostCounter).summary().unwrap(),
+        observed(SaveFailed(41)).summary().unwrap()
+    );
+
     for (double, groups, receipts) in [
         (LostBeforeLink, vec![vec![41]], 0),
         (LostBeforeStarted, vec![vec![41]], 0),
         (LostAfterStarted, vec![vec![41, 42]], 0),
         (LostBeforeReceipt, vec![vec![41, 42], vec![43]], 1),
         (LostCounter, vec![vec![]], 0),
-        (SaveFailed, vec![vec![]], 0),
+        (SaveFailed(41), vec![vec![]], 0),
+        (SaveFailed(42), vec![vec![41]], 0),
+        (SaveFailed(43), vec![vec![41, 42], vec![]], 1),
+        (SaveFailed(44), vec![vec![41, 42], vec![43], vec![]], 2),
         (ChangedCopy, vec![vec![41, 42], vec![]], 1),
     ] {
         let root = tempfile::tempdir().unwrap();

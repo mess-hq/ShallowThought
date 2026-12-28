@@ -2,12 +2,13 @@
 //! cgroup writes, external programs or Go. Only counters are synthetic.
 
 mod leaf;
+mod persistence;
 
 use super::*;
 use crate::experiment::process::isolated::streams::Streams;
 use leaf::FakeLeaf;
 use std::process::Child;
-use std::sync::Mutex;
+use std::sync::{Mutex, atomic::AtomicUsize};
 use timer::{Timer, Watch};
 
 const OWNER: &str = concat!(module_path!(), "::owner");
@@ -21,6 +22,7 @@ enum Cut {
     BeforeReceipt,
     Counter,
     Save,
+    ReleaseSave,
     SharedCpu,
     Spent,
 }
@@ -29,6 +31,7 @@ struct Rig {
     owner: Mutex<Child>,
     barrier: Mutex<UnixStream>,
     leaf: FakeLeaf,
+    sends: AtomicUsize,
 }
 
 impl Rig {
@@ -87,6 +90,7 @@ impl Rig {
             start: Instant::now(),
             budget,
             tick: Duration::from_millis(5),
+            gate_sends: Some(&self.sends),
         };
         let mut streams = Streams::new(&budget.limits);
         let (result, trip) = clock.supervise(|watch| {
@@ -120,7 +124,9 @@ impl Rig {
             row.intervention = trip.reading;
         }
 
-        if self.leaf.cut != Cut::Save {
+        if matches!(self.leaf.cut, Cut::Save | Cut::ReleaseSave) {
+            assert!(matches!(trial.persist(), Err(Error::Held)));
+        } else {
             trial.persist()?;
         }
 
@@ -159,6 +165,7 @@ impl Rig {
         }
 
         let result = image.run(trial, watch, budget, streams);
+        persistence::verify_child(self.leaf.cut, trial, &result);
         self.leaf.drained();
         result
     }
@@ -184,27 +191,15 @@ fn exercise_cut(cut: Cut) {
         owner: Mutex::new(child),
         barrier: Mutex::new(UnixStream::pair().unwrap().0),
         leaf: FakeLeaf::new(cut),
+        sends: AtomicUsize::new(0),
     };
     expect(&mut pipe, b'G').unwrap();
     let observer = pipe.try_clone().unwrap();
     let plan = exercise::plan(b"barriers");
     let mut group = 0;
+    let mut rejected = false;
     let mut checkpoint = |fact| rig.checkpoint(&mut pipe, fact, &mut group);
-
-    let mut persist = |guard: &Guard| {
-        if cut == Cut::Save
-            && guard
-                .rows
-                .iter()
-                .flat_map(|r| &r.steps)
-                .any(|s| s.spawned.is_some())
-        {
-            return Err(Error::Interrupted);
-        }
-
-        save(dir, PROGRESS, &serde_json::to_vec(guard)?)
-    };
-
+    let mut persist = |guard: &Guard| persistence::save_prefix(dir, guard, &rig, &mut rejected);
     let mut trial = Host::new(dir, plan, &mut checkpoint, &mut persist).unwrap();
     assert!(
         trial
@@ -216,10 +211,21 @@ fn exercise_cut(cut: Cut) {
         rig.lose();
     }
 
-    verify_cut(dir, cut, &trial.guard);
+    if cut != Cut::ReleaseSave {
+        verify_cut(dir, cut, &trial.guard, rig.sends.load(Ordering::Acquire));
+    }
+
+    drop(trial);
+    assert_eq!(rejected, matches!(cut, Cut::Save | Cut::ReleaseSave));
+
+    if cut == Cut::ReleaseSave {
+        assert_eq!(rig.sends.load(Ordering::Acquire), 1);
+        drop((observer, pipe, rig));
+        persistence::verify_reopens(dir);
+    }
 }
 
-fn verify_cut(dir: &Path, cut: Cut, guard: &Guard) {
+fn verify_cut(dir: &Path, cut: Cut, guard: &Guard, sends: usize) {
     let first = inspect(dir).unwrap();
     assert_eq!(first, inspect(dir).unwrap());
     assert!(first.starts_with("HOLD"));
@@ -239,7 +245,7 @@ fn verify_cut(dir: &Path, cut: Cut, guard: &Guard) {
     assert_eq!(check.records.len(), usize::from(cut == Cut::BeforeReceipt));
     let row = guard.rows.last().unwrap();
     let link = matches!(cut, Cut::SharedCpu | Cut::BeforeStarted | Cut::AfterStarted);
-    verify_launches(dir, cut, guard, link);
+    verify_launches(dir, cut, guard, link, sends);
 
     if link {
         assert_eq!(row.kill_sent, Some(true));
@@ -261,7 +267,7 @@ fn verify_cut(dir: &Path, cut: Cut, guard: &Guard) {
     }
 }
 
-fn verify_launches(dir: &Path, cut: Cut, guard: &Guard, link: bool) {
+fn verify_launches(dir: &Path, cut: Cut, guard: &Guard, link: bool, sends: usize) {
     assert_eq!(dir.join("link.reached").exists(), link);
     assert_eq!(
         dir.join("artifact.reached").exists(),
@@ -279,6 +285,7 @@ fn verify_launches(dir: &Path, cut: Cut, guard: &Guard, link: bool) {
     let spawns = scripted + 1 + usize::from(link);
 
     let releases = spawns - usize::from(before_gate);
+    assert_eq!(sends, releases - scripted);
     assert_eq!(steps.iter().filter(|s| s.spawned.is_some()).count(), spawns);
     assert_eq!(
         steps.iter().filter(|s| s.released.is_some()).count(),
@@ -321,6 +328,7 @@ fn a_socket_setup_error_is_recorded_before_the_launcher_can_spawn() -> Result<()
         start: Instant::now(),
         budget,
         tick: Duration::from_millis(5),
+        gate_sends: None,
     };
     let mut streams = Streams::new(&budget.limits);
     let (result, trip) = clock.supervise(|watch| image.run(&mut host, watch, budget, &mut streams));

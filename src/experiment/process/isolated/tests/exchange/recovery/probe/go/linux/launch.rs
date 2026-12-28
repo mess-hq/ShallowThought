@@ -6,7 +6,7 @@ use std::fs::File;
 use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::process::ExitStatusExt;
-use std::process::Child;
+use std::process::{Child, ExitStatus};
 
 use crate::experiment::process::isolated::{confine::confine, policy::resources, streams::Streams};
 use rustix::process::{Pid, Signal, getpid, getppid, set_parent_process_death_signal};
@@ -68,6 +68,7 @@ impl Image {
             })
         })?;
         let verified = released.and_then(|()| confirm(host, &mut child, &self.file));
+        let may_be_traced = verified.is_err();
         let mark = streams.mark();
         let result = verified.and_then(|()| {
             streams.attach(&mut child)?;
@@ -78,12 +79,17 @@ impl Image {
         if result.is_err() {
             watch.halt(Stop::Io);
             // Only the still-owned, unreaped Child can authorize this fallback.
-            if child.try_wait()?.is_none() {
+            if may_be_traced || child.try_wait()?.is_none() {
                 let _ = child.kill();
             }
         }
 
-        let status = child.wait()?;
+        let status = if may_be_traced {
+            reap_tracee(child)?
+        } else {
+            child.wait()?
+        };
+
         let cleanup = Instant::now();
         let step = host.row()?.step()?;
         step.reaped = match (status.code(), status.signal()) {
@@ -104,6 +110,26 @@ impl Image {
         }
 
         result
+    }
+}
+
+// A failed release save can leave the exec trap pending. Child::try_wait
+// would cache that stop as the final status. Wait only for this unreaped
+// child and consume any trace stops on the way to its terminal status.
+fn reap_tracee(child: Child) -> Result<ExitStatus> {
+    use rustix::process::{WaitOptions, waitpid};
+
+    let pid = Pid::from_raw(child.id() as i32).ok_or(Error::Damaged)?;
+
+    loop {
+        match waitpid(Some(pid), WaitOptions::empty()) {
+            Ok(Some((_, status))) if status.exited() || status.signaled() => {
+                return Ok(ExitStatus::from_raw(status.as_raw()));
+            }
+            Ok(Some(_)) | Err(rustix::io::Errno::INTR) => {}
+            Ok(None) => return Err(Error::Lost),
+            Err(error) => return Err(io::Error::from(error).into()),
+        }
     }
 }
 

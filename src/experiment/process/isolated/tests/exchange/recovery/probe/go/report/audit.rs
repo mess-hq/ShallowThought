@@ -14,7 +14,7 @@ pub(super) struct Audit {
     bundle: Option<String>,
     disposal: Option<Disposal>,
     cleanup: Option<bool>,
-    damaged: bool,
+    pub(super) damaged: bool,
 }
 
 impl Audit {

@@ -68,14 +68,9 @@ impl Report {
             (false, false) => "HOLD · reviewed_fixture",
         };
 
-        let steps = || guard.rows.iter().flat_map(|r| &r.steps);
-        let spawned = steps().filter(|s| s.spawned.is_some()).count();
-        let released = steps().filter(|s| s.released.is_some()).count();
-        let reached = steps().filter(|s| s.executed_sha256.is_some()).count();
+        let launches = describe_launches(guard);
         let count = self.cold[0].receipts.len();
-        let mut out = format!(
-            "{outcome} · {spawned} spawned · {released} released · {reached}/4 confirmed exec · {count}/3 receipts\nChecker · {checker}\n"
-        );
+        let mut out = format!("{outcome} · {launches} · {count}/3 receipts\nChecker · {checker}\n");
         out.push_str(&self.cold[0].trace());
 
         if !simulated {
@@ -218,6 +213,47 @@ impl Report {
     }
 }
 
+// A saved PID can mean we stopped before the gate or lost the save after
+// sending. Only the journal can say which Started groups and receipts survived.
+fn describe_launches(guard: &Guard) -> String {
+    let mut spawns = 0;
+    let mut releases = 0;
+    let mut execs = 0;
+    let mut unknown = String::new();
+
+    for (index, row) in guard.rows.iter().enumerate() {
+        for step in &row.steps {
+            spawns += usize::from(step.spawned.is_some());
+            releases += usize::from(step.released.is_some());
+            execs += usize::from(step.executed_sha256.is_some());
+
+            let missing = match (step.spawned, &step.released, &step.executed_sha256) {
+                (Some(_), None, _) => "release",
+                (None, _, _) if !step.spawn_failed => "spawn",
+                (_, Some(_), None) if !step.spawn_failed => "exec",
+                _ => continue,
+            };
+
+            let name = match (index, step.program.as_str()) {
+                (0, toolchain::COMPILE) => "compiler",
+                (0, toolchain::LINK) => "linker",
+                (1, "artifact") => ZERO,
+                (2, "artifact") => ONE,
+                _ => "unknown image",
+            };
+
+            write!(unknown, " · {name} {missing} unknown").unwrap();
+        }
+    }
+
+    let plural = |n| if n == 1 { "" } else { "s" };
+    format!(
+        "{spawns} confirmed spawn{} · {releases} confirmed release{}{unknown} · {execs}/4 confirmed exec",
+        plural(spawns),
+        plural(releases)
+    )
+}
+
 fn describe(out: &mut String, row: &Row, policy: &Policy, index: usize) {
     for (step, delta, gap) in row.charges() {
         if step.truncated {
@@ -267,13 +303,31 @@ fn describe(out: &mut String, row: &Row, policy: &Policy, index: usize) {
 }
 
 pub(super) fn replay_file(bytes: &[u8], trusted: &str) -> Result<String> {
+    trusted_report(bytes, trusted)?.summary()
+}
+
+// Reopen the actual SQLite copy. Equal summaries alone cannot establish
+// that the copied file contains the observation's groups and exact receipts.
+pub(super) fn verify_copy(dir: &Path, trusted: &str) -> Result<String> {
+    let bytes = read(&dir.join(FINAL))?;
+    let report = trusted_report(&bytes, trusted)?;
+    ensure(!report.cold[0].damaged)?;
+    let plan = &report.guard.plan;
+    ensure(read(&dir.join("plan.json"))? == serde_json::to_vec(plan)?)?;
+    ensure(read(&dir.join(PROGRESS))? == serde_json::to_vec(&report.guard)?)?;
+    let reopened = Report::collect(dir, plan, report.witness)?;
+    ensure(serde_json::to_vec(&reopened)? == bytes)?;
+    report.summary()
+}
+
+fn trusted_report(bytes: &[u8], trusted: &str) -> Result<Report> {
     if bytes.len() as u64 > MAX_FILE || digest(bytes) != trusted {
         return Err(controls::Error::Untrusted.into());
     }
 
     let report: Report = serde_json::from_slice(bytes)?;
     ensure(serde_json::to_vec(&report)? == bytes)?;
-    report.summary()
+    Ok(report)
 }
 
 pub(super) fn inspect(dir: &Path) -> Result<String> {

@@ -16,6 +16,7 @@ cargo test --offline --locked --lib experiment::process::isolated
 cargo test --offline --locked --lib experiment::controls
 examples/isolated-runner/exchange.sh check
 examples/isolated-runner/go-fixture.sh check
+python3 -IB examples/isolated-runner/test_go_recovery.py
 examples/isolated-runner/owner-loss.sh check
 for v in v2 v3; do
     recording="examples/isolated-runner/recorded/owner-loss-arm64-$v"
@@ -32,10 +33,10 @@ v3 **DEMONSTRATED**. The examples discard temporary doubles. The
 portable test also starts two fresh readers of a copied record after
 removing its original directory. Neither launches a workload.
 
-The Linux-only pipe tests use the Rust test image. Across eight scenarios
-expect eight SQLite owner helpers and eleven gated child spawns, nine of
-which reach a harmless stand-in. One case also uses a simulated build
-before the run helper. A separate socket setup check uses an inert file
+The Linux-only pipe tests use the Rust test image. Across nine scenarios
+expect nine SQLite owner helpers, twelve gated child spawns, ten successful
+gate sends and nine confirmed harmless execs. One case also uses a
+simulated build before the run helper. A separate socket setup check uses an inert file
 and starts no child. Counters and membership are injected.
 No namespaces, mounts, delegated writes, Go or pressure are required for
 these tests. CPU stops, Go owner loss and resource enforcement for Go
@@ -48,6 +49,22 @@ If the linker cannot start, confirmed cleanup permits one `io_error`
 receipt retaining the compiler charge and output. A lost exec witness
 after release leaves the attempt unresolved even after cleanup. Neither
 path yields an artifact or starts a run.
+
+**Recovering a lost write (ST.2j.2d.5.1).** The PID is saved before
+the gate opens. A failed save of the release can leave that same PID
+on disk. The observer, inspection and portable reader count confirmed
+spawns, releases and execs from the saved guard. Only the verified
+journal supplies `Started` groups and receipts. One pipe test counts
+the successful send separately and fails the following save. Two cold
+reads report **1 confirmed spawn · 0 confirmed releases · compiler
+release unknown · 0/4 confirmed exec · 0/3 receipts**. The build still
+carries a possible charge. Both runs are unstarted. No retry is authorized.
+
+The offline recovery rehearsal runs the Bash capture and backup steps
+below with a local guest and transfer double, real SQLite journals and
+fresh Rust readers. It covers a simulated 2/2 checker result with an
+unconfirmed guard exit, a verified HOLD, interrupted evidence and a
+complete simulated control. It never contacts Lima or runs Go.
 
 ## What the reviewer selects
 
@@ -274,119 +291,141 @@ IDs before admitting a guard. A disconnect, failure or uncertain effect
 ends dispatch authority. Never remove a marker to obtain another attempt.
 
 ```bash
+set -euo pipefail
+umask 077
+mkdir "$mac/observation"
+printf '%s\n' "$APPROVAL" > "$mac/observation/approval"
 date -u > "$mac/observe-start"
-rc=0
-delegated observe | tee "$mac/console" || rc=$?
+status=(0 0)
+delegated observe 2>&1 | tee "$mac/observation/console" >/dev/null || status=("${PIPESTATUS[@]}")
+printf '%s %s\n' "${status[0]}" "${status[1]}" > "$mac/observation/status"
 date -u > "$mac/observe-end"
-awk '$1=="go-fixture.json" && $3=="SHA-256" {print $4}' "$mac/console" > "$mac/trusted"
-test "$rc" -eq 0
-test "$(wc -l < "$mac/trusted")" -eq 1
-trusted=$(cat "$mac/trusted")
-[[ "$trusted" =~ ^[0-9a-f]{64}$ ]]
+python3 -IB examples/isolated-runner/go_recovery.py pin "$mac"
 ```
 
-## Preserve and independently verify
+The wrapper preserves the observer's nonzero exit even if its output
+filter also fails. An empty test selection still fails. The status file
+retains the delegated observer exit and the console capture exit
+separately. A nonzero observer exit can accompany a valid **HOLD**.
+The [helper](go_recovery.py) requires a successful capture
+and exactly one complete lowercase SHA-256 line. It pins that digest
+on the Mac before transfer. The original console stays private.
 
-Keep the console digest on the Mac **before transfer**. If interrupted,
-do not run `observe` again. Check the service and remaining processes
-read-only. Once the owner and guard have exited, use only the
-`inspect` command below from the guest repository root. Preserve all
-files, including partial writes, the sole journal, prior tool tree and
-the spent marker. No digest from a copied file can replace the console
-witness. A missing exit or missing receipt stays **HOLD**. Inspection
-can recover a committed checker verdict even when the corresponding
-guard save or acknowledgment failed. A damaged journal leaves work
-beyond its verified prefix unknown. An unresolved
-service, leaf, mount or private file requires a human cleanup decision.
+## Recover from a fresh Bash shell
+
+**Never repeat the observation block.** Return to the reviewed clean
+Mac checkout. Set `mac` to the existing private evidence directory.
+Use the same guest and lab. If the guest is stopped, keep it stopped
+pending a separate decision. First check for writers, even if capture
+failed or the terminal closed. These commands grant no authority to
+start a workload or change a reservation.
 
 ```bash
+set -euo pipefail
+umask 077
+: "${mac:?supply the existing Mac evidence directory}"
+vm=st-owner-arm64
+lab=$(cat "$mac/lab")
+id=$(python3 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))["observation"])' "$mac/selection.json")
+[[ "$id" =~ ^[0-9a-f]{64}$ ]]
+unit=st-go-"$id"
+guest() { limactl shell --workdir=/tmp "$vm" "$@"; }
 guest bash -se -- "$lab" "$unit" <<'GUEST'
 set -euo pipefail
-cd "$1/source"
 systemctl --user list-units --all --no-legend "$2*"
 find /sys/fs/cgroup -name "$2*" -print
 findmnt -rn -o TARGET,FSTYPE
 ps -u "$(id -u)" -o pid,ppid,pgid,comm
 find "$1/result" -mindepth 1 -maxdepth 1 -printf '%f\n'
+GUEST
+```
+
+Wait until the owner, guard and all other writers have stopped. If
+uncertain, pause for a human decision. Inspect the original journal
+read-only. Keep this output private and separate from the final report.
+
+```bash
+inspection=$(mktemp "$mac/inspect.XXXXXXXX")
+guest bash -se -- "$lab" <<'GUEST' > "$inspection"
+set -euo pipefail
+cd "$1/source"
 examples/isolated-runner/go-fixture.sh inspect "$1/result"
 GUEST
 ```
 
-`inspect` deliberately shows **HOLD** even for the last complete guard
-file. It has no observer exit witness. For the successful path independently
-confirm no unit, children, leaves, mounts, temporary files or disposable
-trees remain. The guest should retain the original lab, reservation,
-preparation, selection, journal and evidence. Reopen the final file in
-two fresh processes and compare. Copy only the private evidence set and
-its manifest. Keep source, tool binaries and caches on the retained disk.
+Inspection lacks an observer exit witness and always reports **HOLD**.
+It can recover a committed checker result even if the acknowledgment
+or guard save failed. A damaged journal leaves work beyond its verified
+prefix unknown. With a missing capture status, failed console capture,
+missing or ambiguous digest, missing report or failed inspection, stop
+at the available private evidence. Record which fact is missing.
+Never trust a digest computed from a transferred report. Keep the
+reservation, originals, partial files, tool tree and disk. No new
+dispatch, attempted repair of the journal or removal of a spent marker.
+
+## Verify a backup independently of the outcome
+
+Use the same private `mac` directory. Once writers have stopped, check
+independently for surviving units, processes, leaves, mounts, temporary
+files and disposable trees. Set `cleanup=confirmed` only after verifying
+their absence. Otherwise leave it unconfirmed and request a human
+cleanup decision. A valid final report can still be backed up.
 
 ```bash
-guest bash -se -- "$lab" "$trusted" "$id" <<'GUEST'
 set -euo pipefail
 umask 077
-cd "$1/source"
-file="$1/result/go-fixture.json"
-test "$(sha256sum "$file" | awk '{print $1}')" = "$2"
-for n in 1 2; do
-    examples/isolated-runner/go-fixture.sh replay "$file" "$2" > "$1/read-$n"
-done
-cmp "$1/read-1" "$1/read-2"
-grep '^DEMONSTRATED .*reviewed_fixture' "$1/read-1"
-cd "$1"
-cmp "$HOME/.st-go-spent-$3" result/plan.json
-test -z "$(find result -mindepth 1 -type d -print -quit)"
-sha256sum candidate.json selection.json result/{plan.json,go-guard.json,go-fixture.json,guard-admitted,rehearsal.sqlite3} read-1 read-2 > SHA256SUMS
-sha256sum -c SHA256SUMS
-tar -cf evidence.tar SHA256SUMS candidate.json selection.json result/plan.json \
-    result/go-guard.json result/go-fixture.json result/guard-admitted \
-    result/rehearsal.sqlite3 read-1 read-2
-GUEST
-limactl copy "$vm:$lab/evidence.tar" "$mac/evidence.tar"
-mkdir "$mac/verified"
-tar -xf "$mac/evidence.tar" -C "$mac/verified"
-(cd "$mac/verified" && shasum -a 256 -c SHA256SUMS)
-cmp "$mac/candidate.json" "$mac/verified/candidate.json"
-cmp "$mac/selection.json" "$mac/verified/selection.json"
-file="$mac/verified/result/go-fixture.json"
-test "$(shasum -a 256 "$file" | awk '{print $1}')" = "$trusted"
-python3 -IB - "$mac/verified" "$APPROVAL" "$id" <<'PY'
-import json, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-load = lambda name: json.loads((root / name).read_bytes())
-plan = load("result/plan.json")
-guard = load("result/go-guard.json")
-report = load("result/go-fixture.json")
-assert plan["candidate"] == load("candidate.json")
-assert plan["selection"] == load("selection.json")
-assert plan["approved_sha256"] == sys.argv[2]
-assert plan["selection"]["observation"] == sys.argv[3]
-assert plan == guard["plan"] and guard == report["guard"]
-assert report["cold"][0] == report["cold"][1]
-assert report["witness"] == {"status": {"Code": 0}, "protocol_complete": True}
-assert guard["cleaned"]
-PY
-examples/isolated-runner/go-fixture.sh replay "$file" "$trusted" > "$mac/mac-read"
-cmp "$mac/mac-read" "$mac/verified/read-1"
-cmp "$mac/mac-read" "$mac/verified/read-2"
-if examples/isolated-runner/go-fixture.sh replay "$file" "$(printf '%064d' 0)" \
-    > "$mac/wrong" 2>&1; then exit 1; fi
-if grep -Eq 'DEMONSTRATED|Checker ·' "$mac/wrong"; then exit 1; fi
+: "${mac:?supply the existing Mac evidence directory}"
+cleanup=${cleanup:-unconfirmed}
+python3 -IB examples/isolated-runner/go_recovery.py backup "$mac" "$cleanup"
 ```
 
-Only after independent cleanup confirmation, matching replays, the
-negative test and verified backup, stop the retained guest without
-deleting its disk.
+The helper rechecks the original status, console and pin before any
+transfer. If the shell closed after saving status but before pinning,
+it can pin the original Mac console here. The guest compares its spent
+marker to the plan and the final file to that pin. Two fresh guest
+readers replay the final file. The Mac receives their SHA-256 manifest
+and copies only the listed evidence and outputs to a new private
+`backup-*` directory. No original is overwritten. A rollback journal,
+if present, travels with its database. Other unresolved files stay
+on the guest.
+
+The Mac checks each hash and the independent digest, original selection,
+approval and candidate. The [offline reader](go-fixture.sh) checks the
+plan and guard bytes, reconstructs both cold audits from the copied
+SQLite evidence and replays the checker. Its output must match both
+guest reads byte for byte. A wrong digest must fail without any verdict.
+For a successful experiment the original console must contain one matching
+summary immediately before the digest, with no competing verdict or checker line.
+Only a successful verification writes `VERIFIED`. A failed transfer,
+invalid file or disagreement leaves **HOLD**. Retain all partial copies
+privately and use only read-only inspection. Do not report an unverified
+checker result.
+
+A verified backup of **HOLD** remains **HOLD**. Record the observer
+status, checker, guard witness, recorded cleanup and independent cleanup
+separately. A missing prerequisite with confirmed zero starts is
+**BLOCKED**. **DEMONSTRATED** requires the complete reviewed exchange
+under the approved limits, both controls matched, four confirmed execs,
+three receipts, one artifact, successful guard and observer exits,
+confirmed cleanup and identical replays. A double remains simulated.
+
+Only after verified backup and independent cleanup confirmation, set
+`backup` to the new `backup-*` name printed above. Check the decision
+again before stopping the retained guest. Leave its disk intact.
 
 ```bash
-limactl stop "$vm"
-limactl list "$vm"
+set -euo pipefail
+: "${mac:?}" "${backup:?supply the verified backup name}"
+[[ "$backup" =~ ^backup-[a-zA-Z0-9_-]+$ ]]
+test "$cleanup" = confirmed
+copy="$mac/$backup"
+test "$(shasum -a 256 "$copy/result/go-fixture.json" | awk '{print $1}')" = "$(cat "$mac/observation/trusted")"
+grep -q '^Experiment · .* · reviewed_fixture$' "$copy/VERIFIED"
+grep -q 'independent cleanup confirmed · unresolved files False$' "$copy/VERIFIED"
+limactl stop st-owner-arm64
+limactl list st-owner-arm64
 ```
 
-A missing prerequisite with confirmed zero starts is **BLOCKED**.
-Failure, missing evidence, an unconfirmed guard exit or disagreement is
-**HOLD**. **DEMONSTRATED** requires the complete fixed exchange on this
-guest, both controls matched, four accounted starts under the approved
-limits, successful guard exit, confirmed cleanup and identical replays.
 Record setup and observation durations separately, the operator's active
 minutes for pin review, authorization and backup, and every failed or
 interrupted attempt. Actual Go costs and operator effort are unmeasured.
