@@ -2,8 +2,9 @@
 
 **DEMONSTRATED on this ARM64 guest for the fixed Rust fixture.** The
 guard accounted for the healthy child and all six interrupted workloads.
-We recommend reviewing a separate fixed Go fixture trial with shared
-compile and link limits. That trial needs its own approval.
+The later [Linux ARM64 Go observation](go-fixture.md#arm64-go-observation)
+shared one budget across compilation and linking. Its owner stayed alive
+throughout, so owner loss with Go remains unmeasured.
 Saved and generated evaluator execution, qualification and Sweep remain
 on hold.
 

@@ -367,13 +367,18 @@ agreed. The guest is stopped with its disk retained.
 reuses one build for two fresh runs. The double records four starts,
 three receipts and two matches. With 70 ms of a 100 ms CPU allowance
 spent on compilation, the linker has 30 ms left. The guard stops at
-100 ms cumulative. Linux Go remains unmeasured, with zero real starts.
+100 ms cumulative.
 
-**Next decision.** Review the revision and limits for one ARM64 fixture
-observation. Trusted setup needs permission to start the retained guest.
-Observation needs a separately approved Linux toolchain, executable
-and reservation. Saved and generated evaluator execution, qualification
-and Sweep remain on hold.
+**DEMONSTRATED for one Linux ARM64 Go fixture.** After trusted
+preparation (ST.2j.2d.6), a [separately authorized observation](examples/isolated-runner/go-fixture.md#arm64-go-observation)
+built `trial.go` once and ran the same artifact twice. Independent
+review confirmed four executions, three receipts, both controls and
+cleanup. Both runs used the full 4 KiB of scratch. The reservation is
+spent and the guest remains stopped with its disk retained.
+
+**Still open.** Repeatability, resource enforcement under pressure and
+owner loss with Go remain unverified. Saved and generated evaluator
+execution, qualification and Sweep remain on hold.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)

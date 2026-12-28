@@ -250,8 +250,8 @@ every answer. Active human time was not measured.
   1 GiB each of memory and scratch, and 64 processes are **unenforced**
   policy targets. File and network access are unrestricted. Never use this
   path for a saved draft.
-- **One exchange with the isolated runner was demonstrated.** On macOS build
-  `25G342` with Go 1.27.4 it built the reviewed `trial.go` once and ran it on
+- **The macOS exchange passed both controls.** On macOS build
+  `25G342` with Go 1.27.4 the isolated runner built `trial.go` once and ran it on
   `{"n":0}` and `{"n": 1}`. This checker passed both, live and from the
   [saved evidence](../isolated-runner/recorded/exchange.json), which replays
   on Linux and macOS. The [wrong answer, interruptions and invalid output](../isolated-runner/README.md#let-the-checker-judge-it)
@@ -259,8 +259,11 @@ every answer. Active human time was not measured.
   A passing exchange grants no authority. ST.2j.2c still owns the separate
   grant and draft qualification. Hidden memory, a hard bound on scratch, a
   lost owner and a backend for Linux [remain open](../isolated-runner/README.md#trusted-and-open).
-- **Real runs happened on macOS arm64 only.** Linux CI replays that recording
-  and tests the supervisor with `/bin/sh`. A Go run on Linux is still open.
+- **The programs in this directory ran on macOS arm64 only.** Linux CI
+  replays the macOS recording and tests the supervisor with `/bin/sh`. A
+  [separate Linux ARM64 observation](../isolated-runner/go-fixture.md#arm64-go-observation)
+  built the fixed `trial.go` once and matched both controls in fresh runs.
+  Its raw evidence remains private.
 - **Three readings of the plan are ours.** Samples that could belong to either
   label are called `mixed`, and any of them means the labels do not separate.
   An incomplete scan blocks its whole workload. A label that was never

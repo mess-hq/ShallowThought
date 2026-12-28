@@ -1,10 +1,76 @@
 # ST.2j.2d.5 · One Linux Go exchange
 
-**Linux Go unmeasured · zero real Go workload starts.** The [v3
-observation](owner-loss.md#arm64-v3-observation) covered a Rust fixture.
-The [macOS exchange](README.md#let-the-checker-judge-it) used different
-tools and controls. Neither authorizes a Linux build. The retained
-`st-owner-arm64` guest stays stopped pending a separate decision.
+**DEMONSTRATED for one reviewed fixture on Linux ARM64.** One build
+of [trial.go](fixtures/trial.go) supplied the same executable to two
+fresh runs. The checker passed both listed controls. The reservation
+is spent. The guest is stopped with its disk retained. Any further
+observation needs separate authorization.
+
+## ARM64 Go observation
+
+On 2026-12-28, the observer at [`08ce390`](https://github.com/mess-hq/ShallowThought/commit/08ce390fd6a2f1861aa9b660fe4586077bdf5415)
+ran on Debian 13, Linux `6.12.122+deb13-cloud-arm64`. Trusted preparation
+(ST.2j.2d.6) built the observer with Rust 1.100.1 and staged Go 1.27.4
+with 372 standard library archives. It started no fixture.
+
+The first delegated preflight was **BLOCKED** by a missing user bus.
+It spent no reservation and started no workload. After a separately
+approved repair and restart, a fresh grant covered one preflight and
+one conditional observation. The original candidate, toolchain,
+observer, selection and [limits](#what-the-reviewer-selects) matched.
+Preflight passed. One compiler, one linker and two fresh instances of
+the linked program all exited 0. There was no retry or fallback.
+
+| Phase | CPU (µs) | Wall (µs) | Peak memory (bytes) | Allocated scratch (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| Compile and link | 57,082 | 391,182 | 32,468,992 | 2,666,496 |
+| `n-is-0` | 1,184 | 52,371 | 2,670,592 | 4,096 |
+| `n-is-1` | 1,495 | 70,343 | 4,747,264 | 4,096 |
+
+The compiler used 15,165 µs CPU and the linker added 41,917 µs under
+one shared budget. Each run began with empty scratch. The first wrote
+7 bytes and the second wrote 8. Each write used the **entire 4 KiB
+allocation**. The recorded counters showed no overshoot.
+
+The question was whether `n` is greater than zero. The `positive` check
+returned `fails` for zero and `holds` for one, citing only `n` each time.
+Both answers matched the frozen controls.
+
+The table excludes toolchain preparation and time outside the three
+phases. The guest start request preceded dispatch by 99 s.
+Dispatch, console capture and digest pinning together took about 1.725 s.
+Active human time for review and authorization was unmeasured.
+
+### Independent verification
+
+The Mac pinned the report digest from the original console before
+transfer. A read-only review reconstructed the report byte for byte
+from the 14 linked SQLite facts, guard record and exit witness. It
+confirmed four processes started, passed their gates and executed the
+expected images. All three receipts, 15 resource readings and both
+controls agreed with the reconstruction. Two guest replays and the Mac
+reader produced identical summaries. The reader rejected a wrong digest
+without a verdict.
+
+| Item | SHA-256 |
+| --- | --- |
+| Final observer report | `bc0c7480ad9e53aad21d70480c12f163dfebbfcddeeed68d0b73d08184dfa82b` |
+| Linked executable used twice | `2bcb87092d2223999a5209b65ac93ade2653f7af4bcc554bfc28b0c623e87c44` |
+
+Journal inspection alone returned **HOLD** as designed. It lacks the
+observer's witness of guard exit. The final report recorded guard exit
+0 and a complete protocol. The observer and console capture also exited
+0. Separate checks confirmed that the workload processes were gone and
+their cgroups, scratch mounts and temporary trees had been removed.
+
+**Scope.** The raw records remain private. Verification relies on the
+trusted guest and observer. The executable was released, so the Mac
+review could compare its recorded digests but could not rehash its bytes.
+One observation leaves repeatability, enforcement under pressure
+and owner loss with Go open. The [v3 owner-loss series](owner-loss.md#arm64-v3-observation)
+used Rust. The [macOS exchange](README.md#let-the-checker-judge-it)
+used a different runner. Saved and generated evaluators, qualification
+and Sweep remain on hold.
 
 ## Check without Go
 
@@ -24,6 +90,7 @@ for v in v2 v3; do
 done
 ```
 
+The `check` command's zero real starts describe the simulation alone.
 The Go example's expected and observed **simulated** counts are four
 execs, three durable receipts, one reused digest and 2/2 matches. It
 starts zero workload helpers. A separate double says `holds` for zero
@@ -39,8 +106,8 @@ gate sends and nine confirmed harmless execs. One case also uses a
 simulated build before the run helper. A separate socket setup check uses an inert file
 and starts no child. Counters and membership are injected.
 No namespaces, mounts, delegated writes, Go or pressure are required for
-these tests. CPU stops, Go owner loss and resource enforcement for Go
-remain simulated. The 100 ms regression charges 70 ms to the compiler.
+these tests. CPU stops, Go owner loss and resource pressure are
+simulated here. The 100 ms regression charges 70 ms to the compiler.
 A linker gets 30 ms and stops at 100 ms cumulative. Charging 100 ms to
 the compiler permits zero linker starts. Resetting the counter would
 allow another 70 ms at the first crossing.
@@ -105,7 +172,8 @@ bounds polling cost but can overshoot. Final counters still have to pass.
 32 inodes allow the root, inputs, intermediates and outputs with limited
 room for temporary files. Require 4 KiB pages and at least 2 GiB free
 memory on the host and every bounded ancestor for the 1 GiB build and
-supervision. These are proposed limits. Fit remains unmeasured.
+supervision. The [observed exchange](#arm64-go-observation) fit these
+limits with no spare scratch page in either run.
 
 The trusted-guest assumption includes the operator, kernel, utility
 programs, immutable reviewed checkout, private local files and absence
@@ -430,4 +498,4 @@ limactl list st-owner-arm64
 
 Record setup and observation durations separately, the operator's active
 minutes for pin review, authorization and backup, and every failed or
-interrupted attempt. Actual Go costs and operator effort are unmeasured.
+interrupted attempt. Keep setup costs separate from the measured phases.
