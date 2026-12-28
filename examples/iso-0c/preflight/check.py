@@ -15,6 +15,8 @@ GROUPS = ("operator", "host", "ancestors", "workload", "observer", "access", "as
 CEILING = dict(wall_ms=60_000, cpu_us=30_000_000, memory_bytes=2 << 30, tasks=256,
                scratch_bytes=8 << 30, stdout_bytes=4096, stderr_bytes=4096)
 CONTROLLERS = ("cpu", "memory", "pids")
+# Lower bound only. See ../lifecycle.md#tokimo-bwrap for the remaining helpers.
+TASK_FLOOR = len(("caller", "keeper", "monitor", "namespace PID 1", "init", "job"))
 DOMAINS = {
     "private": "staging writable-copy binds configs temporary cache fuse-backing helper-logs "
                "metadata deleted-open pending-cleanup",
@@ -24,7 +26,7 @@ MOUNTS = ("base", "dev", "tmp", "run", "shm")
 WRITERS = ("caller keeper monitor namespace-init helpers fuse tun gateway host-exec "
            "boot-shell command-1 command-2 descendants teardown observer")
 # Exclude aliases, capture labels, claims and set ordering from the known fixture identity.
-FIXTURE = "e3e26dfe1f0674452e62221f1a2c4b3ebe5da4296ee08e22ec8cb96b942ce73f"
+FIXTURE = "2f6f8280f817a7cfa7d73214c1baf65b7f0f497aa4de87cb2111ee43c21db29f"
 UNPROVED = (
     "Placement before staging, membership, migration exclusion and independent stop",
     "Preventive CPU margin, wall deadline through cleanup, peaks and final charges after caller loss",
@@ -66,7 +68,8 @@ def digest(value):
 def fixture_digest(data):
     def unordered(value):
         if type(value) is dict:
-            return {k: unordered(v) for k, v in value.items()}
+            # Ancestor origin and ordinal describe the view, not a reading.
+            return {k: unordered(v) for k, v in value.items() if k not in ("source", "level")}
         if type(value) is list:
             return sorted(map(unordered, value), key=canonical)
         return value
@@ -192,13 +195,12 @@ class Review:
         self.check(build not in MISSING, f"host.kernel {build}")
         return op
 
-    def domain(self, name, values, parent=None):
+    def domain(self, name, values, *, parent=False):
         counts = ("period_us memory_current_bytes swap_current_bytes pids_current "
                   "local_max local_oom local_oom_kill pids_events_max ")
         choices = {"type": ("domain", "threaded", "domain threaded", "domain invalid")}
         if parent:
             counts += "direct_tasks free_mcpu free_bytes free_tasks level"
-            choices["source"] = (parent, "independent", "visible")
         else:
             counts += ("usage_us memory_peak_bytes swap_peak_bytes hierarchical_oom "
                        "pids_peak populated procs threads")
@@ -206,6 +208,7 @@ class Review:
             choices["location"] = (location, "inside", "root", "other")
 
         node = self.readings(name, values, counts=counts, choices=choices,
+                             nested=("source",) if parent else (),
                              limits="quota_us memory_max_bytes swap_max_bytes pids_max",
                              lists=dict.fromkeys(("available", "enabled", "effective"), CONTROLLERS))
         for key in ("quota_us", "period_us", "memory_max_bytes", "pids_max"):
@@ -213,6 +216,9 @@ class Review:
             if not parent:
                 self.check(node[key] != "max", f"{name}.{key} unlimited")
         if parent:
+            origin = node["source"]
+            require(origin in ("independent", "visible", *MISSING), f"{name}.source invalid category")
+            self.check(origin not in MISSING, f"{name}.source {origin}")
             self.check(node["direct_tasks"] in (None, 0), f"{name} occupied distributor")
             return node
 
@@ -224,6 +230,9 @@ class Review:
             if finite(node[peak], node[current]):
                 self.check(node[peak] >= node[current], f"{name}.{peak} below current")
         if name == "workload":
+            if finite(node["pids_max"]):
+                self.check(node["pids_max"] >= TASK_FLOOR,
+                           f"workload.pids_max below pinned task minimum of {TASK_FLOOR}")
             for key in ("populated", "procs", "threads", "usage_us", "memory_current_bytes",
                         "memory_peak_bytes", "pids_current", "pids_peak", "local_max", "local_oom",
                         "local_oom_kill", "hierarchical_oom", "pids_events_max", "swap_current_bytes",
@@ -245,15 +254,22 @@ class Review:
     def hierarchy(self, data, op):
         path = data["ancestors"]
         hidden, visible = op["hidden_levels"], op["visible_levels"]
-        if None not in (hidden, visible):
-            self.check(visible > 0 and len(path) == hidden + visible,
-                       "incomplete cgroup ancestor path")
+        self.check(None not in (hidden, visible) and visible > 0 and len(path) == hidden + visible,
+                   "incomplete cgroup ancestor path")
         parents = []
         for i, raw in enumerate(path, 1):
-            source = "independent" if hidden is not None and i <= hidden else "visible"
-            node = self.domain(f"ancestor {i}", raw, source)
+            node = self.domain(f"ancestor {i}", raw, parent=True)
             require(node["level"] in (None, i), f"ancestor {i} out of order")
+            if hidden is not None and node["source"] not in MISSING:
+                expected = "independent" if i <= hidden else "visible"
+                self.check(node["source"] == expected, f"ancestor {i}.source needs {expected} evidence")
             parents.append(node)
+
+        sources = [node["source"] for node in parents]
+        for origin, count in (("independent", hidden), ("visible", visible)):
+            if count is not None:
+                self.check(sources.count(origin) == count, f"{origin} ancestor count mismatch")
+
         work = self.domain("workload", data["workload"])
         watch = self.domain("observer", data["observer"])
         require(type(data["budget"]) is dict, "budget needs an object")
@@ -307,7 +323,8 @@ class Review:
                             "ordinary_bwrap_0.13.1_libcap amd64_musl_helpers kernel_0.2.1 "
                             "initrd_0.2.1 debian_rootfs_0.2.1 pinned_hashes_and_expanded_ownership "
                             "protocol_review user_mappings namespaces_and_capabilities fuse_policy "
-                            "fuse_helper tun_policy offline_assets network_denial host_exec_rejected "
+                            "fuse_device_metadata fuse_helper tun_policy offline_assets "
+                            "network_denial host_exec_rejected "
                             "read_only_inputs fresh_session_policy")
 
     def budget(self, values, work, watch):
@@ -335,7 +352,7 @@ class Review:
                     watch["pids_current"], b["observer_spare_tasks"])
         # Use the task cap as a conservative parallel bound, never the average CPU rate.
         if finite(work["pids_max"], b["worst_delay_us"], b["cleanup_cpu_us"],
-                  b["burst_and_precision_us"], b["worker_cpu_us"]):
+                  b["burst_and_precision_us"], b["worker_cpu_us"]) and work["pids_max"] >= TASK_FLOOR:
             margin = (work["pids_max"] * b["worst_delay_us"] + b["cleanup_cpu_us"]
                       + b["burst_and_precision_us"])
             self.check(margin < b["worker_cpu_us"], "CPU preventive margin leaves no work")
@@ -414,11 +431,11 @@ class Review:
         self.section("access records", self.access, data["access"])
         self.section("pinned assets and policy", self.assets, data["assets"])
         held = self.budget(data["budget"], work, watch)
-        if not self.gaps and not self.prior:
-            self.supported.append("paper reservations")
         self.section("storage map", self.storage, data["quotas"], data["storage"], held, work)
         for name in ("stdout", "stderr"):
             self.section(f"{name} plan", self.stream, name, data[name], held)
+        if not self.gaps and not self.prior:
+            self.supported.append("paper reservations")
 
 
 def finite(*values):

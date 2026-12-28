@@ -94,6 +94,15 @@ class Preflight(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "relabelled complete fixture"):
                 check.report(record)
 
+    def test_changing_visibility_cannot_turn_a_fixture_into_host_evidence(self):
+        for source in ("direct", "snapshot"):
+            record = copy.deepcopy(COMPLETE)
+            record["evidence"]["ancestors"][0]["values"]["source"] = "visible"
+            record["evidence"]["operator"]["values"].update(hidden_levels=0, visible_levels=2)
+            bind_example(record, source)
+            with self.assertRaisesRegex(ValueError, "relabelled complete fixture"):
+                check.report(record)
+
     def test_direct_and_snapshot_are_exclusive(self):
         for source, counts in (("direct", (1, 0)), ("snapshot", (0, 1))):
             record = copy.deepcopy(COMPLETE)
@@ -162,6 +171,11 @@ class Preflight(unittest.TestCase):
             self.values["host"]["config_and_backports_checked"] = "denied"
             self.blocked("host.config_and_backports_checked denied")
 
+    def test_fuse_metadata_is_separate_from_policy_and_helper(self):
+        for status in ("absent", "denied", "uncollected"):
+            self.values["assets"]["fuse_device_metadata"] = status
+            self.blocked(f"assets.fuse_device_metadata {status}")
+
     def test_parent_enablement_is_not_availability(self):
         self.assertEqual(self.values["workload"]["enabled"], [])
         self.assertIn("HOLD", check.report(self.record))
@@ -187,6 +201,26 @@ class Preflight(unittest.TestCase):
                 self.blocked(reason, record)
         self.groups["ancestors"].pop()
         self.blocked("incomplete cgroup ancestor path")
+
+    def test_unknown_ancestor_count_keeps_known_gaps_without_guessing_visibility(self):
+        self.values["operator"]["hidden_levels"] = "uncollected"
+        report = self.blocked("operator.hidden_levels uncollected")
+        self.assertNotIn("delegation, sibling and counters", report)
+        self.assertNotIn("ancestor 1.source", report)
+        self.groups["ancestors"] = []
+        self.blocked("visible ancestor count")
+        self.values["operator"].update(hidden_levels=1, visible_levels="denied")
+        self.blocked("independent ancestor count")
+
+    def test_task_cap_must_fit_the_pinned_process_tree(self):
+        for tasks in (1, 2, 5):
+            with self.subTest(tasks=tasks):
+                self.values["workload"]["pids_max"] = tasks
+                report = self.blocked("First gap · workload.pids_max below pinned task minimum")
+                self.assertNotIn("paper reservations", report)
+        self.record["claim"]["decision"] = "HOLD for reconciliation"
+        self.values["workload"]["usage_us"] = 1
+        self.assertIn("No retry", check.report(self.record))
 
     def test_headroom_only_reserves_remaining_sibling_capacity(self):
         self.parent.update(pids_max=262, free_tasks=254,
@@ -279,10 +313,12 @@ class Preflight(unittest.TestCase):
                     yield obj, key, value
 
         for obj, key, old in observations(self.groups):
-            with self.subTest(key=key):
-                obj[key] = "uncollected"
-                self.blocked(f".{key} uncollected")
-                obj[key] = old
+            for status in ("absent", "denied", "malformed", "uncollected", "lost"):
+                with self.subTest(key=key, status=status):
+                    obj[key] = status
+                    report = self.blocked(f".{key} {status}")
+                    self.assertNotIn("paper reservations", report)
+            obj[key] = old
 
     def test_phase_ceiling_and_tighter_holds(self):
         for key, ceiling in check.CEILING.items():
@@ -318,7 +354,9 @@ class Preflight(unittest.TestCase):
     def test_storage_ceiling_includes_outside_quota_once(self):
         self.assertIn("mapped storage caps 8589934592 bytes", check.report(self.record))
         self.values["quotas"]["outside"]["hard_bytes"] += 1
-        self.assertIn("8589934593 bytes", self.blocked("aggregate storage exceeds bound"))
+        report = self.blocked("aggregate storage exceeds bound")
+        self.assertIn("8589934593 bytes", report)
+        self.assertNotIn("paper reservations", report)
 
     def test_tmpfs_and_quota_gaps_are_independent(self):
         del self.values["storage"]["tmpfs"]["shm"]
@@ -351,7 +389,8 @@ class Preflight(unittest.TestCase):
             record["evidence"]["budget"]["values"]["held"][stream + "_bytes"] = minimum + 1
             self.assertIn("HOLD", check.report(record))
             values["worker_bytes"] -= 1
-            self.blocked(f"{stream} worker share below fixed job output", record)
+            report = self.blocked(f"{stream} worker share below fixed job output", record)
+            self.assertNotIn("paper reservations", report)
 
     def test_claims_cannot_grant_authority_or_rewrite_decision(self):
         for key, value in (("decision", "READY"), ("decision", "GO"), ("decision", "BLOCKED"),

@@ -56,16 +56,17 @@ the example. With no usable input set `source` to `none`, leave `evidence`
 null and use `missing`, `expired`, `ambiguous`, `mismatched` or `unavailable`
 as `authority`. The missing fixture has a separate synthetic authority marker.
 
-- A `direct` inspection needs `written-read-only` authority. A `snapshot`
-  needs `snapshot-only` and the operator's `snapshot_sha256`. The operator
-  binds both the prior-work assessment and the readings. Hash an object
+- For a capture, set `authority.kind` to `written-read-only` for source
+  `direct` or `snapshot-only` for `snapshot`. Only a snapshot includes
+  `authority.snapshot_sha256`. The operator binds both the prior-work
+  assessment and the readings. Hash an object
   containing exactly `prior_work` and `evidence` with their supplied values
   using SHA-256 over compact, key-sorted JSON (`canonical` in [check.py](check.py)).
   Count one direct inspection **or** one operator report. A synthetic capture
   uses the reserved F prefix.
 - Each group is one indivisible source. Copy its own `at` binding from its
-  private source. It must equal the approved `binding` in this order —
-  capture C, host H, boot B, start and end seconds within `window_s`, observer
+  private source. It must equal `authority.binding` in this order —
+  capture C, host H, boot B, start and end seconds within `authority.window_s`, observer
   R, distinct worker R and delegation D. Times share a private relative
   origin. Each alias uses its letter and a number from 1 to 9999. Never
   splice readings or relabel a fixture. Checks detect mixed bindings and
@@ -80,9 +81,9 @@ as `authority`. The missing fixture has a separate synthetic authority marker.
 | --- | --- |
 | `operator` | Operator statements about this host, delegation, root path, visibility and exclusive custody. |
 | `host`, `access` | Observer metadata and rights compared with the worker. Match the actual build, configuration and backports even for reference Linux v6.12. Use `other` for a different build. Identify the controller of each action from access evidence. Apparent writability is insufficient. |
-| `ancestors` | Ordered non-root distributors down to the common parent. Supply independent records for hidden levels first, then visible observer readings. Record direct occupancy, controller lists projected to cpu, memory and pids, and free headroom after sibling load. |
+| `ancestors` | Ordered non-root distributors down to the common parent. Count hidden and visible levels separately. Supply independent records for hidden levels first, then visible observer readings. Record direct occupancy, controller lists projected to cpu, memory and pids, and free headroom after sibling load. |
 | `workload`, `observer` | Observer readings at the proposed fresh leaf and its sibling. Empty child enablement is valid here. Use [counter semantics](../linux.md#counters). CPU usage is cumulative µs, quota is µs per period, free CPU is millicores. PIDs and threads count tasks, procs count processes, events count occurrences and population is 0 or 1. |
-| `assets` | Observer review of [row metadata](../linux.md#row-prerequisites) against full pins for native Tokimo `cd088a1`, forced Bubblewrap 0.13.1 with libcap, musl helpers, kernel, initrd and Debian tree. No fallback or KVM prerequisite. |
+| `assets` | Observer review of [row metadata](../linux.md#row-prerequisites) against full pins for native Tokimo `cd088a1`, forced Bubblewrap 0.13.1 with libcap, musl helpers, kernel, initrd and Debian tree. Compare approved FUSE device metadata, FUSE policy and the helper separately. Never open the device. No fallback or KVM prerequisite. |
 | `quotas` | Current enforcement, usage and membership records for private work and the outside observer. |
 | `budget`, `storage`, `stdout`, `stderr` | Operator proposals for the entire phase. No planned process, mount, queue or counter is a live observation. |
 
@@ -97,6 +98,11 @@ observer thread counts with tasks before subtracting existing charges
 from the required headroom. Reserve worker CPU for the task cap times worst
 accounting, sampling, scheduling and stop delay combined, plus cleanup,
 burst and precision. Unknown latency leaves the margin unknown.
+
+The [pinned process tree](../linux.md#membership) needs at least six
+simultaneous task slots for caller, keeper, monitor, namespace PID 1, init
+and one job. This floor only rules out smaller caps. Helpers, service
+threads and descendants can require more.
 
 Charge each shared project once, including metadata, deleted-open files
 and pending disposal. Check free bytes and inodes against total needs.

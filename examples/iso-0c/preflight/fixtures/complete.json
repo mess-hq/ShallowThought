@@ -102,7 +102,8 @@
         "kernel_0.2.1": "yes", "initrd_0.2.1": "yes", "debian_rootfs_0.2.1": "yes",
         "pinned_hashes_and_expanded_ownership": "yes", "protocol_review": "yes",
         "user_mappings": "yes", "namespaces_and_capabilities": "yes",
-        "fuse_policy": "yes", "fuse_helper": "yes", "tun_policy": "yes",
+        "fuse_policy": "yes", "fuse_device_metadata": "yes", "fuse_helper": "yes",
+        "tun_policy": "yes",
         "offline_assets": "yes", "network_denial": "yes", "host_exec_rejected": "yes",
         "read_only_inputs": "yes", "fresh_session_policy": "yes"
       }
