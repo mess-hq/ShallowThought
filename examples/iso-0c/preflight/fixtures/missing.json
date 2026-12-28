@@ -1,7 +1,7 @@
 {
   "schema": "iso-0c.2/tokimo-bwrap/1",
   "source": "fixture",
-  "authority": "missing",
+  "authority": {"kind": "synthetic", "reason": "missing"},
   "prior_work": "none",
   "evidence": null,
   "claim": {

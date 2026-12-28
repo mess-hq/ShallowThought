@@ -1,6 +1,7 @@
 """Only synthetic controls. Never load the published assessment or operator data."""
 
 import copy
+import hashlib
 import io
 import json
 import os
@@ -28,7 +29,9 @@ def bind_example(record, source):
         for row in group if key == "ancestors" else [group]:
             row["at"] = binding.copy()
     if source == "snapshot":
-        record["authority"]["snapshot_sha256"] = check.digest(record["evidence"])
+        payload = {"prior_work": record["prior_work"], "evidence": record["evidence"]}
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        record["authority"]["snapshot_sha256"] = hashlib.sha256(raw).hexdigest()
     record["claim"]["direct_inspections"] = int(source == "direct")
     record["claim"]["operator_reports"] = int(source == "snapshot")
 
@@ -65,14 +68,20 @@ class Preflight(unittest.TestCase):
 
     def test_no_host_reasons_cannot_be_upgraded(self):
         for reason in ("missing", "ambiguous", "expired", "mismatched", "unavailable"):
-            record = dict(MISSING, authority=reason)
+            record = dict(MISSING, authority={"kind": "synthetic", "reason": reason})
             self.assertIn(f"snapshot {reason}", check.report(record))
         for key, value in (("authority", "approved"), ("source", "direct"), ("source", "snapshot")):
             with self.assertRaises(ValueError):
                 check.report({**MISSING, key: value})
 
+    def test_no_capture_fixture_and_actual_shape_cannot_swap_sources(self):
+        with self.assertRaisesRegex(ValueError, "relabelled missing fixture"):
+            check.report(dict(MISSING, source="none"))
+        with self.assertRaisesRegex(ValueError, "missing fixture authority"):
+            check.report(dict(MISSING, authority="unavailable"))
+
     def test_reserved_fixture_alias_and_payload(self):
-        data = check.capture(self.record["authority"], "fixture", self.groups)
+        data = check.capture(self.record)
         self.assertEqual(check.fixture_digest(data), check.FIXTURE)
         for source in ("direct", "snapshot"):
             record = copy.deepcopy(COMPLETE)
@@ -105,6 +114,17 @@ class Preflight(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "snapshot digest mismatch"):
             check.report(self.record)
 
+    def test_operator_warning_is_part_of_the_approved_copy(self):
+        self.parent["free_tasks"] -= 1
+        self.record["prior_work"] = "accounting-lost"
+        self.record["claim"]["decision"] = "HOLD for reconciliation"
+        bind_example(self.record, "snapshot")
+        self.assertIn("No retry", check.report(self.record))
+        self.record["prior_work"] = "none"
+        self.record["claim"]["decision"] = "HOLD"
+        with self.assertRaisesRegex(ValueError, "snapshot digest mismatch"):
+            check.report(self.record)
+
     def test_no_mixed_identity_boot_window_or_roles(self):
         for index, wrong in enumerate(["F2", "H2", "B2", 11, 31, "R3", "R4", "D2"]):
             record = copy.deepcopy(COMPLETE)
@@ -125,6 +145,16 @@ class Preflight(unittest.TestCase):
         self.assertIn("assets.amd64_musl_helpers absent", report)
         self.assertIn("stderr.before_decode no", report)
         self.assertEqual(report, check.replay(io.BytesIO(check.canonical(self.record))))
+
+    def test_delegation_then_assets_then_proposed_guarantees(self):
+        self.values["assets"]["fuse_helper"] = "absent"
+        self.values["budget"]["worst_delay_us"] = "uncollected"
+        report = self.blocked("First gap · assets.fuse_helper absent")
+        self.assertIn("resolving assets.fuse_helper absent", report)
+        self.assertIn("Other gap · budget.worst_delay_us uncollected", report)
+        self.parent["pids_max"] = 261
+        report = self.blocked("First gap · ancestor 2.pids_max tighter")
+        self.assertIn("Other gap · assets.fuse_helper absent", report)
 
     def test_build_must_have_matching_review_even_for_reference(self):
         for kernel in ("v6.12-adc2186", "other"):
@@ -165,6 +195,25 @@ class Preflight(unittest.TestCase):
         self.assertIn("HOLD", check.report(self.record))
         self.parent["free_bytes"] -= 1
         self.blocked("ancestor 2.free_bytes insufficient headroom")
+
+    def test_parent_cannot_omit_the_nested_parent_occupancy(self):
+        outer = self.groups["ancestors"][0]["values"]
+        outer.update(pids_max=256, pids_current=2, free_tasks=254, memory_current_bytes=16 << 20)
+        report = self.blocked("ancestor 1.pids_current below child occupancy")
+        self.assertIn("ancestor 1.memory_current_bytes below child occupancy", report)
+        self.assertNotIn("paper reservations", report)
+
+    def test_observer_occupancy_must_agree_before_crediting_headroom(self):
+        for procs, threads in ((35, 39), (1, 513), (3, 2), (1, 1)):
+            with self.subTest(procs=procs, threads=threads):
+                self.values["observer"].update(procs=procs, threads=threads)
+                report = self.blocked("observer task counts disagree")
+                self.assertNotIn("paper reservations", report)
+
+    def test_observer_with_no_free_tasks_stops_before_assets(self):
+        self.values["observer"]["pids_max"] = 2
+        self.values["assets"]["fuse_helper"] = "no"
+        self.blocked("First gap · observer.pids_max no spare capacity")
 
     def test_occupied_or_distributing_leaf_is_unsuitable(self):
         self.values["workload"]["enabled"] = ["memory"]
@@ -293,6 +342,16 @@ class Preflight(unittest.TestCase):
             self.assertIn(f"{stream}.{route} no", report)
             self.assertIn(f"{stream} raw bytes exceeds bound", report)
             self.assertIn(f"{stream}.independent_drain absent", report)
+
+    def test_both_fixed_command_outputs_must_fit_worker_shares(self):
+        for stream, minimum in (("stdout", 4), ("stderr", 5)):
+            record = copy.deepcopy(COMPLETE)
+            values = record["evidence"][stream]["values"]
+            values.update(worker_bytes=minimum, observer_bytes=1, queue_bytes=1)
+            record["evidence"]["budget"]["values"]["held"][stream + "_bytes"] = minimum + 1
+            self.assertIn("HOLD", check.report(record))
+            values["worker_bytes"] -= 1
+            self.blocked(f"{stream} worker share below fixed job output", record)
 
     def test_claims_cannot_grant_authority_or_rewrite_decision(self):
         for key, value in (("decision", "READY"), ("decision", "GO"), ("decision", "BLOCKED"),

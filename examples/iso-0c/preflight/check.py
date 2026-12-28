@@ -81,8 +81,9 @@ def integer(value):
     return type(value) is int and 0 <= value < 2**64
 
 
-def capture(authority, source, evidence):
+def capture(record):
     """Bind whole source groups before interpreting any of their values."""
+    authority, source, evidence = record["authority"], record["source"], record["evidence"]
     keys = ["kind", "window_s", "binding"]
     if source == "snapshot":
         keys.append("snapshot_sha256")
@@ -115,7 +116,8 @@ def capture(authority, source, evidence):
     if source != "fixture":
         require(fixture_digest(data) != FIXTURE, "relabelled complete fixture")
     if source == "snapshot":
-        require(authority["snapshot_sha256"] == digest(evidence), "snapshot digest mismatch")
+        approved = {"prior_work": record["prior_work"], "evidence": evidence}
+        require(authority["snapshot_sha256"] == digest(approved), "snapshot digest mismatch")
     return data
 
 
@@ -232,6 +234,12 @@ class Review:
             self.check(node["populated"] != 0, "observer absent from sibling")
             for key in ("procs", "threads", "pids_current"):
                 self.check(node[key] != 0, f"observer.{key} missing occupancy")
+            for current, cap in (("pids_current", "pids_max"), ("memory_current_bytes", "memory_max_bytes")):
+                if finite(node[current], node[cap]):
+                    self.check(node[current] < node[cap], f"observer.{cap} no spare capacity")
+            if finite(node["procs"], node["threads"], node["pids_current"]):
+                self.check(node["procs"] <= node["threads"] == node["pids_current"],
+                           "observer task counts disagree")
         return node
 
     def hierarchy(self, data, op):
@@ -248,7 +256,16 @@ class Review:
             parents.append(node)
         work = self.domain("workload", data["workload"])
         watch = self.domain("observer", data["observer"])
-        return parents, work, watch
+        require(type(data["budget"]) is dict, "budget needs an object")
+        for i, parent in enumerate(parents, 1):
+            children = [parents[i]] if i < len(parents) else [work, watch]
+            name = f"ancestor {i}"
+            for key in ("pids_current", "memory_current_bytes", "swap_current_bytes"):
+                counts = [child[key] for child in children]
+                if finite(parent[key], *counts):
+                    self.check(sum(counts) <= parent[key], f"{name}.{key} below child occupancy")
+            self.capacity(name, parent, work, watch, data["budget"].get("memory_margin_bytes"))
+        return work, watch
 
     def capacity(self, name, parent, work, watch, margin):
         # The parent's usage already includes both children. Reserve only
@@ -257,15 +274,16 @@ class Review:
             ("memory_max_bytes", "memory_current_bytes", "free_bytes", margin),
             ("pids_max", "pids_current", "free_tasks", 0),
         ):
-            if not finite(work[limit], watch[limit], work[current], watch[current], extra):
+            if not finite(work[limit], watch[limit], work[current], watch[current]):
                 continue
-            occupied = work[current] + watch[current]
-            need = work[limit] + watch[limit] - occupied + extra
-            if finite(parent[current]):
-                self.check(occupied <= parent[current], f"{name}.{current} below child occupancy")
-                if finite(parent[limit]):
-                    self.check(need + parent[current] <= parent[limit],
-                               f"{name}.{limit} tighter than combined reservation")
+            need = sum(max(0, node[limit] - node[current]) for node in (work, watch))
+            # Check even the lower bound when the proposal lacks a margin.
+            # The budget check independently requires a positive margin.
+            if finite(extra):
+                need += extra
+            if finite(parent[current], parent[limit]):
+                self.check(need + parent[current] <= parent[limit],
+                           f"{name}.{limit} tighter than combined reservation")
             if finite(parent[free]):
                 self.check(need <= parent[free], f"{name}.{free} insufficient headroom")
         if rate(work) is not None and rate(watch) is not None:
@@ -292,7 +310,7 @@ class Review:
                             "fuse_helper tun_policy offline_assets network_denial host_exec_rejected "
                             "read_only_inputs fresh_session_policy")
 
-    def budget(self, values, parents, work, watch):
+    def budget(self, values, work, watch):
         b = self.readings("budget", values, nested=("held",),
                           counts="cleanup_ms invocation_ms worker_cpu_us observer_cpu_us "
                                  "worst_delay_us cleanup_cpu_us burst_and_precision_us "
@@ -306,8 +324,6 @@ class Review:
         require(b["cleanup_ms"] in (None, 10_000), "cleanup reserve must be 10000 ms")
         if b["invocation_ms"] is not None:
             require(b["invocation_ms"] <= 5000, "one invocation must fit 5000 ms")
-        for i, parent in enumerate(parents, 1):
-            self.capacity(f"ancestor {i}", parent, work, watch, b["memory_margin_bytes"])
         self.within("invocation plus cleanup", held["wall_ms"], b["invocation_ms"], b["cleanup_ms"])
         self.within("combined CPU", held["cpu_us"], b["worker_cpu_us"], b["observer_cpu_us"])
         self.within("combined memory", held["memory_bytes"], work["memory_max_bytes"],
@@ -385,16 +401,21 @@ class Review:
                           counts="queue_bytes worker_bytes observer_bytes")
         for key in ("queue_bytes", "worker_bytes", "observer_bytes"):
             self.check(s[key] != 0, f"{name}.{key} zero allocation")
+        # The pinned job alone emits these bytes, before helper diagnostics.
+        minimum = len(b"x\nx\n") if name == "stdout" else len(b"done\n")
+        if finite(s["worker_bytes"]):
+            self.check(s["worker_bytes"] >= minimum, f"{name} worker share below fixed job output")
         self.within(f"{name} raw bytes", held[f"{name}_bytes"], s["worker_bytes"], s["observer_bytes"])
         self.within(f"{name} queue", held[f"{name}_bytes"], s["queue_bytes"])
 
     def inspect(self, data):
         op = self.section("operator and host metadata", self.host, data)
-        nodes = self.section("delegation, sibling and counters", self.hierarchy, data, op)
+        work, watch = self.section("delegation, sibling and counters", self.hierarchy, data, op)
         self.section("access records", self.access, data["access"])
-        held = self.section("paper reservations", self.budget, data["budget"], *nodes)
         self.section("pinned assets and policy", self.assets, data["assets"])
-        _, work, _ = nodes
+        held = self.budget(data["budget"], work, watch)
+        if not self.gaps and not self.prior:
+            self.supported.append("paper reservations")
         self.section("storage map", self.storage, data["quotas"], data["storage"], held, work)
         for name in ("stdout", "stderr"):
             self.section(f"{name} plan", self.stream, name, data[name], held)
@@ -423,6 +444,12 @@ def assess(record):
 
     if record["evidence"] is None:
         require(source in ("none", "fixture"), "inspection or report without a capture")
+        if source == "fixture":
+            fields(authority, ("kind", "reason"), "missing fixture authority")
+            require(authority["kind"] == "synthetic", "missing fixture needs synthetic authority")
+            authority = authority["reason"]
+        else:
+            require(type(authority) is str, "unexpected authority object or relabelled missing fixture")
         require(authority in ("missing", "ambiguous", "expired", "mismatched", "unavailable"),
                 "absent evidence needs an explicit reason")
         review.gaps.extend([f"one-host grant or approved snapshot {authority}",
@@ -430,7 +457,7 @@ def assess(record):
                             "pinned assets, policy, preventive margin, quotas, mounts and writers unknown"])
     else:
         require(source != "none", "capture without authority")
-        review.inspect(capture(authority, source, record["evidence"]))
+        review.inspect(capture(record))
 
     if review.prior:
         decision = "HOLD for reconciliation"

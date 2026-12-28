@@ -52,14 +52,17 @@ out of the export, logs and PR. Keep originals under operator custody.
 
 Use the fixture for field names only. Produce a fresh UTF-8 JSON object
 (up to 64 KiB) under `iso-0c.2/tokimo-bwrap/1`. Do not fill unknowns from
-the example. For no input use `source: none`, null evidence and the reason
-`missing`, `expired`, `ambiguous`, `mismatched` or `unavailable` as authority.
+the example. With no usable input set `source` to `none`, leave `evidence`
+null and use `missing`, `expired`, `ambiguous`, `mismatched` or `unavailable`
+as `authority`. The missing fixture has a separate synthetic authority marker.
 
 - A `direct` inspection needs `written-read-only` authority. A `snapshot`
-  needs `snapshot-only` and the operator's `snapshot_sha256` of the complete
-  `evidence` object (SHA-256 of compact, key-sorted JSON as in `canonical`
-  in [check.py](check.py)). Count one direct inspection **or** one operator
-  report. `fixture` uses `synthetic` and a reserved F capture.
+  needs `snapshot-only` and the operator's `snapshot_sha256`. The operator
+  binds both the prior-work assessment and the readings. Hash an object
+  containing exactly `prior_work` and `evidence` with their supplied values
+  using SHA-256 over compact, key-sorted JSON (`canonical` in [check.py](check.py)).
+  Count one direct inspection **or** one operator report. A synthetic capture
+  uses the reserved F prefix.
 - Each group is one indivisible source. Copy its own `at` binding from its
   private source. It must equal the approved `binding` in this order —
   capture C, host H, boot B, start and end seconds within `window_s`, observer
@@ -89,7 +92,9 @@ Apply the tighter [phase limits](../lifecycle.md#budget-rules). Wall time
 includes staging, one 5 s deadline for both commands and 10 s reserved for
 cleanup within 60 s. Split 30 s cumulative CPU, 2 GiB peak memory including
 margin and 256 tasks across both accounts. Compare their bandwidth and
-headroom at every parent. Reserve worker CPU for the task cap times worst
+headroom at every parent. Check adjacent occupancy and reconcile direct
+observer thread counts with tasks before subtracting existing charges
+from the required headroom. Reserve worker CPU for the task cap times worst
 accounting, sampling, scheduling and stop delay combined, plus cleanup,
 burst and precision. Unknown latency leaves the margin unknown.
 
@@ -100,10 +105,13 @@ fixture's 7 GiB private project, 512 MiB outside project and 512 MiB across
 five mounts exactly exhaust 8 GiB. The pinned caller supplies no per-mount
 size. Require independent bounds including remount policy. Trace 4 KiB
 **per stream** at original writers including observer diagnostics, before
-discard, inheritance or decoding. Bound queues and both drains separately.
+discard, inheritance or decoding. The [fixed job](../lifecycle.md#one-future-guard-check)
+alone needs 4 stdout and 5 stderr bytes from the worker shares. Bound queues
+and both drains separately.
 
-Possible prior effects or lost accounting for existing work take precedence
-(`prior_work` of `possible-effect` or `accounting-lost`, otherwise `none`).
+Preserve the operator's warning or any independent evidence of existing work
+even without a capture. A `prior_work` of `possible-effect` or `accounting-lost`
+takes precedence. Use `none` only when there is no such indication.
 A nonzero fresh workload baseline also requires **HOLD for reconciliation**.
 Preserve uncertainty without retry, stop, deletion or release. Otherwise
 missing authority, host controls or row prerequisites give **BLOCKED**.
