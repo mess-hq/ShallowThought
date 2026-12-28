@@ -90,12 +90,15 @@ class Durability(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             book = Journal.create(Path(temp), "msb-mac", "success")
             startup(book, "success")
-            target = book.path("A", "owner").stat()
+            path = book.path("A", "owner")
+            target = path.stat()
             sync = os.fsync
 
             def fail_commit(fd):
-                if os.path.samestat(target, os.fstat(fd)) and book.has("A1", "commit"):
-                    raise OSError("commit sync failed")
+                if os.path.samestat(target, os.fstat(fd)):
+                    last = json.loads(path.read_bytes().splitlines()[-1])
+                    if last["event"] == "commit":
+                        raise OSError("commit sync failed")
                 sync(fd)
 
             with patch("os.fsync", fail_commit), self.assertRaisesRegex(OSError, "commit sync"):
@@ -230,6 +233,9 @@ class Admission(unittest.TestCase):
         staging = self.book.store / "stage-2"
         staging.mkdir(mode=0o700)
         create_file(staging / "progress", b"x" * 4096)
+        a = Owner(self.root).status()["A"]
+        self.assertIsNone(a["remaining"]["storage_bytes"])
+        self.assertEqual(a["next"], "quarantine")
         self.assertEqual(Owner(self.root).resume(self.grant), "invalid")
         self.assertFalse(self.book.has("A2", "intent"))
 
@@ -260,6 +266,13 @@ class CopiedRecords(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), raw)
                     if (case, row) in SAMPLES:
                         self.assertEqual(raw, (HERE / "evidence" / path.name).read_bytes())
+                    a = expected["A"]
+                    if case in check.DAMAGED:
+                        self.assertEqual((a["last_step"], a["possible_loss"], a["next"]),
+                                         (1, "step-1", "quarantine"))
+                    if case == "no-authority":
+                        self.assertEqual((a["last_step"], a["possible_loss"], a["next"]),
+                                         (1, "scratch", "request authority"))
                     if case == "reused":
                         self.assertEqual(replay.actions, {})
                         self.assertEqual(expected["A"]["reservations"], ["A1"])
@@ -274,18 +287,36 @@ class CopiedRecords(unittest.TestCase):
                         self.assertNotIn("A", replay.accepted)
             print(f"{len(schedules)} copied schedules, {len(SAMPLES)} checked-in records")
 
+    def test_replay_is_independent_of_record_order_and_reader_count(self):
+        def replay(pair):
+            case, row = pair
+            raw = (HERE / "evidence" / f"{row}-{case}.jsonl").read_bytes()
+            return pair, check.Audit(raw, FIXTURE_BYTES, case, row).replay()
+
+        sequential = dict(map(replay, SAMPLES))
+        with ThreadPoolExecutor(max_workers=3) as readers:
+            self.assertEqual(dict(readers.map(replay, reversed(SAMPLES))), sequential)
+
     def test_name_only_stop_would_hit_b_and_even_refused_calls_are_visible(self):
         for row in ("msb-mac", "tokimo-ch"):
             for rejected in (False, True):
                 with self.subTest(row=row, rejected=rejected), tempfile.TemporaryDirectory() as temp:
-                    book = run(Path(temp), "reused", row)
+                    root = Path(temp)
+                    book = Journal.create(root, row, "reused")
                     runtime = Double(book)
+                    Owner(root).start("A1", reply="lost")
+                    Owner(root).start("B1")
+                    runtime.lookup()
+                    runtime.witness("before")
+                    runtime.observe("A1", "recovery", cause="reused")
                     lookup = book.last("A1", "live", "observer")["identity"]
                     applied = runtime.request("B1" if not rejected else "A1", "stop", lookup)
                     self.assertEqual(applied, not rejected)
-                    self.assertEqual(runtime.running("B1"), rejected)
                     self.assertEqual(book.events()[-1]["source"], "action")
-                    with self.assertRaises(ValueError):
+                    for _ in range(2):
+                        Owner(root).retire("A1")
+                    self.assertEqual(runtime.witness("after")["running"], rejected)
+                    with self.assertRaisesRegex(ValueError, "expected owner A1 hold"):
                         check.Audit(export(book), FIXTURE_BYTES, "reused", row).replay()
 
     def test_reject_edits_even_with_repaired_sequence_and_byte_counts(self):

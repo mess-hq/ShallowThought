@@ -19,7 +19,7 @@ Copy this directory anywhere on macOS or Linux. From the copy run this
 command with Python 3.11+ and its standard library.
 
 ```sh
-python3 -IB check.py && python3 -B test_recovery.py
+python3 -IB check.py && python3 -B -m unittest test_recovery test_boundaries
 ```
 
 [check.py](check.py) alone reads the [fixture](fixture.json) and five
@@ -33,10 +33,10 @@ authenticate a host or prove native behavior.
 The tests run 53 schedules in 59 case/configuration pairs, including name
 reuse on all five rows. They replay a copy after deleting each source and
 reproduce the five saved records byte for byte. They also exercise competing
-clients, rejected actions, sync failures and 25 edited success records with
-repaired numbering and byte counts. No Git checkout, network, candidate,
-account, guest command or real-time delay is needed. The fixture commands
-are inert strings from the handoff.
+clients, rejected actions, actual sync order, sync failures and 25 edited
+success records with repaired numbering and byte counts. No Git checkout,
+network, candidate, account, guest command or real-time delay is needed.
+The fixture commands are inert strings from the handoff.
 
 ### Calls from the recovery marker through the end of each trace
 
@@ -56,25 +56,29 @@ remove / dispatch / release**. Initial launches precede the marker.
 [The host](journal.py) freezes the plan, assignment, baseline, policy and
 deadline outside all worker trees. Three private logs per assignment hold
 owner decisions, independent observations and every requested action. Their
-combined limit is 64 KiB. Each new [owner](owner.py) reads disk. Status is
+combined limit is 64 KiB. A separate file lock serializes the shared
+event number and append. Each new [owner](owner.py) reads disk. Status is
 read-only. The final record shows the last committed step, possible loss,
 held reservations, external effects, remaining upper bounds and next action.
 
 Only a proven preflight refusal yields `NotStarted`. Detach preserves work.
 A name-only stop in a deliberate bad control hits B1 and fails replay. An
 exact receipt binds reservation, attempt, backend, object and process
-generation. A stop still needs separate leader exit, empty group and helpers,
-owned storage with no mounts, observed removal and final usage. A missing
-reply or workspace cannot discharge a reservation.
+generation. After a stop, [ordered receipts](receipts.py) must establish
+leader exit, empty group and helpers, owned storage with no mounts, observed
+removal and final usage. Later liveness invalidates stale cleanup evidence.
+A missing reply or workspace cannot discharge a reservation.
 
 [Publication](checkpoint.py) validates `A\nstep-1\n` and writes only
 `step-1\n` plus a manifest bound to the assignment, source, generation,
 parent, baseline, contract and accounting snapshot. Both private files and
 the staging directory are synced before rename, then the parent and commit
 record are synced before ACK. The 4 KiB limit includes all staged and
-retained generations. An uncommitted publication stays charged and ignored.
-An interrupted refresh leaves the preceding commit usable. A missing or
-damaged latest commit never permits replaying step one or falling back.
+retained generations. A cold read counts even partially written files before
+any recovery write. Only an approved next generation may remain as an
+uncommitted orphan. It stays charged and the preceding commit remains usable.
+A damaged checkpoint keeps its historical step number but puts step one at
+risk. Quarantine it without falling back or repeating work.
 
 Separate synthetic authority binds A2 to the assignment, checkpoint digest
 and next step. Admission rechecks cancellation, effects, usage and time
@@ -97,10 +101,11 @@ execution of each A step. Complete streams and exit 0 yield exactly
   the seven [phase limits](../../src/experiment/execution/record.rs) across
   attempts, including 4 KiB per stream and the full journal allowance against
   8 GiB storage. A used 7 CPU seconds at commit and 2 in cleanup, leaving
-  21 of 30 at A2 dispatch and 17 after settlement. Peaks stayed at 512 MiB
-  and 6 tasks under 2 GiB and 256. The virtual deadline stayed at 60 s,
-  with 10 s reserved for cleanup and command limits of 35/35/5 s for
-  B1/A1/A2. At most two workers, one continuation, zero retries.
+  21 of 30 at A2 dispatch and 17 after settlement. Admission requires
+  all 4 CPU seconds for the fixed continuation including cleanup. Peaks
+  stayed at 512 MiB and 6 tasks under 2 GiB and 256. The virtual deadline
+  stayed at 60 s, with 10 s reserved for cleanup and command limits of
+  35/35/5 s for B1/A1/A2. At most two workers, one continuation, zero retries.
 * **Limits.** A single host schedules deterministic events and serializes
   competing requests. Trusted temporary directories have no hostile writers.
   Injected interruptions test reopen logic and real file operations.

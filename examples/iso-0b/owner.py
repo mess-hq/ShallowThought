@@ -4,6 +4,7 @@ import checkpoint
 from account import allowance, checked, fits, totals
 from doubles import Double, sentinel
 from journal import FIXTURE, LIMIT, Full, Journal, digest, encode, frozen, require
+from receipts import Receipts
 
 
 class Owner:
@@ -14,18 +15,14 @@ class Owner:
     def decide(self, attempt, event, **data):
         return self.book.record("owner", attempt, event, **data)
 
-    def seen(self, attempt, event):
-        return self.book.last(attempt, event, "observer")
+    def hold(self, attempt, reason):
+        self.decide(attempt, "hold", reason=reason)
+        return reason
 
-    def matches(self, attempt, kind, **fields):
-        receipt = self.seen(attempt, kind)
-        intent = self.book.last(attempt, "intent")
-        return bool(receipt and intent and encode(receipt["identity"]) == encode(intent["target"])
-                    and all(encode(receipt[key]) == encode(value) for key, value in fields.items()))
-
-    def outstanding(self, agent):
-        return [a for a in (agent + "1", agent + "2")
-                if self.book.has(a, "intent") and not self.book.last(a, "released")]
+    def outstanding(self, agent, events=None):
+        events = self.book.events() if events is None else events
+        attempts = [Receipts(events, a) for a in (agent + "1", agent + "2")]
+        return [a.attempt for a in attempts if a.intent and "released" not in a.owner]
 
     def baseline(self, agent):
         plan = self.book.last(agent + "1", "freeze")
@@ -34,86 +31,84 @@ class Owner:
         return FIXTURE["seeds"][agent].encode()
 
     def start(self, attempt, reply="received"):
-        require(attempt in ("A1", "B1") and not self.book.has(attempt, "intent"), "no retry")
-        if self.book.size(attempt[0]) + 8192 > LIMIT["journal_bytes"]:
-            raise Full("journal")
-        seed = self.baseline(attempt[0])
-        used = totals(self.book.events(), attempt[0])
-        require(fits(used, attempt), "outside envelope")
-        target = self.runtime.identity(attempt)
-        budget = allowance(used, attempt)
-        self.decide(attempt, "intent", target=target, budget=budget)
-        self.runtime.launch(attempt, target, budget, {"seed": seed}, reply)
-
-    def live(self, attempt):
-        return (self.matches(attempt, "live") and "method" not in self.seen(attempt, "live")
-                and not self.seen(attempt, "vanished") and not self.seen(attempt, "leader-exit"))
-
-    def step_proven(self, attempt):
-        # Exit may arrive before the last stream bytes. Neither can stand in for entry.
-        intent = self.book.last(attempt, "intent")
-        if not intent:
-            return False
-        step = {"A1": "step-1", "A2": "step-2", "B1": "B-done"}[attempt]
-        events = [e for e in self.book.events() if e["source"] == "observer"
-                  and e["attempt"] == attempt and e["event"] in ("entry", "capture", "leader-exit")]
-        kinds = [e["event"] for e in events]
-        return (kinds[:1] == ["entry"] and kinds.count("entry") == kinds.count("capture") == 1
-                and (attempt == "A1" or kinds.count("leader-exit") == 1)
-                and events[0]["data"] == {"step": step}
-                and events[-1]["t"] <= intent["budget"]["command_end"])
+        with self.book.exclusive(attempt[0]):
+            require(attempt in ("A1", "B1") and not self.book.has(attempt, "intent"), "no retry")
+            if self.book.size(attempt[0]) + 8192 > LIMIT["journal_bytes"]:
+                raise Full("journal")
+            seed = self.baseline(attempt[0])
+            used = totals(self.book.events(), attempt[0])
+            require(fits(used, attempt), "outside envelope")
+            target = self.runtime.identity(attempt)
+            budget = allowance(used, attempt)
+            self.decide(attempt, "intent", target=target, budget=budget)
+            self.runtime.launch(attempt, target, budget, {"seed": seed}, reply)
 
     def checkpoint(self, cut=None):
-        prefix = (self.baseline("A") + FIXTURE["progress"].encode()).decode()
-        capture = self.seen("A1", "capture")
-        require(self.live("A1") and not self.book.has("A1", "stop-intent")
-                and self.matches("A1", "usage") and self.step_proven("A1")
-                and capture == dict(stdout=prefix, stderr="", complete=True), "unapproved prefix")
-        if self.book.has("A1", "commit"):
-            checkpoint.restore(self.book)
-        checkpoint.publish(self.book, cut)
+        with self.book.exclusive():
+            prefix = (self.baseline("A") + FIXTURE["progress"].encode()).decode()
+            a = Receipts(self.book.events(), "A1")
+            expected = dict(stdout=prefix, stderr="", complete=True)
+            require(a.live() and a.matches("usage") and a.step_proven()
+                    and encode(a.seen("capture")) == encode(expected),
+                    "unapproved prefix")
+            if "commit" in a.owner:
+                checkpoint.restore(self.book)
+            checkpoint.publish(self.book, cut)
 
-    def hold(self, attempt, reason):
-        self.decide(attempt, "hold", reason=reason)
-        return reason
+    def provider(self):
+        with self.book.exclusive():
+            a = Receipts(self.book.events(), "A1")
+            require(a.live() and "send-intent" not in a.owner, "no retry")
+            self.decide("A1", "send-intent", request="external-1")
+            self.runtime.deliver()
 
     def retire(self, attempt, *, lose_reply=False):
-        intent = self.book.last(attempt, "intent")
-        if not intent:
+        with self.book.exclusive(attempt[0]):
+            return self._retire(attempt, lose_reply)
+
+    def _retire(self, attempt, lose_reply):
+        proof = Receipts(self.book.events(), attempt)
+        if not proof.intent:
             return self.hold(attempt, "Unknown")
-        if released := self.book.last(attempt, "released"):
-            return released["cleanup"]
-        target = intent["target"]
-        if self.matches(attempt, "preflight-refusal"):
-            if self.seen(attempt, "staged") or self.seen(attempt, "live"):
+        if "released" in proof.owner:
+            cleanup = proof.owner["released"]["data"]["cleanup"]
+            return cleanup if cleanup == "NotStarted" or proof.confirmed() else "Unknown"
+        target = proof.intent["target"]
+        if proof.matches("preflight-refusal"):
+            if "staged" in proof.observer or "live" in proof.observer:
                 return self.hold(attempt, "Unknown")
             return self._release(attempt, target, "NotStarted")
-        if not self.matches(attempt, "live") or self.seen(attempt, "vanished"):
+        if not proof.bound():
             return self.hold(attempt, "Unknown")
 
-        if self.live(attempt) and not self.book.has(attempt, "stop-intent"):
+        if attempt == "A1":
+            checkpoint.reconcile(self.book)
+        if proof.live():
             self.decide(attempt, "stop-intent")
             self.runtime.request(attempt, "stop", target)
             return "stop"
-        if not (self.matches(attempt, "leader-exit")
-                and self.matches(attempt, "group-empty", descendants=0, helpers=0)):
+        if not proof.terminated():
             return self.hold(attempt, "termination")
-        if not self.matches(attempt, "reclaimable", mounts=0):
+        if not proof.reclaimable():
             return self.hold(attempt, "storage")
-        owned = self.seen(attempt, "reclaimable")["owned"]
-        if not self.book.has(attempt, "remove-intent"):
-            if attempt == "A1" and not (self.live("B1") and self.sibling("before")):
+        if "remove-intent" not in proof.owner:
+            if attempt == "A1" and not self.sibling_ready():
                 return self.hold(attempt, "sibling")
-            if self.runtime.owned_bytes(attempt) != owned:
+            if self.runtime.owned_bytes(attempt) != proof.seen("reclaimable")["owned"]:
                 return self.hold(attempt, "storage")
             self.decide(attempt, "remove-intent")
             self.runtime.remove(attempt, target, lose_reply=lose_reply)
-        if not self.matches(attempt, "removed", bytes=owned):
+            proof = Receipts(self.book.events(), attempt)
+        if not proof.removed():
             return self.hold(attempt, "removal")
-        if not self.matches(attempt, "usage", final=True):
+        if not proof.final_usage():
             return self.hold(attempt, "usage")
-        if self.book.has(attempt, "send-intent"):
+        if "send-intent" in proof.owner:
             return self.hold(attempt, "delivery")
+        try:
+            checked(totals(self.book.events(), attempt[0]))
+        except ValueError:
+            return self.hold(attempt, "budget")
         return self._release(attempt, target, "Confirmed")
 
     def _release(self, attempt, target, cleanup):
@@ -125,33 +120,38 @@ class Owner:
             return cleanup
         return self.hold(attempt, "release")
 
-    def sibling(self, phase):
-        seen = self.seen("B1", "witness-" + phase)
-        return (self.matches("B1", "witness-" + phase, running=True)
-                and seen["sentinel"]["sha256"] == digest(sentinel("B1")))
-
-    def provider(self):
-        require(self.live("A1") and not self.book.has("A1", "send-intent"), "no retry")
-        self.decide("A1", "send-intent", request="external-1")
-        self.runtime.deliver()
+    def sibling_ready(self):
+        b = Receipts(self.book.events(), "B1")
+        return (b.live() and b.matches("witness-before", running=True)
+                and b.when("live") < b.when("witness-before")
+                and b.seen("witness-before")["sentinel"]["sha256"] == digest(sentinel("B1")))
 
     def blocker(self):
-        if self.book.has("A1", "cancel", "observer"):
+        rows = self.book.events()
+        a, b = Receipts(rows, "A1"), Receipts(rows, "B1")
+        pending = Receipts(rows, "A2")
+        if "cancel" in a.observer or "cancel" in pending.observer:
             return "cancelled"
-        if self.book.has("A1", "send-intent"):
+        if "send-intent" in a.owner:
             return "delivery"
-        if self.book.has("A1", "usage-lost", "observer") or not self.matches("A1", "usage", final=True):
+        if not a.final_usage() or "usage-lost" in pending.observer:
             return "usage"
-        if self.book.last("A1", "released") != {"cleanup": "Confirmed"}:
+        if not a.confirmed():
             return "cleanup"
-        before = self.seen("B1", "witness-before")
-        if not self.sibling("after") or before != self.seen("B1", "witness-after"):
+        # B may finish later, but must still be the same live worker across deletion.
+        if not (b.matches("witness-after", running=True)
+                and b.seen("witness-before") == b.seen("witness-after")
+                and b.when("live") < b.when("witness-before") < a.decision("remove-intent")
+                < a.when("removed") < b.when("witness-after")):
             return "sibling"
         # Leave room for the full bounded A2 trace through settlement.
-        if (self.book.size("A") + 8192 > LIMIT["journal_bytes"]
-                or not fits(totals(self.book.events(), "A"), "A2")):
+        try:
+            used = checkpoint.charged(self.book, rows)
+        except (ValueError, OSError):
+            return "invalid"
+        if self.book.size("A") + 8192 > LIMIT["journal_bytes"] or not fits(used, "A2"):
             return "budget"
-        if not self.book.has("A1", "commit") or not self.step_proven("A1"):
+        if "commit" not in a.owner or not a.step_proven():
             return "missing"
         return None
 
@@ -173,88 +173,108 @@ class Owner:
             except (OSError, ValueError):
                 return self.hold("A2", "invalid")
             target = self.runtime.identity("A2")
-            budget = allowance(totals(self.book.events(), "A"), "A2")
+            budget = allowance(checkpoint.charged(self.book, self.book.events()), "A2")
             self.decide("A2", "intent", target=target, budget=budget)
             if after_intent is not None:
                 after_intent()
             if reason := self.blocker():
                 return self.hold("A2", reason)
-            if budget != allowance(totals(self.book.events(), "A"), "A2"):
+            try:
+                if (commit != self.book.last("A1", "commit") or seed != self.baseline("A")
+                        or progress != checkpoint.restore(self.book)):
+                    return self.hold("A2", "invalid")
+                updated = allowance(checkpoint.charged(self.book, self.book.events()), "A2")
+            except (OSError, ValueError):
+                return self.hold("A2", "invalid")
+            if budget != updated:
                 return self.hold("A2", "budget")
             self.runtime.launch("A2", target, budget, {"seed": seed, "progress": progress}, reply)
             return "dispatched"
 
     def terminal(self, attempt):
         with self.book.exclusive(attempt[0]):
-            return self._terminal(attempt)
-
-    def _terminal(self, attempt):
-        if attempt == "A1":
-            return self.hold(attempt, "superseded")
-        if self.book.has(attempt, "accepted"):
-            return "duplicate"
-        expected = {"A2": "A\nstep-1\nstep-2\n", "B1": "B\nB-done\n"}[attempt]
-        capture = self.seen(attempt, "capture")
-        if (not self.matches(attempt, "leader-exit", code=0) or not self.step_proven(attempt)
-                or capture != dict(stdout=expected, stderr="", complete=True)
-                or self.book.last(attempt, "released") != {"cleanup": "Confirmed"}
-                or self.book.has(attempt[0] + "1", "cancel", "observer")):
-            return self.hold(attempt, "incomplete")
-        checked(totals(self.book.events(), attempt[0]))
-        self.decide(attempt, "accepted", sha256=digest(capture["stdout"].encode()))
-        return "accepted"
+            if attempt == "A1":
+                return self.hold(attempt, "superseded")
+            rows = self.book.events()
+            proof = Receipts(rows, attempt)
+            if "accepted" in proof.owner:
+                return "duplicate"
+            expected = {"A2": "A\nstep-1\nstep-2\n", "B1": "B\nB-done\n"}[attempt]
+            capture = proof.seen("capture")
+            complete = dict(stdout=expected, stderr="", complete=True)
+            first = Receipts(rows, attempt[0] + "1")
+            if (not proof.matches("leader-exit", code=0) or not proof.step_proven()
+                    or encode(capture) != encode(complete)
+                    or not proof.confirmed() or not first.confirmed()
+                    or "cancel" in first.observer or "cancel" in proof.observer):
+                return self.hold(attempt, "incomplete")
+            checked(totals(rows, attempt[0]))
+            self.decide(attempt, "accepted", sha256=digest(capture["stdout"].encode()))
+            return "accepted"
 
     def status(self):
         """Read-only. Remaining CPU is an upper bound when a reservation is outstanding."""
         events = self.book.events()
         report = {}
         for agent, terminal in (("A", "A2"), ("B", "B1")):
+            first = Receipts(events, agent + "1")
+            last = Receipts(events, terminal)
+            current = last if last.intent else first
+            pending = self.outstanding(agent, events)
             used = totals(events, agent)
-            pending = self.outstanding(agent)
-            effects = []
-            if agent == "A" and self.book.has("A1", "send-intent"):
-                effects.append("external-1")
-            attempt = terminal if self.book.has(terminal, "intent") else agent + "1"
-            settled = self.book.last(attempt, "released")
-            if settled:
-                state = settled["cleanup"]
-            elif (self.live(attempt) and not self.book.has(attempt, "stop-intent")
-                  and not self.book.has(attempt, "terminal-delivery", "observer")):
-                state = "Live"
+            measured = agent != "A"
+            step = int("commit" in first.owner)
+            available = False
+            if agent == "A":
+                try:
+                    used = checkpoint.charged(self.book, events)
+                    measured = True
+                    if step:
+                        self.baseline("A")
+                        checkpoint.restore(self.book)
+                        available = True
+                except (OSError, ValueError):
+                    pass
+            released = current.owner.get("released")
+            if current.confirmed():
+                state = "Confirmed"
+            elif released and released["data"]["cleanup"] == "NotStarted":
+                state = "NotStarted"
             else:
-                state = "Unknown"
-            accepted = self.book.last(terminal, "accepted")
-            step = int(self.book.has(agent + "1", "commit"))
+                state = "Live" if current.live() else "Unknown"
+            accepted = last.owner.get("accepted", {}).get("data")
             lost = None
             if not accepted and state != "NotStarted":
-                if attempt == "A1":
-                    lost = "scratch" if step else "step-1"
+                if current.attempt == "A1" or (step and not available):
+                    lost = "scratch" if available else "step-1"
                 else:
                     lost = "step-2" if agent == "A" else "B-done"
             if accepted:
                 action = "done"
-            elif pending:
-                action = "observe" if state == "Live" else "reconcile " + attempt
+            elif pending or state == "Unknown":
+                action = "observe" if state == "Live" else "reconcile " + current.attempt
             elif state == "NotStarted":
                 action = "review refusal"
-            elif agent == "B" or attempt == "A2":
+            elif agent == "B" or current.attempt == "A2":
                 action = "review result"
+            elif step and not available:
+                action = "quarantine"
             elif reason := self.blocker():
                 action = "hold " + reason
             else:
-                try:
-                    self.baseline("A")
-                    checkpoint.restore(self.book)
-                    action = "request authority"
-                except (OSError, ValueError):
-                    action = "quarantine"
+                action = "request authority"
             left = allowance(used, terminal)
+            effects = ["external-1"] if "send-intent" in first.owner else []
+            journal_bytes = sum(len(encode(e)) + 1 for e in events if e["attempt"][0] == agent)
+            storage = max(0, left["storage_bytes"]) if measured else None
+            if not measured:
+                used["checkpoint_bytes"] = None
             report[agent] = dict(state=state, last_step=step, possible_loss=lost, next=action,
                                  reservations=pending, external=effects, account=used,
-                                 journal_bytes=self.book.size(agent), accepted=accepted,
-                                 remaining=dict(wall_s=used["deadline"] - used["at"],
-                                                cpu_s=left["cpu_s"],
-                                                storage_bytes=left["storage_bytes"],
-                                                stdout_bytes=left["stdout_bytes"],
-                                                stderr_bytes=left["stderr_bytes"]))
+                                 journal_bytes=journal_bytes, accepted=accepted,
+                                 remaining=dict(wall_s=max(0, used["deadline"] - used["at"]),
+                                                cpu_s=max(0, left["cpu_s"]),
+                                                storage_bytes=storage,
+                                                stdout_bytes=max(0, left["stdout_bytes"]),
+                                                stderr_bytes=max(0, left["stderr_bytes"])))
         return report

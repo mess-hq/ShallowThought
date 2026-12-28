@@ -82,11 +82,11 @@ def save(book, case):
                     "disk-full": "storage", "bad-prefix": "unapproved prefix"}
         if str(error) != expected.get(case, cut):
             raise
+        # The first owner sees only the durable prefix, before any post-cut writes.
+        view = Owner(book.root).status()["A"]
         runtime.observe("A1", "interrupted", boundary=str(error))
-        runtime.observe("A1", "checkpoint-size", bytes=checkpoint.size(book.store))
-        # Reopen right at the cut, before reconciliation can change anything.
-        step = Owner(book.root).status()["A"]["last_step"]
-        runtime.observe("A1", "inspection", step=step)
+        runtime.observe("A1", "inspection", step=view["last_step"],
+                        retained=view["account"]["checkpoint_bytes"])
 
 
 def retire_first(book, case):

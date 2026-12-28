@@ -121,7 +121,9 @@ class Audit:
         agent = who[0]
         require(agent not in self.held and len(self.held) < 2, "unsettled reservation")
         budget = self.remaining(agent)
-        require(budget.pop("wall_s") > 10 and budget["cpu_s"] > 0, "no work budget")
+        work = {"A1": 7, "A2": 3, "B1": 30}[who]
+        require(budget.pop("wall_s") >= work + 10 and budget["cpu_s"] >= (9 if who == "A1" else 4),
+                "no work budget")
         budget.update(deadline=60, command_end=min(50, self.now + (5 if who == "A2" else 35)),
                       memory_bytes=2**31, tasks=256)
         self.owner(who, "intent", target=self.identity(who), budget=budget)
@@ -216,16 +218,18 @@ class Audit:
         self.used[who[0]]["stdout_bytes"] += len(output)
         self.usage(who, 7 if who == "A1" else 3)
 
+    def retained(self):
+        return sum(len(data) for files in self.files.values() for data in files.values())
+
     def measure(self):
-        size = sum(len(data) for files in self.files.values() for data in files.values())
+        size = self.retained()
         self.observe("A1", "checkpoint-size", bytes=size)
         self.used["A"]["checkpoint_bytes"] = size
         self.remaining("A")
 
     def interrupted(self, reason):
         self.observe("A1", "interrupted", boundary=reason)
-        self.measure()
-        self.observe("A1", "inspection", step=int(bool(self.committed)))
+        self.observe("A1", "inspection", step=int(bool(self.committed)), retained=self.retained())
 
     def publication(self, cut):
         generation = len(self.committed) + 1
@@ -309,6 +313,8 @@ class Audit:
         self.observe("A1", "recovery", cause="owner-loss")
         self.recovering = True
         require(self.state["A"] == "Live", "unbound stop")
+        if self.used["A"]["checkpoint_bytes"] != self.retained():
+            self.measure()
         self.owner("A1", "stop-intent")
         self.action("A1", "stop")
         self.state["A"] = "Unknown"
@@ -387,7 +393,7 @@ class Audit:
             refusal = "authority"
         elif case == "cancelled":
             refusal = "cancelled"
-        elif self.now >= 50 or not self.remaining("A")["cpu_s"]:
+        elif self.now > 47 or self.remaining("A")["cpu_s"] < 4:
             refusal = "budget"
         if refusal:
             self.owner("A2", "hold", reason=refusal)
@@ -457,7 +463,7 @@ class Audit:
         elif state == "NotStarted":
             action = "review refusal"
         else:
-            lost = "scratch" if step else "step-1"
+            lost = "scratch" if step and self.case not in DAMAGED else "step-1"
             if a == "B":
                 lost = "B-done"
             elif self.entries["step-2"] or self.held.get("A") == "A2":

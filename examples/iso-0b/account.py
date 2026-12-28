@@ -61,10 +61,11 @@ def allowance(used, attempt):
 
 def fits(used, attempt):
     left = allowance(used, attempt)
-    # Fixed fixture sizes include the fresh sentinel and A1's unapproved scratch.
-    need = {"A1": (24, 9), "A2": (20, 16), "B1": (13, 9)}
-    storage, output = need[attempt]
-    return (left["command_end"] > used["at"] and left["cpu_s"] > 0 and left["stderr_bytes"] > 0
+    # Fresh files, output, observed CPU including teardown, and command duration.
+    need = {"A1": (24, 9, 9, 7), "A2": (20, 16, 4, 3), "B1": (13, 9, 4, 30)}
+    storage, output, cpu, duration = need[attempt]
+    return (left["command_end"] >= used["at"] + duration and left["cpu_s"] >= cpu
+            and left["stderr_bytes"] > 0
             and left["stdout_bytes"] >= output and left["storage_bytes"] >= storage
             and used["storage_peak"] <= LIMIT["storage_bytes"]
             and used["memory_bytes"] <= LIMIT["memory_bytes"] and used["tasks"] <= LIMIT["tasks"]

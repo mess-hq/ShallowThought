@@ -86,6 +86,7 @@ class Journal:
         book = cls(root)
         for directory in (book.host, book.work, book.store):
             directory.mkdir(mode=0o700)
+        create_file(book.host / "sequence.lock", b"")
         for agent in "AB":
             for source in SOURCES:
                 create_file(book.path(agent, source), b"")
@@ -106,9 +107,21 @@ class Journal:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
 
-    def events(self):
+    @contextmanager
+    def sequence(self, mode):
+        # A and B can each have an owner. Number allocation and publication
+        # span all six logs. Readers must also see one coherent prefix.
         private_dir(self.root)
         private_dir(self.host)
+        with (self.host / "sequence.lock").open("rb") as handle:
+            fcntl.flock(handle, mode)
+            yield
+
+    def events(self):
+        with self.sequence(fcntl.LOCK_SH):
+            return self._read()
+
+    def _read(self):
         rows = []
         for agent in "AB":
             total = 0
@@ -141,8 +154,12 @@ class Journal:
         return sum(self.path(agent, s).stat().st_size for s in SOURCES)
 
     def record(self, source, attempt, event, *, at=None, **data):
+        with self.sequence(fcntl.LOCK_EX):
+            return self._append(source, attempt, event, at, data)
+
+    def _append(self, source, attempt, event, at, data):
         require(attempt in ATTEMPTS, "unexpected attempt")
-        rows = self.events()
+        rows = self._read()
         now = rows[-1]["t"] if rows else 0
         if at is not None:
             require(type(at) is int and at >= now, "clock moved backwards")

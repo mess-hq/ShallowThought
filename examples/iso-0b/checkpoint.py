@@ -34,6 +34,50 @@ def size(store):
     return total
 
 
+def charged(book, rows):
+    # Account for bytes left by a cut even when no observer had time to journal them.
+    used = totals(rows, "A")
+    used["checkpoint_bytes"] = size(book.store)
+    used["storage_peak"] = max(used["storage_peak"], LIMIT["storage_bytes"] - storage_left(used))
+    return used
+
+
+def reconcile(book):
+    """Capture current retention before cleanup can lower the observed peak."""
+    recorded = totals(book.events(), "A")["checkpoint_bytes"]
+    measured = size(book.store)
+    if recorded != measured:
+        book.record("observer", "A1", "checkpoint-size", bytes=measured)
+
+
+def check_inventory(book, rows, generation):
+    # Only the next approved publication can be left over. Never restore its files.
+    size(book.store)
+    committed = {str(i) for i in range(1, generation + 1)}
+    names = {folder.name for folder in book.store.iterdir()}
+    require(committed <= names, "missing generation")
+    for name in committed:
+        paths = {p.name for p in (book.store / name).iterdir()}
+        require(paths == {"manifest", "progress"}, "unexpected checkpoint files")
+    if names == committed:
+        return
+
+    orphan = generation + 1
+    extra = names - committed
+    require(extra in ({str(orphan)}, {f"stage-{orphan}"}), "unknown generation")
+    proposal = book.last("A1", "approve")["manifest"]
+    require(proposal["generation"] == orphan and proposal["parent"] == commits(rows)[-1]["digest"],
+            "unapproved generation")
+    folder = book.store / next(iter(extra))
+    partial = folder.name.startswith("stage-")
+    inputs = {"progress": FIXTURE["progress"].encode(), "manifest": encode(proposal)}
+    present = {p.name for p in folder.iterdir()}
+    require(present <= inputs.keys() and (partial or present == inputs.keys()), "orphan files")
+    for name in present:
+        data = read_file(folder / name, LIMIT["checkpoint_bytes"])
+        require(inputs[name].startswith(data) if partial else data == inputs[name], "orphan drift")
+
+
 def publish(book, cut=None):
     rows = book.events()
     info = manifest(rows)
@@ -102,11 +146,8 @@ def restore(book):
                  and e["data"]["manifest"]["generation"] == generation)
     expected = manifest(rows[:index])
     require(encode(rows[index]["data"]["manifest"]) == encode(expected), "approval drift")
-    require(size(book.store) == totals(rows, "A")["checkpoint_bytes"], "unaccounted storage")
+    check_inventory(book, rows, generation)
     directory = book.store / str(generation)
-    private_dir(directory)
-    require(sorted(p.name for p in directory.iterdir()) == ["manifest", "progress"],
-            "unexpected checkpoint files")
     metadata = read_file(directory / "manifest", LIMIT["checkpoint_bytes"])
     require(digest(metadata) == current["digest"] and metadata == encode(expected), "manifest drift")
     progress = read_file(directory / "progress", LIMIT["checkpoint_bytes"] - len(metadata))
