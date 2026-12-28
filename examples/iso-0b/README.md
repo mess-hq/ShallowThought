@@ -30,7 +30,7 @@ It requires canonical LF JSON lines, including the observed entries and
 operator view. This checks consistency given a trusted checker. It cannot
 authenticate a host or prove native behavior.
 
-The tests run 53 schedules in 59 case/configuration pairs, including name
+The tests run 55 schedules in 61 case/configuration pairs, including name
 reuse on all five rows. They replay a copy after deleting each source and
 reproduce the five saved records byte for byte. They also exercise competing
 clients, rejected actions, actual sync order, sync failures and 25 edited
@@ -57,9 +57,12 @@ remove / dispatch / release**. Initial launches precede the marker.
 deadline outside all worker trees. Three private logs per assignment hold
 owner decisions, independent observations and every requested action. Their
 combined limit is 64 KiB. A separate file lock serializes the shared
-event number and append. Each new [owner](owner.py) reads disk. Status is
-read-only. The final record shows the last committed step, possible loss,
-held reservations, external effects, remaining upper bounds and next action.
+event number and append. A decision rechecks the journal under this lock
+before acting. An intervening B1 stop blocks A1 deletion. A cancellation
+or lost usage during restore blocks A2 dispatch. Each [owner](owner.py)
+reopens from disk. Status is read-only. The final record shows the last
+committed step, possible loss, held reservations, external effects, remaining
+upper bounds and next action.
 
 Only a proven preflight refusal yields `NotStarted`. Detach preserves work.
 A name-only stop in a deliberate bad control hits B1 and fails replay. An
@@ -68,6 +71,9 @@ generation. After a stop, [ordered receipts](receipts.py) must establish
 leader exit, empty group and helpers, owned storage with no mounts, observed
 removal and final usage. Later liveness invalidates stale cleanup evidence.
 A missing reply or workspace cannot discharge a reservation.
+A late, corrupt or incomplete stream keeps its reservation even if removal
+was confirmed. Charges must be nonnegative integer observations for the
+original identity. An invalid reading leaves the remaining CPU unknown.
 
 [Publication](checkpoint.py) validates `A\nstep-1\n` and writes only
 `step-1\n` plus a manifest bound to the assignment, source, generation,
@@ -85,7 +91,8 @@ and next step. Admission rechecks cancellation, effects, usage and time
 under a host lock. The reservation precedes dispatch. An intent alone can
 mean work happened, so repeated requests never retry it. A2 gets only
 read-only seed and progress. Independent entry observations count one
-execution of each A step. Complete streams and exit 0 yield exactly
+execution of each A step. A second step-one entry blocks acceptance.
+Complete streams and exit 0 yield exactly
 `A\nstep-1\nstep-2\n` and `B\nB-done\n`. Late A1 claims cannot win.
 
 ## What was measured

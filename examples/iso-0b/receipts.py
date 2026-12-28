@@ -1,6 +1,6 @@
 """Current stop, cleanup and settlement evidence for one immutable attempt."""
 
-from journal import encode
+from journal import FIXTURE, encode
 
 
 class Receipts:
@@ -8,6 +8,8 @@ class Receipts:
         self.owner = {}
         self.observer = {}
         self.execution = []
+        self.charges = []
+        self.valid_usage = True
         for row in rows:
             if row["attempt"] != attempt:
                 continue
@@ -16,10 +18,23 @@ class Receipts:
                 self.owner[key] = row
             elif row["source"] == "observer":
                 self.observer[key] = row
+                if key == "usage":
+                    self.add_usage(row["data"])
                 if key in ("entry", "capture", "leader-exit"):
                     self.execution.append(row)
         self.intent = self.owner.get("intent", {}).get("data")
         self.attempt = attempt
+
+    def add_usage(self, data):
+        # A later good reading cannot repair an earlier gap or refund spent CPU.
+        target = self.owner.get("intent", {}).get("data", {}).get("target")
+        fields = ("cpu_s", "peak_bytes", "tasks")
+        if (target and encode(data.get("identity")) == encode(target)
+                and type(data.get("final")) is bool
+                and all(type(data.get(k)) is int and data[k] >= 0 for k in fields)):
+            self.charges.append(data)
+        else:
+            self.valid_usage = False
 
     def when(self, kind):
         return self.observer[kind]["n"] if kind in self.observer else -1
@@ -61,13 +76,22 @@ class Receipts:
                 and self.when("reclaimable") < self.decision("remove-intent") < self.when("removed"))
 
     def final_usage(self):
-        return (self.terminated() and "usage-lost" not in self.observer
+        return (self.valid_usage and self.terminated() and "usage-lost" not in self.observer
                 and self.matches("usage", final=True) and self.when("group-empty") < self.when("usage"))
 
     def confirmed(self):
-        return (self.removed() and self.final_usage() and "send-intent" not in self.owner
+        return (self.removed() and self.final_usage() and self.output_proven()
+                and "send-intent" not in self.owner
                 and max(self.when("removed"), self.when("usage")) < self.decision("release-intent")
                 < self.decision("released") and self.owner["released"]["data"]["cleanup"] == "Confirmed")
+
+    def output_proven(self):
+        expected = FIXTURE["seeds"][self.attempt[0]]
+        expected += "B-done\n" if self.attempt == "B1" else FIXTURE["progress"]
+        if self.attempt == "A2":
+            expected += "step-2\n"
+        capture = dict(stdout=expected, stderr="", complete=True)
+        return self.step_proven() and encode(self.seen("capture")) == encode(capture)
 
     def step_proven(self):
         # Exit may arrive before the last stream bytes. Neither can stand in for entry.

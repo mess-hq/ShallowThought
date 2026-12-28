@@ -273,6 +273,10 @@ class CopiedRecords(unittest.TestCase):
                     if case == "no-authority":
                         self.assertEqual((a["last_step"], a["possible_loss"], a["next"]),
                                          (1, "scratch", "request authority"))
+                    if case in ("truncated", "corrupt-output", "late-output"):
+                        self.assertEqual(replay.actions, dict(stop=1, remove=3, dispatch=1, release=2))
+                        self.assertEqual(a["reservations"], ["A2"])
+                        self.assertEqual(a["next"], "reconcile A2")
                     if case == "reused":
                         self.assertEqual(replay.actions, {})
                         self.assertEqual(expected["A"]["reservations"], ["A1"])

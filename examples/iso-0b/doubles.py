@@ -27,7 +27,7 @@ class Double:
     @cached_property
     def plan(self):
         # A competing client must acquire its lock before the first journal read.
-        return self.book.last("A1", "freeze")
+        return self.book.plan("A")
 
     @property
     def row(self):

@@ -7,6 +7,7 @@ import os
 import stat
 from contextlib import contextmanager
 from pathlib import Path
+from threading import local
 
 
 def digest(data):
@@ -30,6 +31,10 @@ FIXTURE = json.loads(FIXTURE_BYTES)
 LIMIT = FIXTURE["limits"]
 SOURCES = ("owner", "observer", "action")
 ATTEMPTS = ("A1", "B1", "A2")
+
+
+class Changed(Exception):
+    """A decision lost its journal prefix before taking effect."""
 
 
 class Full(Exception):
@@ -74,6 +79,7 @@ def frozen(agent, row):
 
 class Journal:
     def __init__(self, root):
+        self._writer = local()
         self.root = root
         self.host = root / "host"
         self.work = root / "work"
@@ -111,11 +117,31 @@ class Journal:
     def sequence(self, mode):
         # A and B can each have an owner. Number allocation and publication
         # span all six logs. Readers must also see one coherent prefix.
+        # Nested reads and records by a guarded action share its exclusive lock.
+        if getattr(self._writer, "active", False):
+            yield
+            return
         private_dir(self.root)
         private_dir(self.host)
         with (self.host / "sequence.lock").open("rb") as handle:
             fcntl.flock(handle, mode)
             yield
+
+    @contextmanager
+    def guard(self, rows, agent=None):
+        """Validate the read prefix and hold the sequence through the simulated effect."""
+        with self.sequence(fcntl.LOCK_EX):
+            current = self._read()
+            # Only independent writes at the same virtual time can commute.
+            if (current[:len(rows)] != rows or current[-1]["t"] != rows[-1]["t"]
+                    or any(not agent or e["attempt"][0] == agent for e in current[len(rows):])):
+                raise Changed
+            previous = getattr(self._writer, "active", False)
+            self._writer.active = True
+            try:
+                yield
+            finally:
+                self._writer.active = previous
 
     def events(self):
         with self.sequence(fcntl.LOCK_SH):
@@ -142,6 +168,10 @@ class Journal:
             previous = event["t"]
         return rows
 
+    def plan(self, agent):
+        return next(row["data"] for row in self.events() if row["source"] == "owner"
+                    and row["attempt"] == agent + "1" and row["event"] == "freeze")
+
     def last(self, attempt, kind, source="owner"):
         return next((e["data"] for e in reversed(self.events()) if e["attempt"] == attempt
                      and e["event"] == kind and e["source"] == source), None)
@@ -153,8 +183,9 @@ class Journal:
     def size(self, agent):
         return sum(self.path(agent, s).stat().st_size for s in SOURCES)
 
-    def record(self, source, attempt, event, *, at=None, **data):
-        with self.sequence(fcntl.LOCK_EX):
+    def record(self, source, attempt, event, *, at=None, prior=None, **data):
+        lock = self.sequence(fcntl.LOCK_EX) if prior is None else self.guard(prior, attempt[0])
+        with lock:
             return self._append(source, attempt, event, at, data)
 
     def _append(self, source, attempt, event, at, data):

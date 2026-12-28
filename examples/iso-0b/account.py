@@ -1,26 +1,33 @@
 """Charge observations over the entire assignment, including staging and teardown."""
 
 from journal import FIXTURE, LIMIT, require
+from receipts import Receipts
 
 
 def totals(events, agent):
     cpu = memory = tasks = stdout = stderr = work = removed = restored = retained = other = 0
     # Keep the entire journal allowance available, including space for cleanup.
     peak = LIMIT["journal_bytes"]
-    deadline = None
+    # Only the original owner freeze establishes the clock for this assignment.
+    deadline = next(e["data"]["deadline"] for e in events if e["source"] == "owner"
+                    and e["attempt"] == agent + "1" and e["event"] == "freeze")
+    require(deadline == LIMIT["wall_s"], "changed deadline")
+    invalid = {}
+    for attempt in (("A1", "A2") if agent == "A" else ("B1",)):
+        receipts = Receipts(events, attempt)
+        if not receipts.valid_usage:
+            invalid["invalid_usage"] = True
+        for charge in receipts.charges:
+            cpu += charge["cpu_s"]
+            memory = max(memory, charge["peak_bytes"])
+            tasks = max(tasks, charge["tasks"])
     for e in events:
         if e["attempt"][0] != agent:
             continue
         kind, data = e["event"], e["data"]
-        if kind == "freeze":
-            deadline = data["deadline"]
         if e["source"] != "observer":
             continue
-        if kind == "usage":
-            cpu += data["cpu_s"]
-            memory = max(memory, data["peak_bytes"])
-            tasks = max(tasks, data["tasks"])
-        elif kind == "capture":
+        if kind == "capture":
             stdout += len(data["stdout"].encode())
             stderr += len(data["stderr"].encode())
         elif kind == "staged":
@@ -41,7 +48,7 @@ def totals(events, agent):
     return dict(deadline=deadline, at=events[-1]["t"], cpu_s=cpu, memory_bytes=memory,
                 tasks=tasks, stdout_bytes=stdout, stderr_bytes=stderr, workspace_bytes=work,
                 removed_bytes=removed, restored_bytes=restored, checkpoint_bytes=retained,
-                other_bytes=other, storage_peak=peak)
+                other_bytes=other, storage_peak=peak, **invalid)
 
 
 def storage_left(used):
@@ -64,7 +71,8 @@ def fits(used, attempt):
     # Fresh files, output, observed CPU including teardown, and command duration.
     need = {"A1": (24, 9, 9, 7), "A2": (20, 16, 4, 3), "B1": (13, 9, 4, 30)}
     storage, output, cpu, duration = need[attempt]
-    return (left["command_end"] >= used["at"] + duration and left["cpu_s"] >= cpu
+    return (not used.get("invalid_usage")
+            and left["command_end"] >= used["at"] + duration and left["cpu_s"] >= cpu
             and left["stderr_bytes"] > 0
             and left["stdout_bytes"] >= output and left["storage_bytes"] >= storage
             and used["storage_peak"] <= LIMIT["storage_bytes"]
@@ -73,6 +81,7 @@ def fits(used, attempt):
 
 
 def checked(used):
+    require(not used.get("invalid_usage"), "invalid usage")
     for field in ("cpu_s", "memory_bytes", "tasks", "stdout_bytes", "stderr_bytes",
                   "checkpoint_bytes"):
         require(0 <= used[field] <= LIMIT[field], "charge out of bounds")

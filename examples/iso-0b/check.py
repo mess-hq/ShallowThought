@@ -22,6 +22,7 @@ CASES = START | CUTS | DAMAGED | DENIED.keys() | {
     "foreign-storage", "removal-lost", "usage-lost", "delivery-lost", "no-authority",
     "wrong-authority", "expired", "cancelled", "cpu-spent", "intent-only", "cancel-at-dispatch",
     "expire-at-dispatch", "usage-at-dispatch", "dispatch-lost", "success", "competing-ab",
+    "corrupt-output", "late-output",
     "competing-ba", "late-first", "late-last", "exit-first", "missing-exit", "truncated", "bad-exit",
 }
 PROGRESS = b"step-1\n"
@@ -73,6 +74,8 @@ class Audit:
         self.committed = []
         self.state = {}
         self.held = {}
+        self.ends = {}
+        self.complete = {}
         self.accepted = {}
         self.used = {a: dict(deadline=60, cpu_s=0, memory_bytes=0, tasks=0, stdout_bytes=0,
                              stderr_bytes=0, workspace_bytes=0, removed_bytes=0, restored_bytes=0,
@@ -128,6 +131,7 @@ class Audit:
                       memory_bytes=2**31, tasks=256)
         self.owner(who, "intent", target=self.identity(who), budget=budget)
         self.held[agent] = who
+        self.ends[who] = budget["command_end"]
         self.state[agent] = "Unknown"
         return budget
 
@@ -211,10 +215,11 @@ class Audit:
         if self.case == "exit-first" and who == "A2":
             self.observe(who, "leader-exit", code=0, identity=self.identity(who))
         output = OUTPUT[who]
-        if self.case == "bad-prefix":
+        if self.case == "bad-prefix" or (who == "A2" and self.case == "corrupt-output"):
             output = output[:-1] + "!"
-        self.observe(who, "capture", stdout=output, stderr="",
-                     complete=not (who == "A2" and self.case == "truncated"))
+        full = not (who == "A2" and self.case == "truncated")
+        self.observe(who, "capture", stdout=output, stderr="", complete=full)
+        self.complete[who] = full and output == OUTPUT[who] and self.now <= self.ends[who]
         self.used[who[0]]["stdout_bytes"] += len(output)
         self.usage(who, 7 if who == "A1" else 3)
 
@@ -304,6 +309,8 @@ class Audit:
         used["workspace_bytes"] = 0
         if self.case in ("usage-lost", "delivery-lost"):
             self.owner(who, "hold", reason=self.case.split("-")[0])
+        elif not self.complete[who]:
+            self.owner(who, "hold", reason="incomplete")
         else:
             self.release(who, "Confirmed")
 
@@ -434,7 +441,7 @@ class Audit:
             self.usage(who, 1, final=True)
             self.remove(who)
         self.observe(who, "terminal-delivery")
-        if case in ("missing-exit", "bad-exit", "truncated"):
+        if who[0] in self.held or case == "bad-exit":
             self.owner(who, "hold", reason="incomplete")
         else:
             result = sha(OUTPUT[who].encode())
@@ -447,7 +454,7 @@ class Audit:
                 self.observe("A1", "late-result", claim="complete")
                 self.owner("A1", "hold", reason="superseded")
             if first:
-                self.finish("A2", 12)
+                self.finish("A2", 15 if self.case == "late-output" else 12)
         self.finish("B1", 30)
         if "A" in self.accepted:
             for _ in range(2):

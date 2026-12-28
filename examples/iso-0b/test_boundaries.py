@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import checkpoint
+import owner as owner_module
 from doubles import Double
 from journal import Journal
 from owner import Owner
@@ -211,6 +212,192 @@ class Boundaries(unittest.TestCase):
             self.assertIsNotNone(status[agent]["accepted"])
             self.assertEqual(deliver(attempt), "duplicate")
         self.assertEqual(sum(e["event"] == "accepted" for e in self.book.events()), 2)
+
+    def test_bad_capture_or_command_expiry_retains_reservation(self):
+        for attempt in ("A1", "A2", "B1"):
+            for case in ("corrupt", "truncated", "late", "timely"):
+                if attempt == "A1" and case in ("corrupt", "truncated"):
+                    continue  # The first capture was already approved at setup.
+                with self.subTest(attempt=attempt, case=case):
+                    self.setup_pair()
+                    d = self.runtime
+                    owner = Owner(self.root)
+                    if attempt == "A1":
+                        d.witness("before")
+                        owner.retire(attempt)
+                    else:
+                        retire_first(self.book, "success")
+                        if attempt == "A2":
+                            requests(self.book, "success")
+                        d.enter(attempt)
+                    end = self.book.last(attempt, "intent")["budget"]["command_end"]
+                    now = end + int(case == "late")
+                    if attempt != "A1":
+                        d.capture(attempt, now, corrupt=case == "corrupt", complete=case != "truncated")
+                    d.exit(attempt, None if attempt == "A1" else 0, now)
+                    d.empty(attempt)
+                    d.storage(attempt)
+                    d.usage(attempt, 2, final=True, at=now + 1)
+                    owner.retire(attempt)
+                    if attempt != "A1":
+                        owner.terminal(attempt)
+                    ok = case == "timely"
+                    self.assertTrue(self.book.has(attempt, "removed", "observer"))
+                    self.assertEqual(self.actions(attempt, "release"), int(ok))
+                    self.assertEqual(owner.outstanding(attempt[0]), [] if ok else [attempt])
+                    self.assertEqual(self.book.has(attempt, "accepted"), ok and attempt != "A1")
+
+    def test_every_usage_delta_is_nonnegative_and_bound(self):
+        for invalid in ({"cpu_s": -7}, {"cpu_s": True}, {"cpu_s": 1.5},
+                        {"tasks": -1}, {"peak_bytes": False}, {"identity": None}):
+            for final in (False, True):
+                with self.subTest(invalid=invalid, final=final):
+                    self.setup_pair()
+                    d = self.runtime
+                    d.witness("before")
+                    Owner(self.root).retire("A1")
+                    d.exit("A1", None, 8)
+                    d.empty("A1")
+                    usage = dict(cpu_s=2, peak_bytes=128, tasks=3, final=final,
+                                 identity=d.identity("A1"))
+                    usage.update(invalid)
+                    if usage["identity"] is None:
+                        usage["identity"] = d.identity("B1")
+                    d.observe("A1", "usage", **usage)
+                    if not final:
+                        d.usage("A1", 2, final=True)
+                    d.storage("A1")
+                    Owner(self.root).retire("A1")
+                    d.witness("after")
+                    self.assertFalse(requests(self.book, "success")[1])
+                    self.assertEqual(self.actions("A1", "release"), 0)
+                    self.assertEqual(self.actions("A2", "dispatch"), 0)
+                    a = Owner(self.root).status()["A"]
+                    self.assertEqual(a["reservations"], ["A1"])
+                    self.assertEqual(a["account"]["cpu_s"], 7 if final else 9)
+                    self.assertIsNone(a["remaining"]["cpu_s"])
+
+    def test_later_records_cannot_move_the_frozen_deadline(self):
+        for source in ("observer", "action", "owner"):
+            with self.subTest(source=source):
+                self.setup_pair()
+                retire_first(self.book, "success")
+                finish(self.book, "B1", "success")
+                self.runtime.observe("A1", "clock", at=60)
+                plan = self.book.last("A1", "freeze") | {"deadline": 120}
+                self.book.record(source, "A1", "freeze", **plan)
+                a = Owner(self.root).status()["A"]
+                self.assertEqual((a["account"]["deadline"], a["remaining"]["wall_s"]), (60, 0))
+                self.assertEqual(a["next"], "hold budget")
+                self.assertFalse(requests(self.book, "success")[1])
+                self.assertFalse(self.book.has("A2", "intent"))
+                self.assertEqual(self.actions("A2", "dispatch"), 0)
+
+    def test_delayed_entry_invalidates_execution_proof_but_a_claim_does_not(self):
+        for event in ("entry", "late-result"):
+            for phase in ("before-release", "after-release"):
+                with self.subTest(event=event, phase=phase):
+                    self.setup_pair()
+                    retire_first(self.book, "success")
+                    requests(self.book, "success")
+                    if phase == "before-release":
+                        self.runtime.observe("A1", event, step="step-1")
+                        finish(self.book, "A2", "success")
+                    else:
+                        with patch.object(Owner, "terminal", return_value="deferred"):
+                            finish(self.book, "A2", "success")
+                        self.assertEqual(self.actions("A2", "release"), 1)
+                        self.runtime.observe("A1", event, step="step-1")
+                        Owner(self.root).terminal("A2")
+                    self.assertEqual(self.book.has("A2", "accepted"), event == "late-result")
+
+    def test_lost_provider_reply_never_retries_or_refunds(self):
+        self.setup_pair()
+        Owner(self.root).provider()
+        with self.assertRaisesRegex(ValueError, "no retry"):
+            Owner(self.root).provider()
+        retire_first(self.book, "success")
+        for _ in range(2):
+            self.assertFalse(requests(self.book, "success")[1])
+            a = Owner(self.root).status()["A"]
+            self.assertEqual(a["external"], ["external-1"])
+            self.assertEqual(a["reservations"], ["A1"])
+            self.assertEqual(a["remaining"]["cpu_s"], 21)
+        self.assertEqual(self.actions("A1", "send"), 1)
+        self.assertEqual(self.actions("A1", "release"), 0)
+        self.assertEqual(self.actions("A2", "dispatch"), 0)
+
+    def interleave(self, module, function, operation, change):
+        # Stop exactly after validation has started, while the old prefix is in use.
+        reached, resume = threading.Event(), threading.Event()
+        original = getattr(module, function)
+
+        def pause(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if (not reached.is_set()
+                    and (function != "restore" or self.book.has("A2", "intent"))):
+                reached.set()
+                self.assertTrue(resume.wait(10))
+            return result
+
+        with patch.object(module, function, pause), ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(operation)
+            try:
+                self.assertTrue(reached.wait(10))
+                change()
+            finally:
+                resume.set()
+            return pending.result()
+
+    def test_sibling_stop_during_inventory_vetoes_deletion(self):
+        self.setup_pair()
+        d = self.runtime
+        d.witness("before")
+        Owner(self.root).retire("A1")
+        d.exit("A1", None, 8)
+        d.empty("A1")
+        d.usage("A1", 2, final=True, at=9)
+        d.storage("A1")
+        self.interleave(Double, "owned_bytes", lambda: Owner(self.root).retire("A1"),
+                        lambda: Owner(self.root).retire("B1"))
+        self.assertEqual(self.actions("B1", "stop"), 1)
+        self.assertEqual(self.actions("A1", "remove"), 0)
+        self.assertEqual(self.actions("A1", "release"), 0)
+        self.assertTrue((self.book.work / "A1").is_dir())
+
+    def test_new_observation_during_final_restore_vetoes_dispatch(self):
+        for event in ("cancel", "usage-lost", "unrelated"):
+            with self.subTest(event=event):
+                self.setup_pair()
+                retire_first(self.book, "success")
+                self.interleave(checkpoint, "restore", lambda: requests(self.book, "success"),
+                                lambda: self.runtime.observe("B1" if event == "unrelated" else "A1",
+                                                             event))
+                self.assertEqual(self.actions("A2", "dispatch"), int(event == "unrelated"))
+                self.assertEqual(Owner(self.root).outstanding("A"), ["A2"])
+                self.assertFalse(requests(self.book, "success")[1])
+
+    def test_usage_loss_during_settlement_check_vetoes_release_or_acceptance(self):
+        for phase in ("release", "acceptance"):
+            with self.subTest(phase=phase):
+                self.setup_pair()
+                retire_first(self.book, "success")
+                requests(self.book, "success")
+                d = self.runtime
+                d.enter("A2")
+                d.capture("A2", 12)
+                d.exit("A2", 0, 12)
+                d.empty("A2")
+                d.storage("A2")
+                d.usage("A2", 4, final=True, at=13)
+                owner = Owner(self.root)
+                if phase == "acceptance":
+                    owner.retire("A2")
+                operation = owner.terminal if phase == "acceptance" else owner.retire
+                self.interleave(owner_module, "checked", lambda: operation("A2"),
+                                lambda: d.observe("A2", "usage-lost"))
+                self.assertEqual(self.actions("A2", "release"), int(phase == "acceptance"))
+                self.assertFalse(self.book.has("A2", "accepted"))
 
 
 if __name__ == "__main__":

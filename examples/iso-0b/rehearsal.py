@@ -22,7 +22,7 @@ PROGRESS = ("bad-prefix", "journal-full", "disk-full", "interrupted-update", "ch
 ADMISSION = ("no-authority", "wrong-authority", "expired", "cancelled", "cpu-spent", "intent-only",
              "cancel-at-dispatch", "expire-at-dispatch", "usage-at-dispatch", "dispatch-lost")
 RESULT = ("success", "competing-ab", "competing-ba", "late-first", "late-last", "exit-first",
-          "missing-exit", "truncated", "bad-exit")
+          "missing-exit", "truncated", "bad-exit", "corrupt-output", "late-output")
 CASES = START + CUTS + PROOF + PROGRESS + ADMISSION + RESULT
 SAMPLES = (("reused", "msb-mac"), ("reused", "tokimo-ch"), ("success", "msb-mac"),
            ("delivery-lost", "tokimo-ch"), ("lost-ack", "tokimo-ch"))
@@ -183,10 +183,12 @@ def requests(book, case):
 def finish(book, attempt, case):
     runtime = Double(book)
     when = 12 if attempt == "A2" else 30
+    if case == "late-output":
+        when = book.last(attempt, "intent")["budget"]["command_end"] + 1
     runtime.enter(attempt)
     if case == "exit-first":
         runtime.exit(attempt, 0, when)
-    runtime.capture(attempt, when, complete=case != "truncated")
+    runtime.capture(attempt, when, complete=case != "truncated", corrupt=case == "corrupt-output")
     runtime.usage(attempt, 3)
     if case not in ("exit-first", "missing-exit"):
         runtime.exit(attempt, 1 if case == "bad-exit" else 0, when)
@@ -243,7 +245,7 @@ def snapshot(book):
 
 
 def export(book):
-    start = book.last("A1", "freeze")
+    start = book.plan("A")
     header = dict(schema="iso-0b/record/1", fixture=FIXTURE_SHA, case=start["case"],
                   configuration=start["configuration"], files="temporary", runtime="simulated",
                   provider="simulated", starts=0, physical_bytes=None, latency_ms=None)
