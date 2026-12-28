@@ -23,6 +23,25 @@ const INPUT: &str = r#"{"n":0}"#;
 const ANSWER: &[u8] = br#"{"checks":[{"name":"positive","status":"fails","observations":["n"]}]}"#;
 const WRONG: &[u8] = br#"{"checks":[{"name":"positive","status":"holds","observations":["n"]}]}"#;
 
+#[test]
+fn stdout_floor_counts_json_escapes_utf8_and_only_the_required_envelope() {
+    let declaration = r#"{"version":1,"checks":[{"name":"µ\"s"},{"name":"a\\b"}]}"#;
+    let shared = Format::SharedV1 {
+        fields: vec!["value".into()],
+    };
+    let bare = r#"{"checks":[{"name":"µ\"s"},{"name":"a\\b"}]}"#;
+    let versioned = r#"{"version":1,"checks":[{"name":"µ\"s"},{"name":"a\\b"}]}"#;
+    assert_eq!(
+        stdout_floor(declaration, &shared).unwrap(),
+        bare.len() as u64
+    );
+    assert_eq!(
+        stdout_floor(declaration, &Format::QuantitiesV1).unwrap(),
+        versioned.len() as u64
+    );
+    assert!(stdout_floor(r#"{"version":2,"checks":[{"name":"x"}]}"#, &shared).is_err());
+}
+
 fn positive(value: u64) -> NonZeroU64 {
     NonZeroU64::new(value).unwrap()
 }

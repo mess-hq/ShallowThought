@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::*;
 use owner::Ticket;
 
-fn pause_at(
+pub(super) fn pause_at(
     owner: &Owner<'_>,
     ticket: &Ticket,
     double: &mut Double,
@@ -182,58 +182,104 @@ fn owner_loss_preserves_the_prefix_and_never_fills_in_a_missing_receipt() {
         (Point::Delivery(2), 3, 2, true),
         (Point::Publication, 6, 6, false),
     ] {
-        let home = Home::new(ENDPOINTS);
-        let lab = &home.lab;
-        let consent = home.consent();
-        let rival = lab.request(&lab.elsewhere()).unwrap();
-        let owner = home.owner();
-        let ticket = owner.admit(&consent).unwrap();
-        let mut double = simulated_runner();
-        let interrupted = owner.drive(&ticket, &mut double, |here| {
-            if point == here {
-                Err(Failure::Interrupted)
-            } else {
-                Ok(())
-            }
-        });
-        assert!(matches!(interrupted, Err(Failure::Interrupted)));
-        assert_eq!(double.calls.len(), sent);
-        drop(owner);
-        let before = reopen(&lab.home, &ticket.preparation, &ticket.id).unwrap();
-        assert!(before.state.end.is_none() && before.result.is_none());
-        let prefix = json!(before.state.intents);
+        interrupted(
+            Home::new(ENDPOINTS),
+            simulated_runner(),
+            point,
+            sent,
+            received,
+            held,
+        );
+    }
+}
 
-        for _ in 0..2 {
-            let successor = home.owner();
-            let read = reopen(&lab.home, &ticket.preparation, &ticket.id).unwrap();
-            assert!(
-                read.report()
-                    .contains(&format!("No verdict · {received} receipts"))
-            );
-            assert_eq!(read.state.end, Some(End::Lost));
-            assert_eq!(json!(read.state.intents), prefix);
-            assert_eq!(read.state.held(), held);
-            assert_eq!(home.counts(), (1, 6, i64::from(held)));
-            assert_eq!(idle(&lab.db()).unwrap(), !held);
+#[test]
+fn simulated_sweep_recovery() {
+    for (point, sent, received, held) in [
+        (Point::BeforeIntent(0), 0, 0, false),
+        (Point::Intent(2), 2, 2, true),
+        (Point::Delivery(2), 3, 2, true),
+        (Point::Publication, 18, 18, false),
+    ] {
+        interrupted(
+            sweep::home(LAST),
+            sweep::runner(),
+            point,
+            sent,
+            received,
+            held,
+        );
+    }
+}
 
-            if held {
-                assert!(lab.propose(&rival).is_err());
-                assert!(home.preview().is_err());
-            }
+fn interrupted(
+    home: Home,
+    mut double: Double,
+    point: Point,
+    sent: usize,
+    received: usize,
+    held: bool,
+) {
+    let lab = &home.lab;
+    let reservations = home.preview().unwrap().assignment.attempts().count();
+    let consent = home.consent();
+    let rival = lab.request(&lab.elsewhere()).unwrap();
+    let owner = home.owner();
+    let ticket = owner.admit(&consent).unwrap();
 
-            if matches!(point, Point::Delivery(_)) {
-                let last = double.calls.last().unwrap();
-                assert!(
-                    successor
-                        .receive(&ticket, last, double.last.as_ref().unwrap())
-                        .is_err()
-                );
-            }
-
-            assert!(successor.admit(&consent).is_err());
-            assert!(successor.drive(&ticket, &mut double, |_| Ok(())).is_err());
-            assert_eq!(double.calls.len(), sent);
+    let interrupted = owner.drive(&ticket, &mut double, |here| {
+        if point == here {
+            Err(Failure::Interrupted)
+        } else {
+            Ok(())
         }
+    });
+    assert!(matches!(interrupted, Err(Failure::Interrupted)));
+    assert_eq!(double.calls.len(), sent);
+    println!(
+        "SIMULATION ONLY · {point:?} · before recovery · 1 grant · {reservations} reserved · {sent} dispatched · {received} receipts"
+    );
+    drop(owner);
+    let before = reopen(&lab.home, &ticket.preparation, &ticket.id).unwrap();
+    assert!(before.state.end.is_none() && before.result.is_none());
+    let prefix = json!(before.state.intents);
+
+    for restart in 1..=2 {
+        let successor = home.owner();
+        let read = reopen(&lab.home, &ticket.preparation, &ticket.id).unwrap();
+        assert!(
+            read.report()
+                .contains(&format!("No verdict · {received} receipts"))
+        );
+        assert_eq!(read.state.end, Some(End::Lost));
+        assert_eq!(json!(read.state.intents), prefix);
+        assert_eq!(read.state.held(), held);
+        assert_eq!(home.counts(), (1, reservations as i64, i64::from(held)));
+        let unused = reservations - received - usize::from(held);
+        assert_eq!(read.state.intents.len(), reservations - unused);
+        assert!(read.report().contains(&format!("{unused} unused")));
+        println!(
+            "SIMULATION ONLY · cold restart {restart} · 1 grant · {sent} dispatched · 0 new · {received} receipts · {unused} unused · slot held = {held}"
+        );
+        assert_eq!(idle(&lab.db()).unwrap(), !held);
+
+        if held {
+            assert!(lab.propose(&rival).is_err());
+            assert!(home.preview().is_err());
+        }
+
+        if matches!(point, Point::Delivery(_)) {
+            let last = double.calls.last().unwrap();
+            assert!(
+                successor
+                    .receive(&ticket, last, double.last.as_ref().unwrap())
+                    .is_err()
+            );
+        }
+
+        assert!(successor.admit(&consent).is_err());
+        assert!(successor.drive(&ticket, &mut double, |_| Ok(())).is_err());
+        assert_eq!(double.calls.len(), sent);
     }
 }
 

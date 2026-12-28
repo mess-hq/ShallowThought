@@ -687,53 +687,107 @@ exercises both receipt boundaries and reopens damaged copies as well.
 
 ### Simulate qualification offline
 
-Only [library tests](../src/experiment/planning/review/evaluator/tests/qualification.rs)
-associate two particular reversal submissions with reviewed source bytes,
-plan, contract, guide and response format. Each simulation requires both
-a verified v2 reversal preparation and an independent pinned fixture
-association for that submission. A v1 record or the public binding alone
-cannot authorize even this simulation. The release has no corresponding
-grant, command, storage or service request. To see the two simulations, run
+**SIMULATION ONLY.** The [library assessment](../src/experiment/planning/review/evaluator/qualification.rs)
+behind [`evaluator checks`](questions.md#inspect-evaluator-checks) also
+selects a preparation for the grant preview. The release can verify an
+approval, the counted draft and the author's public contract. It has no
+private assignment for the submission and no reviewed execution path.
+Neither a command nor a service request can issue or save a grant for
+later use. No user database migration is needed.
+
+Only the [tests](../src/experiment/planning/review/evaluator/tests/qualification.rs)
+supply the association, capability, scripted terminal and double. In
+each new home the host selects a pinned program and private suite
+independently of the reply. It binds them to that proposal, preparation
+and submission. The author receives the same v2 declaration, guide and
+response format as in normal preparation. The source stays text.
+A generic v1 request, changed interface or generated answer key cannot
+substitute for this binding, even with identical source or 4/4 agreement.
+
+With the locked crates cached, run from the repository root. The first
+command prints the terms, judgments and recovery counts. The second
+checks the historical sizes independently of the simulation.
 
 ```sh
-cargo test --locked --lib simulated_reversal_transcript -- --nocapture
+cargo test --locked --offline --lib evaluator::tests::qualification -- --nocapture --test-threads 1
+cargo test --locked --offline --lib sweep_stdout -- --nocapture
 ```
 
-1. **Preview.** The scripted person sees the decision, draft, constraints,
-   open permissions, review requirement and maximum cost. Inspection shows
-   the complete terms and rotates the code. No transaction spans a prompt.
-   Only the fresh code confirms one simulation, with one build and up to
-   five trials, no retries, no model calls and no project operations. The
-   confirmation keeps the original preview digest separately. A saved
-   record or a refreshed preview cannot supply that confirmation.
-2. **Admit.** In an immediate transaction on the disposable
-   `drafts.sqlite3`, the owner reloads the review, derives `handoff()` and
-   verifies the latest timely draft. It rebuilds the exact terms, including
-   the last qualification state, submission, frozen assignment, runner and
-   limits. A free shared slot, time remaining and no cancellation are
-   required. Consumption, owner, slot, budget, manifest and all six attempt
-   IDs commit together. Disconnecting or losing the acknowledgment leaves
-   the owner in charge.
-3. **Dispatch.** The owner rechecks authority, terms and remaining budget
-   before each intent, on receipt and before publishing. An intent commit
-   is the first point at which an effect is possible. Withdrawal before it
-   prevents dispatch. After it, a reply may arrive and stays in history.
-   No further attempt or current verdict follows. The double receives only
-   execution metadata and the assigned input, outside the transaction.
-4. **Recover.** A successor holding the home lock marks unfinished work
-   lost. An intent without a receipt or a receipt reporting unknown cleanup
-   keeps the slot blocked, even after withdrawal or expiry. No attempt is
-   retried. The verified prefix survives, even when no verdict is possible.
-   Reopening by preparation and grant verifies the retained v1 records
-   against the frozen manifest and the v2 bundle digest saved at settlement.
-   No current suite or running service participates in replay.
+| SIMULATION ONLY · one grant per row and order | Matched | Logical dispatches | After two cold reads |
+| --- | ---: | ---: | ---: |
+| Sweep `corrected` | 17/17 | 1 build + 17 trials | 18 total |
+| Sweep `last_row_wins` | 15/17 | 1 build + 17 trials | 18 total |
+| Reversal `corrected` | 5/5 | 1 build + 5 trials | 6 total |
+| Reversal `endpoints_only` | 4/5 | 1 build + 5 trials | 6 total |
 
-The corrected simulation matches 5/5. The endpoints-only simulation
-matches 4/5. In the failing case, `o1` is `[1,2,3,4]` and `o2` is
-`[4,2,3,1]`. The middle stayed put, so `reversal_valid` must be `fails`.
-The simulated reply says `holds`. Each simulation records six dispatches
-before restart and six total after two cold reads. These judgments describe
-fixed simulated replies only. No source was compiled or run.
+The two assignment orders use separate approvals and fresh attempt IDs.
+[The Sweep example](../examples/planning/evaluator-92/#the-lost-scan)
+shows both wrong replies. In reversal, `[1,2,3,4]` became `[4,2,3,1]`.
+The middle stayed put. The endpoints-only reply says `reversal_valid`
+holds where it must fail. A full match covers only the supplied replies
+on those inputs. Nothing here qualifies a program, waives review or
+authorizes an experiment.
+
+1. **Preview.** The person sees the constraints, open permissions, review
+   requirement, whole-phase limits and maximum work. Inspection shows
+   all [terms](../src/experiment/planning/review/evaluator/qualification/terms.rs)
+   and rotates the code. A blank, EOF, cancellation or an old code spends
+   nothing. One fresh code confirms one `simulated-qualification-v1`
+   preview. Its original digest stays separate from the saved record.
+   The 10,000 ms simulation deadline includes waiting for consent. No
+   transaction spans a prompt or dispatch.
+2. **Admit.** In one immediate transaction on the disposable
+   `drafts.sqlite3`, the [owner](../src/experiment/planning/review/evaluator/qualification/owner.rs)
+   reloads the journal and rederives `handoff()`. It compares proposal,
+   revision, plan content, assessment, decision, preparation, author grant,
+   request, schema, complete submission and source identities. It rebuilds
+   the suite assignment, comparison rule and manifest, including the
+   attempt IDs and runner pins. Prior settlement, target, capability,
+   shared slot, clock and cancellation must still agree. Consumption,
+   owner, slot, budget, manifest and every reservation commit together.
+   The grant allows zero retries, model calls and project operations.
+3. **Dispatch.** Each intent commits before the double sees its execution
+   metadata and assigned input. The host derives the next request from
+   the recorded prefix. Every trial uses the same simulated build artifact.
+   Only the host knows the cases, expected answers and verdict. Withdrawal
+   before intent prevents dispatch. After intent the host retains the
+   receipt and charge, stops and withholds the verdict. It rechecks
+   authority again before publishing. A timeout leaves incomplete evidence
+   unless a clean mismatch already established failure.
+4. **Recover.** A detached terminal or lost acknowledgment cannot renew
+   the grant. A successor with the home lock marks unfinished ownership
+   lost. A missing or rejected receipt or unknown cleanup holds the slot.
+   The [reader](../src/experiment/planning/review/evaluator/qualification/replay.rs)
+   needs the private copy and both IDs. It checks the frozen manifest and
+   settlement digest, rebuilds bundle v2 from execution records v1 and
+   recomputes `evaluator-controls-v3`. It needs neither today's suite nor
+   a running owner. A later withdrawal leaves verified results historical.
+   The private journal is the trusted record. Its checks do not authenticate
+   a writer able to replace the entire history.
+
+### What blocks the first real qualification
+
+The [Rust owner-loss series](../examples/isolated-runner/owner-loss.md#arm64-v3-observation)
+covered a healthy run and six losses with fixed children. The
+[Go observation](../examples/isolated-runner/go-fixture.md#arm64-go-observation)
+covered one reviewed program on one Linux ARM64 guest with its owner alive.
+It used one compiler, one linker and two fresh runs of the same artifact.
+It confirmed cleanup for that observation. Its reservation is spent.
+
+| Required fact | Existing evidence | Gap | Smallest next check |
+| --- | --- | --- | --- |
+| Trusted assignment | Reviewed public bindings and pinned private test suites | No trust decision for a real submission | Review one exact preparation-to-suite assignment and reject a reapproval with the same source. |
+| Execution boundary and process visibility | Fixed Go input, staged files and private namespaces | Untrusted source could see more than its assigned files, processes or streams | Specify the allowed view and check file, network and other-process visibility with a benign fixture under separate approval. |
+| Whole-phase limits | Go compile and link shared a budget. Both trials used all 4 KiB of scratch. | Enforcement at a limit across handoff is unverified for this workload | Check one cumulative build stop and its final counters under a reviewed budget. |
+| Cleanup through owner loss | The Rust guard stopped CPU, wall and memory cases around `Started` | Go loss during a phase remains open | Account for one authorized fixed Go loss through guard exit, process and resource cleanup, and two cold reads. |
+| Output fit | The fixed run cap was 256 B. Sweep names and envelope alone take 434 B. | No reviewed limit for complete replies | Size a complete bounded reply against the chosen declaration and retain an over-limit negative control. |
+| Explicit live consent | Atomic single-use simulation, no real starts | No live grant or released backend | After review, present exact bytes, runner, limits and maximum work for a fresh decision. |
+
+**Next decision.** Decide who may attest to a private suite assignment for
+one exact submission and what evidence must accompany that decision.
+That can be reviewed offline. Broader runtime research stays with
+[ISO #77](https://github.com/mess-hq/ShallowThought/issues/77). It grants
+no permission to start [Sweep #76](https://github.com/mess-hq/ShallowThought/issues/76).
 
 ## Ask independent agents
 

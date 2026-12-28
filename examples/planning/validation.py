@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from evaluator import finished, guard, inert, preparations
+from evaluator import FREE_READ, finished, guard, inert, preparations
 from generated import approve, author, design, grant, quoted
 from review import canonical
 from terminal import HERE, Lab, code, sha
@@ -142,6 +142,7 @@ def exercise(lab, mode):
     assert (len(lab.calls()) - offset, len(lab.checks()) - logins) == (3, 1)
     public = quoted(window.enter("evaluator blind", BLIND), BLIND)
     before = window.enter("evaluator checks", "3 authoring calls · 0 builds · 0 trials")
+    assert FREE_READ in before and "Generated controls are proposals" in before
     reviewer_only(lab)
     mark = len(window.transcript)
     label = {"ok": GOOD, "wrong": WRONG, "contradiction": DUPLICATE}[mode]
@@ -171,11 +172,16 @@ def exercise(lab, mode):
     for _ in range(2):
         back = lab.open(lab.empty, ("--review", proposal))
         summary = back.enter("evaluator checks", label)
+        assert FREE_READ in summary and "Generated controls are proposals" in summary
+        back.enter("qualify", "Use a verb from the menu")
+        back.enter("evaluator qualify", "Use evaluator, optionally")
         private = back.enter("evaluator validation", "Private · Synthetic")
         copies.append((summary, private))
         back.enter("validate checks", label)
         earlier = back.enter("evaluator 2 checks")
-        assert "1 review call" not in earlier
+        assert FREE_READ in earlier and "1 review call" not in earlier
+        if count:
+            assert "independent validation pending" in earlier and label not in earlier
         assert quoted(back.enter("evaluator blind", BLIND), BLIND) == public
         back.close()
         assert lab.database.read_bytes() == original and list(lab.home.iterdir()) == [lab.database]

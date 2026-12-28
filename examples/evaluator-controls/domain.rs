@@ -86,7 +86,10 @@ const REVERSAL: Domain = Domain {
 
 /// Text and controls for the consent simulation. The approved source
 /// comes from the pinned roster, never from a preparation or an answer key.
-pub(in crate::experiment) struct Reversal {
+pub(in crate::experiment) struct Fixture {
+    pub reviewed: &'static reviewed::Reviewed,
+    pub name: String,
+    pub source_sha256: String,
     pub plan: &'static str,
     pub suite: Suite,
     pub source: &'static str,
@@ -94,29 +97,32 @@ pub(in crate::experiment) struct Reversal {
     pub coverage: serde_json::Value,
 }
 
-impl Reversal {
-    pub fn source_sha256(name: &str) -> String {
-        Self::program(name).entry.sha256
+impl Fixture {
+    pub fn reversal(name: &str) -> Self {
+        Self::get(&REVERSAL, &reviewed::REVERSAL, name)
     }
 
-    pub fn fixture(name: &str) -> Self {
-        let program = Self::program(name);
-        Self {
-            plan: REVERSAL.plan.read().unwrap(),
-            suite: REVERSAL.suite().unwrap(),
-            source: program.source,
-            claim: program.entry.claim,
-            coverage: serde_json::to_value(program.entry.coverage).unwrap(),
-        }
+    pub fn sweep(name: &str) -> Self {
+        Self::get(&SWEEP, &reviewed::SWEEP, name)
     }
 
-    fn program(name: &str) -> Program {
-        REVERSAL
+    fn get(domain: &Domain, reviewed: &'static reviewed::Reviewed, name: &str) -> Self {
+        let program = domain
             .programs()
             .unwrap()
             .into_iter()
             .find(|p| p.entry.name == name)
-            .unwrap()
+            .unwrap();
+        Self {
+            reviewed,
+            name: program.entry.name,
+            plan: domain.plan.read().unwrap(),
+            suite: domain.suite().unwrap(),
+            source: program.source,
+            source_sha256: program.entry.sha256,
+            claim: program.entry.claim,
+            coverage: serde_json::to_value(program.entry.coverage).unwrap(),
+        }
     }
 }
 

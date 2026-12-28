@@ -2,14 +2,19 @@
 //! attempt IDs and the shared slot commit together. Consumption outlives
 //! the slot. There is no production migration or service message.
 
-use super::*;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use super::{Error, Result, controls, digest, hash, require, terms::Consent};
 use crate::experiment::execution::{Cleanup, Record};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum End {
+pub(in super::super) enum End {
     Lost,
     Uncertain,
+    // An invalid reply cannot settle an intent or attest to cleanup.
+    Rejected { at_ms: u64, raw: Vec<u8> },
     Cancelled,
     Expired,
     Retired,
@@ -18,22 +23,29 @@ pub(super) enum End {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
+pub(in super::super) struct Receipt {
     pub at_ms: u64,
     pub raw: String,
     pub late: bool,
 }
 
 impl Receipt {
-    pub fn unknown_cleanup(&self) -> Result<bool> {
+    pub(super) fn unknown_cleanup(&self, started_ms: u64) -> Result<bool> {
         let record = Record::decode(self.raw.as_bytes()).map_err(controls::Error::from)?;
+        require(
+            self.at_ms
+                .checked_sub(started_ms)
+                .is_some_and(|elapsed| elapsed >= record.elapsed_ms)
+                && (!record.clean() || record.elapsed_ms <= record.limits.wall_ms.get()),
+            "inconsistent phase time",
+        )?;
         Ok(record.cleanup == Cleanup::Unknown)
     }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Intent {
+pub(in super::super) struct Intent {
     pub attempt: String,
     pub at_ms: u64,
     pub receipt: Option<Receipt>,
@@ -41,7 +53,7 @@ pub(super) struct Intent {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct State {
+pub(in super::super) struct State {
     pub consent: Consent,
     pub owner: String,
     pub admitted_ms: u64,
@@ -51,7 +63,7 @@ pub(super) struct State {
 }
 
 impl State {
-    pub fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    pub(super) fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
         let terms = &self.consent.terms;
         let bytes = serde_json::to_vec(self)?;
         let sha = digest(&bytes);
@@ -114,7 +126,7 @@ impl State {
         self.intents.last().is_some_and(|i| i.receipt.is_none())
     }
 
-    pub fn save(&self, tx: &rusqlite::Transaction<'_>, bundle: Option<&[u8]>) -> Result<()> {
+    pub(super) fn save(&self, tx: &rusqlite::Transaction<'_>, bundle: Option<&[u8]>) -> Result<()> {
         self.check_attempts(tx)?;
         let id = &self.consent.terms.id;
         let bytes = serde_json::to_vec(self)?;
@@ -181,15 +193,29 @@ impl State {
             )?;
 
             if let Some(receipt) = &intent.receipt {
-                require(
-                    receipt.at_ms >= intent.at_ms && (receipt.late || receipt.at_ms < deadline),
-                    "invalid settlement",
-                )?;
+                if receipt.late {
+                    require(
+                        i + 1 == self.intents.len()
+                            && matches!(
+                                self.end,
+                                Some(End::Uncertain | End::Cancelled | End::Expired | End::Retired)
+                            ),
+                        "continued after retirement",
+                    )?;
+                } else {
+                    require(receipt.at_ms < deadline, "late settlement")?;
+                }
+
                 last = receipt.at_ms;
-                uncertain = receipt.unknown_cleanup()?;
+                uncertain = receipt.unknown_cleanup(intent.at_ms)?;
             } else {
                 require(i + 1 == self.intents.len(), "gap in observations")?;
+                last = intent.at_ms;
             }
+        }
+
+        if let Some(End::Rejected { at_ms, .. }) = self.end {
+            require(self.pending() && at_ms >= last, "no unresolved intent")?;
         }
 
         require(
@@ -199,7 +225,8 @@ impl State {
     }
 }
 
-pub(super) fn install(db: &Connection) {
+#[cfg(test)]
+pub(in super::super) fn install(db: &Connection) {
     db.execute_batch(
         "CREATE TABLE simulations(
             id TEXT PRIMARY KEY, preparation TEXT NOT NULL, held INTEGER NOT NULL,
@@ -220,7 +247,7 @@ pub(super) fn install(db: &Connection) {
 
 /// The same predicate guards preparation, planning, questions and rounds.
 /// Other test homes have no simulation schema.
-pub(in super::super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
+pub(in super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
     let installed: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('simulations','simulation_slot'))",
         [],
@@ -247,11 +274,28 @@ pub(super) fn latest(db: &Connection, preparation: &str) -> Result<Option<String
     Ok(latest)
 }
 
+/// Recheck the predecessor even while this grant holds the latest position.
+/// Its body digest was part of the terms shown before admission.
+pub(super) fn predecessor(db: &Connection, preparation: &str, id: &str) -> Result<Option<String>> {
+    let prior = db.query_row(
+        "SELECT (SELECT id FROM simulations WHERE preparation=?1
+         AND rowid < (SELECT rowid FROM simulations WHERE id=?2) ORDER BY rowid DESC LIMIT 1)",
+        (preparation, id),
+        |row| row.get(0),
+    )?;
+    settled(db, preparation, prior)
+}
+
 pub(super) fn previous(db: &Connection, preparation: &str) -> Result<Option<String>> {
-    latest(db, preparation)?
+    settled(db, preparation, latest(db, preparation)?)
+}
+
+fn settled(db: &Connection, preparation: &str, prior: Option<String>) -> Result<Option<String>> {
+    prior
         .map(|id| {
             let prior = State::load(db, preparation, &id)?;
             require(!prior.held(), "previous qualification unsettled")?;
+            prior.verified(db)?;
             Ok(hash(&prior)?)
         })
         .transpose()

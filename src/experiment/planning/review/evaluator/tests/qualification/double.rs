@@ -2,6 +2,8 @@
 //! No suite, answer, case name, program text or historical recording is
 //! available to dispatch. Only the wire identity varies between grants.
 
+pub(super) mod sweep;
+
 use std::num::NonZeroU64;
 
 use crate::experiment::{
@@ -16,26 +18,41 @@ const ENDS: &str = "16c8e7212b763cccbf8a012e968689ca1f261f8088d39625f57cc70742f2
 const EMPTY: &str = "9ee3f995a71f374bd49a0d0d5135cefd80ee672d6f410861e59cbc916459578a";
 const ABSENT: &str = "53e363b7c8c6c02ca7666576e7af5b13ac5b46a5bd227401eb8f1b8159aed808";
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Fault {
+    MissingArtifact,
+    WrongArtifact,
+    WrongInput,
+    WrongGrant,
+    Truncated,
+}
+
 /// This log counts dispatches independently of intents and receipts.
 pub(super) struct Double {
     pub calls: Vec<String>,
     pub last: Option<Vec<u8>>,
     pub timeout: Option<usize>,
     pub uncertain: Option<usize>,
+    pub fault: Option<(usize, Fault)>,
     corrected: String,
-    endpoints: String,
+    other: String,
+    response: fn(&str, bool) -> Vec<u8>,
+    artifact: Option<String>,
 }
 
 impl Double {
-    pub fn new(corrected: String, endpoints: String) -> Self {
-        assert_ne!(corrected, endpoints);
+    pub fn new(corrected: String, other: String, response: fn(&str, bool) -> Vec<u8>) -> Self {
+        assert_ne!(corrected, other);
         Self {
             calls: vec![],
             last: None,
             timeout: None,
             uncertain: None,
+            fault: None,
             corrected,
-            endpoints,
+            other,
+            response,
+            artifact: None,
         }
     }
 
@@ -43,10 +60,17 @@ impl Double {
         let timeout = self.timeout == Some(self.calls.len());
         let uncertain = self.uncertain == Some(self.calls.len());
         self.calls.push(request.attempt.into());
-        let endpoints = request.source_sha256 == self.endpoints;
-        assert!(endpoints || request.source_sha256 == self.corrected);
+        let other = request.source_sha256 == self.other;
+        assert!(other || request.source_sha256 == self.corrected);
         let pins = pins();
-        let artifact = digest(format!("simulation {}", request.source_sha256).as_bytes());
+
+        if input.is_none() {
+            self.artifact = Some(digest(
+                format!("simulation {} {}", request.attempt, request.source_sha256).as_bytes(),
+            ));
+        }
+
+        let artifact = self.artifact.clone().unwrap();
 
         let (phase, limits, stdout) = match input {
             None => {
@@ -57,7 +81,7 @@ impl Double {
                 let sha = digest(record.as_bytes());
                 assert_eq!(request.input_sha256, Some(sha.as_str()));
                 assert_eq!(request.artifact, Some(artifact.as_str()));
-                (Phase::Run, pins.run, response(&sha, endpoints))
+                (Phase::Run, pins.run, (self.response)(&sha, other))
             }
         };
 
@@ -96,7 +120,21 @@ impl Double {
             stdout,
             stderr: vec![],
         };
-        let bytes = Record::new(subject, observation).encode().unwrap();
+        let mut record = Record::new(subject, observation);
+
+        if let Some((position, fault)) = self.fault
+            && self.calls.len() == position + 1
+        {
+            match fault {
+                Fault::MissingArtifact => record.artifact_sha256 = None,
+                Fault::WrongArtifact => record.artifact_sha256 = Some(digest(b"other build")),
+                Fault::WrongInput => record.input_sha256 = Some(digest(b"other input")),
+                Fault::WrongGrant => record.attempt = "other-qualification-2".into(),
+                Fault::Truncated => record.truncated = true,
+            }
+        }
+
+        let bytes = record.encode().unwrap();
         self.last = Some(bytes.clone());
         (bytes, elapsed_ms)
     }
@@ -126,7 +164,7 @@ pub(super) fn pins() -> Pins {
     }
 }
 
-fn response(input: &str, endpoints: bool) -> Vec<u8> {
+pub(super) fn reversal(input: &str, endpoints: bool) -> Vec<u8> {
     let states = match input {
         PAIR => ["holds", "fails", "fails"],
         SINGLE => ["holds", "holds", "blocked"],

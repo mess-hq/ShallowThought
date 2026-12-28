@@ -305,12 +305,9 @@ The scripted Sweep author went from seconds to the required microseconds.
 The program's behavior remains unchecked. Other plans keep generic v1
 requests. Earlier drafts retain their original evidence.
 
-A [test-only simulation](docs/providers.md#simulate-qualification-offline)
-binds one confirmation to one approval and preparation. Cold replay
-distinguishes simulated 5/5 from 4/5 on reversal with no saved code execution.
-Real qualification still needs a reviewed runner that enforces limits
-and accounts for every workload after owner loss. macOS cleanup and
-resource controls remain open. Linux lacks an isolation backend. The CLI offers no qualification grant.
+The first [test-only simulation](docs/providers.md#simulate-qualification-offline)
+bound one confirmation to one approval and preparation. Cold replay
+distinguished simulated 5/5 from 4/5 on reversal with no saved code execution.
 
 **Generate a public contract and private controls (ST.2j.2c.5).**
 From an approved plan without a registered match,
@@ -376,9 +373,29 @@ review confirmed four executions, three receipts, both controls and
 cleanup. Both runs used the full 4 KiB of scratch. The reservation is
 spent and the guest remains stopped with its disk retained.
 
-**Still open.** Repeatability, resource enforcement under pressure and
-owner loss with Go remain unverified. Saved and generated evaluator
-execution, qualification and Sweep remain on hold.
+**Integrate evaluator qualification (ST.2j.2e) · SIMULATION ONLY.**
+[`evaluator checks`](docs/questions.md#inspect-evaluator-checks) distinguishes
+the recorded public interface, a plan match, a trusted private assignment
+and a usable runner. The released reader spends nothing and offers no
+qualification grant. The [disposable exercise](docs/providers.md#simulate-qualification-offline)
+reuses the same selection and the real journal. One confirmation consumes
+one grant and reserves the whole budget in one transaction. Two cold
+reads verify the same result without a current suite or redispatch.
+
+The [lost scan](examples/planning/evaluator-92/#the-lost-scan) separates
+17/17 from 15/17 simulated matches on Sweep. The second failure omits a
+citation even though the state agrees. Reversal still separates 5/5
+from 4/5. The fixed Go run limit of 256 stdout bytes fails before
+confirmation. Sweep's bare response envelope and names take 434 bytes.
+
+**Still open.** The [first real qualification](docs/providers.md#what-blocks-the-first-real-qualification)
+needs a trusted assignment, a reviewed execution boundary, enforcement
+and cleanup through owner loss, a fitting output budget and fresh consent.
+The demonstrations above leave repeatability, pressure and Go owner
+loss unverified. [ISO.0b](https://github.com/mess-hq/ShallowThought/issues/101)
+and [ISO.0c](https://github.com/mess-hq/ShallowThought/issues/102) stay
+separate from [the first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76).
+Saved and generated evaluator execution and Sweep tuning stay on hold.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)

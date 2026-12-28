@@ -71,6 +71,15 @@ Still open · unknowns
 Before use    Independent checks and your requested evaluator review
 Before run    A separate grant, a budget and these permissions
   │ Obtain separate approval and a budget before collecting user-space profiles.
+› evaluator checks
+Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
+Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
+Controls     17 synthetic cases match this plan.
+Blocked      No trusted private assignment for this submission.
+Runner       No reviewed execution path for this saved draft.
+Earlier      1 possible authoring call under this approval · billed amount unknown
+This read    No grant issued · 0 builds · 0 trials · 0 model calls
+Next         Type evaluator 1 history for the recorded request and schema.
 ```
 
 [`evaluator checks`](../../../docs/questions.md#inspect-evaluator-checks)
@@ -78,8 +87,8 @@ distinguishes what the author received from the 17 synthetic cases kept
 out of the request. A duplicate scan could invalidate a pair
 even if the last scan succeeded. The collector still has to establish
 matched sampling conditions. Whether the draft can read those inputs
-and apply the rules remains unchecked. Execution is unavailable because
-isolation after owner loss is unproven.
+and apply the rules remains unchecked. The released binary has neither
+a private assignment for this submission nor a reviewed execution path.
 
 `evaluator source` prints the exact program with line numbers and its
 SHA-256. `evaluator refs` puts each approved text beside the lines or the
@@ -133,6 +142,69 @@ After approval a person types `prepare`, inspects with **I** and enters
 the new code. Use `evaluator 1 history` to reopen both byte streams with
 their SHA-256 digests. Reading and inspecting spend no calls.
 
+## The lost scan
+
+**SIMULATION ONLY.** A separate [library test](../../../src/experiment/planning/review/evaluator/tests/qualification/sweep.rs)
+recreates the corrected feasibility plan, including the four selected
+excerpts and the initial methodology objection. It uses a new approval
+for each [pinned program](../../evaluator-controls/sweep/programs.json)
+and order. The v2 author request has the same 18,296 bytes as the release
+example. The scripted replies preserve each fixture's source and full
+coverage. The ordinary scripted draft above is a different program.
+
+The approved plan allows “one pair per workload” and says “Stop if totals
+differ or checks fail.” In the [withheld cases](../../evaluator-controls/sweep/withheld/cases.json),
+both a successful Sweep scan (`o1`) and a failed one (`o5`) claim the same
+tree round opposite gdu (`o2`). Nothing picks one of those scans. The
+`tree_frames_distinguishable` check must block and cite all three.
+
+| Row order | Required | Simulated `last_row_wins` reply | What went wrong |
+| --- | --- | --- | --- |
+| Failed then successful | `blocked` · o1 o2 o5 | `holds` · o1 o2 | The failed scan disappeared. |
+| Successful then failed | `blocked` · o1 o2 o5 | `blocked` · o2 o5 | The state agrees but the evidence omits o1. |
+
+The [double](../../../src/experiment/planning/review/evaluator/tests/qualification/double/sweep.rs)
+uses hand-written replies keyed by input bytes. It receives no case
+labels, answer key or verdict. The checker compares all states,
+quantities, units and citation sets. Correctly supported `blocked`
+answers count as matches. The corrected script matches 17/17, the
+last-row-wins script 15/17. Reversing the order of **assignments**
+preserves both findings. No evaluator was built or run.
+
+With locked crates cached, run from the repository root.
+
+```sh
+cargo test --offline --locked --lib simulated_sweep -- --nocapture --test-threads 1
+cargo test --offline --locked --lib sweep_stdout -- --nocapture
+```
+
+Each complete grant records 18 logical dispatches. Both cold reads
+recover the same result and bundle digest with zero new dispatches.
+With the owner interrupted during delivery of the second trial, three
+dispatches have occurred, two receipts survive and one intent remains
+unresolved. Both restarts preserve 15 unused reservations and hold the
+slot. Loss just before publication leaves 18 receipts and no verdict.
+
+**Output budget.** The [fixed ARM64 example](../../isolated-runner/go-fixture.md#what-the-reviewer-selects)
+allowed 256 bytes on each run stream. Compact JSON containing only the
+version, checks array and 13 required names already takes **434 bytes**.
+An otherwise admissible simulation with that stdout cap stops before
+confirmation, consuming zero grants, reservations or attempts. The 17
+[archived corrected replies](../../evaluator-controls/recorded/sweep.json)
+span 1,223–1,491 bytes including their final newlines. These historical
+observations give no maximum. The positive simulations keep their
+existing 4,096-byte cap. Neither cap is a live Sweep policy.
+
+Each preparation uses five scripted planning and correction calls and
+one scripted author call. Qualification uses zero model calls, retries
+and project operations. The [hand-written fixtures](../../evaluator-controls/#what-the-second-domain-cost)
+cost 508 lines for 17 Sweep cases, 122 for the public contract and 53
+for plan mappings, before the programs and reply scripts. One author
+wrote both controls and programs. Separating their inputs demonstrates
+withholding in this workflow. It cannot establish historical blindness.
+Active human time was unmeasured. The [remaining decisions](../../../docs/providers.md#what-blocks-the-first-real-qualification)
+cover real qualification. No observation here settles Sweep performance.
+
 ## Reopening a real v1 preparation
 
 The [frozen reversal example](reversal-v1.json) came from the baseline
@@ -178,5 +250,5 @@ the program.
 The [original scripted programs and results](../../evaluator-controls/)
 remain available as negative examples. The separate
 [qualification simulation](../../../docs/providers.md#simulate-qualification-offline)
-uses fixed responses for two pinned reversal submissions. No saved draft
+also checks two pinned reversal submissions. No saved draft
 runs. Live draft quality, cost and time saved are unmeasured.

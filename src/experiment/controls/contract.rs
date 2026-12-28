@@ -351,6 +351,27 @@ pub(in crate::experiment) fn declaration_summary(
     Ok((VERSION, Contract::read(text, format)?.checks.len()))
 }
 
+/// An intentionally incomplete response. Even deleting states, citations
+/// and quantities cannot save the required envelope or any of these names.
+/// Fitting it is necessary but says nothing about a complete reply.
+pub(in crate::experiment) fn stdout_floor(text: &str, format: &Format) -> Result<u64, String> {
+    let contract = Contract::read(text, format)?;
+    let checks: Vec<_> = contract
+        .checks
+        .iter()
+        .map(|Object(check)| serde_json::json!({"name": check.name}))
+        .collect();
+
+    let envelope = match format {
+        Format::QuantitiesV1 => serde_json::json!({"version": VERSION, "checks": checks}),
+        Format::SharedV1 { .. } => serde_json::json!({"checks": checks}),
+    };
+
+    serde_json::to_vec(&envelope)
+        .map(|bytes| bytes.len() as u64)
+        .map_err(|error| error.to_string())
+}
+
 fn shared(checks: Vec<Object<SharedCheck>>) -> Vec<Object<Check>> {
     checks
         .into_iter()

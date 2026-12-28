@@ -153,17 +153,20 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
         out.push_str(&example(case, judgment, &replay.controls.contract.format));
     }
 
-    let others: Vec<_> = finding
-        .judgments
-        .iter()
-        .filter(|(other, judgment)| {
-            *other != id && matches!(judgment, Judgment::Mismatch(_) | Judgment::Rejected(_))
-        })
-        .map(|(other, _)| name(other))
-        .collect();
+    // A wrong state in one order can hide a different citation error in
+    // another. Keep the decisive example first, then show each distinction.
+    for (other, judgment) in &finding.judgments {
+        if other == id || !matches!(judgment, Judgment::Mismatch(_) | Judgment::Rejected(_)) {
+            continue;
+        }
 
-    if !others.is_empty() {
-        out.push_str(&format!("Also not met    {}\n", others.join(", ")));
+        out.push_str(&format!("Also not met    {}\n", name(other)));
+
+        if let Judgment::Mismatch(differences) = judgment
+            && let Some(first) = differences.first()
+        {
+            out.push_str(&difference(first));
+        }
     }
 
     out.push_str(&format!(
