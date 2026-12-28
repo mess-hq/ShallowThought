@@ -1,6 +1,8 @@
 //! Damage retained evidence without consulting current controls. A
 //! readable v2 bundle for the very same preparation can still be wrong.
 
+mod recovery;
+
 use super::*;
 use owner::Ticket;
 

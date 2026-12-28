@@ -261,6 +261,9 @@ fn recover(lock: &HomeLock) -> Result<()> {
     let mut state = State::load(&tx, &preparation, &id)?;
 
     if state.end.is_none() {
+        // A confirmed cleanup can free the slot only if the retained
+        // receipt belongs to this grant, phase, input and artifact.
+        state.verified(&tx)?;
         state.end = Some(End::Lost);
         state.save(&tx, None)?;
         tx.commit()?;

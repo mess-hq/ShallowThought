@@ -102,11 +102,15 @@ impl State {
     }
 
     pub fn load(db: &Connection, preparation: &str, id: &str) -> Result<Self> {
-        let (body, sha, held): (Vec<u8>, String, bool) = db.query_row(
-            "SELECT body,sha256,held FROM simulations WHERE id=? AND preparation=?",
+        let (body, sha, held, has_bundle): (Vec<u8>, String, bool, bool) = db.query_row(
+            "SELECT body,sha256,held,bundle IS NOT NULL FROM simulations
+             WHERE id=? AND preparation=?",
             (id, preparation),
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
+        // Publication and slot release are one transition. A bundle on
+        // a held grant is evidence of damage, never scratch to overwrite.
+        require(!held || !has_bundle, "unexpected bundle on held grant")?;
         require(digest(&body) == sha, "journal checksum")?;
         let state: Self = serde_json::from_slice(&body)?;
         let terms = &state.consent.terms;
@@ -147,6 +151,7 @@ impl State {
         let sha = digest(&bytes);
         let changed = tx.execute(
             "UPDATE simulations SET body=?,sha256=?,held=?,bundle=? WHERE id=? AND held=1
+             AND bundle IS NULL
              AND sha256=(SELECT sha256 FROM simulation_slot WHERE id=?)",
             (bytes, &sha, self.held(), bundle, id, id),
         )?;

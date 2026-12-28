@@ -758,8 +758,9 @@ authorizes an experiment.
    authority again before publishing. A timeout leaves incomplete evidence
    unless a clean mismatch already established failure.
 4. **Recover.** A detached terminal or lost acknowledgment cannot renew
-   the grant. A successor with the home lock marks unfinished ownership
-   lost. A missing or rejected receipt or unknown cleanup holds the slot.
+   the grant. A successor with the home lock verifies the recorded attempts
+   before marking unfinished ownership lost. A missing, rejected or foreign
+   receipt, unknown cleanup or an unexpected bundle keeps the slot held.
    The [reader](../src/experiment/planning/review/evaluator/qualification/replay.rs)
    needs the private copy and both IDs. It checks the frozen manifest and
    settlement digest, rebuilds bundle v2 from execution records v1 and

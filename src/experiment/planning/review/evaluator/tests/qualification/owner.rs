@@ -15,14 +15,14 @@ pub(super) enum Point {
 }
 
 impl<'a> Owner<'a> {
-    pub(super) fn new(home: &'a Home) -> Self {
+    pub(super) fn new(home: &'a Home) -> Result<Self> {
         // An unrelated fork in a parallel test can hold the previous
         // descriptor until exec. Only acquiring the lock permits recovery.
         let limit = Instant::now() + Duration::from_secs(15);
 
         loop {
-            if let Some(owner) = Self::try_new(home) {
-                return owner;
+            if let Some(owner) = Self::try_new(home)? {
+                return Ok(owner);
             }
 
             assert!(Instant::now() < limit, "home is still owned");
@@ -30,9 +30,10 @@ impl<'a> Owner<'a> {
         }
     }
 
-    pub(super) fn try_new(home: &'a Home) -> Option<Self> {
-        let lock = HomeLock::try_hold(&home.lab.home)?;
-        Some(Self::acquire(lock, &home.trust, &home.signals).unwrap())
+    pub(super) fn try_new(home: &'a Home) -> Result<Option<Self>> {
+        HomeLock::try_hold(&home.lab.home)
+            .map(|lock| Self::acquire(lock, &home.trust, &home.signals))
+            .transpose()
     }
 
     pub(super) fn drive(

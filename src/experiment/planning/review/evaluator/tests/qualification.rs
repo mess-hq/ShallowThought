@@ -128,7 +128,7 @@ impl Home {
     }
 
     fn owner(&self) -> Owner<'_> {
-        Owner::new(self)
+        Owner::new(self).unwrap()
     }
 
     fn counts(&self) -> (i64, i64, i64) {
