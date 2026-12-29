@@ -693,11 +693,11 @@ a **draft you can read**. Nothing compiles, runs, formats or exports it.
 | Type | To read |
 | --- | --- |
 | `evaluator` | What the author proposes to check and answer, then the limits, open permissions and review requirement from the approved record |
-| `evaluator checks` | Which independent controls match the plan, how much work they would take and what still blocks use |
+| `evaluator checks` | Which controls match the plan, whether they are assigned to this submission, their cost and what blocks use |
 | `evaluator source` | The exact Go source with line numbers and its SHA-256 |
 | `evaluator refs` | Each approved control, measurement, correctness check and the stop rule beside the lines, or the duty of the experiment owner, that the author assigns to it |
 | `evaluator history` | Every attempt, its author request and grant versions, interface and digests, delivery status, observed model, timing, usage and possible charge |
-| `evaluator 1 history` | The first preparation alone, including the exact reconstructed input and response schema you could inspect before sending |
+| `evaluator 1 history` | The first preparation, its exact input and response schema, and any verified assignment with its policy and approval |
 
 Add a number to read an earlier one, as in `evaluator 1 source`.
 
@@ -766,15 +766,45 @@ Runner       No reviewed execution path for this saved draft.
 Before use   Independent checks and your requested evaluator review
 Earlier      1 possible authoring call under this approval · billed amount unknown
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
-Next         Type evaluator 1 history for the recorded request and schema.
+Next         Type assign checks to bind the reviewed cases locally. Type evaluator 1 history for the recorded request and schema.
 ```
 
 The author received 13 checks describing what to report. The 17 cases
-match the approved plan. Nobody assigned their private inputs and answers
-to this particular submission. A matching plan, a full reference list
-or a previous approval cannot make that assignment. List reversal has
-three checks and five cases. Changing even one permission can remove the
-match.
+match the approved plan. Reading leaves the submission unassigned. List
+reversal has three checks and five cases. Changing even one permission
+can remove the match.
+
+### Assign reviewed checks
+
+In plan review or `tho --review proposal-…`, type **`assign checks`** once
+for the current draft. Maintainers review the plan, public interface
+and independent cases together. With the [one-time local setup](../examples/planning/evaluator-92/#assign-the-cases)
+in place, `tho` checks the catalog and records exactly which suite applies.
+You choose no cases, compare no digests and enter no confirmation code.
+
+```text
+› assign checks
+
+Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
+Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
+Assigned     17 synthetic cases · reviewed catalog v1 · this submission
+Challenge    Duplicate scans can invalidate a pair even when the last scan succeeded.
+Needed       1 build and up to 17 trials · fresh processes · separate grant.
+Still open   The collector must establish matched sampling conditions. Keep tuning on hold.
+Blocked      No reviewed execution path for this saved draft.
+Before use   Independent checks and your requested evaluator review
+Earlier      1 possible authoring call under this approval · billed amount unknown
+This read    No grant issued · 0 builds · 0 trials · 0 model calls
+Next         Type evaluator 1 history for the assignment, approval and author request.
+```
+
+If the catalog is missing or unusable, install the reviewed copy in the
+private home and repeat the action. The draft stays unchanged. If another
+terminal changed the target, inspect the latest draft first. Repeating a
+saved assignment needs only the private database and the same release.
+`evaluator 1 history` identifies the preparation, approval, assignment and
+policy. Only a current, counted v2 reply can receive this decision. A
+plausible but wrong draft is eligible too.
 
 The original scripted Sweep author chose `user_s` and `system_s` in
 seconds. With the guide it describes `user_us`, `system_us` and `wall_us`
@@ -796,9 +826,12 @@ for mappings. For generated cases, `evaluator 1 validation` opens the
 private evidence at that preparation. Even complete agreement on those
 cases leaves a proposal. A dispute or gap stays visible in the summary.
 
-Withdrawal or a new approval leaves that draft historical. If the latest
-record cannot be verified, unnumbered reads stop and tell you which
-numbered records can still be read. Preserve the private history.
+Withdrawal leaves the assignment historical. Approving identical plan
+bytes and receiving identical source still require a fresh assignment.
+If the latest preparation cannot be verified, unnumbered reads stop and
+identify the readable prefix. A damaged assignment blocks use while the
+verified author record and its possible charge stay readable. Preserve
+the private history. There is no automatic repair or fallback.
 
 **Qualification is unavailable.** Neither `qualify` nor `evaluator qualify`
 accepts a grant. The [offline simulation](providers.md#simulate-qualification-offline)

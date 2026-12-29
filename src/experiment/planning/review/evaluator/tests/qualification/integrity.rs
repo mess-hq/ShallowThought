@@ -6,7 +6,7 @@ mod recovery;
 use super::*;
 use owner::Ticket;
 
-fn settled(home: &Home, owner: &Owner<'_>, double: &mut Double) -> Ticket {
+pub(super) fn settled(home: &Home, owner: &Owner<'_>, double: &mut Double) -> Ticket {
     let ticket = owner.admit(&home.consent()).unwrap();
     owner.drive(&ticket, double, |_| Ok(())).unwrap();
     ticket
@@ -33,7 +33,7 @@ fn replace(home: &Home, id: &str, bytes: &[u8]) {
 
 /// Recompute the row checksum so the next read reaches the bound terms
 /// and the independent observations instead of just the outer checksum.
-fn write_state(home: &Home, state: &State) {
+pub(super) fn write_state(home: &Home, state: &State) {
     let id = &state.consent.terms.id;
     let bytes = serde_json::to_vec(state).unwrap();
     let sha = digest(&bytes);

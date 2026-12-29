@@ -209,6 +209,7 @@ impl Record {
         ];
 
         lines.extend(self.recorded_interface());
+        lines.extend(review.assignment_history(self));
 
         if let Some(retired) = &self.retired {
             lines.push(format!(

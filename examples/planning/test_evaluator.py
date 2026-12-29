@@ -7,6 +7,7 @@ import termios
 import unittest
 from pathlib import Path
 
+from assignment import demonstrate, stage
 from evaluator import (
     FREE_READ, UNCHECKED, ask, exercise, finished, guard, inert, preparations, shown_source, start,
 )
@@ -111,6 +112,51 @@ class Case(unittest.TestCase):
 
 
 class Examples(Case):
+    def test_sweep_assignment_reapproval_and_cold_replay(self):
+        screens = demonstrate(self.lab)
+        guide = (HERE.parents[1] / "docs/questions.md").read_text()
+        checks = guide.split("### Assign reviewed checks\n")[1].split("```text\n")[1]
+        self.assertEqual(checks.split("\n```")[0], "› assign checks\n\n" + screens[1])
+        authors = [call for call in self.lab.calls() if call["role"] == "evaluator"]
+        self.assertEqual(len(authors), 2)
+        self.assertEqual(authors[0], authors[1])
+        for domain in ("sweep", "reversal"):
+            self.assert_withheld(domain, authors[0], "\n".join(screens).encode())
+
+    def test_unchecked_reversal_assignment_and_damaged_copy(self):
+        window = self.reversal()
+        lab = self.lab
+        stage(lab)
+        lab.mode("evaluator-always-pass")
+        record = self.drafted(window)
+        window.enter("show v1", "Inspecting an earlier revision")
+        before = lab.database.read_bytes()
+        window.enter("assign checks", "Inspecting an earlier revision")
+        window.enter("l", "Plan v2 · approved")
+        window.enter("assign checks 1", "Use show, method or diff")
+        self.assertEqual(lab.database.read_bytes(), before)
+        read = window.enter("assign checks", "Assigned     5 synthetic cases")
+        for marker in ("Evaluator review is optional", "Behavior unchecked", FREE_READ):
+            self.assertIn(marker, read)
+        self.assertNotIn("Every check passed", read)
+        self.assertEqual(self.spent(), (1, 0))
+        window.close()
+        lab.stop()
+        with lab.connection() as db:
+            self.assertEqual(db.execute("UPDATE evaluator_assignments SET body=x'00'").rowcount, 1)
+        before = lab.database.read_bytes()
+        for _ in range(2):
+            back = self.reopen()
+            for command in ("assign checks", "evaluator checks", "evaluator checks 1"):
+                view = back.enter(command, "Cannot verify the saved assignment")
+                self.assertNotIn("Assigned     ", view)
+                self.assertIn("Preserve the private history", view)
+            back.enter("evaluator 1 history", "Potentially billed 1")
+            back.close()
+            self.assertEqual(preparations(lab, self.proposal), [(False, record)])
+            self.assertEqual(lab.database.read_bytes(), before)
+            self.assertEqual(self.spent(), (1, 0))
+
     def test_prepare_checks_keeps_the_reviewed_one_call_path(self):
         window = self.reversal()
         prompt = window.enter("prepare checks", "to allow this one call")
@@ -199,6 +245,31 @@ class Examples(Case):
         self.assertEqual(evidence["counts"]["login_checks_for_the_author"], 1)
         preview = self.lab.public_transcript().split("Evaluator preparation 1")[1]
         self.assertIn("a private subscription check runs without the prompt", preview.split("Will send")[0])
+
+        # A plausible reply cannot establish that the approved request
+        # reached this checked author in time.
+        lab = self.lab
+        record = evidence["preparation"]
+        proposal = record["basis"]["source"]["proposal"]
+        stage(lab)
+        window = lab.open(lab.empty, ("--review", proposal))
+        window.enter("evaluator checks", "Type assign checks")
+        window.close()
+        record["attempt"]["sent_ms"] = record["deadline_ms"] + 1
+        record["draft"]["submission_sha256"] = sha(canonical(
+            [2, record["basis"], record["inputs"], record["grant"], record["attempt"]]
+        ))
+        body = canonical(record)
+        with lab.connection() as db:
+            self.assertEqual(db.execute("UPDATE preparations SET body=?,sha256=? WHERE number=1",
+                                        (body, sha(body))).rowcount, 1)
+        before = lab.database.read_bytes()
+        window = lab.open(lab.empty, ("--review", proposal))
+        for command in ("evaluator checks", "assign checks"):
+            refused = window.enter(command, "Cannot verify timely delivery")
+            self.assertNotIn("Assigned     ", refused)
+        window.close()
+        self.assertEqual(lab.database.read_bytes(), before)
 
     def test_checks_before_preparing_from_an_earlier_revision(self):
         window = self.reversal()
@@ -397,14 +468,14 @@ class Examples(Case):
                 self.assertEqual(sha(lab.binary.read_bytes()), binary)
                 self.assertEqual(self.spent(), (1, 0))
 
-    def assert_withheld(self, domain, request):
+    def assert_withheld(self, domain, request, *screens):
         folder = HERE.parent / "evaluator-controls" / domain
         cases = json.loads((folder / "withheld/cases.json").read_bytes())["cases"]
         suite = {"reversal": "88ac65dfa2e2f9737fbd27eb4fb4a91e84e61cfdc1ae8682c0f9a9b99853db29",
                  "sweep": "0838e899f27f57f4cbb07d16b8999e85a63f63a928ab588a014add1bb17a3e86"}
         # The unrelated starter project has a field named "baseline".
         binary = BINARY.read_bytes().replace(b'"baseline": "baseline.go"', b'')
-        for data in (binary, canonical(request)):
+        for data in (binary, canonical(request), *screens):
             for source in (folder / "programs").glob("*.go"):
                 self.assertFalse(source.read_bytes() in data, source.name)
                 self.assertFalse(canonical(source.read_text())[1:-1] in data, source.name)
@@ -1014,6 +1085,7 @@ class Offline(Case):
         before = lab.database.read_bytes()
         window = self.reopen()
         window.enter("evaluator checks", "did not bind this draft")
+        window.enter("assign checks", "The v1 author request did not bind this draft")
         window.enter("prepare", "already has a draft. No request sent")
         self.assertEqual(self.spent(), (0, 0))
         self.assertEqual(lab.database.read_bytes(), before)

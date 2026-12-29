@@ -94,6 +94,15 @@ impl Controls {
         self.cases.len()
     }
 
+    /// Bind each case to the exact input and canonical answer before there
+    /// is a runner, dispatch order or attempt ID.
+    pub fn mapping(&self) -> Result<BTreeMap<String, (String, String)>, Error> {
+        self.cases
+            .iter()
+            .map(|(id, case)| Ok((id.clone(), (case.input_sha256(), case.expected_sha256()?))))
+            .collect()
+    }
+
     pub fn into_answers(self) -> BTreeMap<String, Answers> {
         self.cases
             .into_iter()

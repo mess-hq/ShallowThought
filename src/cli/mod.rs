@@ -382,6 +382,7 @@ where
             Saving preferences grants no calls. Claude Code checks the subscription before each Claude call.\n\
             Use method to inspect the critique locally. Use request for one missing review.\n\
             Use evaluator checks to see matching controls and costs offline. Nothing runs the draft.\n\
+            Use assign checks to bind reviewed cases locally. No grant or call.\n\
             Ask uses one call. Change includes a second call only if the plan changes.\n\
             Confirm each operation separately. Inspect, approve and withdraw locally.\n\
             Approval never authorizes execution."

@@ -138,6 +138,8 @@ plans include a reviewed public contract and guide. Use **I** to inspect
 the request and `evaluator 1 history` to reopen it offline. Type
 [`evaluator checks`](docs/questions.md#inspect-evaluator-checks) to see which
 synthetic cases match the plan, what they would cost and what blocks use.
+With the reviewed catalog installed, [`assign checks`](docs/questions.md#assign-reviewed-checks)
+binds those cases locally to this submission. It grants no execution.
 For a new question, [`prepare checks`](docs/questions.md#design-checks-for-a-new-question)
 previews a contract designer. Inspect the proposal before deciding whether
 to ask two fresh agents for the program and private synthetic cases.

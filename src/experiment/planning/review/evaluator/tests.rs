@@ -1,6 +1,7 @@
 //! Prepare from an approved fixture with injected replies. No process
 //! starts, and the source in these replies is never written to a file.
 
+mod assignment;
 mod binding;
 pub(super) mod checks;
 mod contract;

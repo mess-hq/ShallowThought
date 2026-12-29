@@ -1,6 +1,5 @@
-//! Qualification starts at a verified preparation, never at the author's
-//! claim or a previous grant. The released reader has neither a private
-//! assignment nor an execution capability. Only tests can supply both.
+//! Assignment depends on the submission and reviewed controls. A grant
+//! additionally requires a separate host capability, available only in tests.
 
 pub(super) mod owner;
 pub(super) mod replay;
@@ -9,12 +8,12 @@ pub(super) mod terms;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::{Basis, Error, Record, Review, basis::Loss, record::Digests};
+pub(super) use super::assignment::Obstacle;
+use super::{Basis, Error, Record, Review, assignment::Verified, record::Digests};
 use crate::experiment::{
-    controls::{self, Pins, Suite},
+    controls::{self, Pins},
     execution::Mode,
     planning::{digest, hash, journal as planning, review::journal as events},
-    reviewed_controls::{Identity, Reviewed},
 };
 
 pub(super) type Result<T> = std::result::Result<T, Failure>;
@@ -40,156 +39,26 @@ pub(super) enum Failure {
     Data(#[from] serde_json::Error),
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub(super) enum Obstacle {
-    #[error("The preparation history cannot be verified")]
-    Damaged,
-    #[error("No saved preparation")]
-    Missing,
-    #[error("This preparation is unsettled")]
-    Unsettled,
-    #[error("Historical · {}", .0.describe())]
-    Historical(Loss),
-    #[error("A newer preparation replaced this one")]
-    Replaced,
-    #[error("This preparation has no timely, counted evaluator draft")]
-    NoDraft,
-    #[error("Generated controls are proposals, even after independent review")]
-    Generated,
-    #[error("The v1 author request did not bind this draft to a public contract")]
-    Generic,
-    #[error("No reviewed controls match this exact plan")]
-    Unmatched,
-    #[error("Today's public interface differs from the recorded author contract")]
-    Changed,
-    #[error("The reviewed public interface cannot be verified")]
-    Invalid,
-    #[error("No trusted private assignment for this submission")]
-    Unassigned,
-    #[error("No reviewed execution path for this saved draft")]
-    Unavailable,
-    #[error("Required names alone need {minimum} bytes of stdout, above the {cap}-byte limit")]
-    Output { minimum: u64, cap: u64 },
-}
-
-/// A match describes the plan, independently of the draft's eligibility.
-pub(super) enum Catalog<'a> {
-    Absent,
-    Invalid(&'static str),
-    Changed(Identity),
-    Matched(&'a Reviewed),
-}
-
-impl<'a> Catalog<'a> {
-    pub fn resolve(record: &Record, entry: Option<&'a Reviewed>) -> Self {
-        let Some(entry) = entry else {
-            return Self::Absent;
-        };
-
-        match entry.verified() {
-            Err(reason) => Self::Invalid(reason),
-            Ok(active)
-                if record
-                    .inputs
-                    .binding
-                    .as_ref()
-                    .is_some_and(|old| *old != active) =>
-            {
-                Self::Changed(active)
-            }
-            Ok(_) => Self::Matched(entry),
-        }
-    }
-}
-
-pub(super) struct Assessment<'a> {
-    pub record: Option<&'a Record>,
-    pub catalog: Catalog<'static>,
-    pub runner: Option<&'a Policy>,
-    pub eligible: std::result::Result<Selection<'a>, Obstacle>,
-}
-
 impl Review {
-    /// Both readers and grant preparation start here. A numbered lookup
-    /// can read a verified prefix but cannot turn it into a current draft.
     pub(super) fn qualification<'a>(
         &'a self,
-        number: Option<usize>,
         host: Option<&'a Association>,
-    ) -> Assessment<'a> {
-        let record = self.preparation(number);
-        let catalog = record.map_or(Catalog::Absent, |r| {
-            Catalog::resolve(r, self.controls_for(r))
-        });
-        let runner = host
-            .and_then(|h| h.policy.as_ref())
-            .filter(|p| p.available());
-        let eligible = self.select(record, &catalog, host, runner);
-        Assessment {
-            record,
-            catalog,
-            runner,
-            eligible,
-        }
-    }
-
-    fn select<'a>(
-        &'a self,
-        record: Option<&'a Record>,
-        catalog: &Catalog<'_>,
-        host: Option<&'a Association>,
-        runner: Option<&'a Policy>,
     ) -> std::result::Result<Selection<'a>, Obstacle> {
-        if self.preparations.problem.is_some() {
-            return Err(Obstacle::Damaged);
-        }
-
-        let record = record.ok_or(Obstacle::Missing)?;
-
-        if let Some(loss) = record.basis.loss(self) {
-            return Err(Obstacle::Historical(loss));
-        }
-
-        if self
-            .preparation(None)
-            .is_none_or(|r| r.inputs.id != record.inputs.id)
-        {
-            return Err(Obstacle::Replaced);
-        }
-
-        if record.held() {
-            return Err(Obstacle::Unsettled);
-        }
-
-        if record.inputs.generated.is_some() {
-            return Err(Obstacle::Generated);
-        }
-
-        let draft = record
-            .draft
+        let assessment = self.applicability(None);
+        let verified = assessment.assigned()?;
+        let target = assessment.target?;
+        let record = assessment.record.ok_or(Obstacle::Missing)?;
+        let host = host.ok_or(Obstacle::Unavailable)?;
+        let policy = host
+            .policy
             .as_ref()
-            .filter(|_| record.counted())
-            .ok_or(Obstacle::NoDraft)?;
-        let binding = record
-            .inputs
-            .binding
-            .as_ref()
-            .filter(|_| record.version == 2)
-            .ok_or(Obstacle::Generic)?;
-
-        let reviewed = match catalog {
-            Catalog::Absent => return Err(Obstacle::Unmatched),
-            Catalog::Invalid(_) => return Err(Obstacle::Invalid),
-            Catalog::Changed(_) => return Err(Obstacle::Changed),
-            Catalog::Matched(entry) => *entry,
-        };
-
-        let host = host.ok_or(Obstacle::Unassigned)?;
+            .filter(|p| p.available())
+            .ok_or(Obstacle::Unavailable)?;
         let program = host
-            .assigned(record, draft, binding, reviewed)
-            .ok_or(Obstacle::Unassigned)?;
-        let policy = runner.ok_or(Obstacle::Unavailable)?;
-        let minimum = controls::stdout_floor(reviewed.public.declaration, &binding.format)
+            .script(record, target.draft)
+            .ok_or(Obstacle::Unscripted)?;
+        let public = target.interface.original().ok_or(Obstacle::Invalid)?;
+        let minimum = controls::stdout_floor(public.declaration, &target.interface.format)
             .map_err(|_| Obstacle::Invalid)?;
         let cap = policy.pins.run.stdout_bytes.get();
 
@@ -199,11 +68,12 @@ impl Review {
 
         Ok(Selection {
             record,
-            draft,
+            draft: target.draft,
+            verified,
             host,
             program,
             policy,
-            cases: reviewed.count,
+            cases: verified.entry.checks.cases.len(),
         })
     }
 }
@@ -211,49 +81,30 @@ impl Review {
 pub(super) struct Selection<'a> {
     record: &'a Record,
     draft: &'a Digests,
+    verified: &'a Verified,
     host: &'a Association,
     program: &'a str,
     policy: &'a Policy,
     cases: usize,
 }
 
-/// The host registers the exact submission independently of the author.
-/// Neither this association nor a capability can be decoded from a grant.
+/// The simulator can choose a script for a known source and an order.
+/// It cannot choose the public interface, private suite or expected answers.
 pub(super) struct Association {
     pub proposal: String,
     pub preparation: String,
-    pub submission: String,
     pub program: Option<Program>,
-    pub public: Identity,
-    pub suite: Suite,
-    pub suite_sha256: &'static str,
     pub reverse: bool,
     pub policy: Option<Policy>,
 }
 
 impl Association {
-    fn assigned(
-        &self,
-        record: &Record,
-        draft: &Digests,
-        binding: &Identity,
-        entry: &Reviewed,
-    ) -> Option<&str> {
+    fn script(&self, record: &Record, draft: &Digests) -> Option<&str> {
         let program = self.program.as_ref()?;
-        let assigned = self.proposal == record.basis.source.proposal
+        (self.proposal == record.basis.source.proposal
             && self.preparation == record.inputs.id
-            && self.submission == draft.submission_sha256
-            && program.sha256 == draft.source_sha256
-            && self.public == *binding
-            && self.suite.plan_sha256() == binding.plan_content_sha256
-            && self
-                .suite
-                .uses(entry.public.declaration, &binding.guide_sha256)
-            && self
-                .suite
-                .sha256()
-                .is_ok_and(|sha| sha == self.suite_sha256);
-        assigned.then_some(&program.name)
+            && program.sha256 == draft.source_sha256)
+            .then_some(&program.name)
     }
 }
 

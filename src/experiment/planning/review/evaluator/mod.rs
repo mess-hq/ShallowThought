@@ -2,19 +2,16 @@
 //! inert text. Nothing here compiles, runs, formats or exports it, and no
 //! type in this module converts into work that could.
 
+mod assignment;
 mod basis;
 mod contract;
 mod dispatch;
 mod generated;
 mod inputs;
 mod journal;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only disposable test homes provide an assignment and runner"
-    )
-)]
+// The release can assign checks, but has no qualification service,
+// simulated grant journal or runner.
+#[cfg(test)]
 mod qualification;
 mod record;
 mod render;

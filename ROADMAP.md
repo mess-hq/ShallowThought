@@ -307,7 +307,7 @@ requests. Earlier drafts retain their original evidence.
 
 The first [test-only simulation](docs/providers.md#simulate-qualification-offline)
 bound one confirmation to one approval and preparation. Cold replay
-distinguished simulated 5/5 from 4/5 on reversal with no saved code execution.
+distinguished 5/5 from 4/5 on reversal (**SIMULATION ONLY**) with no saved code execution.
 
 **Generate a public contract and private controls (ST.2j.2c.5).**
 From an approved plan without a registered match,
@@ -388,9 +388,19 @@ citation even though the state agrees. Reversal still separates 5/5
 from 4/5. The fixed Go run limit of 256 stdout bytes fails before
 confirmation. Sweep's bare response envelope and names take 434 bytes.
 
+**Assign reviewed evaluator checks (ST.2j.2f).** The release can
+[`assign checks`](docs/questions.md#assign-reviewed-checks) for one current
+v2 draft under the exact approval. Maintainers pin the catalog for Sweep
+and reversal. The [ordinary Sweep rehearsal](examples/planning/evaluator-92/#assign-the-cases)
+binds 17 cases, verifies two offline reopens, then withdraws and reapproves
+the same plan. Identical source needs a distinct local decision. The
+simulation consumes that same binding. Assignment grants no execution.
+Generated control proposals keep their independent review and retry rules.
+
 **Still open.** The [first real qualification](docs/providers.md#what-blocks-the-first-real-qualification)
-needs a trusted assignment, a reviewed execution boundary, enforcement
-and cleanup through owner loss, a fitting output budget and fresh consent.
+needs a reviewed execution boundary, enforcement and cleanup through owner
+loss, a fitting output budget and fresh consent. Decide the complete reply
+size offline next, including quantities and citations.
 The demonstrations above leave repeatability, pressure and Go owner
 loss unverified. [ISO.0b](https://github.com/mess-hq/ShallowThought/issues/101)
 and [ISO.0c](https://github.com/mess-hq/ShallowThought/issues/102) stay

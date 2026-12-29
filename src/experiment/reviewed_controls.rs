@@ -2,6 +2,8 @@
 //! published pair immutable. A replacement goes first for new preparations,
 //! while an older identity must still resolve to its own two files.
 
+pub(super) mod catalog;
+
 use serde::{Deserialize, Serialize};
 
 use super::{bundle::digest, controls::Format};
@@ -42,7 +44,9 @@ pub(super) const REVERSAL: Reviewed = Reviewed {
     suite_sha256: "88ac65dfa2e2f9737fbd27eb4fb4a91e84e61cfdc1ae8682c0f9a9b99853db29",
 };
 
-const REVIEWED: &[Reviewed] = &[SWEEP, REVERSAL];
+// Keep v1 resolvable for recorded decisions if the active registry changes.
+const V1: &[Reviewed] = &[SWEEP, REVERSAL];
+const REVIEWED: &[Reviewed] = V1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Reviewed {

@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use super::super::qualification::Catalog;
+use super::super::assignment::PublicMatch;
 use super::*;
 use crate::experiment::{
     controls::{Format, Suite},
@@ -14,7 +14,7 @@ use crate::experiment::{
     service::HomeLock,
 };
 
-fn reversal() -> Lab {
+pub(super) fn reversal() -> Lab {
     let plan: Value = serde_json::from_str(Fixture::reversal("corrected").plan).unwrap();
     let lab = qualification::proposed(plan.clone());
     qualification::approve(&lab, &plan);
@@ -260,12 +260,12 @@ fn a_replacement_contract_cannot_change_the_recorded_request() {
         plan_sha256: REVERSAL.plan_sha256,
         ..SWEEP
     };
-    let changed = Catalog::resolve(record, Some(&replacement))
-        .lines()
+    let changed = PublicMatch::resolve(record, Some(&replacement))
+        .lines(true)
         .join("\n");
     assert!(changed.contains("Sweep #92") && changed.contains("differs"));
     assert!(!changed.contains("synthetic cases") && !changed.contains("build"));
-    assert!(Catalog::resolve(record, None).lines()[0].contains("No reviewed controls"));
+    assert!(PublicMatch::resolve(record, None).lines(true)[0].contains("No reviewed controls"));
     assert!(record.belongs(&saved).is_ok());
     let history = saved.evaluator(Some(1), Part::History);
     assert!(history.contains("List reversal v1 contract and guide"));

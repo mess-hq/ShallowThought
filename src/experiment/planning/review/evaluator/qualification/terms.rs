@@ -14,7 +14,8 @@ use crate::experiment::{
     store,
 };
 
-pub(super) const PURPOSE: &str = "simulated-qualification-v1";
+const LEGACY: &str = "simulated-qualification-v1";
+pub(super) const PURPOSE: &str = "simulated-qualification-v2";
 
 impl Association {
     /// Drop the snapshot before asking for consent. Waiting for the human
@@ -41,7 +42,7 @@ impl Association {
     ) -> Result<(Terms, String)> {
         let review = events::load(db, &self.proposal)?;
         review.preparations.intact()?;
-        let selected = review.qualification(None, Some(self)).eligible?;
+        let selected = review.qualification(Some(self))?;
         selected.freeze(&review, id, previous)
     }
 }
@@ -62,12 +63,13 @@ impl Selection<'_> {
             .ok_or(Failure::Refused("draft"))?
             .source;
         let host = self.host;
+        let assigned = &self.verified.entry;
         let pins = &self.policy.pins;
         let mut ordinal = 0;
         let mut evidence = Evidence::freeze(
-            host.suite.clone(),
+            assigned.suite.clone(),
             basis.revision as u64,
-            host.public.format.clone(),
+            assigned.identity.format.clone(),
             pins.clone(),
             [(self.program, source.as_str())],
             |_| {
@@ -82,9 +84,12 @@ impl Selection<'_> {
 
         let manifest = evidence.frozen(pins, &source)?;
         let (rule, index) = evidence.assignment();
+        let checks = &assigned.checks;
+        self.verify_mapping(rule, index)?;
         require(ordinal == 1 + self.cases, "budget")?;
         let terms = Terms {
             purpose: PURPOSE.into(),
+            assignment_id: Some(self.verified.id.clone()),
             id: id.into(),
             previous,
             basis,
@@ -97,10 +102,10 @@ impl Selection<'_> {
             constraints: plan.constraints.clone(),
             permissions: plan.permissions.clone(),
             plan_content_sha256: hash(plan)?,
-            contract_sha256: host.public.contract_sha256.clone(),
-            guide_sha256: host.public.guide_sha256.clone(),
-            format: host.public.format.clone(),
-            suite_sha256: host.suite_sha256.into(),
+            contract_sha256: assigned.identity.contract_sha256.clone(),
+            guide_sha256: assigned.identity.guide_sha256.clone(),
+            format: assigned.identity.format.clone(),
+            suite_sha256: checks.suite_sha256.clone(),
             manifest_sha256: digest(manifest.as_bytes()),
             rule: rule.into(),
             assignment: index.clone(),
@@ -116,6 +121,28 @@ impl Selection<'_> {
         };
         require(terms.matches(record, &source), "different preparation")?;
         Ok((terms, manifest))
+    }
+
+    // Dispatch order and attempt IDs are independent of the reviewed mapping.
+    fn verify_mapping(&self, rule: &str, index: &Index) -> Result<()> {
+        let checks = &self.verified.entry.checks;
+        let [program] = index.programs.as_slice() else {
+            return Err(Failure::Refused("one program required"));
+        };
+        let mapping = program
+            .runs
+            .iter()
+            .map(|trial| {
+                (
+                    trial.case.clone(),
+                    (trial.input_sha256.clone(), trial.expected_sha256.clone()),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        require(
+            rule == checks.rule && mapping == checks.cases,
+            "different assigned checks",
+        )
     }
 }
 
@@ -135,6 +162,10 @@ pub(in super::super) struct Budget {
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct Terms {
     pub purpose: String,
+    // Omission preserves the exact bytes of spent v1 grants. No fresh
+    // preview can issue one, even when its program and plan are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignment_id: Option<String>,
     pub id: String,
     pub previous: Option<String>,
     pub basis: Basis,
@@ -159,6 +190,16 @@ pub(in super::super) struct Terms {
 }
 
 impl Terms {
+    fn supported(&self) -> bool {
+        match (self.purpose.as_str(), &self.assignment_id) {
+            (LEGACY, None) => true,
+            (PURPOSE, Some(id)) => id
+                .strip_prefix("assignment-")
+                .is_some_and(|sha| crate::experiment::planning::hex(sha, 64)),
+            _ => false,
+        }
+    }
+
     pub(super) fn covers(&self, evidence: &Evidence) -> Result<bool> {
         let (revision, suite, format) = evidence.context();
         let (rule, index) = evidence.assignment();
@@ -166,7 +207,7 @@ impl Terms {
             return Ok(false);
         };
         let budget = &self.budget;
-        Ok(self.purpose == PURPOSE
+        Ok(self.supported()
             && !self.target.is_empty()
             && self.basis.revision as u64 == revision
             && self.plan_content_sha256 == suite.plan_sha256()
@@ -186,7 +227,7 @@ impl Terms {
     /// Recorded inputs are verified even after a withdrawal. This comparison
     /// deliberately does not consult the current catalog or an assignment.
     pub(super) fn matches(&self, record: &super::Record, source: &str) -> bool {
-        self.purpose == PURPOSE
+        self.supported()
             && record.version == 2
             && record.counted()
             && !record.held()
