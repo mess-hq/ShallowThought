@@ -368,9 +368,13 @@ class Helpers(unittest.TestCase):
             altered = rows.copy()
             altered[i] = ["byte", substitute[0], "stdout", 1, substitute[1]]
             self.assertEqual(assess(altered)["state"], "Unknown")
-        for missing in (["spawn", H, FILE, "stdout"], ["open", H, FILE, 25, 0],
-                        ["entry", A, 1, 1], ["close", H, "stdout"]):
-            self.assertEqual(assess([r for r in rows if r != missing])["state"], "Unknown")
+        for missing in (["spawn", H, FILE, "stdout"], ["inspect", FILE, 25, 0, "+"],
+                        ["open", H, FILE, 25, 0], ["entry", A, 1, 1], ["close", H, "stdout"]):
+            view = assess([r for r in rows if r != missing])
+            self.assertEqual(view["state"], "Unknown")
+            self.assertEqual(view["releases"], 0)
+            # A stream gap alone still permits removal. An unverified file does not.
+            self.assertEqual(view["removed"], missing == ["close", H, "stdout"])
         early = rows.copy()
         early.remove(OMIT["usage"])
         early.insert(early.index(OMIT["removed"]), OMIT["usage"])
@@ -423,6 +427,131 @@ class Helpers(unittest.TestCase):
                     self.assertEqual(trial.book.read_bytes(), frozen)
         print("Live cuts", dict(counts))
         self.assertEqual(counts, {"Unknown": 2, "Confirmed": 15})
+
+    def interrupted_report(self, trial, error, prefix):
+        self.assertFalse(trial.root.exists())
+        self.assertEqual(set(trial.waits), {A, H, B})
+        self.assertEqual(trial.waits[B], 0)
+        self.assertFalse(trial.forced)
+        self.assertEqual(error.frozen_journal, encode(prefix))
+        self.assertIsNone(trial.settle())
+        with self.assertRaises(ValueError):
+            replay(error.frozen_journal)
+        with tempfile.TemporaryDirectory() as temp:
+            copy = Path(temp) / "journal"
+            copy.write_bytes(error.frozen_journal)
+            for _ in range(2):
+                view = status(read(copy), interrupted=True)
+                self.assertEqual(view, replay(copy.read_bytes(), interrupted=True))
+                self.assertIn(str(view), error.__notes__[0])
+                self.assertIn(str(trial.waits), error.__notes__[1])
+                self.assertFalse(view["observation_complete"])
+                self.assertEqual(view["next"], "reconcile")
+        return view
+
+    def held_interruption(self, trial, error, prefix):
+        view = self.interrupted_report(trial, error, prefix)
+        self.assertEqual(view["state"], "Unknown")
+        self.assertEqual(view["outstanding"], ["hold-A1"])
+        self.assertFalse(view["removed"] or view["releases"] or view["final_usage"])
+        self.assertFalse(any(view["requests"].values()))
+        self.assertIsNone(view["sibling_actions"])
+        return view
+
+    def test_abnormal_direct_wait_survives_disposal(self):
+        class FailedExit(Observer):
+            def tell(self, role, command):
+                if (role, command) != (target, "exit"):
+                    return super().tell(role, command)
+                # The child is waiting for permission. Exercise the real wait in finish().
+                trials.append(self)
+                if code < 0:
+                    self.children[role].kill()
+                else:
+                    self.children[role].stdin.close()
+
+        cases = [(name, role, -9) for name in ("clean", "survives") for role in (A, H)]
+        for name, target, code in [*cases, ("queued", H, 1)]:
+            trials = []
+            with self.subTest(name=name, target=target), patch.object(study, "Observer", FailedExit):
+                with self.assertRaisesRegex(ValueError, f"exit {code} ") as caught:
+                    study.run(name)
+                trial, = trials
+                self.assertEqual(trial.waits[target], code)
+                rows = decode(self.live[name])
+                i = rows.index(["wait", target, 0])
+                prefix = rows[:i] + [["wait", target, code]]
+                view = self.held_interruption(trial, caught.exception, prefix)
+                waited = {r[1]: r[2] for r in prefix if r[0] == "wait"}
+                self.assertEqual(view["waits"], waited)
+                self.assertEqual(view["group_empty"], len(waited) == 2)
+                self.assertEqual(view["blocked_by"], "exit-" + target)
+                self.assertEqual(assess(prefix)["next"], "reconcile")
+                # Neither a second wait nor a successful run's remaining receipts can repair it.
+                for suffix in (rows[i:], rows[i + 1:]):
+                    altered = assess(prefix + suffix)
+                    self.assertFalse(altered["removed"] or altered["releases"])
+                    with self.assertRaises(ValueError):
+                        replay(encode(prefix + suffix), interrupted=True)
+
+    def test_abnormal_wait_requires_a_canonical_terminal_observation(self):
+        rows = decode(self.live["survives"])
+        i = rows.index(["wait", H, 0])
+        before = encode(rows[:i])
+        for code in (-64, -9, -1, 1, 42, 255):
+            failed = ["wait", H, code]
+            raw = before + line(failed)
+            view = replay(raw, interrupted=True)
+            self.assertEqual(view["waits"], {A: 0, H: code})
+            self.assertEqual(view["next"], "reconcile")
+            with self.assertRaises(ValueError):
+                replay(raw)
+            for tail in (line(RELEASE), line(failed), line(rows[i]), line(rows[i + 1])):
+                with self.assertRaises(ValueError):
+                    replay(raw + tail, interrupted=True)
+        for code in (-65, 256, True, False, -9.0, "-9", None):
+            with self.assertRaises(ValueError):
+                replay(before + line(["wait", H, code]), interrupted=True)
+        for bad in (line(["wait", A, -9]), line(["wait", B, -9]), line(["wait", H, -9, 0]),
+                    b'["wait","H1.1", -9]\n', b'["wait","H1.1",-9]', b'["wait","H1.1",-0]\n'):
+            with self.assertRaises(ValueError):
+                replay(before + bad, interrupted=True)
+        with self.assertRaises(ValueError):
+            replay(encode(rows[:i - 1]) + line(["wait", H, -9]), interrupted=True)
+
+    def test_acknowledged_append_before_independent_inspection(self):
+        class AfterWrite(Observer):
+            def record(self, *row):
+                super().record(*row)
+                if row[:2] == ("wrote", H):
+                    # A test-only observation, never supplied to either decision maker.
+                    fd = self.reader.fileno()
+                    observations.append((self, os.fstat(fd), os.pread(fd, 26, 0)))
+                    raise KeyboardInterrupt
+
+        for name, raw in self.live.items():
+            observations = []
+            with self.subTest(name=name), patch.object(study, "Observer", AfterWrite):
+                with self.assertRaises(KeyboardInterrupt) as caught:
+                    study.run(name)
+                trial, info, data = observations.pop()
+                self.assertTrue(os.path.samestat(info, trial.file))
+                self.assertEqual((info.st_nlink, info.st_size, data), (0, 25, SEED + b"+"))
+                rows = decode(raw)
+                i = rows.index(["inspect", FILE, 25, 0, "+"])
+                view = self.held_interruption(trial, caught.exception, rows[:i])
+                inferred = view["storage"]
+                self.assertEqual(inferred["holders"], ["observer-read", H])
+                self.assertEqual((inferred["live"], inferred["peak"], inferred["written"]),
+                                 (info.st_size, info.st_size, len(data)))
+                self.assertEqual(inferred["inferred_append_bytes"], 1)
+                for end, size in ((i - 1, 24), (i + 1, 25)):
+                    checked = replay(encode(rows[:end]), interrupted=True)
+                    self.assertEqual(checked, status(rows[:end], interrupted=True))
+                    measured = checked["storage"]
+                    self.assertNotIn("inferred_append_bytes", measured)
+                    self.assertEqual((measured["live"], measured["peak"], measured["written"]),
+                                     (size, size, size))
 
     def test_stalled_holder_never_settles_in_disposal(self):
         probe_timeout = 0.05
@@ -528,20 +657,6 @@ class Helpers(unittest.TestCase):
                     self.assertEqual(replay(trial.book.read_bytes(), interrupted=True), view)
                     self.assertIsNone(trial.settle())
 
-    def interrupted_report(self, trial, error, prefix):
-        self.assertFalse(trial.root.exists())
-        self.assertEqual(trial.waits, {A: 0, H: 0, B: 0})
-        self.assertFalse(trial.forced)
-        self.assertEqual(error.frozen_journal, encode(prefix))
-        view = status(prefix, interrupted=True)
-        self.assertIn(str(view), error.__notes__[0])
-        self.assertIn(str(trial.waits), error.__notes__[1])
-        self.assertFalse(view["observation_complete"])
-        self.assertEqual(view["next"], "reconcile")
-        for _ in range(2):
-            self.assertEqual(replay(error.frozen_journal, interrupted=True), view)
-        return view
-
     def test_driver_preserves_committed_prefix_and_reports_reconciliation(self):
         class Interrupt(Observer):
             def record(self, *row):
@@ -558,6 +673,7 @@ class Helpers(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt) as caught:
                     study.run("survives")
                 trial, = trials
+                self.assertEqual(trial.waits, {A: 0, H: 0, B: 0})
                 prefix = rows[:rows.index(boundary) + 1]
                 view = self.interrupted_report(trial, caught.exception, prefix)
                 self.assertIsNone(view["sibling_actions"])
@@ -577,6 +693,7 @@ class Helpers(unittest.TestCase):
                 with self.assertRaisesRegex(failure, "final disposal") as caught:
                     study.run(name)
                 trial, = trials
+                self.assertEqual(trial.waits, {A: 0, H: 0, B: 0})
                 rows = decode(self.live[name])[:-2]
                 view = self.interrupted_report(trial, caught.exception, rows)
                 self.assertEqual((view["sibling_probes"], view["sibling_actions"]), (2, 0))

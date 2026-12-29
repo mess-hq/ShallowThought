@@ -92,6 +92,8 @@ python3 -IB replay.py
 | Withhold either EOF or final usage | Permit removal, hold charge | Three confirmed removals, zero releases |
 | Withhold removal receipt | A request cannot prove removal | One request, zero releases |
 | Stall H1 after leader exit | Freeze uncertainty and reap | `Unknown`, charge held, only H1 forced during disposal |
+| Interrupt on a failed direct wait | Retain the code and reconcile | Four signal exits and one positive exit, zero removals or releases |
+| Interrupt after the append acknowledgement | Count the append once, pending inspection | All six schedules showed 25 live, peak and written bytes, one byte inferred |
 
 The [tests](test_helpers.py) make six process records and seven explicit
 loss copies. A missing read can be pending. A recorded loss survives even a
@@ -108,6 +110,29 @@ suffix. Invalid tails, altered identities, early EOF or release, omitted
 waits, changed bytes, double-counted storage and repaired claims fail even
 in interrupted replay.
 
+### Two observations at interruption
+
+When A1 or H1 exits unsuccessfully, its direct wait ends the journal.
+Interrupted replay accepts a wait only for the member just permitted to
+exit. It keeps the signed code in `waits` and identifies the failed member
+in `blocked_by`.
+The portable record accepts signal numbers encoded as −64 through −1
+and exit codes 0 through 255. Both members can be reaped while cleanup
+remains `Unknown` and the charge stays held. A nonzero wait always
+requires reconciliation. Strict replay rejects this partial record, and
+either mode rejects any later row.
+
+After H1 acknowledges its one-byte append, the sole writer's append-only
+handle implies a logical size of 25 bytes. Until the independent inspection,
+`storage.inferred_append_bytes` is 1. The observer's last measurement was
+24 bytes. The inspection verifies the original file, its 25 bytes and the
+appended `+`, clearing the inference without counting it again. In all six
+interruptions a separate test read confirmed 25 bytes on the unlinked file.
+Neither reader received that test read. Inference cannot satisfy the
+inspection required for removal.
+
+### Reopened journals
+
 | Durable journal prefixes reopened twice | Count | Reservation | B1 actions |
 | --- | ---: | --- | --- |
 | Before a release receipt, including a request alone | 625 | Held, `Unknown` | Unknown until both probes |
@@ -115,11 +140,16 @@ in interrupted replay.
 | Receipt and final probe | 5 | Settled, `Confirmed` | Zero |
 
 All **640** prefixes (310 process, 330 copied) returned incomplete observation
-and required reconciliation without new authority. The suite also interrupted
-the live driver at all 15 post-release boundaries, at a release request and
-with H1 holding scratch. Two further interruptions through `run()` retained
-the committed bytes on the exception as `frozen_journal`. They replayed
-twice after root disposal, before release intent and after the receipt.
+and required reconciliation without new authority. These include the six
+append cuts. Five additional abnormal endings reopened twice after disposal.
+All five retained the charge with B1 actions unknown. The preceding rows
+matched the corresponding process prefixes byte for byte.
+
+The suite also interrupted the live driver at all 15 post-release boundaries,
+at a release request and with H1 holding scratch. Two further interruptions
+through `run()` retained the committed bytes on the exception as
+`frozen_journal`. They replayed twice after root disposal, before release
+intent and after the receipt.
 Both required reconciliation with B1's final actions still unknown.
 
 Two failures at the end of disposal interrupted the return after the journal
@@ -135,11 +165,14 @@ file sync or replacement leaves the request visible, with the charge held.
 An error after publication, including a directory sync failure, preserves
 the settled receipt under this process-interruption model.
 
-On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 24 tests passed without
-skips. Each run reaped 97 fixture children, one forced in the stall control.
+On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 27 tests passed without
+skips. Each run reaped 130 fixture children. The failure controls killed
+one owned child at a time through its live handle (A1 and H1 in both
+principal schedules, four waits of −9). Closing H1's control input in the
+queued case gave exit 1. Separately, only stalled H1 required forced teardown.
 Three separate checker invocations tested two clean replays and a wrong
-principal record. The real per-trial budget is 12 seconds including four for cleanup.
-Children have independent alarms. Only owned child handles can be killed.
+principal record. The real per-trial budget is 12 seconds including four
+for cleanup. Children have independent alarms.
 
 ## What stays open
 

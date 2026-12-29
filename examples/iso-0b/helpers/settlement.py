@@ -25,12 +25,12 @@ def storage(rows):
     # One object, independent of path visibility and the number of handles to it.
     holders = []
     visible = None
-    size = peak = written = 0
+    measured = peak = written = 0
     for row in rows:
         if row[:2] == ["file", FILE]:
             holders.extend(["observer-write", "observer-read"])
             visible = True
-            size = peak = written = row[2]
+            measured = peak = written = row[2]
         elif row[:3] == ["spawn", H, FILE]:
             holders.append(H)
         elif row[:3] == ["close", OWNER, FILE]:
@@ -40,12 +40,19 @@ def storage(rows):
         elif row[:3] == ["wrote", H, FILE]:
             written += row[3]
         elif row[:2] == ["inspect", FILE]:
-            size = row[2]
-            peak = max(peak, size)
+            measured = row[2]
+            peak = max(peak, measured)
         elif row == ["close", H, FILE] and H in holders:
             holders.remove(H)
-    return dict(visible=visible, holders=holders, live=size if visible or holders else 0,
-                peak=peak, written=written, physical_growth=None, reclaimed_blocks=None)
+    # H1 has the only writer and it is append-only. Its acknowledgement advances
+    # the logical size before the observer can independently verify the new byte.
+    logical = max(measured, written)
+    usage = dict(visible=visible, holders=holders, live=logical if visible or holders else 0,
+                 peak=max(peak, logical), written=written,
+                 physical_growth=None, reclaimed_blocks=None)
+    if logical > measured:
+        usage["inferred_append_bytes"] = logical - measured
+    return usage
 
 
 def capture(rows, stream, shared, limit, lost):
@@ -106,14 +113,22 @@ def assess(rows):
     file = storage(rows)
     start = at("intent", "launch", OWNER, A)
     waits = {}
+    last_wait = -1
     for role, spawn, entry in ((A, at("spawn", A, *STREAMS), at("entry", A, 1, 1)),
                                (H, at("spawn", H, FILE, stream), at("entry", H, FILE, 24, 1))):
-        if ("wait-" + role not in lost
-                and chain(start, spawn, entry, at("permit", role, "exit"), at("wait", role, 0))):
-            waits[role] = 0
+        results = [(n, row) for n, row in enumerate(rows) if row[:2] == ["wait", role]]
+        if len(results) != 1 or "wait-" + role in lost:
+            continue
+        position, result = results[0]
+        if (len(result) == 3 and type(result[2]) is int and -64 <= result[2] <= 255
+                and chain(start, spawn, entry, at("permit", role, "exit"), position)):
+            waits[role] = result[2]
+            last_wait = max(last_wait, position)
 
+    # A failed child can be reaped without permitting the observer to act.
     empty = len(waits) == 2
-    last_wait = max(at("wait", A, 0), at("wait", H, 0))
+    failed = next((role for role, code in waits.items() if code), None)
+    successful = empty and failed is None
     owned = at("owned", A, TREE, 0)
     mounts = at("model", "mounts", A, TREE, 0)
     accounted = (chain(at("file", FILE, 24, 1), at("close", OWNER, FILE, "write"),
@@ -123,15 +138,15 @@ def assess(rows):
                        at("open", H, FILE, 25, 0),
                        at("close", H, FILE), at("wait", H, 0))
                  and file["live"] == 0 and file["peak"] == file["written"] == 25)
-    ownership = empty and accounted and "ownership" not in lost and chain(last_wait, owned)
-    clear = empty and "mounts" not in lost and chain(last_wait, mounts)
+    ownership = successful and accounted and "ownership" not in lost and chain(last_wait, owned)
+    clear = successful and "mounts" not in lost and chain(last_wait, mounts)
     removal = at("model", "removed", A, TREE, 0)
     removed = (ownership and clear and "removed" not in lost
                and action("remove", max(owned, mounts), removal))
     running = at("model", "running", A, 7, 2**29, 6)
     cleanup = at("model", "cleanup", A, 2)
     final = at("model", "usage", A, 9, 2**29, 6, "including-cleanup")
-    usage = (empty and "usage" not in lost and chain(running, last_wait, cleanup, final)
+    usage = (successful and "usage" not in lost and chain(running, last_wait, cleanup, final)
              and removal < cleanup)
     outputs = all(s["complete"] for s in streams.values())
     ready = removed and usage and outputs
@@ -142,7 +157,9 @@ def assess(rows):
         return any(row[:2] == ["intent", op] for row in rows)
 
     block = None
-    if not empty:
+    if failed:
+        block = "exit-" + failed
+    elif not empty:
         block = next("wait-" + role for role in (A, H) if role not in waits)
     elif not ownership:
         block = "ownership"
@@ -161,7 +178,7 @@ def assess(rows):
     if released:
         next_step = "done"
     elif block:
-        next_step = "reconcile" if block in lost else "observe"
+        next_step = "reconcile" if failed or block in lost else "observe"
     else:
         next_step = "release" if ready else "remove"
 

@@ -61,16 +61,24 @@ class Replay:
             raise ValueError(f"line {self.i + 1} expected {parts[0]}")
         self.i += 1
 
-    def observe(self, fact, *parts):
+    def omitted(self, fact):
         # A copied omission has an explicit loss witness. Silence inside a record is invalid.
         if not self.lost and self.at("lost", fact, A):
             self.take("lost", fact, A)
             self.lost.append(fact)
+            return True
+        return False
+
+    def observe(self, fact, *parts):
+        if self.omitted(fact):
             return False
         self.take(*parts)
         return True
 
     def decision(self):
+        for role, code in self.waits.items():
+            if code:
+                return "reconcile", "exit-" + role
         for role in (A, H):
             if role not in self.waits:
                 return self.blocked("wait-" + role)
@@ -146,12 +154,27 @@ class Replay:
 
     def exit(self, role):
         self.take("permit", role, "exit")
-        if role == H:
-            if not self.observe("wait-" + H, "wait", H, 0):
-                return
-        else:
-            self.take("wait", A, 0)
-        self.waits[role] = 0
+        if role == H and self.omitted("wait-" + H):
+            return
+        if self.i == len(self.lines):
+            raise Cut
+        # Bound decoding to a single wait. The longest status is three bytes
+        # for either a negative signal number or an unsigned exit code.
+        raw = self.lines[self.i]
+        if len(raw) > len(encode("wait", role, 255)):
+            raise ValueError("oversized wait")
+        row = json.loads(raw)
+        if (not isinstance(row, list) or len(row) != 3 or type(row[2]) is not int
+                or not -64 <= row[2] <= 255):
+            raise ValueError("invalid wait")
+        code = row[2]
+        self.take("wait", role, code)
+        self.waits[role] = code
+        if code:
+            # The live observer stops at this wait. No subsequent row is valid.
+            if self.i != len(self.lines):
+                raise ValueError("evidence after unsuccessful wait")
+            raise Cut
 
     def launch(self):
         self.take("intent", "launch", "observer", A)
@@ -191,9 +214,11 @@ class Replay:
         self.take("permit", H, "write")
         self.take("wrote", H, "f1", 1, self.shared, 1)
         self.file["written"] += 1
+        self.file["live"] += 1
+        self.file.update(peak=self.file["live"], inferred_append_bytes=1)
         self.streams[self.shared]["written"] += 1
-        self.take("inspect", "f1", self.file["written"], 0, "+")
-        self.file.update(peak=self.file["written"], live=self.file["written"])
+        self.take("inspect", "f1", self.file["live"], 0, "+")
+        del self.file["inferred_append_bytes"]
         self.take("close", "observer", "f1", "read")
         self.file["holders"].remove("observer-read")
         self.take("close", H, self.shared)
