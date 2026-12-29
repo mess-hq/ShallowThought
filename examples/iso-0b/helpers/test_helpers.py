@@ -500,6 +500,91 @@ class Helpers(unittest.TestCase):
                 self.assertEqual(view["outstanding"], ["hold-A1"])
             self.assertIsNone(trial.settle())
 
+    def test_failed_receipt_sync_keeps_the_visible_journal_at_request(self):
+        for name in ("clean", "survives"):
+            rows = decode(self.live[name])
+            prefix = rows[:rows.index(RELEASE)]
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                with Observer(Path(temp)) as trial:
+                    for row in prefix[2:]:
+                        trial.record(*row)
+
+                    def fail(fd):
+                        # The receipt has been written, but no reader may count it yet.
+                        self.assertTrue(os.pread(fd, CEILING, 0).endswith(line(RELEASE)))
+                        self.assertEqual(trial.book.read_bytes(), encode(prefix))
+                        raise OSError("receipt sync")
+
+                    with patch("os.fsync", fail), self.assertRaisesRegex(OSError, "receipt sync"):
+                        trial.record(*RELEASE)
+                self.assertEqual(list(Path(temp).iterdir()), [trial.book])
+                self.assertEqual(trial.synced, encode(prefix))
+                view = status(trial.rows(), interrupted=True)
+                self.assertEqual(view["state"], "Unknown")
+                self.assertEqual(view["outstanding"], ["hold-A1"])
+                self.assertEqual((view["requests"]["release"], view["releases"]), (1, 0))
+                for _ in range(2):
+                    self.assertEqual(status(read(trial.book), interrupted=True), view)
+                    self.assertEqual(replay(trial.book.read_bytes(), interrupted=True), view)
+                    self.assertIsNone(trial.settle())
+
+    def test_driver_preserves_committed_prefix_and_reports_reconciliation(self):
+        class Interrupt(Observer):
+            def record(self, *row):
+                super().record(*row)
+                if list(row) == boundary:
+                    trials.append(self)
+                    raise KeyboardInterrupt
+
+        rows = decode(self.live["survives"])
+        accounted = next(row for row in rows if row[:2] == ["barrier", "accounted"])
+        for boundary in (accounted, RELEASE):
+            trials = []
+            with self.subTest(cut=boundary[:2]), patch.object(study, "Observer", Interrupt):
+                with self.assertRaises(KeyboardInterrupt) as caught:
+                    study.run("survives")
+                trial, = trials
+                self.assertFalse(trial.root.exists())
+                self.assertEqual(set(trial.waits), {A, H, B})
+                self.assertFalse(trial.forced)
+                error = caught.exception
+                prefix = rows[:rows.index(boundary) + 1]
+                self.assertEqual(error.frozen_journal, encode(prefix))
+                view = status(prefix, interrupted=True)
+                self.assertIn(str(view), error.__notes__[0])
+                self.assertIn(str(trial.waits), error.__notes__[1])
+                self.assertFalse(view["observation_complete"])
+                self.assertEqual(view["next"], "reconcile")
+                self.assertIsNone(view["sibling_actions"])
+                self.assertEqual(view["outstanding"], [] if boundary == RELEASE else ["hold-A1"])
+                for _ in range(2):
+                    self.assertEqual(replay(error.frozen_journal, interrupted=True), view)
+
+    def test_release_publication_has_one_visible_boundary(self):
+        rows = decode(self.live["survives"])
+        prefix = rows[:rows.index(RELEASE)]
+        for published in (False, True):
+            with self.subTest(published=published), tempfile.TemporaryDirectory() as temp:
+                with Observer(Path(temp)) as trial:
+                    for row in prefix[2:]:
+                        trial.record(*row)
+                    failure = OSError("publication interrupted")
+                    if published:
+                        fault = patch.object(trial, "sync_directory", side_effect=failure)
+                    else:
+                        fault = patch("os.replace", side_effect=failure)
+                    with fault, self.assertRaisesRegex(OSError, "publication interrupted"):
+                        trial.record(*RELEASE)
+                expected = encode(prefix + ([RELEASE] if published else []))
+                self.assertEqual(trial.book.read_bytes(), expected)
+                self.assertEqual(trial.synced, expected)
+                self.assertEqual(list(Path(temp).iterdir()), [trial.book])
+                view = status(read(trial.book), interrupted=True)
+                self.assertEqual(view, replay(expected, interrupted=True))
+                self.assertEqual(view["outstanding"], [] if published else ["hold-A1"])
+                self.assertEqual(view["requests"]["release"], 1)
+                self.assertEqual(view["releases"], int(published))
+
     def test_replaced_or_extra_link_never_unlinked(self):
         for change in ("replace", "link", "symlink"):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as temp:

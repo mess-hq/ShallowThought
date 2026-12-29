@@ -4,7 +4,7 @@
 original observer had reaped A1 and H1, drained both streams, checked
 ownership and modeled mount release, and obtained a matching modeled
 removal receipt. It could request release once. The charge actually settled
-only when the observer synced the modeled release receipt.
+when the observer published the synced modeled release receipt.
 
 **The strongest counterexample came after both EOFs.** A1 had exited 0.
 The path was gone. The observer had read all of `LH` and `E` and closed
@@ -116,10 +116,20 @@ in interrupted replay.
 All **640** prefixes (310 process, 330 copied) returned incomplete observation
 and required reconciliation without new authority. The suite also interrupted
 the live driver at all 15 post-release boundaries, at a release request and
-with H1 holding scratch. A failed release-intent sync issued no request.
+with H1 holding scratch. Two further interruptions through `run()` retained
+the committed bytes on the exception as `frozen_journal`. They replayed
+twice after root disposal, before release intent and after the receipt.
+Both required reconciliation with B1's final actions still unknown.
 
-On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 20 tests passed without
-skips. Each run reaped 85 fixture children, one forced in the stall control. Three
+A failed release-intent sync issued no request. For the receipt itself,
+the observer syncs a private copy of the journal with the receipt added.
+Only an atomic replacement of the original journal publishes it. A failed
+file sync or replacement leaves the request visible, with the charge held.
+An error after publication, including a directory sync failure, preserves
+the settled receipt under this process-interruption model.
+
+On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 23 tests passed without
+skips. Each run reaped 91 fixture children, one forced in the stall control. Three
 separate checker invocations tested two clean replays and a wrong principal
 record. The real per-trial budget is 12 seconds including four for cleanup.
 Children have independent alarms. Only owned child handles can be killed.
@@ -129,8 +139,9 @@ Children have independent alarms. Only owned child handles can be killed.
 The [assignment limits](../fixture.json) remain in force in the model.
 Each principal run retains the original 60 s deadline, 10 s cleanup reserve
 and 30 CPU seconds. Modeled CPU is 7 + 2 seconds, with 512 MiB peak memory
-and six tasks. Journal use was 6,063 / 6,732 bytes of 65,536 reserved within
-8 GiB. The model supplies mounts, removal, usage and release. The trusted
+and six tasks. Final journals used 6,063 / 6,732 bytes. Both generations
+together at publication used 10,842 / 12,180 bytes of the 65,536 reserved
+within 8 GiB. The model supplies mounts, removal, usage and release. The trusted
 fixture has a single private directory mutator and a single journal writer.
 Replay checks consistency. It cannot authenticate the host, prove power-loss
 durability or turn cooperative barriers into native containment.

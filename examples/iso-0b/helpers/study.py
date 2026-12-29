@@ -6,7 +6,7 @@ from pathlib import Path
 
 from observer import CEILING, SEED, Observer, matches, read
 from peers import A, B, H, line, require
-from settlement import FILE, OWNER, TREE, assess, barrier, status
+from settlement import FILE, OWNER, TREE, barrier, status
 
 CASES = ("clean", "survives", "stderr", "queued", "exact", "overflow")
 
@@ -128,8 +128,10 @@ def run(name):
         require(len(exported) <= CEILING, "export full")
         return exported
     except BaseException as error:
+        # Keep a replayable prefix even after the private root has gone.
+        error.frozen_journal = trial.synced
         if trial.synced:
-            error.add_note(f"Observed before disposal: {assess(trial.rows())}")
+            error.add_note(f"Interrupted observation: {status(trial.rows(), interrupted=True)}")
         error.add_note(f"Fixture waits {trial.waits}, forced {trial.forced}")
         raise
     finally:

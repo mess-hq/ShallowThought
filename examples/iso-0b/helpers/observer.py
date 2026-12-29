@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import peers
@@ -36,6 +36,21 @@ def matches(info, path):
         return False
 
 
+def create_book(path):
+    return open(path, "x+b", buffering=0,
+                opener=lambda p, f: os.open(p, f | os.O_APPEND, 0o600))
+
+
+@contextmanager
+def defer_interrupt():
+    # Keep registration of an owned child or published journal together with its creation.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
 class Observer:
     def __init__(self, root, stream="stdout", cap=4096):
         self.until = time.monotonic() + 8
@@ -57,21 +72,23 @@ class Observer:
 
     def __enter__(self):
         self.creator = os.getpid(), threading.current_thread()
-        self.handle = open(self.book, "x+b", buffering=0,
-                           opener=lambda p, f: os.open(p, f | os.O_APPEND, 0o600))
+        self.handle = create_book(self.book)
         try:
             self.binding = os.fstat(self.handle.fileno())
             self.record(*self.plan)
-            directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            self.sync_directory()
             self.record("intent", "launch", OWNER, A)
         except BaseException:
             self.handle.close()
             raise
         return self
+
+    def sync_directory(self):
+        directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
     def owns(self):
         if (not self.handle or self.handle.closed
@@ -86,9 +103,38 @@ class Observer:
         require(self.owns() and time.monotonic() < self.until, "lost or expired reservation")
         data = line(row)
         require(len(self.synced) + len(data) <= CEILING, "journal full")
+        if row[:2] == ("model", "released"):
+            return self._publish_release(self.synced + data)
         require(self.handle.write(data) == len(data), "short append")
         os.fsync(self.handle.fileno())
         self.synced += data
+
+    def _publish_release(self, updated):
+        # A plain append would let cold readers settle a visible but unsynced receipt.
+        # Keep the request authoritative until the synced copy takes its place.
+        require(len(self.synced) + len(updated) <= CEILING, "no room to publish receipt")
+        pending = self.root / "pending"
+        staged = create_book(pending)
+        try:
+            require(staged.write(updated) == len(updated), "short receipt")
+            os.fsync(staged.fileno())
+            with defer_interrupt():
+                binding = os.fstat(staged.fileno())
+                require(self.owns() and binding.st_nlink == 1 and matches(binding, pending)
+                        and os.pread(staged.fileno(), CEILING + 1, 0) == updated
+                        and time.monotonic() < self.until,
+                        "lost publication authority")
+                os.replace(pending, self.book)
+                prior = self.handle
+                self.handle, self.binding, self.synced = staged, binding, updated
+                prior.close()
+            # A later failure cannot retract a published, file-synced receipt.
+            self.sync_directory()
+        finally:
+            if self.handle is not staged:
+                with staged:
+                    if matches(os.fstat(staged.fileno()), pending):
+                        pending.unlink()
 
     def rows(self):
         return [json.loads(raw) for raw in self.synced.splitlines()]
@@ -99,14 +145,10 @@ class Observer:
         fds = tuple(end.fileno() for end in ends)
         args = [sys.executable, "-IBS", str(Path(peers.__file__).resolve()), role,
                 str(self.until + 2), *map(str, fds)]
-        # A terminal interrupt must not strand a child between creation and registration.
-        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
-        try:
+        with defer_interrupt():
             self.children[role] = subprocess.Popen(
                 args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 env={}, cwd=self.root, close_fds=True, pass_fds=fds, bufsize=0)
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         os.set_blocking(self.children[role].stdin.fileno(), False)
 
     def tell(self, role, command):
