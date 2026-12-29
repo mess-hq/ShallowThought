@@ -39,6 +39,12 @@ impl Suite {
         digest(self.plan.get().as_bytes())
     }
 
+    /// RawValue drops surrounding whitespace. The caller separately checks
+    /// the public file pins, which also cover the final newline.
+    pub fn uses(&self, declaration: &str, guide_sha256: &str) -> bool {
+        self.contract.get() == declaration.trim() && self.guide_sha256 == guide_sha256
+    }
+
     pub fn sha256(&self) -> Result<String, Error> {
         Ok(digest(&serde_json::to_vec(self)?))
     }

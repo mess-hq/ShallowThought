@@ -50,6 +50,41 @@ fn recorded() -> Saved {
 }
 
 #[test]
+fn archived_sweep_stdout_sizes_include_the_final_newlines() {
+    let dir = Path::new(RECORDED);
+    let sums = fs::read_to_string(dir.join(SUMS)).unwrap();
+    assert_eq!(digest(sums.as_bytes()), RECORDED_SHA256);
+    let trusted = sums
+        .lines()
+        .find_map(|line| line.strip_suffix("  sweep.json"))
+        .unwrap();
+    let bytes = fs::read(dir.join("sweep.json")).unwrap();
+    let replay = controls::replay(&bytes, trusted).unwrap();
+    assert!(matches!(replay.execution, Execution::Real { .. }));
+    let saved: Value = serde_json::from_slice(&bytes).unwrap();
+    let corrected = saved["programs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|program| program["name"] == "corrected")
+        .unwrap();
+    let sizes: Vec<_> = corrected["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| {
+            let text = run["output"]["stdout"]["text"].as_str().unwrap();
+            assert!(text.ends_with('\n'));
+            text.len()
+        })
+        .collect();
+    assert_eq!(sizes.len(), 17);
+    assert_eq!(sizes.iter().min(), Some(&1223));
+    assert_eq!(sizes.iter().max(), Some(&1491));
+    println!("Archived observations only · 17 corrected outputs · 1223–1491 bytes including LF");
+}
+
+#[test]
 fn public_descriptions_match_the_checked_suites() {
     for domain in &DOMAINS {
         let suite = domain.suite().unwrap();

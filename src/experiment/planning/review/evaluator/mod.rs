@@ -8,6 +8,14 @@ mod dispatch;
 mod generated;
 mod inputs;
 mod journal;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only disposable test homes provide an assignment and runner"
+    )
+)]
+mod qualification;
 mod record;
 mod render;
 

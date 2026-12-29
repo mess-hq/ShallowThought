@@ -12,8 +12,7 @@ use crate::experiment::execution::diagnostics::Diagnostics;
 use crate::experiment::execution::{Phase, Record, Status, valid_attempt, valid_hash};
 use crate::experiment::{bundle::digest, escape::diagnostic, unique};
 
-#[cfg_attr(test, derive(Clone))]
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Index {
     pub pins: Pins,
@@ -66,8 +65,7 @@ impl Index {
     }
 }
 
-#[cfg_attr(test, derive(Clone))]
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Program {
     pub name: String,
@@ -82,8 +80,7 @@ impl Program {
     }
 }
 
-#[cfg_attr(test, derive(Clone))]
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::experiment) struct Trial {
     pub case: String,
@@ -94,7 +91,7 @@ pub(in crate::experiment) struct Trial {
 
 /// Only the identity of this invocation crosses the host boundary.
 /// Case labels, other assignments and answer hashes stay in the index.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::experiment) struct Request<'a> {
     pub attempt: &'a str,
     pub source_sha256: &'a str,

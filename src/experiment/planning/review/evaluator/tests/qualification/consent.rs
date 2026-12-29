@@ -86,14 +86,20 @@ fn a_matching_plan_does_not_establish_draft_compatibility() {
     assert!(ordinary.preview().is_err());
 
     let changes: &[Change] = &[
-        |a| a.contract.clear(),
-        |a| a.guide.clear(),
+        |a| a.public.contract_sha256.clear(),
+        |a| a.public.guide_sha256.clear(),
         |a| {
-            a.format = controls::Format::SharedV1 {
+            a.public.format = controls::Format::SharedV1 {
                 fields: vec!["items".into()],
             }
         },
-        |a| a.name = ENDPOINTS,
+        |a| {
+            let other = Fixture::reversal(ENDPOINTS);
+            a.program = Some(Program::pinned(other.name, other.source_sha256));
+        },
+        |a| a.suite_sha256 = "",
+        |a| a.policy = None,
+        |a| a.policy.as_mut().unwrap().pins.mode = crate::experiment::execution::Mode::Isolated,
         |a| a.submission.clear(),
         |a| a.preparation.clear(),
     ];
@@ -105,6 +111,51 @@ fn a_matching_plan_does_not_establish_draft_compatibility() {
         assert!(home.preview().is_err());
         assert!(home.owner().admit(&consent).is_err());
         assert_eq!(home.counts(), (0, 0, 0));
+    }
+}
+
+#[test]
+fn losing_capability_stops_admission_intent_receipt_and_publication() {
+    let home = Home::new(CORRECTED);
+    let confirmation = home.consent();
+    home.trust.policy.as_ref().unwrap().revoke();
+    let before = home.lab.saved();
+    assert!(matches!(
+        home.owner().admit(&confirmation),
+        Err(Failure::Blocked(Obstacle::Unavailable))
+    ));
+    assert_eq!(home.lab.saved(), before);
+    assert_eq!(home.counts(), (0, 0, 0));
+
+    for (point, sent) in [
+        (Point::BeforeIntent(0), 0),
+        (Point::Intent(1), 2),
+        (Point::Delivery(2), 3),
+        (Point::Publication, 6),
+    ] {
+        let home = Home::new(CORRECTED);
+        let owner = home.owner();
+        let consent = home.consent();
+        let ticket = owner.admit(&consent).unwrap();
+        let mut double = simulated_runner();
+        let stopped = interruption::pause_at(&owner, &ticket, &mut double, point, || {
+            home.trust.policy.as_ref().unwrap().revoke();
+        });
+        assert!(matches!(stopped, Err(Failure::Refused("stopped"))));
+        drop(owner);
+        let read = reopen(&home.lab.home, &ticket.preparation, &ticket.id).unwrap();
+        assert!(read.result.is_none() && !read.current);
+        assert_eq!(read.state.end, Some(End::Retired));
+        assert_eq!(read.state.intents.len(), sent);
+        assert_eq!(home.counts(), (1, 6, 0));
+        assert_eq!(double.calls.len(), sent);
+        assert!(home.owner().admit(&consent).is_err());
+
+        if matches!(point, Point::Intent(_) | Point::Delivery(_)) {
+            let last = read.state.intents.last().unwrap().receipt.as_ref().unwrap();
+            assert!(last.late);
+            assert_eq!(last.raw.as_bytes(), double.last.as_deref().unwrap());
+        }
     }
 }
 
@@ -126,6 +177,10 @@ fn rehashing_changed_terms_cannot_replace_the_owners_selection() {
         |t| t.basis.review_flag = false,
         |t| t.preparation.clear(),
         |t| t.number += 1,
+        |t| t.request_sha256.clear(),
+        |t| t.schema_sha256.clear(),
+        |t| t.author_grant.inputs_sha256.clear(),
+        |t| t.target.clear(),
         |t| t.draft.source_sha256.clear(),
         |t| t.draft.submission_sha256.clear(),
         |t| t.constraints.clear(),
@@ -315,7 +370,7 @@ fn a_registered_source_and_approval_cannot_qualify_a_v1_request() {
     );
     assert!(matches!(
         home.preview(),
-        Err(Failure::Refused("missing or different author contract"))
+        Err(Failure::Blocked(Obstacle::Generic))
     ));
     assert_eq!(home.counts(), (0, 0, 0));
 }

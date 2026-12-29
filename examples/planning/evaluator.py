@@ -14,6 +14,7 @@ from terminal import Lab, code, sha, until
 # None of these may start because of a draft. Each stand-in records its use.
 FORBIDDEN = ("go", "gofmt", "goimports", "sh", "bash", "zsh")
 UNCHECKED = "Behavior unchecked · Nothing has run against the project"
+FREE_READ = "This read    No grant issued · 0 builds · 0 trials · 0 model calls"
 
 
 def guard(lab):
@@ -151,14 +152,19 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     assert "evaluator checks" in view
     checks_view = back.enter("evaluator checks", "17 synthetic cases match this plan")
     for marker in (
-        "Draft 1 · Approved plan v2 · Behavior unchecked", "1 build and up to 17 trials",
+        "Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold",
+        "1 build and up to 17 trials · fresh processes · separate grant",
         "Duplicate scans", "matched sampling conditions", "Keep tuning on hold",
-        "Included the Sweep #92 v1 contract and guide · 13 required checks", "Isolation after owner loss is unproven",
-        "No grant issued · 0 builds · 0 trials · 0 model calls",
+        "Included the Sweep #92 v1 contract and guide · 13 required checks",
+        "No trusted private assignment for this submission",
+        "No reviewed execution path for this saved draft",
+        "1 possible authoring call under this approval · billed amount unknown", FREE_READ,
         "Independent checks and your requested evaluator review",
     ):
         assert marker in checks_view, marker
-    assert "SHA-256" not in checks_view and "did not bind" not in checks_view
+    for hidden in ("256", "did not bind", "package main", "tree-failed-then-ok",
+                   "last_row_wins", "plan.comparisons", answer["checks"], answer["can_answer"]):
+        assert hidden not in checks_view, hidden
     back.enter("qualify", "Use a verb from the menu")
     back.enter("evaluator qualify", "Use evaluator, optionally")
     for marker in (

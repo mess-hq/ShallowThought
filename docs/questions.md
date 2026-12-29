@@ -755,20 +755,26 @@ why the author’s references alone cannot settle the question.
 ```text
 › evaluator checks
 
-Draft 1 · Approved plan v2 · Behavior unchecked
-Author request   Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
-Controls     17 synthetic cases match this plan · would need 1 build and up to 17 trials
+Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
+Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
+Controls     17 synthetic cases match this plan.
 Challenge    Duplicate scans can invalidate a pair even when the last scan succeeded.
-Limit        The collector must establish matched sampling conditions. Keep tuning on hold.
-Execution    Unavailable. Isolation after owner loss is unproven.
+Needed       1 build and up to 17 trials · fresh processes · separate grant.
+Still open   The collector must establish matched sampling conditions. Keep tuning on hold.
+Blocked      No trusted private assignment for this submission.
+Runner       No reviewed execution path for this saved draft.
 Before use   Independent checks and your requested evaluator review
+Earlier      1 possible authoring call under this approval · billed amount unknown
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
 Next         Type evaluator 1 history for the recorded request and schema.
 ```
 
-The 13 checks describe what the program should report. The 17 cases
-challenge it with different inputs. List reversal has three checks and
-five cases. Changing even one permission can remove the match.
+The author received 13 checks describing what to report. The 17 cases
+match the approved plan. Nobody assigned their private inputs and answers
+to this particular submission. A matching plan, a full reference list
+or a previous approval cannot make that assignment. List reversal has
+three checks and five cases. Changing even one permission can remove the
+match.
 
 The original scripted Sweep author chose `user_s` and `system_s` in
 seconds. With the guide it describes `user_us`, `system_us` and `wall_us`
@@ -783,14 +789,21 @@ request, possible delivery, a reply and a counted draft. Reading never
 converts a draft or asks for a replacement.
 
 Use `evaluator 1 checks` or `evaluator checks 1` for an earlier preparation.
+Earlier calls count possible deliveries for that approval through the
+selected record. Later attempts and validation results stay out of it.
+Use `evaluator 1` for the author's own explanation and `evaluator 1 refs`
+for mappings. For generated cases, `evaluator 1 validation` opens the
+private evidence at that preparation. Even complete agreement on those
+cases leaves a proposal. A dispute or gap stays visible in the summary.
+
 Withdrawal or a new approval leaves that draft historical. If the latest
 record cannot be verified, unnumbered reads stop and tell you which
 numbered records can still be read. Preserve the private history.
 
-**Qualification is unavailable.** A workload can outlive its owner. Resource
-limits and cleanup remain unproven on macOS, and Linux lacks an isolation
-backend. The [consent exercise](providers.md#simulate-qualification-offline)
-uses test records only. There is no permission to save for later execution.
+**Qualification is unavailable.** Neither `qualify` nor `evaluator qualify`
+accepts a grant. The [offline simulation](providers.md#simulate-qualification-offline)
+shows how a checker can expose a lost scan and how to verify the finding
+after a restart. It issues no permission to run a saved program.
 
 ## Save a reusable copy
 

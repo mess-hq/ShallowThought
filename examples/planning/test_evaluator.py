@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from evaluator import (
-    UNCHECKED, ask, exercise, finished, guard, inert, preparations, shown_source, start,
+    FREE_READ, UNCHECKED, ask, exercise, finished, guard, inert, preparations, shown_source, start,
 )
 from evaluator_double import program
 from evaluator_evidence import (
@@ -134,6 +134,9 @@ class Examples(Case):
     def test_sweep_sends_the_corrected_plan_to_exactly_one_author(self):
         evidence = exercise(self.lab)
         self.check_control_plan("sweep", evidence["request"])
+        roster = json.loads((HERE.parent / "evaluator-controls/sweep/programs.json").read_bytes())
+        source = evidence["preparation"]["draft"]["source_sha256"]
+        self.assertNotIn(source, {entry["sha256"] for entry in roster["programs"]})
         raw = canonical(evidence["request"])
         self.assertEqual(len(raw), 18296)
         self.assertEqual(sha(raw), "db61f91f7eaefc85d9a8b4ea152aa280536cd9755a0f361511cc9532cef58e8f")
@@ -157,7 +160,37 @@ class Examples(Case):
                 self.assertIn(line, lines)
         guide = (HERE.parents[1] / "docs/questions.md").read_text()
         checks = guide.split("### Inspect evaluator checks\n")[1].split("```text\n")[1]
-        self.assertIn(checks.split("\n```")[0], self.lab.public_transcript())
+        excerpt = checks.split("\n```")[0]
+        self.assertIn(excerpt, self.lab.public_transcript())
+        self.check_sweep_copy(evidence, excerpt.split("\n\n", 1)[1])
+
+    def check_sweep_copy(self, evidence, excerpt):
+        """Reopen with only the release binary and an immutable private copy."""
+        lab = self.lab
+        private = lab.base / "copy"
+        private.mkdir(mode=0o700)
+        lab.binary = Path(shutil.copy2(lab.binary, lab.bin / "tho"))
+        database = Path(shutil.copy2(lab.database, private))
+        original = database.read_bytes()
+        database.chmod(0o400)
+        shutil.rmtree(lab.home)
+        lab.home, lab.database = private, database
+        lab.env = {"PATH": str(lab.bin), "HOME": str(lab.empty), "THO_HOME": str(private)}
+        self.assertFalse(lab.project.exists())
+        calls = lab.calls(), lab.checks()
+        proposal = evidence["approval"]["stamp"]["source"]["proposal"]
+        for _ in range(2):
+            back = lab.open(lab.empty, ("--review", proposal))
+            for command in ("evaluator checks", "evaluator checks 1", "evaluator 1 checks"):
+                shown = back.enter(command, FREE_READ)
+                self.assertIn(excerpt, shown)
+            back.enter("qualify", "Use a verb from the menu")
+            back.enter("evaluator qualify", "Use evaluator, optionally")
+            back.close()
+            self.assertEqual(list(private.iterdir()), [database])
+            self.assertEqual(database.read_bytes(), original)
+            self.assertEqual((lab.calls(), lab.checks()), calls)
+            inert(lab)
 
     def test_sweep_counts_a_claude_login_check_apart_from_the_call(self):
         evidence = exercise(self.lab, "claude-opus", "codex-sol")
@@ -181,11 +214,16 @@ class Examples(Case):
 
     def check_earlier_refusals(self, window, calls):
         decisions = events(self.lab, self.proposal)
-        for key, reason in (
-            ("evaluator 1 checks", "How one trial is written down."),
-            ("evaluator checks 2", "plan.comparisons[7].measure is not"),
+        for number, key, public, reason in (
+            (1, "evaluator 1 checks", "the author could not prepare", "How one trial is written down."),
+            (2, "evaluator checks 2", "a reference is outside", "plan.comparisons[7].measure is not"),
         ):
-            earlier = window.enter(key, reason)
+            earlier = window.enter(key, public)
+            self.assertNotIn(reason, earlier)
+            self.assertIn(FREE_READ, earlier)
+            possible = "call" if number == 1 else "calls"
+            self.assertIn(f"{number} possible authoring {possible} under this approval", earlier)
+            window.enter(f"evaluator {number}", reason)
             self.assertIn("type evaluator checks", earlier)
             self.assertNotIn("withdraw, then", earlier)
             self.assertNotIn("preview a new request", earlier)
@@ -216,7 +254,16 @@ class Examples(Case):
                 self.assertEqual(record["attempt"]["completion"]["validation"], validation)
                 shown = window.enter("evaluator", f"Preparation {number} · No evaluator draft")
                 self.assertIn(missing, shown)
-                checks = window.enter("evaluator checks", missing)
+                public = {
+                    "inability": "the author could not prepare",
+                    "unknown_reference": "a reference is outside the approved plan",
+                    "missing_reference": "an approved reference has no mapping",
+                    "invalid_lines": "a mapping names invalid source lines",
+                }.get(validation, missing)
+                checks = window.enter("evaluator checks", public)
+                if public != missing:
+                    self.assertNotIn(missing, checks)
+                self.assertIn(FREE_READ, checks)
                 self.assertNotIn("synthetic cases match", checks)
                 self.assertEqual(shown.count("Next · "), 1)
                 self.assertIn("No evaluator has been created", window.enter("l"))
@@ -233,6 +280,8 @@ class Examples(Case):
         view = window.enter("evaluator", f"Draft 10 · {UNCHECKED}")
         checks = window.enter("evaluator checks 10", "5 synthetic cases match this plan")
         self.assertIn("Included the List reversal v1 contract and guide · 3 required checks", checks)
+        self.assertIn("10 possible authoring calls under this approval", checks)
+        self.assertIn(FREE_READ, checks)
         self.assertNotIn("did not bind this draft", checks)
         self.assertNotIn("Every check passed", checks)
         claims = view.index("nobody has checked these claims")
@@ -250,7 +299,8 @@ class Examples(Case):
         record = finished(lab, self.proposal, 11)
         request, _ = check_draft(lab, record, self.calls + 11, self.approval())
         self.check_control_plan("reversal", request)
-        window.enter("evaluator 11 checks", "1 build and up to 5 trials")
+        current = window.enter("evaluator 11 checks", "1 build and up to 5 trials")
+        self.assertIn("1 possible authoring call under this approval", current)
         old = window.enter("evaluator 10 checks", "a later decision replaced it")
         self.assertLess(old.index("Historical"), old.index("Draft 10"))
         self.check_earlier_refusals(window, 11)
@@ -296,13 +346,19 @@ class Examples(Case):
                 changed = {k for k in plan if plan[k] != request["plan"][k]}
                 self.assertEqual(changed, set() if mode == "ok" else {"permissions"})
                 window.enter("help", "evaluator checks")
+                before = lab.database.read_bytes()
                 live = window.enter("evaluator checks 1", "Behavior unchecked")
+                self.assertIn(FREE_READ, live)
+                self.assertIn("Qualification on hold", live)
+                self.assertEqual(lab.database.read_bytes(), before)
                 if changed:
                     self.assertIn("No reviewed controls match this exact plan", live)
                     self.assertNotIn("synthetic cases match", live)
                     self.assertIn("evaluator 1 for constraints and open permissions", live)
                 else:
                     self.assertIn("5 synthetic cases", live)
+                    self.assertIn("No trusted private assignment for this submission", live)
+                    self.assertIn("No reviewed execution path for this saved draft", live)
                     self.assertIn("endpoints", live)
                     self.assertIn("both lists from the same reversal", live)
                     self.assertIn("3 required checks", live)
@@ -365,7 +421,9 @@ class Examples(Case):
                 for key in ("input", "expected"):
                     embedded = canonical(canonical(case[key]).decode())[1:-1]
                     self.assertFalse(embedded in data, case["id"])
-            self.assertFalse(b"simulated-qualification" in data)
+            for marker in (b"simulated-qualification", b"SIMULATION ONLY", b"simulation_slot",
+                           b"records-only-v1", b"none-simulated-v1", b"synthetic-records-v1"):
+                self.assertFalse(marker in data, marker)
 
 
 class Terminals(Case):

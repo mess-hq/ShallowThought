@@ -14,7 +14,7 @@ use std::path::Path;
 use super::bundle::digest;
 use super::controls::{self, Delivery, Evidence, Execution, Format, Ledger, Pins, Replay, Request};
 use super::escape::diagnostic;
-pub(super) use domain::Reversal;
+pub(super) use domain::Fixture;
 use domain::{DOMAINS, Domain};
 use originals::Reading;
 use rehearse::{Go, verify_recorded_recipe};

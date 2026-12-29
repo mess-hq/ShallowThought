@@ -2,14 +2,19 @@
 //! attempt IDs and the shared slot commit together. Consumption outlives
 //! the slot. There is no production migration or service message.
 
-use super::*;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use super::{Error, Result, controls, digest, hash, require, terms::Consent};
 use crate::experiment::execution::{Cleanup, Record};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum End {
+pub(in super::super) enum End {
     Lost,
     Uncertain,
+    // An invalid reply cannot settle an intent or attest to cleanup.
+    Rejected { at_ms: u64, raw: Vec<u8> },
     Cancelled,
     Expired,
     Retired,
@@ -18,22 +23,43 @@ pub(super) enum End {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
+pub(in super::super) struct Receipt {
     pub at_ms: u64,
     pub raw: String,
     pub late: bool,
 }
 
 impl Receipt {
-    pub fn unknown_cleanup(&self) -> Result<bool> {
+    pub(super) fn verify(&self, started_ms: u64) -> Result<Cleanup> {
         let record = Record::decode(self.raw.as_bytes()).map_err(controls::Error::from)?;
-        Ok(record.cleanup == Cleanup::Unknown)
+        require(
+            self.at_ms
+                .checked_sub(started_ms)
+                .is_some_and(|elapsed| elapsed >= record.elapsed_ms),
+            "inconsistent phase time",
+        )?;
+
+        // These receipts have no runner diagnostics. A clean exit cannot
+        // contradict a measured limit. Unreported counters remain unknown.
+        if record.clean() {
+            let limits = record.limits;
+            require(
+                record.elapsed_ms <= limits.wall_ms.get()
+                    && record.cpu_ms.is_none_or(|ms| ms <= limits.cpu_ms.get())
+                    && record
+                        .peak_bytes
+                        .is_none_or(|n| n <= limits.memory_bytes.get()),
+                "inconsistent phase usage",
+            )?;
+        }
+
+        Ok(record.cleanup)
     }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Intent {
+pub(in super::super) struct Intent {
     pub attempt: String,
     pub at_ms: u64,
     pub receipt: Option<Receipt>,
@@ -41,7 +67,7 @@ pub(super) struct Intent {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct State {
+pub(in super::super) struct State {
     pub consent: Consent,
     pub owner: String,
     pub admitted_ms: u64,
@@ -51,7 +77,7 @@ pub(super) struct State {
 }
 
 impl State {
-    pub fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    pub(super) fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
         let terms = &self.consent.terms;
         let bytes = serde_json::to_vec(self)?;
         let sha = digest(&bytes);
@@ -76,11 +102,15 @@ impl State {
     }
 
     pub fn load(db: &Connection, preparation: &str, id: &str) -> Result<Self> {
-        let (body, sha, held): (Vec<u8>, String, bool) = db.query_row(
-            "SELECT body,sha256,held FROM simulations WHERE id=? AND preparation=?",
+        let (body, sha, held, has_bundle): (Vec<u8>, String, bool, bool) = db.query_row(
+            "SELECT body,sha256,held,bundle IS NOT NULL FROM simulations
+             WHERE id=? AND preparation=?",
             (id, preparation),
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
+        // Publication and slot release are one transition. A bundle on
+        // a held grant is evidence of damage, never scratch to overwrite.
+        require(!held || !has_bundle, "unexpected bundle on held grant")?;
         require(digest(&body) == sha, "journal checksum")?;
         let state: Self = serde_json::from_slice(&body)?;
         let terms = &state.consent.terms;
@@ -114,13 +144,14 @@ impl State {
         self.intents.last().is_some_and(|i| i.receipt.is_none())
     }
 
-    pub fn save(&self, tx: &rusqlite::Transaction<'_>, bundle: Option<&[u8]>) -> Result<()> {
+    pub(super) fn save(&self, tx: &rusqlite::Transaction<'_>, bundle: Option<&[u8]>) -> Result<()> {
         self.check_attempts(tx)?;
         let id = &self.consent.terms.id;
         let bytes = serde_json::to_vec(self)?;
         let sha = digest(&bytes);
         let changed = tx.execute(
             "UPDATE simulations SET body=?,sha256=?,held=?,bundle=? WHERE id=? AND held=1
+             AND bundle IS NULL
              AND sha256=(SELECT sha256 FROM simulation_slot WHERE id=?)",
             (bytes, &sha, self.held(), bundle, id, id),
         )?;
@@ -181,15 +212,29 @@ impl State {
             )?;
 
             if let Some(receipt) = &intent.receipt {
-                require(
-                    receipt.at_ms >= intent.at_ms && (receipt.late || receipt.at_ms < deadline),
-                    "invalid settlement",
-                )?;
+                if receipt.late {
+                    require(
+                        i + 1 == self.intents.len()
+                            && matches!(
+                                self.end,
+                                Some(End::Uncertain | End::Cancelled | End::Expired | End::Retired)
+                            ),
+                        "continued after retirement",
+                    )?;
+                } else {
+                    require(receipt.at_ms < deadline, "late settlement")?;
+                }
+
                 last = receipt.at_ms;
-                uncertain = receipt.unknown_cleanup()?;
+                uncertain = receipt.verify(intent.at_ms)? == Cleanup::Unknown;
             } else {
                 require(i + 1 == self.intents.len(), "gap in observations")?;
+                last = intent.at_ms;
             }
+        }
+
+        if let Some(End::Rejected { at_ms, .. }) = self.end {
+            require(self.pending() && at_ms >= last, "no unresolved intent")?;
         }
 
         require(
@@ -199,7 +244,8 @@ impl State {
     }
 }
 
-pub(super) fn install(db: &Connection) {
+#[cfg(test)]
+pub(in super::super) fn install(db: &Connection) {
     db.execute_batch(
         "CREATE TABLE simulations(
             id TEXT PRIMARY KEY, preparation TEXT NOT NULL, held INTEGER NOT NULL,
@@ -220,7 +266,7 @@ pub(super) fn install(db: &Connection) {
 
 /// The same predicate guards preparation, planning, questions and rounds.
 /// Other test homes have no simulation schema.
-pub(in super::super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
+pub(in super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
     let installed: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('simulations','simulation_slot'))",
         [],
@@ -247,12 +293,44 @@ pub(super) fn latest(db: &Connection, preparation: &str) -> Result<Option<String
     Ok(latest)
 }
 
+/// An existing grant committed to exactly the prefix that preceded it.
+pub(super) fn predecessor(db: &Connection, preparation: &str, id: &str) -> Result<Option<String>> {
+    verified_prefix(db, preparation, Some(id))
+}
+
 pub(super) fn previous(db: &Connection, preparation: &str) -> Result<Option<String>> {
-    latest(db, preparation)?
-        .map(|id| {
-            let prior = State::load(db, preparation, &id)?;
-            require(!prior.held(), "previous qualification unsettled")?;
-            Ok(hash(&prior)?)
-        })
-        .transpose()
+    latest(db, preparation)?;
+    verified_prefix(db, preparation, None)
+}
+
+/// A readable head cannot vouch for an earlier bundle. Walk the chain
+/// once, stopping before the requested grant on historical reads.
+fn verified_prefix(
+    db: &Connection,
+    preparation: &str,
+    before: Option<&str>,
+) -> Result<Option<String>> {
+    let mut history =
+        db.prepare("SELECT id FROM simulations WHERE preparation=? ORDER BY rowid")?;
+    let mut previous = None;
+
+    for row in history.query_map([preparation], |r| r.get::<_, String>(0))? {
+        let id = row?;
+
+        if Some(id.as_str()) == before {
+            return Ok(previous);
+        }
+
+        let prior = State::load(db, preparation, &id)?;
+        require(!prior.held(), "previous qualification unsettled")?;
+        require(
+            prior.consent.terms.previous == previous,
+            "broken qualification history",
+        )?;
+        prior.verified(db)?;
+        previous = Some(hash(&prior)?);
+    }
+
+    require(before.is_none(), "missing qualification")?;
+    Ok(previous)
 }

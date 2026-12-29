@@ -112,7 +112,7 @@ fn recovery_requires_the_last_lock_descriptor_to_close() {
     let inherited = file.try_clone().unwrap();
     drop(file);
     let read = || reopen(&home.lab.home, &ticket.preparation, &ticket.id).unwrap();
-    assert!(Owner::try_new(&home).is_none());
+    assert!(Owner::try_new(&home).unwrap().is_none());
     assert_eq!(read().state.end, None);
     assert_eq!(home.counts(), (1, 6, 1));
     drop(inherited);

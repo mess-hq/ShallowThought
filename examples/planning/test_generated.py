@@ -318,8 +318,11 @@ class Consent(Case):
             self.assertIsNone(refused["products"]["second"])
             self.assertTrue(refused["products"]["receipts"][0])
             self.assertIsNone(refused["products"]["receipts"][1])
-            window.enter("evaluator checks", reason)
-            window.enter("evaluator contract", "Designer reply as received")
+            summary = window.enter("evaluator checks", "unable to complete" if n == 1 else reason)
+            private = window.enter("evaluator contract", "Designer reply as received")
+            if n == 1:
+                self.assertNotIn(reason, summary)
+                self.assertIn(reason, private)
             self.assertEqual(self.spent(), (n, 0))
             self.assertEqual([r["role"] for r in self.lab.calls()[self.offset:]], [ROLES[0]] * n)
 

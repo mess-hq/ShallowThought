@@ -20,7 +20,7 @@ mod suite;
 
 pub(super) use compare::{Finding, Judgment, Kind, Outcome};
 pub(super) use contract::{
-    Answer, Answers, Derived, Format, State, admit_answers, declaration_summary,
+    Answer, Answers, Derived, Format, State, admit_answers, declaration_summary, stdout_floor,
 };
 pub(super) use evidence::{Evidence, Execution, Replay, replay, replay_with};
 pub(super) use index::{Activity, Captures, Index, Ledger, Program, Request, Trial};

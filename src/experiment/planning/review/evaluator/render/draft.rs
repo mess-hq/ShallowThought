@@ -42,6 +42,10 @@ impl Review {
 
     /// Reading a saved preparation needs no service, settings or checkout.
     pub fn evaluator(&self, number: Option<usize>, part: Part) -> String {
+        if part == Part::Checks {
+            return self.checks(number);
+        }
+
         let list = &self.preparations.list;
         let problem = self.preparations.problem.as_deref();
 
@@ -51,8 +55,7 @@ impl Review {
 
         let Some(record) = self.preparation(number) else {
             return match problem {
-                Some(reason) => self.damaged_history(reason).join("\n"),
-                None if list.is_empty() && part == Part::Checks => self.missing_checks(),
+                Some(reason) => self.damaged_history(reason, true).join("\n"),
                 None if list.is_empty() => {
                     "No evaluator has been prepared. Approve a supported plan, then type prepare."
                         .into()
@@ -72,10 +75,6 @@ impl Review {
             Part::Contract | Part::Controls | Part::Blind | Part::Validation
         ) {
             return "No generated contract or proposed controls for this preparation. Type evaluator checks.".into();
-        }
-
-        if part == Part::Checks {
-            return self.checks(record);
         }
 
         if part == Part::History {
@@ -122,7 +121,7 @@ impl Review {
             (Some(draft), Part::Source) => lines.push(record.source(&draft)),
             (Some(draft), Part::References) => self.mapping(record, &draft, &mut lines),
             (Some(draft), _) => self.claims(record, &draft, &mut lines),
-            (None, _) => lines.extend(record.shortfall(self)),
+            (None, _) => lines.extend(record.shortfall(self, true)),
         }
 
         lines.extend(
@@ -142,7 +141,7 @@ impl Review {
                 let record = self.preparations.list.last()?;
 
                 if record.version >= 3 {
-                    return Some(self.generated_read(record, Part::Checks, false));
+                    return Some(self.checks(None));
                 }
 
                 vec![
@@ -164,7 +163,7 @@ impl Review {
 
     pub(in crate::experiment::planning::review) fn preparation_history(&self) -> Vec<String> {
         if let Some(reason) = &self.preparations.problem {
-            return self.damaged_history(reason);
+            return self.damaged_history(reason, true);
         }
 
         self.preparations
@@ -174,7 +173,7 @@ impl Review {
             .collect()
     }
 
-    fn damaged_history(&self, reason: &str) -> Vec<String> {
+    pub(super) fn damaged_history(&self, reason: &str, details: bool) -> Vec<String> {
         let mut lines = vec![diagnostic(reason, 512)];
         let saved = &self.preparations;
 
@@ -184,11 +183,13 @@ impl Review {
                 last.inputs.number, last.inputs.number
             ));
 
-            lines.extend((last.held() || last.outstanding()).then(|| last.pending_cost(self)));
+            lines.extend(
+                (last.held() || last.outstanding()).then(|| last.pending_cost(self, details)),
+            );
         }
 
         if let Some(active) = saved.unlisted() {
-            lines.push(active.pending_cost(self));
+            lines.push(active.pending_cost(self, details));
         }
 
         lines

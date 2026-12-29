@@ -185,6 +185,14 @@ impl Record {
                 "{label} · {state}{late} · {sent} · {}",
                 done.status
             ));
+
+            if role == Assignment::ContractDesigner
+                && done.validation == Validation::InvalidReply
+                && let Ok(text) = &done.message
+            {
+                self.public_issue(review, text, lines);
+            }
+
             return;
         }
 

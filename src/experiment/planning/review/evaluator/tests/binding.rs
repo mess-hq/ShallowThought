@@ -4,17 +4,18 @@
 
 use std::time::Instant;
 
+use super::super::qualification::Catalog;
 use super::*;
 use crate::experiment::{
     controls::{Format, Suite},
-    evaluator_controls::Reversal,
+    evaluator_controls::Fixture,
     planning::review::calls::MAX_INPUT,
     reviewed_controls::{REVERSAL, SWEEP},
     service::HomeLock,
 };
 
 fn reversal() -> Lab {
-    let plan: Value = serde_json::from_str(Reversal::fixture("corrected").plan).unwrap();
+    let plan: Value = serde_json::from_str(Fixture::reversal("corrected").plan).unwrap();
     let lab = qualification::proposed(plan.clone());
     qualification::approve(&lab, &plan);
     lab
@@ -259,10 +260,12 @@ fn a_replacement_contract_cannot_change_the_recorded_request() {
         plan_sha256: REVERSAL.plan_sha256,
         ..SWEEP
     };
-    let changed = record.controls(Some(&replacement)).join("\n");
+    let changed = Catalog::resolve(record, Some(&replacement))
+        .lines()
+        .join("\n");
     assert!(changed.contains("Sweep #92") && changed.contains("differs"));
     assert!(!changed.contains("synthetic cases") && !changed.contains("build"));
-    assert!(record.controls(None)[0].contains("No reviewed controls"));
+    assert!(Catalog::resolve(record, None).lines()[0].contains("No reviewed controls"));
     assert!(record.belongs(&saved).is_ok());
     let history = saved.evaluator(Some(1), Part::History);
     assert!(history.contains("List reversal v1 contract and guide"));
@@ -272,7 +275,7 @@ fn a_replacement_contract_cannot_change_the_recorded_request() {
 #[test]
 fn a_changed_withheld_answer_changes_only_the_suite() {
     let lab = reversal();
-    let fixture = Reversal::fixture("corrected");
+    let fixture = Fixture::reversal("corrected");
     let a = fixture.suite;
     // Changing through Value would reorder the approved plan, too.
     let original = serde_json::to_string(&a).unwrap();

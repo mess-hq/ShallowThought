@@ -8,75 +8,60 @@ mod interruption;
 mod owner;
 mod proof;
 mod races;
-mod replay;
-mod storage;
+mod receipts;
+mod sweep;
 mod terms;
 
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::super::{Basis, Part, Review, record::Digests};
+use super::super::{
+    Part, Record,
+    qualification::{
+        Association, Failure, Obstacle, Policy, Program, Result, Signals,
+        replay::{self, reopen},
+        storage::{self, End, State},
+        terms::{Confirmation, Consent, Terms},
+    },
+};
 use super::{Choice, Lab, Role, reply, run};
 use crate::experiment::{
-    Error, controls,
-    evaluator_controls::Reversal,
-    planning::{
-        digest, hash, idle, journal as planning,
-        review::{journal as events, slot_free},
-    },
+    controls,
+    evaluator_controls::Fixture,
+    planning::{digest, hash, idle, review::slot_free},
     service::HomeLock,
-    session, store,
+    session,
 };
 use double::Double;
 use owner::{Owner, Point};
-use replay::reopen;
-use storage::{End, State};
-use terms::{Association, Confirmation, Consent, Terms};
-
-pub(in super::super) use storage::held;
 
 const CORRECTED: &str = "corrected";
 const ENDPOINTS: &str = "endpoints_only";
+const LAST: &str = "last_row_wins";
 
-type Result<T> = std::result::Result<T, Failure>;
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error("simulation refused · {0}")]
-    Refused(&'static str),
-    #[error("owner lost")]
-    Interrupted,
-    #[error("no receipt")]
-    Missing,
-    #[error(transparent)]
-    Planning(#[from] Error),
-    #[error(transparent)]
-    Controls(#[from] controls::Error),
-    #[error(transparent)]
-    Database(#[from] rusqlite::Error),
-    #[error(transparent)]
-    Data(#[from] serde_json::Error),
-}
-
-/// The clock and cancellation belong to this simulated operation. Neither
-/// is supplied by the terminal, a record, or a process-wide switch.
-#[derive(Default)]
-struct Signals {
-    ms: AtomicU64,
-    cancelled: AtomicBool,
-}
-
-impl Signals {
-    fn now(&self) -> u64 {
-        self.ms.load(Ordering::SeqCst)
+impl Association {
+    fn register(name: &'static str, record: &Record) -> Self {
+        let recognized = matches!(name, CORRECTED | ENDPOINTS);
+        Self::assign(Fixture::reversal(name), record, recognized)
     }
 
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+    fn assign(fixture: Fixture, record: &Record, recognized: bool) -> Self {
+        Self {
+            preparation: record.inputs.id.clone(),
+            proposal: record.basis.source.proposal.clone(),
+            submission: record.draft.as_ref().unwrap().submission_sha256.clone(),
+            program: recognized.then(|| Program::pinned(fixture.name, fixture.source_sha256)),
+            public: fixture.reviewed.verified().unwrap(),
+            suite: fixture.suite,
+            suite_sha256: fixture.reviewed.suite_sha256,
+            reverse: true,
+            policy: Some(Policy::simulated(
+                double::pins(),
+                "synthetic-records-v1",
+                10_000,
+            )),
+        }
     }
 }
 
@@ -92,7 +77,7 @@ impl Home {
     }
 
     fn prepare(name: &'static str, change: impl FnOnce(&mut Value, &mut Value)) -> Self {
-        let fixture = Reversal::fixture(name);
+        let fixture = Fixture::reversal(name);
         let mut plan: Value = serde_json::from_str(fixture.plan).unwrap();
         let lab = proposed(plan.clone());
         let mut answer = json!({
@@ -105,14 +90,23 @@ impl Home {
         change(&mut plan, &mut answer);
         approve(&lab, &plan);
 
+        Self::author(lab, &answer, |record| Association::register(name, record))
+    }
+
+    fn author(lab: Lab, answer: &Value, register: impl FnOnce(&Record) -> Association) -> Self {
         // Exercise real author selection, validation and settlement.
         // Even a byte-identical reply elsewhere has no such registration.
-        let id = run(&lab, reply(&answer));
+        let id = run(&lab, reply(answer));
         let saved = lab.read();
         assert!(saved.prepared());
         let preparation = saved.preparation(None).unwrap();
         assert_eq!(preparation.inputs.id, id);
-        let trust = Association::register(name, preparation);
+        let saved_source = preparation.evaluator(&saved).unwrap().source;
+        assert_eq!(saved_source, answer["source"].as_str().unwrap());
+        let raw = preparation.message().unwrap().as_ref().unwrap();
+        let observed: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(observed["answer"]["coverage"], answer["coverage"]);
+        let trust = register(preparation);
         storage::install(&lab.db());
         Self {
             lab,
@@ -122,12 +116,7 @@ impl Home {
     }
 
     fn preview(&self) -> Result<Terms> {
-        let mut db = self.lab.db();
-        let tx = db.transaction()?;
-        let id = format!("qualification-{}", store::random_id(&tx)?);
-        let previous = storage::previous(&tx, &self.trust.preparation)?;
-        let (terms, _) = self.trust.derive(&tx, &id, previous)?;
-        Ok(terms)
+        self.trust.preview(&mut self.lab.db(), &self.signals)
     }
 
     fn consent(&self) -> Confirmation {
@@ -139,7 +128,7 @@ impl Home {
     }
 
     fn owner(&self) -> Owner<'_> {
-        Owner::new(self)
+        Owner::new(self).unwrap()
     }
 
     fn counts(&self) -> (i64, i64, i64) {
@@ -155,36 +144,23 @@ impl Home {
     }
 }
 
-fn require(condition: bool, reason: &'static str) -> Result<()> {
-    condition.then_some(()).ok_or(Failure::Refused(reason))
-}
-
 fn simulated_runner() -> Double {
     Double::new(
-        Reversal::source_sha256(CORRECTED),
-        Reversal::source_sha256(ENDPOINTS),
+        Fixture::reversal(CORRECTED).source_sha256,
+        Fixture::reversal(ENDPOINTS).source_sha256,
+        double::reversal,
     )
 }
 
 /// The reversal plan cites no files. Submit a question with no excerpts
 /// through the planning journal before asking for the actual correction.
 pub(super) fn proposed(mut initial: Value) -> Lab {
-    use crate::experiment::{
-        planning::contract::Role as Step,
-        session::{Brief, Drafts, Origin, drafts::Local},
-    };
+    use crate::experiment::{planning::contract::Role as Step, session::Brief};
 
-    let mut lab = Lab::reviewed();
     let question = "Does reversing a list always preserve its first item?";
     let brief = Brief::new(question, None, false).unwrap();
-    let local = Local {
-        directory: None,
-        greeting: "hi",
-    };
-    let draft = Drafts::new(lab.home.clone())
-        .create(&brief, &Origin::Typed, &local)
-        .unwrap();
-    let job = lab.request(&draft).unwrap();
+    let mut lab = Lab::question(&brief, None);
+    let job = lab.request(&lab.draft()).unwrap();
     let mut journal = lab.propose(&job).unwrap();
     let at = journal.record.accepted_ms;
     journal.record.begin(Step::Propose, at).unwrap();
@@ -197,7 +173,6 @@ pub(super) fn proposed(mut initial: Value) -> Lab {
         .complete(&id, reply(&initial), 1, at + 1, &mut Vec::new())
         .unwrap();
     journal.save().unwrap();
-    lab.draft = draft.id;
     lab.proposal = job.id().into();
     lab
 }
@@ -251,7 +226,7 @@ fn generated_proposals_are_ineligible_even_under_a_test_host_association() {
     let attempt = Association::register(CORRECTED, record);
     assert!(matches!(
         attempt.derive(&lab.db(), "no-simulation", None),
-        Err(Failure::Refused("missing or different author contract"))
+        Err(Failure::Blocked(Obstacle::Generated))
     ));
     assert!(idle(&lab.db()).unwrap());
 }

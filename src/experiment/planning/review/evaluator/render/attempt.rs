@@ -19,15 +19,32 @@ use crate::experiment::{
 
 impl Record {
     /// Without a draft, say what is missing and name one next step.
-    pub(super) fn shortfall(&self, review: &Review) -> Vec<String> {
+    pub(super) fn shortfall(&self, review: &Review, details: bool) -> Vec<String> {
         let offline = review.offline;
         let mut lines = vec![self.state(offline).to_owned()];
 
         match self.reply(review) {
+            Some(Ok(Reply::Inability { .. })) if !details => lines.push(format!(
+                "Type evaluator {} to read the author's reason and missing fact.",
+                self.inputs.number
+            )),
             Some(Ok(Reply::Inability { reason, missing })) => lines.extend([
                 field("The author's reason", &reason),
                 field("Smallest missing fact", &missing),
             ]),
+            Some(Err(refusal)) if !details => {
+                let reason = match refusal.kind {
+                    Validation::UnknownReference => "a reference is outside the approved plan",
+                    Validation::MissingReference => "an approved reference has no mapping",
+                    Validation::InvalidLines => "a mapping names invalid source lines",
+                    _ => &refusal.reason,
+                };
+
+                lines.push(format!(
+                    "Missing · {reason}. Type evaluator {} for details.",
+                    self.inputs.number
+                ));
+            }
             Some(Err(refusal)) => lines.push(format!("Missing · {}", refusal.reason)),
             _ => lines.extend(
                 self.message()
@@ -132,8 +149,12 @@ impl Record {
 
     /// A gap prevents replay against the plan. Restrict this to the facts
     /// the active record can establish on its own.
-    pub(super) fn pending_cost(&self, review: &Review) -> String {
+    pub(super) fn pending_cost(&self, review: &Review, details: bool) -> String {
         if let Some(terms) = &self.inputs.generated {
+            if !details {
+                return self.assignments(review, false).join("\n");
+            }
+
             return self.checks_accounting(review, terms).join("\n");
         }
 

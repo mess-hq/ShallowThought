@@ -81,14 +81,21 @@ impl Evidence {
 
     /// The confirmation can show the ordered assignment without disclosing
     /// the withheld records or their answers.
-    #[cfg(test)]
     pub fn assignment(&self) -> (&str, &Index) {
         (&self.manifest.rule, &self.manifest.index)
     }
 
+    /// Even an interrupted assignment must identify the recorded suite.
+    pub fn context(&self) -> (u64, &Suite, &Format) {
+        (
+            self.manifest.revision,
+            &self.manifest.suite,
+            &self.manifest.format,
+        )
+    }
+
     /// Exercise a different dispatch order before showing an assignment.
     /// The trial IDs and both input and answer digests move together.
-    #[cfg(test)]
     pub fn reverse_trials(mut self) -> Result<Self, Error> {
         for program in &mut self.manifest.index.programs {
             program.runs.reverse();
@@ -100,7 +107,6 @@ impl Evidence {
 
     /// The private runner rehearsal needs the assignment before it has a
     /// bundle. Keep the raw control inputs, including their exact spelling.
-    #[cfg(test)]
     pub fn frozen(&self, pins: &Pins, source: &str) -> Result<String, Error> {
         let index = &self.manifest.index;
 
@@ -113,7 +119,6 @@ impl Evidence {
         Ok(serde_json::to_string(&self.manifest)?)
     }
 
-    #[cfg(test)]
     pub fn from_frozen(text: &str) -> Result<Self, Error> {
         let manifest: Manifest = serde_json::from_str(text)?;
         let controls = manifest.suite.for_format(&manifest.format)?;

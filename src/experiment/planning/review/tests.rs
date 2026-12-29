@@ -63,6 +63,27 @@ impl Lab {
         planning::open(&self.home).unwrap()
     }
 
+    /// A new home with no older proposals or assessments to count.
+    pub fn question(brief: &Brief, directory: Option<&std::path::Path>) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("state");
+        let local = Local {
+            directory,
+            greeting: "hi",
+        };
+        let draft = Drafts::new(home.clone())
+            .create(brief, &Origin::Typed, &local)
+            .unwrap();
+        fs::write(home.join("environment.toml"), OPERATOR).unwrap();
+        fixture::program(&home);
+        Self {
+            _root: root,
+            home,
+            draft: draft.id,
+            proposal: String::new(),
+        }
+    }
+
     pub fn reviewed() -> Self {
         let lab = Self::new();
         lab.assess();

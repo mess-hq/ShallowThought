@@ -159,9 +159,11 @@ impl Review {
         if !decided {
             lines.push("Qualification unavailable. No experiment authorized.".into());
             lines.push(format!("Before use        {}", record.before_use()));
-            lines.extend(record.assignments(self, history.controls.is_none()));
+            lines.extend(record.assignments(self, false));
         } else if record.basis.evaluator_review_required {
             lines.push("Your requested evaluator review is still required.".into());
+        } else {
+            lines.push("Evaluator review is optional because you did not request it.".into());
         }
 
         if history.controls.is_none() {
