@@ -38,6 +38,10 @@ pub(super) enum Failure {
     Blocked(#[from] Obstacle),
     #[error("qualification refused · {0}")]
     Refused(&'static str),
+    #[error(
+        "The draft journal is read-only. Use the writable private THO_HOME on the reviewed target"
+    )]
+    ReadOnlyJournal,
     #[cfg(test)]
     #[error("owner lost")]
     Interrupted,

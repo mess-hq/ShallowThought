@@ -91,3 +91,58 @@ fn an_unresolved_managed_run_blocks_preview_without_repair_or_spend() {
     assert!(!storage::held(&lab.db()).unwrap());
     assert_eq!(lab.version(), 8);
 }
+
+#[test]
+fn a_read_only_journal_still_explains_the_draft_but_cannot_offer_consent() {
+    use rusqlite::{Connection, OpenFlags};
+
+    let mut home = walkthrough();
+    home.trust.policy = Some(policy(&home));
+    let lab = &home.lab;
+    let root = lab.home.canonicalize().unwrap();
+    let directory = root.join("go-boundary-v1");
+    fs::create_dir(&directory).unwrap();
+    mode(&directory, 0o700);
+    let path = root.join("drafts.sqlite3");
+    let review = lab.read();
+    let preview = || Preview::check(&root, &review, installed);
+    let before = fs::read(&path).unwrap();
+    assert!(preview().is_ok());
+    mode(&path, 0o400);
+
+    let copy = lab.read();
+    assert_eq!(
+        copy.evaluator(None, Part::Checks),
+        review.evaluator(None, Part::Checks)
+    );
+    assert_eq!(
+        copy.evaluator(Some(1), Part::History),
+        review.evaluator(Some(1), Part::History)
+    );
+
+    // A privileged test account may still open 0400 for writing. Force
+    // SQLite's read-only connection on every host as a separate control.
+    if !rustix::process::geteuid().is_root() {
+        let Err(reason) = preview() else {
+            panic!("prompt for a read-only draft journal")
+        };
+        assert!(
+            reason.contains("read-only") && reason.contains("No grant · 0 starts"),
+            "{reason}"
+        );
+    }
+
+    let mut db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert!(matches!(
+        home.trust.preview(&mut db, &home.signals),
+        Err(Failure::ReadOnlyJournal)
+    ));
+    assert!(!storage::held(&db).unwrap());
+    drop(db);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    mode(&path, 0o600);
+    assert!(home.trust.preview(&mut lab.db(), &home.signals).is_ok());
+    assert!(preview().is_ok());
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert!(fs::read_dir(directory).unwrap().next().is_none());
+}

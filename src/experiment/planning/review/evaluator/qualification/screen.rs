@@ -83,6 +83,7 @@ impl Preview {
         Self::prepare(home, review, policy, &signals).map_err(|err| {
             match err {
                 Failure::Blocked(why) => refused(why),
+                Failure::ReadOnlyJournal => blocked(&err.to_string()),
                 _ => blocked("Cannot confirm current authority, free slot or earlier settlement. Reopen evaluator checks"),
             }
         })

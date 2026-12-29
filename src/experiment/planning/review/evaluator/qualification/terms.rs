@@ -53,6 +53,12 @@ impl Association {
         db: &mut Connection,
         signals: &Signals,
     ) -> Result<(Terms, Review)> {
+        // History may open read-only even when both directories are
+        // writable. Check this connection without writing a probe row.
+        if db.is_readonly(rusqlite::MAIN_DB)? {
+            return Err(Failure::ReadOnlyJournal);
+        }
+
         let tx = db.transaction()?;
         slot_free(&tx)?;
         let id = format!("qualification-{}", store::random_id(&tx)?);

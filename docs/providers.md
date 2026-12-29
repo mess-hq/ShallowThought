@@ -940,7 +940,9 @@ including deliberate errors. No evaluator was built or started.
    in execution mode `isolated`. It commits to the ordered assignment,
    attempt IDs, source, target, approval, prior settlements and scope.
    The previous verdict and the predecessor in the grant come from one
-   read transaction. [Discovery](../src/experiment/service/client.rs) also
+   read transaction. The host checks that SQLite opened the draft journal
+   for writing before offering consent. Read-only copies still support
+   inspection and replay. [Discovery](../src/experiment/service/client.rs) also
    checks for managed work. An idle home permits a read-only snapshot.
    A live owner must confirm the same reviewed boundary and a free slot.
    Discovery never starts an owner or repairs an interrupted run.

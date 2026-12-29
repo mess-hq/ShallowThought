@@ -380,9 +380,9 @@ report, kernel, inventory and effective delegation. No recompilation,
 configuration switch or alternate runner is involved. A changed
 installation fails closed. Removing the pin closes new admissions.
 Keep both `THO_HOME` and its `go-boundary-v1` directory writable by
-the owner with mode 0700. An inspection-only directory, a busy service
-or an unresolved managed run blocks the prompt. Check `tho list` and
-preserve the existing evidence if the slot is held.
+the owner with mode 0700. An inspection-only directory, a read-only draft
+journal, a busy service or an unresolved managed run blocks the prompt.
+Check `tho list` and preserve the existing evidence if the slot is held.
 
 Only with separate permission to reopen that guest and inspect the
 installation, restore `base`, `lab`, `mac`, `unit`, `REV`, `APPROVAL`,
