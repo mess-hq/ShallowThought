@@ -3,10 +3,12 @@
 An internal rehearsal of the execution half of ST.2j.2. It builds one
 reviewed Go program, runs it on separate inputs and writes down what
 happened. It never reads an answer. The [checker](../evaluator-controls/README.md)
-does. The [macOS exchange](#let-the-checker-judge-it) and the separate
-[Linux ARM64 observation](go-fixture.md#arm64-go-observation) both used
-`trial.go`. No `tho` command reaches either, and the runner accepts only the
-four [fixtures](fixtures) named in [pins.json](pins.json).
+does. The [macOS exchange](#let-the-checker-judge-it) and the first
+[Linux ARM64 Go observation](go-fixture.md#arm64-go-observation) both
+used `trial.go`. The ordinary runner accepts only the four fixtures named
+in [pins.json](pins.json). A separate test-only Linux observer also admits
+[`stdout.go`](stdout.md#arm64-stdout-observation). No `tho` command
+reaches these experiments.
 
 Start reading at [the runner](../../src/experiment/process/isolated/runner.rs).
 Each phase returns a [v1 execution record](../../src/experiment/execution/record.rs)
@@ -57,7 +59,12 @@ receipts. Both controls matched. Each run used its full 4 KiB scratch
 allocation. The private evidence stays offline and the guest stays
 stopped. A new observation requires separate authorization.
 
-The [deterministic example](go-fixture.sh) needs neither Go nor a guest.
+**Experiment DEMONSTRATED** for the separate [`stdout.go` observation](stdout.md#arm64-stdout-observation).
+**Checker INCOMPLETE · 1 matched · 1 incomplete.** Both runs exited 0.
+The observer retained identical 4,096 B replies and detected one extra
+byte on the second run during the final drain.
+
+The [deterministic `trial.go` example](go-fixture.sh) needs neither Go nor a guest.
 
 ```sh
 examples/isolated-runner/go-fixture.sh check
@@ -230,9 +237,10 @@ policy is in force. It does not try every rule again.
 
 ## What was shown where
 
-This table covers the ordinary runner and its doubles. The separate
-[Linux ARM64 test](go-fixture.md#arm64-go-observation) exercised one
-fixed program through a test-only observer.
+This table covers the ordinary runner and its doubles. The Linux ARM64
+observations of [`trial.go`](go-fixture.md#arm64-go-observation) and
+[`stdout.go`](stdout.md#arm64-stdout-observation) used the separate
+test-only observer.
 
 | Control or outcome | macOS, Apple silicon | Linux |
 | --- | --- | --- |

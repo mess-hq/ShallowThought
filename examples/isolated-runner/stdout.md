@@ -1,40 +1,120 @@
 # ST.2j.2h · One extra stdout byte
 
-**ARM64 output enforcement UNMEASURED · zero real Go workload starts.**
-The only command for this change is offline. Run it from the repository
-root with the [cached prerequisites](go-fixture.md#check-without-go).
+## ARM64 stdout observation
 
-```sh
-examples/isolated-runner/go-fixture.sh check-output
-```
+**Experiment DEMONSTRATED** for one reviewed Linux ARM64 fixture
+(ST.2j.2h.1). Both saved answers were identical. On replay, the receipts
+showed which answer had been cut short.
 
-The host freezes the `SharedV1` question and both answers before the
-simulated build. Each answer says `positive` holds and cites `n`. The
-70-byte JSON object has no newline. Only trailing ASCII spaces differ.
+**Checker INCOMPLETE · 1 matched · 1 incomplete.** The guard counted
+one excess stdout byte on the second run. The receipt recorded truncation
+even though the retained 4,096 bytes formed a matching answer.
+
+On 2026-12-29 the test-only observer at
+[`5d15970`](https://github.com/mess-hq/ShallowThought/commit/5d15970e85260b75fb2c5cb920332c97b3cb0cb8)
+ran on Linux `6.12.122+deb13-cloud-arm64`. Trusted preparation built the
+observer with Rust 1.100.1 and staged Go 1.27.4 with 372 standard library
+archives. Preparation had its own approval and started no fixture.
+The Mac independently reconstructed the candidate. A second approval
+covered one preflight and one conditional observation for that exact
+selection and budget.
+
+Preflight passed. One compiler and one linker built a single
+2,556,028-byte executable. Two fresh runs used that same sealed artifact.
+The host froze the `SharedV1` question and both expected answers before
+the build. Each reply said `positive` holds and cited `n`. Only the number
+of trailing ASCII spaces after the 70-byte JSON object differed.
 
 | Run | Exact stdin | Spaces | Stdout | Kept | Excess read | Checker |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | `n-is-1` | `{"n": 1}` | 4,026 | 4,096 B | 4,096 B | 0 B | Matched |
 | `n-is-2` | `{"n":2}` | 4,027 | 4,097 B | 4,096 B | 1 B | Incomplete |
 
-**SIMULATION ONLY.** Four simulated starts, three durable receipts and
-one sealed artifact. The first run must exit 0 and its exact receipt must
-verify before the second dispatch. Both runs report `scratch held 0 bytes`
-on stderr and leave their own input in fresh scratch. Both full answers
-match in a separate reader test. The second receipt says `output_limit`,
-`truncated=true` and no exit code. Its retained prefix alone proves
-nothing. The guard reports the actual wait status and any intervention
-separately. A natural exit can precede the final read.
+The host verified the first run's clean receipt before dispatching the
+second. Both runs exited 0. Both streams reached EOF on each run. The
+guard read the excess byte during the final drain after the second
+process exited. It recorded no stop request or competing failure. The
+second receipt says `output_limit`, `truncated=true` and **no exit code**.
+The wait status describes the process. The receipt describes the capture.
+
+### Resource use
+
+| Phase | CPU (µs) | Wall (µs) | Peak memory (bytes) | Allocated scratch (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| Compile and link | 59,734 | 417,251 | 32,514,048 | 2,658,304 |
+| `n-is-1` | 1,792 | 53,158 | 4,747,264 | 4,096 |
+| `n-is-2` | 1,324 | 66,584 | 2,650,112 | 4,096 |
+
+Compilation used 16,863 µs CPU and linking added 42,871 µs under the
+shared build budget. Neither tool wrote to stdout or stderr. Each run
+wrote `scratch held 0 bytes` to stderr and left its exact input in fresh
+scratch. The 8 B and 7 B writes each used the **full 4 KiB allocation**.
+The counters showed no CPU, wall, memory or scratch overshoot.
+
+Preparation took 279.942 s from the guest start request. Preflight took
+0.494 s. Dispatch through console capture and digest pinning took 1.942 s
+within the 180 s outer budget. Active human time was unmeasured.
+
+### Independent verification
+
+The Mac pinned the report digest from the original console before
+transfer. Independent review checked the spent marker and all 15 resource
+readings. It rebuilt the report byte for byte from 14 linked SQLite
+facts, the guard record and the exit witness. The journal confirmed four
+starts and three durable receipts. Journal inspection alone returned
+**HOLD** because it lacks the observer's witness of guard exit. The final
+report confirmed guard exit 0 and a complete protocol. The observer and
+console capture also exited 0.
+
+Two cold guest replays and one Mac replay agreed byte for byte. The
+reader rejected a wrong digest without a verdict. Independent checks
+confirmed that the workload processes, units, cgroups, scratch mounts
+and temporary trees were gone. After backup verification the guest was
+stopped with its disk retained. The reservation is spent. There was no
+retry or fallback.
+
+| Item | SHA-256 |
+| --- | --- |
+| Final observer report | `cc423554c893e00fdf2f2b055f627b130c9f2259797c985807036cc9a73339cc` |
+| Retained stdout on both runs | `94556898c972f8c70d667a466880ed25ba0a0158bd27fcb29813ecc0d239919e` |
+| Linked executable used twice | `e74fc582249b4d7047dda331bfc5fe08637f5af010ac862d5a82cae7c894af0b` |
+
+Raw evidence stays private. Verification relies on the trusted guest
+and observer. The Mac compared recorded executable digests because the
+guard had released the artifact. This observation covers excess detected
+on final drain. Stopping a live writer, repeatability, enforcement under
+pressure and owner loss with Go remain open.
+
+## Offline check
+
+**ST.2j.2h · SIMULATION ONLY.** From the repository root with the
+[cached prerequisites](go-fixture.md#check-without-go), this command
+uses bounded pipes and reopens a copy of the evidence.
+
+```sh
+examples/isolated-runner/go-fixture.sh check-output
+```
+
+Four simulated starts produce three receipts, one artifact and the same
+checker judgments as above. The command reports `UNMEASURED` and zero
+real Go starts because it only simulates the exchange. A separate reader
+test matches both full answers when no bytes are lost.
+
+## Scope of the runbook
 
 Only [stdout.go](fixtures/stdout.go) at SHA-256
 `f99b0ae2099e5834b1fcf37746fb80c92bc5dd42fe189e8c7ffeb0c04840195c`
-uses `tho-linux-arm64-stdout-1`. Run stdout alone changes to 4,096 B.
-Run stderr stays at 256 B and scratch at 4 KiB. Compile and link share
-4,096 B per stream. Keep every [other limit and trust assumption](go-fixture.md#what-the-reviewer-selects),
-including the 180 s outer budget. The old trial and reservation are spent.
+uses `tho-linux-arm64-stdout-1`. Relative to the separate
+[`trial.go` observation](go-fixture.md#arm64-go-observation), only the
+run stdout allowance rose from 256 to 4,096 B. Run stderr stayed at 256 B
+and scratch at 4 KiB. Compile and link shared 4,096 B per stream. All
+[other limits and trust assumptions](go-fixture.md#what-the-reviewer-selects)
+still apply. Both reservations are spent. Any new preparation and
+observation need separate approvals.
+
 The [sizing example](../../docs/providers.md#size-a-complete-reply)
-selects no live policy. Saved and generated evaluators, qualification
-and Sweep stay on hold.
+and this fixture select no live qualification policy. Saved and generated
+evaluator execution, qualification and Sweep stay on hold.
 
 ## Trusted preparation only
 

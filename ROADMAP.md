@@ -405,19 +405,24 @@ uses the declaration and each input's observation IDs. **SIMULATION ONLY.**
 Preview and admission require enough room. The [boundary checks](docs/providers.md#simulate-qualification-offline)
 distinguish a wrong answer at exact fit from an incomplete capture of a
 matching reply. A one-byte shortfall spends nothing. The 4,096-byte
-example leaves the fixed ARM64 Go observation and its limits unchanged.
+example leaves the earlier `trial.go` observation and its limits unchanged.
 
 **Check identical prefixes (ST.2j.2h) · SIMULATION ONLY.** The
-[offline exchange](examples/isolated-runner/stdout.md) sends 4,096 and
-4,097 stdout bytes through bounded pipes. On cold replay the checker
-matches the first answer and reports the second incomplete. ARM64
-enforcement remains unmeasured. Trusted preparation and one observation
-require separate decisions.
+[offline exchange](examples/isolated-runner/stdout.md#offline-check)
+sends 4,096 and 4,097 stdout bytes through bounded pipes. On cold replay
+the checker matches the first answer and reports the second incomplete.
+
+**ST.2j.2h.1 · Experiment DEMONSTRATED** for one
+[Linux ARM64 stdout observation](examples/isolated-runner/stdout.md#arm64-stdout-observation).
+**Checker INCOMPLETE · 1 matched · 1 incomplete.** Both runs exited 0
+and left identical 4,096 B prefixes. The final drain found one excess
+byte on the second run. Its `output_limit` receipt survived cold replay.
+The reservation is spent and the guest is stopped with its disk retained.
 
 **Still open.** The [first real qualification](docs/providers.md#what-blocks-the-first-real-qualification)
-needs reviewed file and process visibility, a live output policy, actual
-enforcement of stream and whole-phase limits, cleanup through owner loss
-and fresh consent.
+needs reviewed file and process visibility, a live output policy,
+enforcement of stream and whole-phase limits, cleanup through owner
+loss and fresh consent.
 The demonstrations above leave repeatability, pressure and Go owner
 loss unverified. [ISO.0b](https://github.com/mess-hq/ShallowThought/issues/101)
 and [ISO.0c](https://github.com/mess-hq/ShallowThought/issues/102) stay
