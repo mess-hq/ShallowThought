@@ -207,6 +207,9 @@ class Separation(Case):
                          "3 authoring calls · 1 review call · 0 builds · 0 trials"):
                 self.assertIn(text, view)
             self.assertNotIn("to allow", view)
+            refused = back.enter("assign checks", "Generated controls are proposals")
+            self.assertIn(GOOD, refused)
+            self.assertNotIn("Assigned     ", refused)
             case = self.private(back).split("record-01 · author case reordered\n")[1]
             first = case.split("record-02 · author case")[0]
             for text in ("sequence · author holds · 3 IDs", "sequence · reviewer holds · 3 IDs",
@@ -237,6 +240,11 @@ class Separation(Case):
                 for action in ("evaluator checks", "validate checks", "prepare checks"):
                     view = window.enter(action, result)
                     self.assertNotIn("to allow", view)
+                before = self.lab.database.read_bytes()
+                refused = window.enter("assign checks", "Generated controls are proposals")
+                self.assertIn(result, refused)
+                self.assertNotIn("Assigned     ", refused)
+                self.assertEqual(self.lab.database.read_bytes(), before)
                 self.assertEqual(self.spent(), (1, 0))
                 self.assertEqual(len(list(self.lab.login.glob("*.launch"))), 1)
                 self.assertEqual(len(self.rows()), 3)

@@ -33,6 +33,7 @@ prepare checks   Preview a contract design, then two separate author assignments
 prepare checks redesign   Preview a replacement design before any author result counts
 evaluator [N] [checks|source|refs|history]  Read a saved draft locally. Nothing runs it
 evaluator checks  See which controls match the plan, their cost and what blocks use
+assign checks    Bind reviewed cases locally to this draft. No grant or call
 evaluator contract  Read the proposed public declaration and guide locally
 evaluator controls  Private view of synthetic inputs and proposed answers
 evaluator blind  Read the local blind projection. No call
@@ -95,6 +96,13 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                         continue;
                     }
                 }
+            }
+
+            // Assignment targets the draft already on screen. Reloading
+            // before capturing it could silently follow a replacement.
+            if key == "assign checks" && !historical {
+                screen = self.assign_checks(&mut review);
+                continue;
             }
 
             let notice = match key.as_str() {
@@ -275,6 +283,10 @@ fn menu(screen: &str, review: &Review, historical: bool) -> String {
     }
 
     if !historical {
+        if let Some(number) = review.assignable_draft() {
+            prompt.push_str(&format!("   assign checks (current draft {number})"));
+        }
+
         if review.confirm(Choice::Approve, false).is_ok() {
             prompt.push_str("   approve");
         } else if review.confirm(Choice::Withdraw, false).is_ok() {

@@ -33,7 +33,7 @@ pub(super) fn home(name: &'static str) -> Home {
             record.draft.as_ref().unwrap().source_sha256,
             fixture.source_sha256
         );
-        Association::assign(fixture, record, matches!(name, CORRECTED | LAST))
+        Association::script_for(fixture, record, matches!(name, CORRECTED | LAST))
     })
 }
 
@@ -174,21 +174,15 @@ fn sweep_uses_the_saved_public_request_and_separate_private_assignment() {
     let saved = home.lab.read();
     let view = saved.evaluator(None, Part::Checks);
     println!("{view}");
-    assert_eq!(
-        saved.qualification(None, None).eligible.err(),
-        Some(Obstacle::Unassigned)
-    );
+    assert_eq!(saved.qualification(None).err(), Some(Obstacle::Unavailable));
     assert!(view.contains("17 synthetic cases"));
-    assert!(view.contains("No trusted private assignment for this submission"));
+    assert!(
+        view.contains("Assigned     17 synthetic cases · reviewed catalog v1 · this submission")
+    );
     assert!(view.contains("No reviewed execution path for this saved draft"));
     assert!(!view.contains("256"));
     assert_eq!(view, saved.evaluator(Some(1), Part::Checks));
-    assert!(
-        saved
-            .qualification(None, Some(&home.trust))
-            .eligible
-            .is_ok()
-    );
+    assert!(saved.qualification(Some(&home.trust)).is_ok());
     assert_eq!(home.counts(), (0, 0, 0));
 }
 

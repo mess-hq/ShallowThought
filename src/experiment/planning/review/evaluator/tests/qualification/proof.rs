@@ -62,7 +62,12 @@ fn both_orders(
             println!("SIMULATION ONLY · {name} · reversed order = {reverse}");
             let terms = transcript(home, runner(), cases, |read| verify(read, name));
 
-            for id in [&terms.basis.decision, &terms.preparation, &terms.id] {
+            for id in [
+                &terms.basis.decision,
+                &terms.preparation,
+                &terms.id,
+                terms.assignment_id.as_ref().unwrap(),
+            ] {
                 assert!(identities.insert(id.to_owned()));
             }
 
@@ -195,7 +200,7 @@ fn assert_scope(screen: &str, consent: &Consent, cases: usize) {
 
     for marker in [
         "SIMULATION ONLY",
-        "Author request v2 · independent fixture association",
+        "Author request v2 · assignment-",
         "Type 4824821",
         "Type 4824822",
         "single use",
@@ -222,6 +227,7 @@ fn assert_scope(screen: &str, consent: &Consent, cases: usize) {
         &terms.plan_content_sha256,
         &terms.contract_sha256,
         &terms.guide_sha256,
+        terms.assignment_id.as_ref().unwrap(),
         &terms.suite_sha256,
         &terms.manifest_sha256,
         &terms.rule,
@@ -240,7 +246,7 @@ fn assert_scope(screen: &str, consent: &Consent, cases: usize) {
     assert_eq!(terms.budget.trials, cases);
     assert_eq!(terms.author_grant.name, "evaluator-author-v2");
     assert_eq!(terms.rule, "evaluator-controls-v3");
-    assert_eq!(terms.purpose, "simulated-qualification-v1");
+    assert_eq!(terms.purpose, "simulated-qualification-v2");
     assert!(!screen.contains("package main"));
 }
 

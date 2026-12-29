@@ -115,6 +115,17 @@ impl Saved {
     }
 }
 
+/// Reconstruct the catalog in tests from the original file and suite pins.
+/// No program roster or recording participates.
+pub(super) fn catalog_inputs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DOMAINS.iter().map(|domain| {
+        let suite = domain.suite().unwrap();
+        let reviewed = super::reviewed_controls::matching(&suite.plan_sha256()).unwrap();
+        assert_eq!(suite.sha256().unwrap(), reviewed.suite_sha256);
+        (domain.plan.read().unwrap(), domain.cases.read().unwrap())
+    })
+}
+
 /// Run every pinned program on every record, then judge only what was saved.
 fn rehearse(out: &Path) -> Result<String> {
     let mut go = Go::find()?;

@@ -41,6 +41,15 @@ fn inspect(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn review_help_distinguishes_local_assignment_from_execution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = inspect(tmp.path(), &["--review", "--help"]);
+    assert!(help.contains("assign checks to bind reviewed cases locally. No grant or call"));
+    assert!(help.contains("Nothing runs the draft"));
+    assert!(tmp.path().read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn terminal_hints_cannot_decorate_pipes_or_start_a_session() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

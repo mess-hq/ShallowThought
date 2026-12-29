@@ -37,6 +37,24 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
     }
 
+    pub(super) fn assign_checks(&self, review: &mut Review) -> String {
+        let assigned = review.assign_checks(&self.library.home);
+
+        match Review::load(&self.library.home, review.id()) {
+            Ok(saved) => *review = saved,
+            Err(error) => return problem("Check the assignment in saved history", &error),
+        }
+
+        match assigned {
+            Ok(n) => review.evaluator(Some(n), Part::Checks),
+            Err(error) => format!(
+                "{}\n{}",
+                problem("Assignment unavailable", &error),
+                review.evaluator(None, Part::Checks)
+            ),
+        }
+    }
+
     pub(super) fn validate_checks(&mut self, review: &Review) -> Step<String> {
         let mut choice = None;
 

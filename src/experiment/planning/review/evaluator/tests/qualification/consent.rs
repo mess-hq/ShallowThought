@@ -68,7 +68,11 @@ fn a_matching_plan_does_not_establish_draft_compatibility() {
             .evaluator(None, Part::Checks)
             .contains("5 synthetic cases")
     );
-    assert!(different.preview().is_err());
+    assert!(different.lab.read().applicability(None).assigned().is_ok());
+    assert!(matches!(
+        different.preview(),
+        Err(Failure::Blocked(Obstacle::Unscripted))
+    ));
 
     let changed = Home::prepare(CORRECTED, |plan, _| {
         plan["resources"] = json!("Two examples.")
@@ -83,24 +87,19 @@ fn a_matching_plan_does_not_establish_draft_compatibility() {
     assert!(changed.preview().is_err());
 
     let ordinary = Home::new("always_positive");
-    assert!(ordinary.preview().is_err());
+    assert!(ordinary.lab.read().applicability(None).assigned().is_ok());
+    assert!(matches!(
+        ordinary.preview(),
+        Err(Failure::Blocked(Obstacle::Unscripted))
+    ));
 
     let changes: &[Change] = &[
-        |a| a.public.contract_sha256.clear(),
-        |a| a.public.guide_sha256.clear(),
-        |a| {
-            a.public.format = controls::Format::SharedV1 {
-                fields: vec!["items".into()],
-            }
-        },
         |a| {
             let other = Fixture::reversal(ENDPOINTS);
             a.program = Some(Program::pinned(other.name, other.source_sha256));
         },
-        |a| a.suite_sha256 = "",
         |a| a.policy = None,
         |a| a.policy.as_mut().unwrap().pins.mode = crate::experiment::execution::Mode::Isolated,
-        |a| a.submission.clear(),
         |a| a.preparation.clear(),
     ];
 
@@ -164,6 +163,8 @@ fn rehashing_changed_terms_cannot_replace_the_owners_selection() {
     type Change = fn(&mut Terms);
     let changes: &[Change] = &[
         |t| t.purpose = "evaluator-author-v1".into(),
+        |t| t.assignment_id = None,
+        |t| t.assignment_id = Some(format!("assignment-{}", "f".repeat(64))),
         |t| t.id.push('0'),
         |t| t.previous = Some("other".into()),
         |t| t.basis.source.brief_sha256.clear(),
@@ -290,6 +291,12 @@ fn identical_plan_and_source_under_a_new_decision_need_separate_consent() {
     assert!(home.preview().is_err());
     let current = lab.read();
     home.trust = Association::register(CORRECTED, current.preparation(None).unwrap());
+    assert!(matches!(
+        home.preview(),
+        Err(Failure::Blocked(Obstacle::Unassigned))
+    ));
+    std::fs::write(lab.home.join(catalog::FILE), catalog::fixture()).unwrap();
+    current.assign_checks(&lab.home).unwrap();
     let fresh = home.consent();
     let before = &old.record.terms;
     let after = &fresh.record.terms;
@@ -302,6 +309,7 @@ fn identical_plan_and_source_under_a_new_decision_need_separate_consent() {
     );
     assert_ne!(before.basis.decision, after.basis.decision);
     assert_ne!(before.preparation, after.preparation);
+    assert_ne!(before.assignment_id, after.assignment_id);
     assert_eq!((before.number, after.number), (1, 2));
     let owner = home.owner();
     assert!(owner.admit(&old).is_err());

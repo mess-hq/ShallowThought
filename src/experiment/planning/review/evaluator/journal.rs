@@ -253,6 +253,7 @@ fn latest(db: &Connection, proposal: &str, newest: Option<(String, i64)>) -> Res
 #[derive(Default)]
 pub(in crate::experiment::planning::review) struct Preparations {
     pub(super) list: Vec<Record>,
+    pub(super) assignments: super::assignment::Assignments,
     pub(super) problem: Option<String>,
     /// An intact record this plan cannot verify. It may still hold the slot
     /// and owe a person an account of its call.
@@ -268,6 +269,7 @@ impl Preparations {
             saved.unverified = Self::recover(db, review);
         }
 
+        saved.assignments = super::assignment::Assignments::read(db, review, &saved.list);
         saved
     }
 

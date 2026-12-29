@@ -1,6 +1,7 @@
 //! A disposable home, scripted human and simulated execution records.
 //! The only way into the exercise is through these library tests.
 
+mod assignment;
 mod consent;
 mod double;
 mod integrity;
@@ -30,6 +31,7 @@ use crate::experiment::{
     controls,
     evaluator_controls::Fixture,
     planning::{digest, hash, idle, review::slot_free},
+    reviewed_controls::catalog,
     service::HomeLock,
     session,
 };
@@ -43,18 +45,21 @@ const LAST: &str = "last_row_wins";
 impl Association {
     fn register(name: &'static str, record: &Record) -> Self {
         let recognized = matches!(name, CORRECTED | ENDPOINTS);
-        Self::assign(Fixture::reversal(name), record, recognized)
+        Self::script_for(Fixture::reversal(name), record, recognized)
     }
 
-    fn assign(fixture: Fixture, record: &Record, recognized: bool) -> Self {
+    fn script_for(fixture: Fixture, record: &Record, recognized: bool) -> Self {
+        if record.version == 2 {
+            assert_eq!(
+                record.inputs.binding.as_ref(),
+                Some(&fixture.reviewed.verified().unwrap())
+            );
+        }
+
         Self {
             preparation: record.inputs.id.clone(),
             proposal: record.basis.source.proposal.clone(),
-            submission: record.draft.as_ref().unwrap().submission_sha256.clone(),
             program: recognized.then(|| Program::pinned(fixture.name, fixture.source_sha256)),
-            public: fixture.reviewed.verified().unwrap(),
-            suite: fixture.suite,
-            suite_sha256: fixture.reviewed.suite_sha256,
             reverse: true,
             policy: Some(Policy::simulated(
                 double::pins(),
@@ -94,8 +99,8 @@ impl Home {
     }
 
     fn author(lab: Lab, answer: &Value, register: impl FnOnce(&Record) -> Association) -> Self {
-        // Exercise real author selection, validation and settlement.
-        // Even a byte-identical reply elsewhere has no such registration.
+        // Exercise the same local assignment as the release, before
+        // installing the simulated runner or its journal.
         let id = run(&lab, reply(answer));
         let saved = lab.read();
         assert!(saved.prepared());
@@ -106,6 +111,19 @@ impl Home {
         let raw = preparation.message().unwrap().as_ref().unwrap();
         let observed: Value = serde_json::from_str(raw).unwrap();
         assert_eq!(observed["answer"]["coverage"], answer["coverage"]);
+
+        if preparation.version == 2 {
+            assert!(saved.assignable_draft().is_some());
+            assert!(
+                saved
+                    .evaluator(None, Part::Checks)
+                    .contains("No trusted private assignment")
+            );
+            std::fs::write(lab.home.join(catalog::FILE), catalog::fixture()).unwrap();
+            saved.assign_checks(&lab.home).unwrap();
+            std::fs::remove_file(lab.home.join(catalog::FILE)).unwrap();
+        }
+
         let trust = register(preparation);
         storage::install(&lab.db());
         Self {

@@ -40,8 +40,10 @@ impl Terms {
                 basis.revision, basis.decision, self.number, self.preparation
             ),
             format!(
-                "Author request v{} · independent fixture association · submission SHA-256 {}",
-                self.draft.version, self.draft.submission_sha256
+                "Author request v{} · {} · submission SHA-256 {}",
+                self.draft.version,
+                self.assignment_id.as_ref().unwrap(),
+                self.draft.submission_sha256
             ),
             format!(
                 "Source SHA-256 {} · {}",

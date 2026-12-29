@@ -1,10 +1,10 @@
-//! Read only verified facts. The private association and runner are absent
-//! in the release, even for a recognized plan and a counted author reply.
+//! A plan match, an exact local assignment and authority to run are
+//! separate facts. No private cases or answer digests belong in this view.
 
 use super::{
     super::{
         Action,
-        qualification::{Assessment, Catalog, Obstacle},
+        assignment::{Assessment, Obstacle, PublicMatch},
     },
     CURRENT_PLAN, Part, Record, Review, diagnostic, interface,
 };
@@ -13,7 +13,7 @@ const READ: &str = "This read    No grant issued · 0 builds · 0 trials · 0 mo
 
 impl Review {
     pub(super) fn checks(&self, number: Option<usize>) -> String {
-        let assessment = self.qualification(number, None);
+        let assessment = self.applicability(number);
         let Some(record) = assessment.record else {
             return format!("{}\n{READ}", self.no_record());
         };
@@ -23,7 +23,7 @@ impl Review {
             // from this prefix, including after a later review has settled.
             let mut progress = self.generated_read(record, Part::Checks, number.is_some());
 
-            if let Err(why @ Obstacle::Generated) = assessment.eligible {
+            if let Err(why @ Obstacle::Generated) = assessment.target {
                 progress.push_str(&format!("\n{why}."));
             }
 
@@ -69,8 +69,24 @@ impl Review {
             record.basis.revision
         ));
         lines.push(record.author_request());
-        lines.extend(assessment.catalog.lines());
+        let assignment = assessment.recorded;
 
+        let status = if assessment.assigned().is_ok() {
+            "Assigned"
+        } else {
+            "Historical"
+        };
+
+        if let Some(saved) = assignment {
+            let checks = &saved.entry.checks;
+            lines.push(format!(
+                "{status:<13}{} synthetic cases · reviewed catalog v{} · this submission",
+                checks.cases.len(),
+                checks.catalog_version
+            ));
+        }
+
+        lines.extend(assessment.catalog.lines(assignment.is_none()));
         lines.extend(assessment.blockers());
 
         // A historical generic draft still lacks its original binding.
@@ -78,7 +94,13 @@ impl Review {
             lines.push(format!("Gap          {}.", Obstacle::Generic));
         }
 
-        let next = if record.inputs.binding.is_some() {
+        let next = if matches!(assessment.assigned(), Err(Obstacle::Unassigned)) {
+            format!(
+                "Type assign checks to bind the reviewed cases locally. Type evaluator {n} history for the recorded request and schema."
+            )
+        } else if assignment.is_some() {
+            format!("Type evaluator {n} history for the assignment, approval and author request.")
+        } else if record.inputs.binding.is_some() {
             format!("Type evaluator {n} history for the recorded request and schema.")
         } else {
             format!(
@@ -93,6 +115,30 @@ impl Review {
             format!("Next         {next}"),
         ]);
         lines.join("\n")
+    }
+
+    pub(super) fn assignment_history(&self, record: &Record) -> Option<String> {
+        let saved = &self.preparations.assignments;
+        let n = record.inputs.number;
+        let Some(assigned) = saved.get(n) else {
+            return saved.damaged.then(|| Obstacle::Evidence.to_string());
+        };
+        let checks = &assigned.entry.checks;
+
+        let standing = match self.applicability(Some(usize::try_from(n).ok()?)).target {
+            Ok(_) => "Current · qualification on hold".into(),
+            Err(why @ Obstacle::Historical(_)) => why.to_string(),
+            Err(why) => format!("Historical · {why}"),
+        };
+
+        Some(format!(
+            "Assignment {} · policy v{} · {standing}\nMaintainer-reviewed catalog v{} · {} cases · SHA-256 {}\nNo grant issued · 0 builds · 0 trials · 0 model calls",
+            assigned.id,
+            assigned.policy,
+            checks.catalog_version,
+            checks.cases.len(),
+            checks.catalog_sha256
+        ))
     }
 
     fn earlier(&self, record: &Record) -> String {
@@ -145,20 +191,19 @@ impl Record {
 
 impl Assessment<'_> {
     fn blockers(&self) -> Vec<String> {
-        let Err(why) = &self.eligible else {
-            return Vec::new();
-        };
-
-        match why {
-            Obstacle::Unassigned if self.runner.is_none() => vec![
+        match self.assigned() {
+            Ok(_) => vec![format!("Blocked      {}.", Obstacle::Unavailable)],
+            Err(why @ Obstacle::Unassigned) => vec![
                 format!("Blocked      {why}."),
                 format!("Runner       {}.", Obstacle::Unavailable),
             ],
-            Obstacle::Unassigned
-            | Obstacle::Unavailable
-            | Obstacle::Replaced
-            | Obstacle::Unsettled
-            | Obstacle::Output { .. } => vec![format!("Blocked      {why}.")],
+            Err(
+                why @ (Obstacle::Evidence
+                | Obstacle::Delivery
+                | Obstacle::Policy
+                | Obstacle::Replaced
+                | Obstacle::Unsettled),
+            ) => vec![format!("Blocked      {why}.")],
             // The standing, binding and catalog lines give the specific
             // historical or interface problem.
             _ => Vec::new(),
@@ -166,8 +211,8 @@ impl Assessment<'_> {
     }
 }
 
-impl Catalog<'_> {
-    pub(in super::super) fn lines(&self) -> Vec<String> {
+impl PublicMatch<'_> {
+    pub(in super::super) fn lines(&self, show_match: bool) -> Vec<String> {
         match self {
             Self::Absent => vec![format!("Controls     {}.", Obstacle::Unmatched)],
             Self::Invalid(reason) => vec![format!("Controls     Unavailable · {reason}.")],
@@ -175,18 +220,26 @@ impl Catalog<'_> {
                 "Current      {}. This differs from the recorded interface. Today’s cases are not assigned to this draft.",
                 interface(active)
             )],
-            Self::Matched(controls) => vec![
-                format!(
-                    "Controls     {} synthetic cases match this plan.",
-                    controls.count
-                ),
-                format!("Challenge    {}", controls.challenge),
-                format!(
-                    "Needed       1 build and up to {} trials · fresh processes · separate grant.",
-                    controls.count
-                ),
-                format!("Still open   {}", controls.collector),
-            ],
+            Self::Matched(controls) => {
+                let mut lines = Vec::new();
+
+                if show_match {
+                    lines.push(format!(
+                        "Controls     {} synthetic cases match this plan.",
+                        controls.count
+                    ));
+                }
+
+                lines.extend([
+                    format!("Challenge    {}", controls.challenge),
+                    format!(
+                        "Needed       1 build and up to {} trials · fresh processes · separate grant.",
+                        controls.count
+                    ),
+                    format!("Still open   {}", controls.collector),
+                ]);
+                lines
+            }
         }
     }
 }

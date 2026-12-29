@@ -79,7 +79,7 @@ Blocked      No trusted private assignment for this submission.
 Runner       No reviewed execution path for this saved draft.
 Earlier      1 possible authoring call under this approval · billed amount unknown
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
-Next         Type evaluator 1 history for the recorded request and schema.
+Next         Type assign checks to bind the reviewed cases locally. Type evaluator 1 history for the recorded request and schema.
 ```
 
 [`evaluator checks`](../../../docs/questions.md#inspect-evaluator-checks)
@@ -87,8 +87,8 @@ distinguishes what the author received from the 17 synthetic cases kept
 out of the request. A duplicate scan could invalidate a pair
 even if the last scan succeeded. The collector still has to establish
 matched sampling conditions. Whether the draft can read those inputs
-and apply the rules remains unchecked. The released binary has neither
-a private assignment for this submission nor a reviewed execution path.
+and apply the rules remains unchecked. The released binary can now
+assign the cases. There is still no reviewed execution path.
 
 `evaluator source` prints the exact program with line numbers and its
 SHA-256. `evaluator refs` puts each approved text beside the lines or the
@@ -106,6 +106,62 @@ Recorded interface · Sweep #92 v1 contract and guide · 13 required checks · q
 › evaluator 1 history
 ```
 
+## Assign the cases
+
+Maintainers review the two suites and the [catalog checksum](../../../src/experiment/reviewed_controls/catalog-v1.sha256)
+together. The [packager](../../evaluator-controls/catalog.py) copies the
+plan, declaration, guide and case files byte for byte. To prepare a
+disposable private home **once**, set `THO_HOME` to its existing mode 0700
+directory and run this command from the repository root.
+
+```sh
+python3 -IB examples/evaluator-controls/catalog.py "$THO_HOME"
+```
+
+This creates a new private `checks-v1.json` (76,243 bytes). It contains
+both reviewed suites and no evaluator source, replies or verdicts.
+Maintainers can independently check the package against the original pins
+with `cargo test --locked --offline --lib catalog_v1_matches_the_reviewed_file_and_suite_pins`.
+
+In the same proposal review, type **`assign checks`**. This one local
+action needs no answer writing, case selection, digest comparison or
+second approval. The [full screen](../../../docs/questions.md#assign-reviewed-checks)
+also shows the earlier possible author charge and requested review.
+
+```console
+› assign checks
+Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
+Assigned     17 synthetic cases · reviewed catalog v1 · this submission
+Blocked      No reviewed execution path for this saved draft.
+This read    No grant issued · 0 builds · 0 trials · 0 model calls
+Cold read 1 · 1 assignment · 17 cases · database unchanged · no new work
+Cold read 2 · 1 assignment · 17 cases · database unchanged · no new work
+```
+
+The [release demonstration](../assignment.py) does its own setup. It
+checks the ordinary draft is outside the simulator's roster, reconstructs
+the decision from the original evidence and removes the catalog. Two
+fresh `tho --review` processes see the same assignment using only the
+binary and a read-only database copy. Repeating the action leaves those
+bytes unchanged. The database now contains private cases and answers.
+Protect it like the original catalog.
+
+| Action | `evaluator 1 history` | `evaluator 2 history` |
+| --- | --- | --- |
+| Assign A | Current, policy v1 | No draft |
+| Withdraw | Historical, approval withdrawn | No draft |
+| Reapprove, prepare identical source | Historical, replaced decision | New submission, unassigned |
+| Retry from the old window | Target changed, no write | Still unassigned |
+| Assign B in the current review | A stays historical | Current, policy v1, distinct assignment ID |
+
+Both numbered histories identify the approval, preparation, policy and
+catalog. Reapproval preserves the plan, author request and source bytes.
+Only the new preparation spends another scripted author call, bringing the
+total to seven scripted calls and two scripted login checks. Each assignment
+uses **zero** grants, reservations, builds, trials or model calls. A wrong
+draft is eligible too. Assignment says nothing about behavior. Generated
+cases remain proposals even with full agreement.
+
 ## Reproduce it offline
 
 Use the pinned Rust toolchain and Python 3.11+ on Linux or macOS. Start in
@@ -114,6 +170,7 @@ No Go installation is needed.
 
 ```sh
 cargo build --locked --release --offline
+python3 -B examples/planning/assignment.py target/release/tho
 python3 -B examples/planning/evaluator.py target/release/tho target/evaluator-92
 (cd target/evaluator-92 && shasum -a 256 -c SHA256SUMS)
 python3 -B examples/planning/test_evaluator.py target/release/tho
@@ -167,9 +224,10 @@ The [double](../../../src/experiment/planning/review/evaluator/tests/qualificati
 uses hand-written replies keyed by input bytes. It receives no case
 labels, answer key or verdict. The checker compares all states,
 quantities, units and citation sets. Correctly supported `blocked`
-answers count as matches. The corrected script matches 17/17, the
-last-row-wins script 15/17. Reversing the order of **assignments**
-preserves both findings. No evaluator was built or run.
+answers count as matches. **SIMULATION ONLY.** The corrected script
+matches 17/17, the last-row-wins script 15/17. Reversing dispatch order
+preserves both findings. Each preview and admission requires the same
+verified local assignment as the release. No evaluator was built or run.
 
 With locked crates cached, run from the repository root.
 

@@ -118,11 +118,10 @@ pub(in super::super) fn reopen(home: &Path, preparation: &str, id: &str) -> Resu
     let result = state.verified(&tx)?;
     let current = result.is_some()
         && storage::latest(&tx, preparation)?.as_deref() == Some(id)
-        && review.preparations.problem.is_none()
-        && record.basis.loss(&review).is_none()
         && review
-            .preparation(None)
-            .is_some_and(|r| r.inputs.id == preparation);
+            .applicability(Some(number))
+            .assigned()
+            .is_ok_and(|a| Some(&a.id) == terms.assignment_id.as_ref());
     Ok(Reading {
         state,
         current,

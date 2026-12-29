@@ -685,24 +685,71 @@ at their selected preparation. Replay requires only the binary and private
 database. The [release regression](../examples/planning/test_validation.py)
 exercises both receipt boundaries and reopens damaged copies as well.
 
+### Assign a reviewed suite locally
+
+Maintainers review each plan, public interface and independently fixed
+case set together. The [release policy](../src/experiment/reviewed_controls/catalog-v1.sha256)
+pins **one** SHA-256 for catalog v1. The [offline packager](../examples/evaluator-controls/catalog.py)
+copies only plan, declaration, guide and withheld case bytes, plus format,
+version and rule. A [separate test](../src/experiment/reviewed_controls/catalog.rs)
+reconstructs those bytes from the original reviewed file and suite pins.
+Changing an answer requires a reviewed policy change. The build never
+generates its own trust anchor.
+
+Only [`assign checks`](questions.md#assign-reviewed-checks) reads
+`checks-v1.json` from the private home. It takes a single bounded snapshot
+of a regular file (128 KiB maximum) before opening a write transaction.
+The whole checksum must match before parsing. Both distinct plan contents
+and their declaration, guide, version and response format must match the
+[registry](../src/experiment/reviewed_controls.rs). The [suite reader](../src/experiment/controls/suite.rs)
+checks the plan references, records, answers, units and citations. The
+host binds each case ID to its input and answer digests. The agent's claims,
+program identity and potential scores play no part in selection.
+
+1. The [local decision](../src/experiment/planning/review/evaluator/assignment.rs)
+   starts from the reviewed screen. Under `BEGIN IMMEDIATE`, reload the
+   proposal and preparation history, rederive `handoff()` and require the
+   identical latest, settled, timely v2 submission and original interface.
+   A replacement in another window stops the action. Assignment takes no
+   execution slot and changes no existing grant, attempt or charge.
+2. The ID is `assignment-` plus SHA-256 of compact JSON in declared order.
+   Policy v1 binds the complete approval basis, constraints, open permissions,
+   preparation ID, number and digest, author grant, request, schema, recorded
+   interface and both draft digests. The plan-content digest in the interface
+   differs from the revision digest in the basis. The submission digest
+   includes the attempt and full reply. The selected catalog entry, suite,
+   mapping, comparison rule and catalog version and checksum complete the
+   decision. Order, budget, runner and future attempts belong to a later grant.
+3. One [SQLite transaction](../src/experiment/planning/review/evaluator/assignment/storage.rs)
+   saves the verified catalog once, the decision and an independent link.
+   These additive tables appear only on a successful first assignment.
+   Format 8 and all original rows stay intact. Concurrent identical requests
+   converge. A lost acknowledgment can be retried without the external file.
+4. Reads reconstruct the decision from the retained bytes and verified
+   records. A withdrawn or replaced approval stays historical. A broken
+   binding blocks current use. Reopening cannot issue a decision or restore
+   missing evidence. The private database and release are trusted locally.
+   Checks detect inconsistent evidence, but cannot authenticate a coordinated
+   rewrite or detect rollback of the whole store.
+
+The release and author inputs exclude private cases, answers, individual
+file and suite digests, program rosters and simulation receipts. Treat the
+database as private. The [example data](../examples/evaluator-controls/)
+is in the repository, so this disclosure boundary cannot establish a
+model's prior ignorance. Other plans keep their generated proposals,
+including disagreements and corroboration. They receive no assignment.
+
 ### Simulate qualification offline
 
-**SIMULATION ONLY.** The [library assessment](../src/experiment/planning/review/evaluator/qualification.rs)
-behind [`evaluator checks`](questions.md#inspect-evaluator-checks) also
-selects a preparation for the grant preview. The release can verify an
-approval, the counted draft and the author's public contract. It has no
-private assignment for the submission and no reviewed execution path.
-Neither a command nor a service request can issue or save a grant for
-later use. No user database migration is needed.
-
-Only the [tests](../src/experiment/planning/review/evaluator/tests/qualification.rs)
-supply the association, capability, scripted terminal and double. In
-each new home the host selects a pinned program and private suite
-independently of the reply. It binds them to that proposal, preparation
-and submission. The author receives the same v2 declaration, guide and
-response format as in normal preparation. The source stays text.
-A generic v1 request, changed interface or generated answer key cannot
-substitute for this binding, even with identical source or 4/4 agreement.
+**SIMULATION ONLY.** The release records applicability and has no
+qualification command, service request or runner. The [test-only host](../src/experiment/planning/review/evaluator/qualification.rs)
+must obtain the same [verified assignment](../src/experiment/planning/review/evaluator/assignment/eligibility.rs)
+as the released reader. It can match a script to a known source, choose
+dispatch order and supply a simulation capability. It cannot supply a suite
+or approve the binding. Removing or substituting the decision blocks both
+preview and admission. Earlier spent grants, including v1, retain their
+recorded evidence and cannot be spent again. Even 4/4 generated agreement
+remains a proposal.
 
 With the locked crates cached, run from the repository root. The first
 command prints the terms, judgments and recovery counts. The second
@@ -720,7 +767,9 @@ cargo test --locked --offline --lib sweep_stdout -- --nocapture
 | Reversal `corrected` | 5/5 | 1 build + 5 trials | 6 total |
 | Reversal `endpoints_only` | 4/5 | 1 build + 5 trials | 6 total |
 
-The two assignment orders use separate approvals and fresh attempt IDs.
+The two dispatch orders use separate approvals and fresh attempt IDs.
+Together the eight simulated grants record 96 logical dispatches.
+Two cold reads add zero.
 [The Sweep example](../examples/planning/evaluator-92/#the-lost-scan)
 shows both wrong replies. In reversal, `[1,2,3,4]` became `[4,2,3,1]`.
 The middle stayed put. The endpoints-only reply says `reversal_valid`
@@ -732,8 +781,8 @@ authorizes an experiment.
    requirement, whole-phase limits and maximum work. Inspection shows
    all [terms](../src/experiment/planning/review/evaluator/qualification/terms.rs)
    and rotates the code. A blank, EOF, cancellation or an old code spends
-   nothing. One fresh code confirms one `simulated-qualification-v1`
-   preview. Its original digest stays separate from the saved record.
+   nothing. One fresh code confirms one `simulated-qualification-v2`
+   preview including its assignment ID. Its original digest stays separate from the saved record.
    The 10,000 ms simulation deadline includes waiting for consent. No
    transaction spans a prompt or dispatch.
 2. **Admit.** In one immediate transaction on the disposable
@@ -741,7 +790,7 @@ authorizes an experiment.
    reloads the journal and rederives `handoff()`. It compares proposal,
    revision, plan content, assessment, decision, preparation, author grant,
    request, schema, complete submission and source identities. It rebuilds
-   the suite assignment, comparison rule and manifest, including the
+   the assignment ID, suite, comparison rule and manifest, including the
    attempt IDs and runner pins. Each earlier grant for this preparation
    must still link to its predecessor and verify against its own receipts.
    Target, capability, shared slot, clock and cancellation must still agree.
@@ -780,16 +829,18 @@ It confirmed cleanup for that observation. Its reservation is spent.
 
 | Required fact | Existing evidence | Gap | Smallest next check |
 | --- | --- | --- | --- |
-| Trusted assignment | Reviewed public bindings and pinned private test suites | No trust decision for a real submission | Review one exact preparation-to-suite assignment and reject a reapproval with the same source. |
+| Trusted assignment | Released local decision and offline replay for both reviewed suites | Closed for those exact interfaces. Novel controls remain proposals. | Require the same current assignment again at any future admission. |
 | Execution boundary and process visibility | Fixed Go input, staged files and private namespaces | Untrusted source could see more than its assigned files, processes or streams | Specify the allowed view and check file, network and other-process visibility with a benign fixture under separate approval. |
 | Whole-phase limits | Go compile and link shared a budget. Both trials used all 4 KiB of scratch. | Enforcement at a limit across handoff is unverified for this workload | Check one cumulative build stop and its final counters under a reviewed budget. |
 | Cleanup through owner loss | The Rust guard stopped CPU, wall and memory cases around `Started` | Go loss during a phase remains open | Account for one authorized fixed Go loss through guard exit, process and resource cleanup, and two cold reads. |
 | Output fit | The fixed run cap was 256 B. Sweep names and envelope alone take 434 B. | No reviewed limit for complete replies | Size a complete bounded reply against the chosen declaration and retain an over-limit negative control. |
 | Explicit live consent | Atomic single-use simulation, no real starts | No live grant or released backend | After review, present exact bytes, runner, limits and maximum work for a fresh decision. |
 
-**Next decision.** Decide who may attest to a private suite assignment for
-one exact submission and what evidence must accompany that decision.
-That can be reviewed offline. Broader runtime research stays with
+**Next product decision.** Choose a bounded size for a complete
+`quantities_v1` response. Review an offline example with every required
+name, state, quantity, unit and citation, plus a one-byte-over refusal.
+The 434-byte names-only floor cannot establish fit. Keep runtime limits
+unchanged pending that decision. Broader runtime research stays with
 [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77). It grants
 no permission to start [Sweep #76](https://github.com/mess-hq/ShallowThought/issues/76).
 
