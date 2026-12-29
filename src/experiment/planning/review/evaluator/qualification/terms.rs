@@ -85,23 +85,7 @@ impl Selection<'_> {
         let manifest = evidence.frozen(pins, &source)?;
         let (rule, index) = evidence.assignment();
         let checks = &assigned.checks;
-        let [program] = index.programs.as_slice() else {
-            return Err(Failure::Refused("one program required"));
-        };
-        let mapping = program
-            .runs
-            .iter()
-            .map(|trial| {
-                (
-                    trial.case.clone(),
-                    (trial.input_sha256.clone(), trial.expected_sha256.clone()),
-                )
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        require(
-            rule == checks.rule && mapping == checks.cases,
-            "different assigned checks",
-        )?;
+        self.verify_mapping(rule, index)?;
         require(ordinal == 1 + self.cases, "budget")?;
         let terms = Terms {
             purpose: PURPOSE.into(),
@@ -137,6 +121,28 @@ impl Selection<'_> {
         };
         require(terms.matches(record, &source), "different preparation")?;
         Ok((terms, manifest))
+    }
+
+    // Dispatch order and attempt IDs are independent of the reviewed mapping.
+    fn verify_mapping(&self, rule: &str, index: &Index) -> Result<()> {
+        let checks = &self.verified.entry.checks;
+        let [program] = index.programs.as_slice() else {
+            return Err(Failure::Refused("one program required"));
+        };
+        let mapping = program
+            .runs
+            .iter()
+            .map(|trial| {
+                (
+                    trial.case.clone(),
+                    (trial.input_sha256.clone(), trial.expected_sha256.clone()),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        require(
+            rule == checks.rule && mapping == checks.cases,
+            "different assigned checks",
+        )
     }
 }
 

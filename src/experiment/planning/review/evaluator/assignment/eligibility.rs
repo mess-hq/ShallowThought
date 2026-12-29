@@ -2,7 +2,7 @@
 //! Only today's handoff and the latest settled submission can make it current.
 
 use super::super::basis::Loss;
-use super::{CURRENT_POLICY, Record, Review, Target, Verified};
+use super::{CURRENT_POLICY, POLICY_V1, Record, Review, Target, Verified};
 use crate::experiment::reviewed_controls::{Identity, Reviewed};
 
 #[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub(in super::super) enum Obstacle {
         "Cannot verify the saved assignment. Preserve the private history and inspect evaluator history"
     )]
     Evidence,
-    #[error("The assignment used an earlier policy. It is historical only")]
+    #[error("Incompatible assignment policy. Earlier decisions are historical only")]
     Policy,
     #[error("No trusted private assignment for this submission")]
     Unassigned,
@@ -157,7 +157,11 @@ impl Review {
             return Err(Obstacle::Evidence);
         }
 
-        if recorded.is_some_and(|a| a.policy != policy) {
+        // For a new submission check the version this build can issue.
+        // Retiring v1 must never create a decision already unusable on read.
+        let supported = recorded.map_or(POLICY_V1, |assignment| assignment.policy);
+
+        if supported != policy {
             return Err(Obstacle::Policy);
         }
 

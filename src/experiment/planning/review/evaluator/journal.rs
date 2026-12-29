@@ -26,7 +26,7 @@ use crate::experiment::{
 pub(in crate::experiment) use slot::held;
 pub(in crate::experiment::planning) use slot::{held_draft, reconcile, settle};
 
-const LIMIT: usize = 1024 * 1024;
+pub(super) const LIMIT: usize = 1024 * 1024;
 const COLUMNS: &str = "id,proposal,draft,number,held,sha256,length(body),substr(body,1,1048576)";
 
 pub(in crate::experiment) fn migrate(db: &Connection) -> Result<(), Error> {

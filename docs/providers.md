@@ -726,7 +726,9 @@ program identity and potential scores play no part in selection.
    Format 8 and all original rows stay intact. Concurrent identical requests
    converge. A lost acknowledgment can be retried without the external file.
 4. Reads reconstruct the decision from the retained bytes and verified
-   records. A withdrawn or replaced approval stays historical. A broken
+   records. Decisions share the preparation journal's 1 MiB record limit.
+   A withdrawn or replaced approval stays historical. An incompatible
+   policy blocks new assignments and current use of older ones. A broken
    binding blocks current use. Reopening cannot issue a decision or restore
    missing evidence. The private database and release are trusted locally.
    Checks detect inconsistent evidence, but cannot authenticate a coordinated

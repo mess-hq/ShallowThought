@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{Connection, Row, Transaction, types::ValueRef};
 
+use super::super::journal;
 use super::{Decision, Error, POLICY_V1, Record, Review, Snapshot, Target, Verified, invalid};
 use crate::experiment::reviewed_controls::catalog::LIMIT;
 
@@ -33,13 +34,16 @@ impl Assignments {
             return Ok(());
         }
 
+        // Reject a damaged large BLOB before SQLite materializes it.
+        // Preserve the link so a missing body still blocks current use.
         let mut query = db.prepare(
-            "SELECT l.number,l.id,a.preparation,a.body
+            "SELECT l.number,l.id,a.preparation,
+                    CASE WHEN length(a.body)<=? THEN a.body END
              FROM assignment_links l LEFT JOIN evaluator_assignments a
              ON a.proposal=l.proposal AND a.number=l.number AND a.id=l.id
              WHERE l.proposal=? ORDER BY l.number",
         )?;
-        let mut rows = query.query([review.id()])?;
+        let mut rows = query.query((journal::LIMIT as i64, review.id()))?;
         let mut catalog = None;
 
         while let Some(row) = rows.next()? {
@@ -128,6 +132,12 @@ pub(super) fn insert(
     decision: &Decision,
     external: &Snapshot,
 ) -> Result<(), Error> {
+    if decision.body.len() > journal::LIMIT {
+        return Err(invalid(
+            "Assignment exceeds the private journal record limit",
+        ));
+    }
+
     if !installed(tx)? {
         tx.execute_batch(
             "CREATE TABLE check_catalogs(

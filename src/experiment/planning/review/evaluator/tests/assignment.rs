@@ -183,8 +183,16 @@ fn abort_at_commit_leaves_no_decision_or_migration() {
 }
 
 #[test]
-fn an_incompatible_policy_keeps_the_recorded_identity_but_refuses_current_use() {
+fn an_incompatible_policy_blocks_issue_and_keeps_the_recorded_identity() {
     let lab = ordinary();
+    let before = lab.saved();
+    let unbound = lab.read();
+    let unsupported = unbound.under_policy(None, 2);
+    assert!(unsupported.recorded.is_none());
+    assert!(matches!(unsupported.target, Err(Obstacle::Policy)));
+    assert!(matches!(unsupported.assigned(), Err(Obstacle::Policy)));
+    assert_eq!(lab.saved(), before);
+
     lab.read().assign_checks(&lab.home).unwrap();
     let saved = lab.saved();
     let view = lab.read();
@@ -193,6 +201,38 @@ fn an_incompatible_policy_keeps_the_recorded_identity_but_refuses_current_use() 
     assert_eq!(later.recorded.unwrap().id, current.id);
     assert!(matches!(later.assigned(), Err(Obstacle::Policy)));
     assert_eq!(lab.saved(), saved);
+}
+
+#[test]
+fn an_oversized_decision_cannot_hide_author_charges_or_be_repaired() {
+    let lab = ordinary();
+    lab.read().assign_checks(&lab.home).unwrap();
+    let changed = lab
+        .db()
+        .execute(
+            "UPDATE evaluator_assignments SET body=zeroblob(2097152)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    let database = lab.home.join("drafts.sqlite3");
+    let bytes = fs::read(&database).unwrap();
+
+    for _ in 0..2 {
+        let view = lab.read();
+        assert!(view.prepared());
+        assert!(matches!(
+            view.applicability(None).assigned(),
+            Err(Obstacle::Evidence)
+        ));
+        assert!(
+            view.evaluator(Some(1), Part::History)
+                .contains("Potentially billed 1")
+        );
+        assert!(view.assign_checks(&lab.home).is_err());
+        assert_eq!(counts(&lab), (1, 1, 1));
+        assert_eq!(fs::read(&database).unwrap(), bytes);
+    }
 }
 
 #[test]
