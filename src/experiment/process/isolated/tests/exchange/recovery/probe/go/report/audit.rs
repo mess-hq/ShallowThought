@@ -87,20 +87,23 @@ impl Audit {
             && guard.rows.len() == self.receipts.len()
             && guard.rows.iter().enumerate().all(|(index, row)| {
                 row.disposed()
+                    && row.captured(guard.plan.fixture())
                     && self.attempts.get(index) == Some(&row.attempt)
                     && row.groups() == self.groups[index]
                     && row.receipt.as_ref() == Some(&self.receipts[index])
             })
     }
 
-    pub fn trace(&self) -> String {
+    pub fn trace(&self, fixture: Fixture) -> String {
         let mut out = String::new();
 
         if self.damaged {
             out.push_str("Damaged journal · only the verified prefix is available\n");
         }
 
-        for (index, name) in ["build", ZERO, ONE].into_iter().enumerate() {
+        let [first, second] = fixture.controls().map(|c| c.0);
+
+        for (index, name) in ["build", first, second].into_iter().enumerate() {
             let status = match (self.receipts.get(index), self.groups.get(index)) {
                 (Some(_), _) => "receipt verified",
                 (None, Some(_)) => "no receipt · charge possible",

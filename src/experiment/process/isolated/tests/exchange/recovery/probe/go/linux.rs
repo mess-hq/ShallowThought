@@ -21,9 +21,9 @@ pub(super) use stage::prepare;
 const GUARD: &str =
     "experiment::process::isolated::tests::exchange::recovery::probe::go::linux::guard";
 
-pub(super) fn preflight(lab: Option<&Path>, pin: Option<&str>) -> Result<String> {
+pub(super) fn preflight(lab: Option<&Path>, pin: Option<&str>, fixture: Fixture) -> Result<String> {
     let (checks, _) = capabilities();
-    let policy = hash(&Policy::fixed())?;
+    let policy = hash(&fixture.policy())?;
     println!("Read-only preflight · 0 workload starts · policy SHA-256 {policy}");
 
     for reason in checks.missing() {
@@ -45,7 +45,7 @@ pub(super) fn preflight(lab: Option<&Path>, pin: Option<&str>) -> Result<String>
         return Err(Error::Lost);
     };
 
-    let (selection, _, _) = stage::selected(lab, trusted).inspect_err(|_| {
+    let (selection, _, _) = stage::selected(lab, trusted, fixture).inspect_err(|_| {
         println!("BLOCKED · selection, toolchain or executable mismatch · 0 workload starts");
     })?;
 
@@ -98,9 +98,9 @@ fn reserve(lab: &Path, plan: &Plan) -> Result<PathBuf> {
     Ok(dir)
 }
 
-pub(super) fn observe(lab: &Path, trusted: &str) -> Result<String> {
-    preflight(Some(lab), Some(trusted))?;
-    let (selection, candidate, _) = stage::selected(lab, trusted)?;
+pub(super) fn observe(lab: &Path, trusted: &str, fixture: Fixture) -> Result<String> {
+    preflight(Some(lab), Some(trusted), fixture)?;
+    let (selection, candidate, _) = stage::selected(lab, trusted, fixture)?;
     let (preflight, _) = capabilities();
     ensure(!rustix::process::geteuid().is_root() && preflight.missing().is_empty())?;
     let plan = Plan {
@@ -244,7 +244,7 @@ fn guard() -> Result<()> {
     let dir = std::env::current_dir()?;
     let plan: Plan = serde_json::from_slice(&read(&dir.join("plan.json"))?)?;
     let lab = dir.parent().ok_or(Error::Lost)?;
-    let (selection, candidate, tools) = stage::selected(lab, &trusted)?;
+    let (selection, candidate, tools) = stage::selected(lab, &trusted, plan.fixture())?;
     let (checks, parent) = capabilities();
     ensure(
         plan.mode == Mode::ReviewedFixture
@@ -309,6 +309,12 @@ fn a_fresh_lab_cannot_reserve_a_spent_observation() {
     assert_eq!(bytes, fs::read(dir.join("plan.json")).unwrap());
     assert!(reserve(a.path(), &plan).is_err());
     assert!(reserve(b.path(), &plan).is_err());
+    // A different fixture cannot use the old observation ID either.
+    let output = exercise::selected(b"one observation", Fixture::Output);
+    assert!(reserve(b.path(), &output).is_err());
     assert!(!b.path().join("result").exists());
     assert_eq!(bytes, fs::read(&marker).unwrap());
+    let fresh = exercise::selected(b"fresh stdout observation", Fixture::Output);
+    assert!(reserve(b.path(), &fresh).is_ok());
+    assert!(reserve(b.path(), &fresh).is_err());
 }

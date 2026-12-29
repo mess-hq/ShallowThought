@@ -2,8 +2,10 @@
 //! the observer. A copied report and its independent digest confer no rights.
 
 mod budget;
+mod capture;
 mod drive;
 mod exercise;
+mod fixture;
 #[cfg(target_os = "linux")]
 mod linux;
 mod phase;
@@ -21,7 +23,9 @@ use super::{Applied, Build, Exit, MemoryEvents, Readings, Sample};
 use crate::experiment::execution::{Mode, valid_hash};
 use crate::experiment::process::isolated::toolchain::{self, file_sha256};
 use budget::*;
+use capture::{Capture, CaptureStart, OutputRequest};
 use drive::{Guard, Host, claim, save};
+use fixture::*;
 use phase::*;
 use plan::*;
 use report::{Report, inspect, replay_file};
@@ -59,15 +63,22 @@ fn on_request() -> Result<()> {
 
     let output = match (action.as_str(), dir.as_deref(), sha.as_deref()) {
         ("check", None, None) => exercise::check()?,
+        ("check-output", None, None) => exercise::check_output()?,
         ("replay", Some(path), Some(trusted)) => replay_file(&read(path)?, trusted)?,
         ("verify-copy", Some(dir), Some(trusted)) => report::verify_copy(dir, trusted)?,
         ("inspect", Some(path), None) => inspect(path)?,
         #[cfg(target_os = "linux")]
-        ("preflight", lab, pin) => linux::preflight(lab, pin)?,
+        ("preflight", lab, pin) => linux::preflight(lab, pin, Fixture::Trial)?,
         #[cfg(target_os = "linux")]
-        ("prepare", Some(lab), Some(pin)) => linux::prepare(lab, pin)?,
+        ("preflight-output", lab, pin) => linux::preflight(lab, pin, Fixture::Output)?,
         #[cfg(target_os = "linux")]
-        ("observe", Some(lab), Some(pin)) => linux::observe(lab, pin)?,
+        ("prepare", Some(lab), Some(pin)) => linux::prepare(lab, pin, Fixture::Trial)?,
+        #[cfg(target_os = "linux")]
+        ("prepare-output", Some(lab), Some(pin)) => linux::prepare(lab, pin, Fixture::Output)?,
+        #[cfg(target_os = "linux")]
+        ("observe", Some(lab), Some(pin)) => linux::observe(lab, pin, Fixture::Trial)?,
+        #[cfg(target_os = "linux")]
+        ("observe-output", Some(lab), Some(pin)) => linux::observe(lab, pin, Fixture::Output)?,
         _ => {
             println!(
                 "BLOCKED · Linux ARM64 and an explicit selection required · 0 workload starts"

@@ -82,6 +82,7 @@ cargo test --offline --locked --lib experiment::process::isolated
 cargo test --offline --locked --lib experiment::controls
 examples/isolated-runner/exchange.sh check
 examples/isolated-runner/go-fixture.sh check
+examples/isolated-runner/go-fixture.sh check-output
 python3 -IB examples/isolated-runner/test_go_recovery.py
 examples/isolated-runner/owner-loss.sh check
 for v in v2 v3; do
@@ -90,7 +91,17 @@ for v in v2 v3; do
 done
 ```
 
-The `check` command's zero real starts describe the simulation alone.
+**ST.2j.2h · SIMULATION ONLY.** `check-output` selects a separate
+[stdout fixture](stdout.md). It sends two positive answers through
+bounded pipes, copies the journal and report, removes the original
+directory and verifies the copy. Both retained answers are identical.
+The ordinary checker matches the first and marks the second incomplete
+after one extra byte. Four simulated starts, three receipts and one
+artifact involve zero helper or Go workload starts. ARM64 enforcement
+remains unmeasured. The [two decisions](stdout.md#trusted-preparation-only)
+are independent of the spent 256 B trial below.
+
+The original `check` command's zero real starts describe the simulation alone.
 The Go example's expected and observed **simulated** counts are four
 execs, three durable receipts, one reused digest and 2/2 matches. It
 starts zero workload helpers. A separate double says `holds` for zero
@@ -100,11 +111,13 @@ v3 **DEMONSTRATED**. The examples discard temporary doubles. The
 portable test also starts two fresh readers of a copied record after
 removing its original directory. Neither launches a workload.
 
-The Linux-only pipe tests use the Rust test image. Across nine scenarios
+The Linux-only pipe tests use the Rust test image. Across the original nine scenarios
 expect nine SQLite owner helpers, twelve gated child spawns, ten successful
 gate sends and nine confirmed harmless execs. One case also uses a
 simulated build before the run helper. A separate socket setup check uses an inert file
-and starts no child. Counters and membership are injected.
+and starts no child. Two additional gated Rust writers exercise the live
+output stop and final drain with two spawns, gate sends and confirmed
+execs. They use no SQLite owner helpers. Counters and membership are injected.
 No namespaces, mounts, delegated writes, Go or pressure are required for
 these tests. CPU stops, Go owner loss and resource pressure are
 simulated here. The 100 ms regression charges 70 ms to the compiler.
@@ -135,7 +148,7 @@ complete simulated control. It never contacts Lima or runs Go.
 
 ## What the reviewer selects
 
-Only [trial.go](fixtures/trial.go) with SHA-256
+For the original commands only [trial.go](fixtures/trial.go) with SHA-256
 `9f3b419baa1ff79f2f1c3caa93e7a93c85c55d2fbd238268513286bdcffec2c5`
 is admitted. The [host](../../src/experiment/process/isolated/tests/exchange/recovery/probe/go/drive.rs)
 freezes the two [controls](../../src/experiment/process/isolated/tests/exchange/assignment.rs).
@@ -348,6 +361,12 @@ systemd-run --user --quiet --wait --pipe --collect --service-type=exec \
     ' bash "$2" "$3" "$1" "$4" </dev/null
 GUEST
 }
+```
+
+For `trial.go` run this preflight. The [stdout companion](stdout.md)
+uses its own command with the same delegation function.
+
+```bash
 delegated preflight | tee "$mac/preflight"
 ```
 
@@ -475,9 +494,12 @@ A verified backup of **HOLD** remains **HOLD**. Record the observer
 status, checker, guard witness, recorded cleanup and independent cleanup
 separately. A missing prerequisite with confirmed zero starts is
 **BLOCKED**. **DEMONSTRATED** requires the complete reviewed exchange
-under the approved limits, both controls matched, four confirmed execs,
-three receipts, one artifact, successful guard and observer exits,
-confirmed cleanup and identical replays. A double remains simulated.
+under the approved limits, four confirmed execs, three receipts, one
+artifact, successful guard and observer exits, confirmed cleanup and
+identical replays. For `trial.go` both controls must match. For
+[`stdout.go`](stdout.md) the first must match and the second must be
+incomplete solely because of the observed extra stdout byte. A double
+remains simulated.
 
 Only after verified backup and independent cleanup confirmation, set
 `backup` to the new `backup-*` name printed above. Check the decision

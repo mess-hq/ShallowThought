@@ -40,11 +40,24 @@ impl Image {
     }
 
     pub fn run(
+        self,
+        host: &mut Host<'_>,
+        watch: &Watch,
+        budget: Budget,
+        streams: &mut Streams,
+    ) -> Result<()> {
+        self.run_with_barrier(host, watch, budget, streams, |_, _| Ok(()))
+    }
+
+    // Only the Rust pipe test synchronizes its writer here. The observer
+    // always goes directly from the durable Started to the ordinary wait.
+    pub(super) fn run_with_barrier(
         mut self,
         host: &mut Host<'_>,
         watch: &Watch,
         budget: Budget,
         streams: &mut Streams,
+        barrier: impl FnOnce(u32, &mut Streams) -> Result<()>,
     ) -> Result<()> {
         let balance = budget.balance(&host.row()?.step()?.before);
         let (mut child, released) = host.spawn(|host| {
@@ -69,11 +82,13 @@ impl Image {
         })?;
         let verified = released.and_then(|()| confirm(host, &mut child, &self.file));
         let may_be_traced = verified.is_err();
-        let mark = streams.mark();
-        let result = verified.and_then(|()| {
-            streams.attach(&mut child)?;
+        let fixture = host.guard.plan.fixture();
+        let attached = verified.and_then(|()| streams.attach(&mut child).map_err(Error::from));
+        let capture = CaptureStart::new(streams);
+        let result = attached.and_then(|()| {
             host.started()?;
-            wait(&mut child, streams, watch)
+            barrier(child.id(), streams)?;
+            wait(&mut child, streams, watch, host)
         });
 
         if result.is_err() {
@@ -97,15 +112,10 @@ impl Image {
             (None, Some(signal)) => Some(Exit::Signal(signal)),
             _ => return Err(Error::Damaged),
         };
-        streams.close(Duration::from_secs(1))?;
-        step.stdout = streams.stdout.bytes[mark.0..].to_vec();
-        step.stderr = streams.stderr.bytes[mark.1..].to_vec();
-        step.truncated = streams.truncated();
-        step.stdout_discarded = streams.stdout.discarded;
-        step.stderr_discarded = streams.stderr.discarded;
-        step.cleanup_us = cleanup.elapsed().as_micros() as u64;
+        capture.drain(host.row()?, fixture, streams, Duration::from_secs(1))?;
+        host.row()?.step()?.cleanup_us = cleanup.elapsed().as_micros() as u64;
 
-        if step.truncated {
+        if fixture == Fixture::Trial && streams.truncated() {
             watch.halt(Stop::Output);
         }
 
@@ -235,12 +245,17 @@ fn confirm(host: &mut Host<'_>, child: &mut Child, image: &File) -> Result<()> {
     Ok(())
 }
 
-fn wait(child: &mut Child, streams: &mut Streams, watch: &Watch) -> Result<()> {
+fn wait(
+    child: &mut Child,
+    streams: &mut Streams,
+    watch: &Watch,
+    host: &mut Host<'_>,
+) -> Result<()> {
     while child.try_wait()?.is_none() {
         streams.pump()?;
 
-        if streams.truncated() {
-            watch.halt(Stop::Output);
+        if streams.truncated() && host.row()?.output_request.is_none() {
+            stop_for_output(host, watch)?;
         }
 
         if watch.stopped.load(Ordering::Acquire) {
@@ -252,4 +267,17 @@ fn wait(child: &mut Child, streams: &mut Streams, watch: &Watch) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn stop_for_output(host: &mut Host<'_>, watch: &Watch) -> Result<()> {
+    if host.guard.plan.fixture() == Fixture::Trial {
+        watch.halt(Stop::Output);
+        return Ok(());
+    }
+
+    let request = watch.output()?;
+    let sent = request.sent;
+    host.row()?.output_request = Some(request);
+    host.persist()?;
+    ensure(sent)
 }

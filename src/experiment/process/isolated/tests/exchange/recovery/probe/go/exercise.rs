@@ -1,7 +1,11 @@
 //! No command, tool installation or pressure. Only the observations are
 //! injected. The assignment, handle, receipts, journal and checker are real.
 
+mod pipes;
+
 use super::*;
+use crate::experiment::process::isolated::streams::Streams;
+pub(super) use pipes::{Feed, Reply, check_output, scripted};
 
 // Distinguish the inert products from the tools and each other.
 pub(super) const OBJECT: &[u8] = &[0x41; 128];
@@ -24,11 +28,19 @@ pub(super) enum Double {
     CancelLink(bool),
     LostCounter,
     SaveFailed(i32),
+    Output(Feed, Reply),
+    WrongFirst,
+    FirstOverflow,
+    MissingEof,
 }
 
 pub(super) fn plan(seed: &[u8]) -> Plan {
+    selected(seed, Fixture::Trial)
+}
+
+pub(super) fn selected(seed: &[u8], fixture: Fixture) -> Plan {
     let build = super::super::tests::plan(seed).build;
-    let policy = Policy::fixed();
+    let policy = fixture.policy();
     let mut tools = [
         "compile",
         "link",
@@ -85,7 +97,16 @@ pub(super) fn check() -> Result<String> {
 }
 
 pub(super) fn capture(dir: &Path, double: Double) -> Result<Report> {
-    let plan = plan(format!("{double:?}").as_bytes());
+    capture_for(dir, Fixture::Trial, double)
+}
+
+pub(super) fn capture_for(dir: &Path, fixture: Fixture, double: Double) -> Result<Report> {
+    let seed = match fixture {
+        Fixture::Trial => format!("{double:?}"),
+        Fixture::Output => format!("stdout-{double:?}"),
+    };
+
+    let plan = selected(seed.as_bytes(), fixture);
     let (mut writer, owner) = claim(dir, &plan)?;
     let mut checkpoint = |fact| writer.checkpoint(owner, fact);
     let mut persist = |guard: &Guard| save(dir, PROGRESS, &serde_json::to_vec(guard)?);
@@ -103,9 +124,11 @@ pub(super) fn capture(dir: &Path, double: Double) -> Result<Report> {
 pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) -> Result<()> {
     let index = host.guard.rows.len() - 1;
     let policy = &host.guard.plan.candidate.policy;
+    let output = policy.fixture() == Fixture::Output;
     let applied = policy.applied(index);
     let since_us = index as u64 * 200_000;
     let budget = Budget::new(policy, index, since_us);
+    let mut streams = Streams::new(&budget.limits);
     let row = host.row()?;
     row.applied = Some(applied);
     row.since_us = since_us;
@@ -163,18 +186,36 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
             row.kill_sent = Some(true);
             row.step()?.reaped = Some(Exit::Signal(9));
             row.step()?.after = Some(reading.clone());
+
+            if output {
+                pipes::closed(row, &mut streams, &[], &[])?;
+            }
+
             break;
         }
 
         if double == Double::CompilerFailed {
             let step = host.row()?.step()?;
             step.reaped = Some(Exit::Code(2));
-            step.stderr = b"compile failed".to_vec();
             step.after = Some(reading.clone());
+
+            if output {
+                pipes::closed(host.row()?, &mut streams, &[], b"compile failed")?;
+            } else {
+                step.stderr = b"compile failed".to_vec();
+            }
+
             break;
         }
 
-        product(host, phase.path(), input, double, &mut reading)?;
+        product(
+            host,
+            phase.path(),
+            input,
+            double,
+            &mut reading,
+            &mut streams,
+        )?;
         host.persist()?;
         reading.usage.wall_us += 500;
     }
@@ -305,7 +346,14 @@ fn product(
     input: Option<&str>,
     double: Double,
     reading: &mut Reading,
+    streams: &mut Streams,
 ) -> Result<()> {
+    let output = host.guard.plan.fixture() == Fixture::Output;
+
+    if output && let Some(input) = input {
+        return pipes::run(host, dir, input, double, reading, streams);
+    }
+
     let step = host.row()?.step()?;
     let product = dir.join(&step.program);
 
@@ -336,7 +384,15 @@ fn product(
     } else if step.program == "link" {
         host.seal(&product)?;
     } else if matches!(double, Double::LinkerMissing | Double::LinkerSetupFailed) {
+        if output {
+            return pipes::closed(host.row()?, streams, b"compiler output", &[]);
+        }
+
         step.stdout = b"compiler output".to_vec();
+    }
+
+    if output {
+        pipes::closed(host.row()?, streams, &[], &[])?;
     }
 
     Ok(())

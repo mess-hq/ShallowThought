@@ -86,6 +86,24 @@ pub(super) struct Step {
     pub truncated: bool,
     pub stdout_discarded: u64,
     pub stderr_discarded: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<Capture>,
+}
+
+impl Step {
+    // A missing Started acknowledgment says nothing about exec. Only a
+    // known pre-spawn failure can lack both the wait and the two EOFs.
+    fn accounted(&self) -> bool {
+        if self.spawn_failed {
+            return self.spawned.is_none()
+                && self.released.is_none()
+                && self.executed_sha256.is_none()
+                && !self.started
+                && self.reaped.is_none();
+        }
+
+        self.reaped.is_some() && self.capture.is_some()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +115,8 @@ pub(super) struct Row {
     pub applied: Option<Applied>,
     pub steps: Vec<Step>,
     pub stop: Option<Stop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_request: Option<OutputRequest>,
     pub intervention: Option<Reading>,
     pub kill_sent: Option<bool>,
     pub final_reading: Option<Reading>,
@@ -134,6 +154,14 @@ impl Row {
 
     pub fn last_exit(&self) -> Option<Exit> {
         self.steps.last()?.reaped
+    }
+
+    // A trip can follow a successful output stop while reaping or
+    // collecting counters. Its termination request is a separate event.
+    pub fn watchdog(&mut self, reason: Stop, reading: Option<Reading>, sent: bool) {
+        self.stop = Some(reason);
+        self.intervention = reading;
+        self.kill_sent = Some(sent);
     }
 
     /// An exec error is different from losing the witness after release.
@@ -176,6 +204,12 @@ impl Row {
             && self.tree_removed
     }
 
+    // A reaped child and removed leaf cannot account for an open pipe.
+    // The original trial has no separate capture field.
+    pub fn captured(&self, fixture: Fixture) -> bool {
+        fixture == Fixture::Trial || self.steps.iter().all(Step::accounted)
+    }
+
     pub fn groups(&self) -> Vec<i32> {
         self.steps
             .iter()
@@ -196,7 +230,7 @@ impl Row {
             phase: if index == 0 { Phase::Build } else { Phase::Run },
             mode: pins.mode,
             attempt: self.attempt.clone(),
-            source_sha256: SOURCE_SHA.into(),
+            source_sha256: plan.candidate.policy.fixture_sha256.clone(),
             artifact_sha256: artifact,
             input_sha256: self.input_sha256.clone(),
             runner: pins.runner,

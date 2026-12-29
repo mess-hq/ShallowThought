@@ -69,6 +69,7 @@ enum Action {
     Before,
     Release(i32, UnixStream, (u64, u64)),
     Drained,
+    Output(Sender<bool>),
     Halt(Stop),
 }
 
@@ -101,6 +102,15 @@ impl Watch {
 
             std::thread::park_timeout(Duration::from_millis(1));
         }
+    }
+
+    // An expected overrun must leave the watchdog supervising reaping,
+    // final counters and owner loss. A failed request is a separate fault.
+    pub fn output(&self) -> Result<OutputRequest> {
+        let (report, result) = mpsc::channel();
+        let at = self.issue(Action::Output(report))?;
+        let sent = result.recv().map_err(|_| Error::Lost)?;
+        Ok(OutputRequest { at, sent })
     }
 
     pub fn halt(&self, stop: Stop) {
@@ -193,7 +203,7 @@ impl Timer<'_> {
             }
 
             if let Some((action, reply)) = request {
-                respond(action, current, self.gate_sends)?;
+                respond(action, current, self.gate_sends, self.surface)?;
                 reply.send(current.clone()).map_err(|_| Stop::Cancelled)?;
             }
 
@@ -238,6 +248,7 @@ fn respond(
     action: Action,
     current: &Reading,
     gate_sends: Option<&AtomicUsize>,
+    surface: &dyn Surface,
 ) -> std::result::Result<(), Stop> {
     match action {
         Action::Release(pid, gate, storage)
@@ -257,6 +268,7 @@ fn respond(
         }
         Action::Before if current.usage.empty() => return Ok(()),
         Action::Drained if current.usage.members.is_empty() => return Ok(()),
+        Action::Output(result) => return result.send(surface.terminate()).map_err(|_| Stop::Io),
         _ => {}
     }
 

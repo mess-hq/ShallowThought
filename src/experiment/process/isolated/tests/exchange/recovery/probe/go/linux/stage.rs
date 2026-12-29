@@ -7,11 +7,25 @@ use super::*;
 
 const DISTRIBUTION: &str = "go1.27.4.linux-arm64.tar.gz";
 
-pub(in super::super) fn prepare(lab: &Path, trusted: &str) -> Result<String> {
+pub(in super::super) fn prepare(lab: &Path, trusted: &str, fixture: Fixture) -> Result<String> {
     let lab = private(lab)?;
     let archive = lab.join(DISTRIBUTION);
+
+    // Check the proposed delegation before unpacking anything. Observation
+    // will still need a new unit, fresh checks and a separate selection.
+    if fixture == Fixture::Output {
+        let (checks, _) = capabilities();
+
+        for reason in checks.missing() {
+            println!("BLOCKED · {reason} · 0 workload starts");
+        }
+
+        ensure(checks.missing().is_empty() && rustix::param::page_size() as u64 == PAGE)?;
+    }
+
     ensure(
         std::env::consts::ARCH == "aarch64"
+            && fixture.reviewed()
             && valid_hash(trusted)
             && !rustix::process::geteuid().is_root()
             && fs::symlink_metadata(&archive)?.is_file()
@@ -66,7 +80,7 @@ pub(in super::super) fn prepare(lab: &Path, trusted: &str) -> Result<String> {
     }
 
     protect(&tools, true)?;
-    let (candidate, _) = identify(&lab, trusted)?;
+    let (candidate, _) = identify(&lab, trusted, fixture)?;
     ensure(candidate.valid())?;
     let bytes = serde_json::to_vec(&candidate)?;
     let mut file = fs::File::create_new(lab.join("candidate.json"))?;
@@ -127,7 +141,7 @@ fn protect(root: &Path, set: bool) -> Result<()> {
     Ok(())
 }
 
-fn identify(lab: &Path, distribution: &str) -> Result<(Candidate, Toolchain)> {
+fn identify(lab: &Path, distribution: &str, fixture: Fixture) -> Result<(Candidate, Toolchain)> {
     ensure(rustix::param::page_size() as u64 == PAGE)?;
     let root = lab.join("tools");
     protect(&root, false)?;
@@ -150,12 +164,16 @@ fn identify(lab: &Path, distribution: &str) -> Result<(Candidate, Toolchain)> {
         toolchain: tools.identity().into(),
         importcfg: Product::of_bytes(tools.imports()?.as_bytes()),
         files: tools.inventory().clone(),
-        policy: Policy::fixed(),
+        policy: fixture.policy(),
     };
     Ok((candidate, tools))
 }
 
-pub(super) fn selected(lab: &Path, trusted: &str) -> Result<(Selection, Candidate, Toolchain)> {
+pub(super) fn selected(
+    lab: &Path,
+    trusted: &str,
+    fixture: Fixture,
+) -> Result<(Selection, Candidate, Toolchain)> {
     let lab = private(lab)?;
     let raw = read(&lab.join("selection.json"))?;
     ensure(digest(&raw) == trusted)?;
@@ -166,6 +184,7 @@ pub(super) fn selected(lab: &Path, trusted: &str) -> Result<(Selection, Candidat
     let candidate: Candidate = serde_json::from_slice(&listing)?;
     ensure(
         candidate.valid()
+            && candidate.policy.fixture() == fixture
             && selection.candidate_sha256 == hash(&candidate)?
             && selection.executable_sha256 == candidate.build.executable_sha256
             && selection.revision == candidate.build.revision
@@ -173,7 +192,7 @@ pub(super) fn selected(lab: &Path, trusted: &str) -> Result<(Selection, Candidat
     )?;
     ensure(fs::symlink_metadata(lab.join(DISTRIBUTION))?.is_file())?;
     let distribution = file_sha256(&lab.join(DISTRIBUTION))?;
-    let (actual, tools) = identify(&lab, &distribution)?;
+    let (actual, tools) = identify(&lab, &distribution, fixture)?;
     ensure(candidate == actual)?;
     Ok((selection, candidate, tools))
 }

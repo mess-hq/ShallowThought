@@ -131,7 +131,7 @@ def verify(mac, copy, trusted, approval):
     bad = subprocess.run([READER, "replay", copy / FINAL, wrong], capture_output=True)
     output = bad.stdout + bad.stderr
     require(bad.returncode != 0 and b"Checker(Untrusted)" in output
-            and not re.search(rb"DEMONSTRATED|HOLD|SIMULATED|Checker ", output),
+            and not re.search(rb"DEMONSTRATED|HOLD|SIMULATED|SIMULATION ONLY|Checker ", output),
             "wrong digest did not fail without a verdict")
     return report, summary
 
@@ -162,6 +162,8 @@ def backup(mac, cleanup):
     guard = report["guard"]
     mode = guard["plan"]["mode"]
     verdict = summary.split()[0].decode()
+    if summary.startswith(b"SIMULATION ONLY "):
+        verdict = "SIMULATED"
     exited = report["witness"] == {"status": {"Code": 0}, "protocol_complete": True}
     if verdict != "HOLD":
         require((verdict, mode) in (("DEMONSTRATED", "reviewed_fixture"), ("SIMULATED", "simulated"))

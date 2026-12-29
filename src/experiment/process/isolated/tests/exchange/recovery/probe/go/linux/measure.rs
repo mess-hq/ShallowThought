@@ -40,7 +40,7 @@ impl Lab<'_> {
         trial.persist()?;
         ensure(matches)?;
         let scratch = boundary.root.join("scratch");
-        self.inputs(&scratch, input, &trial.guard.plan.candidate.importcfg)?;
+        self.inputs(&scratch, input, &trial.guard.plan.candidate)?;
         let surface = Leaf {
             boundary: &boundary,
             expected: &expected,
@@ -78,25 +78,23 @@ impl Lab<'_> {
         });
 
         if let Some(trip) = trip {
-            let row = trial.row()?;
-            row.stop = Some(trip.reason);
-            row.intervention = trip.reading;
-            row.kill_sent = Some(trip.sent);
+            trial.row()?.watchdog(trip.reason, trip.reading, trip.sent);
         }
 
         let final_reading = surface.sample(start);
         finish(trial, boundary, budget, final_reading, result)
     }
 
-    fn inputs(&self, scratch: &Path, input: Option<&str>, config: &Product) -> Result<()> {
+    fn inputs(&self, scratch: &Path, input: Option<&str>, candidate: &Candidate) -> Result<()> {
         if input.is_some() {
             File::create_new(scratch.join("scratch"))?;
         } else {
             ensure(self.tools.intact()?)?;
             let imports = self.tools.imports()?;
-            ensure(&Product::of_bytes(imports.as_bytes()) == config)?;
+            ensure(Product::of_bytes(imports.as_bytes()) == candidate.importcfg)?;
+            let source = candidate.policy.fixture().program().1;
 
-            for (name, bytes) in [(toolchain::SOURCE, TRIAL), (toolchain::IMPORTS, &imports)] {
+            for (name, bytes) in [(toolchain::SOURCE, source), (toolchain::IMPORTS, &imports)] {
                 let path = scratch.join(name);
                 fs::write(&path, bytes)?;
                 fs::set_permissions(&path, fs::Permissions::from_mode(0o400))?;
@@ -135,7 +133,9 @@ impl Work<'_> {
             image.command.stdin(reader);
             self.run(trial, "artifact", &sha, image)?;
 
-            if trial.row()?.last_exit() == Some(Exit::Code(0)) {
+            if trial.row()?.last_exit() == Some(Exit::Code(0))
+                || trial.row()?.stop == Some(Stop::Output)
+            {
                 let product = Product::of(&scratch.join("scratch"))?;
                 ensure(product.sha256 == digest(bytes.as_bytes()))?;
                 trial.row()?.step()?.product = Some(product);
@@ -153,7 +153,7 @@ impl Work<'_> {
             compiler,
         )?;
 
-        if trial.row()?.last_exit() != Some(Exit::Code(0)) {
+        if trial.row()?.last_exit() != Some(Exit::Code(0)) || trial.row()?.stop.is_some() {
             return Ok(());
         }
 
@@ -172,7 +172,7 @@ impl Work<'_> {
             linker,
         )?;
 
-        if trial.row()?.last_exit() == Some(Exit::Code(0)) {
+        if trial.row()?.last_exit() == Some(Exit::Code(0)) && trial.row()?.stop.is_none() {
             let preserved = Product::archive(&object)?;
             ensure(trial.row()?.steps[0].product.as_ref() == Some(&preserved))?;
             let linked = scratch.join(toolchain::LINKED);
@@ -232,16 +232,23 @@ fn finish(
     reading: io::Result<Reading>,
     result: Result<()>,
 ) -> Result<()> {
+    let fixture = trial.guard.plan.fixture();
     let row = trial.row()?;
     row.final_reading = reading.ok();
     let stamp = row.steps.last().and_then(|s| s.after.as_ref());
 
-    if let Err(stop) = budget.check(stamp, row.final_reading.as_ref(), false, false) {
-        row.stop.get_or_insert(stop);
-    }
+    let fault = budget
+        .check(stamp, row.final_reading.as_ref(), false, false)
+        .err()
+        .or_else(|| result.is_err().then_some(Stop::Io));
 
-    if result.is_err() {
-        row.stop.get_or_insert(Stop::Io);
+    // A completed drain can still be followed by a competing failure.
+    if let Some(stop) = fault {
+        if fixture == Fixture::Output && row.stop == Some(Stop::Output) {
+            row.stop = Some(stop);
+        } else {
+            row.stop.get_or_insert(stop);
+        }
     }
 
     if let Some(step) = row.steps.last_mut()
@@ -259,7 +266,7 @@ fn finish(
     let interrupted = matches!(
         row.stop,
         Some(Stop::Counters | Stop::Owner | Stop::Persistence)
-    );
+    ) || !row.captured(fixture);
     boundary.remove(|| row.leaf_removed = true)?;
     row.unmounted = true;
     row.tree_removed = true;

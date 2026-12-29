@@ -78,7 +78,11 @@ impl<'a> Host<'a> {
         if result.is_err()
             && self.artifact.is_some()
             && !self.failed
-            && self.guard.rows.iter().all(Row::disposed)
+            && self
+                .guard
+                .rows
+                .iter()
+                .all(|row| row.disposed() && row.captured(self.guard.plan.fixture()))
         {
             self.persist()?;
             self.guard.disposal = Some(self.release());
@@ -177,19 +181,22 @@ impl<'a> Host<'a> {
 
     pub(super) fn admit(&self, request: Request<'_>, input: Option<&str>) -> Result<()> {
         let index = self.guard.rows.len();
+        let plan = &self.guard.plan;
+        let controls = plan.fixture().controls();
         let expected = index
             .checked_sub(1)
-            .and_then(|i| CONTROLS.get(i))
+            .and_then(|i| controls.get(i))
             .map(|c| c.1);
         ensure(
             index <= 2
+                && self.guard.manifest == plan.manifest()?
                 && Evidence::from_frozen(&self.guard.manifest)?
                     .attempts()
                     .nth(index)
                     == Some(request.attempt)
                 && input == expected
                 && input.map(|s| digest(s.as_bytes())).as_deref() == request.input_sha256
-                && request.source_sha256 == SOURCE_SHA
+                && request.source_sha256 == plan.candidate.policy.fixture_sha256
                 && self
                     .guard
                     .rows
@@ -200,7 +207,16 @@ impl<'a> Host<'a> {
         if index == 0 {
             ensure(request.artifact.is_none() && self.artifact.is_none())
         } else {
-            self.check_handle(request.artifact.ok_or(Error::Lost)?)
+            let artifact = request.artifact.ok_or(Error::Lost)?;
+            self.check_handle(artifact)?;
+
+            // The ordinary checker can continue after a mismatch. This
+            // observation has no authority to spend that next start.
+            if plan.fixture() == Fixture::Output {
+                report::verify::receipts(&self.guard, artifact)?;
+            }
+
+            Ok(())
         }
     }
 
@@ -224,7 +240,7 @@ impl<'a> Host<'a> {
     fn origin<'b>(&'b self, pins: &'b Pins) -> Result<Origin<'b>> {
         Ok(Origin {
             build: &self.guard.rows.first().ok_or(Error::Damaged)?.attempt,
-            source_sha256: SOURCE_SHA,
+            source_sha256: &self.guard.plan.candidate.policy.fixture_sha256,
             pins,
             owner: &self.owner,
         })
@@ -233,7 +249,7 @@ impl<'a> Host<'a> {
     fn receive(&mut self) -> Result<Delivery> {
         let index = self.guard.rows.len() - 1;
         let row = &self.guard.rows[index];
-        ensure(row.disposed())?;
+        ensure(row.disposed() && row.captured(self.guard.plan.fixture()))?;
         let artifact = self.guard.artifact();
 
         if index == 0
