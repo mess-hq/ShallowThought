@@ -1,6 +1,8 @@
 //! Local decisions in disposable homes. These tests can run with networking
 //! and child creation denied, including the two-terminal race.
 
+mod storage;
+
 use std::os::unix::fs::symlink;
 use std::sync::{
     Arc, Barrier,
@@ -201,38 +203,6 @@ fn an_incompatible_policy_blocks_issue_and_keeps_the_recorded_identity() {
     assert_eq!(later.recorded.unwrap().id, current.id);
     assert!(matches!(later.assigned(), Err(Obstacle::Policy)));
     assert_eq!(lab.saved(), saved);
-}
-
-#[test]
-fn an_oversized_decision_cannot_hide_author_charges_or_be_repaired() {
-    let lab = ordinary();
-    lab.read().assign_checks(&lab.home).unwrap();
-    let changed = lab
-        .db()
-        .execute(
-            "UPDATE evaluator_assignments SET body=zeroblob(2097152)",
-            [],
-        )
-        .unwrap();
-    assert_eq!(changed, 1);
-    let database = lab.home.join("drafts.sqlite3");
-    let bytes = fs::read(&database).unwrap();
-
-    for _ in 0..2 {
-        let view = lab.read();
-        assert!(view.prepared());
-        assert!(matches!(
-            view.applicability(None).assigned(),
-            Err(Obstacle::Evidence)
-        ));
-        assert!(
-            view.evaluator(Some(1), Part::History)
-                .contains("Potentially billed 1")
-        );
-        assert!(view.assign_checks(&lab.home).is_err());
-        assert_eq!(counts(&lab), (1, 1, 1));
-        assert_eq!(fs::read(&database).unwrap(), bytes);
-    }
 }
 
 #[test]

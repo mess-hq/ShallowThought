@@ -723,7 +723,9 @@ program identity and potential scores play no part in selection.
 3. One [SQLite transaction](../src/experiment/planning/review/evaluator/assignment/storage.rs)
    saves the verified catalog once, the decision and an independent link.
    These additive tables appear only on a successful first assignment.
-   Format 8 and all original rows stay intact. Concurrent identical requests
+   A new proposal reuses that copy only after the same bounded read and
+   an exact comparison with the verified external snapshot. Format 8 and
+   all original rows stay intact. Concurrent identical requests
    converge. A lost acknowledgment can be retried without the external file.
 4. Reads reconstruct the decision from the retained bytes and verified
    records. Decisions share the preparation journal's 1 MiB record limit.

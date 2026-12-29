@@ -172,12 +172,19 @@ fn simulated_runner() -> Double {
 
 /// The reversal plan cites no files. Submit a question with no excerpts
 /// through the planning journal before asking for the actual correction.
-pub(super) fn proposed(mut initial: Value) -> Lab {
-    use crate::experiment::{planning::contract::Role as Step, session::Brief};
+pub(super) fn proposed(initial: Value) -> Lab {
+    use crate::experiment::session::Brief;
 
     let question = "Does reversing a list always preserve its first item?";
     let brief = Brief::new(question, None, false).unwrap();
     let mut lab = Lab::question(&brief, None);
+    propose(&mut lab, initial);
+    lab
+}
+
+pub(super) fn propose(lab: &mut Lab, mut initial: Value) {
+    use crate::experiment::planning::contract::Role as Step;
+
     let job = lab.request(&lab.draft()).unwrap();
     let mut journal = lab.propose(&job).unwrap();
     let at = journal.record.accepted_ms;
@@ -192,7 +199,6 @@ pub(super) fn proposed(mut initial: Value) -> Lab {
         .unwrap();
     journal.save().unwrap();
     lab.proposal = job.id().into();
-    lab
 }
 
 pub(super) fn approve(lab: &Lab, plan: &Value) {

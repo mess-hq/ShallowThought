@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, Row, Transaction, types::ValueRef};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, types::ValueRef};
 
 use super::super::journal;
 use super::{Decision, Error, POLICY_V1, Record, Review, Snapshot, Target, Verified, invalid};
@@ -48,7 +48,8 @@ impl Assignments {
 
         while let Some(row) = rows.next()? {
             if catalog.is_none() {
-                catalog = Some(snapshot(db)?);
+                let bytes = retained_bytes(db)?;
+                catalog = Some(Snapshot::verify(bytes).ok_or_else(damaged_catalog)?);
             }
 
             let stored = catalog.as_ref().ok_or_else(damaged)?;
@@ -117,13 +118,16 @@ fn installed(db: &Connection) -> Result<bool, Error> {
     }
 }
 
-fn snapshot(db: &Connection) -> Result<Snapshot, Error> {
-    let bytes = db.query_row(
+// A new proposal has no links yet. Enforce the same bound when it
+// compares its verified external bytes with a previous proposal's copy.
+fn retained_bytes(db: &Connection) -> Result<Vec<u8>, Error> {
+    db.query_row(
         "SELECT body FROM check_catalogs WHERE version=1 AND length(body)<=?",
         [LIMIT as i64],
         |row| row.get(0),
-    )?;
-    Snapshot::verify(bytes).ok_or_else(damaged)
+    )
+    .optional()?
+    .ok_or_else(damaged_catalog)
 }
 
 pub(super) fn insert(
@@ -155,12 +159,8 @@ pub(super) fn insert(
         if tx.execute("INSERT INTO check_catalogs VALUES(1,?)", [&external.bytes])? != 1 {
             return Err(damaged());
         }
-    } else if !tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM check_catalogs WHERE version=1 AND body=?)",
-        [&external.bytes],
-        |r| r.get::<_, bool>(0),
-    )? {
-        return Err(damaged());
+    } else if retained_bytes(tx)? != external.bytes {
+        return Err(damaged_catalog());
     }
 
     let proposal = &target.basis.source.proposal;
@@ -184,6 +184,10 @@ pub(super) fn insert(
     }
 
     Ok(())
+}
+
+fn damaged_catalog() -> Error {
+    invalid("Cannot verify the saved catalog. Preserve the private history")
 }
 
 fn damaged() -> Error {
