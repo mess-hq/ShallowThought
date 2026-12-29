@@ -15,7 +15,7 @@ pub(super) use view::descriptor;
 fn location() -> Result<(HomeLock, PathBuf)> {
     let home = std::env::var_os("THO_HOME").ok_or(Error::Lost)?;
     let home = Path::new(&home);
-    let lab = install::lab(home)?;
+    let lab = workspace::lab(home)?;
     let lock = HomeLock::acquire(home)
         .map_err(|_| Error::Lost)?
         .ok_or(Error::Lost)?;

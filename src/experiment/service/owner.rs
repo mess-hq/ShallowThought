@@ -249,23 +249,7 @@ impl Owner {
             return Err(invalid(format!("busy executing {}", w.id)));
         }
 
-        for entry in self.index.entries()? {
-            if except == Some(&entry.id) {
-                continue;
-            }
-
-            let run = entry
-                .open(true)
-                .map_err(|e| invalid(format!("busy: cannot account for {}: {e}", entry.id)))?;
-            if run.active || !settled(&run) {
-                return Err(invalid(format!(
-                    "busy: slot held by {}. Inspect with tho status {}",
-                    entry.id, entry.id
-                )));
-            }
-        }
-
-        Ok(())
+        managed_slot(&self.index, except)
     }
 
     fn launch(
@@ -576,6 +560,13 @@ impl Owner {
     pub fn handle(&mut self, request: Request) -> Result<Reply, Error> {
         match request {
             Request::Hello | Request::Start => Err(invalid("unexpected negotiation")),
+            Request::QualificationStatus => {
+                self.available(None)?;
+                let report = process::go::reviewed(self.lock.dir())
+                    .ok()
+                    .map(|s| s.report_sha256);
+                Ok(Reply::QualificationBoundary(report))
+            }
             Request::Planning(job) => self.plan(job),
             Request::CancelPlanning(id) => {
                 let active = self
@@ -692,6 +683,28 @@ pub(super) fn accepted(store: &Store) -> Reply {
         deadline_unix_ms: store.journal.deadline_ms,
         plan_id: store.journal.plan_id(),
     }
+}
+
+/// Use the same rule under the idle home's shared lock and under
+/// the live owner's exclusive lock. Neither path repairs a reservation.
+pub(super) fn managed_slot(index: &Registry, except: Option<&str>) -> Result<(), Error> {
+    for entry in index.entries()? {
+        if except == Some(&entry.id) {
+            continue;
+        }
+
+        let run = entry
+            .open(true)
+            .map_err(|e| invalid(format!("busy: cannot account for {}: {e}", entry.id)))?;
+        if run.active || !settled(&run) {
+            return Err(invalid(format!(
+                "busy: slot held by {}. Inspect with tho status {}",
+                entry.id, entry.id
+            )));
+        }
+    }
+
+    Ok(())
 }
 
 fn settled(store: &Store) -> bool {

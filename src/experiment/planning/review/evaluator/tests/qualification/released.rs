@@ -3,6 +3,7 @@
 
 mod failures;
 mod migration;
+mod readiness;
 mod recovery;
 
 use std::{collections::BTreeSet, sync::Arc};

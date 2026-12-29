@@ -8,7 +8,7 @@ use super::*;
 use crate::experiment::process::go::linux::stage::{self as trusted_stage, DISTRIBUTION, protect};
 
 pub(super) fn private(lab: &Path) -> Result<PathBuf> {
-    Ok(trusted_stage::private(lab)?)
+    Ok(crate::experiment::process::go::workspace::private(lab)?)
 }
 
 pub(in super::super) fn prepare(lab: &Path, trusted: &str, fixture: Fixture) -> Result<String> {

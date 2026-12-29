@@ -163,6 +163,12 @@ impl Row {
         }
 
         if let Some(trip) = &self.intervention {
+            // A successful budget check cannot justify sending a kill, even
+            // if the process later exits normally and both EOFs are present.
+            let reason = budget
+                .check(None, Some(trip), false, false)
+                .err()
+                .ok_or(Error::Damaged)?;
             ensure(
                 self.kill_sent == Some(true)
                     && trip.follows(released)
@@ -170,7 +176,7 @@ impl Row {
                     // An already empty leaf can still accumulate late counter charges.
                     && (trip.usage.empty() || (trip.usage.live(pid) && after.follows(trip)))
                     && last.follows(trip)
-                    && budget.check(None, Some(trip), false, false).err() == self.stop,
+                    && self.stop == Some(reason),
             )?;
         } else {
             ensure(self.kill_sent.is_none())?;

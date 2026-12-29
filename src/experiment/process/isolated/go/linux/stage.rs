@@ -73,22 +73,6 @@ pub(in crate::experiment) fn prepare(lab: &Path, trusted: &str) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::experiment) fn private(lab: &Path) -> Result<PathBuf> {
-    let root = lab.canonicalize()?;
-    let meta = fs::symlink_metadata(lab)?;
-    ensure(
-        root == lab
-            && meta.is_dir()
-            && meta.mode() & 0o077 == 0
-            && meta.uid() == rustix::process::geteuid().as_raw()
-            && root.to_str().is_some_and(|p| {
-                p.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
-            }),
-    )?;
-    Ok(root)
-}
-
 pub(in crate::experiment) fn protect(root: &Path, set: bool) -> Result<()> {
     let meta = fs::symlink_metadata(root)?;
     let executable = root.ends_with(toolchain::COMPILE) || root.ends_with(toolchain::LINK);

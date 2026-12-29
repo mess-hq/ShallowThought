@@ -857,7 +857,25 @@ fn a_sleeping_pause_still_holds_the_slot_until_expiry() {
     assert_eq!(offline["service_health"], "offline");
     assert_eq!(offline["deadline_unix_ms"], receipt["deadline_unix_ms"]);
     assert_eq!(offline["completed"], paused["completed"]);
+    let home = f.root.path().join(".tho");
+
+    // Discovery sees the same hold offline and through the socket. It
+    // does not wake the daemon, change the pause or spend a grant.
+    let blocked = || {
+        let reason =
+            crate::experiment::service::qualification_ready(&home, "no report").unwrap_err();
+        assert!(reason.contains("tho list"), "{reason}");
+    };
+
+    blocked();
+    assert!(owner_absent(&home).unwrap());
     finish(&mut f.client(&SUBMIT.replace("result", "other")), "busy");
+    assert!(!owner_absent(&home).unwrap());
+    blocked();
+    assert_eq!(
+        f.json(&format!("tho status {id} --json"))["state"],
+        "paused"
+    );
     finish(&mut f.client("tho daemon stop"), "");
     f.expire();
     finish(&mut f.client(&format!("tho attach {id}")), "");

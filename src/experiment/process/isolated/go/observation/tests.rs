@@ -244,6 +244,10 @@ fn no_missing_setup_reset_budget_unconfirmed_owner_or_natural_drain_can_pass() {
         |r| r.outside.inherited = false,
         |r| r.view.steps[0].stdout = b"denied".to_vec(),
         |r| r.view.steps[0].reaped = Some(Exit::Signal(-1)),
+        |r| {
+            r.view.intervention = r.view.steps[0].released.clone();
+            r.view.kill_sent = Some(true);
+        },
         |r| r.limited.steps[1].left.as_mut().unwrap().cpu_us = 32_000,
         |r| r.limited.steps[1].before.usage.cpu_us = 0,
         |r| r.limited.intervention.as_mut().unwrap().usage.cpu_us = 31_999,

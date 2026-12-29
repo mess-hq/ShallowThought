@@ -16,6 +16,8 @@ pub(in crate::experiment) mod recipe;
 #[cfg(test)]
 pub(in crate::experiment) mod tests;
 mod verify;
+#[cfg(any(test, target_os = "linux"))]
+pub(in crate::experiment) mod workspace;
 
 pub(in crate::experiment) use policy::{Candidate, Policy, Selection, TARGET, WINDOW_MS};
 #[cfg(target_os = "linux")]

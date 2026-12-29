@@ -12,6 +12,7 @@ use crate::experiment::{
 
 const PIN: &str = "/etc/shallowthought/sweep-arm64-v1.sha256";
 const MISSING: &str = "No reviewed Linux ARM64 installation for this private THO_HOME. Keep the runner closed pending independent review of all four checks";
+const PERMISSIONS: &str = "Check the private THO_HOME and go-boundary-v1 directories. Both must be owned, writable and mode 0700";
 const CHANGED: &str = "Cannot match this home, executable, toolchain or boundary to the reviewed report. Recheck the installation";
 
 pub(in crate::experiment) fn reviewed(home: &Path) -> std::result::Result<Selection, &'static str> {
@@ -20,12 +21,23 @@ pub(in crate::experiment) fn reviewed(home: &Path) -> std::result::Result<Select
     }
 
     let pin = review_pin().map_err(|_| MISSING)?;
-    let lab = lab(home).map_err(|_| CHANGED)?;
+    let lab = workspace::lab(home).map_err(|_| PERMISSIONS)?;
     let selection = observation::replay(&lab.join("report.json"), &pin).map_err(|_| CHANGED)?;
-    available(&lab, &selection.candidate).map_err(|e| match e {
+    preflight(None).map_err(|e| match e {
         Error::Blocked(why) => why,
         _ => CHANGED,
     })?;
+    let (actual, _, _) =
+        identify(&lab, &selection.candidate.distribution_sha256).map_err(|_| CHANGED)?;
+
+    // Inventory verification can take time. Check the directories and the
+    // administrator's pin again before relying on this decision.
+    workspace::lab(home).map_err(|_| PERMISSIONS)?;
+
+    if actual != selection.candidate || review_pin().map_err(|_| MISSING)? != pin {
+        return Err(CHANGED);
+    }
+
     Ok(selection)
 }
 
@@ -47,18 +59,6 @@ fn review_pin() -> Result<String> {
     let sha = pin.strip_suffix('\n').unwrap_or(&pin);
     ensure(valid_hash(sha))?;
     Ok(sha.to_owned())
-}
-
-pub(super) fn lab(home: &Path) -> Result<PathBuf> {
-    let home = stage::private(home)?;
-    stage::private(&home.join("go-boundary-v1"))
-}
-
-pub(super) fn available(lab: &Path, candidate: &Candidate) -> Result<PathBuf> {
-    let (_, parent) = preflight(None)?;
-    let (actual, _, _) = identify(lab, &candidate.distribution_sha256)?;
-    ensure(actual == *candidate)?;
-    Ok(parent)
 }
 
 pub(super) fn preflight(save: Option<&Path>) -> Result<(observation::Readiness, PathBuf)> {

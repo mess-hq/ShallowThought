@@ -24,6 +24,8 @@ clap = { version = "4", default-features = false, features = ["std", "derive", "
 # Child-side fcntl must accept raw descriptor numbers that may already be closed.
 libc = "0.2"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+# The release guard checks page size, creates namespaces and reads the
+# boot clock so suspend time counts against the whole grant.
 rustix = { version = "1", features = ["fs", "process", "event", "net", "termios", "param", "thread", "time"] }
 serde = { version = "1", features = ["derive"] }
 # Preserve the exact structured response inside a provider envelope for replay.
@@ -43,7 +45,7 @@ unicode-width = { version = "0.2", default-features = false }
 [dev-dependencies]
 # Pause a reader across a commit and bound SQLite values to test damaged records.
 rusqlite = { version = "0.44", default-features = false, features = ["hooks", "limits"] }
-# Query the Linux page size before committing a 4 KiB tmpfs trial.
+# Terminal tests drive the release interface over a private PTY.
 rustix = { version = "1", features = ["pty"] }
 
 # Fingerprint the running binary even in process tests. Unoptimized hashing

@@ -13,6 +13,7 @@ fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
         "different image",
         "erased exec",
         "duplicate build",
+        "healthy kill",
         "missing EOF",
         "oversize",
     ] {
@@ -28,6 +29,10 @@ fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
                     }
                     "erased exec" => row.steps[0].started = false,
                     "duplicate build" => row.attempt = format!("{}-1", consent.id()),
+                    "healthy kill" => {
+                        row.intervention = row.steps[0].released.clone();
+                        row.kill_sent = Some(true);
+                    }
                     "missing EOF" => row.steps[0].capture = None,
                     "oversize" => row.steps[0].stdout.resize(4097, b'x'),
                     _ => return Err(go::Error::Lost),

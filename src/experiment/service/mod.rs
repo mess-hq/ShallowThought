@@ -23,6 +23,7 @@ use super::{Error, Source, planning, process, recovery::Inspection, store};
 use view::{Listing, Snapshot};
 
 pub(crate) use client::admin;
+pub(super) use client::qualification_ready;
 pub(super) use lock::{HomeLock, owner_absent};
 pub(crate) use server::serve;
 pub(crate) use terminal::{attach, run};
@@ -54,7 +55,8 @@ pub(super) enum HomeAccess {
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
 // of a Request, Reply or Snapshot changes. Version 19 adds the one-use
-// qualification confirmation. A replay is never a dispatch request.
+// qualification confirmation and read-only slot check. A replay is never
+// a dispatch request.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
@@ -92,6 +94,7 @@ pub(crate) enum Request {
     Start,
     Stop,
     Retire,
+    QualificationStatus,
     Planning(planning::Task),
     CancelPlanning(String),
     SettlePlanning(String),
@@ -200,6 +203,7 @@ enum Reply {
     Ready(Ready),
     Stopped,
     Changed,
+    QualificationBoundary(Option<String>),
     Planning(String),
     Accepted {
         run_id: String,

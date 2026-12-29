@@ -84,7 +84,7 @@ pub(in crate::experiment) fn runner<'a>(
         issued_tick,
         purpose: Purpose::Qualification,
     };
-    Ok(Box::new(Driver::new(install::lab(home)?, start, cancel)))
+    Ok(Box::new(Driver::new(workspace::lab(home)?, start, cancel)))
 }
 
 pub(super) struct Driver<'a> {

@@ -932,13 +932,19 @@ including deliberate errors. No evaluator was built or started.
    [Installation verification](../src/experiment/process/isolated/go/linux/install.rs)
    checks a separately administered report pin outside the private home,
    replays the report, rehashes the installation and checks the delegation.
+   Both `THO_HOME` and `go-boundary-v1` must be private, owned, writable
+   0700 directories. Copied evidence needs neither directory to replay.
    The operator must follow [the reviewed procedure](../examples/isolated-runner/qualification.md).
    No user flag, configuration entry or simulator selects this capability.
 2. **Preview.** The host derives `isolated-sweep-qualification-v1` terms
    in execution mode `isolated`. It commits to the ordered assignment,
    attempt IDs, source, target, approval, prior settlements and scope.
    The previous verdict and the predecessor in the grant come from one
-   read transaction. It recomputes `compact-json-lf-v1` before the prompt and at admission.
+   read transaction. [Discovery](../src/experiment/service/client.rs) also
+   checks for managed work. An idle home permits a read-only snapshot.
+   A live owner must confirm the same reviewed boundary and a free slot.
+   Discovery never starts an owner or repairs an interrupted run.
+   The host recomputes `compact-json-lf-v1` before the prompt and at admission.
    A trial needs 1,983 of 4,096 B, leaving 2,113 B. Retained trial stdout
    totals at most 69,632 B. One source allows 18 logical dispatches and
    at most 19 workload starts. The 720 s deadline starts at preview
@@ -1306,7 +1312,8 @@ v3 history. The v1 and v2 journal encodings are unchanged.
 Protocol 18 adds the independent control review grant. Use this build or
 a later compatible one for v4 preparations. The v1–v3 encodings and
 hashes are unchanged.
-Protocol 19 carries the single-use confirmation for a Sweep qualification.
+Protocol 19 carries the read-only availability query and the single-use
+confirmation for a Sweep qualification.
 After its first isolated grant the home requires this protocol or a
 compatible successor, even if no service is running.
 Planning submissions have a 256 KiB frame limit.

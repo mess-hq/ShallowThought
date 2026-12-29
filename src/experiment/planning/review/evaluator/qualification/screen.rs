@@ -75,6 +75,8 @@ impl Preview {
 
             reason
         })?;
+        crate::experiment::service::qualification_ready(home, &selection.report_sha256)
+            .map_err(blocked)?;
         let signals = Signals::system().map_err(|_| blocked("Clock unavailable"))?;
         let policy = Policy::installed(home, signals.now(), go::tick_us(), selection, available)
             .map_err(|_| blocked("Cannot verify the selected Linux ARM64 boundary"))?;
