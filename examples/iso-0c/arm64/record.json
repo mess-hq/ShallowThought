@@ -1,0 +1,598 @@
+{
+  "schema": "iso-0c.3/arm64/setup/1",
+  "date_utc": "2026-12-29",
+  "base": "b2231ac1aa9184ab305844e7b8cfa7ddf6dc4927",
+  "binding": {
+    "vm": "V1",
+    "boot": "B1",
+    "boundary": "D1",
+    "observer": "O1",
+    "worker": "W1"
+  },
+  "guest": {
+    "lima": "2.3.2",
+    "backend": "vz",
+    "plain": true,
+    "image": "debian-13-genericcloud-arm64-20261217-2695.qcow2",
+    "cached_image_sha512": "d9edec26f04bb196caa6d49e351be5b2b1e34db01cfb954b4a70da605b4c64e2128b7520c8ca25e226da2c504ca56c35df186c3ee62368aa62b5a615c283135c",
+    "arch": "aarch64",
+    "debian": "13.8",
+    "kernel": "6.12.122+deb13-cloud-arm64",
+    "config_sha256": "7363c7127c3cecee7d6c5b3bdab708a56d7c96fe6780036e3751d69bd9069098",
+    "cpus": 4,
+    "ram_bytes": 8589934592,
+    "disk_bytes": 51539607552,
+    "mac_mounts": 0,
+    "swap_bytes": 0,
+    "hugetlb_pool_bytes": 0,
+    "already_running": 1,
+    "created_here": 0,
+    "started_here": 0,
+    "prepared": 1
+  },
+  "build": {
+    "sha": "a6986fa3b32645d4248bf6ffbc04039a53f6c3e9",
+    "target": "aarch64-unknown-linux-gnu",
+    "rustc": "1.100.1 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+    "cargo": "1.100.1 3acc79c0c",
+    "gcc": "14.2.0-19",
+    "meson": "1.7.0",
+    "ninja": "1.12.1",
+    "libcap": "2.75",
+    "libselinux": "3.8.1",
+    "glibc": "2.41",
+    "fuse3": "3.17.2",
+    "input_sha256": {
+      "Cargo.lock": "3e0bd2e510efea9e7c79f68735cc1245d8c6206d7067ca5716b0854b1148656d",
+      "Cargo.toml.in": "ccd2f7b28fed9c3662c2da3bc3b4528182fe7e6a7b6754165cbc6fc5e50cf8a1",
+      "argv.json": "d37aec8525f56f102b54b0a0a6aa067e771e959b3c2ce2a3af0a80c5efcaa994",
+      "caller.rs": "3f51a1223f5fa851919e039c2d9e9760c7dcd3adf40ae213a892f310e912aea6",
+      "native.txt": "9bb9de4f25475f814dbe4454e110c1739e6c2d65b7743f447fcda52b483696b1"
+    },
+    "executable_sha256": "ede40cf649a65329fbc77c4c55d614e73e1adab6fd9dbb380c29a26a8ba71602",
+    "library_sha256": "9ebef8f8f9ffc50eabeae3e70cba3fd1f4343998015b7e378baedd73b892f810",
+    "linked_symbols": [
+      "prepare",
+      "submit"
+    ],
+    "requested_backend": "Bwrap",
+    "fallback": false,
+    "runtime_invocations": 0
+  },
+  "assets": {
+    "tokimo": "cd088a117a5c62e66fefcceb5915bd81280a250d",
+    "bubblewrap": "362936aea0d5c6e70f7af75d2d44b5a914cb4ba2",
+    "kernel_and_helpers": "9296b42c2fa830a5c3252c4287c9509c70714015",
+    "rootfs": "e19ec7ccb3fbc4a46dd12dfeea2fdd4cd4138fbb",
+    "bubblewrap_version": "0.13.1",
+    "kernel_tag": "vm-kernel-0.2.1",
+    "rootfs_tag": "vm-rootfs-0.2.1",
+    "helper_asset_id": 423842491,
+    "archives": {
+      "bubblewrap-0.13.1.tar.xz": {
+        "bytes": 129472,
+        "sha256": "0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d"
+      },
+      "helpers-src.tar.gz": {
+        "bytes": 477273,
+        "sha256": "5d791a83623ea375eec158d586ab5b7f29e6040a7adecd9342da2c8177b28450"
+      },
+      "tokimo-linux-kernel-arm64.tar.zst": {
+        "bytes": 17400486,
+        "sha256": "399709d36d7cde06be50728f4aff0751881015faa5a534b8465e3b861856d2cd"
+      },
+      "tokimo-linux-rootfs-arm64.tar.zst": {
+        "bytes": 627524416,
+        "sha256": "09cf7ae6c54a7aab55d2ade66375c1e6a211a7afb81cb93bd44d8a23f8b9e1ba"
+      },
+      "tokimo-sandbox-host-linux-arm64-musl.tar.zst": {
+        "bytes": 878524,
+        "sha256": "20847f4fd5e8cf23cc6fda336c069c03b117a12b682cf874867340f5afa22f0f"
+      },
+      "tokimo.tar.gz": {
+        "bytes": 482643,
+        "sha256": "c24a133802272101f5d76c2c972577252aca6250af8416b9125148b219fa9657"
+      }
+    },
+    "source_sha256": {
+      "tk/src/backends/linux/bwrap/sandbox.rs": "3405ce797c7364ab31f1ddd86e8a89db0e07aeb2e6b0fa6d277fda58222875c8",
+      "tk/src/init/client/mod.rs": "54e7c2918235e78cb25f35510e67e3ed05ecf55fe68f153c9173c871a3fdcbb8",
+      "helpers-src/src/bin/tokimo-sandbox-init/server.rs": "28766aca6d2c009a88c6293ca079be78138cb7dfb154761562f0ea219d423ebf",
+      "tk/src/api/platform.rs": "c1e87a50068702af08a26ceb2fa4691a8610c8b17e60a34db3646dae2941f239",
+      "tk/src/util/rootfs_init.rs": "7bf75a00ea5ed0fd04431b43b8b49c251762f3cd8c436c26a2fdf99a59478bfd",
+      "helpers-src/src/bin/tokimo-sandbox-init/main.rs": "ba846680eef785e6cb162c0bebed7ba08e9a1635ef38e861462c4f709e681581",
+      "bubblewrap-0.13.1/bubblewrap.c": "de141c805cb88f8faff9af1b3bb49098191fc67833b51b51fea84510ea4426ce"
+    },
+    "expanded_sha256": {
+      "bin/bwrap": "8d70e509177757b37a76a92dcd7ca9915875ee76a786ed25f62ede54ac5c0a48",
+      "base_rootfs/vmlinuz": "d9cd5dfd64e9890903b39cf0873b9be6b38d27299f09b1900cecf5951169ebc7",
+      "base_rootfs/initrd.img": "f4a60a280e9c6482ab237137fa74b2236e13440e0d6249c317d2f5e4db842cdc",
+      "base_rootfs/host-bin/tokimo-host-exec": "e65341ad3b51eaa5cdcdfdb5c2cc89d23b2849436a53d07a5b256e7e840f80df",
+      "base_rootfs/host-bin/tokimo-sandbox-fuse": "15b17aa292ff9b8b38e11184a4b17848b296efd825892b578d4735d3440baf5c",
+      "base_rootfs/host-bin/tokimo-sandbox-init": "3e01f22d7076c87e646b983436182a3b44eb9785a795b3da1d6c39602acbe58d"
+    },
+    "helpers": "static-aarch64",
+    "bwrap_needed": [
+      "libselinux.so.1",
+      "libcap.so.2",
+      "libc.so.6"
+    ],
+    "staged_rootfs": {
+      "debian": "13.5",
+      "os_id": "tokimoos",
+      "allocated_bytes": 2384584704,
+      "regular_bytes_including_links": 2284608387,
+      "regular_manifest_sha256": "913cf4a325eed481d20a70581f50b40903f81c939c6274cfb89da4a1865d56bc",
+      "unreadable_directories_before_acl": 9,
+      "unreadable_files_visible_before_acl": 15,
+      "worker_access": "read-traverse-acl",
+      "unreadable_after_acl": 0,
+      "writable_after_remount": 0
+    },
+    "protocol_source_sha256": "9074e86f8d41899e106acc5fc13cde582d0b12e5cbb2ca257bf90e62239abea7"
+  },
+  "fixture": {
+    "seed_hex": "780a",
+    "seed_sha256": "73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac",
+    "argv": [
+      "/bin/sh",
+      "-c",
+      "/bin/sh -c 'cat /input/seed' && /bin/sh -c 'cat /input/seed && printf \"done\\n\" >&2'"
+    ],
+    "expected_stdout_hex": "780a780a",
+    "expected_stderr_hex": "646f6e650a",
+    "exit": 0,
+    "signal": null
+  },
+  "limits": {
+    "wall_ms": 60000,
+    "command_ms": 5000,
+    "begin_cleanup_ms": 50000,
+    "cpu_us": 30000000,
+    "peak_bytes": 2147483648,
+    "tasks": 256,
+    "private_bytes": 8589934592,
+    "stdout_bytes": 4096,
+    "stderr_bytes": 4096
+  },
+  "setup": {
+    "guest_uptime_delta_ms": 824300,
+    "ticks_per_second": 100,
+    "guest_tick_deltas": {
+      "user": 14440,
+      "nice": 0,
+      "system": 3228,
+      "idle": 308660,
+      "iowait": 1800,
+      "irq": 0,
+      "softirq": 1806,
+      "steal": 0,
+      "guest": 0,
+      "guest_nice": 0
+    },
+    "root_used_before_bytes": 697933824,
+    "root_used_after_bytes": 5526372352,
+    "stages": [
+      {
+        "stage": "apt-update",
+        "wall_ns": 3957747722,
+        "child_cpu_us": 3596603,
+        "child_maxrss_KiB": 65572
+      },
+      {
+        "stage": "packages",
+        "wall_ns": 33618073799,
+        "child_cpu_us": 18776670,
+        "child_maxrss_KiB": 124172
+      },
+      {
+        "stage": "downloads",
+        "wall_ns": 27265412829,
+        "child_cpu_us": 3574351,
+        "child_maxrss_KiB": 16896
+      },
+      {
+        "stage": "toolchain",
+        "wall_ns": 20921554375,
+        "child_cpu_us": 9254356,
+        "child_maxrss_KiB": 456888
+      },
+      {
+        "stage": "unpack-sources",
+        "wall_ns": 21487883099,
+        "child_cpu_us": 8555334,
+        "child_maxrss_KiB": 11184
+      },
+      {
+        "stage": "build-libraries",
+        "wall_ns": 35267623995,
+        "child_cpu_us": 111805829,
+        "child_maxrss_KiB": 766084
+      },
+      {
+        "stage": "stage-assets",
+        "wall_ns": 28199280126,
+        "child_cpu_us": 12772225,
+        "child_maxrss_KiB": 25228
+      },
+      {
+        "stage": "acl",
+        "wall_ns": 1651892196,
+        "child_cpu_us": 991860,
+        "child_maxrss_KiB": 122204
+      },
+      {
+        "stage": "readable-view",
+        "wall_ns": 2813030072,
+        "child_cpu_us": 2788415,
+        "child_maxrss_KiB": 11360
+      },
+      {
+        "stage": "control-volumes",
+        "wall_ns": 85723755,
+        "child_cpu_us": 36323,
+        "child_maxrss_KiB": 11372
+      },
+      {
+        "stage": "control-1",
+        "wall_ns": 1633045815,
+        "child_cpu_us": 10089,
+        "child_maxrss_KiB": 11184
+      },
+      {
+        "stage": "link",
+        "wall_ns": 594004687,
+        "child_cpu_us": 594038,
+        "child_maxrss_KiB": 187848
+      }
+    ]
+  },
+  "control": {
+    "boot": "B1",
+    "boundary": "D1",
+    "kind": "setup-double",
+    "invocations": 1,
+    "probe_sha256": {
+      "place": "c8713f52cf71ed50617d6a3ac63f8cde57ba578231fe1191e6ec48af868aa674",
+      "place.c": "ea77aa4995ee2e8ec70f834d634b98057afd170f1cb40668afbbf3da71b0c745",
+      "check.py": "d06606c438a66340bb9cc41d6393c10c9afef8b77f045e3e00c09f23a20764e7",
+      "init.sh": "7a4f35be8b709174c76c7fe3c1dfb51ea0ca95b98b7459db2398e9859dc3ee11"
+    },
+    "caps": {
+      "system": {
+        "controllers": [
+          "cpu",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "enabled": [
+          "cpu",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "domain": true,
+        "cpu_quota_us": "max",
+        "period_us": 100000,
+        "burst_us": 0,
+        "memory_bytes": "max",
+        "swap_bytes": "max",
+        "tasks": "max"
+      },
+      "parent": {
+        "controllers": [
+          "cpu",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "enabled": [
+          "cpu",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "domain": true,
+        "cpu_quota_us": 35000,
+        "period_us": 100000,
+        "burst_us": 0,
+        "memory_bytes": 1879048192,
+        "swap_bytes": 0,
+        "tasks": 240
+      },
+      "worker": {
+        "controllers": [
+          "cpu",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "enabled": [],
+        "domain": true,
+        "cpu_quota_us": 25000,
+        "period_us": 100000,
+        "burst_us": 0,
+        "memory_bytes": 1610612736,
+        "swap_bytes": 0,
+        "tasks": 208
+      },
+      "observer": {
+        "controllers": [
+          "cpu",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "enabled": [],
+        "domain": true,
+        "cpu_quota_us": 10000,
+        "period_us": 100000,
+        "burst_us": 0,
+        "memory_bytes": 268435456,
+        "swap_bytes": 0,
+        "tasks": 32
+      }
+    },
+    "placement": "clone3-into-cgroup",
+    "worker_journal_access": false,
+    "independent_reaper": true,
+    "network": "private-loopback-only",
+    "ip_policy": "deny-any",
+    "namespaces": [
+      "user",
+      "mnt",
+      "pid",
+      "ipc",
+      "uts",
+      "net"
+    ],
+    "empty_fuse": "mounted-unmounted",
+    "tap": "created-offline-closed",
+    "tmpfs_default_bytes": 4162732032,
+    "private_ext4_bytes": 5368709120,
+    "journal_ext4_bytes": 268435456,
+    "worker_before": {
+      "populated": 0,
+      "cpu_us": 0,
+      "peak_bytes": 0,
+      "peak_tasks": 0,
+      "tasks": 0,
+      "current_bytes": 0,
+      "threads": 0
+    },
+    "direct_wait": {
+      "child": "W1",
+      "via": "pidfd",
+      "exit": 0
+    },
+    "pipes": {
+      "stdout": {
+        "capacity_bytes": 4096,
+        "caller_hex": "41",
+        "helper_hex": "43",
+        "helper_route": "null",
+        "helper_reported_bytes": 1,
+        "observed_hex": "41",
+        "eof": true
+      },
+      "stderr": {
+        "capacity_bytes": 4096,
+        "caller_hex": "42",
+        "helper_hex": "44",
+        "helper_route": "inherit",
+        "helper_reported_bytes": 1,
+        "observed_hex": "4244",
+        "eof": true
+      }
+    },
+    "after_eof": {
+      "responding": "H1",
+      "members": [
+        "H1"
+      ],
+      "io_errno": 13,
+      "fd_errno": 13,
+      "unprivileged_bpf_disabled": 2,
+      "perf_event_paranoid": 3
+    },
+    "live": {
+      "parent": {
+        "cpu_us": 267309,
+        "populated": 1,
+        "current_bytes": 14438400,
+        "peak_bytes": 21094400,
+        "swap_bytes": 0,
+        "swap_peak_bytes": 0,
+        "tasks": 2,
+        "peak_tasks": 4,
+        "memory_events_local": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "task_max_events": 0
+      },
+      "worker": {
+        "cpu_us": 94052,
+        "populated": 1,
+        "current_bytes": 7393280,
+        "peak_bytes": 14229504,
+        "swap_bytes": 0,
+        "swap_peak_bytes": 0,
+        "tasks": 1,
+        "peak_tasks": 3,
+        "memory_events_local": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "task_max_events": 0
+      },
+      "observer": {
+        "cpu_us": 173256,
+        "populated": 1,
+        "current_bytes": 6844416,
+        "peak_bytes": 6864896,
+        "swap_bytes": 0,
+        "swap_peak_bytes": 0,
+        "tasks": 1,
+        "peak_tasks": 2,
+        "memory_events_local": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "task_max_events": 0
+      }
+    },
+    "stop": {
+      "boundary": "D1",
+      "target": "worker",
+      "method": "cgroup.kill",
+      "writes": 1
+    },
+    "adopted_wait": {
+      "child": "H1",
+      "signal": 9
+    },
+    "children_remaining": 0,
+    "post": {
+      "parent": {
+        "cpu_us": 270206,
+        "populated": 1,
+        "current_bytes": 8015872,
+        "peak_bytes": 21094400,
+        "swap_bytes": 0,
+        "swap_peak_bytes": 0,
+        "tasks": 1,
+        "peak_tasks": 4,
+        "memory_events_local": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "task_max_events": 0
+      },
+      "worker": {
+        "cpu_us": 94537,
+        "populated": 0,
+        "current_bytes": 970752,
+        "peak_bytes": 14229504,
+        "swap_bytes": 0,
+        "swap_peak_bytes": 0,
+        "tasks": 0,
+        "peak_tasks": 3,
+        "memory_events_local": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "task_max_events": 0
+      },
+      "observer": {
+        "cpu_us": 174767,
+        "populated": 1,
+        "current_bytes": 6844416,
+        "peak_bytes": 6864896,
+        "swap_bytes": 0,
+        "swap_peak_bytes": 0,
+        "tasks": 1,
+        "peak_tasks": 2,
+        "memory_events_local": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "task_max_events": 0
+      }
+    },
+    "outer_mounts": [
+      "base",
+      "dev",
+      "tmp",
+      "run",
+      "dev-shm"
+    ],
+    "additional_init_mount": "dev-shm",
+    "per_mount_sizes_supplied": 0,
+    "worker_threads_after_stop": 0,
+    "worker_control_writable": false,
+    "initial_rights": "distinct-uids-no-capabilities-no-new-privileges",
+    "boottime_offset_ns": {
+      "before_entry": 0,
+      "both_eofs": 145486250,
+      "live_worker": 145874669,
+      "live_observer": 146304546,
+      "live_parent": 146675673,
+      "before_kill": 147041967,
+      "after_wait": 147626053,
+      "post_worker": 147780679,
+      "post_observer": 148114681,
+      "post_parent": 148470433
+    },
+    "probe_alarms_s": {
+      "service": 30,
+      "observer": 16
+    },
+    "max_descendants_per_leaf": 0,
+    "worker_oom_group": 1,
+    "private_volume_flags": [
+      "nodev",
+      "nosuid"
+    ],
+    "storage_proof": null,
+    "stdout_before_discard": null,
+    "stderr_per_writer": null,
+    "job_channel_cap_bytes": null,
+    "job_writer_eofs": null,
+    "cpu_stop_latency_bound_us": null,
+    "observer": "O1",
+    "worker": "W1"
+  },
+  "trial": {
+    "revision": null,
+    "activation": null,
+    "handshake": null,
+    "input_mount": null,
+    "reservation": null,
+    "dispatch_intents": [],
+    "job_id": null,
+    "whole_phase": {
+      "watchdog": null,
+      "cpu_margin_us": null,
+      "private_peak_bytes": null,
+      "storage_written_bytes": null,
+      "original_writer_totals": null,
+      "final_usage": null
+    },
+    "counters": {
+      "candidate_starts": 0,
+      "submissions": 0,
+      "job_entries": 0,
+      "steps": 0,
+      "releases": 0,
+      "retries": 0
+    },
+    "stdout": null,
+    "stderr": null,
+    "exit": null,
+    "signal": null,
+    "worker_usage": null,
+    "observer_usage": null
+  },
+  "teardown": {
+    "boot": "B1",
+    "private_copy_sha256_match": true,
+    "retired_unit": true,
+    "fuse_connections": 0,
+    "setup_mounts_released": 3,
+    "setup_loops_detached": 2,
+    "guest_stops": 1,
+    "lima": "Stopped",
+    "proxy_unexpose": "proxy-not-found",
+    "agent_and_driver_files_remaining": 0,
+    "disk": "retained",
+    "disk_allocated_blocks_512": 11294296
+  }
+}

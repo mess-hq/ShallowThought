@@ -1,0 +1,85 @@
+anyhow v1.0.105
+async-trait v0.1.95 (proc-macro)
+autocfg v1.5.2
+base64 v0.22.1
+bitflags v1.3.2
+bitflags v2.13.3
+byteorder v1.5.1
+bytes v1.12.2
+cfg-if v1.0.5
+cfg_aliases v0.2.2
+cobs v0.3.0
+crossbeam-channel v0.5.17
+crossbeam-utils v0.8.23
+errno v0.3.15
+fastrand v2.5.0
+fuser v0.15.1
+futures v0.3.34
+futures-channel v0.3.34
+futures-core v0.3.34
+futures-executor v0.3.34
+futures-io v0.3.34
+futures-macro v0.3.34 (proc-macro)
+futures-sink v0.3.34
+futures-task v0.3.34
+futures-util v0.3.34
+getrandom v0.4.4
+hash32 v0.2.1
+hash32 v0.3.1
+heapless v0.7.17
+heapless v0.9.4
+inotify v0.11.5
+inotify-sys v0.1.8
+iso-0c-3 v0.0.0
+itoa v1.0.19
+libc v0.2.192
+linux-raw-sys v0.12.1
+log v0.4.35
+managed v0.8.0
+memchr v2.8.4
+memoffset v0.9.1
+mio v1.2.6
+nix v0.29.0
+nix v0.31.4
+notify v8.2.2
+notify-types v2.3.1
+once_cell v1.21.4
+page_size v0.6.0
+pin-project-lite v0.2.19
+postcard v1.2.0
+proc-macro2 v1.0.113
+quote v1.0.47
+rustc_version v0.4.1
+rustix v1.1.7
+same-file v1.0.6
+semver v1.0.28
+serde v1.0.230
+serde_core v1.0.230
+serde_derive v1.0.230 (proc-macro)
+serde_json v1.0.157
+signal-hook-registry v1.4.9
+slab v0.4.12
+smallvec v1.16.7
+smoltcp v0.13.1
+socket2 v0.6.7
+stable_deref_trait v1.2.1
+syn v2.0.119
+syn v3.0.12
+tempfile v3.27.0
+thiserror v2.0.27
+thiserror-impl v2.0.27 (proc-macro)
+tokimo-package-sandbox v0.1.0
+tokio v1.55.1
+tokio-macros v2.7.2 (proc-macro)
+tokio-vsock v0.7.3
+tracing v0.1.45
+tracing-attributes v0.1.32 (proc-macro)
+tracing-core v0.1.37
+unicode-ident v1.0.27
+uuid v1.30.0
+vsock v0.5.5
+walkdir v2.5.1
+xattr v1.7.0
+zerocopy v0.8.66
+zerocopy-derive v0.8.66 (proc-macro)
+zmij v1.0.23
