@@ -10,8 +10,9 @@ when the observer published the synced modeled release receipt.
 The path was gone. The observer had read all of `LH` and `E` and closed
 its own file handle. H1 answered on its private channel while holding the
 only open descriptor for the **25-byte unlinked file**. Even after closing
-that descriptor H1 answered another probe. At both barriers the observer recorded zero
-removal requests and zero releases. It still needed H1's direct wait.
+that descriptor H1 answered another probe. At both barriers the observer
+recorded zero removal requests and zero releases. It still needed H1's
+direct wait.
 
 This is an offline [#101](https://github.com/mess-hq/ShallowThought/issues/101)
 experiment based on `416cd0612201504fd3ac16307c68c866c721f1a1`, the planning
@@ -121,6 +122,12 @@ the committed bytes on the exception as `frozen_journal`. They replayed
 twice after root disposal, before release intent and after the receipt.
 Both required reconciliation with B1's final actions still unknown.
 
+Two failures at the end of disposal interrupted the return after the journal
+and root were gone. Both exceptions retained the committed prefix. Replaying
+each twice preserved one release for the surviving helper case and a held
+charge for the truncated case. Both required reconciliation. In these cuts
+the two probes already established zero B1 actions.
+
 A failed release-intent sync issued no request. For the receipt itself,
 the observer syncs a private copy of the journal with the receipt added.
 Only an atomic replacement of the original journal publishes it. A failed
@@ -128,10 +135,10 @@ file sync or replacement leaves the request visible, with the charge held.
 An error after publication, including a directory sync failure, preserves
 the settled receipt under this process-interruption model.
 
-On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 23 tests passed without
-skips. Each run reaped 91 fixture children, one forced in the stall control. Three
-separate checker invocations tested two clean replays and a wrong principal
-record. The real per-trial budget is 12 seconds including four for cleanup.
+On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 24 tests passed without
+skips. Each run reaped 97 fixture children, one forced in the stall control.
+Three separate checker invocations tested two clean replays and a wrong
+principal record. The real per-trial budget is 12 seconds including four for cleanup.
 Children have independent alarms. Only owned child handles can be killed.
 
 ## What stays open

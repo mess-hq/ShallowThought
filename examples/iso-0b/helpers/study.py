@@ -106,11 +106,7 @@ def discard(trial):
     trial.root.rmdir()
 
 
-def run(name):
-    require(name in CASES, "unknown fixture")
-    stream = "stderr" if name == "stderr" else "stdout"
-    cap = {"exact": 2, "overflow": 1}.get(name, 4096)
-    trial = Observer(Path(tempfile.mkdtemp()), stream, cap)
+def _collect(trial, name):
     try:
         with trial:
             execute(trial, name)
@@ -127,12 +123,21 @@ def run(name):
             ["disposal", B, "mB", [], trial.waits[B], trial.forced])
         require(len(exported) <= CEILING, "export full")
         return exported
+    finally:
+        discard(trial)
+
+
+def run(name):
+    require(name in CASES, "unknown fixture")
+    stream = "stderr" if name == "stderr" else "stdout"
+    cap = {"exact": 2, "overflow": 1}.get(name, 4096)
+    trial = Observer(Path(tempfile.mkdtemp()), stream, cap)
+    try:
+        return _collect(trial, name)
     except BaseException as error:
-        # Keep a replayable prefix even after the private root has gone.
+        # Disposal can interrupt the return after deleting the only on-disk copy.
         error.frozen_journal = trial.synced
         if trial.synced:
             error.add_note(f"Interrupted observation: {status(trial.rows(), interrupted=True)}")
         error.add_note(f"Fixture waits {trial.waits}, forced {trial.forced}")
         raise
-    finally:
-        discard(trial)

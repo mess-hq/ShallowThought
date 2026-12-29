@@ -528,6 +528,20 @@ class Helpers(unittest.TestCase):
                     self.assertEqual(replay(trial.book.read_bytes(), interrupted=True), view)
                     self.assertIsNone(trial.settle())
 
+    def interrupted_report(self, trial, error, prefix):
+        self.assertFalse(trial.root.exists())
+        self.assertEqual(trial.waits, {A: 0, H: 0, B: 0})
+        self.assertFalse(trial.forced)
+        self.assertEqual(error.frozen_journal, encode(prefix))
+        view = status(prefix, interrupted=True)
+        self.assertIn(str(view), error.__notes__[0])
+        self.assertIn(str(trial.waits), error.__notes__[1])
+        self.assertFalse(view["observation_complete"])
+        self.assertEqual(view["next"], "reconcile")
+        for _ in range(2):
+            self.assertEqual(replay(error.frozen_journal, interrupted=True), view)
+        return view
+
     def test_driver_preserves_committed_prefix_and_reports_reconciliation(self):
         class Interrupt(Observer):
             def record(self, *row):
@@ -544,21 +558,31 @@ class Helpers(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt) as caught:
                     study.run("survives")
                 trial, = trials
-                self.assertFalse(trial.root.exists())
-                self.assertEqual(set(trial.waits), {A, H, B})
-                self.assertFalse(trial.forced)
-                error = caught.exception
                 prefix = rows[:rows.index(boundary) + 1]
-                self.assertEqual(error.frozen_journal, encode(prefix))
-                view = status(prefix, interrupted=True)
-                self.assertIn(str(view), error.__notes__[0])
-                self.assertIn(str(trial.waits), error.__notes__[1])
-                self.assertFalse(view["observation_complete"])
-                self.assertEqual(view["next"], "reconcile")
+                view = self.interrupted_report(trial, caught.exception, prefix)
                 self.assertIsNone(view["sibling_actions"])
                 self.assertEqual(view["outstanding"], [] if boundary == RELEASE else ["hold-A1"])
-                for _ in range(2):
-                    self.assertEqual(replay(error.frozen_journal, interrupted=True), view)
+
+    def test_disposal_failure_preserves_the_last_sibling_witness(self):
+        discard = study.discard
+        for name, failure in (("survives", KeyboardInterrupt), ("overflow", OSError)):
+            trials = []
+
+            def interrupt(trial):
+                trials.append(trial)
+                discard(trial)
+                raise failure("final disposal")
+
+            with self.subTest(name=name), patch.object(study, "discard", interrupt):
+                with self.assertRaisesRegex(failure, "final disposal") as caught:
+                    study.run(name)
+                trial, = trials
+                rows = decode(self.live[name])[:-2]
+                view = self.interrupted_report(trial, caught.exception, rows)
+                self.assertEqual((view["sibling_probes"], view["sibling_actions"]), (2, 0))
+                self.assertEqual(view["state"], "Confirmed" if name == "survives" else "Unknown")
+                self.assertEqual(view["releases"], int(name == "survives"))
+                self.assertEqual(view["outstanding"], [] if name == "survives" else ["hold-A1"])
 
     def test_release_publication_has_one_visible_boundary(self):
         rows = decode(self.live["survives"])
