@@ -1,6 +1,6 @@
 //! Fixed synthetic observations, written independently of the checker.
 //! No suite, answer, case name, program text or historical recording is
-//! available to dispatch. Only the wire identity varies between grants.
+//! available to dispatch. Each receipt uses the admitted phase limits.
 
 pub(super) mod sweep;
 
@@ -28,6 +28,8 @@ pub(super) enum Fault {
     Counters { cpu_ms: u64, peak_bytes: u64 },
 }
 
+type RunScript = dyn Fn(usize, &str, &mut Record) + Send;
+
 /// This log counts dispatches independently of intents and receipts.
 pub(super) struct Double {
     pub calls: Vec<String>,
@@ -35,6 +37,7 @@ pub(super) struct Double {
     pub timeout: Option<usize>,
     pub uncertain: Option<usize>,
     pub fault: Option<(usize, Fault)>,
+    pub on_run: Box<RunScript>,
     corrected: String,
     other: String,
     response: fn(&str, bool) -> Vec<u8>,
@@ -50,6 +53,7 @@ impl Double {
             timeout: None,
             uncertain: None,
             fault: None,
+            on_run: Box::new(|_, _, _| {}),
             corrected,
             other,
             response,
@@ -57,13 +61,17 @@ impl Double {
         }
     }
 
-    pub fn dispatch(&mut self, request: Request<'_>, input: Option<&str>) -> (Vec<u8>, u64) {
+    pub fn dispatch(
+        &mut self,
+        pins: &Pins,
+        request: Request<'_>,
+        input: Option<&str>,
+    ) -> (Vec<u8>, u64) {
         let timeout = self.timeout == Some(self.calls.len());
         let uncertain = self.uncertain == Some(self.calls.len());
         self.calls.push(request.attempt.into());
         let other = request.source_sha256 == self.other;
         assert!(other || request.source_sha256 == self.corrected);
-        let pins = pins();
 
         if input.is_none() {
             self.artifact = Some(digest(
@@ -93,9 +101,9 @@ impl Double {
             source_sha256: request.source_sha256.into(),
             artifact_sha256: (input.is_some() || !(timeout || uncertain)).then_some(artifact),
             input_sha256: request.input_sha256.map(str::to_owned),
-            runner: pins.runner,
-            toolchain: pins.toolchain,
-            policy: pins.policy,
+            runner: pins.runner.clone(),
+            toolchain: pins.toolchain.clone(),
+            policy: pins.policy.clone(),
             limits,
         };
         let elapsed_ms = if timeout { limits.wall_ms.get() } else { 5 };
@@ -122,6 +130,10 @@ impl Double {
             stderr: vec![],
         };
         let mut record = Record::new(subject, observation);
+
+        if let Some(input) = input {
+            (self.on_run)(self.calls.len() - 1, input, &mut record);
+        }
 
         if let Some((position, fault)) = self.fault
             && self.calls.len() == position + 1

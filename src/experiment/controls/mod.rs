@@ -32,6 +32,8 @@ pub(super) use suite::Suite;
 
 #[cfg(test)]
 pub(super) use legacy::historical_fixture;
+#[cfg(test)]
+pub(super) use tests::sizing::widest_reply;
 
 #[cfg(test)]
 mod tests;

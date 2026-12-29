@@ -220,3 +220,15 @@ fn count(n: usize, word: &str) -> String {
         _ => format!("{n} {word}s"),
     }
 }
+
+pub(super) fn grouped(bytes: u64) -> String {
+    let mut text = bytes.to_string();
+    let mut end = text.len();
+
+    while end > 3 {
+        end -= 3;
+        text.insert(end, ',');
+    }
+
+    text
+}

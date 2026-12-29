@@ -7,7 +7,7 @@ import termios
 import unittest
 from pathlib import Path
 
-from assignment import demonstrate, stage
+from assignment import cold, demonstrate, screen, stage
 from evaluator import (
     FREE_READ, UNCHECKED, ask, exercise, finished, guard, inert, preparations, shown_source, start,
 )
@@ -126,7 +126,7 @@ class Examples(Case):
     def test_unchecked_reversal_assignment_and_damaged_copy(self):
         window = self.reversal()
         lab = self.lab
-        stage(lab)
+        catalog = stage(lab)
         lab.mode("evaluator-always-pass")
         record = self.drafted(window)
         window.enter("show v1", "Inspecting an earlier revision")
@@ -136,12 +136,22 @@ class Examples(Case):
         window.enter("assign checks 1", "Use show, method or diff")
         self.assertEqual(lab.database.read_bytes(), before)
         read = window.enter("assign checks", "Assigned     5 synthetic cases")
+        reply = "Reply size   Allow 293 bytes of stdout per trial for compact JSON with a final newline."
+        self.assertIn(reply, read)
+        self.assertEqual(read.count("Reply size"), 1)
+        self.assert_withheld("reversal", lab.calls()[-1], read.encode())
         for marker in ("Evaluator review is optional", "Behavior unchecked", FREE_READ):
             self.assertIn(marker, read)
         self.assertNotIn("Every check passed", read)
         self.assertEqual(self.spent(), (1, 0))
         window.close()
         lab.stop()
+        catalog.unlink()
+        lab.config.unlink()
+        shutil.rmtree(lab.project)
+        with lab.connection() as db:
+            identity, = db.execute("SELECT id FROM evaluator_assignments").fetchone()
+        cold(lab, self.proposal, screen(read), record, identity, lambda _: None, cases=5)
         with lab.connection() as db:
             self.assertEqual(db.execute("UPDATE evaluator_assignments SET body=x'00'").rowcount, 1)
         before = lab.database.read_bytes()
@@ -150,6 +160,7 @@ class Examples(Case):
             for command in ("assign checks", "evaluator checks", "evaluator checks 1"):
                 view = back.enter(command, "Cannot verify the saved assignment")
                 self.assertNotIn("Assigned     ", view)
+                self.assertNotIn("Reply size", view)
                 self.assertIn("Preserve the private history", view)
             back.enter("evaluator 1 history", "Potentially billed 1")
             back.close()
@@ -419,6 +430,7 @@ class Examples(Case):
                 window.enter("help", "evaluator checks")
                 before = lab.database.read_bytes()
                 live = window.enter("evaluator checks 1", "Behavior unchecked")
+                self.assertNotIn("Reply size", live)
                 self.assertIn(FREE_READ, live)
                 self.assertIn("Qualification on hold", live)
                 self.assertEqual(lab.database.read_bytes(), before)
@@ -469,6 +481,7 @@ class Examples(Case):
                 self.assertEqual(self.spent(), (1, 0))
 
     def assert_withheld(self, domain, request, *screens):
+        self.assertNotIn(b"Reply size", canonical(request))
         folder = HERE.parent / "evaluator-controls" / domain
         cases = json.loads((folder / "withheld/cases.json").read_bytes())["cases"]
         suite = {"reversal": "88ac65dfa2e2f9737fbd27eb4fb4a91e84e61cfdc1ae8682c0f9a9b99853db29",
@@ -493,6 +506,7 @@ class Examples(Case):
                     embedded = canonical(canonical(case[key]).decode())[1:-1]
                     self.assertFalse(embedded in data, case["id"])
             for marker in (b"simulated-qualification", b"SIMULATION ONLY", b"simulation_slot",
+                           b"compact-json-lf-v1",
                            b"records-only-v1", b"none-simulated-v1", b"synthetic-records-v1"):
                 self.assertFalse(marker in data, marker)
 

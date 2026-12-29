@@ -743,6 +743,40 @@ is in the repository, so this disclosure boundary cannot establish a
 model's prior ignorance. Other plans keep their generated proposals,
 including disagreements and corroboration. They receive no assignment.
 
+### Size a complete reply
+
+The [checks view](questions.md#assign-reviewed-checks) shows the largest
+reply required by **one trial** of the current verified assignment. The
+[compact-json-lf-v1 rule](../src/experiment/controls/contract/sizing.rs)
+counts compact UTF-8 JSON with `serde_json` escaping and one final LF.
+It takes the validated `quantities_v1` declaration and each input's distinct
+observation IDs. It needs no program, case names, replies or answer key.
+The derived aggregate stays outside the catalog and assignment v1 bytes.
+
+Count the version, array, every check once, field names and punctuation.
+For each check reserve all IDs from that input, even if citing all of them
+would be wrong. Compare `blocked` with an explicit empty `quantities` array
+against `holds` or `fails` with every declared name, exact unit and a
+20-byte signed integer (`i64::MIN`). Take the wider legal choice. Without
+observations only `blocked` with empty citations is possible. The counter
+measures the citation list once per input and adds its contents to each
+check with checked arithmetic. It takes the largest complete reply across
+inputs. An unsupported format or unavailable size blocks a new preview.
+
+| Reviewed assignment | Checks / trials | Names only | Compact matching examples without LF | Largest complete reply with LF | Spare at 4,096 B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sweep #92 | 13 / 17 | 434 B | 1,222–1,490 B | **1,983 B** | 2,113 B |
+| List reversal | 3 / 5 | 109 B | 229–244 B | **293 B** | 3,803 B |
+
+The [independent test](../src/experiment/controls/tests/sizing.rs) writes a
+full reply for each of the 22 inputs and passes its bytes to the ordinary
+reader. Two Sweep replies reach 1,983 B. Four reversal replies reach 293 B.
+Matching examples are measured separately. Every matching reversal example
+fits 256 B, yet that allowance can hide a structurally valid wrong answer.
+Other whitespace or escape spellings can cost more. Actual stdout counts
+before parsing. Build output, stderr, scratch and the encoded receipt have
+separate limits.
+
 ### Simulate qualification offline
 
 **SIMULATION ONLY.** The release records applicability and has no
@@ -751,15 +785,16 @@ must obtain the same [verified assignment](../src/experiment/planning/review/eva
 as the released reader. It can match a script to a known source, choose
 dispatch order and supply a simulation capability. It cannot supply a suite
 or approve the binding. Removing or substituting the decision blocks both
-preview and admission. Earlier spent grants, including v1, retain their
+preview and admission. Earlier spent grants, including v1 and v2, retain their
 recorded evidence and cannot be spent again. Even 4/4 generated agreement
 remains a proposal.
 
-With the locked crates cached, run from the repository root. The first
-command prints the terms, judgments and recovery counts. The second
-checks the historical sizes independently of the simulation.
+With the locked crates cached, run from the repository root. These check
+the independently serialized replies, simulated grants and recovery, and
+the separate historical Sweep observations.
 
 ```sh
+cargo test --locked --offline --lib controls::tests::sizing -- --nocapture
 cargo test --locked --offline --lib evaluator::tests::qualification -- --nocapture --test-threads 1
 cargo test --locked --offline --lib sweep_stdout -- --nocapture
 ```
@@ -781,11 +816,34 @@ holds where it must fail. A full match covers only the supplied replies
 on those inputs. Nothing here qualifies a program, waives review or
 authorizes an experiment.
 
+**SIMULATION ONLY · stdout boundaries.** The [preflight](../src/experiment/planning/review/evaluator/tests/qualification/stdout.rs)
+refuses Sweep at 256, 433, 434, 1,490 and 1,982 B, and reversal at 256
+and 292 B. Each refusal reports the requirement, effective cap and shortfall.
+There are zero prompts, grants, reservations, intents or dispatches. The
+database and slot stay unchanged. The effective cap is the smaller of run
+stdout and the [65,536-byte stream ceiling](../src/experiment/execution/record.rs).
+The 4,096 B simulation allows at most 69,632 B across 17 Sweep trials
+or 20,480 B across five reversal trials. No trial can borrow unused bytes.
+
+The [boundary exercises](../src/experiment/planning/review/evaluator/tests/qualification/stdout/boundary.rs)
+use five separate grants per suite. Their **10 grants and 120 logical
+dispatches** are additional to the baseline above. Each outcome survives
+two cold reads with no new work.
+
+| SIMULATION ONLY · final stream or witness | Reopened evidence |
+| --- | --- |
+| Largest compact replies at exactly 1,983 or 293 B | All parse. Both suites fail on content. |
+| Matching reply padded with spaces to 4,096 B | Complete and matched. |
+| Same reply with a further space retained | 4,097 B fails record validation. Rejected receipt retained, effect unresolved, slot held. |
+| Same extra byte, output limit reported with 4,096 B retained | The matching prefix is truncated. The trial and otherwise matching suite are incomplete. |
+| Same truncation after a decisive mismatch | Trial incomplete. The earlier failure still decides the suite. |
+
 1. **Preview.** The person sees the constraints, open permissions, review
-   requirement, whole-phase limits and maximum work. Inspection shows
+   requirement, whole-phase limits, sizing rule, required and effective
+   bytes per trial and maximum work. Inspection shows
    all [terms](../src/experiment/planning/review/evaluator/qualification/terms.rs)
    and rotates the code. A blank, EOF, cancellation or an old code spends
-   nothing. One fresh code confirms one `simulated-qualification-v2`
+   nothing. One fresh code confirms one `simulated-qualification-v3`
    preview including its assignment ID. Its original digest stays separate from the saved record.
    The 10,000 ms simulation deadline includes waiting for consent. No
    transaction spans a prompt or dispatch.
@@ -795,7 +853,9 @@ authorizes an experiment.
    revision, plan content, assessment, decision, preparation, author grant,
    request, schema, complete submission and source identities. It rebuilds
    the assignment ID, suite, comparison rule and manifest, including the
-   attempt IDs and runner pins. Each earlier grant for this preparation
+   attempt IDs and runner pins. The owner recomputes the bound from the
+   verified assignment. A changed limit invalidates consent even if
+   both limits fit. Each earlier grant for this preparation
    must still link to its predecessor and verify against its own receipts.
    Target, capability, shared slot, clock and cancellation must still agree.
    Consumption, owner, slot, budget, manifest and every reservation commit together.
@@ -817,7 +877,9 @@ authorizes an experiment.
    The [reader](../src/experiment/planning/review/evaluator/qualification/replay.rs)
    needs the private copy and both IDs. It checks the frozen manifest and
    settlement digest, rebuilds bundle v2 from execution records v1 and
-   recomputes `evaluator-controls-v3`. It needs neither today's suite nor
+   recomputes `evaluator-controls-v3`. It verifies v3 sizing against the
+   frozen inputs and preserves the original unsized v1 and v2 terms.
+   It needs neither today's suite nor
    a running owner. A later withdrawal leaves verified results historical.
    The private journal is the trusted record. Its checks do not authenticate
    a writer able to replace the entire history.
@@ -837,14 +899,12 @@ It confirmed cleanup for that observation. Its reservation is spent.
 | Execution boundary and process visibility | Fixed Go input, staged files and private namespaces | Untrusted source could see more than its assigned files, processes or streams | Specify the allowed view and check file, network and other-process visibility with a benign fixture under separate approval. |
 | Whole-phase limits | Go compile and link shared a budget. Both trials used all 4 KiB of scratch. | Enforcement at a limit across handoff is unverified for this workload | Check one cumulative build stop and its final counters under a reviewed budget. |
 | Cleanup through owner loss | The Rust guard stopped CPU, wall and memory cases around `Started` | Go loss during a phase remains open | Account for one authorized fixed Go loss through guard exit, process and resource cleanup, and two cold reads. |
-| Output fit | The fixed run cap was 256 B. Sweep names and envelope alone take 434 B. | No reviewed limit for complete replies | Size a complete bounded reply against the chosen declaration and retain an over-limit negative control. |
+| Output fit | [Offline sizing](#size-a-complete-reply) covers both assigned suites. Simulated exact fit and one-byte overrun replay independently. | Live policy selection and enforcement remain open. The fixed ARM64 Go observation keeps its 256 B limit. | Review the proposed live cap and prove enforcement and truncation reporting under separate approval. |
 | Explicit live consent | Atomic single-use simulation, no real starts | No live grant or released backend | After review, present exact bytes, runner, limits and maximum work for a fresh decision. |
 
-**Next product decision.** Choose a bounded size for a complete
-`quantities_v1` response. Review an offline example with every required
-name, state, quantity, unit and citation, plus a one-byte-over refusal.
-The 434-byte names-only floor cannot establish fit. Keep runtime limits
-unchanged pending that decision. Broader runtime research stays with
+**Still on hold.** The 4,096-byte example sets no live policy. Execution
+needs reviewed visibility, whole-phase enforcement, owner-loss cleanup
+and fresh consent. Broader runtime research stays with
 [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77). It grants
 no permission to start [Sweep #76](https://github.com/mess-hq/ShallowThought/issues/76).
 

@@ -94,6 +94,12 @@ impl Evidence {
         )
     }
 
+    /// Recompute from the frozen inputs even if today's catalog is absent.
+    #[cfg(test)]
+    pub fn reply_bytes(&self) -> Option<u64> {
+        self.controls.reply_bytes()
+    }
+
     /// Exercise a different dispatch order before showing an assignment.
     /// The trial IDs and both input and answer digests move together.
     pub fn reverse_trials(mut self) -> Result<Self, Error> {

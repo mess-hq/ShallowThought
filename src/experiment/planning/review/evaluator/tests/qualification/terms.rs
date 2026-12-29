@@ -1,5 +1,6 @@
 //! The terminal is a scripted participant, separate from the owner.
 
+use super::super::super::render::grouped;
 use super::*;
 
 impl Terms {
@@ -30,6 +31,7 @@ impl Terms {
     fn summary(&self, sha256: &str) -> String {
         let pins = &self.assignment.pins;
         let max = &self.budget;
+        let stdout = max.stdout.as_ref().unwrap();
         let basis = &self.basis;
         let catalog =
             crate::experiment::reviewed_controls::matching(&self.plan_content_sha256).unwrap();
@@ -63,6 +65,13 @@ impl Terms {
                 serde_json::to_string(&pins.build).unwrap()
             ),
             format!("Trial limits {}", serde_json::to_string(&pins.run).unwrap()),
+            format!(
+                "Stdout       {} · {} B required · {} B effective cap per trial · {} B maximum across trials · no transfers",
+                stdout.rule,
+                grouped(stdout.required),
+                grouped(stdout.effective),
+                grouped(stdout.maximum)
+            ),
             format!(
                 "Deadline     {} ms on the simulation clock · {} retries",
                 max.deadline_ms, max.retries

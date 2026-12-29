@@ -397,10 +397,20 @@ the same plan. Identical source needs a distinct local decision. The
 simulation consumes that same binding. Assignment grants no execution.
 Generated control proposals keep their independent review and retry rules.
 
+**Size a complete evaluator reply (ST.2j.2g).** For a current verified
+assignment, [`evaluator checks`](docs/questions.md#assign-reviewed-checks)
+shows the stdout needed per trial for compact JSON with a final newline.
+Sweep needs 1,983 bytes and reversal needs 293. The [offline calculation](docs/providers.md#size-a-complete-reply)
+uses the declaration and each input's observation IDs. **SIMULATION ONLY.**
+Preview and admission require enough room. The [boundary checks](docs/providers.md#simulate-qualification-offline)
+distinguish a wrong answer at exact fit from an incomplete capture of a
+matching reply. A one-byte shortfall spends nothing. The 4,096-byte
+example leaves the fixed ARM64 Go observation and its limits unchanged.
+
 **Still open.** The [first real qualification](docs/providers.md#what-blocks-the-first-real-qualification)
-needs a reviewed execution boundary, enforcement and cleanup through owner
-loss, a fitting output budget and fresh consent. Decide the complete reply
-size offline next, including quantities and citations.
+needs reviewed file and process visibility, a live output policy, actual
+enforcement of stream and whole-phase limits, cleanup through owner loss
+and fresh consent.
 The demonstrations above leave repeatability, pressure and Go owner
 loss unverified. [ISO.0b](https://github.com/mess-hq/ShallowThought/issues/101)
 and [ISO.0c](https://github.com/mess-hq/ShallowThought/issues/102) stay

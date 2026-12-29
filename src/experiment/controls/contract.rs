@@ -2,6 +2,7 @@
 //! refused as a whole. Shape alone never says that an answer is right.
 
 mod derived;
+mod sizing;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::experiment::{escape::diagnostic, evaluate::Object};
 
 pub(in crate::experiment) use derived::{Derived, admit_answers};
+pub(super) use sizing::compact_v1;
 
 const VERSION: u32 = 1;
 
@@ -179,7 +181,7 @@ struct Unit {
     unit: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Response {
     version: u32,
@@ -201,7 +203,7 @@ struct SharedCheck {
 }
 
 /// One check as written, before its references and units are admitted.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Check {
     name: String,
@@ -283,7 +285,7 @@ impl Check {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Quantity {
     name: String,

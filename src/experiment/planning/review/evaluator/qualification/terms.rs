@@ -5,17 +5,19 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Association, Basis, Digests, Failure, Result, Review, Selection, Signals, digest, events, hash,
-    require, storage,
+    Association, Basis, Digests, Failure, Obstacle, Result, Review, Selection, Signals, digest,
+    events, hash, require, storage,
 };
 use crate::experiment::{
-    controls::{Evidence, Format, Index},
+    controls::{Evidence, Format, Index, Pins},
+    execution::STREAM_CAP,
     planning::{Grant, review::slot_free},
     store,
 };
 
-const LEGACY: &str = "simulated-qualification-v1";
-pub(super) const PURPOSE: &str = "simulated-qualification-v2";
+const V1: &str = "simulated-qualification-v1";
+const V2: &str = "simulated-qualification-v2";
+const PURPOSE: &str = "simulated-qualification-v3";
 
 impl Association {
     /// Drop the snapshot before asking for consent. Waiting for the human
@@ -113,6 +115,7 @@ impl Selection<'_> {
             budget: Budget {
                 builds: 1,
                 trials: self.cases,
+                stdout: Some(self.stdout.clone()),
                 model_calls: 0,
                 project_operations: 0,
                 deadline_ms: self.policy.deadline_ms,
@@ -146,11 +149,52 @@ impl Selection<'_> {
     }
 }
 
+/// The pinned allowance stays in the assignment. Only the smaller of the
+/// run allowance and the record reader's ceiling is available to each trial.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(in super::super) struct Stdout {
+    pub rule: String,
+    pub required: u64,
+    pub effective: u64,
+    pub maximum: u64,
+}
+
+impl Stdout {
+    pub(in super::super) fn fit(
+        required: Option<u64>,
+        pins: &Pins,
+        trials: usize,
+    ) -> std::result::Result<Self, Obstacle> {
+        let required = required.ok_or(Obstacle::Sizing)?;
+        let effective = pins.run.stdout_bytes.get().min(STREAM_CAP);
+
+        if effective < required {
+            return Err(Obstacle::Output {
+                required,
+                effective,
+                shortfall: required - effective,
+            });
+        }
+
+        let trials = u64::try_from(trials).map_err(|_| Obstacle::Sizing)?;
+        Ok(Self {
+            rule: "compact-json-lf-v1".into(),
+            required,
+            effective,
+            maximum: effective.checked_mul(trials).ok_or(Obstacle::Sizing)?,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct Budget {
     pub builds: usize,
     pub trials: usize,
+    // Spent v1 and v2 grants have no sizing terms. Preserve their hashes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<Stdout>,
     pub model_calls: usize,
     pub project_operations: usize,
     /// Absolute on the injected clock. Waiting at the prompt costs time.
@@ -191,9 +235,13 @@ pub(in super::super) struct Terms {
 
 impl Terms {
     fn supported(&self) -> bool {
-        match (self.purpose.as_str(), &self.assignment_id) {
-            (LEGACY, None) => true,
-            (PURPOSE, Some(id)) => id
+        match (
+            self.purpose.as_str(),
+            &self.assignment_id,
+            &self.budget.stdout,
+        ) {
+            (V1, None, None) => true,
+            (V2, Some(id), None) | (PURPOSE, Some(id), Some(_)) => id
                 .strip_prefix("assignment-")
                 .is_some_and(|sha| crate::experiment::planning::hex(sha, 64)),
             _ => false,
@@ -219,6 +267,10 @@ impl Terms {
             && program.source_sha256 == self.draft.source_sha256
             && budget.builds == 1
             && budget.trials == program.runs.len()
+            && budget.stdout.as_ref().is_none_or(|recorded| {
+                Stdout::fit(evidence.reply_bytes(), &index.pins, program.runs.len())
+                    .is_ok_and(|derived| derived == *recorded)
+            })
             && budget.model_calls == 0
             && budget.retries == 0
             && budget.project_operations == 0)

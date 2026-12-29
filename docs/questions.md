@@ -788,6 +788,7 @@ You choose no cases, compare no digests and enter no confirmation code.
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
 Assigned     17 synthetic cases · reviewed catalog v1 · this submission
+Reply size   Allow 1,983 bytes of stdout per trial for compact JSON with a final newline.
 Challenge    Duplicate scans can invalidate a pair even when the last scan succeeded.
 Needed       1 build and up to 17 trials · fresh processes · separate grant.
 Still open   The collector must establish matched sampling conditions. Keep tuning on hold.
@@ -798,8 +799,15 @@ This read    No grant issued · 0 builds · 0 trials · 0 model calls
 Next         Type evaluator 1 history for the assignment, approval and author request.
 ```
 
-If the catalog is missing or unusable, install the reviewed copy in the
-private home and repeat the action. The draft stays unchanged. If another
+**Reply size** appears only for a verified current assignment. It covers
+one complete compact UTF-8 JSON response, including every check, all
+permitted citations and amounts, and a final newline. List reversal needs
+293 bytes per trial. Extra spaces or different escapes can take more.
+This number describes the [room needed](providers.md#size-a-complete-reply).
+The release has no runner or execution grant.
+
+If the catalog is missing or unusable, follow the [setup note](../examples/planning/evaluator-92/#assign-the-cases)
+in the same private home and repeat the action. The draft stays unchanged. If another
 terminal changed the target, inspect the latest draft first. Repeating a
 saved assignment needs only the private database and the same release.
 `evaluator 1 history` identifies the preparation, approval, assignment and

@@ -16,6 +16,7 @@ from terminal import Lab, Window, sha
 from test_methodology import confirm
 
 ASSIGNED = "Assigned     17 synthetic cases · reviewed catalog v1 · this submission"
+REPLY = "Reply size   Allow 1,983 bytes of stdout per trial for compact JSON with a final newline."
 UNASSIGNED = "No trusted private assignment for this submission"
 HISTORICAL = "Historical   17 synthetic cases · reviewed catalog v1 · this submission"
 TABLES = {"check_catalogs", "evaluator_assignments", "assignment_links"}
@@ -104,7 +105,7 @@ def screen(text):
     return text.split("\n\nLocal ·", 1)[0].split("\n", 1)[1].strip()
 
 
-def cold(lab, proposal, displayed, record, identity, emit):
+def cold(lab, proposal, displayed, record, identity, emit, cases=17):
     """Two fresh processes with just the executable and a read-only private copy."""
     home, only = lab.base / "cold", lab.bin / "only"
     home.mkdir(mode=0o700)
@@ -123,14 +124,14 @@ def cold(lab, proposal, displayed, record, identity, emit):
         try:
             for command in ("evaluator checks", "evaluator 1 checks", "evaluator checks 1",
                             "assign checks"):
-                assert screen(back.enter(command, ASSIGNED)) == displayed
+                assert screen(back.enter(command, f"Assigned     {cases} synthetic cases")) == displayed
             check_history(back.enter("evaluator 1 history", identity), record)
             back.enter("qualify", "Use a verb from the menu")
             back.enter("evaluator qualify", "Use evaluator, optionally")
         finally:
             back.close()
         assert list(home.iterdir()) == [database] and database.read_bytes() == before
-        emit(f"Cold read {number} · 1 assignment · 17 cases · database unchanged · no new work")
+        emit(f"Cold read {number} · 1 assignment · {cases} cases · database unchanged · no new work")
 
 
 def refusals(lab, window, catalog, original):
@@ -152,7 +153,7 @@ def refusals(lab, window, catalog, original):
         checksum.write_text(sha(canonical(data)))
         view = window.enter("assign checks", "Reviewed catalog v1 missing or unusable")
         assert "private-marker" not in view and str(lab.base) not in view
-        assert UNASSIGNED in view and lab.database.read_bytes() == before
+        assert UNASSIGNED in view and "Reply size" not in view and lab.database.read_bytes() == before
         diagnostics.append(view)
     checksum.unlink()
     catalog.write_bytes(original)
@@ -168,6 +169,7 @@ def demonstrate(lab, emit=lambda _: None):
     window = lab.open(lab.empty, ("--review", proposal))
     before = screen(window.enter("evaluator checks", UNASSIGNED))
     assert "Type assign checks" in before and FREE_READ in before
+    assert "Reply size" not in before
     emit("› evaluator checks\n\n" + before)
     initial = lab.database.read_bytes()
     spent, tables = activity(lab), existing(lab)
@@ -179,6 +181,7 @@ def demonstrate(lab, emit=lambda _: None):
     diagnostics = refusals(lab, window, catalog, data)
     after = screen(window.enter("assign checks", ASSIGNED))
     assert UNASSIGNED not in after and FREE_READ in after
+    assert after.count("Reply size") == 1 and REPLY in after
     assert "No reviewed execution path" in after and "1 possible authoring call" in after
     assert "your requested evaluator review" in after and "matched sampling conditions" in after
     emit("› assign checks\n\n" + after)
@@ -200,7 +203,7 @@ def demonstrate(lab, emit=lambda _: None):
     interactive.enter(proposal, "Plan v2 · approved")
     confirm(interactive, "withdraw")
     withdrawn = interactive.enter("evaluator 1 checks", HISTORICAL)
-    assert "its approval was withdrawn" in withdrawn
+    assert "its approval was withdrawn" in withdrawn and "Reply size" not in withdrawn
     interactive.enter("assign checks", "Assignment unavailable")
     confirm(interactive)
     assert activity(lab) == spent
@@ -215,13 +218,16 @@ def demonstrate(lab, emit=lambda _: None):
     assert first["draft"]["submission_sha256"] != second["draft"]["submission_sha256"]
     assert first["inputs"]["stdin_sha256"] == second["inputs"]["stdin_sha256"]
     new = interactive.enter("evaluator checks", UNASSIGNED)
-    assert "Draft 2" in new and ASSIGNED not in new
+    assert "Draft 2" in new and ASSIGNED not in new and "Reply size" not in new
     spent, tables = activity(lab), existing(lab)
     catalog.write_bytes(data)
     stale.enter("assign checks", "assignment target changed")
     stale.close()
     assert verify(lab, data, [first]) == [one]
-    interactive.enter("assign checks", ASSIGNED)
+    assigned = screen(interactive.enter("assign checks", ASSIGNED))
+    assert REPLY in assigned
+    for command in ("evaluator checks", "evaluator 2 checks", "evaluator checks 2"):
+        assert screen(interactive.enter(command, ASSIGNED)) == assigned
     assert existing(lab) == tables and activity(lab) == spent
     ids = verify(lab, data, [first, second])
     assert ids[0] == one
@@ -234,6 +240,7 @@ def demonstrate(lab, emit=lambda _: None):
         check_history(details, record)
         view = interactive.enter(f"evaluator checks {n}", HISTORICAL if n == 1 else ASSIGNED)
         assert FREE_READ in view and ("a later decision replaced it" in view) == (n == 1)
+        assert view.count("Reply size") == int(n == 2)
         checks.extend([view, details])
         emit(f"Draft {n} · {standing} · {identity[:23]}… · {record['basis']['decision'][:21]}…")
     assert activity(lab) == spent

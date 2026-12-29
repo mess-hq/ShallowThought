@@ -246,7 +246,17 @@ fn assert_scope(screen: &str, consent: &Consent, cases: usize) {
     assert_eq!(terms.budget.trials, cases);
     assert_eq!(terms.author_grant.name, "evaluator-author-v2");
     assert_eq!(terms.rule, "evaluator-controls-v3");
-    assert_eq!(terms.purpose, "simulated-qualification-v2");
+    assert_eq!(terms.purpose, "simulated-qualification-v3");
+
+    let expected = match cases {
+        17 => "1,983 B required · 4,096 B effective cap per trial · 69,632 B maximum",
+        5 => "293 B required · 4,096 B effective cap per trial · 20,480 B maximum",
+        _ => panic!("unexpected suite"),
+    };
+
+    assert!(screen.contains(&format!(
+        "compact-json-lf-v1 · {expected} across trials · no transfers"
+    )));
     assert!(!screen.contains("package main"));
 }
 

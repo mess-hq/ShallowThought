@@ -3,6 +3,7 @@
 
 mod history;
 mod shared;
+pub(super) mod sizing;
 
 use serde_json::{Value, json};
 

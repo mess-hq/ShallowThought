@@ -123,6 +123,12 @@ both reviewed suites and no evaluator source, replies or verdicts.
 Maintainers can independently check the package against the original pins
 with `cargo test --locked --offline --lib catalog_v1_matches_the_reviewed_file_and_suite_pins`.
 
+**If setup fails because an unusable external `checks-v1.json` already
+exists**, the installer refuses to overwrite it. Preserve it under a
+different unused name in the same private home, leave `drafts.sqlite3`
+untouched and rerun the command there. This stages the reviewed file
+for assignment. It cannot repair damaged evidence inside the database.
+
 In the same proposal review, type **`assign checks`**. This one local
 action needs no answer writing, case selection, digest comparison or
 second approval. The [full screen](../../../docs/questions.md#assign-reviewed-checks)
@@ -132,6 +138,7 @@ also shows the earlier possible author charge and requested review.
 › assign checks
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Assigned     17 synthetic cases · reviewed catalog v1 · this submission
+Reply size   Allow 1,983 bytes of stdout per trial for compact JSON with a final newline.
 Blocked      No reviewed execution path for this saved draft.
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
 Cold read 1 · 1 assignment · 17 cases · database unchanged · no new work
@@ -233,6 +240,8 @@ With locked crates cached, run from the repository root.
 
 ```sh
 cargo test --offline --locked --lib simulated_sweep -- --nocapture --test-threads 1
+cargo test --offline --locked --lib controls::tests::sizing -- --nocapture
+cargo test --offline --locked --lib qualification::stdout -- --nocapture --test-threads 1
 cargo test --offline --locked --lib sweep_stdout -- --nocapture
 ```
 
@@ -246,12 +255,23 @@ slot. Loss just before publication leaves 18 receipts and no verdict.
 **Output budget.** The [fixed ARM64 example](../../isolated-runner/go-fixture.md#what-the-reviewer-selects)
 allowed 256 bytes on each run stream. Compact JSON containing only the
 version, checks array and 13 required names already takes **434 bytes**.
-An otherwise admissible simulation with that stdout cap stops before
-confirmation, consuming zero grants, reservations or attempts. The 17
-[archived corrected replies](../../evaluator-controls/recorded/sweep.json)
-span 1,223–1,491 bytes including their final newlines. These historical
-observations give no maximum. The positive simulations keep their
-existing 4,096-byte cap. Neither cap is a live Sweep policy.
+The 17 [archived corrected replies](../../evaluator-controls/recorded/sweep.json)
+span 1,223–1,491 bytes including their final newlines, one byte more
+than the compact matching examples without LF.
+
+The [complete reply calculation](../../../docs/providers.md#size-a-complete-reply)
+also allows every check to cite every observation in its trial, even when
+doing so would be wrong. It includes the larger legal state and quantity
+representation for each check. Two independently serialized replies reach
+**1,983 bytes** including LF. Both parse and fail on their answers.
+
+**SIMULATION ONLY.** A cap of 1,982 bytes stops before confirmation with
+zero grants or dispatches. At 4,096 bytes each trial has 2,113 bytes to
+spare. A matching reply padded to the cap passes. Retaining one extra
+space invalidates the receipt and holds the slot. Reporting truncation
+at the cap instead leaves that trial incomplete, even with the very same
+matching prefix. The 256-byte historical limit and 4,096-byte simulation
+remain separate from any live policy.
 
 Each preparation uses five scripted planning and correction calls and
 one scripted author call. Qualification uses zero model calls, retries

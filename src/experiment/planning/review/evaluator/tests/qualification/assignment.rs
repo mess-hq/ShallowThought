@@ -80,18 +80,21 @@ fn a_spent_v1_simulation_replays_without_an_assignment_and_cannot_be_reissued() 
     let terms = &mut state.consent.terms;
     terms.purpose = "simulated-qualification-v1".into();
     terms.assignment_id = None;
+    terms.budget.stdout = None;
     assert!(
         serde_json::to_value(&terms)
             .unwrap()
             .get("assignment_id")
             .is_none()
     );
-    state.consent.sha256 = hash(terms).unwrap();
-    let legacy = Confirmation::confirmed(terms.clone(), state.consent.sha256.clone());
-    let claim = hash(&(&state.owner, state.admitted_ms, &state.consent.sha256)).unwrap();
-    integrity::write_state(&home, &state);
-    db.execute("UPDATE reservations SET claim_sha256=?", [&claim])
-        .unwrap();
+    assert!(
+        serde_json::to_value(&terms.budget)
+            .unwrap()
+            .get("stdout")
+            .is_none()
+    );
+    save_claim(&home, &mut state);
+    let legacy = Confirmation::confirmed(state.consent.terms.clone(), state.consent.sha256.clone());
     db.execute_batch(
         "DROP TABLE assignment_links; DROP TABLE evaluator_assignments; DROP TABLE check_catalogs;",
     )
@@ -116,4 +119,116 @@ fn a_spent_v1_simulation_replays_without_an_assignment_and_cannot_be_reissued() 
     assert!(owner.admit(&legacy).is_err());
     assert_eq!(home.counts(), (1, 6, 0));
     assert_eq!(double.calls.len(), 6);
+}
+
+// Model a spent v2 grant in a disposable journal. The original five clean
+// replies really fit 256 bytes, even though a fresh preview must refuse it.
+#[test]
+fn v2_replays_under_its_original_limit_and_cannot_supply_fresh_authority() {
+    use crate::experiment::execution::{Phase, Record as Capture};
+
+    let mut home = Home::new(CORRECTED);
+    let mut double = simulated_runner();
+    let ticket = integrity::settled(&home, &home.owner(), &mut double);
+    let db = home.lab.db();
+    let mut state = State::load(&db, &ticket.preparation, &ticket.id).unwrap();
+    let terms = &mut state.consent.terms;
+    terms.purpose = "simulated-qualification-v2".into();
+    terms.budget.stdout = None;
+    assert!(
+        serde_json::to_value(&terms.budget)
+            .unwrap()
+            .get("stdout")
+            .is_none()
+    );
+    let original = serde_json::to_string(&terms.assignment).unwrap();
+    let limit = std::num::NonZeroU64::new(256).unwrap();
+    terms.assignment.pins.run.stdout_bytes = limit;
+    state.manifest = state.manifest.replacen(
+        &original,
+        &serde_json::to_string(&terms.assignment).unwrap(),
+        1,
+    );
+    terms.manifest_sha256 = digest(state.manifest.as_bytes());
+    let frozen = controls::Evidence::from_frozen(&state.manifest).unwrap();
+    let mut intents = state.intents.iter_mut();
+    let (bundle, _) = frozen
+        .submit(&mut controls::Ledger::default(), |request, _| {
+            let intent = intents.next().unwrap();
+            assert_eq!(intent.attempt, request.attempt);
+            let receipt = intent.receipt.as_mut().unwrap();
+            let mut capture = Capture::decode(receipt.raw.as_bytes()).unwrap();
+
+            if capture.phase == Phase::Run {
+                capture.limits.stdout_bytes = limit;
+                receipt.raw = serde_json::to_string(&capture).unwrap();
+            }
+
+            Ok::<_, controls::Error>(receipt.raw.as_bytes().to_vec())
+        })
+        .unwrap();
+    state.end = Some(End::Published {
+        bundle_sha256: digest(&bundle),
+    });
+    db.execute("UPDATE simulations SET bundle=?", [&bundle])
+        .unwrap();
+    save_claim(&home, &mut state);
+    let legacy = Confirmation::confirmed(state.consent.terms.clone(), state.consent.sha256.clone());
+    let saved = home.lab.saved();
+    home.trust.policy.as_mut().unwrap().pins.run.stdout_bytes = limit;
+    let cold = proof::copy(&home);
+
+    for _ in 0..2 {
+        let read = reopen(cold.path(), &ticket.preparation, &ticket.id).unwrap();
+        assert_eq!(read.state.consent, legacy.record);
+        assert!(read.report().contains("5/5 · PASSED"));
+        assert!(matches!(
+            home.preview(),
+            Err(Failure::Blocked(Obstacle::Output { effective: 256, .. }))
+        ));
+    }
+
+    home.trust.policy.as_mut().unwrap().pins = double::pins();
+    let next = home.preview().unwrap();
+    assert_eq!(next.previous, Some(hash(&state).unwrap()));
+    assert_eq!(next.purpose, "simulated-qualification-v3");
+    assert!(home.owner().admit(&legacy).is_err());
+    assert_eq!(home.lab.saved(), saved);
+    assert_eq!(home.counts(), (1, 6, 0));
+    assert_eq!(double.calls.len(), 6);
+}
+
+#[test]
+fn a_rehashed_stdout_budget_must_still_match_the_frozen_inputs() {
+    let home = Home::new(CORRECTED);
+    let mut double = simulated_runner();
+    let ticket = integrity::settled(&home, &home.owner(), &mut double);
+    let db = home.lab.db();
+    let mut state = State::load(&db, &ticket.preparation, &ticket.id).unwrap();
+    state.consent.terms.budget.stdout.as_mut().unwrap().required -= 1;
+    save_claim(&home, &mut state);
+    let cold = proof::copy(&home);
+
+    for _ in 0..2 {
+        assert!(matches!(
+            reopen(cold.path(), &ticket.preparation, &ticket.id),
+            Err(Failure::Refused("manifest does not match preview"))
+        ));
+        assert!(home.preview().is_err());
+        assert_eq!(home.counts(), (1, 6, 0));
+        assert_eq!(double.calls.len(), 6);
+    }
+}
+
+fn save_claim(home: &Home, state: &mut State) {
+    state.consent.sha256 = hash(&state.consent.terms).unwrap();
+    let claim = hash(&(&state.owner, state.admitted_ms, &state.consent.sha256)).unwrap();
+    integrity::write_state(home, state);
+    assert_eq!(
+        home.lab
+            .db()
+            .execute("UPDATE reservations SET claim_sha256=?", [&claim])
+            .unwrap(),
+        6
+    );
 }

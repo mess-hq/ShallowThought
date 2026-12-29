@@ -210,6 +210,8 @@ class Separation(Case):
             refused = back.enter("assign checks", "Generated controls are proposals")
             self.assertIn(GOOD, refused)
             self.assertNotIn("Assigned     ", refused)
+            self.assertNotIn("Reply size", refused)
+            self.assertNotIn("Reply size", back.enter("evaluator checks", GOOD))
             case = self.private(back).split("record-01 · author case reordered\n")[1]
             first = case.split("record-02 · author case")[0]
             for text in ("sequence · author holds · 3 IDs", "sequence · reviewer holds · 3 IDs",

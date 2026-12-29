@@ -2,7 +2,6 @@
 //! journals. Only test data is copied. The source never leaves the reply.
 
 use std::fs;
-use std::num::NonZeroU64;
 
 use super::*;
 use crate::experiment::{
@@ -258,48 +257,4 @@ pub(super) fn assert_result(read: &replay::Reading, name: &str) {
             .unwrap_or_else(|| panic!("missing {marker} in {text}"))
             .1;
     }
-}
-
-#[test]
-fn simulated_sweep_stdout_refuses_the_fixture_cap_before_confirmation() {
-    let mut home = home(CORRECTED);
-    let mut double = runner();
-    let mut prompts = 0;
-    let path = home.lab.home.join("drafts.sqlite3");
-    let before = fs::read(&path).unwrap();
-    let preview = home.preview().unwrap();
-    assert_eq!(preview.assignment.pins.run.stdout_bytes.get(), 4096);
-    assert_eq!(preview.budget.trials, 17);
-    let minimum = controls::stdout_floor(SWEEP.public.declaration, &preview.format).unwrap();
-    assert_eq!(minimum, 434);
-
-    for cap in [256, minimum - 1] {
-        home.trust.policy.as_mut().unwrap().pins.run.stdout_bytes = NonZeroU64::new(cap).unwrap();
-        let attempt = home.preview().and_then(|terms| {
-            let (answer, _) = terms.confirm(&home, &["4824821"], || prompts += 1);
-            let owner = home.owner();
-            let ticket = owner.admit(&answer.unwrap())?;
-            owner.drive(&ticket, &mut double, |_| Ok(()))
-        });
-        let error = attempt.unwrap_err();
-        assert!(matches!(&error, Failure::Blocked(obstacle)
-            if *obstacle == Obstacle::Output { minimum, cap }));
-        assert_eq!(prompts, 0);
-        assert!(double.calls.is_empty());
-        assert_eq!(home.counts(), (0, 0, 0));
-        assert!(idle(&home.lab.db()).unwrap());
-        assert_eq!(fs::read(&path).unwrap(), before);
-        println!("SIMULATION ONLY · {error} · 0 prompts, grants, reservations or dispatches");
-    }
-
-    // The envelope omits all values and citations. Fitting it establishes
-    // neither that a complete reply fits nor that a grant has been issued.
-    home.trust.policy.as_mut().unwrap().pins.run.stdout_bytes = NonZeroU64::new(minimum).unwrap();
-    assert!(home.preview().is_ok());
-    home.trust.policy.as_ref().unwrap().revoke();
-    assert!(matches!(
-        home.preview(),
-        Err(Failure::Blocked(Obstacle::Unavailable))
-    ));
-    assert_eq!(home.counts(), (0, 0, 0));
 }
