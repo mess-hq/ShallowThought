@@ -23,7 +23,7 @@ use super::{Applied, Build, Exit, MemoryEvents, Readings, Sample};
 use crate::experiment::execution::{Mode, valid_hash};
 use crate::experiment::process::isolated::toolchain::{self, file_sha256};
 use budget::*;
-use capture::{Capture, drain};
+use capture::{Capture, OutputRequest, drain};
 use drive::{Guard, Host, claim, save};
 use fixture::*;
 use phase::*;

@@ -78,10 +78,7 @@ impl Lab<'_> {
         });
 
         if let Some(trip) = trip {
-            let row = trial.row()?;
-            row.stop = Some(trip.reason);
-            row.intervention = trip.reading;
-            row.kill_sent = Some(trip.sent);
+            trial.row()?.watchdog(trip.reason, trip.reading, trip.sent);
         }
 
         let final_reading = surface.sample(start);
@@ -269,8 +266,7 @@ fn finish(
     let interrupted = matches!(
         row.stop,
         Some(Stop::Counters | Stop::Owner | Stop::Persistence)
-    ) || (fixture == Fixture::Output
-        && row.steps.iter().any(|s| s.started && s.capture.is_none()));
+    ) || !row.captured(fixture);
     boundary.remove(|| row.leaf_removed = true)?;
     row.unmounted = true;
     row.tree_removed = true;

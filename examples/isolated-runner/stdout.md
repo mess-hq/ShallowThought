@@ -136,9 +136,9 @@ python3 -IB examples/isolated-runner/go_recovery.py pin "$mac"
 ## Verify independently
 
 Pin the original console digest on the Mac **before transfer**.
-Follow [read-only recovery](go-fixture.md#recover-from-a-fresh-bash-shell)
-and [backup and shutdown](go-fixture.md#verify-a-backup-independently-of-the-outcome)
-unchanged. Confirm the writers have stopped, inspect the journal, check
+Use the [read-only recovery commands](go-fixture.md#recover-from-a-fresh-bash-shell)
+and [backup and shutdown commands](go-fixture.md#verify-a-backup-independently-of-the-outcome).
+Confirm the writers have stopped, inspect the journal, check
 cleanup independently and run the backup helper. It checks the spent
 marker, selection, copied SQLite facts and two cold guest reads against
 one Mac read byte for byte. Keep raw evidence private.

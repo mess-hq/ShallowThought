@@ -55,9 +55,17 @@ fn attach(streams: &mut Streams) -> Result<(io::PipeWriter, io::PipeWriter)> {
     Ok((nonblocking(Some(out))?, nonblocking(Some(err))?))
 }
 
-pub(super) fn empty(row: &mut Row, streams: &mut Streams) -> Result<()> {
+pub(super) fn closed(
+    row: &mut Row,
+    streams: &mut Streams,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<()> {
     let mark = streams.mark();
-    drop(attach(streams)?);
+    let (mut out, mut err) = attach(streams)?;
+    write(streams, &mut out, stdout)?;
+    write(streams, &mut err, stderr)?;
+    drop((out, err));
     drain(row, Fixture::Output, streams, mark, GRACE)
 }
 
@@ -75,10 +83,7 @@ pub(super) fn run(
     let mut file = fs::File::create_new(&scratch)?;
     let initial = file.metadata()?.len();
     let mut message = format!("scratch held {initial} bytes").into_bytes();
-    let n = serde_json::from_str::<Value>(input)?["n"]
-        .as_i64()
-        .ok_or(Error::Damaged)?;
-    let (feed, reply) = script(n, double)?;
+    let (feed, reply, bytes) = scripted(input, double)?;
 
     if reply == Reply::Stderr {
         message.resize(257, b'!');
@@ -92,11 +97,10 @@ pub(super) fn run(
     reading.usage.scratch_used += PAGE;
     let row = host.row()?;
     row.step()?.product = Some(product);
-    let bytes = answer(n, reply);
     send(streams, &mut out, &bytes, feed)?;
     drop(out);
 
-    if double == Double::MissingEof && n == 2 {
+    if double == Double::MissingEof && input == Fixture::Output.controls()[1].1 {
         row.step()?.reaped = Some(Exit::Code(0));
         // The stderr writer is still held. No amount of perfect stdout
         // makes this an accounted attempt.
@@ -112,8 +116,7 @@ pub(super) fn run(
         let mut at = row.step()?.released.clone().ok_or(Error::Damaged)?;
         at.logical = reading.logical;
         at.usage.scratch_used = reading.usage.scratch_used;
-        row.intervention = Some(at);
-        row.kill_sent = Some(true);
+        row.output_request = Some(OutputRequest { at, sent: true });
         if feed == Feed::ExitRace {
             Exit::Code(0)
         } else {
@@ -127,6 +130,14 @@ pub(super) fn run(
     drain(row, Fixture::Output, streams, mark, GRACE)?;
     row.step()?.after = Some(reading.clone());
     Ok(())
+}
+
+pub(in super::super) fn scripted(input: &str, double: Double) -> Result<(Feed, Reply, Vec<u8>)> {
+    let n = serde_json::from_str::<Value>(input)?["n"]
+        .as_i64()
+        .ok_or(Error::Damaged)?;
+    let (feed, reply) = script(n, double)?;
+    Ok((feed, reply, answer(n, reply)))
 }
 
 fn script(n: i64, double: Double) -> Result<(Feed, Reply)> {

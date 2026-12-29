@@ -118,10 +118,7 @@ impl Rig {
         });
 
         if let Some(trip) = trip {
-            let row = trial.row()?;
-            row.stop = Some(trip.reason);
-            row.kill_sent = Some(trip.sent);
-            row.intervention = trip.reading;
+            trial.row()?.watchdog(trip.reason, trip.reading, trip.sent);
         }
 
         if matches!(self.leaf.cut, Cut::Save | Cut::ReleaseSave) {

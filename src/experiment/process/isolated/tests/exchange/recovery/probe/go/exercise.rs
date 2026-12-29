@@ -5,7 +5,7 @@ mod pipes;
 
 use super::*;
 use crate::experiment::process::isolated::streams::Streams;
-pub(super) use pipes::{Feed, Reply, check_output};
+pub(super) use pipes::{Feed, Reply, check_output, scripted};
 
 // Distinguish the inert products from the tools and each other.
 pub(super) const OBJECT: &[u8] = &[0x41; 128];
@@ -124,6 +124,7 @@ pub(super) fn capture_for(dir: &Path, fixture: Fixture, double: Double) -> Resul
 pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) -> Result<()> {
     let index = host.guard.rows.len() - 1;
     let policy = &host.guard.plan.candidate.policy;
+    let output = policy.fixture() == Fixture::Output;
     let applied = policy.applied(index);
     let since_us = index as u64 * 200_000;
     let budget = Budget::new(policy, index, since_us);
@@ -185,14 +186,25 @@ pub(super) fn attempt(host: &mut Host<'_>, input: Option<&str>, double: Double) 
             row.kill_sent = Some(true);
             row.step()?.reaped = Some(Exit::Signal(9));
             row.step()?.after = Some(reading.clone());
+
+            if output {
+                pipes::closed(row, &mut streams, &[], &[])?;
+            }
+
             break;
         }
 
         if double == Double::CompilerFailed {
             let step = host.row()?.step()?;
             step.reaped = Some(Exit::Code(2));
-            step.stderr = b"compile failed".to_vec();
             step.after = Some(reading.clone());
+
+            if output {
+                pipes::closed(host.row()?, &mut streams, &[], b"compile failed")?;
+            } else {
+                step.stderr = b"compile failed".to_vec();
+            }
+
             break;
         }
 
@@ -372,11 +384,15 @@ fn product(
     } else if step.program == "link" {
         host.seal(&product)?;
     } else if matches!(double, Double::LinkerMissing | Double::LinkerSetupFailed) {
+        if output {
+            return pipes::closed(host.row()?, streams, b"compiler output", &[]);
+        }
+
         step.stdout = b"compiler output".to_vec();
     }
 
     if output {
-        pipes::empty(host.row()?, streams)?;
+        pipes::closed(host.row()?, streams, &[], &[])?;
     }
 
     Ok(())

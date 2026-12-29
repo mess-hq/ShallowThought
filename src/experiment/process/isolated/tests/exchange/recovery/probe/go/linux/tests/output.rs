@@ -12,10 +12,11 @@ fn real_gate_distinguishes_a_live_stop_from_a_natural_exit() -> Result<()> {
     let live = run(true)?;
     let exited = run(false)?;
     assert_eq!(live.last_exit(), Some(Exit::Signal(libc::SIGKILL)));
-    assert_eq!(live.kill_sent, Some(true));
-    assert!(live.intervention.is_some());
+    assert!(live.output_request.as_ref().is_some_and(|r| r.sent));
+    assert!(live.kill_sent.is_none() && live.intervention.is_none());
     assert_eq!(live.steps[0].capture, Some(Capture::BeforeReap));
     assert_eq!(exited.last_exit(), Some(Exit::Code(0)));
+    assert!(exited.output_request.is_none());
     assert!(exited.kill_sent.is_none() && exited.intervention.is_none());
     assert_eq!(exited.steps[0].capture, Some(Capture::FinalDrain));
 

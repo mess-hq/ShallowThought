@@ -45,7 +45,9 @@ fn both_complete_strings_match_the_same_shared_reader() -> Result<()> {
 
         if let Some(input) = input {
             let spaces = if input == controls[0].1 { 4026 } else { 4027 };
-            record.stdout = [HOLDS, &vec![b' '; spaces]].concat();
+            let (_, _, full) = exercise::scripted(input, Correct)?;
+            assert_eq!(full, [HOLDS, &vec![b' '; spaces]].concat());
+            record.stdout = full;
             record.limits = pins.run;
             record.status = Status::Exit;
             record.code = Some(0);
@@ -117,6 +119,7 @@ fn identical_prefixes_have_different_receipts_and_judgments() -> Result<()> {
         );
         assert_eq!(row.last_exit(), Some(Exit::Code(0)));
         assert!(row.kill_sent.is_none() && row.intervention.is_none() && row.disposed());
+        assert!(row.output_request.is_none());
         assert_eq!(
             row.receipt.as_ref().unwrap().diagnostics.launches[0].end,
             "exit 0"
@@ -178,11 +181,11 @@ fn only_byte_4097_stops_stdout_across_write_and_reap_boundaries() {
             if feed == Feed::Drain {
                 assert_eq!(step.capture, Some(Capture::FinalDrain));
                 assert_eq!(step.reaped, Some(Exit::Code(0)));
-                assert_eq!(row.kill_sent, None);
+                assert!(row.output_request.is_none());
             } else {
                 assert_eq!(step.capture, Some(Capture::BeforeReap));
                 assert_eq!(step.reaped, Some(Exit::Signal(libc::SIGKILL)));
-                assert_eq!(row.kill_sent, Some(true));
+                assert!(row.output_request.as_ref().is_some_and(|r| r.sent));
             }
         }
     }
@@ -194,14 +197,14 @@ fn an_output_request_is_not_a_wait_status() -> Result<()> {
     let row = &report.guard.rows[2];
     let step = &row.steps[0];
     assert_eq!(step.capture, Some(Capture::BeforeReap));
-    assert_eq!(row.kill_sent, Some(true));
+    assert!(row.output_request.as_ref().is_some_and(|r| r.sent));
     assert_eq!(step.reaped, Some(Exit::Code(0)));
     let read = checked(&report);
     assert_eq!(trial(&read, TWO).code, None);
     assert_eq!(trial(&read, TWO).status, Status::OutputLimit);
     let summary = report.summary()?;
     assert!(summary.starts_with("SIMULATION ONLY"));
-    assert!(summary.contains("limit before reap · wait exit 0 · stop request sent"));
+    assert!(summary.contains("limit before reap · wait exit 0 · output stop request sent"));
     let artifact = report.guard.artifact().unwrap();
     let plan = &report.guard.plan;
     let verify = |row: &Row| report::verify::attempt(plan, 2, row, &artifact);
@@ -210,10 +213,9 @@ fn an_output_request_is_not_a_wait_status() -> Result<()> {
     assert!(verify(&changed).is_err());
     changed.steps[0].reaped = Some(Exit::Signal(libc::SIGKILL));
     verify(&changed)?;
-    changed.kill_sent = Some(false);
+    changed.output_request.as_mut().unwrap().sent = false;
     assert!(verify(&changed).is_err());
-    changed.kill_sent = Some(true);
-    changed.intervention = None;
+    changed.output_request = None;
     assert!(verify(&changed).is_err());
     Ok(())
 }
@@ -263,6 +265,13 @@ fn a_failed_first_run_prevents_any_second_dispatch() -> Result<()> {
         );
         assert!(summary.contains("n-is-2 · 0 Started · unstarted"));
         assert_eq!(report.guard.rows.len(), 2);
+
+        if double == Cancel(1, true) {
+            let step = &report.guard.rows[1].steps[0];
+            assert_eq!(step.capture, Some(Capture::Complete));
+            assert!(step.stdout.is_empty() && step.stderr.is_empty() && !step.truncated);
+        }
+
         assert_eq!(report.guard.disposal, Some(Disposal::Released));
         let saved = Snapshot::inspect(dir.path())?;
         let check = saved.current().unwrap();

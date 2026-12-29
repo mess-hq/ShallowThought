@@ -78,7 +78,11 @@ impl<'a> Host<'a> {
         if result.is_err()
             && self.artifact.is_some()
             && !self.failed
-            && self.guard.rows.iter().all(Row::disposed)
+            && self
+                .guard
+                .rows
+                .iter()
+                .all(|row| row.disposed() && row.captured(self.guard.plan.fixture()))
         {
             self.persist()?;
             self.guard.disposal = Some(self.release());
@@ -245,7 +249,7 @@ impl<'a> Host<'a> {
     fn receive(&mut self) -> Result<Delivery> {
         let index = self.guard.rows.len() - 1;
         let row = &self.guard.rows[index];
-        ensure(row.disposed())?;
+        ensure(row.disposed() && row.captured(self.guard.plan.fixture()))?;
         let artifact = self.guard.artifact();
 
         if index == 0

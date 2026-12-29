@@ -494,9 +494,12 @@ A verified backup of **HOLD** remains **HOLD**. Record the observer
 status, checker, guard witness, recorded cleanup and independent cleanup
 separately. A missing prerequisite with confirmed zero starts is
 **BLOCKED**. **DEMONSTRATED** requires the complete reviewed exchange
-under the approved limits, both controls matched, four confirmed execs,
-three receipts, one artifact, successful guard and observer exits,
-confirmed cleanup and identical replays. A double remains simulated.
+under the approved limits, four confirmed execs, three receipts, one
+artifact, successful guard and observer exits, confirmed cleanup and
+identical replays. For `trial.go` both controls must match. For
+[`stdout.go`](stdout.md) the first must match and the second must be
+incomplete solely because of the observed extra stdout byte. A double
+remains simulated.
 
 Only after verified backup and independent cleanup confirmation, set
 `backup` to the new `backup-*` name printed above. Check the decision

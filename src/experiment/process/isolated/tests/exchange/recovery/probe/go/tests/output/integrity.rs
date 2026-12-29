@@ -171,6 +171,15 @@ fn a_held_stream_preserves_the_first_result_and_the_possible_charge() -> Result<
     assert!(summary.contains("n-is-1 · 4,096 B stdout retained · 0 B excess · matched"));
     assert!(summary.contains("n-is-2 · 1 Started · no receipt · charge possible"));
     assert!(!report.guard.cleaned && report.guard.disposal.is_none());
+    let step = &report.guard.rows[2].steps[0];
+    assert_eq!(step.stdout.len(), CAP);
+    assert_eq!(step.stdout, report.guard.rows[1].steps[0].stdout);
+    assert_eq!(step.stderr, SCRATCH);
+    assert_eq!((step.stdout_discarded, step.stderr_discarded), (1, 0));
+    assert!(step.truncated && step.capture.is_none());
+    assert_eq!(step.reaped, Some(Exit::Code(0)));
+    assert!(summary.contains("unconfirmed EOF · wait exit 0"));
+    assert!(summary.contains("1 B stdout / 0 B stderr"));
     let journal = fs::read(dir.join(journal::NAME))?;
 
     for _ in 0..2 {
@@ -196,9 +205,111 @@ fn a_held_stream_preserves_the_first_result_and_the_possible_charge() -> Result<
     assert!(report::verify_copy(copy.path(), &trusted).is_err());
     save(copy.path(), journal::NAME, &journal)?;
     assert_eq!(report::verify_copy(copy.path(), &trusted)?, summary);
+    let copied: Report = serde_json::from_slice(&read(&copy.path().join(FINAL))?)?;
+    assert_eq!(copied.guard.rows[2].steps[0], *step);
     assert_eq!(
         replay_file(&read(&copy.path().join(FINAL))?, &trusted)?,
         summary
     );
+    Ok(())
+}
+
+#[test]
+fn a_later_watchdog_fault_preserves_the_output_request_and_actual_wait() -> Result<()> {
+    let live = output(Output(Feed::Split, Reply::Extra));
+    let first = live.guard.rows[2].output_request.as_ref().unwrap();
+    assert!(first.sent && first.at.usage.live(44));
+    let final_reading = live.guard.rows[2].final_reading.clone();
+
+    for (reason, sample) in [(Stop::Counters, None), (Stop::Owner, final_reading)] {
+        let mut report = live.clone();
+        report.guard.rows[2].watchdog(reason, sample.clone(), false);
+        report.confirmation = Some(report.binding()?);
+        let bytes = serde_json::to_vec(&report)?;
+        let reopened: Report = serde_json::from_slice(&bytes)?;
+        let row = &reopened.guard.rows[2];
+        assert_eq!(row.output_request.as_ref(), Some(first));
+        assert_eq!(row.last_exit(), Some(Exit::Signal(libc::SIGKILL)));
+        assert_eq!(row.intervention, sample);
+        assert_eq!(row.kill_sent, Some(false));
+        assert_eq!(row.stop, Some(reason));
+        let summary = replay_file(&bytes, &digest(&bytes))?;
+        assert!(summary.starts_with("HOLD"));
+        assert!(
+            summary.contains(
+                "wait signal 9 · output stop request sent · watchdog stop request failed"
+            )
+        );
+        assert!(summary.contains(&format!("Stopped · {reason:?}")));
+
+        // Replacing only the cause cannot erase the competing intervention.
+        report.guard.rows[2].stop = Some(Stop::Output);
+        report.confirmation = Some(report.binding()?);
+        let bytes = serde_json::to_vec(&report)?;
+        assert!(replay_file(&bytes, &digest(&bytes))?.starts_with("HOLD"));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_failed_compiler_accounts_for_both_streams_before_delivery() -> Result<()> {
+    let report = output(CompilerFailed);
+    assert_eq!(report.guard.rows.len(), 1);
+    let row = &report.guard.rows[0];
+    let step = &row.steps[0];
+    assert_eq!(step.capture, Some(Capture::Complete));
+    assert!(step.stdout.is_empty() && !step.truncated);
+    assert_eq!(step.stderr, b"compile failed");
+    let record = Record::decode(row.receipt.as_ref().unwrap().raw.as_bytes()).unwrap();
+    assert_eq!(record.stderr, step.stderr);
+    assert_eq!(record.code, Some(2));
+    assert!(report.summary()?.starts_with("HOLD"));
+    Ok(())
+}
+
+#[test]
+fn missing_eof_prevents_a_receipt_and_release_even_after_cleanup() -> Result<()> {
+    for held in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let plan = exercise::selected(b"missing pipe", Fixture::Output);
+        let (mut writer, owner) = claim(dir.path(), &plan)?;
+        let mut checkpoint = |fact| writer.checkpoint(owner, fact);
+        let mut save_progress = |g: &Guard| save(dir.path(), PROGRESS, &serde_json::to_vec(g)?);
+        let mut host = Host::new(
+            dir.path(),
+            plan.clone(),
+            &mut checkpoint,
+            &mut save_progress,
+        )?;
+        let result = host.run(|host, input, _| {
+            exercise::attempt(host, input, Cancel(1, true))?;
+
+            if input.is_some() {
+                let row = host.row()?;
+                assert!(row.disposed());
+                row.step()?.capture = None;
+                host.persist()?;
+
+                if held {
+                    return Err(Error::Held);
+                }
+            }
+
+            Ok(())
+        });
+        assert!(result.is_err());
+        drop(host);
+        drop(writer);
+        let report = Report::collect(dir.path(), &plan, None)?;
+        assert_eq!(report.guard.rows.len(), 2);
+        assert!(report.guard.rows[1].receipt.is_none());
+        assert!(report.guard.disposal.is_none() && !report.guard.cleaned);
+        let summary = report.summary()?;
+        assert!(summary.starts_with("HOLD"));
+        assert!(summary.contains("n-is-1 · 1 Started · no receipt · charge possible"));
+        assert!(summary.contains("n-is-2 · 0 Started · unstarted"));
+    }
+
     Ok(())
 }

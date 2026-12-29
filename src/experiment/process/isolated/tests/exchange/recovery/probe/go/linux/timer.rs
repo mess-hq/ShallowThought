@@ -69,7 +69,7 @@ enum Action {
     Before,
     Release(i32, UnixStream, (u64, u64)),
     Drained,
-    Output,
+    Output(Sender<bool>),
     Halt(Stop),
 }
 
@@ -106,8 +106,11 @@ impl Watch {
 
     // An expected overrun must leave the watchdog supervising reaping,
     // final counters and owner loss. A failed request is a separate fault.
-    pub fn output(&self) -> Result<Reading> {
-        self.issue(Action::Output)
+    pub fn output(&self) -> Result<OutputRequest> {
+        let (report, result) = mpsc::channel();
+        let at = self.issue(Action::Output(report))?;
+        let sent = result.recv().map_err(|_| Error::Lost)?;
+        Ok(OutputRequest { at, sent })
     }
 
     pub fn halt(&self, stop: Stop) {
@@ -265,7 +268,7 @@ fn respond(
         }
         Action::Before if current.usage.empty() => return Ok(()),
         Action::Drained if current.usage.members.is_empty() => return Ok(()),
-        Action::Output => return surface.terminate().then_some(()).ok_or(Stop::Io),
+        Action::Output(result) => return result.send(surface.terminate()).map_err(|_| Stop::Io),
         _ => {}
     }
 

@@ -13,6 +13,14 @@ pub(super) enum Capture {
     FinalDrain,
 }
 
+/// The request made for output is independent of any later watchdog trip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OutputRequest {
+    pub at: Reading,
+    pub sent: bool,
+}
+
 pub(super) fn drain(
     row: &mut Row,
     fixture: Fixture,
@@ -21,13 +29,21 @@ pub(super) fn drain(
     grace: Duration,
 ) -> Result<()> {
     let early = streams.truncated();
-    streams.close(grace)?;
+    let closed = streams.close(grace);
+
+    if fixture == Fixture::Trial && closed.is_err() {
+        return closed.map_err(Into::into);
+    }
+
+    // A held pipe can still have delivered a bounded prefix and an
+    // observed excess. Preserve both without certifying EOF on error.
     let step = row.step()?;
     step.stdout = streams.stdout.bytes[mark.0..].to_vec();
     step.stderr = streams.stderr.bytes[mark.1..].to_vec();
     step.truncated = streams.truncated();
     step.stdout_discarded = streams.stdout.discarded;
     step.stderr_discarded = streams.stderr.discarded;
+    closed?;
 
     if fixture == Fixture::Output {
         step.capture = Some(if early {

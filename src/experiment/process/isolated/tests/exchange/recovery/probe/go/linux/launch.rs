@@ -88,7 +88,7 @@ impl Image {
             streams.attach(&mut child)?;
             host.started()?;
             barrier(child.id(), streams)?;
-            wait(&mut child, streams, watch, fixture, host.row()?)
+            wait(&mut child, streams, watch, host)
         });
 
         if result.is_err() {
@@ -249,19 +249,13 @@ fn wait(
     child: &mut Child,
     streams: &mut Streams,
     watch: &Watch,
-    fixture: Fixture,
-    row: &mut Row,
+    host: &mut Host<'_>,
 ) -> Result<()> {
     while child.try_wait()?.is_none() {
         streams.pump()?;
 
-        if streams.truncated() && row.kill_sent.is_none() {
-            if fixture == Fixture::Output {
-                row.intervention = Some(watch.output()?);
-                row.kill_sent = Some(true);
-            } else {
-                watch.halt(Stop::Output);
-            }
+        if streams.truncated() && host.row()?.output_request.is_none() {
+            stop_for_output(host, watch)?;
         }
 
         if watch.stopped.load(Ordering::Acquire) {
@@ -273,4 +267,17 @@ fn wait(
     }
 
     Ok(())
+}
+
+fn stop_for_output(host: &mut Host<'_>, watch: &Watch) -> Result<()> {
+    if host.guard.plan.fixture() == Fixture::Trial {
+        watch.halt(Stop::Output);
+        return Ok(());
+    }
+
+    let request = watch.output()?;
+    let sent = request.sent;
+    host.row()?.output_request = Some(request);
+    host.persist()?;
+    ensure(sent)
 }

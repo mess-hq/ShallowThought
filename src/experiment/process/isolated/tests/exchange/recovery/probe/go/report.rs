@@ -90,6 +90,10 @@ impl Report {
 
         out.push_str(&self.cold[0].trace(fixture));
 
+        if fixture == Fixture::Output {
+            output::unreceipted(&mut out, guard, count);
+        }
+
         if !simulated {
             let selected = &guard.plan.selection;
             writeln!(out, "Observation {} · revision {}\nObserver SHA-256 {}\nSelection SHA-256 {}\nPolicy SHA-256 {}\nTools {}",

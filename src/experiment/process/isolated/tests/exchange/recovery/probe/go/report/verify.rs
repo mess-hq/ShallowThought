@@ -77,6 +77,8 @@ pub(in super::super) fn attempt(
     let overrun = plan.fixture() == Fixture::Output && index == 2 && row.stop == Some(Stop::Output);
     ensure(
         row.applied == Some(policy.applied(index))
+            && row.kill_sent.is_none()
+            && row.intervention.is_none()
             && row.steps.len() == if index == 0 { 2 } else { 1 },
     )?;
 
@@ -86,8 +88,7 @@ pub(in super::super) fn attempt(
         let capture = (plan.fixture() == Fixture::Output).then_some(Capture::Complete);
         ensure(
             row.complete()
-                && row.kill_sent.is_none()
-                && row.intervention.is_none()
+                && row.output_request.is_none()
                 && row.steps.iter().all(|s| s.capture == capture),
         )?;
     }
@@ -169,9 +170,9 @@ fn output_stop(row: &Row, budget: &Budget) -> Result<()> {
     )?;
     let clean_exit = step.reaped == Some(Exit::Code(0));
 
-    match (step.capture, row.kill_sent, &row.intervention) {
-        (Some(Capture::FinalDrain), None, None) => ensure(clean_exit),
-        (Some(Capture::BeforeReap), Some(true), Some(at)) => {
+    match (step.capture, &row.output_request) {
+        (Some(Capture::FinalDrain), None) => ensure(clean_exit),
+        (Some(Capture::BeforeReap), Some(OutputRequest { at, sent: true })) => {
             let pid = step.spawned.ok_or(Error::Damaged)?;
             let live = at.usage.live(pid);
             let end = step.after.as_ref().ok_or(Error::Damaged)?;

@@ -87,25 +87,58 @@ fn describe(out: &mut String, id: &str, record: &Record, judgment: &Judgment, ro
     write!(out, " · {result}").unwrap();
 
     if let Some(row) = row {
-        let wait = match row.last_exit() {
-            Some(Exit::Code(code)) => format!("exit {code}"),
-            Some(Exit::Signal(signal)) => format!("signal {signal}"),
-            None => "unknown".into(),
-        };
+        describe_wait(out, row);
+    }
+}
 
-        let capture = match row.steps.first().and_then(|s| s.capture) {
-            Some(Capture::Complete) => "complete",
-            Some(Capture::BeforeReap) => "limit before reap",
-            Some(Capture::FinalDrain) => "limit during final drain",
-            None => "unconfirmed EOF",
-        };
+// An interrupted capture can have observed bytes even if no activity
+// can be submitted to the checker. Label this evidence separately.
+pub(super) fn unreceipted(out: &mut String, guard: &Guard, count: usize) {
+    let [first, second] = Fixture::Output.controls().map(|c| c.0);
+    let names = ["build", first, second];
 
-        let stop = match row.kill_sent {
-            Some(true) => "sent",
-            Some(false) => "failed",
-            None => "none recorded",
+    for (id, row) in names.into_iter().zip(&guard.rows).skip(count) {
+        let Some(step) = row.steps.last() else {
+            continue;
         };
+        write!(
+            out,
+            "Guard only · {id} · {} B stdout / {} B stderr retained",
+            step.stdout.len(),
+            step.stderr.len()
+        )
+        .unwrap();
+        describe_wait(out, row);
+        out.push('\n');
+    }
+}
 
-        write!(out, "\n    {capture} · wait {wait} · stop request {stop}").unwrap();
+fn describe_wait(out: &mut String, row: &Row) {
+    let wait = match row.last_exit() {
+        Some(Exit::Code(code)) => format!("exit {code}"),
+        Some(Exit::Signal(signal)) => format!("signal {signal}"),
+        None => "unknown".into(),
+    };
+
+    let capture = match row.steps.last().and_then(|s| s.capture) {
+        Some(Capture::Complete) => "complete",
+        Some(Capture::BeforeReap) => "limit before reap",
+        Some(Capture::FinalDrain) => "limit during final drain",
+        None => "unconfirmed EOF",
+    };
+
+    let status = |sent| if sent { "sent" } else { "failed" };
+    let stop = row
+        .output_request
+        .as_ref()
+        .map_or("none recorded", |r| status(r.sent));
+    write!(
+        out,
+        "\n    {capture} · wait {wait} · output stop request {stop}"
+    )
+    .unwrap();
+
+    if let Some(sent) = row.kill_sent {
+        write!(out, " · watchdog stop request {}", status(sent)).unwrap();
     }
 }

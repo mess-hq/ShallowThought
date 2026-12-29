@@ -87,6 +87,7 @@ impl Audit {
             && guard.rows.len() == self.receipts.len()
             && guard.rows.iter().enumerate().all(|(index, row)| {
                 row.disposed()
+                    && row.captured(guard.plan.fixture())
                     && self.attempts.get(index) == Some(&row.attempt)
                     && row.groups() == self.groups[index]
                     && row.receipt.as_ref() == Some(&self.receipts[index])

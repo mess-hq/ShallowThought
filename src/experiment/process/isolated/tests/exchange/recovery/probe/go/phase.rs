@@ -99,6 +99,8 @@ pub(super) struct Row {
     pub applied: Option<Applied>,
     pub steps: Vec<Step>,
     pub stop: Option<Stop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_request: Option<OutputRequest>,
     pub intervention: Option<Reading>,
     pub kill_sent: Option<bool>,
     pub final_reading: Option<Reading>,
@@ -136,6 +138,14 @@ impl Row {
 
     pub fn last_exit(&self) -> Option<Exit> {
         self.steps.last()?.reaped
+    }
+
+    // A trip can follow a successful output stop while reaping or
+    // collecting counters. Its termination request is a separate event.
+    pub fn watchdog(&mut self, reason: Stop, reading: Option<Reading>, sent: bool) {
+        self.stop = Some(reason);
+        self.intervention = reading;
+        self.kill_sent = Some(sent);
     }
 
     /// An exec error is different from losing the witness after release.
@@ -176,6 +186,16 @@ impl Row {
             && self.leaf_removed
             && self.unmounted
             && self.tree_removed
+    }
+
+    // A reaped child and removed leaf cannot account for an open pipe.
+    // The original trial has no separate capture field.
+    pub fn captured(&self, fixture: Fixture) -> bool {
+        fixture == Fixture::Trial
+            || self
+                .steps
+                .iter()
+                .all(|s| !s.started || (s.reaped.is_some() && s.capture.is_some()))
     }
 
     pub fn groups(&self) -> Vec<i32> {
