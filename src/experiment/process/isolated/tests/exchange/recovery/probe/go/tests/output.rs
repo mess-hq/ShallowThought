@@ -1,5 +1,6 @@
 //! Count bytes before asking the checker to interpret the retained prefix.
 
+mod attachment;
 mod integrity;
 
 use super::*;

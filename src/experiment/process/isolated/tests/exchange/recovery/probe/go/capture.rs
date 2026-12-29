@@ -21,43 +21,60 @@ pub(super) struct OutputRequest {
     pub sent: bool,
 }
 
-pub(super) fn drain(
-    row: &mut Row,
-    fixture: Fixture,
-    streams: &mut Streams,
+/// Snapshot after attachment and before the first pump. Once a descriptor
+/// reaches EOF it looks the same as a reader that was never installed.
+pub(super) struct CaptureStart {
     mark: (usize, usize),
-    grace: Duration,
-) -> Result<()> {
-    let early = streams.truncated();
-    let closed = streams.close(grace);
+    paired: bool,
+}
 
-    if fixture == Fixture::Trial && closed.is_err() {
-        return closed.map_err(Into::into);
-    }
-
-    // A held pipe can still have delivered a bounded prefix and an
-    // observed excess. Preserve both without certifying EOF on error.
-    let step = row.step()?;
-    step.stdout = streams.stdout.bytes[mark.0..].to_vec();
-    step.stderr = streams.stderr.bytes[mark.1..].to_vec();
-    step.truncated = streams.truncated();
-    step.stdout_discarded = streams.stdout.discarded;
-    step.stderr_discarded = streams.stderr.discarded;
-    closed?;
-
-    if fixture == Fixture::Output {
-        step.capture = Some(if early {
-            Capture::BeforeReap
-        } else if step.truncated {
-            Capture::FinalDrain
-        } else {
-            Capture::Complete
-        });
-
-        if step.truncated {
-            row.stop.get_or_insert(Stop::Output);
+impl CaptureStart {
+    pub fn new(streams: &Streams) -> Self {
+        Self {
+            mark: streams.mark(),
+            paired: streams.both_attached(),
         }
     }
 
-    Ok(())
+    pub fn drain(
+        self,
+        row: &mut Row,
+        fixture: Fixture,
+        streams: &mut Streams,
+        grace: Duration,
+    ) -> Result<()> {
+        let early = streams.truncated();
+        let closed = streams.close(grace);
+
+        if fixture == Fixture::Trial && closed.is_err() {
+            return closed.map_err(Into::into);
+        }
+
+        // A held pipe can still have delivered a bounded prefix and an
+        // observed excess. Preserve both without certifying EOF on error.
+        let step = row.step()?;
+        step.stdout = streams.stdout.bytes[self.mark.0..].to_vec();
+        step.stderr = streams.stderr.bytes[self.mark.1..].to_vec();
+        step.truncated = streams.truncated();
+        step.stdout_discarded = streams.stdout.discarded;
+        step.stderr_discarded = streams.stderr.discarded;
+        closed?;
+
+        if fixture == Fixture::Output {
+            ensure(self.paired)?;
+            step.capture = Some(if early {
+                Capture::BeforeReap
+            } else if step.truncated {
+                Capture::FinalDrain
+            } else {
+                Capture::Complete
+            });
+
+            if step.truncated {
+                row.stop.get_or_insert(Stop::Output);
+            }
+        }
+
+        Ok(())
+    }
 }

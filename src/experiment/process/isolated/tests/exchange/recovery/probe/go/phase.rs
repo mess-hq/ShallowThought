@@ -90,6 +90,22 @@ pub(super) struct Step {
     pub capture: Option<Capture>,
 }
 
+impl Step {
+    // A missing Started acknowledgment says nothing about exec. Only a
+    // known pre-spawn failure can lack both the wait and the two EOFs.
+    fn accounted(&self) -> bool {
+        if self.spawn_failed {
+            return self.spawned.is_none()
+                && self.released.is_none()
+                && self.executed_sha256.is_none()
+                && !self.started
+                && self.reaped.is_none();
+        }
+
+        self.reaped.is_some() && self.capture.is_some()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Row {
@@ -191,11 +207,7 @@ impl Row {
     // A reaped child and removed leaf cannot account for an open pipe.
     // The original trial has no separate capture field.
     pub fn captured(&self, fixture: Fixture) -> bool {
-        fixture == Fixture::Trial
-            || self
-                .steps
-                .iter()
-                .all(|s| !s.started || (s.reaped.is_some() && s.capture.is_some()))
+        fixture == Fixture::Trial || self.steps.iter().all(Step::accounted)
     }
 
     pub fn groups(&self) -> Vec<i32> {

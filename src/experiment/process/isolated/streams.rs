@@ -95,6 +95,12 @@ impl Streams {
         self.stderr.attach(child.stderr.take())
     }
 
+    /// Inspect immediately after attachment, before a pump can consume EOF.
+    #[cfg(test)]
+    pub fn both_attached(&self) -> bool {
+        self.stdout.pipe.is_some() && self.stderr.pipe.is_some()
+    }
+
     pub fn pump(&mut self) -> io::Result<()> {
         self.stdout.pump()?;
         self.stderr.pump()

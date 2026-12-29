@@ -61,12 +61,12 @@ pub(super) fn closed(
     stdout: &[u8],
     stderr: &[u8],
 ) -> Result<()> {
-    let mark = streams.mark();
     let (mut out, mut err) = attach(streams)?;
+    let capture = CaptureStart::new(streams);
     write(streams, &mut out, stdout)?;
     write(streams, &mut err, stderr)?;
     drop((out, err));
-    drain(row, Fixture::Output, streams, mark, GRACE)
+    capture.drain(row, Fixture::Output, streams, GRACE)
 }
 
 pub(super) fn run(
@@ -77,8 +77,8 @@ pub(super) fn run(
     reading: &mut Reading,
     streams: &mut Streams,
 ) -> Result<()> {
-    let mark = streams.mark();
     let (mut out, mut err) = attach(streams)?;
+    let capture = CaptureStart::new(streams);
     let scratch = dir.join("scratch");
     let mut file = fs::File::create_new(&scratch)?;
     let initial = file.metadata()?.len();
@@ -104,7 +104,7 @@ pub(super) fn run(
         row.step()?.reaped = Some(Exit::Code(0));
         // The stderr writer is still held. No amount of perfect stdout
         // makes this an accounted attempt.
-        let result = drain(row, Fixture::Output, streams, mark, Duration::ZERO);
+        let result = capture.drain(row, Fixture::Output, streams, Duration::ZERO);
         drop(err);
         host.persist()?;
         return result;
@@ -127,7 +127,7 @@ pub(super) fn run(
     };
 
     row.step()?.reaped = Some(exit);
-    drain(row, Fixture::Output, streams, mark, GRACE)?;
+    capture.drain(row, Fixture::Output, streams, GRACE)?;
     row.step()?.after = Some(reading.clone());
     Ok(())
 }

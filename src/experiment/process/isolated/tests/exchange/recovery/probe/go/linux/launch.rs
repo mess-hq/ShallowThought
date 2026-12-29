@@ -82,10 +82,10 @@ impl Image {
         })?;
         let verified = released.and_then(|()| confirm(host, &mut child, &self.file));
         let may_be_traced = verified.is_err();
-        let mark = streams.mark();
         let fixture = host.guard.plan.fixture();
-        let result = verified.and_then(|()| {
-            streams.attach(&mut child)?;
+        let attached = verified.and_then(|()| streams.attach(&mut child).map_err(Error::from));
+        let capture = CaptureStart::new(streams);
+        let result = attached.and_then(|()| {
             host.started()?;
             barrier(child.id(), streams)?;
             wait(&mut child, streams, watch, host)
@@ -112,7 +112,7 @@ impl Image {
             (None, Some(signal)) => Some(Exit::Signal(signal)),
             _ => return Err(Error::Damaged),
         };
-        drain(host.row()?, fixture, streams, mark, Duration::from_secs(1))?;
+        capture.drain(host.row()?, fixture, streams, Duration::from_secs(1))?;
         host.row()?.step()?.cleanup_us = cleanup.elapsed().as_micros() as u64;
 
         if fixture == Fixture::Trial && streams.truncated() {
