@@ -1,0 +1,186 @@
+{
+  "schema": "iso-0c.2/tokimo-bwrap/1",
+  "source": "fixture",
+  "authority": {
+    "kind": "synthetic",
+    "window_s": [0, 120],
+    "binding": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"]
+  },
+  "prior_work": "none",
+  "evidence": {
+    "operator": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "disposable": "yes", "delegated_v2": "yes", "root_path_checked": "yes",
+        "hidden_levels": 1, "visible_levels": 1, "exclusive_lifetime": "yes",
+        "independent_oom_domain": "yes", "other_movers_excluded": "yes"
+      }
+    },
+    "host": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "os": "Linux", "arch": "x86_64", "kernel": "v6.12-adc2186",
+        "matching_build_source": "yes", "config_and_backports_checked": "yes",
+        "v2_mount_and_view_matched": "yes", "stable_directories": "yes",
+        "clock": "CLOCK_BOOTTIME", "same_time_namespace": "yes",
+        "scheduler_and_cpuset_checked": "yes", "no_rt_escape": "yes",
+        "swap_zswap_hugepage_policy": "yes", "event_scope_checked": "yes"
+      }
+    },
+    "ancestors": [
+      {
+        "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+        "values": {
+          "level": 1, "source": "independent", "type": "domain", "direct_tasks": 0,
+          "available": ["cpu", "memory", "pids"], "enabled": ["cpu", "memory", "pids"],
+          "effective": ["cpu", "memory", "pids"],
+          "quota_us": "max", "period_us": 100000, "free_mcpu": 2000,
+          "memory_max_bytes": "max", "memory_current_bytes": 268435456,
+          "free_bytes": 4294967296, "pids_max": "max", "pids_current": 24, "free_tasks": 512,
+          "swap_max_bytes": "max", "swap_current_bytes": 0,
+          "local_max": 0, "local_oom": 0, "local_oom_kill": 0, "pids_events_max": 0
+        }
+      },
+      {
+        "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+        "values": {
+          "level": 2, "source": "visible", "type": "domain", "direct_tasks": 0,
+          "available": ["cpu", "memory", "pids"], "enabled": ["cpu", "memory", "pids"],
+          "effective": ["cpu", "memory", "pids"],
+          "quota_us": 100000, "period_us": 100000, "free_mcpu": 900,
+          "memory_max_bytes": 3221225472, "memory_current_bytes": 134217728,
+          "free_bytes": 2684354560, "pids_max": 384, "pids_current": 8, "free_tasks": 320,
+          "swap_max_bytes": 0, "swap_current_bytes": 0,
+          "local_max": 0, "local_oom": 0, "local_oom_kill": 0, "pids_events_max": 0
+        }
+      }
+    ],
+    "workload": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "type": "domain", "location": "non-root-leaf",
+        "available": ["cpu", "memory", "pids"], "enabled": [],
+        "effective": ["cpu", "memory", "pids"],
+        "quota_us": 50000, "period_us": 100000, "usage_us": 0,
+        "memory_max_bytes": 1610612736, "memory_current_bytes": 0, "memory_peak_bytes": 0,
+        "swap_max_bytes": 0, "swap_current_bytes": 0, "swap_peak_bytes": 0,
+        "local_max": 0, "local_oom": 0, "local_oom_kill": 0, "hierarchical_oom": 0,
+        "pids_max": 224, "pids_current": 0, "pids_peak": 0, "pids_events_max": 0,
+        "populated": 0, "procs": 0, "threads": 0
+      }
+    },
+    "observer": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "type": "domain", "location": "sibling",
+        "available": ["cpu", "memory", "pids"], "enabled": [],
+        "effective": ["cpu", "memory", "pids"],
+        "quota_us": 10000, "period_us": 100000, "usage_us": 120,
+        "memory_max_bytes": 268435456, "memory_current_bytes": 16777216, "memory_peak_bytes": 33554432,
+        "swap_max_bytes": 0, "swap_current_bytes": 0, "swap_peak_bytes": 0,
+        "local_max": 0, "local_oom": 0, "local_oom_kill": 0, "hierarchical_oom": 0,
+        "pids_max": 32, "pids_current": 2, "pids_peak": 3, "pids_events_max": 0,
+        "populated": 1, "procs": 1, "threads": 2
+      }
+    },
+    "access": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "ordinary_observer": "yes", "worker_separate_ids": "yes",
+        "namespace_visibility": "yes", "acl_and_mount_review": "yes",
+        "destination_and_ancestor_access": "yes", "worker_control_excluded": "yes",
+        "no_inherited_handles": "yes", "no_external_launcher": "yes",
+        "placement_before_helper": "observer", "admission": "observer",
+        "migration": "observer", "subtree_stop": "observer", "reaping": "observer"
+      }
+    },
+    "assets": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "native_tokimo_cd088a1": "yes", "forced_bwrap_no_fallback": "yes",
+        "ordinary_bwrap_0.13.1_libcap": "yes", "amd64_musl_helpers": "yes",
+        "kernel_0.2.1": "yes", "initrd_0.2.1": "yes", "debian_rootfs_0.2.1": "yes",
+        "pinned_hashes_and_expanded_ownership": "yes", "protocol_review": "yes",
+        "user_mappings": "yes", "namespaces_and_capabilities": "yes",
+        "fuse_policy": "yes", "fuse_device_metadata": "yes", "fuse_helper": "yes",
+        "tun_policy": "yes",
+        "offline_assets": "yes", "network_denial": "yes", "host_exec_rejected": "yes",
+        "read_only_inputs": "yes", "fresh_session_policy": "yes"
+      }
+    },
+    "quotas": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "private": {
+          "enforced": "yes", "membership_and_inheritance": "yes",
+          "hard_bytes": 7516192768, "used_bytes": 0, "hard_inodes": 100000, "used_inodes": 1
+        },
+        "outside": {
+          "enforced": "yes", "membership_and_inheritance": "yes",
+          "hard_bytes": 536870912, "used_bytes": 4096, "hard_inodes": 4096, "used_inodes": 2
+        }
+      }
+    },
+    "budget": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "held": {"wall_ms": 60000, "cpu_us": 30000000, "memory_bytes": 2147483648, "tasks": 256,
+                 "scratch_bytes": 8589934592, "stdout_bytes": 4096, "stderr_bytes": 4096},
+        "cleanup_ms": 10000, "invocation_ms": 5000,
+        "worker_cpu_us": 27000000, "observer_cpu_us": 3000000,
+        "worst_delay_us": 10000, "cleanup_cpu_us": 500000, "burst_and_precision_us": 100000,
+        "memory_margin_bytes": 268435456, "observer_spare_bytes": 67108864, "observer_spare_tasks": 8
+      }
+    },
+    "storage": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "disjoint_domains": "yes", "remount_excluded": "yes", "all_mounts_mapped": "yes",
+        "private": {
+          "writers": ["staging", "writable-copy", "binds", "configs", "temporary", "cache",
+                      "fuse-backing", "helper-logs", "metadata", "deleted-open", "pending-cleanup"],
+          "need_bytes": 4294967296, "need_inodes": 60000
+        },
+        "outside": {
+          "writers": ["logs", "drains", "journal", "evidence", "metadata", "deleted-open", "pending-cleanup"],
+          "need_bytes": 8388608, "need_inodes": 128
+        },
+        "tmpfs": {
+          "base": {"hard_bytes": 268435456, "hard_inodes": 4096, "need_bytes": 67108864, "need_inodes": 1024},
+          "dev": {"hard_bytes": 67108864, "hard_inodes": 512, "need_bytes": 8192, "need_inodes": 32},
+          "tmp": {"hard_bytes": 67108864, "hard_inodes": 1024, "need_bytes": 8388608, "need_inodes": 128},
+          "run": {"hard_bytes": 67108864, "hard_inodes": 512, "need_bytes": 4096, "need_inodes": 32},
+          "shm": {"hard_bytes": 67108864, "hard_inodes": 256, "need_bytes": 4194304, "need_inodes": 16}
+        }
+      }
+    },
+    "stdout": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "writers": ["caller", "keeper", "monitor", "namespace-init", "helpers", "fuse", "tun",
+                    "gateway", "host-exec", "boot-shell", "command-1", "command-2", "descendants",
+                    "teardown", "observer"],
+        "before_null": "yes", "before_decode": "yes", "relay_once": "yes",
+        "independent_drain": "yes", "bounded_queues": "yes",
+        "queue_bytes": 1024, "worker_bytes": 3840, "observer_bytes": 256
+      }
+    },
+    "stderr": {
+      "at": ["F1", "H1", "B1", 10, 30, "R1", "R2", "D1"],
+      "values": {
+        "writers": ["caller", "keeper", "monitor", "namespace-init", "helpers", "fuse", "tun",
+                    "gateway", "host-exec", "boot-shell", "command-1", "command-2", "descendants",
+                    "teardown", "observer"],
+        "before_inherit": "yes", "before_decode": "yes", "relay_once": "yes",
+        "independent_drain": "yes", "bounded_queues": "yes",
+        "queue_bytes": 1024, "worker_bytes": 3840, "observer_bytes": 256
+      }
+    }
+  },
+  "claim": {
+    "decision": "HOLD",
+    "direct_inspections": 0, "operator_reports": 0,
+    "candidate_starts": 0, "guest_starts": 0, "workload_starts": 0,
+    "launch": false
+  }
+}
