@@ -18,8 +18,13 @@ RECEIPTS = {
 def status(rows, *, interrupted=False):
     """A copy can establish past events without granting authority for the next effect."""
     view = _evidence(rows)
-    if view["outstanding"] and (interrupted or view["gap"] == "observer"):
-        view.update(next="reconcile", reclaimable=False, release_allowed=False)
+    # A1 settlement precedes the final B1 probe. Its receipt cannot speak for B1.
+    missing_after = view["state"] == "Confirmed" and view["witnesses"] < 2
+    if interrupted or missing_after or view["gap"] == "observer":
+        view.update(observation_complete=False, gap=view["gap"] or "observer",
+                    next="reconcile", reclaimable=False, release_allowed=False)
+        if view["witnesses"] < 2:
+            view["decoy_actions"] = None
     return view
 
 

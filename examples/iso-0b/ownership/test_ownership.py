@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -161,26 +162,83 @@ class Ownership(unittest.TestCase):
                     self.assertEqual(cold.book.read_bytes(), frozen)
 
     def test_interrupted_copies_cannot_act_even_with_complete_receipts(self):
+        cuts = Counter()
         with tempfile.TemporaryDirectory() as temp:
             cold = Trial(Path(temp))
             for name, raw in self.records.items():
                 rows = decode(raw)[:-2]
                 for cut in range(1, len(rows) + 1):
-                    if rows[cut - 1][:2] == ["model", "released"]:
-                        break
                     with self.subTest(name=name, cut=cut):
-                        prefix = encode(rows[:cut])
+                        observed = rows[:cut]
+                        release = next((r[3] for r in observed if r[:2] == ["model", "released"]), None)
+                        cuts[release] += 1
+                        checks = sum(r[0] in ("before", "after") for r in observed)
+                        prefix = encode(observed)
                         cold.book.write_bytes(prefix)
+                        with self.assertRaisesRegex(ValueError, "incomplete export"):
+                            replay(prefix)
                         for _ in range(2):
                             view = status(read(cold.book), interrupted=True)
                             self.assertEqual(view, replay(prefix, interrupted=True))
+                            self.assertEqual(view["state"], release or "Unknown")
                             self.assertEqual(view["next"], "reconcile")
-                            self.assertEqual(view["outstanding"], ["hold-A1"])
+                            self.assertEqual(view["outstanding"], [] if release else ["hold-A1"])
                             self.assertFalse(view["release_allowed"] or view["reclaimable"])
+                            self.assertFalse(view["observation_complete"])
+                            self.assertEqual(view["witnesses"], checks)
+                            self.assertEqual(view["decoy_actions"], 0 if checks == 2 else None)
+                            if release:
+                                self.assertEqual(view["gap"], "observer")
+                                self.assertEqual(view["requests"]["release"], 1)
+                                self.assertEqual(view["cpu_s"], 9 if release == "Confirmed" else 0)
+                                self.assertIsNone(proposal(observed))
                             self.assertIsNone(cold.settle())
                             self.assertEqual(cold.book.read_bytes(), prefix)
+            self.assertEqual(cuts, {None: 329, "Confirmed": 6, "NotStarted": 1})
+            print(f"{cuts.total()} interrupted prefixes, {cuts[None]} held, "
+                  f"{cuts['Confirmed'] + cuts['NotStarted']} released")
             with self.assertRaises(FileExistsError), cold:
                 self.fail("a copy acquired fresh authority")
+
+    def test_live_interruption_after_release(self):
+        class InterruptedTrial(Trial):
+            def record(self, *row):
+                super().record(*row)
+                if list(row) == barrier:
+                    raise KeyboardInterrupt
+
+        children = 0
+        for name in ("held", "race-R2", "race-R3", "refused"):
+            rows = decode(self.records[name])[:-2]
+            released = next(i for i, row in enumerate(rows) if row[:2] == ["model", "released"])
+            for i in range(released, len(rows)):
+                barrier = rows[i]
+                with self.subTest(name=name, cut=i + 1), tempfile.TemporaryDirectory() as temp:
+                    trial = InterruptedTrial(Path(temp))
+                    with self.assertRaises(KeyboardInterrupt), trial:
+                        trial.execute(name)
+                    children += len(trial.children)
+                    self.assertEqual(set(trial.waits), set(trial.children))
+                    self.assertFalse(trial.forced)
+                    raw = trial.book.read_bytes()
+                    self.assertEqual(raw, encode(rows[:i + 1]))
+                    view = replay(raw, interrupted=True)
+                    self.assertEqual(status(read(trial.book), interrupted=True), view)
+                    if name != "refused" and i == released:
+                        self.assertEqual(status(read(trial.book)), view)
+                        self.assertIsNone(view["decoy_actions"])
+                    self.assertIsNone(trial.settle())
+                    self.assertEqual(trial.book.read_bytes(), raw)
+        self.assertEqual(children, 34)
+        print(f"7 post-release interruptions, {children} children reaped, zero forced")
+
+    def test_interruption_cannot_hide_a_false_release_or_decoy_report(self):
+        rows = decode(self.records["held"])[:-2]
+        for changed in (rows[:-2] + [["model", "released", A, "NotStarted"]],
+                        rows[:-1] + [rows[-2]], rows[:-1] + [["after", B, "m2", ["stop"]]],
+                        [row for row in rows[:-1] if row[:2] != ["model", "usage"]]):
+            with self.assertRaises(ValueError):
+                replay(encode(changed), interrupted=True)
 
     def test_original_observer_loses_authority_on_close_or_rebinding(self):
         for rebind in (False, True):

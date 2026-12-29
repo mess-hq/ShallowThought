@@ -186,11 +186,16 @@ def replay(data, *, interrupted=False):
     try:
         return audit.verify()
     except Interrupted:
-        if not interrupted or not audit.view["outstanding"]:
+        if not interrupted:
             raise ValueError("incomplete export") from None
-        # No observer remains to authorize new effects, even after a saved challenge.
-        return audit.view | dict(gap=audit.gap or "observer", next="reconcile",
-                                 reclaimable=False, release_allowed=False)
+        # Release is durable even if the observer never recorded the second B1 check.
+        # An incomplete prefix can report facts, never authorize another effect.
+        view = audit.view.copy()
+        view.update(observation_complete=False, gap=audit.gap or "observer", next="reconcile",
+                    reclaimable=False, release_allowed=False)
+        if view["witnesses"] < 2:
+            view["decoy_actions"] = None
+        return view
 
 
 def main():

@@ -93,17 +93,36 @@ Status reopens twice before teardown. Replay checks copies twice after source
 disposal, pins the reservation and derives the legal sequence and disposition
 independently. It rejects altered, missing, repeated and reordered observations.
 The stop flag records prior authorization. Only the original observer with
-its open reservation and direct A1 wait can request modeled cleanup after
-launch. Losing the observer leaves `Unknown` even if the last receipt arrived
-just before a removal or release intent. All 329 pre-release prefixes across
-the 16 schedules were reopened twice with no new requests or writes.
+its open reservation and direct A1 wait can request modeled cleanup after launch.
 This assumes a trusted parent and private journal. Replay checks consistency
 and cannot authenticate the host.
+
+### Interruption before and after release
+
+At `921b3bb`, interrupted replay rejected all seven journal prefixes that
+included a release. The tests now reopen **all 336 prefixes** twice and
+interrupt the live fixture at each of those seven boundaries. No reopen
+changes the journal or issues a request.
+
+| Last durable evidence | Prefixes | A1 state | Reservation | B1 actions observed |
+| --- | ---: | --- | --- | --- |
+| Before release, including a release request with no receipt | 329 | Unknown | Held | Known only with both checks |
+| Released after preflight refusal | 1 | NotStarted | Released | No B1 observation |
+| Released before the final B1 check | 3 | Confirmed | Released | Unknown |
+| Released and final B1 check recorded | 3 | Confirmed | Released | Zero |
+
+`state` describes A1 cleanup only. For a journal prefix, pass
+`interrupted=True` to both `status` and `replay`. Both report
+`observation_complete=false`, retain the recorded charges and release, and
+direct the reader to reconcile. Neither grants cleanup authority. Without
+both B1 checks, `decoy_actions` is `null`. Ordinary replay still requires
+the complete export including the status and fixture waits.
 
 On macOS with Python 3.15.3 the 16 schedules used 70 children, none forcibly
 stopped. The refusal and silence controls use only synthetic records.
 Two cold-reader controls and an interrupted run added six children. The
-deliberately stalled peer alone required forced teardown. All 77 were reaped.
+seven post-release cuts added 34. The deliberately stalled peer alone
+required forced teardown. All 111 were reaped.
 The real per-trial deadline is 12 seconds including four for cleanup. Children
 have their own alarm. Only direct child handles may be killed on timeout.
 
