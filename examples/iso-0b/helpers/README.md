@@ -158,6 +158,13 @@ each twice preserved one release for the surviving helper case and a held
 charge for the truncated case. Both required reconciliation. In these cuts
 the two probes already established zero B1 actions.
 
+Three more runs delivered SIGINT to the test interpreter just after a real
+journal sync, before the observer could update its in-memory copy. The
+observer now defers SIGINT across append, sync and that update. After
+disposal the frozen bytes matched the synced journal for the append
+acknowledgement, H1's failed wait and the final B1 probe. The first two
+kept the charge. The last preserved one release and zero B1 actions.
+
 A failed release-intent sync issued no request. For the receipt itself,
 the observer syncs a private copy of the journal with the receipt added.
 Only an atomic replacement of the original journal publishes it. A failed
@@ -165,11 +172,12 @@ file sync or replacement leaves the request visible, with the charge held.
 An error after publication, including a directory sync failure, preserves
 the settled receipt under this process-interruption model.
 
-On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 27 tests passed without
-skips. Each run reaped 130 fixture children. The failure controls killed
-one owned child at a time through its live handle (A1 and H1 in both
-principal schedules, four waits of −9). Closing H1's control input in the
-queued case gave exit 1. Separately, only stalled H1 required forced teardown.
+On macOS with Python 3.12.16, 3.14.11 and 3.15.3 all 28 tests passed without
+skips. Each run reaped 139 fixture children. The failure controls killed
+one owned child at a time through its live handle. A1 and H1 in both
+principal schedules gave four waits of −9. The SIGINT control repeated
+the surviving H1 failure once. Closing H1's control input in the queued
+case gave exit 1. Separately, only stalled H1 required forced teardown.
 Three separate checker invocations tested two clean replays and a wrong
 principal record. The real per-trial budget is 12 seconds including four
 for cleanup. Children have independent alarms.

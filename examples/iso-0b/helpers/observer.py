@@ -43,7 +43,7 @@ def create_book(path):
 
 @contextmanager
 def defer_interrupt():
-    # Keep registration of an owned child or published journal together with its creation.
+    # Keep the observer's record of an effect together with the effect itself.
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
     try:
         yield
@@ -105,9 +105,11 @@ class Observer:
         require(len(self.synced) + len(data) <= CEILING, "journal full")
         if row[:2] == ("model", "released"):
             return self._publish_release(self.synced + data)
-        require(self.handle.write(data) == len(data), "short append")
-        os.fsync(self.handle.fileno())
-        self.synced += data
+        # An interrupted run retains only this prefix after disposing of the journal.
+        with defer_interrupt():
+            require(self.handle.write(data) == len(data), "short append")
+            os.fsync(self.handle.fileno())
+            self.synced += data
 
     def _publish_release(self, updated):
         # A plain append would let cold readers settle a visible but unsynced receipt.

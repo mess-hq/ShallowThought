@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -553,6 +554,53 @@ class Helpers(unittest.TestCase):
                     self.assertEqual((measured["live"], measured["peak"], measured["written"]),
                                      (size, size, size))
 
+    def test_sigint_after_sync_preserves_the_committed_observation(self):
+        # Direct the interrupt only to this test interpreter, even in a background shell.
+        handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, handler)
+        mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
+        self.addCleanup(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
+        sync = os.fsync
+
+        class AtSync(Observer):
+            def tell(self, role, command):
+                if boundary[0] == "wait" and (role, command) == (H, "exit"):
+                    self.children[H].kill()
+                else:
+                    super().tell(role, command)
+
+            def record(self, *row):
+                if row != boundary:
+                    return super().record(*row)
+
+                def interrupt(fd):
+                    sync(fd)
+                    observed.append((self, self.book.read_bytes()))
+                    signal.raise_signal(signal.SIGINT)
+
+                with patch("os.fsync", interrupt):
+                    super().record(*row)
+
+        for boundary in (("wrote", H, FILE, 1, "stdout", 1), ("wait", H, -9),
+                         ("probe", "after", B, "mB", [])):
+            observed = []
+            with self.subTest(row=boundary[0]), patch.object(study, "Observer", AtSync):
+                with self.assertRaises(KeyboardInterrupt) as caught:
+                    study.run("survives")
+                (trial, durable), = observed
+                self.assertTrue(durable.endswith(line(boundary)))
+                self.assertEqual(trial.synced, durable)
+                view = self.interrupted_report(trial, caught.exception, decode(durable))
+                settled = boundary[0] == "probe"
+                self.assertEqual(view["releases"], int(settled))
+                self.assertEqual(view["outstanding"], [] if settled else ["hold-A1"])
+                self.assertEqual(view["sibling_actions"], 0 if settled else None)
+                if boundary[0] == "wait":
+                    self.assertEqual(view["waits"], {A: 0, H: -9})
+                if boundary[0] == "wrote":
+                    self.assertEqual(view["storage"]["live"], 25)
+                    self.assertEqual(view["storage"]["inferred_append_bytes"], 1)
+
     def test_stalled_holder_never_settles_in_disposal(self):
         probe_timeout = 0.05
         with tempfile.TemporaryDirectory() as temp:
@@ -609,9 +657,12 @@ class Helpers(unittest.TestCase):
             self.assertEqual(trial.book.read_bytes(), original)
 
     def test_failed_release_intent_sync_cannot_issue_a_request(self):
+        committed = []
+
         class FailedIntent(Observer):
             def record(self, *row):
                 if row[:2] == ("intent", "release"):
+                    committed.append(self.synced)
                     with patch("os.fsync", side_effect=OSError("intent sync")):
                         super().record(*row)
                 else:
@@ -621,6 +672,7 @@ class Helpers(unittest.TestCase):
             trial = FailedIntent(Path(temp))
             with self.assertRaisesRegex(OSError, "intent sync"), trial:
                 study.execute(trial, "survives")
+            self.assertEqual(committed, [trial.synced])
             self.assertEqual(assess(trial.rows())["next"], "release")
             # The unsynced intent may still be visible. Neither ending is a release.
             for raw in (trial.synced, trial.book.read_bytes()):
