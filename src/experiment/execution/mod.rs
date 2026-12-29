@@ -6,6 +6,8 @@ pub(super) mod diagnostics;
 mod record;
 
 pub(super) use record::{
-    Cleanup, Invalid, Limits, Mode, Observation, Phase, Record, STREAM_CAP, Status, Subject, clean,
-    literal, number, valid_attempt, valid_hash,
+    Cleanup, Invalid, Limits, Mode, Observation, Phase, Record, STREAM_CAP, Status, Subject,
+    literal, valid_attempt, valid_hash,
 };
+#[cfg(test)]
+pub(super) use record::{clean, number};

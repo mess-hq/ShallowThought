@@ -2,7 +2,7 @@
 //! SQLite writer. Only observe may enter namespaces or start a workload.
 
 pub(super) mod boundary;
-pub(super) mod host;
+pub(super) use crate::experiment::process::go::linux::host;
 mod measure;
 pub(super) mod process;
 mod progress;
@@ -10,7 +10,6 @@ mod tests;
 pub(super) mod watchdog;
 
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 

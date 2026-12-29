@@ -176,6 +176,41 @@ fn probe(dir: &Path, until: Instant) -> Result<State, Error> {
     }
 }
 
+/// Discovery never starts, retires or replaces an owner. The result is
+/// advisory. A confirmation still competes for the slot at admission.
+pub(in crate::experiment) fn qualification_ready(
+    dir: &Path,
+    report: &str,
+) -> Result<(), &'static str> {
+    const BUSY: &str =
+        "Cannot confirm a free execution slot. Check tho list and outstanding planning work";
+    const OWNER: &str =
+        "Cannot verify the current owner. Check tho daemon status with the reviewed build";
+    const INSTALL: &str = "The current owner cannot verify this boundary. Check its reviewed installation and delegation";
+    let until = Deadline::new(TIMEOUT).until;
+    match probe(dir, until).map_err(|_| OWNER)? {
+        State::Offline(_guard) => {
+            if let Some(index) = Registry::history(dir).map_err(|_| BUSY)? {
+                super::owner::managed_slot(&index, None).map_err(|_| BUSY)?;
+            }
+
+            Ok(())
+        }
+        State::Live(ready)
+            if ready.protocol == protocol()
+                && ready.executable == executable().map_err(|_| OWNER)? =>
+        {
+            match call(dir, &ready.instance, &Request::QualificationStatus, until) {
+                Ok(Reply::QualificationBoundary(Some(sha))) if sha == report => Ok(()),
+                Ok(Reply::QualificationBoundary(_)) => Err(INSTALL),
+                Err(Failure::Rejected(_)) => Err(BUSY),
+                _ => Err(OWNER),
+            }
+        }
+        _ => Err(OWNER),
+    }
+}
+
 fn offline(dir: Option<&Path>, request: &Request) -> Result<Reply, Error> {
     match request {
         Request::Hello => Ok(Reply::Stopped),

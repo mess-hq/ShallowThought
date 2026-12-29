@@ -10,6 +10,7 @@ pub(in crate::experiment) fn kind(id: &str) -> &'static str {
         Some(("review", _)) => REVIEW,
         Some(("round", _)) => ROUND,
         Some(("prepare", _)) => PREPARATION,
+        Some(("qualification", _)) => "qualification",
         _ => "planning",
     }
 }

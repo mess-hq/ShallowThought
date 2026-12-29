@@ -10,9 +10,18 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 
-use super::admission::{Pins, Refusal};
 use super::toolchain::file_sha256;
 use crate::experiment::private_dir;
+use serde::Deserialize;
+
+/// The versions the host selected. A record repeats them even on refusal.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pins {
+    pub runner: String,
+    pub toolchain: String,
+    pub policy: String,
+}
 
 /// What a sealed artifact stays bound to.
 pub(super) struct Origin<'a> {
@@ -55,10 +64,12 @@ impl Artifact {
         })
     }
 
+    #[cfg(test)]
     pub fn build(&self) -> &str {
         &self.build
     }
 
+    #[cfg(test)]
     pub fn source_sha256(&self) -> &str {
         &self.source_sha256
     }
@@ -73,16 +84,16 @@ impl Artifact {
 
     /// Whether this handle came from the build the caller names, under the
     /// versions the caller still pins. The bytes are checked again at launch.
-    pub fn admit(&self, wanted: &Origin<'_>, sha256: &str) -> Result<(), Refusal> {
+    pub fn admit(&self, wanted: &Origin<'_>, sha256: &str) -> Result<(), &'static str> {
         if !Arc::ptr_eq(&self.owner, wanted.owner) {
-            Err(Refusal::Handle("another runner"))
+            Err("another runner")
         } else if self.build != wanted.build
             || self.source_sha256 != wanted.source_sha256
             || self.sha256 != sha256
         {
-            Err(Refusal::Handle("another build"))
+            Err("another build")
         } else if self.pins != *wanted.pins {
-            Err(Refusal::Handle("other pinned versions"))
+            Err("other pinned versions")
         } else {
             Ok(())
         }
@@ -90,6 +101,7 @@ impl Artifact {
 
     /// An interrupted guard must retain the private copy until the captured
     /// prefix is durable. An explicit dispose still closes the directory.
+    #[cfg(test)]
     pub fn retain_on_drop(&mut self) {
         self.dir.disable_cleanup(true);
     }

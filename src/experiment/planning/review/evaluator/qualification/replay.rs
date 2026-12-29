@@ -1,26 +1,26 @@
 //! Replay knows only a home and two IDs. It never asks the fixture
 //! registry for today's program, contract, controls or execution policy.
 
+#[cfg(test)]
 use std::path::Path;
 
 use rusqlite::Connection;
 
 use super::{
-    Failure, Result, events, hash, planning, require,
+    Failure, Result, hash, require,
     storage::{self, End, State},
 };
-use crate::experiment::{
-    controls::{self, Evidence, Execution, Judgment, Ledger, Replay, Request},
-    execution::Mode,
-};
+use crate::experiment::controls::{self, Evidence, Execution, Ledger, Replay, Request};
 
 pub(in super::super) struct Reading {
     pub state: State,
     pub current: bool,
     pub result: Option<Replay>,
+    pub partial: Vec<(usize, controls::Judgment)>,
 }
 
 impl Reading {
+    #[cfg(test)]
     pub fn report(&self) -> String {
         let terms = &self.state.consent.terms;
         let mut text = format!(
@@ -34,7 +34,7 @@ impl Reading {
             let matched = finding
                 .judgments
                 .values()
-                .filter(|j| **j == Judgment::Matched)
+                .filter(|j| **j == controls::Judgment::Matched)
                 .count();
 
             let status = if self.current {
@@ -88,12 +88,19 @@ impl Reading {
     }
 }
 
+#[cfg(test)]
 pub(in super::super) fn reopen(home: &Path, preparation: &str, id: &str) -> Result<Reading> {
-    let mut db = planning::open(home)?;
+    let mut db = super::planning::open(home)?;
     let tx = db.transaction()?;
     let state = State::load(&tx, preparation, id)?;
+    let review = super::events::load(&tx, &state.consent.terms.basis.source.proposal)?;
+    read(&tx, &review, state)
+}
+
+pub(super) fn read(tx: &Connection, review: &super::Review, state: State) -> Result<Reading> {
     let terms = &state.consent.terms;
-    let review = events::load(&tx, &terms.basis.source.proposal)?;
+    let preparation = &terms.preparation;
+    let id = terms.id.as_str();
     let number = terms
         .number
         .try_into()
@@ -105,24 +112,38 @@ pub(in super::super) fn reopen(home: &Path, preparation: &str, id: &str) -> Resu
         .revision(terms.basis.revision)
         .ok_or(Failure::Refused("plan"))?;
     let draft = record
-        .evaluator(&review)
+        .evaluator(review)
         .ok_or(Failure::Refused("missing evaluator"))?;
     require(
         terms.matches(record, &draft.source)
             && hash(&revision.plan)? == terms.plan_content_sha256
             && revision.plan.constraints == terms.constraints
             && revision.plan.permissions == terms.permissions
-            && storage::predecessor(&tx, preparation, id)? == terms.previous,
+            && storage::predecessor(tx, preparation, id)? == terms.previous,
         "different approval or submission",
     )?;
-    let result = state.verified(&tx)?;
+    let result = state.verified(tx)?;
     let current = result.is_some()
-        && storage::latest(&tx, preparation)?.as_deref() == Some(id)
+        && storage::latest(tx, preparation)?.as_deref() == Some(id)
         && review
             .applicability(Some(number))
             .assigned()
             .is_ok_and(|a| Some(&a.id) == terms.assignment_id.as_ref());
+    let mut partial = Vec::new();
+
+    if result.is_none() && state.intents.len() > 1 {
+        let evidence = Evidence::from_frozen(&state.manifest)?;
+        for (i, attempt) in state.intents.iter().enumerate().skip(1) {
+            if let Some(receipt) = &attempt.receipt
+                && !receipt.late
+            {
+                partial.push((i, evidence.retained(receipt.raw.as_bytes())?));
+            }
+        }
+    }
+
     Ok(Reading {
+        partial,
         state,
         current,
         result,
@@ -135,7 +156,7 @@ impl State {
     pub(super) fn verified(&self, db: &Connection) -> Result<Option<Replay>> {
         let terms = &self.consent.terms;
         let bundle: Option<Vec<u8>> = db.query_row(
-            "SELECT bundle FROM simulations WHERE id=?",
+            "SELECT CASE WHEN length(bundle)<=4194304 THEN bundle END FROM simulations WHERE id=? AND (bundle IS NULL OR length(bundle)<=4194304)",
             [&terms.id],
             |row| row.get(0),
         )?;
@@ -150,11 +171,12 @@ impl State {
                             .intents
                             .iter()
                             .all(|i| i.receipt.as_ref().is_some_and(|r| !r.late))
+                        && replay.accounts_for(&terms.draft.source_sha256, self.intents.len())
                         && replay.rule == terms.rule
                         && replay.suite_sha256 == terms.suite_sha256
                         && replay.plan_sha256 == terms.plan_content_sha256
                         && matches!(&replay.execution, Execution::Linked { revision, pins }
-                        if *revision == terms.basis.revision as u64 && pins.mode == Mode::Simulated
+                        if *revision == terms.basis.revision as u64
                             && **pins == terms.assignment.pins),
                     "capture or manifest does not belong to this grant",
                 )?;
@@ -189,6 +211,8 @@ fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec
     let terms = &state.consent.terms;
     require(terms.covers(&evidence)?, "manifest does not match preview")?;
     let mut intents = state.intents.iter();
+    let mut trees = std::collections::BTreeSet::new();
+    let mut earliest = 0;
     let submitted = evidence.submit(&mut Ledger::default(), |request, _| {
         let Some(intent) = intents.next() else {
             if let Some(next) = proposed.take() {
@@ -198,7 +222,53 @@ fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec
             return Err(Failure::Missing);
         };
         require(request.attempt == intent.attempt, "wrong dispatch")?;
+
+        if intent.receipt.is_none()
+            && let Some(row) = &intent.progress
+        {
+            require(
+                row.belongs(request, &terms.assignment.pins),
+                "unrelated checkpoint",
+            )?;
+        }
+
         let receipt = intent.receipt.as_ref().ok_or(Failure::Missing)?;
+
+        if let Some(boundary) = &terms.boundary {
+            let progress = intent
+                .progress
+                .as_deref()
+                .ok_or(Failure::Refused("missing guard observations"))?;
+            let pins = &terms.assignment.pins;
+            let tree = progress
+                .tree
+                .as_deref()
+                .ok_or(Failure::Refused("missing scratch identity"))?;
+            require(
+                tree.starts_with(".tho-")
+                    && !tree.contains('/')
+                    && trees.insert(tree)
+                    && progress.since_us >= earliest,
+                "reused scratch or overlapping phases",
+            )?;
+            earliest = progress
+                .since_us
+                .checked_add(
+                    progress
+                        .final_reading
+                        .as_ref()
+                        .ok_or(Failure::Refused("no final reading"))?
+                        .usage
+                        .wall_us,
+                )
+                .ok_or(Failure::Refused("invalid elapsed time"))?;
+            let verified = progress.record(&boundary.selection.candidate, pins, request)?;
+            require(
+                verified == receipt.raw.as_bytes(),
+                "different guard receipt",
+            )?;
+        }
+
         Ok::<_, Failure>(receipt.raw.as_bytes().to_vec())
     });
     require(intents.next().is_none(), "unexpected receipt")?;

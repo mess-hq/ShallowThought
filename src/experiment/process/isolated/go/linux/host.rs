@@ -6,12 +6,14 @@ use rustix::process::child_subreaper;
 
 use super::*;
 
+const HEADROOM: u64 = 128 << 20;
+
 const CGROUP: &str = "/sys/fs/cgroup";
-pub(in super::super) const UNSHARE: &str = "/usr/bin/unshare";
+pub(in crate::experiment) const UNSHARE: &str = "/usr/bin/unshare";
 pub(super) const MOUNT: &str = "/usr/bin/mount";
 pub(super) const UMOUNT: &str = "/usr/bin/umount";
 
-pub(in super::super) fn inspect() -> (Readings, Option<PathBuf>) {
+pub(in crate::experiment) fn inspect() -> (Readings, Option<PathBuf>) {
     let mut checks = Readings {
         linux: true,
         cgroup_v2: statfs(CGROUP).is_ok_and(|s| s.f_type == libc::CGROUP2_SUPER_MAGIC),
@@ -44,7 +46,7 @@ pub(in super::super) fn inspect() -> (Readings, Option<PathBuf>) {
     (checks, parent)
 }
 
-pub(in super::super) fn membership() -> Option<PathBuf> {
+pub(in crate::experiment) fn membership() -> Option<PathBuf> {
     let membership = fs::read_to_string("/proc/self/cgroup").ok()?;
     let rel = membership.trim_end_matches('\n').strip_prefix("0::/")?;
 
@@ -56,7 +58,9 @@ pub(in super::super) fn membership() -> Option<PathBuf> {
 }
 
 fn delegation(checks: &mut Readings, own: &Path) {
-    let parent = own.parent().unwrap();
+    let Some(parent) = own.parent() else {
+        return;
+    };
     let enabled = fs::read_to_string(parent.join("cgroup.subtree_control")).unwrap_or_default();
     let has = |name| enabled.split_whitespace().any(|word| word == name);
     checks.own_leaf =
@@ -114,11 +118,12 @@ fn host_headroom(required: u64) -> bool {
     })
 }
 
-pub(super) fn headroom(parent: &Path) -> bool {
+#[cfg(test)]
+pub(in crate::experiment) fn headroom(parent: &Path) -> bool {
     enough(parent, HEADROOM)
 }
 
-pub(in super::super) fn enough(parent: &Path, required: u64) -> bool {
+pub(in crate::experiment) fn enough(parent: &Path, required: u64) -> bool {
     host_headroom(required) && available(parent, Path::new(CGROUP), required)
 }
 

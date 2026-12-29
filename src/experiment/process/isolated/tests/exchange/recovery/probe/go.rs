@@ -2,7 +2,6 @@
 //! the observer. A copied report and its independent digest confer no rights.
 
 mod budget;
-mod capture;
 mod drive;
 mod exercise;
 mod fixture;
@@ -21,12 +20,20 @@ use serde::{Deserialize, Serialize};
 use super::super::{self as recovery, *};
 use super::{Applied, Build, Exit, MemoryEvents, Readings, Sample};
 use crate::experiment::execution::{Mode, valid_hash};
+use crate::experiment::process::go::{
+    Budget, Capture, CaptureStart, OutputRequest, Product, Reading, Row, Step, Stop, Trace,
+};
 use crate::experiment::process::isolated::toolchain::{self, file_sha256};
-use budget::*;
-use capture::{Capture, CaptureStart, OutputRequest};
 use drive::{Guard, Host, claim, save};
 use fixture::*;
-use phase::*;
+impl From<Fixture> for Trace {
+    fn from(fixture: Fixture) -> Self {
+        match fixture {
+            Fixture::Trial => Self::Legacy,
+            Fixture::Output => Self::Bounded,
+        }
+    }
+}
 use plan::*;
 use report::{Report, inspect, replay_file};
 

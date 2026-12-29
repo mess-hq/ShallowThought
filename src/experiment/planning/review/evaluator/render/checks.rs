@@ -64,10 +64,21 @@ impl Review {
             return lines.join("\n");
         }
 
-        lines.push(format!(
-            "Draft {n} · Approved plan v{} · Behavior unchecked · Qualification on hold",
-            record.basis.revision
-        ));
+        let result = self
+            .preparations
+            .qualifications
+            .get(&n)
+            .and_then(|entries| entries.last());
+
+        if let Some(summary) = result {
+            lines.push(summary.clone());
+        } else {
+            lines.push(format!(
+                "Draft {n} · Approved plan v{} · Behavior unchecked · Qualification on hold",
+                record.basis.revision
+            ));
+        }
+
         lines.push(record.author_request());
         let assignment = assessment.recorded;
         let current = assessment.assigned();
@@ -100,7 +111,10 @@ impl Review {
         }
 
         lines.extend(assessment.catalog.lines(assignment.is_none()));
-        lines.extend(assessment.blockers());
+
+        if result.is_none() || current.is_err() {
+            lines.extend(assessment.blockers());
+        }
 
         // A historical generic draft still lacks its original binding.
         if record.inputs.binding.is_none() {
@@ -110,6 +124,14 @@ impl Review {
         let next = if matches!(current, Err(Obstacle::Unassigned)) {
             format!(
                 "Type assign checks to bind the reviewed cases locally. Type evaluator {n} history for the recorded request and schema."
+            )
+        } else if current.is_ok_and(|saved| {
+            saved.entry.identity.plan_content_sha256
+                == crate::experiment::reviewed_controls::SWEEP.plan_sha256
+        }) && result.is_none()
+        {
+            format!(
+                "Type evaluator qualify to check Linux ARM64 availability. Type evaluator {n} history for the assignment, approval and author request."
             )
         } else if assignment.is_some() {
             format!("Type evaluator {n} history for the assignment, approval and author request.")
@@ -139,13 +161,14 @@ impl Review {
         let checks = &assigned.entry.checks;
 
         let standing = match self.applicability(Some(usize::try_from(n).ok()?)).target {
+            Ok(_) if self.qualification_status(n).is_some() => "Current · assignment only".into(),
             Ok(_) => "Current · qualification on hold".into(),
             Err(why @ Obstacle::Historical(_)) => why.to_string(),
             Err(why) => format!("Historical · {why}"),
         };
 
         Some(format!(
-            "Assignment {} · policy v{} · {standing}\nMaintainer-reviewed catalog v{} · {} cases · SHA-256 {}\nNo grant issued · 0 builds · 0 trials · 0 model calls",
+            "Assignment {} · policy v{} · {standing}\nMaintainer-reviewed catalog v{} · {} cases · SHA-256 {}\nAt assignment · No grant issued · 0 builds · 0 trials · 0 model calls",
             assigned.id,
             assigned.policy,
             checks.catalog_version,
@@ -205,7 +228,16 @@ impl Record {
 impl Assessment<'_> {
     fn blockers(&self) -> Vec<String> {
         match self.assigned() {
-            Ok(_) => vec![format!("Blocked      {}.", Obstacle::Unavailable)],
+            Ok(v)
+                if v.entry.identity.plan_content_sha256
+                    == crate::experiment::reviewed_controls::SWEEP.plan_sha256 =>
+            {
+                vec![
+                    "Runner       Requires a reviewed Linux ARM64 installation and fresh consent."
+                        .into(),
+                ]
+            }
+            Ok(_) => vec![format!("Blocked      {}.", Obstacle::Unsupported)],
             Err(why @ Obstacle::Unassigned) => vec![
                 format!("Blocked      {why}."),
                 format!("Runner       {}.", Obstacle::Unavailable),

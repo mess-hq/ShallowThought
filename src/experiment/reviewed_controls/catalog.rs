@@ -124,7 +124,6 @@ impl Files {
         };
         Some(Entry {
             identity,
-            #[cfg(test)]
             suite,
             checks,
             reply_bytes: controls.reply_bytes(),
@@ -134,7 +133,6 @@ impl Files {
 
 pub(in crate::experiment) struct Entry {
     pub identity: Identity,
-    #[cfg(test)]
     pub suite: Suite,
     pub checks: Checks,
     /// Derived on verification. Outside the serialized v1 decision so a

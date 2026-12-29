@@ -44,7 +44,7 @@ pub(super) fn runner() -> Double {
     )
 }
 
-fn approved(plan: Value) -> Lab {
+pub(super) fn approved(plan: Value) -> Lab {
     let mut initial = plan.clone();
     initial["kind"] = json!("proposal");
     initial["decision"] = json!("Decide whether polling explains the repeatable CPU gap.");
@@ -178,7 +178,8 @@ fn sweep_uses_the_saved_public_request_and_separate_private_assignment() {
     assert!(
         view.contains("Assigned     17 synthetic cases · reviewed catalog v1 · this submission")
     );
-    assert!(view.contains("No reviewed execution path for this saved draft"));
+    assert!(view.contains("Requires a reviewed Linux ARM64 installation and fresh consent"));
+    assert!(view.contains("Type evaluator qualify"));
     assert!(!view.contains("256"));
     assert_eq!(view, saved.evaluator(Some(1), Part::Checks));
     assert!(saved.qualification(Some(&home.trust)).is_ok());

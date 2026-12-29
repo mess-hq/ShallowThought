@@ -1,24 +1,40 @@
-//! These tables exist only inside the simulated home. A claim, all of its
-//! attempt IDs and the shared slot commit together. Consumption outlives
-//! the slot. There is no production migration or service message.
+//! The original qualification journal also holds isolated grants. Retain
+//! the original SQLite names and serialized fields for spent simulations.
+
+mod slot;
+
+pub(in super::super) use slot::held;
+pub(super) use slot::installed;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Result, controls, digest, hash, require, terms::Consent};
+use super::{Error, Result, controls, digest, go, hash, require, terms::Consent};
 use crate::experiment::execution::{Cleanup, Record};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in super::super) enum End {
     Lost,
+    DeliveryLost,
+    DisposalLost,
+    InvalidGuard {
+        at_ms: u64,
+        sha256: String,
+        row: Option<Box<go::Row>>,
+    },
     Uncertain,
     // An invalid reply cannot settle an intent or attest to cleanup.
-    Rejected { at_ms: u64, raw: Vec<u8> },
+    Rejected {
+        at_ms: u64,
+        raw: Vec<u8>,
+    },
     Cancelled,
     Expired,
     Retired,
-    Published { bundle_sha256: String },
+    Published {
+        bundle_sha256: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -63,6 +79,8 @@ pub(in super::super) struct Intent {
     pub attempt: String,
     pub at_ms: u64,
     pub receipt: Option<Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Box<go::Row>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -74,11 +92,20 @@ pub(in super::super) struct State {
     pub manifest: String,
     pub intents: Vec<Intent>,
     pub end: Option<End>,
+    // All phase receipts may be clean while the guard still holds the
+    // sealed artifact. Only its separate exit witness settles disposal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<go::Closed>,
 }
 
 impl State {
     pub(super) fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        if !installed(tx)? {
+            slot::create(tx)?;
+        }
+
         let terms = &self.consent.terms;
+        slot::protect(tx, terms.assignment.pins.mode)?;
         let bytes = serde_json::to_vec(self)?;
         let sha = digest(&bytes);
         tx.execute(
@@ -103,7 +130,7 @@ impl State {
 
     pub fn load(db: &Connection, preparation: &str, id: &str) -> Result<Self> {
         let (body, sha, held, has_bundle): (Vec<u8>, String, bool, bool) = db.query_row(
-            "SELECT body,sha256,held,bundle IS NOT NULL FROM simulations
+            "SELECT CASE WHEN length(body)<=4194304 THEN body END,sha256,held,bundle IS NOT NULL FROM simulations
              WHERE id=? AND preparation=?",
             (id, preparation),
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -117,6 +144,7 @@ impl State {
         require(
             terms.id == id
                 && terms.preparation == preparation
+                && slot::compatible(db, terms.assignment.pins.mode)?
                 && state.held() == held
                 && hash(terms)? == state.consent.sha256
                 && digest(state.manifest.as_bytes()) == terms.manifest_sha256,
@@ -137,7 +165,11 @@ impl State {
     }
 
     pub fn held(&self) -> bool {
-        matches!(self.end, None | Some(End::Uncertain)) || self.pending()
+        matches!(self.end, None | Some(End::Uncertain))
+            || self.pending()
+            || (self.consent.terms.boundary.is_some()
+                && !self.intents.is_empty()
+                && self.closed.is_none())
     }
 
     pub fn pending(&self) -> bool {
@@ -178,7 +210,7 @@ impl State {
         let terms = &self.consent.terms;
         let mut query = db.prepare(
             "SELECT position,attempt FROM reservations
-             WHERE grant_id=? AND preparation=? AND claim_sha256=? ORDER BY position",
+             WHERE grant_id=? AND preparation=? AND claim_sha256=? ORDER BY position LIMIT 20",
         )?;
         let reserved = query
             .query_map((&terms.id, &terms.preparation, self.claim()?), |r| {
@@ -192,6 +224,29 @@ impl State {
                 && self.intents.len() <= reserved.len(),
             "changed reservations",
         )?;
+
+        let isolated = terms.boundary.as_ref();
+
+        if let Some(boundary) = isolated {
+            require(
+                self.admitted_ms >= boundary.issued_ms,
+                "admission predates preview",
+            )?;
+
+            if let Some(closed) = &self.closed {
+                require(closed.confirmed(&terms.id), "unconfirmed artifact disposal")?;
+            }
+
+            require(
+                !matches!(self.end, Some(End::Published { .. })) || self.closed.is_some(),
+                "guard still active",
+            )?;
+        } else {
+            require(
+                self.closed.is_none() && self.intents.iter().all(|i| i.progress.is_none()),
+                "unexpected guard",
+            )?;
+        }
 
         self.check_times(&reserved)
     }
@@ -233,8 +288,28 @@ impl State {
             }
         }
 
-        if let Some(End::Rejected { at_ms, .. }) = self.end {
-            require(self.pending() && at_ms >= last, "no unresolved intent")?;
+        match &self.end {
+            Some(End::Rejected { at_ms, .. }) => {
+                require(self.pending() && *at_ms >= last, "no unresolved intent")?;
+            }
+            Some(End::InvalidGuard { at_ms, sha256, row }) => {
+                require(
+                    self.pending()
+                        && *at_ms >= last
+                        && crate::experiment::execution::valid_hash(sha256)
+                        && row.as_ref().is_none_or(|r| {
+                            r.bounded(self.intents.len() == 1, &self.consent.terms.assignment.pins)
+                                && hash(r).as_ref().ok() == Some(sha256)
+                        }),
+                    "lost rejected guard witness",
+                )?;
+            }
+            Some(End::DeliveryLost) => require(self.pending(), "no missing delivery")?,
+            Some(End::DisposalLost) => require(
+                self.closed.is_none() && !self.intents.is_empty(),
+                "unexpected guard disposal",
+            )?,
+            _ => {}
         }
 
         require(
@@ -246,41 +321,14 @@ impl State {
 
 #[cfg(test)]
 pub(in super::super) fn install(db: &Connection) {
-    db.execute_batch(
-        "CREATE TABLE simulations(
-            id TEXT PRIMARY KEY, preparation TEXT NOT NULL, held INTEGER NOT NULL,
-            body BLOB NOT NULL, sha256 TEXT NOT NULL, bundle BLOB
-         ) STRICT;
-         CREATE UNIQUE INDEX one_simulation ON simulations(held) WHERE held=1;
-         CREATE TABLE reservations(
-            attempt TEXT PRIMARY KEY, grant_id TEXT NOT NULL, position INTEGER NOT NULL,
-            preparation TEXT NOT NULL, claim_sha256 TEXT NOT NULL,
-            UNIQUE(grant_id,position)
-         ) STRICT;
-         CREATE TABLE simulation_slot(
-            one INTEGER PRIMARY KEY CHECK(one=1), id TEXT NOT NULL, sha256 TEXT NOT NULL
-         ) STRICT;",
-    )
-    .unwrap();
-}
-
-/// The same predicate guards preparation, planning, questions and rounds.
-/// Other test homes have no simulation schema.
-pub(in super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
-    let installed: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('simulations','simulation_slot'))",
-        [],
-        |r| r.get(0),
-    )?;
-
-    Ok(installed && db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM simulation_slot) OR EXISTS(SELECT 1 FROM simulations WHERE held=1)",
-        [],
-        |r| r.get(0),
-    )?)
+    slot::create(db).unwrap();
 }
 
 pub(super) fn latest(db: &Connection, preparation: &str) -> Result<Option<String>> {
+    if !installed(db)? {
+        return Ok(None);
+    }
+
     // The reservations never change. Losing a settlement must not make a
     // competing preview of the earlier state admissible again.
     let (latest, reserved): (Option<String>, Option<String>) = db.query_row(
@@ -299,7 +347,10 @@ pub(super) fn predecessor(db: &Connection, preparation: &str, id: &str) -> Resul
 }
 
 pub(super) fn previous(db: &Connection, preparation: &str) -> Result<Option<String>> {
-    latest(db, preparation)?;
+    if latest(db, preparation)?.is_none() {
+        return Ok(None);
+    }
+
     verified_prefix(db, preparation, None)
 }
 

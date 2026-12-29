@@ -792,11 +792,11 @@ Reply size   Allow 1,983 bytes of stdout per trial for compact JSON with a final
 Challenge    Duplicate scans can invalidate a pair even when the last scan succeeded.
 Needed       1 build and up to 17 trials · fresh processes · separate grant.
 Still open   The collector must establish matched sampling conditions. Keep tuning on hold.
-Blocked      No reviewed execution path for this saved draft.
+Runner       Requires a reviewed Linux ARM64 installation and fresh consent.
 Before use   Independent checks and your requested evaluator review
 Earlier      1 possible authoring call under this approval · billed amount unknown
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
-Next         Type evaluator 1 history for the assignment, approval and author request.
+Next         Type evaluator qualify to check Linux ARM64 availability. Type evaluator 1 history for the assignment, approval and author request.
 ```
 
 **Reply size** appears only for a verified current assignment. It covers
@@ -804,7 +804,7 @@ one complete compact UTF-8 JSON response, including every check, all
 permitted citations and amounts, and a final newline. List reversal needs
 293 bytes per trial. Extra spaces or different escapes can take more.
 This number describes the [room needed](providers.md#size-a-complete-reply).
-The release has no runner or execution grant.
+Assignment leaves the execution grant unspent. Only a separately reviewed installation can offer it.
 
 If the catalog is missing or unusable, follow the [setup note](../examples/planning/evaluator-92/#assign-the-cases)
 in the same private home and repeat the action. The draft stays unchanged. If another
@@ -841,10 +841,59 @@ identify the readable prefix. A damaged assignment blocks use while the
 verified author record and its possible charge stay readable. Preserve
 the private history. There is no automatic repair or fallback.
 
-**Qualification is unavailable.** Neither `qualify` nor `evaluator qualify`
-accepts a grant. The [offline simulation](providers.md#simulate-qualification-offline)
-shows how a checker can expose a lost scan and how to verify the finding
-after a restart. It issues no permission to run a saved program.
+### Preview one qualification
+
+Type **`evaluator qualify`** in `tho --review proposal-…` for the current
+assigned Sweep #92 draft. It checks the saved submission and the local
+runner first. A Mac with a private copy of the journal shows this result
+without starting the owner or asking for a code.
+
+```console
+› evaluator qualify
+
+Blocked · Unsupported target. Use the reviewed Linux ARM64 installation with its private THO_HOME. This host can inspect copied evidence offline
+Draft 1 · Sweep #92 · Behavior unchecked
+Assigned    17 synthetic cases · 13 public checks · quantities_v1
+Work        1 build, up to 17 fresh trials · up to 19 workload starts
+Output      1,983 B required · 4,096 B available per trial
+Scope       0 model calls · 0 project operations · 0 retries
+No grant · 0 starts
+No reviewed boundary report in this private home. Keep execution on hold.
+```
+
+**Real admission is closed.** The [Linux ARM64 installation](../examples/isolated-runner/qualification.md)
+still needs independent evidence for four checks. The private `THO_HOME`
+on that target owns the only working journal. A copied database is for
+offline inspection. Approval, assignment, a preflight and even a full
+match in the [simulation](providers.md#simulate-qualification-offline)
+each give zero permission to start an evaluator.
+
+On a reviewed installation, read the exact source and submission identities,
+runner, approved constraints, outstanding permissions, required review,
+limits and deadline before deciding. **I** shows the source as a JSON
+string and the frozen terms with the private mapping withheld. Inspection
+changes the code. **Enter** cancels. Leaving, declining, using an earlier
+code or waiting past the 12-minute deadline spends nothing. The clock
+starts at preview. Any change of draft, approval, assignment, installation
+or policy needs another preview. The only eligible interface is the exact
+reviewed Sweep plan. Reversal keeps its local checks. Generated proposals
+remain ineligible.
+
+After a grant the owner continues if you detach. Reopen the same proposal
+and type **`evaluator checks`** for the latest finding, trial numbers,
+reason, costs, starts and cleanup. **`evaluator 1 history`** includes earlier
+decisions and the replay digest. These reads spend nothing. While the
+owner is active, reload with **L** and use **X** to request cancellation.
+A phase already authorized may finish. A missing receipt leaves the
+displayed charges as a minimum. The first isolated grant upgrades the
+private journal to format 9. Keep this release for reopening it.
+
+A cited scan can be missing even when the reported state is right. A cut-off matching
+answer is incomplete. An earlier decisive failure survives an interruption.
+If ownership or cleanup remains uncertain, preserve the private journal
+and runner records. Reconcile ownership before considering new work. Reopening never retries.
+Withdrawal makes a result historical. A match covers only the assigned
+inputs and leaves any required evaluator review and project permission open.
 
 ## Save a reusable copy
 

@@ -79,7 +79,7 @@ fn run(live: bool) -> Result<Row> {
     let (result, trip) = clock.supervise(|watch| {
         host.row()?.stage("artifact", &sha, watch.before()?)?;
         image.run_with_barrier(&mut host, watch, budget, &mut streams, |pid, streams| {
-            synchronize(&mut pipe, pid, streams, live)
+            synchronize(&mut pipe, pid, streams, live).map_err(|_| GuardError::Lost)
         })?;
         leaf.drained();
         ensure(watch.drained()?.usage.empty())

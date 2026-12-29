@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -340,11 +341,19 @@ class Setup(unittest.TestCase):
                     lab.config.symlink_to(elsewhere)
                 else:
                     lab.config.write_text(text)
-                shown, status = Window(lab, lab.empty, ("setup",), prompts=False).finish()
+                # A fast refusal can close the macOS PTY before the reader
+                # drains it. Keep stdin and stdout interactive and require
+                # the diagnostic on its own stream, even after child exit.
+                with tempfile.TemporaryFile() as errors:
+                    window = Window(lab, lab.empty, ("setup",), prompts=False, stderr=errors)
+                    self.addCleanup(window.close)
+                    output, status = window.finish()
+                    errors.seek(0)
+                    shown = errors.read().decode()
                 self.assertEqual(status, 1, shown)
                 self.assertIn(reason, shown)
                 self.assertIn("never replaces settings it cannot use", shown)
-                self.assertNotIn("PRIVATE", shown)
+                self.assertNotIn("PRIVATE", output + shown)
                 self.assertEqual(lab.config.is_symlink(), text is None)
                 self.assertEqual(lab.config.read_text(), text or "version = 1\n")
         window = lab.open()

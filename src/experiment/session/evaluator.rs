@@ -10,7 +10,7 @@ use crate::experiment::{
         Task,
         review::{
             Review,
-            evaluator::{Action, Part, Preview, Stage},
+            evaluator::{Action, Part, Preview, Stage, qualification},
         },
     },
 };
@@ -20,6 +20,35 @@ const UNAVAILABLE: &str = "Evaluator preparation unavailable";
 const USAGE: &str = "Use evaluator, optionally with a number and one of checks, contract, controls, blind, validation, source, refs or history.";
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
+    pub(super) fn qualify(&mut self, review: &Review) -> Step<String> {
+        let preview = match qualification::Preview::open(&self.library.home, review) {
+            Ok(preview) => preview,
+            Err(reason) => return Ok(reason),
+        };
+
+        let Some(confirmed) = self.confirm_qualification(preview)? else {
+            return Ok("Cancelled. No grant or starts.".into());
+        };
+        let request = Task::Qualify(Box::new(confirmed));
+        Ok(match service::plan(request, self.cancel) {
+            Ok(()) => "Qualification admitted. You can close this terminal. Type evaluator checks for progress or reopen later.".into(),
+            Err(_) => "Admission unconfirmed. Reopen evaluator checks for charges and cleanup before any further decision. No automatic retry.".into(),
+        })
+    }
+
+    pub(super) fn confirm_qualification(
+        &mut self,
+        preview: qualification::Preview,
+    ) -> Step<Option<qualification::Confirmation>> {
+        loop {
+            match self.review_code(&preview.summary, "allow this one qualification")? {
+                Response::Confirm => return Ok(Some(preview.confirm())),
+                Response::Inspect => self.show(&preview.inspection)?,
+                _ => return Ok(None),
+            }
+        }
+    }
+
     pub(super) fn prepare(&mut self, review: &Review) -> Step<String> {
         if let Err(error) = review.check_prepare() {
             return Ok(problem(UNAVAILABLE, &error));

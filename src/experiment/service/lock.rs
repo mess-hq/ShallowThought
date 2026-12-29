@@ -16,7 +16,7 @@ pub(in crate::experiment) struct HomeLock {
 }
 
 impl HomeLock {
-    pub(super) fn acquire(dir: &Path) -> Result<Option<Self>, Error> {
+    pub(in crate::experiment) fn acquire(dir: &Path) -> Result<Option<Self>, Error> {
         let file = File::open(dir)?;
 
         match file.try_lock() {

@@ -158,6 +158,12 @@ enum Command {
     Version,
     #[command(hide = true)]
     ScriptedWorker,
+    #[command(hide = true)]
+    Boundary {
+        operation: String,
+        pin: Option<String>,
+        report: Option<PathBuf>,
+    },
     /// Choose a planning agent and save private defaults. Sends nothing.
     ///
     /// Finds installed codex and claude CLIs without running them, asks for
@@ -383,6 +389,7 @@ where
             Use method to inspect the critique locally. Use request for one missing review.\n\
             Use evaluator checks to see matching controls and costs offline. Nothing runs the draft.\n\
             Use assign checks to bind reviewed cases locally. No grant or call.\n\
+            Use evaluator qualify to check Linux ARM64 availability before a separate grant.\n\
             Ask uses one call. Change includes a second call only if the plan changes.\n\
             Confirm each operation separately. Inspect, approve and withdraw locally.\n\
             Approval never authorizes execution."
@@ -449,6 +456,16 @@ fn execute(
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
+        Command::Boundary {
+            operation,
+            pin,
+            report,
+        } => crate::experiment::boundary_operation(
+            &operation,
+            pin.as_deref(),
+            report.as_deref(),
+            cancel,
+        )?,
         Command::ScriptedWorker => return Ok(crate::experiment::worker::scripted_worker(out)?),
         Command::Setup if interactive => return Ok(session::setup::run(out, cancel)?),
         Command::Setup => return Err(crate::experiment::Error::TerminalRequired.into()),

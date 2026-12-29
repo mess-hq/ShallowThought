@@ -10,6 +10,7 @@ mod owner;
 mod proof;
 mod races;
 mod receipts;
+mod released;
 mod stdout;
 mod sweep;
 mod terms;
@@ -22,9 +23,10 @@ use super::super::{
     Part, Record,
     qualification::{
         Association, Failure, Obstacle, Policy, Program, Result, Signals,
+        budget::Stdout,
         replay::{self, reopen},
         storage::{self, End, State},
-        terms::{Confirmation, Consent, Stdout, Terms},
+        terms::{Confirmation, Consent, Terms},
     },
 };
 use super::{Choice, Lab, Role, reply, run};
@@ -126,7 +128,11 @@ impl Home {
         }
 
         let trust = register(preparation);
-        storage::install(&lab.db());
+
+        if trust.policy.is_some() {
+            storage::install(&lab.db());
+        }
+
         Self {
             lab,
             trust,
@@ -135,7 +141,9 @@ impl Home {
     }
 
     fn preview(&self) -> Result<Terms> {
-        self.trust.preview(&mut self.lab.db(), &self.signals)
+        self.trust
+            .preview(&mut self.lab.db(), &self.signals)
+            .map(|(terms, _)| terms)
     }
 
     fn consent(&self) -> Confirmation {

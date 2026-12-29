@@ -1,20 +1,9 @@
 //! The last sample is taken after reaping. Neither a rate setting nor a
 //! timely request to stop says what the workload ultimately consumed.
 
-use serde::{Deserialize, Serialize};
-
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Applied {
-    pub memory_max: u64,
-    pub swap_max: u64,
-    pub pids_max: u64,
-    pub cpu_max: String,
-    pub tmpfs_bytes: u64,
-    pub tmpfs_inodes: u64,
-}
+pub(in super::super) use crate::experiment::process::go::{Applied, MemoryEvents, Sample};
 
 impl Applied {
     pub fn matches(&self, case: Case) -> bool {
@@ -28,28 +17,6 @@ impl Applied {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MemoryEvents {
-    pub max: u64,
-    pub oom: u64,
-    pub oom_kill: u64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Sample {
-    pub wall_us: u64,
-    pub cpu_us: u64,
-    pub memory_peak: u64,
-    pub memory_events_local: MemoryEvents,
-    pub scratch_used: u64,
-    pub tasks: u64,
-    pub peak_tasks: u64,
-    pub populated: u64,
-    pub members: Vec<i32>,
-}
-
 impl Sample {
     pub fn fresh(&self) -> bool {
         self.wall_us < STOP_WALL
@@ -58,17 +25,6 @@ impl Sample {
                     wall_us: self.wall_us,
                     ..Self::default()
                 }
-    }
-
-    pub fn empty(&self) -> bool {
-        self.populated == 0 && self.members.is_empty() && self.tasks == 0
-    }
-
-    pub fn live(&self, group: i32) -> bool {
-        self.populated == 1
-            && self.members == [group]
-            && self.tasks > 0
-            && self.tasks <= self.peak_tasks
     }
 
     pub fn below_stop(&self) -> bool {

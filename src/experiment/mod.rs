@@ -3,33 +3,16 @@
 //! corruption, but cannot establish the origin of a bundle.
 
 mod bundle;
-// Judged by tests today. A command that qualifies a draft is still to come.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "ST.2j.2c connects draft qualification"
-    )
-)]
 mod controls;
 pub(crate) mod definition;
 pub(crate) mod escape;
 mod evaluate;
-// Written by a runner and read by the controls, so it waits for both.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "ST.2j.2c connects draft qualification"
-    )
-)]
 mod execution;
 mod investigation;
 mod plan;
 mod planning;
 mod process;
+pub(crate) use process::go::boundary_operation;
 mod recovery;
 mod review;
 mod reviewed_controls;

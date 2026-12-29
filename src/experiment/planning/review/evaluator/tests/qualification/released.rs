@@ -1,0 +1,351 @@
+//! Exercise the same preview, terminal and owner as the release. Only the
+//! capability, clock and Linux measurements are synthetic. No Go is run.
+
+mod failures;
+mod migration;
+mod readiness;
+mod recovery;
+
+use std::{collections::BTreeSet, sync::Arc};
+
+use super::super::super::qualification::{Job, Preview};
+use super::*;
+use crate::experiment::{
+    execution::Mode,
+    planning::{Task, review::Review},
+    process::go::{
+        self,
+        tests::{artifact, measured, selection},
+    },
+    service::Request,
+};
+use serde_json::value::RawValue;
+
+const ANSWER: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/examples/planning/evaluator-92/sweep-v2.json"
+));
+const CASES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/examples/evaluator-controls/sweep/withheld/cases.json"
+));
+const SOURCE: &str = "c2fd0175e453e9acbbb0c5ce51f4ddbaa157dee51a90a02bf863066ac7645e7e";
+
+fn walkthrough() -> Home {
+    let plan = serde_json::from_str(Fixture::sweep(CORRECTED).plan).unwrap();
+    let answer: Value = serde_json::from_str(ANSWER).unwrap();
+    Home::author(sweep::approved(plan), &answer, |record| {
+        assert_eq!(record.draft.as_ref().unwrap().source_sha256, SOURCE);
+        assert_ne!(SOURCE, Fixture::sweep(CORRECTED).source_sha256);
+        assert_ne!(SOURCE, Fixture::sweep(LAST).source_sha256);
+        Association {
+            preparation: record.inputs.id.clone(),
+            proposal: record.basis.source.proposal.clone(),
+            program: None,
+            reverse: false,
+            policy: None,
+        }
+    })
+}
+
+fn policy(home: &Home) -> Policy {
+    let mut policy =
+        Policy::installed(&home.lab.home, 0, 0, selection(), |_| Ok(selection())).unwrap();
+    policy.pins.mode = Mode::Simulated;
+    policy
+}
+
+fn ask(home: &Home, lines: &[&str]) -> (Option<Confirmation>, String) {
+    let lab = &home.lab;
+    let preview = Preview::prepare(&lab.home, &lab.read(), policy(home), &home.signals).unwrap();
+    assert!(
+        preview
+            .summary
+            .contains("1,983 B required · 4,096 B available")
+    );
+    assert!(preview.summary.contains("19 workload starts"));
+    assert!(preview.summary.contains("69,632 B maximum"));
+    assert!(preview.summary.contains("2,113 B spare"));
+    assert!(preview.inspection.contains(SOURCE));
+
+    for secret in ["tree-failed-then-ok", "expected_sha256", "input_sha256"] {
+        assert!(!preview.inspection.contains(secret));
+    }
+
+    session::scripted_qualification(&lab.home, preview, lines)
+}
+
+fn through_service(consent: &Confirmation) -> Box<Confirmation> {
+    let request = Request::Planning(Task::Qualify(Box::new(consent.clone())));
+    let frame = serde_json::to_vec(&request).unwrap();
+    assert!(frame.len() < 256 * 1024);
+
+    let Request::Planning(Task::Qualify(receipt)) = serde_json::from_slice(&frame).unwrap() else {
+        panic!("wrong owner operation");
+    };
+
+    assert_eq!(receipt.id(), consent.id());
+    receipt
+}
+
+fn claim(home: &Home, lock: &Arc<HomeLock>, consent: &Confirmation) -> Result<Job> {
+    let receipt = through_service(consent);
+    Job::claim(
+        lock,
+        &receipt,
+        &"a".repeat(32),
+        policy(home),
+        Signals::default(),
+    )
+}
+
+type Change<'a> = dyn Fn(&mut go::Row) -> go::Result<()> + 'a;
+
+#[derive(Default)]
+struct Synthetic<'a> {
+    claim: String,
+    replace: bool,
+    attempts: BTreeSet<String>,
+    inputs: BTreeSet<String>,
+    change: Option<&'a Change<'a>>,
+    closed: bool,
+    disposal_lost: bool,
+}
+
+impl go::Runner for Synthetic<'_> {
+    fn dispatch(
+        &mut self,
+        r: controls::Request<'_>,
+        payload: &str,
+        checkpoint: &mut dyn FnMut(&go::Row) -> go::Result<()>,
+    ) -> go::Result<go::Row> {
+        assert!(!self.closed && self.attempts.insert(r.attempt.into()));
+        assert_eq!(r.source_sha256, SOURCE);
+
+        let stdout = if let Some(sha) = r.input_sha256 {
+            assert_eq!(digest(payload.as_bytes()), sha);
+            assert!(self.inputs.insert(payload.into()));
+            assert_eq!(r.artifact, Some(artifact().as_str()));
+            double::sweep::response(sha, self.replace)
+        } else {
+            let answer: Value = serde_json::from_str(ANSWER).unwrap();
+            assert_eq!(self.attempts.len(), 1);
+            assert_eq!(payload, answer["source"].as_str().unwrap());
+            assert!(r.artifact.is_none());
+            vec![]
+        };
+
+        let mut row = measured(r, stdout);
+        row.tree = Some(format!(".tho-phase-{}", self.attempts.len()));
+        row.since_us = self.attempts.len() as u64 * 1000;
+        let mut partial = row.clone();
+        partial.final_reading = None;
+        partial.no_children = false;
+        partial.leaf_removed = false;
+        partial.unmounted = false;
+        partial.tree_removed = false;
+
+        if let Some(active) = partial.steps.last_mut() {
+            active.reaped = None;
+            active.after = None;
+            active.product = None;
+            active.capture = None;
+            active.stdout.clear();
+            active.stderr.clear();
+        }
+
+        checkpoint(&partial)?;
+
+        if let Some(change) = self.change {
+            change(&mut row)?;
+        }
+
+        Ok(row)
+    }
+
+    fn finish(&mut self) -> go::Result<go::Closed> {
+        assert!(!self.closed);
+        self.closed = true;
+        Ok(go::Closed {
+            claim: self.claim.clone(),
+            guard: 51,
+            exit: go::Exit::Code(0),
+            disposed: !self.disposal_lost,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Cases {
+    cases: Vec<Input>,
+}
+
+#[derive(serde::Deserialize)]
+struct Input {
+    input: Box<RawValue>,
+}
+
+#[test]
+fn walkthrough_qualifies_only_in_the_offline_double() {
+    for replace in [false, true] {
+        let home = walkthrough();
+        let stale = home.lab.read();
+        let (consent, text) = ask(&home, &["i", "4824822"]);
+        let consent = consent.unwrap();
+        assert!(text.contains("Exact Go source"));
+        let lock = Arc::new(HomeLock::held(&home.lab.home));
+        let job = claim(&home, &lock, &consent).unwrap();
+        assert!(claim(&home, &lock, &consent).is_err());
+        let id = consent.id().to_owned();
+        let identifier = id.clone();
+        // No terminal, preview or connection survives into this worker.
+        let worker = std::thread::spawn(move || {
+            let mut driver = Synthetic {
+                claim: identifier,
+                replace,
+                ..Synthetic::default()
+            };
+            job.execute(&mut driver).unwrap();
+            assert!(driver.closed);
+            assert_eq!(driver.attempts.len(), 18);
+            let cases: Cases = serde_json::from_str(CASES).unwrap();
+            let assigned = cases
+                .cases
+                .iter()
+                .map(|c| c.input.get().to_owned())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(driver.inputs.len(), 17);
+            assert_eq!(driver.inputs, assigned);
+        });
+        worker.join().unwrap();
+        assert_eq!(home.counts(), (1, 18, 0));
+        assert!(claim(&home, &lock, &consent).is_err());
+        cold(&home, &id, replace);
+        let latest =
+            Preview::prepare(&home.lab.home, &stale, policy(&home), &home.signals).unwrap();
+        assert!(
+            latest
+                .summary
+                .contains(if replace { "15/17" } else { "17/17" })
+        );
+        assert!(!latest.summary.contains("Behavior unchecked"));
+        home.lab.decide(Choice::Withdraw);
+        assert!(
+            home.lab
+                .read()
+                .evaluator(Some(1), Part::History)
+                .contains("Historical")
+        );
+    }
+}
+
+fn cold(home: &Home, id: &str, replace: bool) {
+    let copy = proof::copy(home);
+    let db = copy.path().join("drafts.sqlite3");
+    let before = std::fs::read(&db).unwrap();
+    let mut expected = None;
+
+    for _ in 0..2 {
+        let read = reopen(copy.path(), &home.trust.preparation, id).unwrap();
+        assert!(read.current);
+        let intents = &read.state.intents;
+        assert_eq!(intents.len(), 18);
+        assert!(intents.iter().all(|i| i.receipt.is_some()));
+        assert_eq!(
+            intents
+                .iter()
+                .map(|i| i.progress.as_ref().unwrap().groups().len())
+                .sum::<usize>(),
+            19
+        );
+        let Some(End::Published { bundle_sha256 }) = &read.state.end else {
+            panic!("no verdict")
+        };
+        assert_eq!(
+            expected.get_or_insert_with(|| bundle_sha256.clone()),
+            bundle_sha256
+        );
+        let review = Review::load(copy.path(), &home.lab.proposal).unwrap();
+
+        for screen in [
+            review.evaluator(None, Part::Checks),
+            review.evaluator(Some(1), Part::History),
+        ] {
+            assert!(screen.contains("SYNTHETIC"), "{screen}");
+            assert!(screen.contains(if replace { "15/17" } else { "17/17" }));
+
+            if replace {
+                assert!(screen.contains("state mismatch"), "{screen}");
+                assert!(
+                    screen.contains("state matched, citations differ · citations missing 1"),
+                    "{screen}"
+                );
+            }
+
+            assert!(screen.contains("18 receipts · 19 confirmed starts"));
+            assert!(screen.contains("cleanup settled"));
+            assert!(screen.contains(bundle_sha256));
+            assert!(!screen.contains("tree-failed-then-ok"));
+            assert!(!screen.contains("o1 o2 o5"));
+        }
+
+        assert!(!review.open_plan().contains("behavior is unchecked"));
+        let overview = review.evaluator(None, Part::Summary);
+        assert!(overview.contains("SYNTHETIC") && !overview.contains("Behavior unchecked"));
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+    }
+}
+
+#[test]
+fn no_preview_or_stale_confirmation_can_spend_a_grant() {
+    let home = walkthrough();
+    let lab = &home.lab;
+    let before = lab.saved();
+    let review = lab.read();
+    let missing: super::super::super::qualification::Installation =
+        |_| Err("No reviewed installation");
+    let unsupported: super::super::super::qualification::Installation = |_| Err(go::UNSUPPORTED);
+
+    for unavailable in [unsupported, missing] {
+        let why = unavailable(&lab.home).unwrap_err();
+        let Err(text) = Preview::check(&lab.home, &review, unavailable) else {
+            panic!("unexpected prompt")
+        };
+        assert!(text.contains(why) && text.contains("0 starts"));
+    }
+
+    // Model an installed boundary in process. No simulated provider,
+    // environment flag or confirmation can select it in the executable.
+    let shown = Preview::check(&lab.home, &review, |_| Ok(selection())).unwrap();
+    assert!(shown.summary.contains(SOURCE));
+    assert!(shown.inspection.contains("isolated-sweep-qualification-v1"));
+    assert!(!shown.inspection.contains("synthetic-sweep-qualification"));
+    assert!(
+        session::scripted_qualification(&lab.home, shown, &["i", ""])
+            .0
+            .is_none()
+    );
+
+    for input in [&[][..], &[""], &["no"], &["i", "4824821"]] {
+        assert!(ask(&home, input).0.is_none());
+    }
+
+    let receipt = ask(&home, &["4824821"]).0.unwrap();
+    let changed = policy(&home);
+    changed.revoke();
+    let lock = Arc::new(HomeLock::held(&lab.home));
+    assert!(
+        Job::claim(
+            &lock,
+            &receipt,
+            &"a".repeat(32),
+            changed,
+            Signals::default()
+        )
+        .is_err()
+    );
+    let late = Signals::default();
+    late.ms.store(go::WINDOW_MS, Ordering::SeqCst);
+    assert!(Job::claim(&lock, &receipt, &"a".repeat(32), policy(&home), late).is_err());
+    assert_eq!(before, lab.saved());
+}

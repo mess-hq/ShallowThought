@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import platform
 import re
 import shutil
 import subprocess
@@ -127,7 +128,20 @@ def cold(lab, proposal, displayed, record, identity, emit, cases=17):
                 assert screen(back.enter(command, f"Assigned     {cases} synthetic cases")) == displayed
             check_history(back.enter("evaluator 1 history", identity), record)
             back.enter("qualify", "Use a verb from the menu")
-            back.enter("evaluator qualify", "Use evaluator, optionally")
+            blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+            assert "allow this one qualification" not in blocked and "Frozen terms" not in blocked
+            if cases == 17:
+                assert "No reviewed boundary report in this private home" in blocked
+                if sys.platform != "linux" or platform.machine() != "aarch64":
+                    assert "Unsupported target" in blocked
+                assert "13 public checks · quantities_v1" in blocked
+                assert "1,983 B required · 4,096 B available" in blocked
+                assert "up to 19 workload starts" in blocked
+                assert "0 model calls · 0 project operations · 0 retries" in blocked
+                if number == 1:
+                    emit("› evaluator qualify\n\n" + screen(blocked))
+            else:
+                assert "Only the reviewed Sweep #92 plan" in blocked
         finally:
             back.close()
         assert list(home.iterdir()) == [database] and database.read_bytes() == before
@@ -182,7 +196,7 @@ def demonstrate(lab, emit=lambda _: None):
     after = screen(window.enter("assign checks", ASSIGNED))
     assert UNASSIGNED not in after and FREE_READ in after
     assert after.count("Reply size") == 1 and REPLY in after
-    assert "No reviewed execution path" in after and "1 possible authoring call" in after
+    assert "Type evaluator qualify to check Linux ARM64 availability" in after and "1 possible authoring call" in after
     assert "your requested evaluator review" in after and "matched sampling conditions" in after
     emit("› assign checks\n\n" + after)
     assert existing(lab) == tables and activity(lab) == spent

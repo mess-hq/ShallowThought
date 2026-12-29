@@ -95,7 +95,9 @@ impl Review {
 
     // An approval settles the design, whether or not a draft exists.
     fn boundary(&self) -> String {
-        let evaluator = if self.has_draft() {
+        let evaluator = if self.has_qualification_history() {
+            "Type evaluator checks for results and any unsettled work."
+        } else if self.has_draft() {
             "An evaluator draft exists as text. Its behavior is unchecked."
         } else {
             "No evaluator has been created."

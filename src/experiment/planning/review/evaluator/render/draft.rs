@@ -36,6 +36,10 @@ impl Review {
         self.preparations.list.iter().any(|r| r.draft.is_some())
     }
 
+    pub(in crate::experiment::planning::review) fn has_qualification_history(&self) -> bool {
+        !self.preparations.qualifications.is_empty()
+    }
+
     pub fn has_preparations(&self) -> bool {
         !self.preparations.list.is_empty() || self.preparations.problem.is_some()
     }
@@ -82,6 +86,11 @@ impl Review {
                 .map(|reason| diagnostic(reason, 512))
                 .into_iter()
                 .collect();
+
+            if let Some(entries) = self.preparations.qualifications.get(&record.inputs.number) {
+                lines.extend(entries.iter().rev().cloned());
+            }
+
             lines.extend(record.accounting(self));
             lines.extend(self.refusal(record));
 
@@ -110,6 +119,8 @@ impl Review {
                 self.draft_name(record),
                 record.inputs.number
             )
+        } else if record.draft.is_some() {
+            record.headline(self)
         } else {
             record.title(self.offline)
         };
@@ -250,8 +261,14 @@ impl Review {
     }
 
     fn claims(&self, record: &Record, draft: &Draft, lines: &mut Vec<String>) {
+        let status = if self.qualification_status(record.inputs.number).is_some() {
+            "Proposed by the author · results cover only the assigned inputs"
+        } else {
+            "Proposed by the author · nobody has checked these claims"
+        };
+
         lines.extend([
-            "Proposed by the author · nobody has checked these claims".into(),
+            status.into(),
             field("Checks", &draft.checks),
             field("Can answer", &draft.can_answer),
         ]);
@@ -333,7 +350,12 @@ impl Review {
 
 impl Record {
     fn headline(&self, review: &Review) -> String {
-        if self.draft.is_some() {
+        if let Some(status) = review.qualification_status(self.inputs.number) {
+            format!(
+                "{} · {status} · Type evaluator checks for details.",
+                self.name()
+            )
+        } else if self.draft.is_some() {
             self.title(review.offline)
         } else {
             self.outcome(review)

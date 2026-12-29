@@ -15,6 +15,7 @@ from evaluator_double import program
 from evaluator_evidence import (
     SCHEMA, baseline, check_draft, check_history, check_inspection, generic, preparation_id, verify_draft,
 )
+from qualification import cancel_preview, seed
 from review import canonical, events, planned, preview, settled, submit
 from terminal import HERE, Lab, code, sha, until
 from test_methodology import confirm, owner
@@ -112,6 +113,16 @@ class Case(unittest.TestCase):
 
 
 class Examples(Case):
+    def test_fresh_private_home_has_the_exact_draft_and_no_execution_authority(self):
+        home = self.lab.base / "prepared"
+        home.mkdir(mode=0o700)
+        proposal = seed(self.lab, home)
+        screen = cancel_preview(BINARY, home, proposal, eligible=False)
+        self.assertIn("No grant · 0 starts", screen)
+        self.assertIn("No reviewed boundary report", screen)
+        with self.assertRaises(FileExistsError):
+            seed(self.lab, home)
+
     def test_sweep_assignment_reapproval_and_cold_replay(self):
         screens = demonstrate(self.lab)
         guide = (HERE.parents[1] / "docs/questions.md").read_text()
@@ -194,6 +205,10 @@ class Examples(Case):
         roster = json.loads((HERE.parent / "evaluator-controls/sweep/programs.json").read_bytes())
         source = evidence["preparation"]["draft"]["source_sha256"]
         self.assertNotIn(source, {entry["sha256"] for entry in roster["programs"]})
+        # The Rust owner test submits this precise answer without a Go process.
+        message = evidence["preparation"]["attempt"]["completion"]["message"]["Ok"]
+        self.assertEqual(json.loads(message)["answer"],
+                         json.loads((HERE / "evaluator-92/sweep-v2.json").read_bytes()))
         raw = canonical(evidence["request"])
         self.assertEqual(len(raw), 18296)
         self.assertEqual(sha(raw), "db61f91f7eaefc85d9a8b4ea152aa280536cd9755a0f361511cc9532cef58e8f")
@@ -242,7 +257,9 @@ class Examples(Case):
                 shown = back.enter(command, FREE_READ)
                 self.assertIn(excerpt, shown)
             back.enter("qualify", "Use a verb from the menu")
-            back.enter("evaluator qualify", "Use evaluator, optionally")
+            blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+            self.assertIn("No trusted private assignment", blocked)
+            self.assertNotIn("allow this one qualification", blocked)
             back.close()
             self.assertEqual(list(private.iterdir()), [database])
             self.assertEqual(database.read_bytes(), original)
@@ -471,7 +488,10 @@ class Examples(Case):
                     self.assertLess(old.index("Historical"), old.index("Draft 1"))
                     self.assertIn("No grant issued · 0 builds · 0 trials · 0 model calls", old)
                     self.assertEqual("5 synthetic cases" in old, not changed)
-                for key in ("evaluator 0 checks", "evaluator checks source", "evaluator qualify"):
+                blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+                self.assertIn("approval was withdrawn", blocked)
+                self.assertNotIn("allow this one qualification", blocked)
+                for key in ("evaluator 0 checks", "evaluator checks source"):
                     back.enter(key, "Use evaluator, optionally")
                 back.enter("qualify", "Use a verb from the menu")
                 back.close()
@@ -488,6 +508,9 @@ class Examples(Case):
                  "sweep": "0838e899f27f57f4cbb07d16b8999e85a63f63a928ab588a014add1bb17a3e86"}
         # The unrelated starter project has a field named "baseline".
         binary = BINARY.read_bytes().replace(b'"baseline": "baseline.go"', b'')
+        ordinary = json.loads((HERE / "evaluator-92/sweep-v2.json").read_bytes())
+        self.assertNotIn(ordinary["source"].encode(), binary)
+        self.assertNotIn(sha(ordinary["source"].encode()).encode(), binary)
         for data in (binary, canonical(request), *screens):
             for source in (folder / "programs").glob("*.go"):
                 self.assertFalse(source.read_bytes() in data, source.name)
@@ -495,7 +518,12 @@ class Examples(Case):
                 self.assertFalse(sha(source.read_bytes()).encode() in data, source.name)
             self.assertFalse(suite[domain].encode() in data)
             self.assertFalse(sha((folder / "withheld/cases.json").read_bytes()).encode() in data)
-            self.assertFalse(b"evaluator-controls-v3" in data)
+            # The released reader needs the comparison rule, historical
+            # journal identifiers and sizing rule. None is simulation data.
+            if data is not binary:
+                for label in (b"evaluator-controls-v3", b"simulated-qualification",
+                              b"simulation_slot", b"compact-json-lf-v1"):
+                    self.assertNotIn(label, data, label)
             for case in cases:
                 # Common words like "counterexample" occur in approved prose.
                 self.assertFalse(canonical(case["id"]) in data, case["id"])
@@ -505,9 +533,10 @@ class Examples(Case):
                 for key in ("input", "expected"):
                     embedded = canonical(canonical(case[key]).decode())[1:-1]
                     self.assertFalse(embedded in data, case["id"])
-            for marker in (b"simulated-qualification", b"SIMULATION ONLY", b"simulation_slot",
-                           b"compact-json-lf-v1",
-                           b"records-only-v1", b"none-simulated-v1", b"synthetic-records-v1"):
+            for marker in (b"SIMULATION ONLY", b"synthetic-sweep-qualification-v1",
+                           b"records-only-v1", b"none-simulated-v1", b"synthetic-records-v1",
+                           b"simulated-boundary", b"double-compiler", b"one simulated artifact",
+                           b"No matching simulated program", b"last_row_wins", b"endpoints_only"):
                 self.assertFalse(marker in data, marker)
 
 

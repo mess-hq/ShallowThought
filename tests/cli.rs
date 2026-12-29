@@ -87,6 +87,24 @@ fn terminal_hints_cannot_decorate_pipes_or_start_a_session() {
 }
 
 #[test]
+fn a_pipe_cannot_enter_the_guard_or_approve_a_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+
+    for args in [
+        &["boundary", "guard"][..],
+        &["boundary", "owner"],
+        &["boundary", "replay", &"0".repeat(64), "absent.json"],
+    ] {
+        let result = offline(root, args);
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(result.stdout.is_empty() && !result.stderr.is_empty());
+    }
+
+    assert!(root.read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn review_help_and_redirected_input_leave_no_private_state() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -102,7 +120,7 @@ fn review_help_and_redirected_input_leave_no_private_state() {
         assert!(help.contains("Saving preferences grants no calls"));
         assert!(help.contains("request for one missing review"));
         assert!(help.contains("evaluator checks"));
-        assert!(!help.contains("qualify"));
+        assert!(help.contains("evaluator qualify to check Linux ARM64 availability"));
         assert!(help.contains("Approval never authorizes execution"));
     }
 

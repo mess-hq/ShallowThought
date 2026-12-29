@@ -57,6 +57,7 @@ impl History {
         let mut review = review::Review::read(db, &record, &sha256, position.clone())?;
 
         if let Some(review) = &mut review {
+            review.read_qualifications(db);
             review.check_owner(home)?;
         }
 

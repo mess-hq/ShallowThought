@@ -140,6 +140,7 @@ pub(in crate::experiment) struct Observation {
     pub stderr: Vec<u8>,
 }
 
+#[cfg(test)]
 impl Observation {
     /// Nothing of the caller's was launched.
     pub fn refused(status: Status) -> Self {
@@ -281,6 +282,7 @@ impl Record {
 /// The wire form of an exit code or signal. Systems report both as signed
 /// integers. `None` is a value that no program can end with, so a host has
 /// to say that the ending was unreadable and never invent another.
+#[cfg(test)]
 pub(in crate::experiment) fn number(status: Status, reported: i32) -> Option<u32> {
     u32::try_from(reported)
         .ok()

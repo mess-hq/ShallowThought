@@ -15,20 +15,29 @@ mod index;
 mod io;
 mod legacy;
 mod record;
+#[cfg(test)]
 mod report;
 mod suite;
 
-pub(super) use compare::{Finding, Judgment, Kind, Outcome};
+pub(super) use compare::{Judgment, Kind};
 pub(super) use contract::{
-    Answer, Answers, Derived, Format, State, admit_answers, declaration_summary, stdout_floor,
+    Answer, Answers, Derived, Format, State, admit_answers, declaration_summary,
 };
-pub(super) use evidence::{Evidence, Execution, Replay, replay, replay_with};
-pub(super) use index::{Activity, Captures, Index, Ledger, Program, Request, Trial};
-pub(super) use io::{Delivery, IoCause, IoFailure, Notes};
-pub(super) use legacy::{Capture, Exit, Stream};
+pub(super) use evidence::{Evidence, Execution, Replay, replay};
+pub(super) use index::{Index, Ledger, Request};
 pub(super) use record::Pins;
-pub(super) use report::render;
+
 pub(super) use suite::Suite;
+#[cfg(test)]
+pub(super) use {
+    compare::{Finding, Outcome},
+    contract::stdout_floor,
+    evidence::replay_with,
+    index::{Activity, Captures, Program, Trial},
+    io::{Delivery, IoCause, IoFailure, Notes},
+    legacy::{Capture, Exit, Stream},
+    report::render,
+};
 
 #[cfg(test)]
 pub(super) use legacy::historical_fixture;

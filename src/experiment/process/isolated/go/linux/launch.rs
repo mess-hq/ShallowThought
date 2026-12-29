@@ -8,20 +8,65 @@ use std::os::fd::AsRawFd;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
 
-use crate::experiment::process::isolated::{confine::confine, policy::resources, streams::Streams};
+use crate::experiment::process::isolated::{
+    confine::{confine, resources},
+    streams::Streams,
+};
 use rustix::process::{Pid, Signal, getpid, getppid, set_parent_process_death_signal};
 
 use super::*;
+use rustix::process::{WaitId, WaitIdOptions, waitid};
 use timer::Watch;
 
-pub(super) struct Image {
+pub(in crate::experiment) trait Progress: Send {
+    fn row(&mut self) -> Result<&mut Row>;
+    fn started(&mut self) -> Result<()>;
+    fn persist(&mut self) -> Result<()>;
+    fn trace(&self) -> Trace;
+    fn observed(&mut self, _bytes: &[u8]) -> Result<()> {
+        Ok(())
+    }
+
+    fn spawn<T>(&mut self, start: impl FnOnce(&mut Self) -> io::Result<T>) -> Result<T> {
+        match start(self) {
+            Ok(child) => Ok(child),
+            Err(error) => {
+                self.row()?.step()?.spawn_failed = true;
+                Err(error.into())
+            }
+        }
+    }
+}
+
+pub(in crate::experiment::process::isolated) struct Image {
+    view: Option<view::View>,
     pub file: File,
     pub procs: Option<File>,
     pub command: Command,
 }
 
 impl Image {
+    pub(super) fn restricted(
+        path: &Path,
+        sha: &str,
+        boundary: &boundary::Boundary,
+        name: &str,
+        policy: &Policy,
+    ) -> Result<Self> {
+        let procs = fs::OpenOptions::new()
+            .write(true)
+            .open(boundary.leaf.join("cgroup.procs"))?;
+        let mut image = Self::pinned(path, sha, Some(procs))?;
+        image.view = Some(view::View::new(&boundary.root, &image.file, name, policy)?);
+        Ok(image)
+    }
+
+    #[cfg(test)]
     pub fn open(path: &Path, sha: &str, procs: Option<File>) -> Result<Self> {
+        Self::pinned(path, sha, procs)
+    }
+
+    fn pinned(path: &Path, sha: &str, procs: Option<File>) -> Result<Self> {
         let file = File::open(path)?;
         let fd = format!("/proc/self/fd/{}", file.as_raw_fd());
         ensure(file.metadata()?.is_file() && file_sha256(Path::new(&fd))? == sha)?;
@@ -33,6 +78,7 @@ impl Image {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         Ok(Self {
+            view: None,
             file,
             procs,
             command,
@@ -41,7 +87,7 @@ impl Image {
 
     pub fn run(
         self,
-        host: &mut Host<'_>,
+        host: &mut impl Progress,
         watch: &Watch,
         budget: Budget,
         streams: &mut Streams,
@@ -51,9 +97,9 @@ impl Image {
 
     // Only the Rust pipe test synchronizes its writer here. The observer
     // always goes directly from the durable Started to the ordinary wait.
-    pub(super) fn run_with_barrier(
+    pub(in crate::experiment) fn run_with_barrier(
         mut self,
-        host: &mut Host<'_>,
+        host: &mut impl Progress,
         watch: &Watch,
         budget: Budget,
         streams: &mut Streams,
@@ -67,6 +113,14 @@ impl Image {
             socket.set_read_timeout(timeout)?;
             peer.set_read_timeout(timeout)?;
             gate(&mut self.command, self.procs, peer);
+
+            match self.view {
+                Some(view) => view.install(&mut self.command),
+                #[cfg(test)]
+                None => {}
+                #[cfg(not(test))]
+                None => return Err(io::Error::from_raw_os_error(libc::EPERM)),
+            }
 
             std::thread::scope(|scope| {
                 let controller = std::thread::Builder::new().spawn_scoped(scope, || {
@@ -82,7 +136,7 @@ impl Image {
         })?;
         let verified = released.and_then(|()| confirm(host, &mut child, &self.file));
         let may_be_traced = verified.is_err();
-        let fixture = host.guard.plan.fixture();
+        let fixture = host.trace();
         let attached = verified.and_then(|()| streams.attach(&mut child).map_err(Error::from));
         let capture = CaptureStart::new(streams);
         let result = attached.and_then(|()| {
@@ -115,7 +169,7 @@ impl Image {
         capture.drain(host.row()?, fixture, streams, Duration::from_secs(1))?;
         host.row()?.step()?.cleanup_us = cleanup.elapsed().as_micros() as u64;
 
-        if fixture == Fixture::Trial && streams.truncated() {
+        if fixture == Trace::Legacy && streams.truncated() {
             watch.halt(Stop::Output);
         }
 
@@ -184,7 +238,7 @@ fn gate(command: &mut Command, procs: Option<File>, peer: UnixStream) {
 }
 
 fn release(
-    host: &mut Host<'_>,
+    host: &mut impl Progress,
     watch: &Watch,
     budget: Budget,
     mut socket: &UnixStream,
@@ -203,7 +257,7 @@ fn release(
     host.persist()
 }
 
-fn confirm(host: &mut Host<'_>, child: &mut Child, image: &File) -> Result<()> {
+fn confirm(host: &mut impl Progress, child: &mut Child, image: &File) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
 
     let group = child.id() as i32;
@@ -249,10 +303,14 @@ fn wait(
     child: &mut Child,
     streams: &mut Streams,
     watch: &Watch,
-    host: &mut Host<'_>,
+    host: &mut impl Progress,
 ) -> Result<()> {
     while child.try_wait()?.is_none() {
         streams.pump()?;
+
+        if !streams.stdout.bytes.is_empty() {
+            host.observed(&streams.stdout.bytes)?;
+        }
 
         if streams.truncated() && host.row()?.output_request.is_none() {
             stop_for_output(host, watch)?;
@@ -269,8 +327,8 @@ fn wait(
     Ok(())
 }
 
-fn stop_for_output(host: &mut Host<'_>, watch: &Watch) -> Result<()> {
-    if host.guard.plan.fixture() == Fixture::Trial {
+fn stop_for_output(host: &mut impl Progress, watch: &Watch) -> Result<()> {
+    if host.trace() == Trace::Legacy {
         watch.halt(Stop::Output);
         return Ok(());
     }

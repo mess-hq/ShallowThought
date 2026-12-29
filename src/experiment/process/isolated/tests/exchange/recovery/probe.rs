@@ -7,7 +7,6 @@ mod fixture;
 mod go;
 #[cfg(target_os = "linux")]
 mod linux;
-mod preflight;
 mod receipt;
 mod tests;
 
@@ -16,15 +15,15 @@ use std::io::Read;
 use std::os::unix::fs::DirBuilderExt;
 
 #[cfg(target_os = "linux")]
-use super::{Arc, Write, now_ms, private_dir};
+use super::{Arc, Write, now_ms};
 use super::{
     CONTROLS, Error, Fact, Limits, Path, Result, Snapshot, Writer, assignment, controls, digest,
     fs, io, journal,
 };
+use crate::experiment::process::go::Readings;
 use evidence::*;
 #[cfg(target_os = "linux")]
 use linux::preflight as inspect;
-use preflight::Readings;
 pub(super) use receipt::Completion;
 
 const RECORDED: &[u8] = include_bytes!(concat!(

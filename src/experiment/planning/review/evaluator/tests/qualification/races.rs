@@ -6,7 +6,10 @@ use std::thread;
 
 use super::*;
 
-fn race<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B + Send) -> (A, B) {
+pub(super) fn race<A: Send, B: Send>(
+    a: impl FnOnce() -> A + Send,
+    b: impl FnOnce() -> B + Send,
+) -> (A, B) {
     let gate = Barrier::new(2);
     thread::scope(|scope| {
         let first = scope.spawn(|| {

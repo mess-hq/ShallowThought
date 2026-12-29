@@ -1,13 +1,14 @@
 //! A decision over read-only observations. No setup operation or process
 //! handle is available here. Never carry a positive result into observe.
 
+#[cfg(test)]
 use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Readings {
+pub(in crate::experiment) struct Readings {
     pub linux: bool,
     pub cgroup_v2: bool,
     pub read_only: Option<bool>,
@@ -93,6 +94,7 @@ impl Readings {
         .collect()
     }
 
+    #[cfg(test)]
     pub fn screen(&self) -> String {
         let mut out = String::from("Read-only preflight · 0 workload launches\n");
         let missing = self.missing();

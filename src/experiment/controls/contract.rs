@@ -356,6 +356,7 @@ pub(in crate::experiment) fn declaration_summary(
 /// An intentionally incomplete response. Even deleting states, citations
 /// and quantities cannot save the required envelope or any of these names.
 /// Fitting it is necessary but says nothing about a complete reply.
+#[cfg(test)]
 pub(in crate::experiment) fn stdout_floor(text: &str, format: &Format) -> Result<u64, String> {
     let contract = Contract::read(text, format)?;
     let checks: Vec<_> = contract

@@ -139,7 +139,7 @@ also shows the earlier possible author charge and requested review.
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Assigned     17 synthetic cases · reviewed catalog v1 · this submission
 Reply size   Allow 1,983 bytes of stdout per trial for compact JSON with a final newline.
-Blocked      No reviewed execution path for this saved draft.
+Runner       Requires a reviewed Linux ARM64 installation and fresh consent.
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
 Cold read 1 · 1 assignment · 17 cases · database unchanged · no new work
 Cold read 2 · 1 assignment · 17 cases · database unchanged · no new work
@@ -205,6 +205,55 @@ the numbered lines on screen and compares the bytes.
 After approval a person types `prepare`, inspects with **I** and enters
 the new code. Use `evaluator 1 history` to reopen both byte streams with
 their SHA-256 digests. Reading and inspecting spend no calls.
+
+## Preview the walkthrough draft
+
+Run the following offline from the repository root. The first command
+above builds the release. The script creates its own temporary project,
+uses scripted CLIs for the plan, correction and author, stops their owner
+and installs **one new** private journal. It refuses an existing journal.
+Keep this disposable home private. It has no credentials or project.
+
+```sh
+umask 077
+tmp=$(mktemp -d)
+export THO_HOME="$(cd "$tmp" && pwd -P)"
+proposal=$(python3 -B examples/planning/qualification.py target/release/tho seed)
+python3 -B examples/planning/qualification.py target/release/tho blocked "$proposal"
+target/release/tho --review "$proposal"
+```
+
+Use `evaluator checks`, `evaluator source`, `evaluator qualify` and
+`evaluator 1 history`. The [blocked screen](../../../docs/questions.md#preview-one-qualification)
+shows 1,983 B required and 4,096 B available. There is no code prompt.
+The [approved installation procedure](../../isolated-runner/qualification.md)
+uses this same rehearsal to inspect and cancel after independent review.
+
+**SYNTHETIC · zero Go starts.** The [terminal test](../test_evaluator.py)
+checks that [this v2 reply](sweep-v2.json) equals the scripted author's.
+Its exact source SHA-256 is
+`c2fd0175e453e9acbbb0c5ce51f4ddbaa157dee51a90a02bf863066ac7645e7e`.
+Neither pinned calibration program has that identity. The
+[injected runner test](../../../src/experiment/planning/review/evaluator/tests/qualification/released.rs)
+receives those actual source bytes and the 17 exact input strings.
+It models one build, one sealed artifact and 17 fresh trials.
+The two response scripts exercise the same reader and yield 17/17 and
+15/17 respectively. These are judgments of supplied replies only.
+They predict nothing about how the saved source behaves.
+
+```sh
+cargo test --locked --offline --lib qualification::released
+cargo test --locked --offline --lib evaluator::tests::qualification -- --test-threads 1
+```
+
+Each complete synthetic grant records 18 reservations, 18 intents,
+18 receipts and 19 simulated workload starts. Two offline reads of
+the copied database verify the same digest and add no work. The tests
+also interrupt a final dispatch after an earlier mismatch. The reader
+reports the known failure, a possible charge and the held slot without
+publishing a complete verdict. Authoring effort in the driver is six
+scripted calls. No model, guest or Sweep was measured. Active human
+minutes remain unmeasured.
 
 ## The lost scan
 

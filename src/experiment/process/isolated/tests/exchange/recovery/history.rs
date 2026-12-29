@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::experiment::execution::diagnostics::Diagnostics;
 use crate::experiment::execution::{Cleanup, Status};
 
 #[derive(Serialize, Deserialize)]
@@ -34,16 +33,10 @@ pub(super) enum Disposal {
     Failed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
-    pub raw: String,
-    pub sha256: String,
-    pub diagnostics: Diagnostics,
-}
+pub(super) use crate::experiment::process::go::Receipt;
 
 impl Receipt {
-    pub fn copy(delivery: &Delivery) -> Result<Self> {
+    pub(super) fn copy(delivery: &Delivery) -> Result<Self> {
         Ok(Self {
             raw: str::from_utf8(&delivery.bytes)
                 .map_err(|_| Error::Damaged)?

@@ -35,6 +35,7 @@ pub(crate) enum Task {
     Review(Box<review::Submission>),
     Perspectives(Box<perspectives::Submission>),
     Prepare(Box<evaluator::Submission>),
+    Qualify(Box<evaluator::qualification::Confirmation>),
 }
 
 impl Task {
@@ -44,6 +45,7 @@ impl Task {
             Self::Review(job) => job.id(),
             Self::Perspectives(job) => job.id(),
             Self::Prepare(job) => job.id(),
+            Self::Qualify(job) => job.id(),
         }
     }
 }
@@ -56,7 +58,12 @@ pub(in crate::experiment) struct Active {
 }
 
 impl Active {
-    pub fn start(lock: &HomeLock, task: Task, owner: &str, build: &str) -> Result<Self, Error> {
+    pub fn start(
+        lock: &Arc<HomeLock>,
+        task: Task,
+        owner: &str,
+        build: &str,
+    ) -> Result<Self, Error> {
         let start = Instant::now();
         let id = task.id().to_owned();
         let home = lock.dir();
@@ -85,6 +92,13 @@ impl Active {
                 let draft = job.draft.clone();
                 let operation = Operation::Round(Arc::clone(&job));
                 return Self::own(id, draft, operation, move || job.run());
+            }
+            Task::Qualify(confirmed) => {
+                let job = Arc::new(evaluator::qualification::Job::admit(
+                    lock, *confirmed, owner,
+                )?);
+                let operation = Operation::Qualification(Arc::clone(&job));
+                return Self::own(id, job.draft.clone(), operation, move || job.run());
             }
             Task::Prepare(submission) => {
                 let job = evaluator::Job::admit(lock, *submission, owner, build, start)?;
@@ -148,7 +162,10 @@ impl Active {
             Operation::Turns(job) => job,
             Operation::Round(round) if self.id == id => return round.cancel(),
             Operation::Preparation(job) if self.id == id => return job.cancel(),
-            Operation::Round(_) | Operation::Preparation(_) => return Err(inactive()),
+            Operation::Qualification(job) if self.id == id => return job.cancel(),
+            Operation::Round(_) | Operation::Preparation(_) | Operation::Qualification(_) => {
+                return Err(inactive());
+            }
         };
 
         let mut work = job.lock()?;
@@ -193,6 +210,7 @@ enum Operation {
     Round(Arc<perspectives::Job>),
     /// One evaluator preparation under a single grant and deadline.
     Preparation(Arc<evaluator::Job>),
+    Qualification(Arc<evaluator::qualification::Job>),
 }
 
 enum Work {

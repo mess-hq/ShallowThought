@@ -198,6 +198,8 @@ fn interrupted(home: &Path) -> Result<Option<Hold>, Error> {
         return Ok(None);
     };
 
+    review::evaluator::qualification::reconcile(&mut db)?;
+
     let proposal = if exists(&db)? {
         fetch(&db, None, None)?
     } else {

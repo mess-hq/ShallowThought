@@ -8,6 +8,16 @@ use std::process::Command;
 
 use rustix::process::{Resource, Rlimit, setrlimit};
 
+/// Limits the kernel applies to the process itself. `RLIMIT_CPU` would add
+/// nothing: it sends one signal, and Go programs ignore that one.
+pub(super) fn resources(scratch: u64) -> [(Resource, u64); 3] {
+    [
+        (Resource::Fsize, scratch),
+        (Resource::Core, 0),
+        (Resource::Nofile, 256),
+    ]
+}
+
 /// Descriptors other threads may open between the count and the fork.
 const SPARE: usize = 1024;
 
