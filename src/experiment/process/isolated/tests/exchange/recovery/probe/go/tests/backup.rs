@@ -40,12 +40,20 @@ fn offline_recovery_recordings() -> Result<()> {
         ("wrong", WrongZero),
         ("interrupted", SaveFailed(41)),
         ("exit-unknown", Correct),
+        ("stdout", Correct),
+        ("stdout-hold", MissingEof),
     ] {
         let home = root.join(case);
         let lab = home.join("lab");
         let dir = lab.join("result");
         fs::create_dir_all(&dir)?;
-        let mut report = capture(&dir, double)?;
+
+        let mut report = if case.starts_with("stdout") {
+            exercise::capture_for(&dir, Fixture::Output, double)?
+        } else {
+            capture(&dir, double)?
+        };
+
         let plan = report.guard.plan.clone();
         assert_eq!(plan.mode, Mode::Simulated);
 

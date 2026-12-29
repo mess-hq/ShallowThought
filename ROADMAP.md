@@ -407,6 +407,13 @@ distinguish a wrong answer at exact fit from an incomplete capture of a
 matching reply. A one-byte shortfall spends nothing. The 4,096-byte
 example leaves the fixed ARM64 Go observation and its limits unchanged.
 
+**Check identical prefixes (ST.2j.2h) · SIMULATION ONLY.** The
+[offline exchange](examples/isolated-runner/stdout.md) sends 4,096 and
+4,097 stdout bytes through bounded pipes. On cold replay the checker
+matches the first answer and reports the second incomplete. ARM64
+enforcement remains unmeasured. Trusted preparation and one observation
+require separate decisions.
+
 **Still open.** The [first real qualification](docs/providers.md#what-blocks-the-first-real-qualification)
 needs reviewed file and process visibility, a live output policy, actual
 enforcement of stream and whole-phase limits, cleanup through owner loss

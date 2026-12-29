@@ -2,6 +2,7 @@
 //! to the last saved guard prefix. Only the checker judges the answers.
 
 mod audit;
+mod output;
 pub(super) mod verify;
 
 use std::fmt::Write as _;
@@ -55,13 +56,23 @@ impl Report {
 
     pub fn summary(&self) -> Result<String> {
         ensure(self.cold[0] == self.cold[1])?;
-        let (passed, checker) = self.checker()?;
         let guard = &self.guard;
+        ensure(guard.manifest == guard.plan.manifest()?)?;
+        let checked = self.cold[0].replay(guard)?;
+        let fixture = guard.plan.fixture();
         let simulated = guard.plan.mode == Mode::Simulated;
 
-        let complete = self.verified()? && passed;
+        let (expected, checker) = match fixture {
+            Fixture::Trial => self.checker(checked.as_ref())?,
+            Fixture::Output => output::checker(guard, &self.cold[0], checked.as_ref())?,
+        };
+
+        let complete = self.verified()? && expected;
 
         let outcome = match (complete, simulated) {
+            (true, true) if fixture == Fixture::Output => {
+                "SIMULATION ONLY · stdout enforcement behaved as expected"
+            }
             (true, true) => "SIMULATED · scripted readings",
             (true, false) => "DEMONSTRATED · reviewed_fixture",
             (false, true) => "HOLD · simulated readings",
@@ -70,8 +81,14 @@ impl Report {
 
         let launches = describe_launches(guard);
         let count = self.cold[0].receipts.len();
-        let mut out = format!("{outcome} · {launches} · {count}/3 receipts\nChecker · {checker}\n");
-        out.push_str(&self.cold[0].trace());
+
+        let mut out = if fixture == Fixture::Output {
+            format!("{outcome}\nChecker {checker}\n{launches} · {count}/3 receipts\n")
+        } else {
+            format!("{outcome} · {launches} · {count}/3 receipts\nChecker · {checker}\n")
+        };
+
+        out.push_str(&self.cold[0].trace(fixture));
 
         if !simulated {
             let selected = &guard.plan.selection;
@@ -85,6 +102,22 @@ impl Report {
         }
 
         if complete {
+            if fixture == Fixture::Output {
+                let starts: usize = guard.rows.iter().map(|row| row.groups().len()).sum();
+
+                let label = if simulated {
+                    "simulated starts"
+                } else {
+                    "starts"
+                };
+
+                writeln!(
+                    out,
+                    "{starts} {label} · {count} receipts · 1 artifact · cleanup confirmed"
+                )
+                .unwrap();
+            }
+
             writeln!(
                 out,
                 "One artifact · {} · cleanup and guard exit confirmed",
@@ -93,6 +126,10 @@ impl Report {
             .unwrap();
         } else {
             self.describe_hold(&mut out)?;
+        }
+
+        if fixture == Fixture::Output && simulated {
+            out.push_str("ARM64 output enforcement UNMEASURED · 0 real Go starts\n");
         }
 
         out.push_str("Saved evaluator execution remains on hold.\n");
@@ -167,10 +204,8 @@ impl Report {
         }
     }
 
-    fn checker(&self) -> Result<(bool, String)> {
-        let guard = &self.guard;
-        ensure(guard.manifest == guard.plan.manifest()?)?;
-        let Some(checked) = self.cold[0].replay(guard)? else {
+    fn checker(&self, checked: Option<&Replay>) -> Result<(bool, String)> {
+        let Some(checked) = checked else {
             return Ok((false, "no complete bundle".into()));
         };
 
@@ -216,6 +251,7 @@ impl Report {
 // A saved PID can mean we stopped before the gate or lost the save after
 // sending. Only the journal can say which Started groups and receipts survived.
 fn describe_launches(guard: &Guard) -> String {
+    let controls = guard.plan.fixture().controls();
     let mut spawns = 0;
     let mut releases = 0;
     let mut execs = 0;
@@ -237,8 +273,8 @@ fn describe_launches(guard: &Guard) -> String {
             let name = match (index, step.program.as_str()) {
                 (0, toolchain::COMPILE) => "compiler",
                 (0, toolchain::LINK) => "linker",
-                (1, "artifact") => ZERO,
-                (2, "artifact") => ONE,
+                (1, "artifact") => controls[0].0,
+                (2, "artifact") => controls[1].0,
                 _ => "unknown image",
             };
 

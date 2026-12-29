@@ -1,13 +1,12 @@
-//! Real gated exec, live SQLite owner and real reaping. No unshare,
-//! cgroup writes, external programs or Go. Only counters are synthetic.
+//! Real gated Rust exec and reaping with synthetic counters. No VM or Go.
 
 mod leaf;
+mod output;
 mod persistence;
 
 use super::*;
 use crate::experiment::process::isolated::streams::Streams;
 use leaf::FakeLeaf;
-use std::process::Child;
 use std::sync::{Mutex, atomic::AtomicUsize};
 use timer::{Timer, Watch};
 
@@ -25,10 +24,11 @@ enum Cut {
     ReleaseSave,
     SharedCpu,
     Spent,
+    Output,
 }
 
 struct Rig {
-    owner: Mutex<Child>,
+    owner: Mutex<std::process::Child>,
     barrier: Mutex<UnixStream>,
     leaf: FakeLeaf,
     sends: AtomicUsize,

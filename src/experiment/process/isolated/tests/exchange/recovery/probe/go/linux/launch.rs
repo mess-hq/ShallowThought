@@ -40,11 +40,24 @@ impl Image {
     }
 
     pub fn run(
+        self,
+        host: &mut Host<'_>,
+        watch: &Watch,
+        budget: Budget,
+        streams: &mut Streams,
+    ) -> Result<()> {
+        self.run_with_barrier(host, watch, budget, streams, |_, _| Ok(()))
+    }
+
+    // Only the Rust pipe test synchronizes its writer here. The observer
+    // always goes directly from the durable Started to the ordinary wait.
+    pub(super) fn run_with_barrier(
         mut self,
         host: &mut Host<'_>,
         watch: &Watch,
         budget: Budget,
         streams: &mut Streams,
+        barrier: impl FnOnce(u32, &mut Streams) -> Result<()>,
     ) -> Result<()> {
         let balance = budget.balance(&host.row()?.step()?.before);
         let (mut child, released) = host.spawn(|host| {
@@ -70,10 +83,12 @@ impl Image {
         let verified = released.and_then(|()| confirm(host, &mut child, &self.file));
         let may_be_traced = verified.is_err();
         let mark = streams.mark();
+        let fixture = host.guard.plan.fixture();
         let result = verified.and_then(|()| {
             streams.attach(&mut child)?;
             host.started()?;
-            wait(&mut child, streams, watch)
+            barrier(child.id(), streams)?;
+            wait(&mut child, streams, watch, fixture, host.row()?)
         });
 
         if result.is_err() {
@@ -97,15 +112,10 @@ impl Image {
             (None, Some(signal)) => Some(Exit::Signal(signal)),
             _ => return Err(Error::Damaged),
         };
-        streams.close(Duration::from_secs(1))?;
-        step.stdout = streams.stdout.bytes[mark.0..].to_vec();
-        step.stderr = streams.stderr.bytes[mark.1..].to_vec();
-        step.truncated = streams.truncated();
-        step.stdout_discarded = streams.stdout.discarded;
-        step.stderr_discarded = streams.stderr.discarded;
-        step.cleanup_us = cleanup.elapsed().as_micros() as u64;
+        drain(host.row()?, fixture, streams, mark, Duration::from_secs(1))?;
+        host.row()?.step()?.cleanup_us = cleanup.elapsed().as_micros() as u64;
 
-        if step.truncated {
+        if fixture == Fixture::Trial && streams.truncated() {
             watch.halt(Stop::Output);
         }
 
@@ -235,12 +245,23 @@ fn confirm(host: &mut Host<'_>, child: &mut Child, image: &File) -> Result<()> {
     Ok(())
 }
 
-fn wait(child: &mut Child, streams: &mut Streams, watch: &Watch) -> Result<()> {
+fn wait(
+    child: &mut Child,
+    streams: &mut Streams,
+    watch: &Watch,
+    fixture: Fixture,
+    row: &mut Row,
+) -> Result<()> {
     while child.try_wait()?.is_none() {
         streams.pump()?;
 
-        if streams.truncated() {
-            watch.halt(Stop::Output);
+        if streams.truncated() && row.kill_sent.is_none() {
+            if fixture == Fixture::Output {
+                row.intervention = Some(watch.output()?);
+                row.kill_sent = Some(true);
+            } else {
+                watch.halt(Stop::Output);
+            }
         }
 
         if watch.stopped.load(Ordering::Acquire) {

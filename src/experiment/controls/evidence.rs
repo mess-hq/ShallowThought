@@ -100,6 +100,14 @@ impl Evidence {
         self.controls.reply_bytes()
     }
 
+    /// Inspect one already verified receipt when a test journal ends before
+    /// the bundle. This gives no suite result and fills no missing slot.
+    #[cfg(test)]
+    pub fn judge_verified(&self, id: &str, activity: &super::Activity) -> Option<Judgment> {
+        let case = self.controls.cases.get(id)?;
+        Some(Judgment::of(&self.controls.contract, case, activity))
+    }
+
     /// Exercise a different dispatch order before showing an assignment.
     /// The trial IDs and both input and answer digests move together.
     pub fn reverse_trials(mut self) -> Result<Self, Error> {

@@ -86,6 +86,8 @@ pub(super) struct Step {
     pub truncated: bool,
     pub stdout_discarded: u64,
     pub stderr_discarded: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<Capture>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,7 +198,7 @@ impl Row {
             phase: if index == 0 { Phase::Build } else { Phase::Run },
             mode: pins.mode,
             attempt: self.attempt.clone(),
-            source_sha256: SOURCE_SHA.into(),
+            source_sha256: plan.candidate.policy.fixture_sha256.clone(),
             artifact_sha256: artifact,
             input_sha256: self.input_sha256.clone(),
             runner: pins.runner,

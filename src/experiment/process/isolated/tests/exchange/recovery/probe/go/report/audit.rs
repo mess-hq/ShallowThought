@@ -93,14 +93,16 @@ impl Audit {
             })
     }
 
-    pub fn trace(&self) -> String {
+    pub fn trace(&self, fixture: Fixture) -> String {
         let mut out = String::new();
 
         if self.damaged {
             out.push_str("Damaged journal · only the verified prefix is available\n");
         }
 
-        for (index, name) in ["build", ZERO, ONE].into_iter().enumerate() {
+        let [first, second] = fixture.controls().map(|c| c.0);
+
+        for (index, name) in ["build", first, second].into_iter().enumerate() {
             let status = match (self.receipts.get(index), self.groups.get(index)) {
                 (Some(_), _) => "receipt verified",
                 (None, Some(_)) => "no receipt · charge possible",

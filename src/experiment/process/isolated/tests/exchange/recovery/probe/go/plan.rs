@@ -4,12 +4,10 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::experiment::process::isolated::tests::{at_least_one, pins};
+use crate::experiment::process::isolated::tests::at_least_one;
 
 pub(super) const PAGE: u64 = 4096;
 pub(super) const RELEASE: &str = "go1.27.4-linux-arm64";
-pub(super) const SOURCE_SHA: &str =
-    "9f3b419baa1ff79f2f1c3caa93e7a93c85c55d2fbd238268513286bdcffec2c5";
 pub(super) const LIST: [&str; 7] = [
     "list",
     "-p=1",
@@ -37,6 +35,10 @@ pub(super) const ENV: [(&str, &str); 10] = [
 pub(super) struct Policy {
     pub runner: String,
     pub fixture_sha256: String,
+    // The spent trial predates explicit inputs in the policy. Its frozen
+    // manifest, policy digest and serialized report must remain unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<[String; 2]>,
     pub recipe: String,
     pub environment: Vec<(String, String)>,
     pub preparation: Vec<String>,
@@ -68,6 +70,7 @@ impl Policy {
         Self {
             runner: "tho-linux-arm64-trial-1".into(),
             fixture_sha256: SOURCE_SHA.into(),
+            inputs: None,
             recipe: toolchain::recipe(),
             environment: ENV.map(|(k, v)| (k.into(), v.into())).into(),
             preparation: LIST.map(str::to_owned).into(),
@@ -82,6 +85,14 @@ impl Policy {
             inodes: 32,
             page_bytes: PAGE,
             swap: 0,
+        }
+    }
+
+    pub fn fixture(&self) -> Fixture {
+        if self.inputs.is_some() {
+            Fixture::Output
+        } else {
+            Fixture::Trial
         }
     }
 
@@ -147,22 +158,17 @@ impl Candidate {
             ]
             .iter()
             .all(|name| self.files.contains_key(Path::new(name)))
-            && self.policy == Policy::fixed()
+            && self.policy == self.policy.fixture().policy()
+            && self.policy.fixture().reviewed()
             && valid_hash(&self.importcfg.sha256)
             && (1..self.policy.build.scratch_bytes.get()).contains(&self.importcfg.bytes)
             && self.inputs().1 < self.policy.build.scratch_bytes.get()
-            && digest(TRIAL.as_bytes()) == SOURCE_SHA
-            && pins::reviewed()
-                .fixtures
-                .get("trial.go")
-                .map(String::as_str)
-                == Some(SOURCE_SHA)
     }
 
     /// The source and import map are separate, densely written files.
     /// Count their pages separately, including the last partial pages.
     pub fn inputs(&self) -> (u64, u64) {
-        let source = TRIAL.len() as u64;
+        let source = self.policy.fixture().program().1.len() as u64;
         let imports = self.importcfg.bytes;
         (
             source + imports,
@@ -215,13 +221,21 @@ impl Plan {
         )
     }
 
+    pub fn fixture(&self) -> Fixture {
+        self.candidate.policy.fixture()
+    }
+
     pub fn pins(&self) -> controls::Pins {
         let policy = &self.candidate.policy;
         controls::Pins {
             mode: self.mode,
             runner: policy.runner.clone(),
             toolchain: self.candidate.toolchain.clone(),
-            policy: format!("linux-go-trial-1+sha256.{}", self.selection.policy_sha256),
+            policy: format!(
+                "{}+sha256.{}",
+                self.fixture().policy_name(),
+                self.selection.policy_sha256
+            ),
             build: policy.build,
             run: policy.run,
         }
@@ -230,8 +244,10 @@ impl Plan {
     pub fn manifest(&self) -> Result<String> {
         self.validate()?;
         let pins = self.pins();
-        let assignment = freeze(&CONTROLS, pins.clone(), ("trial.go", TRIAL), &hash(self)?)?;
-        Ok(assignment.frozen(&pins, TRIAL)?)
+        let fixture = self.fixture();
+        let program = fixture.program();
+        let assignment = freeze(&fixture.controls(), pins.clone(), program, &hash(self)?)?;
+        Ok(assignment.frozen(&pins, program.1)?)
     }
 }
 

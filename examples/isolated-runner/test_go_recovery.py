@@ -17,13 +17,14 @@ PRODUCER = ("experiment::process::isolated::tests::exchange::recovery::probe::go
             "tests::backup::offline_recovery_recordings")
 
 
-def block(needle):
-    blocks = re.findall(r"\x60{3}bash\n(.*?)\x60{3}", (HERE / "go-fixture.md").read_text(), re.S)
+def block(needle, guide="go-fixture.md"):
+    blocks = re.findall(r"\x60{3}bash\n(.*?)\x60{3}", (HERE / guide).read_text(), re.S)
     [script] = [text for text in blocks if needle in text]
     return script
 
 
 CAPTURE = block("delegated observe 2>&1")
+OUTPUT_CAPTURE = block("delegated observe-output 2>&1", "stdout.md")
 BACKUP = block("go_recovery.py backup")
 REMINDER = "HOLD · preserve this reservation and its evidence · no retry\n".encode()
 
@@ -31,7 +32,7 @@ REMINDER = "HOLD · preserve this reservation and its evidence · no retry\n".en
 # executable in a private working directory. Even the action is read-only.
 OBSERVER = r"""
 delegated() {
-    test "$1" = observe || return 99
+    test "$1" = "$EXPECTED" || return 99
     echo observation >> "$TRACE"
     printf '%s' "$PREAMBLE"
     (cd "$STUB" && "$WRAPPER" inspect "$SIMULATED")
@@ -143,7 +144,9 @@ class Recovery(unittest.TestCase):
         policy = json.loads(selection)["policy_sha256"]
         self.preamble = f"cpu memory pids\nRead-only preflight · 0 workload starts · policy SHA-256 {policy}\n"
         self.console.with_suffix(".exit").write_text(f"{status}\n")
-        self.bash(OBSERVER + script, ok, SIMULATED=str(self.console), APPROVAL=approval, PREAMBLE=self.preamble)
+        expected_action = "observe-output" if script == OUTPUT_CAPTURE else "observe"
+        self.bash(OBSERVER + script, ok, SIMULATED=str(self.console), APPROVAL=approval,
+                  PREAMBLE=self.preamble, EXPECTED=expected_action)
         expected = self.preamble.encode() + self.console.read_bytes() + (REMINDER if status else b"")
         self.assertEqual((self.capture / "console").read_bytes(), expected)
         self.observed = self.trace.read_text()
@@ -222,6 +225,40 @@ class Recovery(unittest.TestCase):
                 self.assertIn("4/4 confirmed exec · 3/3 receipts", summary)
                 self.assertIn("One artifact", summary)
                 self.assertIn("2/2", summary)
+
+    def test_stdout_experiment_and_checker_reopen_separately(self):
+        self.prepare("stdout")
+        self.assertEqual(self.record(0, script=OUTPUT_CAPTURE), "0 0\n")
+        out = self.recover(cleanup="confirmed")
+        self.assertIn("Experiment · SIMULATED · scripted readings", out)
+        self.assertIn("Checker INCOMPLETE · 1 matched · 1 incomplete", out)
+        [backup] = self.mac.glob("backup-*")
+        expected = (backup / "mac-read").read_bytes()
+        self.assertIn(b"output_limit", expected)
+        self.assertIn(b"4 simulated starts", expected)
+
+        # The copied report, plan, guard and SQLite bytes must stand alone.
+        shutil.rmtree(self.home)
+        trusted = (self.capture / "trusted").read_text().strip()
+        for action, path in (("replay", backup / "result/go-fixture.json"),
+                             ("verify-copy", backup / "result")):
+            result = subprocess.run([HERE / "go-fixture.sh", action, path, trusted],
+                                    env=self.env, cwd=ROOT, capture_output=True, check=True)
+            self.assertEqual(result.stdout, expected)
+        self.assertEqual(self.trace.read_text().count("observation"), 1)
+
+    def test_stdout_missing_eof_and_an_interrupted_transfer_stay_on_hold(self):
+        self.prepare("stdout-hold")
+        self.record(script=OUTPUT_CAPTURE)
+        out = self.recover()
+        self.assertIn("Experiment · HOLD · simulated", out)
+        self.assertIn("Checker no complete bundle", out)
+        [read] = self.mac.glob("backup-*/mac-read")
+        self.assertIn("n-is-2 · 1 Started · no receipt · charge possible", read.read_text())
+        self.prepare("stdout")
+        self.record(0, script=OUTPUT_CAPTURE)
+        self.recover(ok=False, fault="interrupted")
+        self.assertTrue(list(self.mac.glob("backup-*/result/go-fixture.json")))
 
     def test_complete_bytes_cannot_clear_remaining_files_status_or_console_disagreement(self):
         for issue in ("files", "status", "console"):

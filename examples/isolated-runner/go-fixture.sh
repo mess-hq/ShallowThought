@@ -24,13 +24,14 @@ case "$#:${1-}" in
         test ! -e "$observer"
         install -m 500 "$(harness)" "$observer"
         exit 0 ;;
-    1:check|3:replay|3:verify-copy) observer=$(harness) ;;
-    1:preflight|3:preflight|2:inspect|3:prepare|3:observe)
+    1:check|1:check-output|3:replay|3:verify-copy) observer=$(harness) ;;
+    1:preflight|3:preflight|2:inspect|3:prepare|3:observe|\
+    1:preflight-output|3:preflight-output|3:prepare-output|3:observe-output)
         if [[ ! -x $observer ]]; then
             echo "BLOCKED · build the offline test observer first · 0 workload starts" >&2
             exit 1
         fi ;;
-    *) echo 'usage: go-fixture.sh build | check | preflight [LAB APPROVAL-SHA256] | prepare LAB DISTRIBUTION-SHA256 | observe LAB APPROVAL-SHA256 | inspect RESULT | replay FILE TRUSTED-SHA256 | verify-copy RESULT TRUSTED-SHA256' >&2
+    *) echo 'usage: go-fixture.sh build | check[-output] | preflight[-output] [LAB APPROVAL-SHA256] | prepare[-output] LAB DISTRIBUTION-SHA256 | observe[-output] LAB APPROVAL-SHA256 | inspect RESULT | replay FILE TRUSTED-SHA256 | verify-copy RESULT TRUSTED-SHA256' >&2
        exit 2 ;;
 esac
 
