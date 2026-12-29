@@ -1,0 +1,1 @@
+["/bin/sh", "-c", "/bin/sh -c 'cat /input/seed' && /bin/sh -c 'cat /input/seed && printf \"done\\n\" >&2'"]

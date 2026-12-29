@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "iso-0c-3"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "iso-0c-3"
+path = "caller.rs"
+
+[dependencies]
+serde_json = "1"
+tokimo-package-sandbox = { path = "../tk", version = "=0.1.0", default-features = false }
