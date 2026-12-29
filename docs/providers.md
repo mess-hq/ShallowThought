@@ -887,22 +887,24 @@ two cold reads with no new work.
 ### What blocks the first real qualification
 
 The [Rust owner-loss series](../examples/isolated-runner/owner-loss.md#arm64-v3-observation)
-covered a healthy run and six losses with fixed children. The
-[Go observation](../examples/isolated-runner/go-fixture.md#arm64-go-observation)
-covered one reviewed program on one Linux ARM64 guest with its owner alive.
-It used one compiler, one linker and two fresh runs of the same artifact.
-It confirmed cleanup for that observation. Its reservation is spent.
+covered a healthy run and six losses with fixed children. Two separate
+Linux ARM64 observations used reviewed Go fixtures with the owner alive.
+[`trial.go`](../examples/isolated-runner/go-fixture.md#arm64-go-observation)
+matched both controls under its 256 B run stdout limit.
+[`stdout.go`](../examples/isolated-runner/stdout.md#arm64-stdout-observation)
+tested the 4,096 B boundary. Each observation built one artifact, ran
+it twice and confirmed cleanup. Both reservations are spent.
 
 | Required fact | Existing evidence | Gap | Smallest next check |
 | --- | --- | --- | --- |
 | Trusted assignment | Released local decision and offline replay for both reviewed suites | Closed for those exact interfaces. Novel controls remain proposals. | Require the same current assignment again at any future admission. |
 | Execution boundary and process visibility | Fixed Go input, staged files and private namespaces | Untrusted source could see more than its assigned files, processes or streams | Specify the allowed view and check file, network and other-process visibility with a benign fixture under separate approval. |
-| Whole-phase limits | Go compile and link shared a budget. Both trials used all 4 KiB of scratch. | Enforcement at a limit across handoff is unverified for this workload | Check one cumulative build stop and its final counters under a reviewed budget. |
+| Whole-phase limits | Go compile and link shared a budget. Each run used all 4 KiB of scratch. | Enforcement at a limit across handoff is unverified for this workload | Check one cumulative build stop and its final counters under a reviewed budget. |
 | Cleanup through owner loss | The Rust guard stopped CPU, wall and memory cases around `Started` | Go loss during a phase remains open | Account for one authorized fixed Go loss through guard exit, process and resource cleanup, and two cold reads. |
-| Output fit | [Offline sizing](#size-a-complete-reply) covers both assigned suites. [Bounded pipes and cold replay](../examples/isolated-runner/stdout.md) distinguish a 4,096 B match from the same prefix with one extra byte. | ARM64 enforcement is unmeasured. The historical 256 B trial is spent. Live policy selection remains open. | Decide on trusted preparation for the separate fixture. A single observation needs its own approval. |
+| Output fit | [Offline sizing](#size-a-complete-reply) covers both assigned suites. **Experiment DEMONSTRATED** for ST.2j.2h.1. The final drain detected one excess byte. **Checker INCOMPLETE · 1 matched · 1 incomplete.** | Both writers exited normally. Stopping a live writer and selecting a qualification policy remain open. | Under separate approval, check stop, drain and cleanup when a live writer exceeds the cap. |
 | Explicit live consent | Atomic single-use simulation, no real starts | No live grant or released backend | After review, present exact bytes, runner, limits and maximum work for a fresh decision. |
 
-**Still on hold.** The 4,096-byte example sets no live policy. Execution
+**Still on hold.** The 4,096-byte fixture sets no qualification policy. Execution
 needs reviewed visibility, whole-phase enforcement, owner-loss cleanup
 and fresh consent. Broader runtime research stays with
 [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77). It grants

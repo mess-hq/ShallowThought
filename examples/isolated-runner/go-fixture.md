@@ -6,6 +6,10 @@ fresh runs. The checker passed both listed controls. The reservation
 is spent. The guest is stopped with its disk retained. Any further
 observation needs separate authorization.
 
+The later [stdout observation](stdout.md#arm64-stdout-observation)
+used a different fixture, a 4,096 B run stdout limit and a separate
+reservation. The 256 B per-stream limits below belong to `trial.go`.
+
 ## ARM64 Go observation
 
 On 2026-12-28, the observer at [`08ce390`](https://github.com/mess-hq/ShallowThought/commit/08ce390fd6a2f1861aa9b660fe4586077bdf5415)
@@ -97,9 +101,10 @@ bounded pipes, copies the journal and report, removes the original
 directory and verifies the copy. Both retained answers are identical.
 The ordinary checker matches the first and marks the second incomplete
 after one extra byte. Four simulated starts, three receipts and one
-artifact involve zero helper or Go workload starts. ARM64 enforcement
-remains unmeasured. The [two decisions](stdout.md#trusted-preparation-only)
-are independent of the spent 256 B trial below.
+artifact involve zero helper or Go workload starts. The command's
+`UNMEASURED` label applies to this simulation. The separately approved
+[ARM64 experiment](stdout.md#arm64-stdout-observation) was **DEMONSTRATED**.
+The checker returned **INCOMPLETE · 1 matched · 1 incomplete**.
 
 The original `check` command's zero real starts describe the simulation alone.
 The Go example's expected and observed **simulated** counts are four
