@@ -222,6 +222,16 @@ fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec
             return Err(Failure::Missing);
         };
         require(request.attempt == intent.attempt, "wrong dispatch")?;
+
+        if intent.receipt.is_none()
+            && let Some(row) = &intent.progress
+        {
+            require(
+                row.belongs(request, &terms.assignment.pins),
+                "unrelated checkpoint",
+            )?;
+        }
+
         let receipt = intent.receipt.as_ref().ok_or(Failure::Missing)?;
 
         if let Some(boundary) = &terms.boundary {

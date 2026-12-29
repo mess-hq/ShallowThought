@@ -68,7 +68,8 @@ impl Job {
         )?;
         let host = Association::bound(&terms.basis.source.proposal, &terms.preparation, policy);
         let owner = Owner::service(lock, identity, &host, &signals);
-        let source = host.source(&planning::open(lock.dir())?, &terms.draft.source_sha256)?;
+        let review = super::events::load(&planning::open(lock.dir())?, &host.proposal)?;
+        let source = host.source(&review, &terms.draft.source_sha256)?;
         let ticket = owner.admit(confirmed)?;
         Ok(Self {
             draft: terms.basis.source.draft.clone(),
@@ -114,13 +115,6 @@ impl Job {
         let owner = Owner::service(&self.lock, &self.identity, &self.host, &self.signals);
         let ticket = &self.ticket;
         let evidence = owner.assignment(ticket)?;
-        let pins = &evidence.assignment().1.pins.clone();
-        let boundary = self
-            .host
-            .policy
-            .as_ref()
-            .and_then(|p| p.boundary.as_ref())
-            .ok_or(Failure::Missing)?;
         let mut dispatched = false;
         let outcome = evidence.submit(&mut controls::Ledger::default(), |request, input| {
             let bytes = input.unwrap_or(&self.source);
@@ -131,17 +125,18 @@ impl Job {
             )?;
             owner.intent(ticket, request)?;
             dispatched = true;
-            let row = runner.dispatch(request, bytes, &mut |row| {
-                owner.progress(ticket, row).map_err(|_| go::Error::Held)
-            })?;
-            owner.progress(ticket, &row)?;
-            let raw = row.record(&boundary.selection.candidate, pins, request)?;
+            let reply = runner.dispatch(request, bytes, &mut |row| {
+                owner
+                    .progress(ticket, request, row)
+                    .map_err(|_| go::Error::Held)
+            });
+            let raw = owner.delivery(ticket, request, reply)?;
             owner.receive(ticket, request.attempt, &raw)?;
             Ok::<_, Failure>(raw)
         });
 
         if dispatched {
-            owner.close(ticket, runner.finish()?)?;
+            owner.finish(ticket, runner.finish())?;
         }
 
         let (bundle, _) = outcome?;
@@ -162,13 +157,12 @@ impl Association {
         }
     }
 
-    pub(super) fn source(&self, db: &rusqlite::Connection, expected: &str) -> Result<String> {
-        let review = super::events::load(db, &self.proposal)?;
+    pub(super) fn source(&self, review: &super::Review, expected: &str) -> Result<String> {
         let record = review
             .preparation(None)
             .filter(|r| r.inputs.id == self.preparation)
             .ok_or(Failure::Refused("submission replaced"))?;
-        let draft = record.evaluator(&review).ok_or(Failure::Missing)?;
+        let draft = record.evaluator(review).ok_or(Failure::Missing)?;
         require(
             digest(draft.source.as_bytes()) == expected,
             "source changed",

@@ -882,11 +882,16 @@ remain ineligible.
 After a grant the owner continues if you detach. Reopen the same proposal
 and type **`evaluator checks`** for the latest finding, trial numbers,
 reason, costs, starts and cleanup. **`evaluator 1 history`** includes earlier
-decisions and the replay digest. These reads spend nothing. A cited scan
-can be missing even when the reported state is right. A cut-off matching
+decisions and the replay digest. These reads spend nothing. While the
+owner is active, reload with **L** and use **X** to request cancellation.
+A phase already authorized may finish. A missing receipt leaves the
+displayed charges as a minimum. The first isolated grant upgrades the
+private journal to format 9. Keep this release for reopening it.
+
+A cited scan can be missing even when the reported state is right. A cut-off matching
 answer is incomplete. An earlier decisive failure survives an interruption.
-If the slot is held, preserve the private journal and runner records and
-reconcile ownership before considering new work. Reopening never retries.
+If ownership or cleanup remains uncertain, preserve the private journal
+and runner records. Reconcile ownership before considering new work. Reopening never retries.
 Withdrawal makes a result historical. A match covers only the assigned
 inputs and leaves any required evaluator review and project permission open.
 

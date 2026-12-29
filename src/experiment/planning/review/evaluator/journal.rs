@@ -254,6 +254,7 @@ fn latest(db: &Connection, proposal: &str, newest: Option<(String, i64)>) -> Res
 pub(in crate::experiment::planning::review) struct Preparations {
     pub(super) list: Vec<Record>,
     pub(super) qualifications: std::collections::BTreeMap<i64, Vec<String>>,
+    pub(super) active_qualification: Option<String>,
     pub(super) assignments: super::assignment::Assignments,
     pub(super) problem: Option<String>,
     /// An intact record this plan cannot verify. It may still hold the slot
@@ -326,7 +327,7 @@ impl Preparations {
     }
 
     pub fn open(&self) -> bool {
-        self.pending().is_some()
+        self.pending().is_some() || self.active_qualification.is_some()
     }
 
     pub fn blocks(&self, offline: bool) -> bool {
@@ -351,9 +352,14 @@ impl Preparations {
     }
 
     pub fn cancellable(&self, offline: bool) -> Option<&str> {
+        if offline {
+            return None;
+        }
+
         self.pending()
-            .filter(|r| !offline && r.stop.is_none())
+            .filter(|r| r.stop.is_none())
             .map(|r| r.inputs.id.as_str())
+            .or(self.active_qualification.as_deref())
     }
 
     pub fn unsettled(&self, offline: bool) -> Option<&str> {

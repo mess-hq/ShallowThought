@@ -52,14 +52,18 @@ impl Association {
         &self,
         db: &mut Connection,
         signals: &Signals,
-    ) -> Result<Terms> {
+    ) -> Result<(Terms, Review)> {
         let tx = db.transaction()?;
         slot_free(&tx)?;
         let id = format!("qualification-{}", store::random_id(&tx)?);
         let previous = storage::previous(&tx, &self.preparation)?;
-        let (terms, _) = self.derive(&tx, &id, previous)?;
+        let mut review = events::load(&tx, &self.proposal)?;
+        let (terms, _) = self.freeze(&review, &id, previous)?;
+        // A second terminal may have finished a grant during the installation
+        // check. Display only the verdict from the committed predecessor.
+        review.read_qualifications(&tx);
         require(signals.stopped(&terms).is_none(), "cancelled or expired")?;
-        Ok(terms)
+        Ok((terms, review))
     }
 
     pub(in super::super) fn derive(
@@ -68,10 +72,18 @@ impl Association {
         id: &str,
         previous: Option<String>,
     ) -> Result<(Terms, String)> {
-        let review = events::load(db, &self.proposal)?;
+        self.freeze(&events::load(db, &self.proposal)?, id, previous)
+    }
+
+    fn freeze(
+        &self,
+        review: &Review,
+        id: &str,
+        previous: Option<String>,
+    ) -> Result<(Terms, String)> {
         review.preparations.intact()?;
         let selected = review.qualification(Some(self))?;
-        selected.freeze(&review, id, previous)
+        selected.freeze(review, id, previous)
     }
 }
 

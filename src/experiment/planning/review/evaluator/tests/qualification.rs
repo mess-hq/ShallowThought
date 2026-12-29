@@ -141,7 +141,9 @@ impl Home {
     }
 
     fn preview(&self) -> Result<Terms> {
-        self.trust.preview(&mut self.lab.db(), &self.signals)
+        self.trust
+            .preview(&mut self.lab.db(), &self.signals)
+            .map(|(terms, _)| terms)
     }
 
     fn consent(&self) -> Confirmation {

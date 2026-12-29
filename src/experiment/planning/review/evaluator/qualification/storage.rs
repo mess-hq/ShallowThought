@@ -1,6 +1,11 @@
 //! The original qualification journal also holds isolated grants. Retain
 //! the original SQLite names and serialized fields for spent simulations.
 
+mod slot;
+
+pub(in super::super) use slot::held;
+pub(super) use slot::installed;
+
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -11,13 +16,25 @@ use crate::experiment::execution::{Cleanup, Record};
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in super::super) enum End {
     Lost,
+    DeliveryLost,
+    DisposalLost,
+    InvalidGuard {
+        at_ms: u64,
+        sha256: String,
+        row: Option<Box<go::Row>>,
+    },
     Uncertain,
     // An invalid reply cannot settle an intent or attest to cleanup.
-    Rejected { at_ms: u64, raw: Vec<u8> },
+    Rejected {
+        at_ms: u64,
+        raw: Vec<u8>,
+    },
     Cancelled,
     Expired,
     Retired,
-    Published { bundle_sha256: String },
+    Published {
+        bundle_sha256: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -84,10 +101,11 @@ pub(in super::super) struct State {
 impl State {
     pub(super) fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
         if !installed(tx)? {
-            create(tx)?;
+            slot::create(tx)?;
         }
 
         let terms = &self.consent.terms;
+        slot::protect(tx, terms.assignment.pins.mode)?;
         let bytes = serde_json::to_vec(self)?;
         let sha = digest(&bytes);
         tx.execute(
@@ -126,6 +144,7 @@ impl State {
         require(
             terms.id == id
                 && terms.preparation == preparation
+                && slot::compatible(db, terms.assignment.pins.mode)?
                 && state.held() == held
                 && hash(terms)? == state.consent.sha256
                 && digest(state.manifest.as_bytes()) == terms.manifest_sha256,
@@ -269,8 +288,28 @@ impl State {
             }
         }
 
-        if let Some(End::Rejected { at_ms, .. }) = self.end {
-            require(self.pending() && at_ms >= last, "no unresolved intent")?;
+        match &self.end {
+            Some(End::Rejected { at_ms, .. }) => {
+                require(self.pending() && *at_ms >= last, "no unresolved intent")?;
+            }
+            Some(End::InvalidGuard { at_ms, sha256, row }) => {
+                require(
+                    self.pending()
+                        && *at_ms >= last
+                        && crate::experiment::execution::valid_hash(sha256)
+                        && row.as_ref().is_none_or(|r| {
+                            r.bounded(self.intents.len() == 1, &self.consent.terms.assignment.pins)
+                                && hash(r).as_ref().ok() == Some(sha256)
+                        }),
+                    "lost rejected guard witness",
+                )?;
+            }
+            Some(End::DeliveryLost) => require(self.pending(), "no missing delivery")?,
+            Some(End::DisposalLost) => require(
+                self.closed.is_none() && !self.intents.is_empty(),
+                "unexpected guard disposal",
+            )?,
+            _ => {}
         }
 
         require(
@@ -282,51 +321,7 @@ impl State {
 
 #[cfg(test)]
 pub(in super::super) fn install(db: &Connection) {
-    create(db).unwrap();
-}
-
-fn create(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(
-        "CREATE TABLE simulations(
-            id TEXT PRIMARY KEY, preparation TEXT NOT NULL, held INTEGER NOT NULL,
-            body BLOB NOT NULL, sha256 TEXT NOT NULL, bundle BLOB
-         ) STRICT;
-         CREATE UNIQUE INDEX one_simulation ON simulations(held) WHERE held=1;
-         CREATE TABLE reservations(
-            attempt TEXT PRIMARY KEY, grant_id TEXT NOT NULL, position INTEGER NOT NULL,
-            preparation TEXT NOT NULL, claim_sha256 TEXT NOT NULL,
-            UNIQUE(grant_id,position)
-         ) STRICT;
-         CREATE TABLE simulation_slot(
-            one INTEGER PRIMARY KEY CHECK(one=1), id TEXT NOT NULL, sha256 TEXT NOT NULL
-         ) STRICT;",
-    )
-}
-
-pub(super) fn installed(db: &Connection) -> std::result::Result<bool, Error> {
-    let tables: i64 = db.query_row(
-        "SELECT count(*) FROM sqlite_schema WHERE type='table'
-         AND name IN ('simulations','simulation_slot','reservations')",
-        [],
-        |r| r.get(0),
-    )?;
-
-    match tables {
-        0 => Ok(false),
-        3 => Ok(true),
-        _ => Err(super::super::invalid("incomplete qualification journal")),
-    }
-}
-
-/// Also block other work if only the reservation for a missing claim survives.
-pub(in super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
-    Ok(installed(db)? && db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM simulation_slot) OR EXISTS(SELECT 1 FROM simulations WHERE held<>0)
-            OR EXISTS(SELECT 1 FROM reservations r LEFT JOIN simulations q
-                      ON q.id=r.grant_id AND r.preparation=q.preparation WHERE q.id IS NULL)",
-        [],
-        |r| r.get(0),
-    )?)
+    slot::create(db).unwrap();
 }
 
 pub(super) fn latest(db: &Connection, preparation: &str) -> Result<Option<String>> {

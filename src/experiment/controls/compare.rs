@@ -89,6 +89,12 @@ impl Judgment {
         Self::Mismatch(differences)
     }
 
+    /// A complete answer can fail the format or the comparison. Missing
+    /// bytes alone cannot show that either requirement was violated.
+    pub fn failed(&self) -> bool {
+        matches!(self, Self::Mismatch(_) | Self::Rejected(_))
+    }
+
     // Lower settles more. A match settles nothing on its own.
     fn rank(&self) -> Option<usize> {
         match self {
@@ -156,7 +162,7 @@ impl Finding {
     pub fn outcome(&self) -> Outcome {
         let any = |test: fn(&Judgment) -> bool| self.judgments.values().any(test);
 
-        if any(|j| matches!(j, Judgment::Mismatch(_) | Judgment::Rejected(_))) {
+        if any(Judgment::failed) {
             Outcome::Failed
         } else if any(|j| matches!(j, Judgment::Incomplete(_) | Judgment::Unstarted(_))) {
             Outcome::Incomplete

@@ -234,7 +234,9 @@ older writers from bypassing the review requirement. Protocol 12 and
 format 6 added perspectives rounds. Protocol 13 and format 7 introduced
 evaluator preparations. Format 8 tracks the active preparation separately
 so losing its row cannot free the slot. A busy format 7 home can still
-settle its attempt before upgrading. Run formats are unchanged.
+settle its attempt before upgrading. Format 9 keeps a qualification hold
+visible to a successor after service loss. Protocol 18 and older owners
+refuse a format 9 home. Run formats are unchanged.
 New proposals use planning record v2 and new review events
 use v2. Original planning and review v1 bytes and identities still replay.
 Old `codex-planning-v1` and `codex-review-change-v1` grants have no reviewer
@@ -403,7 +405,8 @@ JSON `[basis, number, stdin_sha256, schema_sha256, settings, binding]`
 with `null` here for an unmatched plan. The grant hashes `[basis, inputs]`.
 The owner compares all terms including the ID, version and grant before
 claiming the slot. It never changes a confirmed preview to another version.
-The private database remains format 8.
+Preparation alone leaves format 8 unchanged. The first separately admitted
+isolated qualification needs format 9.
 
 **Where delivery becomes uncertain.** The
 [owner's last act](../src/experiment/planning/review/evaluator/dispatch.rs)
@@ -724,8 +727,8 @@ program identity and potential scores play no part in selection.
    saves the verified catalog once, the decision and an independent link.
    These additive tables appear only on a successful first assignment.
    A new proposal reuses that copy only after the same bounded read and
-   an exact comparison with the verified external snapshot. Format 8 and
-   all original rows stay intact. Concurrent identical requests
+   an exact comparison with the verified external snapshot. Assignment
+   preserves the existing format and all original rows. Concurrent identical requests
    converge. A lost acknowledgment can be retried without the external file.
 4. Reads reconstruct the decision from the retained bytes and verified
    records. Decisions share the preparation journal's 1 MiB record limit.
@@ -934,7 +937,8 @@ including deliberate errors. No evaluator was built or started.
 2. **Preview.** The host derives `isolated-sweep-qualification-v1` terms
    in execution mode `isolated`. It commits to the ordered assignment,
    attempt IDs, source, target, approval, prior settlements and scope.
-   It recomputes `compact-json-lf-v1` before the prompt and at admission.
+   The previous verdict and the predecessor in the grant come from one
+   read transaction. It recomputes `compact-json-lf-v1` before the prompt and at admission.
    A trial needs 1,983 of 4,096 B, leaving 2,113 B. Retained trial stdout
    totals at most 69,632 B. One source allows 18 logical dispatches and
    at most 19 workload starts. The 720 s deadline starts at preview
@@ -948,7 +952,11 @@ including deliberate errors. No evaluator was built or started.
    immediate transaction. The existing `drafts.sqlite3` stores owner,
    slot, consumption, scope, manifest and all reservations together.
    Its original `simulations` table also stores the distinct isolated
-   terms. No transaction survives a prompt or workload. Each logical
+   terms. The first isolated grant moves format 8 to 9 in this transaction.
+   A declined preview or refused admission cannot upgrade the journal.
+   If a later owner cannot verify all three tables, earlier settlements or
+   guard disposal, the shared slot stays blocked. No transaction survives
+   a prompt or workload. Each logical
    intent commits before dispatch. Authority is checked at the next
    intent, receipt and publication. A disconnected terminal cannot
    repeat the grant.
@@ -963,8 +971,12 @@ including deliberate errors. No evaluator was built or started.
    Neither a matching prefix nor a real exit 0 repairs lost output.
 5. **Reopen.** Checkpoints and receipts survive lost acknowledgments.
    A committed intent can still cost work after withdrawal. Retain late
-   observations as history. An unknown charge, invalid or missing receipt
-   or missing guard disposition holds the slot. There is no automatic
+   observations as history. A lost delivery, rejected guard witness and
+   missing guard exit are distinct from owner loss. Keep a bounded rejection
+   privately, or only its digest if retaining it would exceed the limits.
+   Show the latest known cumulative CPU and wall charges as a minimum
+   while a receipt is outstanding. An unknown charge, invalid or missing
+   receipt or missing guard disposition holds the slot. There is no automatic
    retry. The ordinary reader rechecks the saved chain, reconstructs
    each receipt from the guard record and recomputes the result from
    the private frozen inputs. An earlier failure remains visible on
@@ -1294,6 +1306,9 @@ v3 history. The v1 and v2 journal encodings are unchanged.
 Protocol 18 adds the independent control review grant. Use this build or
 a later compatible one for v4 preparations. The v1–v3 encodings and
 hashes are unchanged.
+Protocol 19 carries the single-use confirmation for a Sweep qualification.
+After its first isolated grant the home requires this protocol or a
+compatible successor, even if no service is running.
 Planning submissions have a 256 KiB frame limit.
 Other requests keep their 64 KiB bound. A busy incompatible owner keeps
 its slot. Use its original client until idle. Cross-build inspection of

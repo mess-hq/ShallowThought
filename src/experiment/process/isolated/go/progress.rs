@@ -1,9 +1,48 @@
 //! A later checkpoint may add facts. Never erase a release, exec,
 //! observation or a previously charged tool while waiting for a receipt.
 
-use super::{Row, Step};
+use super::{Reading, Row, Step};
+use crate::experiment::controls::{Pins, Request};
 
 impl Row {
+    /// The two tools share one counter. A lost link receipt cannot erase
+    /// the successful compiler or the cost already witnessed at release.
+    pub fn latest_reading(&self) -> Option<&Reading> {
+        self.steps
+            .iter()
+            .flat_map(|s| [Some(&s.before), s.released.as_ref(), s.after.as_ref()])
+            .flatten()
+            .chain(self.intervention.as_ref())
+            .chain(self.output_request.as_ref().map(|r| &r.at))
+            .chain(self.final_reading.as_ref())
+            .max_by_key(|r| (r.usage.wall_us, r.usage.cpu_us))
+    }
+
+    pub fn belongs(&self, request: Request<'_>, pins: &Pins) -> bool {
+        self.attempt == request.attempt
+            && self.input_sha256.as_deref() == request.input_sha256
+            && self.bounded(request.input_sha256.is_none(), pins)
+    }
+
+    pub fn bounded(&self, build: bool, pins: &Pins) -> bool {
+        let limits = if build { pins.build } else { pins.run };
+        self.receipt.is_none()
+            && self.steps.len() <= if build { 2 } else { 1 }
+            && self
+                .steps
+                .iter()
+                .map(|s| s.stdout.len() as u64)
+                .sum::<u64>()
+                <= limits.stdout_bytes.get()
+            && self
+                .steps
+                .iter()
+                .map(|s| s.stderr.len() as u64)
+                .sum::<u64>()
+                <= limits.stderr_bytes.get()
+            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= 64 * 1024)
+    }
+
     pub fn extends(&self, earlier: &Self) -> bool {
         if earlier.final_reading.is_some() {
             return self == earlier;

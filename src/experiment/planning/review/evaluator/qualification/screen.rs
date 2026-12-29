@@ -96,14 +96,14 @@ impl Preview {
         let record = review.preparation(None).ok_or(Obstacle::Missing)?;
         let host = Association::bound(review.id(), &record.inputs.id, policy);
         let mut db = planning::open(home)?;
-        let terms = host.preview(&mut db, signals)?;
+        let (terms, current) = host.preview(&mut db, signals)?;
         require(
             terms.assignment_id.as_ref() == Some(&assigned.id),
             "assignment changed",
         )?;
-        let source = host.source(&db, &terms.draft.source_sha256)?;
+        let source = host.source(&current, &terms.draft.source_sha256)?;
         let sha = hash(&terms)?;
-        let summary = describe(&terms, assigned.entry.identity.checks, review)?;
+        let summary = describe(&terms, assigned.entry.identity.checks, &current)?;
         let inspection = inspect(&terms, &source, &sha)?;
         Ok(Self {
             summary,

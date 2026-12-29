@@ -157,10 +157,12 @@ impl Runner for Driver<'_> {
         loop {
             match channel::receive(socket)? {
                 Reply::Progress(row) => {
+                    // Let the owner persist a bounded rejection before closing
+                    // the channel. The observer also requires an exact match.
+                    checkpoint(&row)?;
                     ensure(
                         row.attempt == r.attempt && row.input_sha256.as_deref() == r.input_sha256,
                     )?;
-                    checkpoint(&row)?;
                     channel::send(socket, &true)?;
                 }
                 Reply::Result(row) => return Ok(row),

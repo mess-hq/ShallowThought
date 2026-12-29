@@ -57,8 +57,8 @@ impl History {
         let mut review = review::Review::read(db, &record, &sha256, position.clone())?;
 
         if let Some(review) = &mut review {
-            review.check_owner(home)?;
             review.read_qualifications(db);
+            review.check_owner(home)?;
         }
 
         let offline = record.held() && service::owner_absent(home)?;

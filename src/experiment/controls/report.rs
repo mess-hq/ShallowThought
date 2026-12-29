@@ -156,7 +156,7 @@ fn section(title: &str, replay: &Replay, finding: &Finding) -> String {
     // A wrong state in one order can hide a different citation error in
     // another. Keep the decisive example first, then show each distinction.
     for (other, judgment) in &finding.judgments {
-        if other == id || !matches!(judgment, Judgment::Mismatch(_) | Judgment::Rejected(_)) {
+        if other == id || !judgment.failed() {
             continue;
         }
 

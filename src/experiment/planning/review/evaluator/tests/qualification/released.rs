@@ -2,6 +2,8 @@
 //! capability, clock and Linux measurements are synthetic. No Go is run.
 
 mod failures;
+mod migration;
+mod recovery;
 
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -186,6 +188,7 @@ struct Input {
 fn walkthrough_qualifies_only_in_the_offline_double() {
     for replace in [false, true] {
         let home = walkthrough();
+        let stale = home.lab.read();
         let (consent, text) = ask(&home, &["i", "4824822"]);
         let consent = consent.unwrap();
         assert!(text.contains("Exact Go source"));
@@ -217,6 +220,14 @@ fn walkthrough_qualifies_only_in_the_offline_double() {
         assert_eq!(home.counts(), (1, 18, 0));
         assert!(claim(&home, &lock, &consent).is_err());
         cold(&home, &id, replace);
+        let latest =
+            Preview::prepare(&home.lab.home, &stale, policy(&home), &home.signals).unwrap();
+        assert!(
+            latest
+                .summary
+                .contains(if replace { "15/17" } else { "17/17" })
+        );
+        assert!(!latest.summary.contains("Behavior unchecked"));
         home.lab.decide(Choice::Withdraw);
         assert!(
             home.lab

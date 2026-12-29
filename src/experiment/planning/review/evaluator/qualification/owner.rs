@@ -1,6 +1,8 @@
 //! Every transition uses a fresh connection. SQLite orders each commit
 //! with withdrawal, other confirmations and updates to the same draft.
 
+mod guard;
+
 use std::sync::{Arc, atomic::Ordering};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
@@ -110,50 +112,6 @@ impl<'a> Owner<'a> {
             preparation: terms.preparation,
             commitment: consent.sha256.clone(),
         })
-    }
-
-    /// Preserve a partial phase on either side of exec, before returning
-    /// the guard's acknowledgment. A prefix never settles an intent.
-    pub(super) fn progress(&self, ticket: &Ticket, row: &go::Row) -> Result<()> {
-        let mut db = planning::open(self.lock.dir())?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut state = self.load(&tx, ticket)?;
-        let intent = state.intents.last_mut().ok_or(Failure::Missing)?;
-        require(
-            intent.attempt == row.attempt
-                && intent.receipt.is_none()
-                && state.closed.is_none()
-                && row.steps.len() <= if row.input_sha256.is_some() { 1 } else { 2 }
-                && intent
-                    .progress
-                    .as_deref()
-                    .is_none_or(|old| row.extends(old))
-                && row.receipt.is_none(),
-            "foreign guard progress",
-        )?;
-        intent.progress = Some(Box::new(row.clone()));
-        state.save(&tx, None)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub(super) fn close(&self, ticket: &Ticket, closed: go::Closed) -> Result<()> {
-        let mut db = planning::open(self.lock.dir())?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut state = State::load(&tx, &ticket.preparation, &ticket.id)?;
-        require(
-            self.lock.current()
-                && state.owner == self.identity
-                && state.consent.sha256 == ticket.commitment
-                && closed.confirmed(&ticket.id)
-                && state.closed.is_none()
-                && state.held(),
-            "wrong guard",
-        )?;
-        state.closed = Some(closed);
-        state.save(&tx, None)?;
-        tx.commit()?;
-        Ok(())
     }
 
     pub(in super::super) fn assignment(&self, ticket: &Ticket) -> Result<Evidence> {

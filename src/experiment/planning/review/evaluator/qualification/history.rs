@@ -28,9 +28,13 @@ impl Review {
                 continue;
             }
 
-            let lines = history(db, self, &record.inputs.id).unwrap_or_else(|_| vec![
-                "HOLD · Cannot verify qualification history. Starts and cleanup unknown. Preserve the private journal.".to_owned()
-            ]);
+            let (lines, active) = history(db, self, &record.inputs.id).unwrap_or_else(|_| {
+                (vec!["HOLD · Cannot verify qualification history. Starts and cleanup unknown. Preserve the private journal.".to_owned()], None)
+            });
+
+            if active.is_some() {
+                self.preparations.active_qualification = active;
+            }
 
             if !lines.is_empty() {
                 self.preparations
@@ -41,21 +45,35 @@ impl Review {
     }
 }
 
-fn history(db: &Connection, review: &Review, preparation: &str) -> Result<Vec<String>> {
-    if storage::latest(db, preparation)?.is_none() {
-        return Ok(Vec::new());
-    }
+fn history(
+    db: &Connection,
+    review: &Review,
+    preparation: &str,
+) -> Result<(Vec<String>, Option<String>)> {
+    let Some(latest) = storage::latest(db, preparation)? else {
+        return Ok((Vec::new(), None));
+    };
+    let mut active = None;
 
     let mut query = db.prepare("SELECT id FROM simulations WHERE preparation=? ORDER BY rowid")?;
     let mut entries = Vec::new();
 
     for id in query.query_map([preparation], |r| r.get::<_, String>(0))? {
-        let state = State::load(db, preparation, &id?)?;
+        let id = id?;
+        let state = State::load(db, preparation, &id)?;
         let reading = replay::read(db, review, state)?;
+
+        if id == latest
+            && reading.state.end.is_none()
+            && reading.state.consent.terms.boundary.is_some()
+        {
+            active = Some(id);
+        }
+
         entries.push(reading.summary());
     }
 
-    Ok(entries)
+    Ok((entries, active))
 }
 
 impl Reading {
@@ -120,30 +138,7 @@ impl Reading {
                 ));
             }
         } else {
-            let why = match state.end {
-                Some(End::Retired) => "authority changed",
-                Some(End::Expired) => "deadline expired",
-                Some(End::Cancelled) => "cancelled",
-                Some(End::Lost) => "owner lost",
-                Some(End::Rejected { .. }) => "receipt rejected",
-                Some(End::Uncertain) => "cleanup unknown",
-                _ => "unfinished",
-            };
-
-            lines.push(format!("{prefix}No published verdict · {why}"));
-            for (i, judgment) in &self.partial {
-                if let Some(reason) = explain(judgment) {
-                    let label = if matches!(judgment, Judgment::Mismatch(_)) {
-                        "Failed a control"
-                    } else {
-                        "Incomplete"
-                    };
-
-                    lines.push(format!(
-                        "{label} before interruption · trial {i} · {reason}"
-                    ));
-                }
-            }
+            self.unpublished(&mut lines, prefix);
         }
 
         lines.push(format!(
@@ -154,15 +149,19 @@ impl Reading {
 
         if let Some(boundary) = &terms.boundary {
             let candidate = &boundary.selection.candidate;
-            lines.push(format!("{} · guard SHA-256 {} · {}\n1 source · 0 model calls · 0 project operations · 0 retries",
-                terms.target,candidate.executable_sha256,candidate.toolchain));
+            lines.push(format!(
+                "{} · guard SHA-256 {} · {}\n1 source · 0 model calls · 0 project operations · 0 retries",
+                terms.target, candidate.executable_sha256, candidate.toolchain
+            ));
         }
 
         if let Some(End::Published { bundle_sha256 }) = &state.end {
             lines.push(format!("Replay · bundle v2 SHA-256 {bundle_sha256}"));
         }
 
-        let next = if state.held() {
+        let next = if state.end.is_none() {
+            "Slot held · reload evaluator checks for progress. If the owner was lost, preserve the evidence and reconcile before any further work."
+        } else if state.held() {
             "Slot held · preserve the private evidence and reconcile ownership. No retry."
         } else if !self.current {
             "No current result. Inspect the current approval and assignment before a new decision."
@@ -174,6 +173,40 @@ impl Reading {
 
         lines.push(next.into());
         lines.join("\n")
+    }
+
+    fn unpublished(&self, lines: &mut Vec<String>, prefix: &str) {
+        let why = match self.state.end {
+            Some(End::Retired) => "authority changed",
+            Some(End::Expired) => "deadline expired",
+            Some(End::Cancelled) => "cancelled",
+            Some(End::Lost) => "owner lost",
+            Some(End::Rejected { .. }) => "receipt rejected",
+            Some(End::InvalidGuard { .. }) => "guard evidence rejected",
+            Some(End::DeliveryLost) => "delivery unconfirmed",
+            Some(End::DisposalLost) => "guard exit or disposal unconfirmed",
+            Some(End::Uncertain) => "cleanup unknown",
+            _ => "unfinished",
+        };
+
+        let when = if self.state.end.is_some() {
+            "before interruption"
+        } else {
+            "so far"
+        };
+
+        lines.push(format!("{prefix}No published verdict · {why}"));
+        for (i, judgment) in &self.partial {
+            if let Some(reason) = explain(judgment) {
+                let label = if judgment.failed() {
+                    "Failed a control"
+                } else {
+                    "Incomplete"
+                };
+
+                lines.push(format!("{label} {when} · trial {i} · {reason}"));
+            }
+        }
     }
 }
 
@@ -189,7 +222,9 @@ fn accounting(state: &State) -> String {
     let reserved = state.consent.terms.assignment.attempts().count();
     let cleanup = if state.held() { "unsettled" } else { "settled" };
 
-    let risk = if state.pending() {
+    let risk = if state.pending() && state.end.is_none() {
+        " · awaiting receipt, possible additional charge"
+    } else if state.pending() {
         " · missing receipt, possible additional charge"
     } else {
         ""
@@ -209,12 +244,8 @@ fn accounting(state: &State) -> String {
         let Some(row) = intent.progress.as_ref() else {
             continue;
         };
-        let reading = row
-            .final_reading
-            .as_ref()
-            .or_else(|| row.steps.last()?.after.as_ref());
 
-        if let Some(last) = reading {
+        if let Some(last) = row.latest_reading() {
             readings += 1;
             charged = charged.saturating_add(last.usage.cpu_us);
             wall = wall.saturating_add(last.usage.wall_us);
@@ -234,7 +265,10 @@ fn accounting(state: &State) -> String {
     }
 
     if readings > 0 {
-        text.push_str(&format!("\nRecorded charges · CPU {charged} µs · phase wall {wall} µs · {retained} B trial stdout retained"));
+        let bound = if state.pending() { " minimum" } else { "" };
+        text.push_str(&format!(
+            "\nRecorded charges{bound} · CPU {charged} µs · phase wall {wall} µs · {retained} B trial stdout retained"
+        ));
     }
 
     text

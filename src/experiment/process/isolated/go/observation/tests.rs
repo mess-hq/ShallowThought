@@ -247,6 +247,8 @@ fn no_missing_setup_reset_budget_unconfirmed_owner_or_natural_drain_can_pass() {
         |r| r.limited.steps[1].left.as_mut().unwrap().cpu_us = 32_000,
         |r| r.limited.steps[1].before.usage.cpu_us = 0,
         |r| r.limited.intervention.as_mut().unwrap().usage.cpu_us = 31_999,
+        |r| r.limited.steps[1].after.as_mut().unwrap().usage.cpu_us = 13_100,
+        |r| r.limited.steps[1].after.as_mut().unwrap().usage.wall_us = 21_000,
         |r| r.limited.steps[1].product = r.build.steps[1].product.clone(),
         |r| r.closed.disposed = false,
         |r| r.loss.steps[0].started = false,

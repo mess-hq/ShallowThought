@@ -166,6 +166,9 @@ impl Row {
             ensure(
                 self.kill_sent == Some(true)
                     && trip.follows(released)
+                    // A trip with a live member precedes the empty post-wait reading.
+                    // An already empty leaf can still accumulate late counter charges.
+                    && (trip.usage.empty() || (trip.usage.live(pid) && after.follows(trip)))
                     && last.follows(trip)
                     && budget.check(None, Some(trip), false, false).err() == self.stop,
             )?;

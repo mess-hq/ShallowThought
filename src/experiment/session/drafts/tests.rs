@@ -150,7 +150,7 @@ fn unusable_storage_is_reported_without_the_question() {
 
     let file = home.join(DATABASE);
     let db = Connection::open(&file).unwrap();
-    db.pragma_update(None, "user_version", 9).unwrap();
+    db.pragma_update(None, "user_version", FORMAT + 1).unwrap();
     drop(db);
     refused("newer tho");
     fs::write(&file, "damaged").unwrap();

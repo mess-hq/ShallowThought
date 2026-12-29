@@ -16,7 +16,10 @@ use super::super::{
 use super::{Brief, Error, invalid};
 
 const DATABASE: &str = "drafts.sqlite3";
-const FORMAT: i64 = 8;
+// Protocol 18 cannot see the qualification hold. Only the first isolated
+// grant upgrades an idle format 8 home, in its admission transaction.
+pub(in crate::experiment) const QUALIFICATION_FORMAT: i64 = 9;
+const FORMAT: i64 = QUALIFICATION_FORMAT;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 
