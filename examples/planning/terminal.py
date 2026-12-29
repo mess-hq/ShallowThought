@@ -45,7 +45,7 @@ def controlling_terminal():
 
 
 class Window:
-    def __init__(self, lab, cwd, args, prompts=True):
+    def __init__(self, lab, cwd, args, prompts=True, *, stderr=None):
         self.lab = lab
         self.master, slave = pty.openpty()
         self.transcript = ""
@@ -61,7 +61,7 @@ class Window:
                 env=lab.env,
                 stdin=slave,
                 stdout=slave,
-                stderr=slave,
+                stderr=slave if stderr is None else stderr,
                 preexec_fn=controlling_terminal,
             )
         finally:
