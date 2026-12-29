@@ -92,12 +92,17 @@ force both recovery lock orders and interrupt a copy with no remaining observer.
 Status reopens twice before teardown. Replay checks copies twice after source
 disposal, pins the reservation and derives the legal sequence and disposition
 independently. It rejects altered, missing, repeated and reordered observations.
-A clean interrupted prefix can report `Unknown` without authorizing an action.
+The stop flag records prior authorization. Only the original observer with
+its open reservation and direct A1 wait can request modeled cleanup after
+launch. Losing the observer leaves `Unknown` even if the last receipt arrived
+just before a removal or release intent. All 329 pre-release prefixes across
+the 16 schedules were reopened twice with no new requests or writes.
 This assumes a trusted parent and private journal. Replay checks consistency
 and cannot authenticate the host.
 
 On macOS with Python 3.15.3 the 16 schedules used 70 children, none forcibly
-stopped. Two cold-reader controls and an interrupted run added six. The
+stopped. The refusal and silence controls use only synthetic records.
+Two cold-reader controls and an interrupted run added six children. The
 deliberately stalled peer alone required forced teardown. All 77 were reaped.
 The real per-trial deadline is 12 seconds including four for cleanup. Children
 have their own alarm. Only direct child handles may be killed on timeout.

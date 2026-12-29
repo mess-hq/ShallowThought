@@ -132,6 +132,11 @@ def endpoint(who, control=None, answer=None):
 
 def custodian(control, answer, *clients):
     routes = dict(zip(clients[::2], clients[1::2], strict=True))
+
+    def disconnect(fd):
+        os.close(routes.pop(fd))
+        os.close(fd)
+
     require(receive(0) == ["start"], "missing launch")
     send(control, "enter", A)
     validated = {}
@@ -144,7 +149,7 @@ def custodian(control, answer, *clients):
             require(message in (None, ["dispose"]), "unknown schedule")
             return
         if message is None:
-            del routes[fd]
+            disconnect(fd)
             continue
         reply = routes[fd]
         op, caller, target, nonce = message
@@ -173,12 +178,10 @@ def custodian(control, answer, *clients):
         require(receive(answer) == ["applied", A], "missing application")
         send(1, "pending", caller)
         gate = receive(0)
-        if gate == ["drop"]:
-            os.close(reply)
-        else:
+        if gate != ["drop"]:
             require(gate == ["forward"], "bad reply gate")
             send(reply, "stopped", A)
-        del routes[fd]
+        disconnect(fd)
 
 
 def claim(caller):

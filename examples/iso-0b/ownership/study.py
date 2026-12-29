@@ -9,13 +9,14 @@ from pathlib import Path
 
 import peers
 from peers import A, B, PUBLIC, RESERVE, append, line, read, receive, require, send
-from settlement import RECEIPTS, model_cleanup, settle, status
+from settlement import RECEIPTS, REFUSED, proposal, status
 
 
 class Trial:
     def __init__(self, root):
         self.root = root
         self.book = root / "journal"
+        self.reservation = None
         self.children = {}
         self.pipes = []
         self.markers = {}
@@ -24,15 +25,20 @@ class Trial:
         self.until = time.monotonic() + 8  # Four additional seconds reserved for cleanup.
 
     def __enter__(self):
-        with open(self.book, "xb", opener=private) as stream:
-            stream.write(line(RESERVE))
-            stream.flush()
-            os.fsync(stream.fileno())
-        directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        # Only the exclusive creator keeps this handle, until freeze or interruption.
+        self.reservation = open(self.book, "xb", opener=private, buffering=0)
         try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+            data = line(RESERVE)
+            require(self.reservation.write(data) == len(data), "short reservation")
+            os.fsync(self.reservation.fileno())
+            directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except BaseException:
+            self.reservation.close()
+            raise
         return self
 
     def pipe(self):
@@ -42,6 +48,7 @@ class Trial:
         return pair
 
     def spawn(self, role, *ends):
+        require(self.owns_journal(), "no live reservation")
         require(role not in self.children and time.monotonic() < self.until, "duplicate or late")
         fds = tuple(end.fileno() for end in ends)
         args = [sys.executable, "-IB", str(Path(peers.__file__).resolve()),
@@ -65,7 +72,13 @@ class Trial:
         require(line(actual) == line(expected), f"{role} expected {expected[0]}")
         return actual
 
+    def owns_journal(self):
+        owner = self.reservation
+        return (owner is not None and not owner.closed
+                and os.path.samestat(os.fstat(owner.fileno()), self.book.stat()))
+
     def record(self, *row):
+        require(self.owns_journal(), "no live reservation")
         append(self.book, *row)
 
     def wait(self, role, code=0, *, fixture=False):
@@ -78,6 +91,7 @@ class Trial:
 
     def __exit__(self, *exc):
         # Unwind even a partially constructed graph. Signal only our own unreaped children.
+        self.reservation.close()
         for stream in self.pipes:
             stream.close()
         for proc in self.children.values():
@@ -206,16 +220,48 @@ class Trial:
         self.wait(winner)
         self.record("model", "cleanup", A, 2)
         if reply[2] == "stopped":
-            model_cleanup(self.book, fault)
+            self.model_cleanup(fault)
         else:
             self.record("gap", "stop-reply", A)
+
+    def settle(self):
+        # A copied prefix may contain every receipt, but it cannot supply the original
+        # observer's open reservation or a direct child wait.
+        if not self.owns_journal():
+            return
+        rows = read(self.book)
+        refusal = rows == REFUSED and not self.children
+        if not refusal and self.waits.get(A) != 0:
+            return
+        if operation := proposal(rows):
+            self.record("intent", operation, A)
+            self.record("request", operation, "observer", A)
+            if operation == "release":
+                self.record("model", "released", A, "NotStarted" if refusal else "Confirmed")
+            return operation
+
+    def model_cleanup(self, missing):
+        def observe(kind):
+            if missing == kind:
+                self.record("gap", kind, A)
+            # An otherwise identical success after the gap is stale.
+            self.record("model", kind, A, *RECEIPTS[kind])
+
+        observe("helpers")
+        if status(read(self.book))["group_empty"]:
+            observe("usage")
+            observe("mounts")
+        if self.settle() == "remove":
+            observe("removed")
+        observe("streams")
+        self.settle()
 
     def execute(self, fault):
         if fault in ("refused", "silent"):
             self.record("launch-intent", "R1", A)
             if fault == "refused":
                 self.record("model", "refused", A)
-                settle(self.book)
+                self.settle()
             else:
                 self.record("gap", "dispatch", A)
             return
@@ -260,6 +306,7 @@ def run(fault):
     with tempfile.TemporaryDirectory() as temp:
         with Trial(Path(temp)) as trial:
             trial.execute(fault)
+            trial.reservation.close()
             frozen = trial.book.read_bytes()
             report = status(read(trial.book))
             for _ in range(2):

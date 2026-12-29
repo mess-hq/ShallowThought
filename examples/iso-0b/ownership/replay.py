@@ -76,8 +76,8 @@ class Replay:
         self.waits.update({A: 42, "C1": 0, "R1": 0})  # default disposal after status
         if self.at("detached"):
             self.take("detached")
-            self.take("alive", A, "m1", [])
             self.gap = "client-detached"
+            self.take("alive", A, "m1", [])
             self.view["next"] = "observe"
             return
 
@@ -189,7 +189,8 @@ def replay(data, *, interrupted=False):
         if not interrupted or not audit.view["outstanding"]:
             raise ValueError("incomplete export") from None
         # No observer remains to authorize new effects, even after a saved challenge.
-        return audit.view | dict(gap=audit.gap or "observer", next="reconcile", release_allowed=False)
+        return audit.view | dict(gap=audit.gap or "observer", next="reconcile",
+                                 reclaimable=False, release_allowed=False)
 
 
 def main():

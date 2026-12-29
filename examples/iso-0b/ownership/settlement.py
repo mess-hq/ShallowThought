@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from peers import A, B, READY, START, append, line, read
+from peers import A, B, READY, START, line
 
 
 REFUSED = START + [["model", "refused", A]]
@@ -15,8 +15,28 @@ RECEIPTS = {
 }
 
 
-def status(rows):
-    """Read only. A later claim cannot fill an observation gap."""
+def status(rows, *, interrupted=False):
+    """A copy can establish past events without granting authority for the next effect."""
+    view = _evidence(rows)
+    if view["outstanding"] and (interrupted or view["gap"] == "observer"):
+        view.update(next="reconcile", reclaimable=False, release_allowed=False)
+    return view
+
+
+def proposal(rows):
+    """Evidence required by the live observer. This module has no write capability."""
+    view = _evidence(rows)
+    if view["release_allowed"]:
+        operation = "release"
+    elif view["reclaimable"]:
+        operation = "remove"
+    else:
+        return
+    if not any(row[:2] == ["intent", operation] for row in rows):
+        return operation
+
+
+def _evidence(rows):
     positions = defaultdict(list)
     for i, row in enumerate(rows):
         positions[line(row)].append(i)
@@ -79,41 +99,3 @@ def status(rows):
                                                        "retry", "provider")},
                 applications=sum(row[0] == "application" for row in rows),
                 decoy_actions=sum(len(row[3]) for row in checks))
-
-
-def settle(book):
-    """Only the observer writes here. Never repeat an intent, including one missing a reply."""
-    rows = read(book)
-    view = status(rows)
-    if view["release_allowed"]:
-        operation = "release"
-    elif view["reclaimable"]:
-        operation = "remove"
-    else:
-        return
-    if any(row[:2] == ["intent", operation] for row in rows):
-        return
-    append(book, "intent", operation, A)
-    append(book, "request", operation, "observer", A)
-    if operation == "release":
-        state = "NotStarted" if rows == REFUSED else "Confirmed"
-        append(book, "model", "released", A, state)
-    return operation
-
-
-def model_cleanup(book, missing):
-    """Only the live fixture supplies these synthetic observations, never cold recovery."""
-    def observe(kind):
-        if missing == kind:
-            append(book, "gap", kind, A)
-        # Even an otherwise identical success arriving after the gap is stale.
-        append(book, "model", kind, A, *RECEIPTS[kind])
-
-    observe("helpers")
-    if status(read(book))["group_empty"]:
-        observe("usage")
-        observe("mounts")
-    if settle(book) == "remove":
-        observe("removed")
-    observe("streams")
-    settle(book)

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from peers import A, B, READY, RESERVE, append, line, read, receive
 from replay import replay
-from settlement import RECEIPTS, settle, status
+from settlement import RECEIPTS, REFUSED, proposal, status
 from study import Trial, run
 
 
@@ -151,13 +151,50 @@ class Ownership(unittest.TestCase):
 
     def test_no_second_settlement_on_cold_reopen(self):
         with tempfile.TemporaryDirectory() as temp:
-            book = Path(temp) / "journal"
+            cold = Trial(Path(temp))
             for name, raw in self.records.items():
                 with self.subTest(name=name):
                     frozen = encode(decode(raw)[:-2])
-                    book.write_bytes(frozen)
-                    settle(book)
-                    self.assertEqual(book.read_bytes(), frozen)
+                    cold.book.write_bytes(frozen)
+                    self.assertIsNone(proposal(read(cold.book)))
+                    self.assertIsNone(cold.settle())
+                    self.assertEqual(cold.book.read_bytes(), frozen)
+
+    def test_interrupted_copies_cannot_act_even_with_complete_receipts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cold = Trial(Path(temp))
+            for name, raw in self.records.items():
+                rows = decode(raw)[:-2]
+                for cut in range(1, len(rows) + 1):
+                    if rows[cut - 1][:2] == ["model", "released"]:
+                        break
+                    with self.subTest(name=name, cut=cut):
+                        prefix = encode(rows[:cut])
+                        cold.book.write_bytes(prefix)
+                        for _ in range(2):
+                            view = status(read(cold.book), interrupted=True)
+                            self.assertEqual(view, replay(prefix, interrupted=True))
+                            self.assertEqual(view["next"], "reconcile")
+                            self.assertEqual(view["outstanding"], ["hold-A1"])
+                            self.assertFalse(view["release_allowed"] or view["reclaimable"])
+                            self.assertIsNone(cold.settle())
+                            self.assertEqual(cold.book.read_bytes(), prefix)
+            with self.assertRaises(FileExistsError), cold:
+                self.fail("a copy acquired fresh authority")
+
+    def test_original_observer_loses_authority_on_close_or_rebinding(self):
+        for rebind in (False, True):
+            with tempfile.TemporaryDirectory() as temp, Trial(Path(temp)) as trial:
+                for row in REFUSED[1:]:
+                    trial.record(*row)
+                self.assertEqual(proposal(read(trial.book)), "release")
+                if rebind:
+                    trial.book.rename(Path(temp) / "original")
+                    trial.book.write_bytes(encode(REFUSED))
+                else:
+                    trial.reservation.close()
+                self.assertIsNone(trial.settle())
+                self.assertEqual(read(trial.book), REFUSED)
 
     def test_remove_one_required_observation(self):
         rows = decode(self.records["held"])[:-2]
@@ -170,8 +207,22 @@ class Ownership(unittest.TestCase):
             view = status(reduced)
             self.assertFalse(view[gate])
             self.assertEqual(view["outstanding"], ["hold-A1"])
+            operation = "release" if gate in ("removed", "release_allowed") else "remove"
+            intent = ["intent", operation, A]
+            self.assertEqual(proposal(rows[:rows.index(intent)]), operation)
+            self.assertIsNone(proposal(reduced[:reduced.index(intent)]))
             with self.assertRaises(ValueError):
                 replay(encode(reduced + [["status", view]]), interrupted=True)
+
+    def test_matching_receipts_without_a_direct_wait_cannot_settle(self):
+        rows = decode(self.records["held"])
+        for operation in ("remove", "release"):
+            with tempfile.TemporaryDirectory() as temp, Trial(Path(temp)) as trial:
+                prefix = encode(rows[:rows.index(["intent", operation, A])])
+                trial.book.write_bytes(prefix)
+                self.assertEqual(proposal(read(trial.book)), operation)
+                self.assertIsNone(trial.settle())
+                self.assertEqual(trial.book.read_bytes(), prefix)
 
     def test_observer_loss_keeps_the_known_cost_and_never_acts(self):
         rows = decode(self.records["held"])
