@@ -1,12 +1,12 @@
 //! Every transition uses a fresh connection. SQLite orders each commit
 //! with withdrawal, other confirmations and updates to the same draft.
 
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
-    Association, Failure, Result, Signals, digest, planning, replay, require,
+    Association, Failure, Result, Signals, digest, go, planning, replay, require,
     storage::{self, End, Intent, Receipt, State},
     terms::{Confirmation, Terms},
 };
@@ -15,7 +15,6 @@ use crate::experiment::{
     execution::Cleanup,
     planning::review::slot_free,
     service::HomeLock,
-    store,
 };
 
 enum Step<'a> {
@@ -34,23 +33,38 @@ pub(in super::super) struct Ticket {
 }
 
 pub(in super::super) struct Owner<'a> {
-    lock: HomeLock,
+    lock: Arc<HomeLock>,
     identity: String,
     trust: &'a Association,
     signals: &'a Signals,
 }
 
 impl<'a> Owner<'a> {
+    pub(super) fn service(
+        lock: &Arc<HomeLock>,
+        identity: &str,
+        trust: &'a Association,
+        signals: &'a Signals,
+    ) -> Self {
+        Self {
+            lock: Arc::clone(lock),
+            identity: identity.into(),
+            trust,
+            signals,
+        }
+    }
+
+    #[cfg(test)]
     pub(in super::super) fn acquire(
         lock: HomeLock,
         trust: &'a Association,
         signals: &'a Signals,
     ) -> Result<Self> {
         require(lock.current(), "home changed")?;
-        recover(&lock)?;
-        let identity = store::random_id(&planning::open(lock.dir())?)?;
+        recover(&mut planning::open(lock.dir())?)?;
+        let identity = super::store::random_id(&planning::open(lock.dir())?)?;
         Ok(Self {
-            lock,
+            lock: Arc::new(lock),
             identity,
             trust,
             signals,
@@ -78,15 +92,15 @@ impl<'a> Owner<'a> {
             manifest,
             intents: Vec::new(),
             end: None,
+            closed: None,
         };
         state.insert(&tx)?;
         require(
-            self.signals.stopped(&terms).is_none()
-                && self
-                    .trust
-                    .policy
-                    .as_ref()
-                    .is_some_and(|policy| policy.available())
+            self.trust
+                .policy
+                .as_ref()
+                .is_some_and(|policy| policy.available())
+                && self.signals.stopped(&terms).is_none()
                 && self.lock.current(),
             "cancelled or expired",
         )?;
@@ -96,6 +110,50 @@ impl<'a> Owner<'a> {
             preparation: terms.preparation,
             commitment: consent.sha256.clone(),
         })
+    }
+
+    /// Preserve a partial phase on either side of exec, before returning
+    /// the guard's acknowledgment. A prefix never settles an intent.
+    pub(super) fn progress(&self, ticket: &Ticket, row: &go::Row) -> Result<()> {
+        let mut db = planning::open(self.lock.dir())?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = self.load(&tx, ticket)?;
+        let intent = state.intents.last_mut().ok_or(Failure::Missing)?;
+        require(
+            intent.attempt == row.attempt
+                && intent.receipt.is_none()
+                && state.closed.is_none()
+                && row.steps.len() <= if row.input_sha256.is_some() { 1 } else { 2 }
+                && intent
+                    .progress
+                    .as_deref()
+                    .is_none_or(|old| row.extends(old))
+                && row.receipt.is_none(),
+            "foreign guard progress",
+        )?;
+        intent.progress = Some(Box::new(row.clone()));
+        state.save(&tx, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn close(&self, ticket: &Ticket, closed: go::Closed) -> Result<()> {
+        let mut db = planning::open(self.lock.dir())?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = State::load(&tx, &ticket.preparation, &ticket.id)?;
+        require(
+            self.lock.current()
+                && state.owner == self.identity
+                && state.consent.sha256 == ticket.commitment
+                && closed.confirmed(&ticket.id)
+                && state.closed.is_none()
+                && state.held(),
+            "wrong guard",
+        )?;
+        state.closed = Some(closed);
+        state.save(&tx, None)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub(in super::super) fn assignment(&self, ticket: &Ticket) -> Result<Evidence> {
@@ -142,7 +200,10 @@ impl<'a> Owner<'a> {
             current.is_ok_and(|(now, manifest)| now == *terms && manifest == state.manifest);
 
         match step {
-            Step::Begin(request) => replay::check_next(&state, request)?,
+            Step::Begin(request) => {
+                require(state.closed.is_none(), "guard retired")?;
+                replay::check_next(&state, request)?;
+            }
             Step::Publish(bytes) => require(
                 replay::rebuild(&state)?.as_deref() == Some(bytes),
                 "unverified bundle",
@@ -150,8 +211,8 @@ impl<'a> Owner<'a> {
             _ => {}
         }
 
-        let at_ms = self.signals.now();
         let available = self.trust.policy.as_ref().is_some_and(|p| p.available());
+        let at_ms = self.signals.now();
         let stop = self
             .signals
             .stopped(terms)
@@ -186,6 +247,7 @@ impl<'a> Owner<'a> {
                     attempt: request.attempt.into(),
                     at_ms,
                     receipt: None,
+                    progress: None,
                 });
             }
             Step::Publish(bytes) => {
@@ -235,7 +297,14 @@ impl Signals {
     pub(super) fn stopped(&self, terms: &Terms) -> Option<End> {
         if self.cancelled.load(Ordering::SeqCst) {
             Some(End::Cancelled)
-        } else if self.now() >= terms.budget.deadline_ms {
+        } else if self.now() >= terms.budget.deadline_ms
+            || (terms.assignment.pins.mode == crate::experiment::execution::Mode::Isolated
+                && terms.boundary.as_ref().is_none_or(|b| {
+                    go::tick_us()
+                        .checked_sub(b.issued_tick)
+                        .is_none_or(|t| t >= go::WINDOW_MS * 1000)
+                }))
+        {
             Some(End::Expired)
         } else {
             None
@@ -245,8 +314,11 @@ impl Signals {
 
 /// Only a successor with the real home lock can declare the previous
 /// owner lost. Unknown effects retain the slot, even across more restarts.
-fn recover(lock: &HomeLock) -> Result<()> {
-    let mut db = planning::open(lock.dir())?;
+pub(in super::super) fn recover(db: &mut Connection) -> Result<()> {
+    if !storage::installed(db)? {
+        return Ok(());
+    }
+
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let held: Option<(String, String)> = tx
         .query_row(

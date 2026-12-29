@@ -166,7 +166,8 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
                    "last_row_wins", "plan.comparisons", answer["checks"], answer["can_answer"]):
         assert hidden not in checks_view, hidden
     back.enter("qualify", "Use a verb from the menu")
-    back.enter("evaluator qualify", "Use evaluator, optionally")
+    blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+    assert "Type assign checks" in blocked and "allow this one qualification" not in blocked
     for marker in (
         "nobody has checked these claims", "Whether user-space samples can tell polling from construction",
         "Repeatability, kernel attribution", "Independent checks and your requested evaluator review",

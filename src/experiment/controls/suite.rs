@@ -117,7 +117,9 @@ impl Controls {
 
 #[derive(Debug)]
 pub(super) struct Case {
+    #[cfg(test)]
     pub reason: String,
+    #[cfg(test)]
     pub exercises: Vec<Object<Quote>>,
     pub target: String,
     /// The only bytes that a program receives.
@@ -181,7 +183,9 @@ impl Written {
         let record = record(&self.input, &contract.format)?;
         let expected = contract.expected(self.expected.get(), &record)?;
         Ok(Case {
+            #[cfg(test)]
             reason: self.reason,
+            #[cfg(test)]
             exercises: self.exercises,
             target: self.target,
             input: self.input.get().into(),

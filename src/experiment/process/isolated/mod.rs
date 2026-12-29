@@ -3,40 +3,61 @@
 //! was launched, what came back and whether all of it stopped. The checker
 //! that reads the record owns the verdict.
 //!
-//! Only tests reach this module for now. A caller must hold a [`Runner`], and
-//! that runner builds nothing outside its list of reviewed sources.
+//! The release shares the Go artifact, capture and Linux guard with
+//! the fixed observations. The Seatbelt rehearsal remains test only.
 
+pub(in crate::experiment) mod go;
+
+#[cfg(test)]
 mod admission;
+#[cfg(any(test, target_os = "linux"))]
 mod artifact;
+#[cfg(test)]
 mod backend;
+#[cfg(any(test, target_os = "linux"))]
 mod confine;
+#[cfg(test)]
 mod phase;
+#[cfg(test)]
 mod policy;
+#[cfg(test)]
 mod runner;
+#[cfg(test)]
 mod scratch;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 mod seatbelt;
+#[cfg(any(test, target_os = "linux"))]
 mod streams;
+#[cfg(test)]
 mod supervise;
 mod toolchain;
 
+#[cfg(test)]
 use std::io;
+#[cfg(test)]
 use std::sync::atomic::AtomicBool;
+#[cfg(test)]
 use std::time::Instant;
 
+#[cfg(test)]
 use admission::Pins;
+#[cfg(test)]
 use artifact::Artifact;
 
+#[cfg(test)]
 use crate::experiment::execution::diagnostics::Diagnostics;
+#[cfg(test)]
 use crate::experiment::execution::{Limits, Record};
 
 /// The host's say over a phase while it runs.
+#[cfg(test)]
 struct Control<'a> {
     cancel: &'a AtomicBool,
     /// Shared upper bound, whatever the phase's own wall limit allows.
     deadline: Instant,
 }
 
+#[cfg(test)]
 struct BuildRequest<'a> {
     attempt: &'a str,
     source: &'a [u8],
@@ -45,6 +66,7 @@ struct BuildRequest<'a> {
     limits: Limits,
 }
 
+#[cfg(test)]
 struct RunRequest<'a> {
     attempt: &'a str,
     artifact: &'a Artifact,
@@ -58,6 +80,7 @@ struct RunRequest<'a> {
     limits: Limits,
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 struct Built {
     record: Record,
@@ -66,6 +89,7 @@ struct Built {
     artifact: Option<Artifact>,
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 struct Ran {
     record: Record,
@@ -73,6 +97,7 @@ struct Ran {
 }
 
 /// The cause of an I/O error without the path some libraries wrap around it.
+#[cfg(test)]
 fn describe(error: &io::Error) -> String {
     match (error.raw_os_error(), error.kind()) {
         (Some(code), _) => io::Error::from_raw_os_error(code).to_string(),

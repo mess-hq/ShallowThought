@@ -44,6 +44,7 @@ impl Lab<'_> {
         let surface = Leaf {
             boundary: &boundary,
             expected: &expected,
+            clock: None,
         };
         let clock = Timer {
             surface: &surface,

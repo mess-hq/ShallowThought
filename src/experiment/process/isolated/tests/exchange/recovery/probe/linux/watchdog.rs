@@ -209,18 +209,4 @@ impl Watchdog<'_> {
     }
 }
 
-/// Both guards run all gate writes on the independent sampler. Disconnection
-/// retires it only after the supervising side has finished with the children.
-pub(in super::super) fn service<T, E>(
-    requests: &Receiver<T>,
-    interval: impl Fn() -> Duration,
-    mut sample: impl FnMut(Option<T>) -> std::result::Result<(), E>,
-) -> std::result::Result<(), E> {
-    loop {
-        match requests.recv_timeout(interval()) {
-            Ok(action) => sample(Some(action))?,
-            Err(RecvTimeoutError::Timeout) => sample(None)?,
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
-        }
-    }
-}
+use crate::experiment::process::go::linux::timer::service;

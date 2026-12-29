@@ -253,6 +253,7 @@ fn latest(db: &Connection, proposal: &str, newest: Option<(String, i64)>) -> Res
 #[derive(Default)]
 pub(in crate::experiment::planning::review) struct Preparations {
     pub(super) list: Vec<Record>,
+    pub(super) qualifications: std::collections::BTreeMap<i64, Vec<String>>,
     pub(super) assignments: super::assignment::Assignments,
     pub(super) problem: Option<String>,
     /// An intact record this plan cannot verify. It may still hold the slot

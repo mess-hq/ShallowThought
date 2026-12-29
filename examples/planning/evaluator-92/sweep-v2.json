@@ -1,0 +1,124 @@
+{
+  "kind": "evaluator",
+  "source": "package main\n\nimport (\n\t\"encoding/json\"\n\t\"os\"\n)\n\ntype scan struct {\n\tID string\n\tWorkload, Tool string\n\tRound, Exit *int\n\tAllocated *int64 `json:\"allocated_bytes\"`\n\tIdentity *bool `json:\"identity_check\"`\n\tAutomount *bool `json:\"automount_check\"`\n\tUser *int64 `json:\"user_us\"`\n\tSystem *int64 `json:\"system_us\"`\n\tWall *int64 `json:\"wall_us\"`\n\tStacks string\n\tSamples map[string]int\n}\n\ntype quantity struct {\n\tName string `json:\"name\"`\n\tValue int64 `json:\"value\"`\n\tUnit string `json:\"unit\"`\n}\n\ntype check struct {\n\tName string `json:\"name\"`\n\tState string `json:\"state\"`\n\tIDs []string `json:\"observations\"`\n\tValues []quantity `json:\"quantities,omitempty\"`\n}\n\nfunc usable(s scan) bool {\n\treturn s.Exit != nil && *s.Exit == 0 && s.Round != nil && s.Allocated != nil &&\n\t\ts.User != nil && s.System != nil && s.Wall != nil && s.Stacks != \"\" && s.Samples != nil\n}\n\nfunc state(known, yes bool) string {\n\tif !known { return \"blocked\" }\n\tif yes { return \"holds\" }\n\treturn \"fails\"\n}\n\nfunc main() {\n\tvar in struct { Version int; Observations []scan }\n\tjson.NewDecoder(os.Stdin).Decode(&in)\n\tall := []string{}\n\tout := []check{}\n\tfor _, s := range in.Observations { all = append(all, s.ID) }\n\tfor _, w := range []string{\"tree\", \"wide\"} {\n\t\tvar a, b scan\n\t\tids := []string{}\n\t\tfor _, s := range in.Observations {\n\t\t\tif s.Workload != w { continue }\n\t\t\tids = append(ids, s.ID)\n\t\t\tif s.Tool == \"sweep\" { a = s }\n\t\t\tif s.Tool == \"gdu\" { b = s }\n\t\t}\n\t\tok := in.Version == 1 && len(ids) == 2 && usable(a) && usable(b) &&\n\t\t\t*a.Round == *b.Round && a.Identity != nil && a.Automount != nil\n\t\tequal := ok && *a.Allocated == *b.Allocated\n\t\tsafe := ok && *a.Identity && *a.Automount\n\t\tuser := ok && a.Stacks == \"user\" && b.Stacks == \"user\"\n\t\tpaired := equal && safe && user\n\t\tvar times []quantity\n\t\tif paired {\n\t\t\tu, s := *a.User - *b.User, *a.System - *b.System\n\t\t\ttimes = []quantity{\n\t\t\t\t{\"user_cpu_difference\", u, \"us\"}, {\"system_cpu_difference\", s, \"us\"},\n\t\t\t\t{\"wall_difference\", *a.Wall - *b.Wall, \"us\"}, {\"unattributed_cpu\", u+s, \"us\"},\n\t\t\t}\n\t\t}\n\t\t_, p := a.Samples[\"polling\"]\n\t\t_, c := a.Samples[\"construction\"]\n\t\tmixed, m := a.Samples[\"mixed\"]\n\t\tout = append(out,\n\t\t\tcheck{w+\"_pair_complete\", state(ok, ok), ids, nil},\n\t\t\tcheck{w+\"_totals_equal\", state(ok, equal), ids, nil},\n\t\t\tcheck{w+\"_safeguards_kept\", state(ok, safe), ids, nil},\n\t\t\tcheck{w+\"_user_space_only\", state(ok, user), ids, nil},\n\t\t\tcheck{w+\"_times_paired\", state(paired, true), ids, times},\n\t\t\tcheck{w+\"_frames_distinguishable\", state(paired && p && c && m, mixed == 0), ids, nil})\n\t}\n\tout = append(out, check{\"tuning_justified\", \"blocked\", all, nil})\n\tjson.NewEncoder(os.Stdout).Encode(map[string]any{\"version\": 1, \"checks\": out})\n}\n",
+  "checks": "Per workload: equal totals, both filesystem checks kept, and user-space samples that separate polling from construction.",
+  "can_answer": "Whether user-space samples can tell polling from construction on tree and wide. Not what causes the gap.",
+  "inputs": [
+    {
+      "name": "version",
+      "unit": "integer",
+      "description": "Record version 1."
+    },
+    {
+      "name": "observations",
+      "unit": "array",
+      "description": "The collected observations."
+    },
+    {
+      "name": "id",
+      "unit": "identifier",
+      "description": "Observation to cite."
+    },
+    {
+      "name": "workload",
+      "unit": "none",
+      "description": "Fixture, tree or wide."
+    },
+    {
+      "name": "round",
+      "unit": "count",
+      "description": "Pair number."
+    },
+    {
+      "name": "tool",
+      "unit": "none",
+      "description": "Either sweep or gdu."
+    },
+    {
+      "name": "exit",
+      "unit": "status",
+      "description": "Exit status of the scan."
+    },
+    {
+      "name": "allocated_bytes",
+      "unit": "bytes",
+      "description": "Total the tool reported."
+    },
+    {
+      "name": "identity_check",
+      "unit": "boolean",
+      "description": "Whether the identity check stayed on."
+    },
+    {
+      "name": "automount_check",
+      "unit": "boolean",
+      "description": "Whether the automount check stayed on."
+    },
+    {
+      "name": "user_us",
+      "unit": "microseconds",
+      "description": "Process user CPU."
+    },
+    {
+      "name": "system_us",
+      "unit": "microseconds",
+      "description": "Process system CPU."
+    },
+    {
+      "name": "wall_us",
+      "unit": "microseconds",
+      "description": "Elapsed time."
+    },
+    {
+      "name": "stacks",
+      "unit": "category",
+      "description": "User or kernel stacks."
+    },
+    {
+      "name": "samples",
+      "unit": "samples",
+      "description": "Polling, construction, mixed and other counts."
+    }
+  ],
+  "missing_data": "A missing scan, field or failed exit blocks that workload. Nothing missing counts as a pass.",
+  "coverage": [
+    {
+      "plan": "plan.comparisons[1].hold_fixed",
+      "by": {
+        "kind": "owner",
+        "duty": "Pin builds, workers, host, filesystem, data, cache state and scope. Alternate the order."
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].measure",
+      "by": {
+        "kind": "owner",
+        "duty": "Collect paired CPU, wall time and user-space stacks."
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].measure",
+      "by": {
+        "kind": "source",
+        "first": 69,
+        "last": 72
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].correctness",
+      "by": {
+        "kind": "source",
+        "first": 63,
+        "last": 64
+      }
+    },
+    {
+      "plan": "plan.stop",
+      "by": {
+        "kind": "source",
+        "first": 66,
+        "last": 86
+      }
+    }
+  ]
+}

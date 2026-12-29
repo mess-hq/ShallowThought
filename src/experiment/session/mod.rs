@@ -23,7 +23,7 @@ mod share;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::review::scripted_consent;
+pub(super) use tests::review::{scripted_consent, scripted_qualification};
 
 use std::ffi::OsString;
 use std::hash::{BuildHasher, RandomState};

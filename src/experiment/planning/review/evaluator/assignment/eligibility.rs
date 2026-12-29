@@ -42,12 +42,14 @@ pub(in super::super) enum Obstacle {
     #[cfg(test)]
     #[error("No matching simulated program for this submission")]
     Unscripted,
+    #[error(
+        "Only the reviewed Sweep #92 plan can use this runner. Other assignments remain available offline"
+    )]
+    Unsupported,
     #[error("No reviewed execution path for this saved draft")]
     Unavailable,
-    #[cfg(test)]
     #[error("Cannot size a complete reply. Qualification remains on hold")]
     Sizing,
-    #[cfg(test)]
     #[error(
         "Compact JSON with a final newline requires {required} bytes of stdout per trial · effective cap {effective} bytes · shortfall {shortfall} B. Qualification remains on hold"
     )]

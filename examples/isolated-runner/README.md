@@ -1,5 +1,12 @@
 # Build and run an evaluator in isolation
 
+For ST.2j.2i use the [four-check procedure](qualification.md). It binds a
+release image and the proposed Linux policy. Trusted preparation, fixed
+observation, installation review and evaluator consent are separate decisions.
+The recorded results below retain their own policies and spent approvals.
+
+## Earlier fixture rehearsals
+
 An internal rehearsal of the execution half of ST.2j.2. It builds one
 reviewed Go program, runs it on separate inputs and writes down what
 happened. It never reads an answer. The [checker](../evaluator-controls/README.md)

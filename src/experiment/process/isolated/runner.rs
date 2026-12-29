@@ -211,7 +211,10 @@ impl<B: Backend> Runner<B> {
             pins: request.pins,
             owner: &self.owner,
         };
-        request.artifact.admit(&wanted, request.artifact_sha256)?;
+        request
+            .artifact
+            .admit(&wanted, request.artifact_sha256)
+            .map_err(Refusal::Handle)?;
         effective(&request.limits, control)?;
         self.confinable(Phase::Run, &request.limits, control)
     }

@@ -1,6 +1,5 @@
-//! Prepare an evaluator for one approved plan. The draft is
-//! inert text. Nothing here compiles, runs, formats or exports it, and no
-//! type in this module converts into work that could.
+//! Preparation saves an inert draft. Only a separately admitted
+//! qualification can deliver its bytes to an isolated runner.
 
 mod assignment;
 mod basis;
@@ -9,10 +8,7 @@ mod dispatch;
 mod generated;
 mod inputs;
 mod journal;
-// The release can assign checks, but has no qualification service,
-// simulated grant journal or runner.
-#[cfg(test)]
-mod qualification;
+pub(in crate::experiment) mod qualification;
 mod record;
 mod render;
 

@@ -5,12 +5,13 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Association, Basis, Digests, Failure, Obstacle, Result, Review, Selection, Signals, digest,
-    events, hash, require, storage,
+    Association, Basis, Digests, Failure, Result, Review, Selection, Signals,
+    budget::{Budget, Stdout},
+    digest, events, go, hash, require, storage,
 };
 use crate::experiment::{
-    controls::{Evidence, Format, Index, Pins},
-    execution::STREAM_CAP,
+    controls::{Evidence, Format, Index},
+    execution::{Mode, valid_hash},
     planning::{Grant, review::slot_free},
     store,
 };
@@ -18,6 +19,31 @@ use crate::experiment::{
 const V1: &str = "simulated-qualification-v1";
 const V2: &str = "simulated-qualification-v2";
 const PURPOSE: &str = "simulated-qualification-v3";
+const ISOLATED: &str = "isolated-sweep-qualification-v1";
+
+impl super::Policy {
+    fn purpose(&self) -> &'static str {
+        #[cfg(test)]
+        if self.boundary.is_some() && self.pins.mode == Mode::Simulated {
+            return "synthetic-sweep-qualification-v1";
+        }
+
+        if self.boundary.is_some() {
+            ISOLATED
+        } else {
+            PURPOSE
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(in super::super) struct Boundary {
+    pub selection: go::Selection,
+    pub issued_ms: u64,
+    pub issued_tick: u64,
+    pub starts: usize,
+}
 
 impl Association {
     /// Drop the snapshot before asking for consent. Waiting for the human
@@ -64,11 +90,10 @@ impl Selection<'_> {
             .evaluator(review)
             .ok_or(Failure::Refused("draft"))?
             .source;
-        let host = self.host;
         let assigned = &self.verified.entry;
         let pins = &self.policy.pins;
         let mut ordinal = 0;
-        let mut evidence = Evidence::freeze(
+        let evidence = Evidence::freeze(
             assigned.suite.clone(),
             basis.revision as u64,
             assigned.identity.format.clone(),
@@ -80,17 +105,24 @@ impl Selection<'_> {
             },
         )?;
 
-        if host.reverse {
-            evidence = evidence.reverse_trials()?;
-        }
+        #[cfg(test)]
+        let evidence = if self.host.reverse {
+            evidence.reverse_trials()?
+        } else {
+            evidence
+        };
 
         let manifest = evidence.frozen(pins, &source)?;
         let (rule, index) = evidence.assignment();
         let checks = &assigned.checks;
         self.verify_mapping(rule, index)?;
-        require(ordinal == 1 + self.cases, "budget")?;
+        require(
+            ordinal == 1 + self.cases && evidence.attempts().count() == ordinal,
+            "budget",
+        )?;
         let terms = Terms {
-            purpose: PURPOSE.into(),
+            purpose: self.policy.purpose().into(),
+            boundary: self.policy.boundary.clone(),
             assignment_id: Some(self.verified.id.clone()),
             id: id.into(),
             previous,
@@ -149,63 +181,12 @@ impl Selection<'_> {
     }
 }
 
-/// The pinned allowance stays in the assignment. Only the smaller of the
-/// run allowance and the record reader's ceiling is available to each trial.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(in super::super) struct Stdout {
-    pub rule: String,
-    pub required: u64,
-    pub effective: u64,
-    pub maximum: u64,
-}
-
-impl Stdout {
-    pub(in super::super) fn fit(
-        required: Option<u64>,
-        pins: &Pins,
-        trials: usize,
-    ) -> std::result::Result<Self, Obstacle> {
-        let required = required.ok_or(Obstacle::Sizing)?;
-        let effective = pins.run.stdout_bytes.get().min(STREAM_CAP);
-
-        if effective < required {
-            return Err(Obstacle::Output {
-                required,
-                effective,
-                shortfall: required - effective,
-            });
-        }
-
-        let trials = u64::try_from(trials).map_err(|_| Obstacle::Sizing)?;
-        Ok(Self {
-            rule: "compact-json-lf-v1".into(),
-            required,
-            effective,
-            maximum: effective.checked_mul(trials).ok_or(Obstacle::Sizing)?,
-        })
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(in super::super) struct Budget {
-    pub builds: usize,
-    pub trials: usize,
-    // Spent v1 and v2 grants have no sizing terms. Preserve their hashes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stdout: Option<Stdout>,
-    pub model_calls: usize,
-    pub project_operations: usize,
-    /// Absolute on the injected clock. Waiting at the prompt costs time.
-    pub deadline_ms: u64,
-    pub retries: usize,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct Terms {
     pub purpose: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<Boundary>,
     // Omission preserves the exact bytes of spent v1 grants. No fresh
     // preview can issue one, even when its program and plan are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +216,45 @@ pub(in super::super) struct Terms {
 
 impl Terms {
     fn supported(&self) -> bool {
+        let pins = &self.assignment.pins;
+
+        if let Some(boundary) = &self.boundary {
+            let isolated = self.purpose == ISOLATED && pins.mode == Mode::Isolated;
+            #[cfg(test)]
+            let isolated = isolated
+                || (self.purpose == "synthetic-sweep-qualification-v1"
+                    && pins.mode == Mode::Simulated);
+
+            return isolated
+                && self
+                    .id
+                    .strip_prefix("qualification-")
+                    .is_some_and(|id| crate::experiment::planning::hex(id, 32))
+                && self.plan_content_sha256 == super::SWEEP.plan_sha256
+                && self.target == go::TARGET
+                && self
+                    .assignment_id
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix("assignment-"))
+                    .is_some_and(valid_hash)
+                && self.assignment.programs.len() == 1
+                && self.assignment.programs[0].name == "saved-draft"
+                && self
+                    .assignment
+                    .attempts()
+                    .enumerate()
+                    .all(|(i, id)| id == format!("{}-{}", self.id, i + 1))
+                && self.budget.stdout.is_some()
+                && self.budget.trials == 17
+                && boundary.starts == 19
+                && boundary.issued_ms.checked_add(go::WINDOW_MS) == Some(self.budget.deadline_ms)
+                && boundary.selection.pins(pins.mode).is_ok_and(|p| p == *pins);
+        }
+
+        if pins.mode != Mode::Simulated {
+            return false;
+        }
+
         match (
             self.purpose.as_str(),
             &self.assignment_id,
@@ -263,7 +283,6 @@ impl Terms {
             && self.format == *format
             && self.rule == rule
             && self.assignment == *index
-            && index.pins.mode == super::Mode::Simulated
             && program.source_sha256 == self.draft.source_sha256
             && budget.builds == 1
             && budget.trials == program.runs.len()
@@ -308,16 +327,20 @@ pub(in super::super) struct Consent {
     pub sha256: String,
 }
 
-/// Only the scripted terminal can issue this value. The original
-/// commitment stays private even if the submitted record gets refreshed.
-#[derive(Clone)]
-pub(in super::super) struct Confirmation {
-    pub record: Consent,
+/// Re-derive the confirmed digest on the owner. Neither the serialized
+/// copy nor the current screen can update an earlier commitment.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Confirmation {
+    pub(in super::super) record: Consent,
     confirmed_sha256: String,
 }
 
 impl Confirmation {
-    #[cfg(test)]
+    pub(in crate::experiment) fn id(&self) -> &str {
+        &self.record.terms.id
+    }
+
     pub(in super::super) fn confirmed(terms: Terms, sha256: String) -> Self {
         Self {
             record: Consent {

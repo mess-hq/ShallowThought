@@ -140,6 +140,10 @@ the request and `evaluator 1 history` to reopen it offline. Type
 synthetic cases match the plan, what they would cost and what blocks use.
 With the reviewed catalog installed, [`assign checks`](docs/questions.md#assign-reviewed-checks)
 binds those cases locally to this submission. It grants no execution.
+For the exact Sweep draft, [`evaluator qualify`](docs/questions.md#preview-one-qualification)
+checks the local Linux ARM64 installation before offering a one-use grant.
+Real admission is on hold for [four runner checks](examples/isolated-runner/qualification.md)
+and fresh consent. A Mac can inspect the private journal offline.
 For a new question, [`prepare checks`](docs/questions.md#design-checks-for-a-new-question)
 previews a contract designer. Inspect the proposal before deciding whether
 to ask two fresh agents for the program and private synthetic cases.
@@ -186,7 +190,7 @@ two terminals and recovery.
 | Proposal | An agent suggestion with a `proposal-` ID and frozen sources | Local review. It starts unapproved. |
 | Question, correction or missing review | A code for the displayed operation, revision, context, recipients and deadline | One read-only call plus a conditional reviewer only for a correction that changes the plan. |
 | Design approval | A local human receipt for the plan and methodology assessment digests | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
-| Evaluator draft | One Go program as text, written for one design approval under its own code | Reading. Its behavior is unchecked and nothing can run it. Withdrawing the approval retires it. |
+| Evaluator draft | One Go program as text, written for one design approval under its own code | Reading and separate assignment. Only a reviewed Linux ARM64 installation can offer qualification for the exact Sweep plan. Withdrawal retires the draft. |
 | Independent control review | A fresh code for one reviewer and one frozen suite | Derive synthetic answers in one call. Compare locally and keep disagreements. Qualification stays unavailable. |
 | Campaign plan approval | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
 | Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |

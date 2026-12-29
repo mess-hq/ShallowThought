@@ -34,6 +34,7 @@ prepare checks redesign   Preview a replacement design before any author result 
 evaluator [N] [checks|source|refs|history]  Read a saved draft locally. Nothing runs it
 evaluator checks  See which controls match the plan, their cost and what blocks use
 assign checks    Bind reviewed cases locally to this draft. No grant or call
+evaluator qualify  Check the Linux ARM64 runner and preview a separate one-use grant
 evaluator contract  Read the proposed public declaration and guide locally
 evaluator controls  Private view of synthetic inputs and proposed answers
 evaluator blind  Read the local blind projection. No call
@@ -102,6 +103,11 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             // before capturing it could silently follow a replacement.
             if key == "assign checks" && !historical {
                 screen = self.assign_checks(&mut review);
+                continue;
+            }
+
+            if key == "evaluator qualify" && !historical {
+                screen = self.qualify(&review)?;
                 continue;
             }
 

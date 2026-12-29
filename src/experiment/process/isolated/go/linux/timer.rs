@@ -9,17 +9,19 @@ use rustix::net::{SendFlags, send};
 use rustix::process::{Pid, getpgid};
 
 use super::*;
-use probe::boundary::counter;
+use boundary::{Boundary, counter};
+use std::sync::mpsc::RecvTimeoutError;
 
-pub(super) trait Surface: Sync {
+pub(in crate::experiment) trait Surface: Sync {
     fn sample(&self, start: Instant) -> io::Result<Reading>;
     fn verify(&self, pid: i32) -> bool;
     fn terminate(&self) -> bool;
 }
 
-pub(super) struct Leaf<'a> {
+pub(in crate::experiment) struct Leaf<'a> {
     pub boundary: &'a Boundary,
     pub expected: &'a Applied,
+    pub clock: Option<(policy::Origin, u64)>,
 }
 
 impl Surface for Leaf<'_> {
@@ -40,11 +42,19 @@ impl Surface for Leaf<'_> {
                 .ok_or(io::ErrorKind::InvalidData)?;
         }
 
+        let mut usage = self.boundary.reading(start)?;
+
+        if let Some((origin, phase)) = self.clock {
+            let since = origin.elapsed().map_err(io::Error::other)?;
+            let elapsed = since.checked_sub(phase).ok_or(io::ErrorKind::InvalidData)?;
+            usage.wall_us = usage.wall_us.max(elapsed);
+        }
+
         Ok(Reading {
             logical,
             throttled_us: counter(leaf, "cpu.stat", "throttled_usec ")?,
             pids_denied: counter(leaf, "pids.events", "max ")?,
-            usage: self.boundary.reading(start)?,
+            usage,
         })
     }
 
@@ -56,7 +66,7 @@ impl Surface for Leaf<'_> {
                 .boundary
                 .leaf
                 .parent()
-                .is_some_and(|p| host::enough(p, Policy::fixed().headroom))
+                .is_some_and(|p| host::enough(p, 2 << 30))
             && Pid::from_raw(pid).is_some_and(|p| getpgid(Some(p)) == Ok(p))
     }
 
@@ -75,7 +85,7 @@ enum Action {
 
 type Command = (Action, Sender<Reading>);
 
-pub(super) struct Watch {
+pub(in crate::experiment) struct Watch {
     request: Sender<Command>,
     pub stopped: Arc<AtomicBool>,
 }
@@ -124,13 +134,13 @@ impl Watch {
     }
 }
 
-pub(super) struct Trip {
+pub(in crate::experiment) struct Trip {
     pub reason: Stop,
     pub reading: Option<Reading>,
     pub sent: bool,
 }
 
-pub(super) struct Timer<'a> {
+pub(in crate::experiment) struct Timer<'a> {
     pub surface: &'a dyn Surface,
     pub owner: &'a UnixStream,
     pub cancel: &'a AtomicBool,
@@ -141,7 +151,10 @@ pub(super) struct Timer<'a> {
 }
 
 impl Timer<'_> {
-    pub fn supervise(&self, work: impl FnOnce(&Watch) -> Result<()>) -> (Result<()>, Option<Trip>) {
+    pub fn supervise<E>(
+        &self,
+        work: impl FnOnce(&Watch) -> std::result::Result<(), E>,
+    ) -> (std::result::Result<(), E>, Option<Trip>) {
         std::thread::scope(|scope| {
             let (request, rx) = mpsc::channel();
             let watch = Watch {
@@ -167,7 +180,7 @@ impl Timer<'_> {
         let mut previous = None;
         let mut observed = None;
         let interval = || self.tick.min(self.remaining());
-        let result = probe::watchdog::service(&rx, interval, |request| {
+        let result = service(&rx, interval, |request| {
             let action = request.as_ref().map(|(a, _)| a);
 
             if let Some(Action::Halt(reason)) = action {
@@ -275,7 +288,23 @@ fn respond(
     Err(Stop::Counters)
 }
 
-pub(super) fn connected(socket: &UnixStream) -> bool {
+pub(in crate::experiment) fn connected(socket: &UnixStream) -> bool {
     let mut fds = [PollFd::new(socket, PollFlags::RDHUP)];
     poll(&mut fds, Some(&Timespec::default())) == Ok(0)
+}
+
+/// Both guards run all gate writes on the independent sampler. Disconnection
+/// retires it only after the supervising side has finished with the children.
+pub(in crate::experiment) fn service<T, E>(
+    requests: &Receiver<T>,
+    interval: impl Fn() -> Duration,
+    mut sample: impl FnMut(Option<T>) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    loop {
+        match requests.recv_timeout(interval()) {
+            Ok(action) => sample(Some(action))?,
+            Err(RecvTimeoutError::Timeout) => sample(None)?,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+    }
 }

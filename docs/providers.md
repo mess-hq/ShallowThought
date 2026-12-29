@@ -779,8 +779,8 @@ separate limits.
 
 ### Simulate qualification offline
 
-**SIMULATION ONLY.** The release records applicability and has no
-qualification command, service request or runner. The [test-only host](../src/experiment/planning/review/evaluator/qualification.rs)
+**SIMULATION ONLY.** Script selection, source rosters and simulated
+capability live in tests. The [shared host](../src/experiment/planning/review/evaluator/qualification.rs)
 must obtain the same [verified assignment](../src/experiment/planning/review/evaluator/assignment/eligibility.rs)
 as the released reader. It can match a script to a known source, choose
 dispatch order and supply a simulation capability. It cannot supply a suite
@@ -895,20 +895,89 @@ matched both controls under its 256 B run stdout limit.
 tested the 4,096 B boundary. Each observation built one artifact, ran
 it twice and confirmed cleanup. Both reservations are spent.
 
-| Required fact | Existing evidence | Gap | Smallest next check |
-| --- | --- | --- | --- |
-| Trusted assignment | Released local decision and offline replay for both reviewed suites | Closed for those exact interfaces. Novel controls remain proposals. | Require the same current assignment again at any future admission. |
-| Execution boundary and process visibility | Fixed Go input, staged files and private namespaces | Untrusted source could see more than its assigned files, processes or streams | Specify the allowed view and check file, network and other-process visibility with a benign fixture under separate approval. |
-| Whole-phase limits | Go compile and link shared a budget. Each run used all 4 KiB of scratch. | Enforcement at a limit across handoff is unverified for this workload | Check one cumulative build stop and its final counters under a reviewed budget. |
-| Cleanup through owner loss | The Rust guard stopped CPU, wall and memory cases around `Started` | Go loss during a phase remains open | Account for one authorized fixed Go loss through guard exit, process and resource cleanup, and two cold reads. |
-| Output fit | [Offline sizing](#size-a-complete-reply) covers both assigned suites. **Experiment DEMONSTRATED** for ST.2j.2h.1. The final drain detected one excess byte. **Checker INCOMPLETE · 1 matched · 1 incomplete.** | Both writers exited normally. Stopping a live writer and selecting a qualification policy remain open. | Under separate approval, check stop, drain and cleanup when a live writer exceeds the cap. |
-| Explicit live consent | Atomic single-use simulation, no real starts | No live grant or released backend | After review, present exact bytes, runner, limits and maximum work for a fresh decision. |
+[PR #116](https://github.com/mess-hq/ShallowThought/pull/116) recorded
+ST.2j.2h.1 at `5d15970`. **Experiment DEMONSTRATED · Checker INCOMPLETE.**
+Both runs exited 0. Final drain found the extra byte on the second run.
+No stop was requested. This result and the earlier 256 B policy remain
+historical. Neither approval transfers to another executable.
 
-**Still on hold.** The 4,096-byte fixture sets no qualification policy. Execution
-needs reviewed visibility, whole-phase enforcement, owner-loss cleanup
-and fresh consent. Broader runtime research stays with
-[ISO #77](https://github.com/mess-hq/ShallowThought/issues/77). It grants
-no permission to start [Sweep #76](https://github.com/mess-hq/ShallowThought/issues/76).
+**ST.2j.2i · Offline verification only.** The released
+[preview](questions.md#preview-one-qualification) and
+[owner](../src/experiment/planning/review/evaluator/qualification/job.rs)
+share the assignment, terms, slot, reservations, checker and reader with
+the offline path. Only a current counted v2 submission bound under
+assignment v1 for the exact Sweep plan can proceed. Reversal and generated
+work cannot select this runner. The [synthetic release rehearsal](../examples/planning/evaluator-92/#preview-the-walkthrough-draft)
+uses a draft outside the simulator roster. A double supplies measurements,
+including deliberate errors. No evaluator was built or started.
+
+| Decision | Required fact | Current boundary |
+| --- | --- | --- |
+| Trusted assignment | Plan, approval, preparation, public request, schema and complete submission bind the 17 input and expected digests | Recomputed locally from the retained catalog and decision. No execution grant. |
+| Allowed view | Build inputs usable, one trial input, positive controls outside and denials inside | Needs the reviewed guest, same binary, mounts, filter and file, process, descriptor and network evidence. |
+| Shared build limit | Linker starts with the compiler charge and crosses the same ceiling | Needs a witnessed live cumulative CPU stop with neither accepted artifact nor trials. |
+| Owner loss | An active Go program loses its owner | Needs independent adoption, wait, charge, cleanup and two cold guest reads. |
+| Live overflow | Stop requested while the writer is alive, signal, EOFs, bounded truncation, cleanup | The earlier final drain alone cannot establish this. |
+| Fresh consent | Check all four results and the actual installation, inspect the draft and cancel, then make a separate decision | Closed pending review. A report alone, a preflight or an operator code cannot open it. |
+
+### From preview to historical evidence
+
+1. **Select.** [The policy](../src/experiment/process/isolated/go/policy.rs)
+   pins the release and guard executable, build revision, Linux ARM64
+   installation, kernel, helper digests, Go distribution, compiler, linker,
+   archives and import map, fixed arguments, environment and effective limits.
+   [Installation verification](../src/experiment/process/isolated/go/linux/install.rs)
+   checks a separately administered report pin outside the private home,
+   replays the report, rehashes the installation and checks the delegation.
+   The operator must follow [the reviewed procedure](../examples/isolated-runner/qualification.md).
+   No user flag, configuration entry or simulator selects this capability.
+2. **Preview.** The host derives `isolated-sweep-qualification-v1` terms
+   in execution mode `isolated`. It commits to the ordered assignment,
+   attempt IDs, source, target, approval, prior settlements and scope.
+   It recomputes `compact-json-lf-v1` before the prompt and at admission.
+   A trial needs 1,983 of 4,096 B, leaving 2,113 B. Retained trial stdout
+   totals at most 69,632 B. One source allows 18 logical dispatches and
+   at most 19 workload starts. The 720 s deadline starts at preview
+   and includes consent, setup and settlement. The 60 s build and
+   17 × 30 s trials can take 570 s, leaving 150 s for the other steps.
+   The earlier 180 s selection covered four starts. Phase gates shorten
+   the wall allowance to the remaining time. Expiry stops new work and
+   publication. Cleanup still has to be confirmed.
+3. **Consume once.** The private service on the target rechecks the
+   [handoff](#review-a-frozen-proposal) and all preview inputs under one
+   immediate transaction. The existing `drafts.sqlite3` stores owner,
+   slot, consumption, scope, manifest and all reservations together.
+   Its original `simulations` table also stores the distinct isolated
+   terms. No transaction survives a prompt or workload. Each logical
+   intent commits before dispatch. Authority is checked at the next
+   intent, receipt and publication. A disconnected terminal cannot
+   repeat the grant.
+4. **Account.** The guard receives the phase payload, never the suite.
+   It compiles the frozen source directly and links that archive, with
+   one clock, cgroup and pair of stream allowances. One sealed artifact
+   gives each input a fresh image, process and scratch area. The host
+   checks actual exec witnesses, waits, counters, output stops, both
+   EOFs and disposal before accepting a record. It judges state, amounts,
+   units and citation sets. A semantic mismatch leaves the remaining
+   authorized trials independent. A failed build leaves trials unstarted.
+   Neither a matching prefix nor a real exit 0 repairs lost output.
+5. **Reopen.** Checkpoints and receipts survive lost acknowledgments.
+   A committed intent can still cost work after withdrawal. Retain late
+   observations as history. An unknown charge, invalid or missing receipt
+   or missing guard disposition holds the slot. There is no automatic
+   retry. The ordinary reader rechecks the saved chain, reconstructs
+   each receipt from the guard record and recomputes the result from
+   the private frozen inputs. An earlier failure remains visible on
+   interruption. No current catalog file, service, provider or guest
+   is needed. A full match is evidence on those inputs only.
+
+The [four-check procedure](../examples/isolated-runner/qualification.md)
+requires separate approval first for trusted preparation, then for one
+fixed observation. Later reviewed installation and evaluator consent
+are independent. Evaluator review and correction, supervised project
+execution and [the first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76)
+remain separate. [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77)
+covers broader isolation research.
 
 ## Ask independent agents
 

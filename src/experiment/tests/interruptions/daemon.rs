@@ -936,7 +936,7 @@ fn advertised_protocol(f: &Fixture) -> u64 {
 fn incompatible_clients_only_replace_an_idle_verified_owner() {
     let f = fixture();
     let mut owner = f.serve("candidate");
-    assert_eq!(advertised_protocol(&f), 18);
+    assert_eq!(advertised_protocol(&f), 19);
     let receipt = f.json(&format!("{SUBMIT} --json"));
     let different = || {
         let mut c = f.client("tho daemon start");
@@ -970,11 +970,11 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
     let end = f.wait_state(id, "finished");
     finish(&mut different(), "");
     owner.exited();
-    assert_eq!(advertised_protocol(&f), 17);
+    assert_eq!(advertised_protocol(&f), 18);
     // A submission from the original client takes the owner back through the
     // same cooperative handoff. The already accepted work stays untouched.
     assert_eq!(f.json(&format!("{SUBMIT} --json")), receipt);
-    assert_eq!(advertised_protocol(&f), 18);
+    assert_eq!(advertised_protocol(&f), 19);
     assert_eq!(f.json(&format!("tho status {id} --json")), end);
     f.calls(&ALL);
     finish(&mut f.client("tho daemon stop"), "");

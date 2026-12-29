@@ -58,6 +58,7 @@ impl History {
 
         if let Some(review) = &mut review {
             review.check_owner(home)?;
+            review.read_qualifications(db);
         }
 
         let offline = record.held() && service::owner_absent(home)?;

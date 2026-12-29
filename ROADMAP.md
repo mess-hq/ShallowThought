@@ -419,12 +419,21 @@ and left identical 4,096 B prefixes. The final drain found one excess
 byte on the second run. Its `output_limit` receipt survived cold replay.
 The reservation is spent and the guest is stopped with its disk retained.
 
-**Still open.** The [first real qualification](docs/providers.md#what-blocks-the-first-real-qualification)
-needs reviewed file and process visibility, a live output policy,
-enforcement of stream and whole-phase limits, cleanup through owner
-loss and fresh consent.
-The demonstrations above leave repeatability, pressure and Go owner
-loss unverified. [ISO.0b](https://github.com/mess-hq/ShallowThought/issues/101)
+**ST.2j.2i · Offline path.** [`evaluator qualify`](docs/questions.md#preview-one-qualification)
+connects the actual counted draft and reviewed assignment to a single-use
+grant, the private service, the shared Linux ARM64 guard, independent
+judgment and cold replay. The [synthetic rehearsal](examples/planning/evaluator-92/#preview-the-walkthrough-draft)
+uses the walkthrough submission, 18 receipts and 19 simulated starts.
+No saved source runs. Assignment, inspection and reopening spend nothing.
+
+**Still open.** [One fixed observation](examples/isolated-runner/qualification.md)
+must establish the permitted view, a cumulative compiler-to-linker stop,
+a live stdout stop and cleanup after Go owner loss on that exact installation.
+The earlier stdout observation detected excess after exit and sent no stop.
+Its approval is spent. Trusted preparation and observation each need their
+own decision. Independent review and a cancelled preview precede any
+fresh request for [real qualification](docs/providers.md#what-blocks-the-first-real-qualification).
+Repeatability and pressure remain separate. [ISO.0b](https://github.com/mess-hq/ShallowThought/issues/101)
 and [ISO.0c](https://github.com/mess-hq/ShallowThought/issues/102) stay
 separate from [the first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76).
 Saved and generated evaluator execution and Sweep tuning stay on hold.

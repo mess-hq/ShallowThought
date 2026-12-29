@@ -95,7 +95,6 @@ impl Evidence {
     }
 
     /// Recompute from the frozen inputs even if today's catalog is absent.
-    #[cfg(test)]
     pub fn reply_bytes(&self) -> Option<u64> {
         self.controls.reply_bytes()
     }
@@ -110,6 +109,7 @@ impl Evidence {
 
     /// Exercise a different dispatch order before showing an assignment.
     /// The trial IDs and both input and answer digests move together.
+    #[cfg(test)]
     pub fn reverse_trials(mut self) -> Result<Self, Error> {
         for program in &mut self.manifest.index.programs {
             program.runs.reverse();
@@ -148,6 +148,24 @@ impl Evidence {
             manifest_sha256,
             controls,
         })
+    }
+
+    /// Explain an already verified trial in an interrupted prefix using
+    /// the same checker. This cannot manufacture a complete verdict.
+    pub fn retained(&self, bytes: &[u8]) -> Result<Judgment, Error> {
+        let index = &self.manifest.index;
+        let record = index.pins.admit(bytes)?;
+        let trial = index
+            .programs
+            .iter()
+            .flat_map(|p| &p.runs)
+            .find(|t| {
+                t.attempt == record.attempt && record.input_sha256.as_ref() == Some(&t.input_sha256)
+            })
+            .ok_or_else(|| Error::Inconsistent("trial absent from the manifest".into()))?;
+        let case = &self.controls.cases[&trial.case];
+        let activity = super::index::Activity::Recorded(Box::new(record), Box::default());
+        Ok(Judgment::of(&self.controls.contract, case, &activity))
     }
 
     /// The host callback returns one exact record, including on refusal or
@@ -296,6 +314,29 @@ pub(in crate::experiment) struct Replay {
     pub findings: Vec<Finding>,
     pub observations: Observations,
     pub(super) controls: Controls,
+}
+
+impl Replay {
+    /// The saved qualification has one source and at most one receipt
+    /// per attempt. An unstarted case has a judgment but no charge.
+    pub fn accounts_for(&self, source: &str, receipts: usize) -> bool {
+        let [finding] = self.findings.as_slice() else {
+            return false;
+        };
+        finding.source_sha256 == source
+            && finding.judgments.len() == self.controls.cases.len()
+            && self.observations.len() == 1
+            && self
+                .observations
+                .get(&finding.program)
+                .is_some_and(|program| {
+                    program
+                        .attempts()
+                        .filter(|activity| matches!(activity, super::index::Activity::Recorded(..)))
+                        .count()
+                        == receipts
+                })
+    }
 }
 
 /// The trusted digest must be kept apart from the evidence.

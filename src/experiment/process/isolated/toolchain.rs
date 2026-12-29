@@ -4,17 +4,21 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+#[cfg(any(test, target_os = "linux"))]
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(test, target_os = "linux"))]
 use super::super::file_digest;
 use crate::experiment::bundle::digest;
 
 pub(super) const COMPILE: &str = "compile";
 pub(super) const LINK: &str = "link";
 /// Standard library archives, one per import path.
+#[cfg(any(test, target_os = "linux"))]
 pub(super) const LIBRARY: &str = "std";
+#[cfg(any(test, target_os = "linux"))]
 const VERSION: &str = "VERSION";
 
 pub(super) const SOURCE: &str = "evaluator.go";
@@ -47,6 +51,7 @@ const LINK_ARGS: &[&str] = &[
     OBJECT,
 ];
 
+#[cfg(any(test, target_os = "linux"))]
 #[derive(Debug)]
 pub(super) struct Toolchain {
     root: PathBuf,
@@ -54,6 +59,7 @@ pub(super) struct Toolchain {
     digests: BTreeMap<PathBuf, String>,
 }
 
+#[cfg(any(test, target_os = "linux"))]
 impl Toolchain {
     pub fn open(root: &Path) -> io::Result<Self> {
         let root = root.canonicalize()?;
@@ -93,6 +99,7 @@ impl Toolchain {
     }
 
     /// Map each import path to its archive. Nothing else can be imported.
+    #[cfg(test)]
     pub fn imports(&self) -> io::Result<String> {
         let library = self.library();
         let mut config = String::new();
@@ -112,6 +119,24 @@ impl Toolchain {
     }
 }
 
+pub(super) fn confined_args(tool: &str) -> Vec<String> {
+    let mut args = if tool == COMPILE {
+        compile_args(Path::new("/input"))
+    } else {
+        link_args()
+    };
+
+    for arg in &mut args {
+        if arg == IMPORTS || arg == SOURCE {
+            *arg = Path::new("/input").join(&arg).into_os_string();
+        }
+    }
+
+    args.into_iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
 pub(super) fn compile_args(phase: &Path) -> Vec<OsString> {
     // Keep the private directory out of the program and its panics.
     let mut trim = phase.as_os_str().to_owned();
@@ -126,16 +151,19 @@ pub(super) fn link_args() -> Vec<OsString> {
 }
 
 /// The arguments of both steps as text, for the policy fingerprint.
+#[cfg(test)]
 pub(super) fn recipe() -> String {
     let compile = compile_args(Path::new("<phase>"));
     format!("{compile:?}\n{:?}\n", link_args())
 }
 
+#[cfg(any(test, target_os = "linux"))]
 pub(super) fn file_sha256(path: &Path) -> io::Result<String> {
     let digest = file_digest(path.to_owned())?;
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn digests(root: &Path) -> io::Result<BTreeMap<PathBuf, String>> {
     files(root)?
         .into_iter()
@@ -146,6 +174,7 @@ fn digests(root: &Path) -> io::Result<BTreeMap<PathBuf, String>> {
         .collect()
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn identify(root: &Path, digests: &BTreeMap<PathBuf, String>) -> io::Result<String> {
     let version = fs::read_to_string(root.join(VERSION))?;
     fingerprint(&version, digests)
@@ -173,6 +202,7 @@ pub(super) fn fingerprint(
 
 // Every regular file below a directory in byte order. A link could lead out
 // of the pinned tree, so it is an error.
+#[cfg(any(test, target_os = "linux"))]
 fn files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut pending = vec![PathBuf::new()];

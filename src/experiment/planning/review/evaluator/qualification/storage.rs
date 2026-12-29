@@ -1,11 +1,10 @@
-//! These tables exist only inside the simulated home. A claim, all of its
-//! attempt IDs and the shared slot commit together. Consumption outlives
-//! the slot. There is no production migration or service message.
+//! The original qualification journal also holds isolated grants. Retain
+//! the original SQLite names and serialized fields for spent simulations.
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Result, controls, digest, hash, require, terms::Consent};
+use super::{Error, Result, controls, digest, go, hash, require, terms::Consent};
 use crate::experiment::execution::{Cleanup, Record};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +62,8 @@ pub(in super::super) struct Intent {
     pub attempt: String,
     pub at_ms: u64,
     pub receipt: Option<Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Box<go::Row>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -74,10 +75,18 @@ pub(in super::super) struct State {
     pub manifest: String,
     pub intents: Vec<Intent>,
     pub end: Option<End>,
+    // All phase receipts may be clean while the guard still holds the
+    // sealed artifact. Only its separate exit witness settles disposal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<go::Closed>,
 }
 
 impl State {
     pub(super) fn insert(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        if !installed(tx)? {
+            create(tx)?;
+        }
+
         let terms = &self.consent.terms;
         let bytes = serde_json::to_vec(self)?;
         let sha = digest(&bytes);
@@ -103,7 +112,7 @@ impl State {
 
     pub fn load(db: &Connection, preparation: &str, id: &str) -> Result<Self> {
         let (body, sha, held, has_bundle): (Vec<u8>, String, bool, bool) = db.query_row(
-            "SELECT body,sha256,held,bundle IS NOT NULL FROM simulations
+            "SELECT CASE WHEN length(body)<=4194304 THEN body END,sha256,held,bundle IS NOT NULL FROM simulations
              WHERE id=? AND preparation=?",
             (id, preparation),
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -137,7 +146,11 @@ impl State {
     }
 
     pub fn held(&self) -> bool {
-        matches!(self.end, None | Some(End::Uncertain)) || self.pending()
+        matches!(self.end, None | Some(End::Uncertain))
+            || self.pending()
+            || (self.consent.terms.boundary.is_some()
+                && !self.intents.is_empty()
+                && self.closed.is_none())
     }
 
     pub fn pending(&self) -> bool {
@@ -178,7 +191,7 @@ impl State {
         let terms = &self.consent.terms;
         let mut query = db.prepare(
             "SELECT position,attempt FROM reservations
-             WHERE grant_id=? AND preparation=? AND claim_sha256=? ORDER BY position",
+             WHERE grant_id=? AND preparation=? AND claim_sha256=? ORDER BY position LIMIT 20",
         )?;
         let reserved = query
             .query_map((&terms.id, &terms.preparation, self.claim()?), |r| {
@@ -192,6 +205,29 @@ impl State {
                 && self.intents.len() <= reserved.len(),
             "changed reservations",
         )?;
+
+        let isolated = terms.boundary.as_ref();
+
+        if let Some(boundary) = isolated {
+            require(
+                self.admitted_ms >= boundary.issued_ms,
+                "admission predates preview",
+            )?;
+
+            if let Some(closed) = &self.closed {
+                require(closed.confirmed(&terms.id), "unconfirmed artifact disposal")?;
+            }
+
+            require(
+                !matches!(self.end, Some(End::Published { .. })) || self.closed.is_some(),
+                "guard still active",
+            )?;
+        } else {
+            require(
+                self.closed.is_none() && self.intents.iter().all(|i| i.progress.is_none()),
+                "unexpected guard",
+            )?;
+        }
 
         self.check_times(&reserved)
     }
@@ -246,6 +282,10 @@ impl State {
 
 #[cfg(test)]
 pub(in super::super) fn install(db: &Connection) {
+    create(db).unwrap();
+}
+
+fn create(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "CREATE TABLE simulations(
             id TEXT PRIMARY KEY, preparation TEXT NOT NULL, held INTEGER NOT NULL,
@@ -261,26 +301,39 @@ pub(in super::super) fn install(db: &Connection) {
             one INTEGER PRIMARY KEY CHECK(one=1), id TEXT NOT NULL, sha256 TEXT NOT NULL
          ) STRICT;",
     )
-    .unwrap();
 }
 
-/// The same predicate guards preparation, planning, questions and rounds.
-/// Other test homes have no simulation schema.
-pub(in super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
-    let installed: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('simulations','simulation_slot'))",
+pub(super) fn installed(db: &Connection) -> std::result::Result<bool, Error> {
+    let tables: i64 = db.query_row(
+        "SELECT count(*) FROM sqlite_schema WHERE type='table'
+         AND name IN ('simulations','simulation_slot','reservations')",
         [],
         |r| r.get(0),
     )?;
 
-    Ok(installed && db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM simulation_slot) OR EXISTS(SELECT 1 FROM simulations WHERE held=1)",
+    match tables {
+        0 => Ok(false),
+        3 => Ok(true),
+        _ => Err(super::super::invalid("incomplete qualification journal")),
+    }
+}
+
+/// Also block other work if only the reservation for a missing claim survives.
+pub(in super::super) fn held(db: &Connection) -> std::result::Result<bool, Error> {
+    Ok(installed(db)? && db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM simulation_slot) OR EXISTS(SELECT 1 FROM simulations WHERE held<>0)
+            OR EXISTS(SELECT 1 FROM reservations r LEFT JOIN simulations q
+                      ON q.id=r.grant_id AND r.preparation=q.preparation WHERE q.id IS NULL)",
         [],
         |r| r.get(0),
     )?)
 }
 
 pub(super) fn latest(db: &Connection, preparation: &str) -> Result<Option<String>> {
+    if !installed(db)? {
+        return Ok(None);
+    }
+
     // The reservations never change. Losing a settlement must not make a
     // competing preview of the earlier state admissible again.
     let (latest, reserved): (Option<String>, Option<String>) = db.query_row(
@@ -299,7 +352,10 @@ pub(super) fn predecessor(db: &Connection, preparation: &str, id: &str) -> Resul
 }
 
 pub(super) fn previous(db: &Connection, preparation: &str) -> Result<Option<String>> {
-    latest(db, preparation)?;
+    if latest(db, preparation)?.is_none() {
+        return Ok(None);
+    }
+
     verified_prefix(db, preparation, None)
 }
 

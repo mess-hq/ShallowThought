@@ -24,6 +24,8 @@ type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Error)]
 enum Error {
+    #[error(transparent)]
+    Guard(crate::experiment::process::go::Error),
     #[error("another owner or unconfirmed cleanup")]
     Held,
     #[error("attempt already reserved")]
@@ -46,6 +48,21 @@ enum Error {
     Checker(#[from] controls::Error),
     #[error(transparent)]
     Host(#[from] Failed),
+}
+
+impl From<crate::experiment::process::go::Error> for Error {
+    fn from(error: crate::experiment::process::go::Error) -> Self {
+        use crate::experiment::process::go::Error as Guard;
+        match error {
+            #[cfg(target_os = "linux")]
+            Guard::Interrupted => Self::Interrupted,
+            Guard::Lost => Self::Lost,
+            Guard::Held => Self::Held,
+            Guard::Damaged => Self::Damaged,
+            Guard::Io(e) => Self::Io(e),
+            other => Self::Guard(other),
+        }
+    }
 }
 
 enum Point<'a> {

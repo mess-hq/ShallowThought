@@ -1,5 +1,14 @@
-//! Assignment depends on the submission and reviewed controls. A grant
-//! additionally requires a separate host capability, available only in tests.
+//! The only common inputs are the private assignment and a host capability.
+//! A scripted program roster exists solely in the legacy simulation tests.
+
+pub(super) mod budget;
+mod history;
+mod job;
+mod screen;
+
+pub(in crate::experiment::planning) use job::Job;
+pub(in crate::experiment) use screen::Preview;
+pub(crate) use terms::Confirmation;
 
 pub(super) mod owner;
 pub(super) mod replay;
@@ -7,14 +16,18 @@ pub(super) mod storage;
 pub(super) mod terms;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
-use self::terms::Stdout;
+use self::budget::Stdout;
 pub(super) use super::assignment::Obstacle;
 use super::{Basis, Error, Record, Review, assignment::Verified, record::Digests};
 use crate::experiment::{
     controls::{self, Pins},
     execution::Mode,
     planning::{digest, hash, journal as planning, review::journal as events},
+    process::go,
+    reviewed_controls::SWEEP,
+    store,
 };
 
 pub(super) type Result<T> = std::result::Result<T, Failure>;
@@ -28,6 +41,8 @@ pub(super) enum Failure {
     #[cfg(test)]
     #[error("owner lost")]
     Interrupted,
+    #[error(transparent)]
+    Guard(#[from] go::Error),
     #[error("no receipt")]
     Missing,
     #[error(transparent)]
@@ -55,9 +70,7 @@ impl Review {
             .as_ref()
             .filter(|p| p.available())
             .ok_or(Obstacle::Unavailable)?;
-        let program = host
-            .script(record, target.draft)
-            .ok_or(Obstacle::Unscripted)?;
+        let program = host.select(record, target.draft, policy)?;
         let cases = verified.entry.checks.cases.len();
         let stdout = Stdout::fit(verified.entry.reply_bytes, &policy.pins, cases)?;
 
@@ -65,6 +78,7 @@ impl Review {
             record,
             draft: target.draft,
             verified,
+            #[cfg(test)]
             host,
             program,
             policy,
@@ -78,6 +92,7 @@ pub(super) struct Selection<'a> {
     record: &'a Record,
     draft: &'a Digests,
     verified: &'a Verified,
+    #[cfg(test)]
     host: &'a Association,
     program: &'a str,
     policy: &'a Policy,
@@ -85,17 +100,44 @@ pub(super) struct Selection<'a> {
     stdout: Stdout,
 }
 
-/// The simulator can choose a script for a known source and an order.
-/// It cannot choose the public interface, private suite or expected answers.
+/// The service supplies this binding independently of the submitted terms.
 pub(super) struct Association {
     pub proposal: String,
     pub preparation: String,
+    #[cfg(test)]
     pub program: Option<Program>,
+    #[cfg(test)]
     pub reverse: bool,
     pub policy: Option<Policy>,
 }
 
 impl Association {
+    fn select(
+        &self,
+        record: &Record,
+        draft: &Digests,
+        policy: &Policy,
+    ) -> std::result::Result<&str, Obstacle> {
+        #[cfg(test)]
+        if policy.boundary.is_none() {
+            return self.script(record, draft).ok_or(Obstacle::Unscripted);
+        }
+
+        let _ = (draft, policy);
+
+        if self.proposal != record.basis.source.proposal || self.preparation != record.inputs.id {
+            return Err(Obstacle::Replaced);
+        }
+
+        if record.inputs.binding.as_ref() != Some(&SWEEP.verified().map_err(|_| Obstacle::Invalid)?)
+        {
+            return Err(Obstacle::Unsupported);
+        }
+
+        Ok("saved-draft")
+    }
+
+    #[cfg(test)]
     fn script(&self, record: &Record, draft: &Digests) -> Option<&str> {
         let program = self.program.as_ref()?;
         (self.proposal == record.basis.source.proposal
@@ -106,32 +148,69 @@ impl Association {
 }
 
 /// Only the host can supply the name and digest as one roster entry.
+#[cfg(test)]
 pub(super) struct Program {
     name: String,
     sha256: String,
 }
 
+#[cfg(test)]
 impl Program {
-    #[cfg(test)]
     pub fn pinned(name: String, sha256: String) -> Self {
         Self { name, sha256 }
     }
 }
 
+pub(super) type Installation =
+    fn(&std::path::Path) -> std::result::Result<go::Selection, &'static str>;
+
 pub(super) struct Policy {
+    installation: Installation,
     pub pins: Pins,
     pub target: &'static str,
     pub deadline_ms: u64,
+    boundary: Option<terms::Boundary>,
+    home: std::path::PathBuf,
+    #[cfg(test)]
     enabled: AtomicBool,
 }
 
 impl Policy {
+    pub(super) fn installed(
+        home: &std::path::Path,
+        issued_ms: u64,
+        issued_tick: u64,
+        selection: go::Selection,
+        installation: Installation,
+    ) -> Result<Self> {
+        Ok(Self {
+            installation,
+            pins: selection.pins(Mode::Isolated)?,
+            target: go::TARGET,
+            deadline_ms: issued_ms
+                .checked_add(go::WINDOW_MS)
+                .ok_or(Failure::Refused("invalid deadline"))?,
+            boundary: Some(terms::Boundary {
+                selection,
+                issued_ms,
+                issued_tick,
+                starts: 19,
+            }),
+            home: home.into(),
+            #[cfg(test)]
+            enabled: AtomicBool::new(true),
+        })
+    }
+
     #[cfg(test)]
     pub fn simulated(pins: Pins, target: &'static str, deadline_ms: u64) -> Self {
         Self {
+            installation: go::reviewed,
             pins,
             target,
             deadline_ms,
+            boundary: None,
+            home: Default::default(),
             enabled: AtomicBool::new(true),
         }
     }
@@ -142,28 +221,65 @@ impl Policy {
     }
 
     fn available(&self) -> bool {
-        self.enabled.load(Ordering::SeqCst)
-            && self.pins.mode == Mode::Simulated
-            && !self.target.is_empty()
+        #[cfg(test)]
+        if self.pins.mode == Mode::Simulated {
+            return self.enabled.load(Ordering::SeqCst) && !self.target.is_empty();
+        }
+
+        self.boundary.as_ref().is_some_and(|b| {
+            self.pins.mode == Mode::Isolated
+                && (self.installation)(&self.home).is_ok_and(|s| s == b.selection)
+        })
     }
 }
 
 /// The owner supplies the clock and cancellation, never the terminal or a receipt.
 #[derive(Default)]
 pub(super) struct Signals {
+    start: Option<Instant>,
     pub ms: AtomicU64,
     pub cancelled: AtomicBool,
 }
 
 impl Signals {
+    pub(super) fn system() -> Result<Self> {
+        let start = Instant::now();
+        Ok(Self {
+            start: Some(start),
+            ms: AtomicU64::new(store::now_ms()?),
+            cancelled: AtomicBool::new(false),
+        })
+    }
+
     fn now(&self) -> u64 {
-        self.ms.load(Ordering::SeqCst)
+        let base = self.ms.load(Ordering::SeqCst);
+        let Some(start) = self.start else {
+            return base;
+        };
+        let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        base.saturating_add(elapsed)
+            .max(store::now_ms().unwrap_or(u64::MAX))
     }
 
     #[cfg(test)]
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
     }
+}
+
+/// Called only by the home owner between service jobs. Never dispatch on recovery.
+pub(in crate::experiment::planning) fn reconcile(
+    db: &mut rusqlite::Connection,
+) -> std::result::Result<(), Error> {
+    owner::recover(db).map_err(|_| super::invalid("cannot verify the qualification journal"))?;
+
+    if storage::held(db)? {
+        return Err(super::invalid(
+            "unsettled qualification. Preserve the private evidence and inspect evaluator checks",
+        ));
+    }
+
+    Ok(())
 }
 
 fn require(condition: bool, reason: &'static str) -> Result<()> {

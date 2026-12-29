@@ -161,7 +161,7 @@ impl Rig {
             image.command.stdin(Stdio::from(OwnedFd::from(child)));
         }
 
-        let result = image.run(trial, watch, budget, streams);
+        let result = image.run(trial, watch, budget, streams).map_err(Into::into);
         persistence::verify_child(self.leaf.cut, trial, &result);
         self.leaf.drained();
         result
@@ -329,7 +329,7 @@ fn a_socket_setup_error_is_recorded_before_the_launcher_can_spawn() -> Result<()
     };
     let mut streams = Streams::new(&budget.limits);
     let (result, trip) = clock.supervise(|watch| image.run(&mut host, watch, budget, &mut streams));
-    assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::InvalidInput));
+    assert!(matches!(result, Err(GuardError::Io(e)) if e.kind() == io::ErrorKind::InvalidInput));
     let link = host.row()?.step()?;
     assert!(link.spawn_failed && link.spawned.is_none() && link.released.is_none());
     assert!(trip.is_none());

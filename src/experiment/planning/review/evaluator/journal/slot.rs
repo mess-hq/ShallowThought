@@ -51,7 +51,6 @@ pub(super) fn advance(
 }
 
 pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
-    #[cfg(test)]
     if super::super::qualification::storage::held(db)? {
         return Ok(true);
     }

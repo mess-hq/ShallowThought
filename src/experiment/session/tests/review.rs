@@ -37,6 +37,32 @@ pub(in crate::experiment) fn scripted_consent(
     (confirmed, String::from_utf8(out).unwrap())
 }
 
+pub(in crate::experiment) fn scripted_qualification(
+    home: &std::path::Path,
+    preview: crate::experiment::planning::review::evaluator::qualification::Preview,
+    lines: &[&str],
+) -> (
+    Option<crate::experiment::planning::review::evaluator::qualification::Confirmation>,
+    String,
+) {
+    let lab = Lab::new();
+    let mut setting = lab.setting(0);
+    setting.home = home.into();
+    let input = Input::new(Script(typed(lines).into()));
+    let mut out = Vec::new();
+    let cancel = AtomicBool::new(false);
+    let mut terminal = Session::new(input, &mut out, &lab.runs, setting, &cancel);
+
+    let confirmed = match terminal.confirm_qualification(preview) {
+        Ok(receipt) => receipt,
+        Err(Leave::Quit) => None,
+        Err(_) => panic!("unexpected terminal failure"),
+    };
+
+    assert!(lab.runs.calls.borrow().is_empty());
+    (confirmed, String::from_utf8(out).unwrap())
+}
+
 fn original(lab: &Lab) -> String {
     fixture::reviewed(&lab.path("home")).1
 }

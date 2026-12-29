@@ -174,7 +174,8 @@ def exercise(lab, mode):
         summary = back.enter("evaluator checks", label)
         assert FREE_READ in summary and "Generated controls are proposals" in summary
         back.enter("qualify", "Use a verb from the menu")
-        back.enter("evaluator qualify", "Use evaluator, optionally")
+        blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+        assert "Generated controls are proposals" in blocked and "allow this one qualification" not in blocked
         private = back.enter("evaluator validation", "Private · Synthetic")
         copies.append((summary, private))
         back.enter("validate checks", label)

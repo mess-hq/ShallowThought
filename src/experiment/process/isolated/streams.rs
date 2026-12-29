@@ -96,7 +96,6 @@ impl Streams {
     }
 
     /// Inspect immediately after attachment, before a pump can consume EOF.
-    #[cfg(test)]
     pub fn both_attached(&self) -> bool {
         self.stdout.pipe.is_some() && self.stderr.pipe.is_some()
     }
@@ -118,6 +117,7 @@ impl Streams {
     /// Take back what a launch wrote that never reached its program. Returns
     /// what it said on stderr, unless its end is missing. Earlier launches had
     /// lost nothing, or this one would not have followed.
+    #[cfg(test)]
     pub fn rewind(&mut self, (stdout, stderr): (usize, usize)) -> Option<Vec<u8>> {
         self.stdout.bytes.truncate(stdout);
         self.stdout.truncated = false;
@@ -149,6 +149,7 @@ impl Streams {
     }
 
     /// Give up on streams whose writer is unknown. Anything unread is lost.
+    #[cfg(test)]
     pub fn abandon(&mut self) {
         for stream in [&mut self.stdout, &mut self.stderr] {
             stream.truncated |= stream.pipe.take().is_some();

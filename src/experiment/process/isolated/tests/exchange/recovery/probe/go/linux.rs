@@ -1,11 +1,10 @@
 //! The observer is the sole SQLite owner. The subreaper owns the children,
 //! the live cgroup descriptors and the gates. Losing either is terminal.
 
-mod launch;
+use crate::experiment::process::go::linux::{launch, timer};
 mod measure;
 mod stage;
 mod tests;
-mod timer;
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
@@ -317,4 +316,27 @@ fn a_fresh_lab_cannot_reserve_a_spent_observation() {
     let fresh = exercise::selected(b"fresh stdout observation", Fixture::Output);
     assert!(reserve(b.path(), &fresh).is_ok());
     assert!(reserve(b.path(), &fresh).is_err());
+}
+
+use crate::experiment::process::go::Error as GuardError;
+
+impl launch::Progress for Host<'_> {
+    fn row(&mut self) -> std::result::Result<&mut Row, GuardError> {
+        Host::row(self).map_err(|_| GuardError::Damaged)
+    }
+
+    fn started(&mut self) -> std::result::Result<(), GuardError> {
+        Host::started(self).map_err(|_| GuardError::Lost)
+    }
+
+    fn persist(&mut self) -> std::result::Result<(), GuardError> {
+        Host::persist(self).map_err(|e| match e {
+            Error::Interrupted => GuardError::Interrupted,
+            _ => GuardError::Held,
+        })
+    }
+
+    fn trace(&self) -> Trace {
+        self.guard.plan.fixture().into()
+    }
 }

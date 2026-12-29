@@ -8,27 +8,7 @@ use crate::experiment::process::isolated::tests::at_least_one;
 
 pub(super) const PAGE: u64 = 4096;
 pub(super) const RELEASE: &str = "go1.27.4-linux-arm64";
-pub(super) const LIST: [&str; 7] = [
-    "list",
-    "-p=1",
-    "-export",
-    "-trimpath",
-    "-f",
-    "{{if .Export}}{{.ImportPath}}={{.Export}}{{end}}",
-    "std",
-];
-pub(super) const ENV: [(&str, &str); 10] = [
-    ("GOOS", "linux"),
-    ("GOARCH", "arm64"),
-    ("CGO_ENABLED", "0"),
-    ("GOENV", "off"),
-    ("GOFLAGS", ""),
-    ("GOPROXY", "off"),
-    ("GOTOOLCHAIN", "local"),
-    ("GOMAXPROCS", "1"),
-    ("GOTELEMETRY", "off"),
-    ("TMPDIR", "."),
-];
+pub(super) use crate::experiment::process::go::recipe::{ENV, LIST, package, setup_environment};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -251,16 +231,6 @@ impl Plan {
     }
 }
 
-pub(super) fn setup_environment(setup: &str) -> BTreeMap<String, String> {
-    let mut env: BTreeMap<String, String> = ENV.map(|(k, v)| (k.into(), v.into())).into();
-    env.insert("GOROOT".into(), format!("{setup}/go"));
-    env.insert("GOCACHE".into(), format!("{setup}/cache"));
-    env.insert("GOPATH".into(), format!("{setup}/path"));
-    env.insert("HOME".into(), setup.into());
-    env.insert("TMPDIR".into(), setup.into());
-    env
-}
-
 fn valid_file(path: &Path) -> bool {
     let Some(name) = path.to_str() else {
         return false;
@@ -271,14 +241,4 @@ fn valid_file(path: &Path) -> bool {
             .strip_prefix("std/")
             .and_then(|s| s.strip_suffix(".a"))
             .is_some_and(package)
-}
-
-pub(super) fn package(path: &str) -> bool {
-    path.split('/').all(|part| {
-        !part.is_empty()
-            && !matches!(part, "." | "..")
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    })
 }

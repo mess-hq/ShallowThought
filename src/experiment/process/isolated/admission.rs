@@ -4,7 +4,6 @@ use std::num::NonZeroU64;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
 use thiserror::Error;
 
 use super::Control;
@@ -66,14 +65,7 @@ impl Refusal {
 #[error("the attempt ID is empty, too long or already used")]
 pub(super) struct InvalidAttempt;
 
-/// The versions the host selected. A record repeats them even on refusal.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Pins {
-    pub runner: String,
-    pub toolchain: String,
-    pub policy: String,
-}
+pub(super) use super::artifact::Pins;
 
 impl Pins {
     pub fn check(&self, installed: &Self) -> Result<(), Refusal> {

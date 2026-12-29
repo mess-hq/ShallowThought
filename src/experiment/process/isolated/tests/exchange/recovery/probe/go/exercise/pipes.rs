@@ -66,7 +66,7 @@ pub(super) fn closed(
     write(streams, &mut out, stdout)?;
     write(streams, &mut err, stderr)?;
     drop((out, err));
-    capture.drain(row, Fixture::Output, streams, GRACE)
+    Ok(capture.drain(row, Fixture::Output, streams, GRACE)?)
 }
 
 pub(super) fn run(
@@ -107,7 +107,7 @@ pub(super) fn run(
         let result = capture.drain(row, Fixture::Output, streams, Duration::ZERO);
         drop(err);
         host.persist()?;
-        return result;
+        return result.map_err(Into::into);
     }
 
     drop(err);

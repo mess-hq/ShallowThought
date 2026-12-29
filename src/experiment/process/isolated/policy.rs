@@ -7,8 +7,6 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-use rustix::process::Resource;
-
 use super::backend::Launch;
 use super::supervise::TICK;
 use super::toolchain::recipe;
@@ -100,15 +98,7 @@ pub(super) fn arguments(launch: &Launch<'_>, program: &Path, name: &OsStr) -> Ve
     arguments
 }
 
-/// Limits the kernel applies to the process itself. `RLIMIT_CPU` would add
-/// nothing: it sends one signal, and Go programs ignore that one.
-pub(super) fn resources(scratch: u64) -> [(Resource, u64); 3] {
-    [
-        (Resource::Fsize, scratch),
-        (Resource::Core, 0),
-        (Resource::Nofile, 256),
-    ]
-}
+pub(super) use super::confine::resources;
 
 pub(super) fn identity() -> String {
     let mut text = format!("{LAUNCHER}\n{ENVIRONMENT:?}\n{}", recipe());

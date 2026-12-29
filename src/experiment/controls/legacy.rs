@@ -182,6 +182,7 @@ pub(in crate::experiment) enum Stream {
 }
 
 impl Stream {
+    #[cfg(test)]
     pub fn new(bytes: &[u8]) -> Self {
         match std::str::from_utf8(bytes) {
             Ok(text) => Self::Text(text.into()),

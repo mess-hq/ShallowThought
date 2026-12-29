@@ -39,11 +39,7 @@ pub(super) enum Stage {
     Evidence,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Exit {
-    Code(i32),
-    Signal(i32),
-}
+pub(super) use crate::experiment::process::go::Exit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Cause {
