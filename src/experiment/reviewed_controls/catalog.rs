@@ -127,6 +127,7 @@ impl Files {
             #[cfg(test)]
             suite,
             checks,
+            reply_bytes: controls.reply_bytes(),
         })
     }
 }
@@ -136,6 +137,9 @@ pub(in crate::experiment) struct Entry {
     #[cfg(test)]
     pub suite: Suite,
     pub checks: Checks,
+    /// Derived on verification. Outside the serialized v1 decision so a
+    /// sizing rule cannot change an assignment or erase its history.
+    pub reply_bytes: Option<u64>,
 }
 
 #[derive(Serialize)]

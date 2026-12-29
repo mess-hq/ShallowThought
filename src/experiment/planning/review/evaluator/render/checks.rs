@@ -6,7 +6,7 @@ use super::{
         Action,
         assignment::{Assessment, Obstacle, PublicMatch},
     },
-    CURRENT_PLAN, Part, Record, Review, diagnostic, interface,
+    CURRENT_PLAN, Part, Record, Review, diagnostic, grouped, interface,
 };
 
 const READ: &str = "This read    No grant issued · 0 builds · 0 trials · 0 model calls";
@@ -70,8 +70,9 @@ impl Review {
         ));
         lines.push(record.author_request());
         let assignment = assessment.recorded;
+        let current = assessment.assigned();
 
-        let status = if assessment.assigned().is_ok() {
+        let status = if current.is_ok() {
             "Assigned"
         } else {
             "Historical"
@@ -86,6 +87,18 @@ impl Review {
             ));
         }
 
+        if let Ok(verified) = current {
+            let size = match verified.entry.reply_bytes {
+                Some(bytes) => format!(
+                    "Allow {} bytes of stdout per trial for compact JSON with a final newline.",
+                    grouped(bytes)
+                ),
+                None => "Cannot establish the required stdout per trial.".into(),
+            };
+
+            lines.push(format!("Reply size   {size}"));
+        }
+
         lines.extend(assessment.catalog.lines(assignment.is_none()));
         lines.extend(assessment.blockers());
 
@@ -94,7 +107,7 @@ impl Review {
             lines.push(format!("Gap          {}.", Obstacle::Generic));
         }
 
-        let next = if matches!(assessment.assigned(), Err(Obstacle::Unassigned)) {
+        let next = if matches!(current, Err(Obstacle::Unassigned)) {
             format!(
                 "Type assign checks to bind the reviewed cases locally. Type evaluator {n} history for the recorded request and schema."
             )

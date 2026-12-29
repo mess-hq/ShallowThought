@@ -43,6 +43,7 @@ impl<'a> Owner<'a> {
         mut pause: impl FnMut(Point) -> Result<()>,
     ) -> Result<()> {
         let evidence = self.assignment(ticket)?;
+        let pins = evidence.assignment().1.pins.clone();
         let mut position = 0;
         let (bundle, _) = evidence.submit(&mut Ledger::default(), |request, input| {
             pause(Point::BeforeIntent(position))?;
@@ -50,7 +51,7 @@ impl<'a> Owner<'a> {
             // possible. Even an immediate owner loss cannot free that ID.
             self.intent(ticket, request)?;
             pause(Point::Intent(position))?;
-            let (bytes, elapsed) = double.dispatch(request, input);
+            let (bytes, elapsed) = double.dispatch(&pins, request, input);
             self.elapse(elapsed);
             pause(Point::Delivery(position))?;
             self.receive(ticket, request.attempt, &bytes)?;

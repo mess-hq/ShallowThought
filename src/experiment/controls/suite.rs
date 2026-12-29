@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 
 use super::Error;
-use super::contract::{Answers, Contract, Format};
+use super::contract::{Answers, Contract, Format, compact_v1};
 use crate::experiment::{bundle::digest, evaluate::Object, unique};
 
 /// The parser refuses a plan with more levels. An input gets the same bound.
@@ -92,6 +92,10 @@ pub(in crate::experiment) struct Controls {
 impl Controls {
     pub fn len(&self) -> usize {
         self.cases.len()
+    }
+
+    pub fn reply_bytes(&self) -> Option<u64> {
+        compact_v1(&self.contract, self.cases.values().map(|case| &case.record))
     }
 
     /// Bind each case to the exact input and canonical answer before there

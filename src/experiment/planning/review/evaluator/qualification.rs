@@ -8,6 +8,7 @@ pub(super) mod terms;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use self::terms::Stdout;
 pub(super) use super::assignment::Obstacle;
 use super::{Basis, Error, Record, Review, assignment::Verified, record::Digests};
 use crate::experiment::{
@@ -57,14 +58,8 @@ impl Review {
         let program = host
             .script(record, target.draft)
             .ok_or(Obstacle::Unscripted)?;
-        let public = target.interface.original().ok_or(Obstacle::Invalid)?;
-        let minimum = controls::stdout_floor(public.declaration, &target.interface.format)
-            .map_err(|_| Obstacle::Invalid)?;
-        let cap = policy.pins.run.stdout_bytes.get();
-
-        if cap < minimum {
-            return Err(Obstacle::Output { minimum, cap });
-        }
+        let cases = verified.entry.checks.cases.len();
+        let stdout = Stdout::fit(verified.entry.reply_bytes, &policy.pins, cases)?;
 
         Ok(Selection {
             record,
@@ -73,7 +68,8 @@ impl Review {
             host,
             program,
             policy,
-            cases: verified.entry.checks.cases.len(),
+            cases,
+            stdout,
         })
     }
 }
@@ -86,6 +82,7 @@ pub(super) struct Selection<'a> {
     program: &'a str,
     policy: &'a Policy,
     cases: usize,
+    stdout: Stdout,
 }
 
 /// The simulator can choose a script for a known source and an order.

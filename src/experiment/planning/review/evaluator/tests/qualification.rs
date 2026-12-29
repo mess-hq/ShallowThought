@@ -10,6 +10,7 @@ mod owner;
 mod proof;
 mod races;
 mod receipts;
+mod stdout;
 mod sweep;
 mod terms;
 
@@ -23,7 +24,7 @@ use super::super::{
         Association, Failure, Obstacle, Policy, Program, Result, Signals,
         replay::{self, reopen},
         storage::{self, End, State},
-        terms::{Confirmation, Consent, Terms},
+        terms::{Confirmation, Consent, Stdout, Terms},
     },
 };
 use super::{Choice, Lab, Role, reply, run};

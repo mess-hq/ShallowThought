@@ -45,8 +45,17 @@ pub(in super::super) enum Obstacle {
     #[error("No reviewed execution path for this saved draft")]
     Unavailable,
     #[cfg(test)]
-    #[error("Required names alone need {minimum} bytes of stdout, above the {cap}-byte limit")]
-    Output { minimum: u64, cap: u64 },
+    #[error("Cannot size a complete reply. Qualification remains on hold")]
+    Sizing,
+    #[cfg(test)]
+    #[error(
+        "Compact JSON with a final newline requires {required} bytes of stdout per trial · effective cap {effective} bytes · shortfall {shortfall} B. Qualification remains on hold"
+    )]
+    Output {
+        required: u64,
+        effective: u64,
+        shortfall: u64,
+    },
 }
 
 /// A match describes the plan, independently of the draft's eligibility.
