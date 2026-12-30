@@ -6,15 +6,13 @@ use std::io::{self, Read, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
-use std::time::Instant;
 
 use super::*;
 use crate::experiment::{
     evaluate::Object,
     execution::valid_hash,
     private_dir,
-    process::{Capture, Local, Status},
+    process::{Capture, Local, Running, Status},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,12 +83,11 @@ pub(in super::super::super) enum Scan {
 }
 
 pub(in super::super::super) trait Collect {
-    fn scan(&self, request: &[u8], until: Instant, cancel: &AtomicBool) -> Scan;
+    fn scan(&self, request: &[u8], local: Local<'_>) -> Scan;
 }
 
 pub(super) struct Collector {
     pub setup: Setup,
-    home: std::path::PathBuf,
     image: Vec<u8>,
 }
 
@@ -113,20 +110,10 @@ impl Collector {
                 && digest(&image) == setup.collector_sha256,
             "collector image changed or unsupported",
         )?;
-        Ok(Self {
-            setup,
-            home: home.into(),
-            image,
-        })
+        Ok(Self { setup, image })
     }
 
-    fn launch<'a>(
-        &self,
-        request: &[u8],
-        until: Instant,
-        cancel: &'a AtomicBool,
-    ) -> std::result::Result<(Local<'a>, crate::experiment::process::Running), Status> {
-        let local = Local::in_dir(cancel, until, &self.home, std::ffi::OsStr::new(""))?;
+    fn launch(&self, request: &[u8], local: &Local<'_>) -> std::result::Result<Running, Status> {
         let scratch = private_dir(local.home())?;
         let mut input = tempfile::tempfile_in(local.home())?;
         input.write_all(request)?;
@@ -145,14 +132,13 @@ impl Collector {
         fs::remove_file(&path)?;
         let mut command = Command::new(format!("/proc/self/fd/{}", file.as_raw_fd()));
         command.env_clear().current_dir(scratch.path());
-        let running = local.launch_private(&mut command, scratch, input)?;
-        Ok((local, running))
+        local.launch_private(&mut command, scratch, input)
     }
 }
 
 impl Collect for Collector {
-    fn scan(&self, request: &[u8], until: Instant, cancel: &AtomicBool) -> Scan {
-        let (mut local, running) = match self.launch(request, until, cancel) {
+    fn scan(&self, request: &[u8], mut local: Local<'_>) -> Scan {
+        let running = match self.launch(request, &local) {
             Ok(started) => started,
             Err(status) => return Scan::Unstarted(status),
         };

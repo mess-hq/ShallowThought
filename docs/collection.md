@@ -125,7 +125,10 @@ leaves the owner in charge. A cancellation can still leave a committed
 phase running. The owner distinguishes three cases.
 
 * A refusal before sending consumes the attempt with zero starts for that
-  phase. If the build already started, its guard still owes disposal.
+  phase. This includes a failed exclusive directory creation, reservation
+  or guard spawn. Existing files and partial reservations stay intact.
+  After a guard exists, the owner must confirm its disposal even when
+  the trial is refused.
 * A known collector launch with uncertain cleanup counts as a start. The
   owner keeps any bounded partial output privately and leaves the receipt
   open. A lost intent acknowledgment with no launch witness leaves a
@@ -135,13 +138,18 @@ phase running. The owner distinguishes three cases.
   separately from any withdrawal, cancellation and guard disposal failure.
 
 The owner and guard use microsecond offsets from the preview. Both use
-the larger of elapsed boot time and UTC time. Each phase must start after
-its intent and finish by the owner’s receipt. The reader allows less than
-one millisecond at the end for UTC clock resolution. A late receipt
-counts towards effort and cannot support a completed finding. Missing
-delivery, uncertain cleanup or an unconfirmed guard exit holds the slot
-through restart. Recovery dispatches nothing. Preserve the private
-evidence and never delete records to free the slot.
+the larger of elapsed boot time and UTC time. Staging counts toward the
+scan deadline. Before launch and during every poll, the owner checks both
+the scan deadline and the whole grant. Each phase must start after its
+intent. The owner checks the start and latest reading before acknowledging
+each checkpoint. Replay checks that interval against the saved observation
+time even when no final receipt arrived. A rejected checkpoint contributes
+no confirmed starts. The reader allows less than one millisecond at the
+end for UTC clock resolution. A late receipt counts towards effort and
+cannot support a completed finding. Missing delivery, uncertain cleanup
+or an unconfirmed guard exit holds the slot through restart. Recovery
+dispatches nothing. A recovered hold has no worker to cancel. Preserve
+the private evidence and never delete records to free the slot.
 
 `experiment evidence` checks the ordered journal and independently
 replays qualification, scan order, inputs, statuses, artifact handoff,

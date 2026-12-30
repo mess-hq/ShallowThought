@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::experiment::{
-    process::{Capture, Status},
+    process::{Capture, Local, Status},
     service::HomeLock,
 };
 use collector::{Collect, Collector, Scan};
@@ -297,18 +297,26 @@ impl Job {
 
     fn collect(&self, collector: &dyn Collect, intent: &Intent, bytes: &[u8]) -> Result<()> {
         let start = Instant::now();
+        let end = (intent.at_us + self.terms.setup.scan_ms * 1000).min(self.terms.window_us());
+        let window = intent.at_us..end;
         let now = self.now();
-        let budget = self.terms.window_us().saturating_sub(now).min(
-            (self.terms.setup.scan_ms * 1000).saturating_sub(now.saturating_sub(intent.at_us)),
-        );
+        let expired = || !window.contains(&self.now());
 
         let scan = if self.signals.cancelled.load(Ordering::Acquire) {
             Scan::Unstarted(Status::Cancelled)
-        } else if budget == 0 {
+        } else if !window.contains(&now) {
             Scan::Unstarted(Status::Timeout)
         } else {
-            let until = start + Duration::from_micros(budget);
-            collector.scan(bytes, until, &self.signals.cancelled)
+            let until = start + Duration::from_micros(end - now);
+            match Local::in_dir(
+                &self.signals.cancelled,
+                until,
+                self.lock.dir(),
+                std::ffi::OsStr::new(""),
+            ) {
+                Ok(local) => collector.scan(bytes, local.with_expiry(&expired)),
+                Err(error) => Scan::Unstarted(error.into()),
+            }
         };
 
         let at_us = self.now();

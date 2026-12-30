@@ -36,6 +36,16 @@ impl Run {
         self.settled_us.is_none()
     }
 
+    pub fn cancellable(&self) -> bool {
+        self.held()
+            && self.stop.is_none()
+            && self.disposal.is_none()
+            && self
+                .attempts
+                .last()
+                .is_none_or(|intent| intent.loss.is_none())
+    }
+
     pub fn latest(&self) -> Result<u64> {
         Ok(self.replay()?.latest)
     }
@@ -135,9 +145,16 @@ pub(super) struct Intent {
     pub id: String,
     pub at_us: u64,
     pub payload_sha256: String,
-    pub progress: Option<Box<go::Row>>,
+    pub progress: Option<Box<Checkpoint>>,
     pub receipt: Option<Receipt>,
     pub loss: Option<Loss>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Checkpoint {
+    pub at_us: u64,
+    pub row: go::Row,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

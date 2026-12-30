@@ -104,6 +104,7 @@ pub(super) struct Local<'a> {
     home: TempDir,
     path: OsString,
     deadline: Instant,
+    expired: Option<&'a (dyn Fn() -> bool + Sync)>,
     cancel: &'a AtomicBool,
 }
 
@@ -127,8 +128,16 @@ impl<'a> Local<'a> {
             home: super::private_dir(parent)?,
             path: path.to_owned(),
             deadline,
+            expired: None,
             cancel,
         })
+    }
+
+    /// A caller can impose an earlier cutoff on its own clock. Both the
+    /// final spawn gate and every monitor poll consult it.
+    pub fn with_expiry(mut self, expired: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        self.expired = Some(expired);
+        self
     }
 
     pub fn invoke(&mut self, inputs: &Inputs, step: Step) -> Capture {
@@ -238,10 +247,10 @@ impl<'a> Local<'a> {
         ))
     }
 
-    fn stop(&self) -> Option<Status> {
+    pub(super) fn stop(&self) -> Option<Status> {
         if self.cancel.load(Ordering::Relaxed) {
             Some(Status::Cancelled)
-        } else if Instant::now() >= self.deadline {
+        } else if Instant::now() >= self.deadline || self.expired.is_some_and(|expired| expired()) {
             Some(Status::Timeout)
         } else {
             None

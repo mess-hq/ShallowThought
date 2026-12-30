@@ -57,7 +57,7 @@ impl Record {
         lines
     }
 
-    fn advice(&self, review: &Review) -> String {
+    pub(super) fn advice(&self, review: &Review) -> String {
         if self.blocks(review.offline) {
             return if review.offline || self.stop == Some(Stop::Uncertain) {
                 "type A to account for the lost call. Nothing is retried.".into()

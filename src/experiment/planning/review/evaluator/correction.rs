@@ -30,7 +30,7 @@ impl Review {
         let latest = self.preparation(None)?;
         latest.inputs.correction.as_ref()?;
 
-        if latest.draft.is_some() || latest.held() {
+        if latest.held() || (latest.draft.is_some() && latest.counted()) {
             return None;
         }
 

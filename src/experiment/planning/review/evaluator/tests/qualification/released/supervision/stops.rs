@@ -74,6 +74,7 @@ fn lost_owner_without_a_launch_witness_leaves_an_unknown_charge() {
     }
 
     assert!(!report.contains("LostCollector"));
+    assert!(lab.read().cancellable().is_none());
     assert!(claim_experiment(&lock, consent).is_err());
     assert!(slot_free(&lab.db()).is_err());
 }
@@ -101,6 +102,7 @@ fn collector_loss_is_not_a_cleanup_receipt() {
     );
     assert!(!report.contains("private cleanup failure"));
     assert!(!report.contains("OwnerLost"));
+    assert!(lab.read().cancellable().is_none());
     assert!(report.contains("HOLD") && !report.contains("Verified observations"));
 
     let copy = proof::copy(&home);
@@ -124,7 +126,14 @@ fn collector_loss_is_not_a_cleanup_receipt() {
 
 #[test]
 fn forged_quantity_or_lost_disposal_or_foreign_row_cannot_publish() {
-    for case in ["forged", "lost", "rejected", "reused", "future"] {
+    for case in [
+        "forged",
+        "lost",
+        "rejected",
+        "reused",
+        "future",
+        "future-end",
+    ] {
         let (home, lock) = reviewed();
         let lab = &home.lab;
         let consent = grant(&home).unwrap();
@@ -133,6 +142,7 @@ fn forged_quantity_or_lost_disposal_or_foreign_row_cannot_publish() {
             clock: Some(job.clock()),
             id: consent.id().to_owned(),
             future: case == "future",
+            future_end: case == "future-end",
             forged: case == "forged",
             lost: case == "lost",
             rejected: case == "rejected",
@@ -143,7 +153,11 @@ fn forged_quantity_or_lost_disposal_or_foreign_row_cannot_publish() {
         assert_eq!(outcome.is_ok(), guard.forged, "{outcome:?}");
         assert_eq!(
             guard.calls,
-            if guard.rejected || guard.future { 1 } else { 2 }
+            if guard.rejected || guard.future || guard.future_end {
+                1
+            } else {
+                2
+            }
         );
         assert_eq!(slot_free(&lab.db()).is_ok(), guard.forged);
         let report = lab.read().experiment_evidence(&lab.home, false);
@@ -156,6 +170,18 @@ fn forged_quantity_or_lost_disposal_or_foreign_row_cannot_publish() {
         };
 
         assert!(report.contains(reason), "{report}");
+
+        if guard.future || guard.future_end {
+            assert!(report.contains("0/3 confirmed") && report.contains("possible charge"));
+            assert!(!report.contains("execution observed"));
+            let copy = proof::copy(&home);
+            let saved = Review::load(copy.path(), lab.read().id()).unwrap();
+            assert_eq!(saved.experiment_evidence(copy.path(), false), report);
+            let raw = saved.experiment_evidence(copy.path(), true);
+            assert!(raw.contains("\"rejected\":{\"sha256\":"));
+            assert!(raw.contains(&format!("\"attempt\":\"{}-1\"", consent.id())));
+            assert!(!raw.contains("\"progress\":{"));
+        }
     }
 }
 
@@ -202,6 +228,41 @@ fn refused_before_send_spends_the_attempt_but_only_a_real_guard_owes_disposal() 
             assert!(last.contains(if cancel { "Cancelled" } else { "Expired" }));
             assert!(!last.contains("Verified observations") && !last.contains("HOLD"));
         }
+    }
+}
+
+#[test]
+fn refusal_before_guard_creation_spends_consent_without_disposal_or_retry() {
+    let (home, lock) = reviewed();
+    let lab = &home.lab;
+    let root = tempfile::tempdir().unwrap();
+
+    for conflict in [true, false] {
+        let consent = grant(&home).unwrap();
+        let job = claim_experiment(&lock, consent.clone()).unwrap();
+        let path = root.path().join(consent.id());
+
+        if conflict {
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("start.json"), "existing").unwrap();
+        }
+
+        let mut guard = Guard {
+            id: consent.id().into(),
+            blocked_dir: Some(&path),
+            ..Default::default()
+        };
+        job.execute(&Scans::default(), &mut guard).unwrap();
+        assert_eq!((guard.calls, guard.closes), (1, 0));
+        let retained = std::fs::read_to_string(path.join("start.json")).unwrap();
+        assert_eq!(retained, if conflict { "existing" } else { "partial" });
+        experiment::recover(&mut lab.db()).unwrap();
+        assert!(idle(&lab.db()).unwrap());
+        assert!(claim_experiment(&lock, consent).is_err());
+        let report = lab.read().experiment_evidence(&lab.home, false);
+        let last = report.rsplit("SYNTHETIC · ").next().unwrap();
+        assert!(last.contains("phase refused before dispatch") && last.contains("0/3 confirmed"));
+        assert!(!last.contains("Lost") && !last.contains("HOLD"));
     }
 }
 
@@ -271,9 +332,24 @@ fn withdrawal_rejection_and_missing_disposal_survive_together() {
     assert!(raw.contains("\"rejected\":{\"sha256\":") && raw.contains("\"disposed\":false"));
     assert!(!report.contains("Verified observations"));
     assert!(slot_free(&lab.db()).is_err());
+    assert!(lab.read().cancellable().is_none());
+
+    // The last plausible checkpoint still needs an independent time bound
+    // when the final reply was rejected and the attempt remains pending.
+    reject_future_phase(
+        &copy.path().join("drafts.sqlite3"),
+        copy.path(),
+        lab.read().id(),
+        1000,
+    );
 }
 
-pub(super) fn reject_future_phase(db: &std::path::Path, home: &std::path::Path, proposal: &str) {
+pub(super) fn reject_future_phase(
+    db: &std::path::Path,
+    home: &std::path::Path,
+    proposal: &str,
+    since: u64,
+) {
     let conn = rusqlite::Connection::open(db).unwrap();
     let body: Vec<u8> = conn
         .query_row(
@@ -283,7 +359,7 @@ pub(super) fn reject_future_phase(db: &std::path::Path, home: &std::path::Path, 
         )
         .unwrap();
     let text = String::from_utf8(body).unwrap();
-    let changed = text.replacen("\"since_us\":3000,", "\"since_us\":5000,", 1);
+    let changed = text.replacen(&format!("\"since_us\":{since},"), "\"since_us\":5000,", 1);
     assert_ne!(changed, text);
     let sha = digest(changed.as_bytes());
     conn.execute(

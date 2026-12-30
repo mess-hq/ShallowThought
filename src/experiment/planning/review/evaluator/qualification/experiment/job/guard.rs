@@ -2,6 +2,7 @@
 //! Its last observation and its subsequent disposal are different facts.
 
 use super::*;
+use evidence::Checkpoint;
 
 impl Job {
     pub(super) fn evaluate(
@@ -72,21 +73,28 @@ impl Job {
     ) -> Result<()> {
         let tested = &self.terms.tested;
         let pins = tested.selection.pins(tested.mode)?;
+        let at_us = finished.unwrap_or_else(|| self.now());
         let accepted = self.update(|run| {
             let current = pending(run, intent)?;
 
             if row.belongs(request, &pins)
-                && current.progress.as_ref().is_none_or(|old| row.extends(old))
+                && current
+                    .progress
+                    .as_ref()
+                    .is_none_or(|old| at_us >= old.at_us && row.extends(&old.row))
             {
-                let prior = current.progress.replace(Box::new(row.clone()));
+                let prior = current.progress.replace(Box::new(Checkpoint {
+                    at_us,
+                    row: row.clone(),
+                }));
                 current.receipt = finished.map(|at_us| Receipt {
                     at_us,
                     outcome: Outcome::Guarded,
                 });
 
-                // Final acceptance includes cross-phase checks such as
-                // non-overlap and fresh scratch, just like cold replay.
-                if finished.is_none() || run.latest().is_ok() {
+                // Acknowledging a checkpoint releases the guard to continue.
+                // Replay the same timing and handoff checks before each ACK.
+                if run.latest().is_ok() {
                     return Ok(true);
                 }
 
@@ -101,10 +109,7 @@ impl Job {
                     .bounded(request.input_sha256.is_none(), &pins)
                     .then(|| Box::new(row.clone())),
             };
-            pending(run, intent)?.loss = Some(Loss {
-                at_us: finished.unwrap_or_else(|| self.now()),
-                cause,
-            });
+            pending(run, intent)?.loss = Some(Loss { at_us, cause });
             Ok(false)
         })?;
         ensure(accepted, "foreign or regressed guard observation")

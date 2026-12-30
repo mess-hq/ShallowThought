@@ -131,11 +131,11 @@ impl<'a> Driver<'a> {
 
     fn connect(&mut self) -> Result<()> {
         let dir = self.lab.join(&self.start.claim);
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
-        channel::reserve(&dir, "start.json", &self.start)?;
-        let (socket, child) = channel::spawn(&dir, true)?;
-        self.guard = Some((socket, child));
+        let guard = workspace::open_guard(&dir, |dir| {
+            channel::reserve(dir, "start.json", &self.start)?;
+            channel::spawn(dir, true)
+        })?;
+        self.guard = Some(guard);
         let (socket, _) = self.guard.as_ref().ok_or(Error::Lost)?;
         channel::send(socket, &self.start)
     }

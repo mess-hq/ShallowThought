@@ -50,7 +50,8 @@ impl Run {
         for attempt in &self.attempts {
             scans += attempt.observation(lines);
 
-            if let Some(row) = &attempt.progress {
+            if let Some(progress) = &attempt.progress {
+                let row = &progress.row;
                 tools += row
                     .steps
                     .iter()

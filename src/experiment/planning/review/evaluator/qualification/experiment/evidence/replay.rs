@@ -28,17 +28,13 @@ impl Run {
             )?;
             result.latest = intent.at_us;
 
-            if let Some(row) = intent.progress.as_deref() {
-                let tested = self.tested();
-                let pins = tested.selection.pins(tested.mode)?;
-                ensure(
-                    !matches!(action, Action::Collect(_))
-                        && row.belongs(action.request(intent, tested), &pins),
-                    "foreign checkpoint",
-                )?;
+            if let Some(progress) = &intent.progress {
+                progress.check(self, intent, &action)?;
+                result.latest = progress.at_us;
             }
 
             if let Some(loss) = &intent.loss {
+                ensure(loss.at_us >= result.latest, "backdated loss")?;
                 loss.check(self, intent, &action)?;
                 result.latest = loss.at_us;
             }
@@ -47,7 +43,7 @@ impl Run {
                 ensure(i + 1 == self.attempts.len(), "missing receipt")?;
                 break;
             };
-            ensure(receipt.at_us >= intent.at_us, "backdated receipt")?;
+            ensure(receipt.at_us >= result.latest, "backdated receipt")?;
             result.latest = receipt.at_us;
 
             match (&action, &receipt.outcome) {
@@ -70,6 +66,57 @@ impl Run {
         }
 
         Ok(result)
+    }
+}
+
+impl Checkpoint {
+    fn check(&self, run: &Run, intent: &Intent, action: &Action) -> Result<()> {
+        let tested = run.tested();
+        let pins = tested.selection.pins(tested.mode)?;
+        let row = &self.row;
+        ensure(
+            !matches!(action, Action::Collect(_))
+                && row.belongs(action.request(intent, tested), &pins),
+            "foreign checkpoint",
+        )?;
+
+        // All readings share the grant origin. The guard also measures
+        // Instant time. UTC contributes at most 999 µs of rounding here.
+        let wall = row.latest_reading().map_or(0, |r| r.usage.wall_us);
+        ensure(
+            (intent.at_us..=self.at_us).contains(&row.since_us)
+                && row.since_us < run.grant.terms.window_us()
+                && row
+                    .since_us
+                    .checked_add(wall)
+                    .is_some_and(|end| end <= self.at_us.saturating_add(999))
+                && wall / 1000 <= (self.at_us - intent.at_us) / 1000
+                && row
+                    .tree
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with(".tho-") && !n.contains('/')),
+            "inconsistent guard timing or scratch identity",
+        )?;
+
+        if let Action::Evaluate { .. } = action {
+            let build = &run
+                .attempts
+                .get(protocol::ORDER.len())
+                .and_then(|a| a.progress.as_deref())
+                .ok_or(Failure::Missing)?
+                .row;
+            let last = build.final_reading.as_ref().ok_or(Failure::Missing)?;
+            ensure(
+                build.tree != row.tree
+                    && build
+                        .since_us
+                        .checked_add(last.usage.wall_us)
+                        .is_some_and(|end| end <= row.since_us),
+                "overlap or reused scratch",
+            )?;
+        }
+
+        Ok(())
     }
 }
 
@@ -136,7 +183,12 @@ impl Analysis {
     }
 
     fn guarded(&mut self, run: &Run, intent: &Intent, action: &Action) -> Result<()> {
-        let row = intent.progress.as_deref().ok_or(Failure::Missing)?;
+        let progress = intent.progress.as_deref().ok_or(Failure::Missing)?;
+        ensure(
+            progress.at_us == self.latest,
+            "different guard receipt time",
+        )?;
+        let row = &progress.row;
         let tested = run.tested();
         let pins = tested.selection.pins(tested.mode)?;
         let bytes = row.record_until(
@@ -146,44 +198,6 @@ impl Analysis {
             run.grant.terms.setup.total_ms,
         )?;
         let record = Record::decode(&bytes).map_err(controls::Error::from)?;
-        let wall = row
-            .final_reading
-            .as_ref()
-            .ok_or(Failure::Missing)?
-            .usage
-            .wall_us;
-        // Both sides use the grant origin. Guard wall time also includes
-        // Instant time. The UTC component of the origin has ms precision.
-        ensure(
-            (intent.at_us..=self.latest).contains(&row.since_us)
-                && row
-                    .since_us
-                    .checked_add(wall)
-                    .is_some_and(|end| end <= self.latest.saturating_add(999))
-                && record.elapsed_ms <= (self.latest - intent.at_us) / 1000
-                && row
-                    .tree
-                    .as_deref()
-                    .is_some_and(|n| n.starts_with(".tho-") && !n.contains('/')),
-            "inconsistent guard timing or scratch identity",
-        )?;
-
-        if let Action::Evaluate { .. } = action {
-            let build = run
-                .attempts
-                .get(4)
-                .and_then(|a| a.progress.as_ref())
-                .ok_or(Failure::Missing)?;
-            let last = build.final_reading.as_ref().ok_or(Failure::Missing)?;
-            ensure(
-                build.tree != row.tree
-                    && build
-                        .since_us
-                        .checked_add(last.usage.wall_us)
-                        .is_some_and(|end| end <= row.since_us),
-                "overlap or reused scratch",
-            )?;
-        }
 
         if !record.clean() {
             self.failure = Some("evaluator build or execution stopped");

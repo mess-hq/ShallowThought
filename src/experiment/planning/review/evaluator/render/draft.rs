@@ -240,8 +240,14 @@ impl Review {
     // the individual draft view should describe that draft as unusable.
     pub(super) fn standing(&self, record: &Record) -> String {
         if record.draft.is_some() && !record.counted() && record.basis.loss(self).is_none() {
-            return "Historical · it arrived after its call was stopped. It can never be used."
-                .into();
+            let status =
+                "Historical · it arrived after its call was stopped. It can never be used.";
+
+            if record.inputs.correction.is_some() {
+                return format!("{status}\nNext · {}", record.advice(self));
+            }
+
+            return status.into();
         }
 
         self.approval_standing(record)

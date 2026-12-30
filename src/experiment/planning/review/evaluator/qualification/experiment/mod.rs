@@ -57,7 +57,8 @@ impl Review {
             let status = match &link.entry {
                 journal::Entry::Reviewed { .. } => "human review accepted",
                 journal::Entry::Experiment(run) if run.held() => {
-                    self.preparations.active_experiment = Some(run.id().to_owned());
+                    self.preparations.active_experiment =
+                        run.cancellable().then(|| run.id().to_owned());
                     "experiment unsettled"
                 }
                 journal::Entry::Experiment(_) => "experiment settled",

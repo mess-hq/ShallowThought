@@ -4,10 +4,10 @@
 use std::{
     cell::Cell,
     sync::atomic::{AtomicBool, AtomicU64},
-    time::Instant,
 };
 
 mod authority;
+mod deadline;
 mod stops;
 
 use super::*;
@@ -15,7 +15,7 @@ use crate::experiment::{
     planning::review::evaluator::qualification::experiment::{
         self, Collect, Inspection, Scan, Setup,
     },
-    process::{Capture, Status},
+    process::{Capture, Local, Status},
 };
 
 type ChangeScan<'a> = dyn Fn(usize, &mut Value) + 'a;
@@ -28,7 +28,7 @@ struct Scans<'a> {
 }
 
 impl Collect for Scans<'_> {
-    fn scan(&self, bytes: &[u8], _: Instant, _: &AtomicBool) -> Scan {
+    fn scan(&self, bytes: &[u8], _: Local<'_>) -> Scan {
         let i = self.calls.get();
         self.calls.set(i + 1);
 
@@ -88,9 +88,11 @@ struct Guard<'a> {
     clock: Option<&'a AtomicU64>,
     advance: Option<&'a dyn Fn(usize)>,
     refused: usize,
+    blocked_dir: Option<&'a std::path::Path>,
     uncertain: bool,
     closes: usize,
     future: bool,
+    future_end: bool,
     id: String,
     calls: usize,
     forged: bool,
@@ -122,6 +124,15 @@ impl go::Runner for Guard<'_> {
             return Err(go::Error::Unsent);
         }
 
+        if let Some(dir) = self.blocked_dir {
+            let error = go::workspace::open_guard(dir, |path| {
+                std::fs::write(path.join("start.json"), "partial")?;
+                Err(std::io::Error::other("guard spawn refused").into())
+            })
+            .unwrap_err();
+            return Err(error);
+        }
+
         if self.uncertain {
             return Err(go::Error::Lost);
         }
@@ -143,7 +154,21 @@ impl go::Runner for Guard<'_> {
         row.since_us = (receipt - 1) * 1000 + if self.future { 3000 } else { 0 };
         let tree = if self.reused { 1 } else { self.calls };
         row.tree = Some(format!(".tho-test-{tree}"));
-        checkpoint(&row)?;
+
+        if self.future_end {
+            row.final_reading.as_mut().unwrap().usage.wall_us = 3000;
+        }
+
+        let acknowledged = checkpoint(&row);
+
+        if self.future || self.future_end {
+            assert!(
+                acknowledged.is_err(),
+                "an impossible checkpoint was acknowledged"
+            );
+        }
+
+        acknowledged?;
 
         if self.refused == 0
             && let Some(advance) = self.advance
@@ -343,7 +368,7 @@ fn verified_project_evidence_survives_detachment_copy_and_withdrawal() {
 
     // Even after recomputing both index digests, the last phase cannot
     // begin later than the owner's independently recorded receipt.
-    stops::reject_future_phase(&db, copy.path(), lab.read().id());
+    stops::reject_future_phase(&db, copy.path(), lab.read().id(), 3000);
     lab.decide(Choice::Withdraw);
     lab.decide(Choice::Approve);
     assert!(

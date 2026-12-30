@@ -104,6 +104,46 @@ fn failed_correction_is_charged_and_retry_needs_a_new_code_and_a_live_parent() {
 }
 
 #[test]
+fn late_correction_stays_readable_but_only_its_counted_parent_can_be_revised() {
+    let lab = approved();
+    run(&lab, reply(&draft()));
+    let grant = revise(&lab, "Correct the counted program.")
+        .unwrap()
+        .grant()
+        .unwrap();
+    let (mut journal, request) = admit(&lab, &grant).unwrap();
+    begin(&mut journal);
+    journal.update(|record, _, _| record.cancel()).unwrap();
+    settle(&mut journal, &request, reply(&draft()));
+    assert!(admit(&lab, &grant).is_err());
+    let review = lab.read();
+    assert!(review.prepared());
+    assert_eq!(review.failed_correction_parent(), Some(1));
+    assert!(
+        review
+            .evaluator(Some(2), Part::Source)
+            .contains(SOURCE.lines().next().unwrap())
+    );
+
+    for part in [Part::Summary, Part::Checks] {
+        let shown = review.evaluator(None, part);
+        assert!(
+            shown.contains("it arrived after its call was stopped"),
+            "{shown}"
+        );
+        assert!(shown.contains("evaluator 1 source"), "{shown}");
+        assert!(shown.contains("evaluator correct") && shown.contains("fresh code"));
+    }
+
+    let fresh = revise(&lab, "Start from the eligible parent.")
+        .unwrap()
+        .grant()
+        .unwrap();
+    assert_ne!(fresh.id(), grant.id());
+    assert_eq!(fresh.inputs.correction.unwrap().number, 1);
+}
+
+#[test]
 fn both_consent_views_preserve_literal_escapes_combining_marks_and_newlines() {
     let comment = "//\tcafe\u{301} and cafe\\u{301}";
 
