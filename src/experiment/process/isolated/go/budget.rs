@@ -85,6 +85,24 @@ impl Budget {
         link()
     }
 
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn check_deadline(
+        &self,
+        reading: &mut Reading,
+        elapsed: std::time::Duration,
+    ) -> std::result::Result<(), Stop> {
+        if elapsed < std::time::Duration::from_micros(self.wall_us) {
+            return Ok(());
+        }
+
+        // The timer can resume after the deadline between sampling the leaf
+        // and the final gate. Retain that wall reading with the counters
+        // already observed, without delaying the stop for more I/O.
+        let wall = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        reading.usage.wall_us = reading.usage.wall_us.max(wall);
+        Err(Stop::Wall)
+    }
+
     pub fn balance(&self, reading: &Reading) -> Balance {
         let s = &reading.usage;
         Balance {

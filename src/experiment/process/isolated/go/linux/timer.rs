@@ -198,7 +198,7 @@ impl Timer<'_> {
             }
 
             observed = self.surface.sample(self.start).ok();
-            let current = observed.as_ref().ok_or(Stop::Counters)?;
+            let current = observed.as_mut().ok_or(Stop::Counters)?;
             let gate = matches!(action, Some(Action::Before | Action::Release(..)));
             self.budget.check(
                 previous.as_ref(),
@@ -211,9 +211,7 @@ impl Timer<'_> {
                 return Err(Stop::Owner);
             }
 
-            if self.remaining().is_zero() {
-                return Err(Stop::Wall);
-            }
+            self.budget.check_deadline(current, self.start.elapsed())?;
 
             if let Some((action, reply)) = request {
                 respond(action, current, self.gate_sends, self.surface)?;

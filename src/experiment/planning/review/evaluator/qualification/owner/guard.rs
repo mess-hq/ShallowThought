@@ -17,14 +17,14 @@ impl Owner<'_> {
         let mut db = planning::open(self.lock.dir())?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut state = self.load(&tx, ticket)?;
-        let intent = state.intents.last_mut().ok_or(Failure::Missing)?;
+        let (intent, earlier) = state.intents.split_last_mut().ok_or(Failure::Missing)?;
         require(
             intent.attempt == request.attempt && intent.receipt.is_none() && state.closed.is_none(),
             "no pending guard dispatch",
         )?;
         // A later deadline can take precedence over a completed drain.
         // Verify the counters before acknowledging that transition.
-        let accepted = replay::check_progress(&state.consent.terms, request, row).is_ok()
+        let accepted = replay::check_progress(&state.consent.terms, earlier, request, row).is_ok()
             && intent
                 .progress
                 .as_deref()

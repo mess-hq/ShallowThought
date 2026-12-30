@@ -120,6 +120,7 @@ struct Synthetic<'a> {
     replace: bool,
     attempts: BTreeSet<String>,
     inputs: BTreeSet<String>,
+    stage: Option<&'a Change<'a>>,
     change: Option<&'a Change<'a>>,
     closed: bool,
     disposal_lost: bool,
@@ -165,6 +166,10 @@ impl go::Runner for Synthetic<'_> {
             active.capture = None;
             active.stdout.clear();
             active.stderr.clear();
+        }
+
+        if let Some(stage) = self.stage {
+            stage(&mut partial)?;
         }
 
         checkpoint(&partial)?;

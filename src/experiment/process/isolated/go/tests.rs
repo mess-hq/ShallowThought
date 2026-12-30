@@ -186,6 +186,66 @@ fn suspend_and_clock_changes_cannot_extend_the_grant() {
 }
 
 #[test]
+fn a_watchdog_pause_between_counters_and_the_deadline_gate_keeps_the_actual_stop_time() {
+    use std::time::Duration;
+
+    let target = selection();
+    let pins = target
+        .pins(crate::experiment::execution::Mode::Simulated)
+        .unwrap();
+    let candidate = target.candidate;
+    let budget = candidate.policy.budget(false, 0);
+    let source = digest(b"source");
+    let input = digest(b"input");
+    let binary = artifact();
+    let request = Request {
+        attempt: "experiment-2",
+        source_sha256: &source,
+        input_sha256: Some(&input),
+        artifact: Some(&binary),
+    };
+    let mut row = measured(request, vec![]);
+    let step = row.step().unwrap();
+    step.reaped = Some(Exit::Signal(9));
+    let after = step.after.as_mut().unwrap();
+    after.usage.wall_us = budget.wall_us + 9;
+    let mut current = step.released.clone().unwrap();
+    current.usage.wall_us = budget.wall_us - 5;
+    let early = current.clone();
+    row.final_reading = step.after.clone();
+    let replay = |row: &Row| row.record(&candidate, &pins, request);
+    assert!(budget.check(None, Some(&current), false, false).is_ok());
+    budget
+        .check_deadline(&mut current, Duration::from_micros(budget.wall_us - 1))
+        .unwrap();
+    assert_eq!(early, current);
+    row.watchdog(Stop::Wall, Some(early.clone()), true);
+    assert!(
+        replay(&row).is_err(),
+        "final exhaustion cannot justify an early stop"
+    );
+
+    // The surface was sampled 5 µs before the cutoff. The watchdog
+    // is next scheduled 7 µs after it. Keep the actual overshoot.
+    let at = budget.wall_us + 7;
+    let stop = budget
+        .check_deadline(&mut current, Duration::from_micros(at))
+        .unwrap_err();
+    assert_eq!(stop, Stop::Wall);
+    row.watchdog(stop, Some(current.clone()), true);
+    replay(&row).unwrap();
+    let mut exact = early.clone();
+    assert_eq!(
+        budget.check_deadline(&mut exact, Duration::from_micros(budget.wall_us)),
+        Err(Stop::Wall)
+    );
+    assert_eq!(exact.usage.wall_us, budget.wall_us);
+    let mut expected = early;
+    expected.usage.wall_us = at;
+    assert_eq!(current, expected);
+}
+
+#[test]
 fn a_shorter_grant_limits_each_tool_release_and_cold_replay() {
     let target = selection();
     let pins = target

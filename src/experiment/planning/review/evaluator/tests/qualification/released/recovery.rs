@@ -5,6 +5,126 @@ use super::super::super::super::qualification::owner::recover;
 use super::failures::ready;
 use super::*;
 
+// Exercise a lost first trial at the exact build boundary. Only a new
+// scratch tree and a nonoverlapping start may add an execution charge.
+#[derive(Clone, Copy, Debug)]
+enum Trial {
+    Fresh,
+    Missing,
+    Invalid,
+    Reused,
+    Overlap,
+}
+
+impl Trial {
+    const FAULTS: [Self; 4] = [Self::Missing, Self::Invalid, Self::Reused, Self::Overlap];
+
+    fn apply(self, row: &mut go::Row) {
+        assert!(row.input_sha256.is_some());
+        row.since_us = 1400;
+        match self {
+            Self::Fresh => {}
+            Self::Missing => row.tree = None,
+            Self::Invalid => row.tree = Some(".tho-trial/other".into()),
+            Self::Reused => row.tree = Some(".tho-phase-1".into()),
+            Self::Overlap => row.since_us -= 1,
+        }
+    }
+}
+
+fn interrupted_trial(fault: Trial) -> (Home, State, bool) {
+    let home = walkthrough();
+    let (_lock, consent, job) = ready(&home);
+    let acknowledged = std::cell::Cell::new(false);
+
+    let stage = |row: &mut go::Row| {
+        if row.input_sha256.is_some() {
+            fault.apply(row);
+        }
+
+        Ok(())
+    };
+
+    let lose = |row: &mut go::Row| {
+        if row.input_sha256.is_some() {
+            acknowledged.set(true);
+            return Err(go::Error::Lost);
+        }
+
+        Ok(())
+    };
+
+    let mut guard = Synthetic {
+        claim: consent.id().into(),
+        stage: Some(&stage),
+        change: Some(&lose),
+        ..Default::default()
+    };
+    assert!(job.execute(&mut guard).is_err());
+    assert!(guard.closed);
+    assert_eq!(guard.attempts.len(), 2);
+    let read = reopen(&home.lab.home, &home.trust.preparation, consent.id()).unwrap();
+    let build = read.state.intents[0].progress.as_ref().unwrap();
+    assert_eq!(
+        build.since_us + build.final_reading.as_ref().unwrap().usage.wall_us,
+        1400
+    );
+    assert!(read.result.is_none() && read.state.pending() && read.state.held());
+    (home, read.state, acknowledged.get())
+}
+
+#[test]
+fn live_qualification_checks_phase_order_before_acknowledging_a_trial() {
+    for fault in Trial::FAULTS {
+        let (home, state, acknowledged) = interrupted_trial(fault);
+        assert!(!acknowledged, "accepted {fault:?}");
+        assert!(state.intents[1].progress.is_none());
+        assert!(matches!(
+            state.end,
+            Some(End::InvalidGuard { row: Some(_), .. })
+        ));
+        let view = home.lab.read().evaluator(None, Part::Checks);
+        assert!(
+            view.contains("2 confirmed starts") && view.contains("Slot held"),
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn copied_qualification_checks_phase_order_even_without_the_last_receipt() {
+    let (home, mut state, acknowledged) = interrupted_trial(Trial::Fresh);
+    assert!(acknowledged);
+    assert_eq!(state.end, Some(End::DeliveryLost));
+    let valid = state.intents[1].progress.clone().unwrap();
+
+    for fault in [Trial::Fresh].into_iter().chain(Trial::FAULTS) {
+        let mut trial = valid.clone();
+        fault.apply(&mut trial);
+        state.intents[1].progress = Some(trial);
+        integrity::write_state(&home, &state);
+        let copy = proof::copy(&home);
+        let read = reopen(
+            copy.path(),
+            &home.trust.preparation,
+            &state.consent.terms.id,
+        );
+        let saved = Review::load(copy.path(), &home.lab.proposal).unwrap();
+        let view = saved.evaluator(None, Part::Checks);
+
+        if matches!(fault, Trial::Fresh) {
+            assert!(read.unwrap().state.held());
+            assert!(
+                view.contains("3 confirmed starts") && view.contains("Slot held"),
+                "{view}"
+            );
+        } else {
+            assert!(read.is_err(), "credited {fault:?}");
+            assert!(!view.contains("confirmed starts"), "{view}");
+        }
+    }
+}
+
 #[test]
 fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
     for fault in [

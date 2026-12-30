@@ -155,13 +155,17 @@ reader check the attempt, tool, staged image, live child at release,
 remaining budget and any archive or sealed artifact handed on. Losing the
 later start acknowledgment leaves that charge intact. The qualification
 reader also verifies a pending checkpoint against the frozen assignment
-before counting starts. A rejected checkpoint contributes no confirmed
-starts.
+before counting starts. Each phase needs a distinct scratch directory and
+must start after the preceding phase has finished, even if delivery fails.
+A rejected checkpoint contributes no confirmed starts.
 
 If a phase exhausts its budget while a truncated capture awaits
 acknowledgment, the final counters determine the stop reason. The capture
-and any earlier output stop request must still match exactly. A late
-receipt counts toward effort and cannot support a completed finding.
+and any earlier output stop request must still match exactly. If the
+watchdog reaches the wall limit between polling the counters and checking
+the deadline, it records the elapsed time at that check. A later final
+reading cannot justify an early stop. A late receipt counts toward effort
+and cannot support a completed finding.
 
 Missing delivery, uncertain cleanup or an unconfirmed guard exit holds
 the slot through restart. Recovery dispatches nothing. If another draft
