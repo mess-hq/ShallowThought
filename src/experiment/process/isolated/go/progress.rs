@@ -1,7 +1,7 @@
 //! A later checkpoint may add facts. Never erase a release, exec,
 //! observation or a previously charged tool while waiting for a receipt.
 
-use super::{Reading, Row, Step};
+use super::{Reading, Row, Step, Stop};
 use crate::experiment::controls::{Pins, Request};
 
 impl Row {
@@ -54,7 +54,7 @@ impl Row {
             && self.tree == earlier.tree
             && self.applied == earlier.applied
             && self.steps.len() >= earlier.steps.len()
-            && keeps(&self.stop, &earlier.stop)
+            && (keeps(&self.stop, &earlier.stop) || self.final_budget_stop(earlier))
             && keeps(&self.output_request, &earlier.output_request)
             && keeps(&self.intervention, &earlier.intervention)
             && keeps(&self.kill_sent, &earlier.kill_sent)
@@ -63,6 +63,24 @@ impl Row {
                 .iter()
                 .zip(&earlier.steps)
                 .all(|(new, old)| new.extends(old))
+    }
+
+    // A phase can exhaust its budget while the drain waits for an ACK.
+    // The final verifier derives the budget fault from the counters. Only
+    // its precedence changes. Both the request and the capture must agree.
+    fn final_budget_stop(&self, earlier: &Self) -> bool {
+        earlier.stop == Some(Stop::Output)
+            && earlier
+                .steps
+                .last()
+                .is_some_and(|step| step.truncated && step.capture.is_some())
+            && self.steps == earlier.steps
+            && self.output_request == earlier.output_request
+            && self.disposed()
+            && matches!(
+                self.stop,
+                Some(Stop::Cpu | Stop::Wall | Stop::Memory | Stop::Tasks | Stop::Scratch)
+            )
     }
 }
 

@@ -157,6 +157,35 @@ impl Active {
         })
     }
 
+    #[cfg(test)]
+    pub(in crate::experiment::planning) fn simulated_experiment(
+        id: String,
+        job: Arc<experiment::Job>,
+        run: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        Self::own(
+            id,
+            job.draft.clone(),
+            Operation::Experiment(job),
+            move || {
+                run();
+                Ok(())
+            },
+        )
+        .unwrap()
+    }
+
+    /// The worker may still owe cleanup after a committed cancellation.
+    /// Only offer X while this exact reservation can still be cancelled.
+    pub fn experiment_hint(&self, home: &std::path::Path) -> Option<String> {
+        if !matches!(self.operation, Operation::Experiment(_)) {
+            return None;
+        }
+
+        let verified = experiment::active_hint(home, Some((&self.id, &self.draft)));
+        Some(verified.unwrap_or_else(|| super::experiment_busy(&self.draft, false)))
+    }
+
     /// Notice an approval that another process retired.
     pub fn watch(&self) {
         match &self.operation {

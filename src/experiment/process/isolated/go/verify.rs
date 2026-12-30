@@ -102,6 +102,8 @@ impl Row {
         request: Request<'_>,
         window_ms: u64,
     ) -> Result<()> {
+        ensure(self.belongs(request, pins))?;
+
         if self.final_reading.is_some() {
             return self
                 .record_until(candidate, pins, request, window_ms)
@@ -112,8 +114,7 @@ impl Row {
         let budget =
             policy.budget_until(request.input_sha256.is_none(), self.since_us, window_ms)?;
         ensure(
-            self.belongs(request, pins)
-                && self.applied.as_ref() == Some(&policy.applied(&budget.limits))
+            self.applied.as_ref() == Some(&policy.applied(&budget.limits))
                 && self.unexpected_children.is_empty()
                 && self.intervention.is_none()
                 && self.kill_sent.is_none()

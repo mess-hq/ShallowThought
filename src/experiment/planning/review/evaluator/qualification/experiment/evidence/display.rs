@@ -60,12 +60,17 @@ impl Run {
 
                 if let Some(record) = records.iter().find(|r| r.attempt == attempt.id) {
                     lines.push(format!(
-                        "  {:?} · {:?} · cleanup {:?} · stdout {} B · stderr {} B",
+                        "  {:?} · {:?} · cleanup {:?} · stdout {} B · stderr {} B{}",
                         record.phase,
                         record.status,
                         record.cleanup,
                         record.stdout.len(),
-                        record.stderr.len()
+                        record.stderr.len(),
+                        if record.truncated {
+                            " · truncated"
+                        } else {
+                            ""
+                        }
                     ));
                 }
 

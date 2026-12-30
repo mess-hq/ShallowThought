@@ -98,7 +98,7 @@ fn refusal(error: Failure) -> String {
 /// Discovery can race admission or lose its reply. Keep the original
 /// uncertainty and name only a holder verified from a fresh local snapshot.
 pub(in crate::experiment) fn with_hold(home: &Path, mut reason: String) -> String {
-    if let Some(hint) = active_hint(home) {
+    if let Some(hint) = active_hint(home, None) {
         reason.push('\n');
         reason.push_str(&hint);
     }
@@ -106,7 +106,10 @@ pub(in crate::experiment) fn with_hold(home: &Path, mut reason: String) -> Strin
     reason
 }
 
-fn active_hint(home: &Path) -> Option<String> {
+pub(in crate::experiment::planning) fn active_hint(
+    home: &Path,
+    expected: Option<(&str, &str)>,
+) -> Option<String> {
     use crate::experiment::{planning::experiment_busy, service, session::drafts};
 
     let mut db = planning::open(home).ok()?;
@@ -114,6 +117,11 @@ fn active_hint(home: &Path) -> Option<String> {
     let history = History::read(&tx).ok()?;
     let run = history.active()?;
     let draft = drafts::draft_id(&run.tested().basis.source.draft)?;
+
+    if expected.is_some_and(|pair| pair != (run.id(), draft)) {
+        return None;
+    }
+
     let cancellable = run.cancellable() && matches!(service::owner_absent(home), Ok(false));
     Some(experiment_busy(draft, cancellable))
 }

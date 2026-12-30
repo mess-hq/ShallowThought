@@ -21,7 +21,18 @@ impl Owner<'_> {
             intent.attempt == request.attempt && intent.receipt.is_none() && state.closed.is_none(),
             "no pending guard dispatch",
         )?;
-        let accepted = row.belongs(request, &state.consent.terms.assignment.pins)
+        let terms = &state.consent.terms;
+        let boundary = terms.boundary.as_ref().ok_or(Failure::Missing)?;
+        // A later deadline can take precedence over a completed drain.
+        // Verify the counters before acknowledging that transition.
+        let accepted = row
+            .verify_progress(
+                &boundary.selection.candidate,
+                &terms.assignment.pins,
+                request,
+                go::WINDOW_MS,
+            )
+            .is_ok()
             && intent
                 .progress
                 .as_deref()

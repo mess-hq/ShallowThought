@@ -141,23 +141,30 @@ The owner and guard use microsecond offsets from the preview. Both use
 the larger of elapsed boot time and UTC time. Staging counts toward the
 scan deadline. Before launch and during every poll, the owner checks both
 the scan deadline and the whole grant. Each phase must start after its
-intent. The owner checks the start and latest reading before acknowledging
-each checkpoint. Replay checks that interval against the saved observation
-time even when no final receipt arrived. The reader allows less than one
-millisecond at the end for UTC clock resolution.
+intent. The guard reads the grant offset before starting its local clock
+so a pause between samples counts once. The owner checks the start and
+latest reading before acknowledging each checkpoint. Replay checks that
+interval against the saved observation time even when no final receipt
+arrived. The reader allows less than one millisecond at the end for UTC
+clock resolution.
 
 Only a witnessed execution of the expected image counts. The owner and
 reader check the attempt, tool, staged image, live child at release,
 remaining budget and any archive or sealed artifact handed on. Losing the
 later start acknowledgment leaves that charge intact. A rejected checkpoint
-contributes no confirmed starts. A late receipt counts towards effort and
-cannot support a completed finding. Missing delivery, uncertain cleanup
-or an unconfirmed guard exit holds the slot through restart. Recovery
-dispatches nothing. If another draft holds the slot, a blocked preview
-names the draft when the journal verifies it. Reopen that draft and use
-`experiment evidence` to inspect it. A recovered hold has no worker to
-cancel. Preserve the private evidence and never delete records to free
-the slot.
+contributes no confirmed starts. If a phase exhausts its budget while a
+truncated capture awaits acknowledgment, the final counters determine the
+stop reason. The capture and any earlier output stop request must still
+match exactly. A late receipt counts towards effort and cannot support a
+completed finding.
+
+Missing delivery, uncertain cleanup or an unconfirmed guard exit holds
+the slot through restart. Recovery dispatches nothing. If another draft
+holds the slot, a blocked preview names the draft when the journal verifies
+it. Reopen that draft and use `experiment evidence` to inspect it. After
+cancellation the owner can still owe receipts and cleanup. A recovered
+hold has no worker to cancel. Preserve the private evidence and never
+delete records to free the slot.
 
 `experiment evidence` checks the ordered journal and independently
 replays qualification, scan order, inputs, statuses, artifact handoff,

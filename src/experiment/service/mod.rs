@@ -25,6 +25,8 @@ use view::{Listing, Snapshot};
 pub(crate) use client::admin;
 pub(super) use client::qualification_ready;
 pub(super) use lock::{HomeLock, owner_absent};
+#[cfg(test)]
+pub(super) use owner::cancellation_hints;
 pub(crate) use server::serve;
 pub(crate) use terminal::{attach, run};
 pub(super) use terminal::{check, emit, foreground, input, observe, recent};

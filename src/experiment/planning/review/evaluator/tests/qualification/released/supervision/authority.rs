@@ -49,6 +49,55 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
 }
 
 #[test]
+fn cancellation_stops_the_offer_while_the_worker_still_owes_disposal() {
+    use crate::experiment::{planning::Active, service};
+    use std::sync::mpsc;
+    let (home, previous) = reviewed();
+    let lab = &home.lab;
+    drop(previous);
+    // The service registry expects a canonical path, including on macOS.
+    let lock = Arc::new(HomeLock::held(&lab.home.canonicalize().unwrap()));
+    let consent = grant(&home).unwrap();
+    let [before, after] = service::cancellation_hints(&lock, || {
+        let (signal, paused) = mpsc::channel();
+        let (resume, wait) = mpsc::channel();
+        let id = consent.id().to_owned();
+        let job = Arc::new(claim_experiment(&lock, consent).unwrap());
+        let worker = Active::simulated_experiment(id.clone(), Arc::clone(&job), move || {
+            let pause = |phase| {
+                assert_eq!(phase, 1);
+                signal.send(()).unwrap();
+                wait.recv().unwrap();
+            };
+
+            let mut guard = Guard {
+                id,
+                clock: Some(job.clock()),
+                advance: Some(&pause),
+                ..Default::default()
+            };
+            job.execute(&Scans::default(), &mut guard).unwrap();
+            assert_eq!((guard.calls, guard.closes), (1, 1));
+        });
+        paused.recv().unwrap();
+        (worker, resume)
+    });
+
+    for (messages, cancellable) in [(before, true), (after, false)] {
+        for message in messages {
+            assert!(message.contains(&lab.draft) && message.contains("experiment evidence"));
+            assert_eq!(
+                message.contains("X to request cancellation"),
+                cancellable,
+                "{message}"
+            );
+        }
+    }
+
+    assert!(slot_free(&lab.db()).is_ok());
+}
+
+#[test]
 fn voluntary_review_is_available_and_also_invalidates_an_older_preview() {
     let home = walkthrough_with_review(false);
     let lab = &home.lab;

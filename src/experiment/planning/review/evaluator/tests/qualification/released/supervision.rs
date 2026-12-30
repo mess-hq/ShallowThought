@@ -9,6 +9,7 @@ use std::{
 mod authority;
 mod checkpoints;
 mod deadline;
+mod drain;
 mod stops;
 
 use super::*;

@@ -90,6 +90,23 @@ impl Policy {
         }
     }
 
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn begin_phase(
+        &self,
+        build: bool,
+        window_ms: u64,
+        elapsed: impl FnOnce() -> Result<u64>,
+        instant: impl FnOnce() -> std::time::Instant,
+    ) -> Result<(u64, std::time::Instant, Budget)> {
+        // The guard adds local elapsed time to the grant offset. Read that
+        // offset first so a scheduling pause cannot count in both values.
+        // The grant clock still includes the pause in every phase reading.
+        let since = elapsed()?;
+        let origin = instant();
+        let budget = self.budget_until(build, since, window_ms)?;
+        Ok((since, origin, budget))
+    }
+
     /// An experiment may have less time than the installation ceiling.
     /// Use the same effective allowance at dispatch and on a cold read.
     pub fn budget_until(&self, build: bool, since_us: u64, window_ms: u64) -> Result<Budget> {

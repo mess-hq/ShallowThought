@@ -238,8 +238,8 @@ impl Owner {
         }
 
         if let Some(job) = &self.planning {
-            if planning::kind(&job.id) == "experiment" {
-                return Err(invalid(planning::experiment_busy(&job.draft, true)));
+            if let Some(hint) = job.experiment_hint(self.lock.dir()) {
+                return Err(invalid(hint));
             }
 
             return Err(invalid(format!(
@@ -582,13 +582,14 @@ impl Owner {
             }
             Request::SettlePlanning(id) => self.settle_planning(id),
             Request::Stop | Request::Retire => match (&self.planning, &self.worker) {
-                (Some(job), _) if planning::kind(&job.id) == "experiment" => {
-                    Err(invalid(planning::experiment_busy(&job.draft, true)))
-                }
-                (Some(job), _) => Err(invalid(format!(
-                    "busy planning for {}. Reopen it to cancel or wait for completion",
-                    job.draft
-                ))),
+                (Some(job), _) => Err(invalid(
+                    job.experiment_hint(self.lock.dir()).unwrap_or_else(|| {
+                        format!(
+                            "busy planning for {}. Reopen it to cancel or wait for completion",
+                            job.draft
+                        )
+                    }),
+                )),
                 (None, Some(worker)) => Err(invalid(format!(
                     "busy executing {}. Wait for completion or use the original build to pause or cancel",
                     worker.id
@@ -755,4 +756,26 @@ fn persist(store: &mut Store, control: &Control) -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+pub(in crate::experiment) fn cancellation_hints(
+    lock: &Arc<HomeLock>,
+    start: impl FnOnce() -> (planning::Active, std::sync::mpsc::Sender<()>),
+) -> [[String; 2]; 2] {
+    let mut owner = Owner::open(Arc::clone(lock), "offline", "test").unwrap();
+    let (active, resume) = start();
+    let id = active.id.clone();
+    owner.planning = Some(active);
+    let messages = [false, true].map(|cancel| {
+        if cancel {
+            owner.handle(Request::CancelPlanning(id.clone())).unwrap();
+        }
+
+        [Request::QualificationStatus, Request::Stop]
+            .map(|request| owner.handle(request).err().unwrap().to_string())
+    });
+    resume.send(()).unwrap();
+    owner.planning.take().unwrap().join().unwrap();
+    messages
 }
