@@ -5,6 +5,9 @@ Rust library, thin CLI and CI checks. **ST.0** establishes the `tho` command,
 project identity and engineering principles. The stages below describe the
 evidence needed to decide what to build next.
 
+**Current focus** — [Use `tho` from question to verdict](#tui--follow-an-investigation-from-question-to-verdict).
+Prioritize that experience before adding new research features.
+
 ## ST.1 · Trust one result
 
 Run one local investigation with a fixed plan. Detach, interrupt it and
@@ -542,10 +545,10 @@ Shallow Thought owns the orange computer. The Ministry website owns
 the MESS sunburst.
 
 **Prepare the artwork ([BRAND.1](https://github.com/mess-hq/ShallowThought/issues/68)).**
-Start alongside TUI.1. Publish one set of five poses, a compact mark
-and portable terminal artwork. Reserve the magnifier for live work and
-the question slip for review. A stamp can accompany a rejection. The
-“IT DEPENDS” receipt belongs only on a genuinely unresolved question.
+Maintain one set of five poses, a compact mark and portable terminal
+artwork. Reserve the magnifier for live work and the question slip for
+review. A stamp can accompany a rejection. The “IT DEPENDS” receipt
+belongs only on a genuinely unresolved question.
 
 **Optional website adoption ([BRAND.2](https://github.com/mess-hq/mess-hq.github.io/issues/3)).**
 Use the reviewed idle export as a [visual reference](assets/brand/README.md#website-handoff)
@@ -557,36 +560,51 @@ reader still understand every state with the artwork hidden?
 
 ## TUI · Follow an investigation from question to verdict
 
-The [TUI workstream](https://github.com/mess-hq/ShallowThought/issues/67)
-brings the Ministry desk to `tho`. Both workstreams can proceed alongside
-ST.2j and ST.2k. Neither delays the first Sweep investigation in ST.2l.
+Let someone complete an investigation without a manual, a second
+terminal or help from the author. [TUI.1](https://github.com/mess-hq/ShallowThought/issues/69)
+shipped the welcome. The prompts that follow still ask for commands.
+Use the existing artwork. Keep one change in progress at a time and try
+it in the real terminal before starting the next. The
+[tracking issue](https://github.com/mess-hq/ShallowThought/issues/67)
+sets the order.
 
-**Start at the desk.** [TUI.1](https://github.com/mess-hq/ShallowThought/issues/69)
-makes the rich welcome the default when standard input and output are
-terminals and the display can fit it. Run `THO_UI=plain tho` to use the
-plain interface. Unsupported or small terminals fall back automatically.
-`NO_COLOR` removes color while keeping the layout. Redirected streams,
-scripts and JSON keep their existing behavior.
+Start with “How should I isolate coding agents in a controlled sandbox?”
+Open `tho` inside an unrelated checkout. A question like this needs no
+project files. The first decision is whether to send it for a plan.
+Approving an experiment is a separate decision.
 
-Once BRAND.1 and TUI.1 land, [TUI.2](https://github.com/mess-hq/ShallowThought/issues/70)
-brings private drafts, recent work and reopening by ID to the home screen.
+**Now · [TUI.2](https://github.com/mess-hq/ShallowThought/issues/70).**
+In TUI.2a, use an existing agent to go from a saved question to a
+readable planning preview and back without typing menu commands. Show
+what leaves the machine, who receives it, limits, possible charges and
+how to cancel. Keep the complete request available before confirmation.
+Only the existing fresh code can authorize planning.
 
-**Follow the work.** [TUI.3](https://github.com/mess-hq/ShallowThought/issues/71)
-shows recorded progress and lets observers detach and return to the same
-run. [TUI.4](https://github.com/mess-hq/ShallowThought/issues/72) leads
-with the verdict and decisive evidence. Keep verification, publication
-and the research outcome distinct.
+Try this path before tackling first-time setup in the same issue.
+With Codex installed and configured, offer its local default and a model
+picker. Avoid version and model transcription. Keep saving settings,
+sending the question and running an experiment separate.
 
-**Review a plan.** [TUI.5](https://github.com/mess-hq/ShallowThought/issues/73)
-can proceed alongside TUI.3 and TUI.4 once TUI.2 lands and the ST.2j
-review flow settles. Show critiques and evaluator holds. Preserve the
-existing prompts for sharing, spending and approval.
+**Then, in user order.** [TUI.5](https://github.com/mess-hq/ShallowThought/issues/73)
+explains the proposed plan, any hold and the next permitted action.
+[TUI.3](https://github.com/mess-hq/ShallowThought/issues/71) follows real
+work and lets the user return from recent items without copying IDs.
+[TUI.4](https://github.com/mess-hq/ShallowThought/issues/72) leads with the
+finding, decisive evidence and remaining uncertainty.
 
-**Verify the full workflow ([TUI.6](https://github.com/mess-hq/ShallowThought/issues/74)).**
-After TUI.2 through TUI.5, exercise the default and `THO_UI=plain` on
-Linux and macOS. Check terminal recovery, consent, saved evidence and
-scripted output in both modes. Record any regressions and how to
-reproduce them.
+**Interaction.** Follow Sweep's visible focus and contextual key hints.
+Redraw in place. Use arrows to move, Enter to select and Esc to go back.
+Keep blank Enter safe at confirmation. Use compact layouts on small
+terminals and preserve navigation with `NO_COLOR`. Retain `THO_UI=plain`
+during migration for diagnostics. Keep a minimal fallback for terminals
+that cannot support interaction. Preserve scripts, redirection and JSON.
+
+**Acceptance · [TUI.6](https://github.com/mess-hq/ShallowThought/issues/74).**
+Try first use without coaching on macOS and Linux. Verify one supported
+investigation through to its finding with offline fixtures. If the
+isolation question stops at a plan or a hold, show exactly why. A plan
+alone cannot demonstrate the full journey. Record the first point of
+confusion and fix it before expanding the feature set.
 
 ## Later · Forge
 
