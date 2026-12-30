@@ -3,6 +3,32 @@
 
 use super::*;
 
+struct Pause<'a> {
+    ms: &'a AtomicU64,
+    started: bool,
+}
+
+impl Collect for Pause<'_> {
+    fn scan(&self, _: &[u8], local: Local<'_>) -> Scan {
+        assert_eq!(local.stop(), None);
+        assert!(setup().scan_ms < setup().total_ms);
+        self.ms.store(setup().scan_ms, Ordering::SeqCst);
+        let status = local.stop();
+        assert_eq!(status, Some(Status::Timeout));
+        let timeout = status.unwrap();
+
+        if self.started {
+            Scan::Settled(Capture {
+                status: timeout,
+                stdout: b"partial".to_vec(),
+                stderr: Vec::new(),
+            })
+        } else {
+            Scan::Unstarted(timeout)
+        }
+    }
+}
+
 fn cpu_then_wall(row: &mut go::Row, justified: bool) {
     if row.input_sha256.is_none() {
         return;
@@ -74,32 +100,6 @@ fn cleanup_crossing_the_wall_limit_preserves_the_earlier_cpu_intervention() {
         let read = Review::load(copy.path(), &lab.proposal).unwrap();
         assert_eq!(report, read.experiment_evidence(copy.path(), false));
         assert!(claim_experiment(&lock, consent).is_err());
-    }
-}
-
-struct Pause<'a> {
-    ms: &'a AtomicU64,
-    started: bool,
-}
-
-impl Collect for Pause<'_> {
-    fn scan(&self, _: &[u8], local: Local<'_>) -> Scan {
-        assert_eq!(local.stop(), None);
-        assert!(setup().scan_ms < setup().total_ms);
-        self.ms.store(setup().scan_ms, Ordering::SeqCst);
-        let status = local.stop();
-        assert_eq!(status, Some(Status::Timeout));
-        let timeout = status.unwrap();
-
-        if self.started {
-            Scan::Settled(Capture {
-                status: timeout,
-                stdout: b"partial".to_vec(),
-                stderr: Vec::new(),
-            })
-        } else {
-            Scan::Unstarted(timeout)
-        }
     }
 }
 

@@ -150,7 +150,7 @@ fn a_missing_qualification_receipt_still_requires_a_verified_execution() {
     let home = walkthrough();
     let (_lock, consent, job) = super::super::failures::ready(&home);
     let mut guard = Interrupted {
-        clock: &AtomicU64::new(0),
+        clock: job.clock(),
         claim: consent.id(),
         fault: Fault::None,
         closed: false,
@@ -160,6 +160,9 @@ fn a_missing_qualification_receipt_still_requires_a_verified_execution() {
     let mut state = reopen(&home.lab.home, &home.trust.preparation, consent.id())
         .unwrap()
         .state;
+    let interval = state.intents[0].interval.as_ref().unwrap();
+    assert_eq!((interval.start_us, interval.checkpoint_us), (0, Some(2000)));
+    assert!(interval.receipt_us.is_none());
     let valid = state.intents[0].progress.clone().unwrap();
     let step = &valid.steps[0];
     assert!(!step.started && step.executed_sha256.is_some());
