@@ -14,6 +14,8 @@ fn voluntary_review_is_available_and_also_invalidates_an_older_preview() {
     voluntary.accept(&lab.home).unwrap();
     assert!(claim_experiment(&lock, before).is_err());
     assert!(grant(&home).is_ok());
+    let repeated = Inspection::open(&lab.home, &lab.read()).err().unwrap();
+    assert!(repeated.starts_with("Already reviewed"));
 }
 
 #[test]
@@ -106,7 +108,8 @@ fn changed_setup_clock_boundary_or_rehashed_claim_cannot_open_the_slot() {
     assert!(claim(setup(), Signals::default(), |_| Err("missing")).is_err());
     let mut changed = json!(consent);
     changed["terms"]["reviewed"] = Value::Null;
-    let altered: experiment::Confirmation = serde_json::from_value(changed).unwrap();
+    let mut altered: experiment::Confirmation = serde_json::from_value(changed).unwrap();
+    altered.rehash();
     assert!(claim_experiment(&lock, altered).is_err());
     assert!(experiment::Job::admit(&lock, consent.clone(), "owner").is_err());
     assert_eq!(home.lab.saved(), before);
@@ -117,6 +120,16 @@ fn changed_setup_clock_boundary_or_rehashed_claim_cannot_open_the_slot() {
     job.execute(&scans, &mut Guard::default()).unwrap();
     assert_eq!(scans.calls.get(), 0);
     assert!(claim_experiment(&lock, consent).is_err());
+    assert!(idle(&home.lab.db()).unwrap());
+
+    // A disappearing collector is not a crash, and has no pending intent.
+    let next = grant(&home).unwrap();
+    let job = claim_experiment(&lock, next.clone()).unwrap();
+    job.run().unwrap();
+    let summary = home.lab.read().experiment_evidence(&home.lab.home, false);
+    assert!(summary.contains("CollectorUnavailable"));
+    assert!(!summary.contains("OwnerLost"));
+    assert!(claim_experiment(&lock, next).is_err());
     assert!(idle(&home.lab.db()).unwrap());
 }
 

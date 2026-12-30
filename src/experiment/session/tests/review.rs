@@ -78,7 +78,7 @@ fn a_queued_correct_code_a_late_yes_and_a_reused_code_approve_nothing() {
         "q",
     ]);
     assert!(text.contains(
-        "Only ask, change, request, perspectives, prepare and validate checks can send text to agents."
+        "Only ask, change, request, perspectives, prepare, evaluator correct and validate checks can send text to agents."
     ));
     assert!(text.contains("validate checks  Check duplicate claims locally"));
     assert!(text.contains("evaluator [N] validation  Private answers"));

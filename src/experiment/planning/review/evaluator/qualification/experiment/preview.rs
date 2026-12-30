@@ -14,10 +14,12 @@ pub(in crate::experiment) struct Inspection {
 
 impl Inspection {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
-        Self::prepare(home, review).map_err(refusal)
+        Self::prepare(home, review).map_err(refusal)?.ok_or_else(|| {
+            "Already reviewed. Type experiment evidence for the decision or experiment run for a separate preview.".into()
+        })
     }
 
-    fn prepare(home: &Path, review: &Review) -> Result<Self> {
+    fn prepare(home: &Path, review: &Review) -> Result<Option<Self>> {
         let mut db = planning::open(home)?;
         let tx = db.transaction()?;
         let tested = Tested::current(&tx, review)?;
@@ -26,7 +28,11 @@ impl Inspection {
             Tested::current(&tx, &current)? == tested,
             "tested draft changed",
         )?;
-        let saved = History::read(&tx)?.approval(&tested);
+
+        if History::read(&tx)?.approval(&tested).is_some() {
+            return Ok(None);
+        }
+
         let source = tested.source(review)?;
 
         let status = if tested.basis.evaluator_review_required {
@@ -50,16 +56,11 @@ impl Inspection {
             review.evaluator(None, Part::References)
         );
 
-        ensure(
-            saved.is_none(),
-            "already reviewed. Type experiment evidence for the recorded decision",
-        )?;
-
-        Ok(Self {
+        Ok(Some(Self {
             tested,
             summary,
             details,
-        })
+        }))
     }
 
     pub fn accept(self, home: &Path) -> std::result::Result<String, String> {
@@ -178,6 +179,11 @@ pub(crate) struct Confirmation {
 impl Confirmation {
     pub(in crate::experiment) fn id(&self) -> &str {
         &self.terms.id
+    }
+
+    #[cfg(test)]
+    pub(in super::super::super) fn rehash(&mut self) {
+        self.sha256 = hash(&self.terms).unwrap();
     }
 
     pub(super) fn verify(&self) -> Result<()> {

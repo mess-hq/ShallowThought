@@ -113,20 +113,40 @@ impl Job {
 
     fn start(&self) -> Result<()> {
         let terms = &self.terms;
-        let collector = Collector::open(self.lock.dir())?;
+        let Ok(collector) = Collector::open(self.lock.dir()) else {
+            return self.before_start(Stop::CollectorUnavailable);
+        };
+
+        if collector.setup != terms.setup {
+            return self.before_start(Stop::CollectorUnavailable);
+        }
+
         ensure(
-            terms.tested.mode == Mode::Isolated && collector.setup == terms.setup,
-            "collector changed",
+            terms.tested.mode == Mode::Isolated,
+            "simulation cannot launch",
         )?;
-        let mut runner = go::runner(
+        let Ok(mut runner) = go::runner(
             self.lock.dir(),
             &terms.id,
             &terms.tested.selection,
             terms.origin(),
             terms.setup.total_ms,
             &self.signals.cancelled,
-        )?;
+        ) else {
+            return self.before_start(Stop::InstallationChanged);
+        };
         self.execute(&collector, runner.as_mut())
+    }
+
+    /// A failed local check after admission spends the grant but has no
+    /// external effect. Record its actual cause before yielding the slot.
+    fn before_start(&self, reason: Stop) -> Result<()> {
+        self.update(|run| {
+            ensure(run.attempts.is_empty(), "a dispatch may have started")?;
+            run.stop.get_or_insert(reason);
+            run.settled_ms = Some(self.signals.now());
+            Ok(())
+        })
     }
 
     pub fn cancel(&self) -> std::result::Result<(), Error> {

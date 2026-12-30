@@ -236,7 +236,10 @@ evaluator preparations. Format 8 tracks the active preparation separately
 so losing its row cannot free the slot. A busy format 7 home can still
 settle its attempt before upgrading. Format 9 keeps a qualification hold
 visible to a successor after service loss. Protocol 18 and older owners
-refuse a format 9 home. Run formats are unchanged.
+refuse a format 9 home. Protocol 20 adds correction requests and experiment
+confirmations. The first evaluator acceptance or experiment reservation
+advances the journal to format 10, which protocol 19 owners refuse. Run
+formats are unchanged.
 New proposals use planning record v2 and new review events
 use v2. Original planning and review v1 bytes and identities still replay.
 Old `codex-planning-v1` and `codex-review-change-v1` grants have no reviewer

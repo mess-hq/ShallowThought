@@ -65,16 +65,6 @@ impl Tested {
         #[cfg(test)]
         let accepted = accepted || mode == Mode::Simulated;
 
-        let [finding] = reading
-            .result
-            .as_ref()
-            .ok_or_else(incomplete)?
-            .findings
-            .as_slice()
-        else {
-            return Err(incomplete());
-        };
-
         let assigned = review
             .preparations
             .assignments
@@ -84,11 +74,7 @@ impl Tested {
         if !accepted
             || terms.assignment_id.as_ref() != Some(&assigned.id)
             || state.held()
-            || finding.judgments.len() != 17
-            || !finding
-                .judgments
-                .values()
-                .all(|j| *j == controls::Judgment::Matched)
+            || !reading.all_matched()
         {
             return Err(incomplete());
         }

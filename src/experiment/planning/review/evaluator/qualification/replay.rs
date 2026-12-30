@@ -20,6 +20,13 @@ pub(in super::super) struct Reading {
 }
 
 impl Reading {
+    pub(super) fn all_matched(&self) -> bool {
+        self.result.as_ref().is_some_and(|result| {
+            matches!(result.findings.as_slice(), [finding] if finding.judgments.len() == 17
+                && finding.judgments.values().all(|j| *j == controls::Judgment::Matched))
+        })
+    }
+
     #[cfg(test)]
     pub fn report(&self) -> String {
         let terms = &self.state.consent.terms;

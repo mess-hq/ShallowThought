@@ -112,6 +112,7 @@ pub(super) enum Stop {
     Expired,
     Retired,
     InstallationChanged,
+    CollectorUnavailable,
     LostCollector,
     LostGuard,
     Rejected {

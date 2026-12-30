@@ -159,25 +159,25 @@ impl Reading {
             lines.push(format!("Replay · bundle v2 SHA-256 {bundle_sha256}"));
         }
 
-        let next = if state.end.is_none() {
+        lines.push(self.next_step().into());
+        lines.join("\n")
+    }
+
+    fn next_step(&self) -> &'static str {
+        let state = &self.state;
+        if state.end.is_none() {
             "Slot held · reload evaluator checks for progress. If the owner was lost, preserve the evidence and reconcile before any further work."
         } else if state.held() {
             "Slot held · preserve the private evidence and reconcile ownership. No retry."
         } else if !self.current {
             "No current result. Inspect the current approval and assignment before a new decision."
-        } else if !self.result.as_ref().is_some_and(|result| {
-            matches!(result.findings.as_slice(), [finding] if finding.judgments.len() == 17
-                && finding.judgments.values().all(|j| *j == Judgment::Matched))
-        }) {
+        } else if !self.all_matched() {
             "Not all checks matched. Type evaluator correct to revise the program, or withdraw before changing the design."
-        } else if terms.basis.evaluator_review_required {
+        } else if state.consent.terms.basis.evaluator_review_required {
             "The plan requires evaluator review. Type evaluator review to inspect the tested bytes, then experiment run for a separate preview."
         } else {
             "Evaluator review optional. Type evaluator review to inspect the tested bytes or experiment run for a separate preview."
-        };
-
-        lines.push(next.into());
-        lines.join("\n")
+        }
     }
 
     fn unpublished(&self, lines: &mut Vec<String>, prefix: &str) {
