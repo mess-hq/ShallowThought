@@ -258,7 +258,7 @@ class Examples(Case):
         # The Rust owner test submits this precise answer without a Go process.
         message = evidence["preparation"]["attempt"]["completion"]["message"]["Ok"]
         self.assertEqual(json.loads(message)["answer"],
-                         json.loads((HERE / "evaluator-92/sweep-v2.json").read_bytes()))
+                         json.loads((HERE / "evaluator-92/sweep-observed.json").read_bytes()))
         raw = canonical(evidence["request"])
         self.assertEqual(len(raw), 18296)
         self.assertEqual(sha(raw), "db61f91f7eaefc85d9a8b4ea152aa280536cd9755a0f361511cc9532cef58e8f")
@@ -558,7 +558,7 @@ class Examples(Case):
                  "sweep": "0838e899f27f57f4cbb07d16b8999e85a63f63a928ab588a014add1bb17a3e86"}
         # The unrelated starter project has a field named "baseline".
         binary = BINARY.read_bytes().replace(b'"baseline": "baseline.go"', b'')
-        ordinary = json.loads((HERE / "evaluator-92/sweep-v2.json").read_bytes())
+        ordinary = json.loads((HERE / "evaluator-92/sweep-observed.json").read_bytes())
         self.assertNotIn(ordinary["source"].encode(), binary)
         self.assertNotIn(sha(ordinary["source"].encode()).encode(), binary)
         for data in (binary, canonical(request), *screens):

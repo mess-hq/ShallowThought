@@ -3,7 +3,7 @@
 //! An independent head protects a missing tail even after the slot is free.
 
 use super::*;
-use crate::experiment::session::drafts::EXPERIMENT_FORMAT;
+use crate::experiment::session::drafts::{EXPERIMENT_FORMAT, PAIRED_FORMAT};
 use rusqlite::Transaction;
 
 const LIMIT: usize = 4 * 1024 * 1024;
@@ -23,6 +23,11 @@ pub(super) enum Entry {
 }
 
 impl Entry {
+    fn paired_format(&self) -> bool {
+        self.tested().poll_plan.is_some()
+            || matches!(self,Self::Experiment(run) if run.grant.terms.purpose!="user-space-pairs-v1")
+    }
+
     fn id(&self) -> &str {
         match self {
             Self::Reviewed { tested, .. } => &tested.qualification,
@@ -85,6 +90,7 @@ impl History {
              FROM experiment_events ORDER BY seq",
         )?;
         let mut rows = rows.query([LIMIT as i64])?;
+        let format: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
 
         while let Some(row) = rows.next()? {
             let body: Vec<u8> = row.get(3)?;
@@ -92,6 +98,7 @@ impl History {
             let link: Link = serde_json::from_slice(&body)?;
             ensure(
                 history.active().is_none()
+                    && (!link.entry.paired_format() || format >= PAIRED_FORMAT)
                     && history.links.len() as i64 + 1 == row.get::<_, i64>(0)?
                     && digest(&body) == sha
                     && serde_json::to_vec(&link)? == body
@@ -139,6 +146,10 @@ impl History {
 
         if !installed(tx)? {
             create(tx)?;
+        }
+
+        if entry.paired_format() {
+            tx.pragma_update(None, "user_version", PAIRED_FORMAT)?;
         }
 
         let link = Link {
@@ -207,7 +218,7 @@ pub(super) fn installed(db: &Connection) -> Result<bool> {
     )?;
     match (version, tables) {
         (v, 0) if v < EXPERIMENT_FORMAT => Ok(false),
-        (EXPERIMENT_FORMAT, 2) => Ok(true),
+        (EXPERIMENT_FORMAT | PAIRED_FORMAT, 2) => Ok(true),
         _ => Err(Failure::Experiment("incomplete experiment journal")),
     }
 }

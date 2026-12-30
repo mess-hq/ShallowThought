@@ -24,13 +24,13 @@ use serde_json::value::RawValue;
 
 const ANSWER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/examples/planning/evaluator-92/sweep-v2.json"
+    "/examples/planning/evaluator-92/sweep-observed.json"
 ));
 const CASES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/examples/evaluator-controls/sweep/withheld/cases.json"
 ));
-const SOURCE: &str = "c2fd0175e453e9acbbb0c5ce51f4ddbaa157dee51a90a02bf863066ac7645e7e";
+const SOURCE: &str = "528066adeef5f89c07cc288bd0b6ea5c9310544a4250ce0959ae7a17a4efd7eb";
 
 fn walkthrough() -> Home {
     walkthrough_with_review(true)
@@ -116,6 +116,7 @@ type Change<'a> = dyn Fn(&mut go::Row) -> go::Result<()> + 'a;
 
 #[derive(Default)]
 struct Synthetic<'a> {
+    poll: bool,
     clock: Option<&'a std::sync::atomic::AtomicU64>,
     origin: Option<go::Origin>,
     claim: String,
@@ -136,17 +137,34 @@ impl go::Runner for Synthetic<'_> {
         checkpoint: &mut dyn FnMut(&go::Row) -> go::Result<()>,
     ) -> go::Result<go::Row> {
         assert!(!self.closed && self.attempts.insert(r.attempt.into()));
-        assert_eq!(r.source_sha256, SOURCE);
+
+        let source = if self.poll {
+            supervision::poll::SOURCE
+        } else {
+            SOURCE
+        };
+
+        assert_eq!(r.source_sha256, source);
 
         let stdout = if let Some(sha) = r.input_sha256 {
             assert_eq!(digest(payload.as_bytes()), sha);
             assert!(self.inputs.insert(payload.into()));
             assert_eq!(r.artifact, Some(artifact().as_str()));
-            double::sweep::response(sha, self.replace)
+            if self.poll {
+                supervision::poll::matching_case(payload)
+            } else {
+                double::sweep::response(sha, self.replace)
+            }
         } else {
-            let answer: Value = serde_json::from_str(ANSWER).unwrap();
             assert_eq!(self.attempts.len(), 1);
-            assert_eq!(payload, answer["source"].as_str().unwrap());
+
+            if self.poll {
+                assert_eq!(payload, supervision::poll::GO);
+            } else {
+                let answer: Value = serde_json::from_str(ANSWER).unwrap();
+                assert_eq!(payload, answer["source"].as_str().unwrap());
+            }
+
             assert!(r.artifact.is_none());
             vec![]
         };

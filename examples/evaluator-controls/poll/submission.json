@@ -1,0 +1,125 @@
+{
+  "kind": "evaluator",
+  "checks": "Classify one shorter-poll block.",
+  "can_answer": "Whether the twelve valid pairs meet both thresholds with agreement by order on this host.",
+  "inputs": [
+    {
+      "name": "version",
+      "unit": "integer",
+      "description": "Input version 1."
+    },
+    {
+      "name": "cap",
+      "unit": "µs",
+      "description": "One selected ceiling, 10 or 25."
+    },
+    {
+      "name": "expected",
+      "unit": "bytes",
+      "description": "Independent allocated total."
+    },
+    {
+      "name": "observations",
+      "unit": "array",
+      "description": "Two warm-ups and twelve ordered pairs."
+    },
+    {
+      "name": "id",
+      "unit": "identifier",
+      "description": "Position in this block."
+    },
+    {
+      "name": "poll",
+      "unit": "µs",
+      "description": "Actual build ceiling."
+    },
+    {
+      "name": "valid",
+      "unit": "boolean",
+      "description": "Owner checked the scan and summary."
+    },
+    {
+      "name": "bytes",
+      "unit": "bytes",
+      "description": "Unique allocation."
+    },
+    {
+      "name": "user",
+      "unit": "µs",
+      "description": "Child user CPU."
+    },
+    {
+      "name": "system",
+      "unit": "µs",
+      "description": "Child system CPU."
+    },
+    {
+      "name": "wall",
+      "unit": "µs",
+      "description": "Child elapsed time."
+    }
+  ],
+  "missing_data": "Block every check if the block is incomplete or any scan or warm-up is invalid.",
+  "coverage": [
+    {
+      "plan": "plan.comparisons[1].hold_fixed",
+      "by": {
+        "kind": "owner",
+        "duty": "Pin one revision, builds, Linux host, warm fixture, cache, workers and exact arguments."
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].measure",
+      "by": {
+        "kind": "owner",
+        "duty": "Capture child CPU and wall times in the scheduled order."
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].measure",
+      "by": {
+        "kind": "source",
+        "first": 34,
+        "last": 56
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].measure",
+      "by": {
+        "kind": "source",
+        "first": 83,
+        "last": 95
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].correctness",
+      "by": {
+        "kind": "owner",
+        "duty": "Check build provenance, safeguards, successful exit, empty diagnostics, summaries and reference walk."
+      }
+    },
+    {
+      "plan": "plan.comparisons[1].correctness",
+      "by": {
+        "kind": "source",
+        "first": 59,
+        "last": 82
+      }
+    },
+    {
+      "plan": "plan.stop",
+      "by": {
+        "kind": "source",
+        "first": 90,
+        "last": 95
+      }
+    },
+    {
+      "plan": "plan.stop",
+      "by": {
+        "kind": "owner",
+        "duty": "Select probes and stop on invalid, inconclusive, pass, exhausted budget or two misses. Never adopt automatically."
+      }
+    }
+  ]
+}

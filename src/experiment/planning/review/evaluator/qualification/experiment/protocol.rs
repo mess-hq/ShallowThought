@@ -89,6 +89,18 @@ struct Samples {
     other: u32,
 }
 
+impl Samples {
+    fn frames(&self, historical: bool) -> State {
+        match (self.polling, self.construction, self.mixed) {
+            // Only historical v1 grants used zero mixed as sufficient proof.
+            (Some(0), Some(0), Some(0)) if !historical => State::Blocked,
+            (Some(_), Some(_), Some(0)) => State::Holds,
+            (Some(_), Some(_), Some(_)) => State::Fails,
+            _ => State::Blocked,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Observations {
     version: u32,
@@ -180,7 +192,7 @@ impl Observations {
         Ok(text)
     }
 
-    pub fn corroborate(&self, output: &[u8]) -> Option<Answers> {
+    pub fn corroborate_for(&self, output: &[u8], historical: bool) -> Option<Answers> {
         let ids = self.observations.iter().map(|s| s.id.clone()).collect();
         let answers = controls::quantities(SWEEP.public.declaration, output, &ids).ok()?;
         let [tree, tree_control, wide_control, wide] = self.observations.as_slice() else {
@@ -190,8 +202,8 @@ impl Observations {
 
         (tuning.state == State::Blocked
             && tuning.observations == ids
-            && consistent(tree, tree_control, &answers)
-            && consistent(wide, wide_control, &answers))
+            && consistent(tree, tree_control, &answers, historical)
+            && consistent(wide, wide_control, &answers, historical))
         .then_some(answers)
     }
 }
@@ -218,7 +230,7 @@ where
     T::deserialize(input).map(Some)
 }
 
-fn consistent(sweep: &Scan, gdu: &Scan, answers: &Answers) -> bool {
+fn consistent(sweep: &Scan, gdu: &Scan, answers: &Answers, historical: bool) -> bool {
     let pair = BTreeSet::from([sweep.id.clone(), gdu.id.clone()]);
 
     let lookup = |name: &str| {
@@ -231,11 +243,7 @@ fn consistent(sweep: &Scan, gdu: &Scan, answers: &Answers) -> bool {
         return false;
     };
 
-    let frames = if sweep.samples.0.mixed == Some(0) {
-        State::Holds
-    } else {
-        State::Fails
-    };
+    let frames = sweep.samples.0.frames(historical);
 
     let user = sweep.user_us - gdu.user_us;
     let system = sweep.system_us - gdu.system_us;
@@ -262,4 +270,23 @@ fn consistent(sweep: &Scan, gdu: &Scan, answers: &Answers) -> bool {
                 .get(*name)
                 .is_some_and(|q| q.value == *value && q.unit == "us")
         })
+}
+
+#[test]
+fn no_relevant_frames_is_not_a_positive_separation() {
+    let labels = |polling, construction, mixed| Samples {
+        polling: Some(polling),
+        construction: Some(construction),
+        mixed: Some(mixed),
+        other: 9,
+    };
+    assert_eq!(labels(0, 0, 0).frames(false), State::Blocked);
+    assert_eq!(labels(0, 0, 0).frames(true), State::Holds);
+    assert_eq!(labels(0, 0, 1).frames(false), State::Fails);
+    assert_eq!(labels(0, 2, 0).frames(false), State::Holds);
+    assert_eq!(labels(2, 2, 0).frames(false), State::Holds);
+    assert_eq!(labels(5, 2, 1).frames(false), State::Fails);
+    let mut missing = labels(2, 2, 0);
+    missing.construction = None;
+    assert_eq!(missing.frames(false), State::Blocked);
 }

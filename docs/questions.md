@@ -703,9 +703,9 @@ Add a number to read an earlier one, as in `evaluator 1 source`.
 
 The author receives the saved brief, selected excerpts, approved plan with
 its corrections, the methodology review's limits and fixed instructions.
-Only two exact plans have reviewed interfaces today. For Sweep #92 or list
-reversal the v2 request also includes the matching public declaration and
-guide. You supply no schema. Other plans keep the generic v1 request.
+For the Sweep #92 profiling and [shorter-poll](../examples/sweep-92/poll/)
+plans and list reversal, the v2 request also includes the matching
+public declaration and guide. You supply no schema. Other plans keep the generic v1 request.
 A recognized plan with an invalid interface stops before confirmation.
 Neither request includes private notes, discussion, other agents' answers,
 unselected files, the checkout, withheld cases or their answers.
@@ -778,9 +778,12 @@ can remove the match.
 
 In plan review or `tho --review proposal-…`, type **`assign checks`** once
 for the current draft. Maintainers review the plan, public interface
-and independent cases together. With the [one-time local setup](../examples/planning/evaluator-92/#assign-the-cases)
-in place, `tho` checks the catalog and records exactly which suite applies.
-You choose no cases, compare no digests and enter no confirmation code.
+and independent cases together. The [one-time local setup](../examples/planning/evaluator-92/#assign-the-cases)
+uses catalog v1 for profiling and reversal. The [shorter-poll seed](../examples/sweep-92/poll/)
+uses catalog v2. To stage that package manually for an existing approved
+poll draft, use `python3 -IB examples/evaluator-controls/catalog.py "$THO_HOME" --version 2`.
+The release selects the matching catalog and records exactly which suite
+applies. You choose no cases and enter no confirmation code.
 
 ```text
 › assign checks
@@ -861,8 +864,12 @@ No grant · 0 starts
 No reviewed boundary report in this private home. Keep execution on hold.
 ```
 
-**Real admission is closed.** The [Linux ARM64 installation](../examples/isolated-runner/qualification.md)
-still needs independent evidence for four checks. The private `THO_HOME`
+For the [paired comparison](../examples/sweep-92/poll/), the assignment
+instead names catalog v2, five public checks and 17 separate cases.
+Its declared output needs 1,158 B. Profiling evidence cannot satisfy it.
+
+**Admission is specific to the executable.** Each [Linux ARM64 installation](../examples/isolated-runner/qualification.md)
+needs independent evidence for four checks. The private `THO_HOME`
 on that target owns the only working journal. A copied database is for
 offline inspection. Approval, assignment, a preflight and even a full
 match in the [simulation](providers.md#simulate-qualification-offline)
@@ -926,8 +933,8 @@ current decision, submission, assignment and latest qualification.
 The supported runner requires all 17 independent synthetic cases to
 match and cleanup to be settled. Read the plan and references with **I**.
 **Enter** leaves the decision open. The code records local acceptance
-of these tested bytes only. If the brief or approval requested human
-review this step is mandatory. Otherwise it is voluntary. A newer
+of these tested bytes only. Human review is mandatory for shorter polls
+and whenever the brief or approval requests it. Otherwise it is voluntary. A newer
 qualification requires a new review even when the source stayed the same.
 
 ### Supervise one comparison
@@ -935,8 +942,10 @@ qualification requires a new review even when the source stayed the same.
 **Real work remains on hold.** The [fixed observation](../examples/isolated-runner/qualification.md),
 its independent review, an approved installation and a separate successful
 evaluator qualification must come first. A prepared release grants none
-of them. The [collector protocol](collection.md) explains the trusted
-local adapter, its limits and the evidence retained.
+of them. The [collector protocols](collection.md) describe the two plans.
+Use the [shorter-poll procedure](../examples/sweep-92/poll/) to compare
+50 µs with 10 and 25 µs. Its trusted collector is part of the release.
+User-space profiling answers a different question.
 
 * **`experiment run`** previews the exact reviewed Sweep #92 comparison
   on its Linux ARM64 installation. Inspect the build and fixture digests,

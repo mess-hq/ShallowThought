@@ -5,6 +5,7 @@ mod collector;
 mod evidence;
 mod job;
 mod journal;
+pub(in super::super) mod poll;
 mod preview;
 mod protocol;
 mod tested;
@@ -21,6 +22,7 @@ use super::{
     go, hash, planning, replay, storage, store,
 };
 use crate::experiment::planning::{hex, invalid, review::slot_free};
+use collector::Plan;
 pub(in super::super) use collector::Setup;
 #[cfg(test)]
 pub(in super::super) use collector::{Collect, Scan};

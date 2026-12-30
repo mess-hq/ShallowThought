@@ -5,9 +5,10 @@ mod checks;
 mod evidence;
 mod history;
 mod inspection;
+pub(super) mod paired;
 mod render;
 pub(super) mod research;
-mod selection;
+pub(super) mod selection;
 pub(super) mod synthesis;
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! One build and one trial. Only the live guard has the sealed binary.
+//! One build and up to two freshly isolated evaluations. Only the live guard has the sealed binary.
 //! Its last observation and its subsequent disposal are different facts.
 
 use super::*;

@@ -56,7 +56,7 @@ impl Run {
 
     pub fn guarded(&self) -> bool {
         self.attempts
-            .get(protocol::ORDER.len())
+            .get(self.grant.terms.setup.build_index())
             .is_some_and(|build| {
                 !matches!(
                     build.receipt.as_ref().map(|r| &r.outcome),
@@ -79,7 +79,13 @@ impl Run {
                 && terms.previous == *prior
                 && terms.reviewed == *approval
                 && self.admitted_us < terms.window_us()
-                && self.attempts.len() <= 6
+                && self.attempts.len()
+                    <= terms.order.len()
+                        + if self.tested().poll_plan.is_some() {
+                            3
+                        } else {
+                            2
+                        }
                 && self
                     .disposal
                     .as_ref()
@@ -120,6 +126,7 @@ pub(super) enum Stop {
     Retired,
     InstallationChanged,
     CollectorUnavailable,
+    InsufficientBudget,
     OwnerLost,
 }
 
@@ -167,7 +174,7 @@ pub(super) struct Receipt {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Outcome {
-    Scan(Collection),
+    Scan(Box<Collection>),
     Guarded,
     Unsent,
 }
@@ -196,6 +203,17 @@ pub(super) enum Cause {
 pub(super) struct Collection {
     pub started: bool,
     pub capture: Capture,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<poll::Measurement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recheck: Option<TreeCheck>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TreeCheck {
+    pub scan_end_us: u64,
+    pub matched: bool,
 }
 
 /// A transient reconstruction. A recorded path, artifact hash or old command
@@ -209,9 +227,25 @@ pub(super) enum Action {
 impl Action {
     pub fn intent(&self, run: &Run, index: usize, at_us: u64) -> Intent {
         let (suffix, payload_sha256) = match self {
-            Self::Collect(bytes) => (format!("scan-{}", index + 1), digest(bytes)),
+            Self::Collect(bytes) => {
+                let scan = if index > run.grant.terms.setup.build_index() {
+                    index - 1
+                } else {
+                    index + 1
+                };
+
+                (format!("scan-{scan}"), digest(bytes))
+            }
             Self::Build => ("1".into(), run.tested().draft.source_sha256.clone()),
-            Self::Evaluate { input, .. } => ("2".into(), digest(input.as_bytes())),
+            Self::Evaluate { input, .. } => {
+                let phase = if index == run.grant.terms.setup.build_index() + 1 {
+                    "2"
+                } else {
+                    "3"
+                };
+
+                (phase.into(), digest(input.as_bytes()))
+            }
         };
 
         Intent {
@@ -241,6 +275,7 @@ impl Action {
 
 struct Analysis {
     observations: Observations,
+    poll: poll::Progress,
     artifact: Option<String>,
     latest: u64,
     failure: Option<&'static str>,
@@ -255,10 +290,18 @@ impl Analysis {
             return Ok(None);
         }
 
-        Ok(Some(match index {
-            index @ 0..=3 => {
-                Action::Collect(protocol::request(run.id(), &run.grant.terms.setup, index)?)
+        let setup = match &run.grant.terms.setup {
+            Plan::Profile(setup) => setup,
+            Plan::Poll(plan) => {
+                return self
+                    .poll
+                    .action(plan, run.id(), index, self.artifact.as_ref())
+                    .map(Some);
             }
+        };
+
+        Ok(Some(match index {
+            index @ 0..=3 => Action::Collect(protocol::request(run.id(), setup, index)?),
             4 => Action::Build,
             5 => Action::Evaluate {
                 input: self.observations.input()?,

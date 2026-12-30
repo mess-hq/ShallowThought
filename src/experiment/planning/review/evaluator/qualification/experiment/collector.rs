@@ -77,19 +77,87 @@ impl Setup {
     }
 }
 
+// The untagged profile form preserves the exact v1 event representation.
+// The setup and qualification must independently identify the same plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(in super::super::super) enum Plan {
+    Profile(Box<Setup>),
+    Poll(Box<poll::Setup>),
+}
+
+impl From<Setup> for Plan {
+    fn from(setup: Setup) -> Self {
+        Self::Profile(Box::new(setup))
+    }
+}
+
+impl From<poll::Setup> for Plan {
+    fn from(setup: poll::Setup) -> Self {
+        Self::Poll(Box::new(setup))
+    }
+}
+
+impl Plan {
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Profile(setup) => setup.validate(),
+            Self::Poll(setup) => setup.validate(),
+        }
+    }
+
+    pub fn total_ms(&self) -> u64 {
+        match self {
+            Self::Profile(setup) => setup.total_ms,
+            Self::Poll(setup) => setup.total_ms,
+        }
+    }
+
+    pub fn scan_ms(&self) -> u64 {
+        match self {
+            Self::Profile(setup) => setup.scan_ms,
+            Self::Poll(setup) => setup.scan_ms,
+        }
+    }
+
+    pub fn build_index(&self) -> usize {
+        match self {
+            Self::Profile(_) => protocol::ORDER.len(),
+            Self::Poll(_) => poll::SCANS,
+        }
+    }
+
+    pub fn prefix(&self) -> &'static str {
+        match self {
+            Self::Profile(_) => "experiment-",
+            Self::Poll(_) => poll::PREFIX,
+        }
+    }
+}
+
 pub(in super::super::super) enum Scan {
     Unstarted(Status),
     Settled(Capture),
+    Measured(Capture, poll::Measurement),
     Unsettled(Capture),
 }
 
 pub(in super::super::super) trait Collect {
     fn scan(&self, request: &[u8], local: Local<'_>) -> Scan;
+
+    fn intact(&self) -> bool {
+        true
+    }
+}
+
+enum Backend {
+    Profile(Vec<u8>),
+    Poll(poll::Images),
 }
 
 pub(super) struct Collector {
-    pub setup: Setup,
-    image: Vec<u8>,
+    pub setup: Plan,
+    backend: Backend,
 }
 
 impl Collector {
@@ -102,35 +170,38 @@ impl Collector {
 
         let bytes = read(&home.join("collection.json"), 16 * 1024).map_err(|_| unavailable())?;
         let Object(setup) =
-            serde_json::from_slice::<Object<Setup>>(&bytes).map_err(|_| unavailable())?;
+            serde_json::from_slice::<Object<Plan>>(&bytes).map_err(|_| unavailable())?;
         setup.validate()?;
-        let image = read(&home.join("collector"), 64 * 1024 * 1024).map_err(|_| unavailable())?;
-        ensure(
-            image.starts_with(b"\x7fELF\x02\x01")
-                && image.get(18..20) == Some(&[183, 0])
-                && digest(&image) == setup.collector_sha256,
-            "collector image changed or unsupported",
-        )?;
-        Ok(Self { setup, image })
+
+        let backend = match &setup {
+            Plan::Poll(plan) => Backend::Poll(poll::Images::open(home, plan)?),
+            Plan::Profile(plan) => {
+                let image =
+                    read(&home.join("collector"), 64 * 1024 * 1024).map_err(|_| unavailable())?;
+                ensure(
+                    image.starts_with(b"\x7fELF\x02\x01")
+                        && image.get(18..20) == Some(&[183, 0])
+                        && digest(&image) == plan.collector_sha256,
+                    "collector image changed or unsupported",
+                )?;
+                Backend::Profile(image)
+            }
+        };
+
+        Ok(Self { setup, backend })
     }
 
-    fn launch(&self, request: &[u8], local: &Local<'_>) -> std::result::Result<Running, Status> {
+    fn launch(
+        image: &[u8],
+        request: &[u8],
+        local: &Local<'_>,
+    ) -> std::result::Result<Running, Status> {
         let scratch = private_dir(local.home())?;
         let mut input = tempfile::tempfile_in(local.home())?;
         input.write_all(request)?;
         input.rewind()?;
 
-        // Execute a private snapshot of the exact approved image. Replacing
-        // the operator's file after admission cannot redirect this grant.
-        let path = local.home().join("collector");
-        OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o500)
-            .open(&path)?
-            .write_all(&self.image)?;
-        let file = File::open(&path)?;
-        fs::remove_file(&path)?;
+        let file = snapshot(local.home(), image)?;
         let mut command = Command::new(format!("/proc/self/fd/{}", file.as_raw_fd()));
         command.env_clear().current_dir(scratch.path());
         local.launch_private(&mut command, scratch, input)
@@ -138,8 +209,24 @@ impl Collector {
 }
 
 impl Collect for Collector {
+    fn intact(&self) -> bool {
+        match (&self.setup, &self.backend) {
+            (Plan::Profile(_), Backend::Profile(_)) => true,
+            (Plan::Poll(setup), Backend::Poll(images)) => images.intact(setup),
+            _ => false,
+        }
+    }
+
     fn scan(&self, request: &[u8], mut local: Local<'_>) -> Scan {
-        let running = match self.launch(request, &local) {
+        let image = match (&self.setup, &self.backend) {
+            (Plan::Profile(_), Backend::Profile(image)) => image,
+            (Plan::Poll(setup), Backend::Poll(images)) => {
+                return images.scan(setup, request, local);
+            }
+            _ => return Scan::Unstarted(Status::Io("different collector".into())),
+        };
+
+        let running = match Self::launch(image, request, &local) {
             Ok(started) => started,
             Err(status) => return Scan::Unstarted(status),
         };
@@ -166,7 +253,22 @@ pub(super) fn scan_deadline(
         .then(|| start + Duration::from_micros(window.end - now))
 }
 
-fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+// Keep only a read-only descriptor to an unlinked, private image. Replacing
+// the operator's file after admission cannot redirect a launch.
+pub(super) fn snapshot(home: &Path, image: &[u8]) -> io::Result<File> {
+    let path = home.join("collector");
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o500)
+        .open(&path)?
+        .write_all(image)?;
+    let file = File::open(&path)?;
+    fs::remove_file(&path)?;
+    Ok(file)
+}
+
+pub(super) fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

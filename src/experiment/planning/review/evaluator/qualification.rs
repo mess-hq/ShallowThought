@@ -27,7 +27,7 @@ use crate::experiment::{
     execution::Mode,
     planning::{digest, hash, journal as planning, review::journal as events},
     process::{go, sample_time},
-    reviewed_controls::SWEEP,
+    reviewed_controls::{POLL, SWEEP},
     store,
 };
 
@@ -136,7 +136,11 @@ impl Association {
             return Err(Obstacle::Replaced);
         }
 
-        if record.inputs.binding.as_ref() != Some(&SWEEP.verified().map_err(|_| Obstacle::Invalid)?)
+        if !record
+            .inputs
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.executable())
         {
             return Err(Obstacle::Unsupported);
         }

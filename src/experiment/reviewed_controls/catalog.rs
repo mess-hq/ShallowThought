@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Identity, V1, digest};
+use super::{Identity, V1, V2, digest};
 use crate::experiment::{
     bundle,
     controls::{Format, Suite},
@@ -16,6 +16,15 @@ use crate::experiment::{
 pub(in crate::experiment) const FILE: &str = "checks-v1.json";
 pub(in crate::experiment) const LIMIT: usize = 128 * 1024;
 const PIN: &str = include_str!("catalog-v1.sha256");
+const POLL_PIN: &str = include_str!("catalog-v2.sha256");
+
+fn package(version: u32) -> Option<(&'static [super::Reviewed], &'static str)> {
+    match version {
+        1 => Some((V1, PIN.trim_end())),
+        2 => Some((V2, POLL_PIN.trim_end())),
+        _ => None,
+    }
+}
 
 /// The only way to obtain a suite for a saved submission. Keep the bytes
 /// that passed verification so a later file replacement has no effect.
@@ -25,17 +34,36 @@ pub(in crate::experiment) struct Catalog {
 }
 
 impl Catalog {
-    pub fn read(home: &Path) -> Option<Self> {
-        Self::verify(bundle::read(&home.join(FILE), LIMIT).ok()?)
+    pub fn read(home: &Path, identity: &Identity) -> Option<Self> {
+        let name = if identity.catalog_version() == 2 {
+            "checks-v2.json"
+        } else {
+            FILE
+        };
+
+        let catalog = Self::verify(bundle::read(&home.join(name), LIMIT).ok()?)?;
+        catalog.select(identity)?;
+        Some(catalog)
     }
 
     /// Never forward parser errors from withheld material to the terminal.
     pub fn verify(bytes: Vec<u8>) -> Option<Self> {
-        if bytes.len() > LIMIT || digest(&bytes) != PIN.trim_end() {
+        if bytes.len() > LIMIT {
+            return None;
+        }
+
+        let sha = digest(&bytes);
+
+        if sha != PIN.trim_end() && sha != POLL_PIN.trim_end() {
             return None;
         }
 
         let package: Package = serde_json::from_slice(&bytes).ok()?;
+
+        if sha != self::package(package.version)?.1 {
+            return None;
+        }
+
         let entries = package.validate()?;
         Some(Self { bytes, entries })
     }
@@ -56,7 +84,9 @@ struct Package {
 
 impl Package {
     fn validate(self) -> Option<Vec<Arc<Entry>>> {
-        if self.version != 1 || self.entries.len() != V1.len() || self.rule.is_empty() {
+        let (reviewed, _) = package(self.version)?;
+
+        if self.entries.len() != reviewed.len() || self.rule != "evaluator-controls-v3" {
             return None;
         }
 
@@ -68,7 +98,7 @@ impl Package {
         }
 
         // Equal lengths plus coverage excludes duplicate and missing entries.
-        if !V1.iter().all(|item| {
+        if !reviewed.iter().all(|item| {
             entries
                 .iter()
                 .any(|e| e.identity.plan_content_sha256 == item.plan_sha256)
@@ -94,7 +124,8 @@ struct Files {
 impl Files {
     fn verify(self, entry: usize, version: u32, rule: &str) -> Option<Entry> {
         let plan = digest(self.plan.as_bytes());
-        let reviewed = V1.iter().find(|r| r.plan_sha256 == plan)?;
+        let (registry, pin) = package(version)?;
+        let reviewed = registry.iter().find(|r| r.plan_sha256 == plan)?;
         let identity = reviewed.verified().ok()?;
 
         if self.declaration != reviewed.public.declaration
@@ -116,7 +147,7 @@ impl Files {
 
         let checks = Checks {
             catalog_version: version,
-            catalog_sha256: PIN.trim_end(),
+            catalog_sha256: pin,
             entry,
             suite_sha256: suite.sha256().ok()?,
             rule: rule.to_owned(),
@@ -174,8 +205,42 @@ pub(in crate::experiment) fn fixture() -> Vec<u8> {
 }
 
 #[cfg(test)]
+pub(in crate::experiment) fn poll_fixture() -> Vec<u8> {
+    let public = super::POLL.public;
+    serde_json::to_vec(&Package {
+        version: 2,
+        rule: "evaluator-controls-v3".into(),
+        entries: vec![Files {
+            format: public.format,
+            plan: include_str!("../../../examples/evaluator-controls/poll/plan.json").into(),
+            declaration: public.declaration.into(),
+            guide: public.guide.into(),
+            cases: include_str!("../../../examples/evaluator-controls/poll/withheld/cases.json")
+                .into(),
+        }],
+    })
+    .unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorter_polls_have_a_distinct_plan_catalog_and_complete_public_sizing() {
+        let id = super::super::POLL.verified().unwrap();
+        let poll = Catalog::verify(poll_fixture()).unwrap();
+        let entry = poll.select(&id).unwrap();
+        assert_eq!(entry.checks.catalog_version, 2);
+        assert_eq!(entry.checks.suite_sha256, super::super::POLL.suite_sha256);
+        assert_eq!(entry.checks.cases.len(), 17);
+        assert!(entry.reply_bytes.is_some_and(|n| n <= 4096));
+        assert!(Catalog::verify(fixture()).unwrap().select(&id).is_none());
+        assert!(
+            poll.select(&super::super::SWEEP.verified().unwrap())
+                .is_none()
+        );
+    }
 
     #[test]
     fn catalog_v1_matches_the_reviewed_file_and_suite_pins() {

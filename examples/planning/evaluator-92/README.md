@@ -230,9 +230,14 @@ The [approved installation procedure](../../isolated-runner/qualification.md)
 uses this same rehearsal to inspect and cancel after independent review.
 
 **SYNTHETIC · zero Go starts.** The [terminal test](../test_evaluator.py)
-checks that [this v2 reply](sweep-v2.json) equals the scripted author's.
-Its exact source SHA-256 is
-`c2fd0175e453e9acbbb0c5ce51f4ddbaa157dee51a90a02bf863066ac7645e7e`.
+checks the [current scripted reply](sweep-observed.json). Its source SHA-256
+is `528066adeef5f89c07cc288bd0b6ea5c9310544a4250ce0959ae7a17a4efd7eb`.
+It blocks a claim of distinguishability when there are no polling,
+construction or mixed samples. The [original reply](sweep-v2.json) with
+source SHA-256 `c2fd0175e453e9acbbb0c5ce51f4ddbaa157dee51a90a02bf863066ac7645e7e`
+remains historical. A match for that source covers only its assigned
+cases. The [shorter-poll comparison](../../sweep-92/poll/) uses a
+different plan, program and assignment.
 Neither pinned calibration program has that identity. The
 [injected runner test](../../../src/experiment/planning/review/evaluator/tests/qualification/released.rs)
 receives those actual source bytes and the 17 exact input strings.

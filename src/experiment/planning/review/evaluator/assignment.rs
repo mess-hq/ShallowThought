@@ -151,7 +151,7 @@ impl Review {
         let prior = self.preparations.assignments.get(target.number);
 
         let snapshot = if prior.is_none() {
-            Snapshot::read(home)
+            Snapshot::read(home, target.interface)
         } else {
             None
         };
@@ -201,12 +201,14 @@ impl Request<'_> {
 
         let absent = if self.intended.is_some() {
             CHANGED
+        } else if target.interface.catalog_version() == 2 {
+            "Reviewed catalog v2 missing or unusable. Install the reviewed checks-v2.json in the private home and retry assign checks"
         } else {
             MISSING
         };
 
         let snapshot = self.snapshot.ok_or_else(|| invalid(absent))?;
-        let decision = target.decision(&snapshot).ok_or_else(|| invalid(MISSING))?;
+        let decision = target.decision(&snapshot).ok_or_else(|| invalid(absent))?;
 
         if self.intended.as_ref() != Some(&decision.id) {
             return Err(invalid(CHANGED));

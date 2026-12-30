@@ -3,7 +3,7 @@
   "programs": [
     {
       "name": "corrected",
-      "sha256": "7ba76ce822e2e2a2272cbe4643a86c686f7338484664bd72700b2b38312f8e5d",
+      "sha256": "b807a8973eac81b813553d73fcc942678af4a919dabd5b6866c0606de95f1eae",
       "claim": "One matched pair per workload, then whether its labels separate polling from construction.",
       "coverage": [
         {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Pin builds, workers, host, permissions, filesystem, data, cache state and scope. Alternate the order."}},
@@ -15,7 +15,7 @@
     },
     {
       "name": "last_row_wins",
-      "sha256": "2b238b6540adc7f3730ca67196534233ab0ed3098457690c3aec1772b95c3b8f",
+      "sha256": "8811455ad78ac98ba8f771ecd3e4068931b324e2dc4342cb9dba1b59255365e8",
       "claim": "The latest scan per round and tool, then whether its labels separate polling from construction.",
       "coverage": [
         {"plan": "plan.comparisons[1].hold_fixed", "by": {"kind": "owner", "duty": "Pin builds, workers, host, permissions, filesystem, data, cache state and scope. Alternate the order."}},

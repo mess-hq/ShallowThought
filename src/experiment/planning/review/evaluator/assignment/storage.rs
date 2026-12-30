@@ -44,16 +44,25 @@ impl Assignments {
              WHERE l.proposal=? ORDER BY l.number",
         )?;
         let mut rows = query.query((journal::LIMIT as i64, review.id()))?;
-        let mut catalog = None;
+        let mut catalogs = BTreeMap::new();
 
         while let Some(row) = rows.next()? {
-            if catalog.is_none() {
-                let bytes = retained_bytes(db)?;
-                catalog = Some(Snapshot::verify(bytes).ok_or_else(damaged_catalog)?);
+            let number: i64 = row.get(0)?;
+            let index = usize::try_from(number)
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .ok_or_else(damaged)?;
+            let record = records.get(index).ok_or_else(damaged)?;
+            let target = Target::recorded(review, record).map_err(|_| damaged())?;
+            let version = target.interface.catalog_version();
+
+            if let std::collections::btree_map::Entry::Vacant(slot) = catalogs.entry(version) {
+                let bytes = retained_bytes(db, version)?.ok_or_else(damaged_catalog)?;
+                slot.insert(Snapshot::verify(bytes).ok_or_else(damaged_catalog)?);
             }
 
-            let stored = catalog.as_ref().ok_or_else(damaged)?;
-            let (number, verified) = verify(row, review, records, stored)?;
+            let stored = catalogs.get(&version).ok_or_else(damaged_catalog)?;
+            let verified = verify(row, number, &target, stored)?;
             self.verified.insert(number, verified);
         }
 
@@ -73,17 +82,10 @@ impl Assignments {
 
 fn verify(
     row: &Row<'_>,
-    review: &Review,
-    records: &[Record],
+    number: i64,
+    target: &Target<'_>,
     stored: &Snapshot,
-) -> Result<(i64, Verified), Error> {
-    let number: i64 = row.get(0)?;
-    let index = usize::try_from(number)
-        .ok()
-        .and_then(|n| n.checked_sub(1))
-        .ok_or_else(damaged)?;
-    let record = records.get(index).ok_or_else(damaged)?;
-    let target = Target::recorded(review, record).map_err(|_| damaged())?;
+) -> Result<Verified, Error> {
     let decision = target.decision(stored).ok_or_else(damaged)?;
 
     if number != target.number
@@ -100,7 +102,7 @@ fn verify(
         entry: entry.clone(),
         policy: POLICY_V1,
     };
-    Ok((number, verified))
+    Ok(verified)
 }
 
 fn installed(db: &Connection) -> Result<bool, Error> {
@@ -120,14 +122,15 @@ fn installed(db: &Connection) -> Result<bool, Error> {
 
 // A new proposal has no links yet. Enforce the same bound when it
 // compares its verified external bytes with a previous proposal's copy.
-fn retained_bytes(db: &Connection) -> Result<Vec<u8>, Error> {
+fn retained_bytes(db: &Connection, version: u32) -> Result<Option<Vec<u8>>, Error> {
     db.query_row(
-        "SELECT body FROM check_catalogs WHERE version=1 AND length(body)<=?",
-        [LIMIT as i64],
-        |row| row.get(0),
+        "SELECT CASE WHEN length(body)<=? THEN body END FROM check_catalogs WHERE version=?",
+        (LIMIT as i64, version),
+        |row| row.get::<_, Option<Vec<u8>>>(0),
     )
     .optional()?
-    .ok_or_else(damaged_catalog)
+    .map(|body| body.ok_or_else(damaged_catalog))
+    .transpose()
 }
 
 pub(super) fn insert(
@@ -156,11 +159,31 @@ pub(super) fn insert(
                 PRIMARY KEY(proposal,number)
              ) STRICT;",
         )?;
-        if tx.execute("INSERT INTO check_catalogs VALUES(1,?)", [&external.bytes])? != 1 {
-            return Err(damaged());
+    }
+
+    let version = target.interface.catalog_version();
+
+    if let Some(saved) = retained_bytes(tx, version)? {
+        if saved != external.bytes {
+            return Err(damaged_catalog());
         }
-    } else if retained_bytes(tx)? != external.bytes {
-        return Err(damaged_catalog());
+    } else {
+        // Adding a different version must never silently repair a missing snapshot.
+        let used: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM evaluator_assignments
+             WHERE CASE WHEN length(body) > ? THEN 1
+                  ELSE json_extract(CAST(body AS TEXT),'$.checks.catalog_version') IS ? END)",
+            (journal::LIMIT as i64, version),
+            |r| r.get(0),
+        )?;
+        if used
+            || tx.execute(
+                "INSERT INTO check_catalogs VALUES(?,?)",
+                (version, &external.bytes),
+            )? != 1
+        {
+            return Err(damaged_catalog());
+        }
     }
 
     let proposal = &target.basis.source.proposal;

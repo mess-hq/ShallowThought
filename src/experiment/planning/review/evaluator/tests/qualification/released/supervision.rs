@@ -10,6 +10,7 @@ mod authority;
 mod checkpoints;
 mod deadline;
 mod drain;
+pub(super) mod poll;
 mod stops;
 mod timing;
 

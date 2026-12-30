@@ -9,6 +9,7 @@ impl Run {
         let terms = &self.grant.terms;
         let mut result = Analysis {
             observations: Observations::empty(),
+            poll: poll::Progress::default(),
             artifact: None,
             latest: self.admitted_us,
             failure: None,
@@ -23,7 +24,8 @@ impl Run {
             ensure(
                 intent.id == expected.id
                     && intent.payload_sha256 == expected.payload_sha256
-                    && (result.latest..terms.window_us()).contains(&intent.at_us),
+                    && (result.latest..terms.window_us()).contains(&intent.at_us)
+                    && terms.enough(i, intent.at_us),
                 "unexpected dispatch",
             )?;
             result.latest = intent.at_us;
@@ -98,7 +100,7 @@ impl Checkpoint {
                     &tested.selection.candidate,
                     &pins,
                     action.request(intent, tested),
-                    run.grant.terms.setup.total_ms,
+                    run.grant.terms.setup.total_ms(),
                 )
                 .is_ok(),
                 "inconsistent guard checkpoint",
@@ -106,21 +108,25 @@ impl Checkpoint {
         }
 
         if let Action::Evaluate { .. } = action {
-            let build = &run
+            let mut previous = run
                 .attempts
-                .get(protocol::ORDER.len())
-                .and_then(|a| a.progress.as_deref())
-                .ok_or(Failure::Missing)?
-                .row;
-            let last = build.final_reading.as_ref().ok_or(Failure::Missing)?;
-            ensure(
-                build.tree != row.tree
-                    && build
-                        .since_us
-                        .checked_add(last.usage.wall_us)
-                        .is_some_and(|end| end <= row.since_us),
-                "overlap or reused scratch",
-            )?;
+                .iter()
+                .take_while(|prior| prior.id != intent.id)
+                .filter_map(|prior| prior.progress.as_deref())
+                .peekable();
+            ensure(previous.peek().is_some(), "missing build")?;
+            for phase in previous {
+                let prior = &phase.row;
+                let last = prior.final_reading.as_ref().ok_or(Failure::Missing)?;
+                ensure(
+                    prior.tree != row.tree
+                        && prior
+                            .since_us
+                            .checked_add(last.usage.wall_us)
+                            .is_some_and(|end| end <= row.since_us),
+                    "overlap or reused scratch",
+                )?;
+            }
         }
 
         Ok(())
@@ -158,10 +164,11 @@ impl Loss {
 }
 
 impl Analysis {
-    fn scan(&mut self, setup: &Setup, intent: &Intent, scan: &Collection) -> Result<()> {
+    fn scan(&mut self, setup: &Plan, intent: &Intent, scan: &Collection) -> Result<()> {
         let captured = &scan.capture;
         ensure(
-            captured.stdout.len() <= LIMIT
+            (scan.measurement.is_none() || (scan.started && matches!(setup, Plan::Poll(_))))
+                && captured.stdout.len() <= LIMIT
                 && captured.stderr.len() <= LIMIT
                 && (scan.started
                     || (captured.stdout.is_empty()
@@ -172,19 +179,37 @@ impl Analysis {
                         ))),
             "invalid collector receipt",
         )?;
+        let required = matches!(setup, Plan::Poll(_))
+            && scan.started
+            && captured.status == Status::Exit(0)
+            && self.poll.ends_block();
+        let end = scan
+            .recheck
+            .as_ref()
+            .map_or(self.latest, |check| check.scan_end_us);
+        ensure(
+            required == scan.recheck.is_some() && (intent.at_us..=self.latest).contains(&end),
+            "missing or backdated fixture check",
+        )?;
+        let elapsed = end - intent.at_us;
+
         self.failure = if !scan.started || captured.status != Status::Exit(0) {
             Some("collector failed or was stopped")
-        } else if self.latest - intent.at_us > setup.scan_ms * 1000 {
+        } else if elapsed > setup.scan_ms() * 1000 {
             Some("scan time exceeded")
+        } else if scan.recheck.as_ref().is_some_and(|check| !check.matched) {
+            Some("fixture drift after block")
         } else {
-            self.observations
-                .push(
-                    setup,
+            match setup {
+                Plan::Profile(plan) => self.observations.push(
+                    plan,
                     &intent.payload_sha256,
-                    (self.latest - intent.at_us) / 1000,
+                    elapsed / 1000,
                     &captured.stdout,
-                )
-                .err()
+                ),
+                Plan::Poll(plan) => self.poll.push(plan, &intent.payload_sha256, elapsed, scan),
+            }
+            .err()
         };
         Ok(())
     }
@@ -202,7 +227,7 @@ impl Analysis {
             &tested.selection.candidate,
             &pins,
             action.request(intent, tested),
-            run.grant.terms.setup.total_ms,
+            run.grant.terms.setup.total_ms(),
         )?;
         let record = Record::decode(&bytes).map_err(controls::Error::from)?;
 
@@ -210,8 +235,16 @@ impl Analysis {
             self.failure = Some("evaluator build or execution stopped");
         } else if matches!(action, Action::Build) {
             self.artifact = Some(record.artifact_sha256.clone().ok_or(Failure::Missing)?);
+        } else if let Plan::Poll(plan) = &run.grant.terms.setup {
+            match self.poll.accept(plan, &record.stdout) {
+                Ok(answers) => self.answers = answers,
+                Err(message) => self.failure = Some(message),
+            }
         } else {
-            self.answers = self.observations.corroborate(&record.stdout);
+            self.answers = self.observations.corroborate_for(
+                &record.stdout,
+                run.grant.terms.purpose == "user-space-pairs-v1",
+            );
 
             if self.answers.is_none() {
                 self.failure = Some("evaluator output disagrees with the observations or contract");

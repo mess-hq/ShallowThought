@@ -74,8 +74,8 @@ func main() {
 				{"wall_difference", *a.Wall - *b.Wall, "us"}, {"unattributed_cpu", u+s, "us"},
 			}
 		}
-		_, p := a.Samples["polling"]
-		_, c := a.Samples["construction"]
+		polling, p := a.Samples["polling"]
+		construction, c := a.Samples["construction"]
 		mixed, m := a.Samples["mixed"]
 		out = append(out,
 			check{w+"_pair_complete", state(ok, ok), ids, nil},
@@ -83,7 +83,7 @@ func main() {
 			check{w+"_safeguards_kept", state(ok, safe), ids, nil},
 			check{w+"_user_space_only", state(ok, user), ids, nil},
 			check{w+"_times_paired", state(paired, true), ids, times},
-			check{w+"_frames_distinguishable", state(paired && p && c && m, mixed == 0), ids, nil})
+			check{w+"_frames_distinguishable", state(paired && p && c && m && (polling > 0 || construction > 0 || mixed > 0), mixed == 0), ids, nil})
 	}
 	out = append(out, check{"tuning_justified", "blocked", all, nil})
 	json.NewEncoder(os.Stdout).Encode(map[string]any{"version": 1, "checks": out})

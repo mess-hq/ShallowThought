@@ -423,6 +423,8 @@ def emit(kind, **fields):
 
 def response(request, mode, model):
     role = request["role"]
+    if mode == "poll" and role != "select":
+        return {"version": 1, "answer": poll_answer(request)}
     if request["version"] == 3:
         return {"version": 1, "answer": page_assignment(request, mode)}
     if role == "select":

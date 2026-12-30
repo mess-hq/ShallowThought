@@ -61,6 +61,16 @@ pub(in crate::experiment::process::isolated::go) fn run() -> Result<String> {
 fn serve(lab: &measure::Lab<'_>, artifact: &mut Handle) -> Result<()> {
     let mut next = 1;
     loop {
+        // An optional second block can take longer than a single tool
+        // phase. Keep the sealed artifact only within the original grant.
+        if next == 3 && lab.start.purpose == Purpose::Poll {
+            let remaining = lab.start.since().map_or(0, |us| 300_000_000 - us);
+            lab.owner
+                .set_read_timeout(Some(std::time::Duration::from_micros(
+                    remaining.max(1_000_000),
+                )))?;
+        }
+
         let Some(phase) = channel::receive::<Option<Phase>>(lab.owner)? else {
             return Ok(());
         };

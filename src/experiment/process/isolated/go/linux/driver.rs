@@ -11,6 +11,7 @@ use crate::experiment::controls::Request;
 pub(super) enum Purpose {
     Qualification,
     Experiment { window_ms: u64 },
+    Poll,
     Cumulative,
     Observation,
 }
@@ -29,6 +30,7 @@ impl Start {
     pub fn phases(&self) -> usize {
         match self.purpose {
             Purpose::Experiment { .. } => 2,
+            Purpose::Poll => 3,
             Purpose::Qualification | Purpose::Cumulative | Purpose::Observation => 18,
         }
     }
@@ -36,6 +38,7 @@ impl Start {
     pub fn window_ms(&self) -> u64 {
         match self.purpose {
             Purpose::Experiment { window_ms } => window_ms,
+            Purpose::Poll => 300_000,
             _ => self.candidate.policy.outer_ms,
         }
     }
@@ -88,7 +91,10 @@ pub(in crate::experiment) fn runner<'a>(
     window_ms: u64,
     cancel: &'a AtomicBool,
 ) -> Result<Box<dyn Runner + 'a>> {
-    let (purpose, suffix) = if let Some(suffix) = claim.strip_prefix("experiment-") {
+    let (purpose, suffix) = if let Some(suffix) = claim.strip_prefix("experiment-poll-") {
+        ensure(window_ms == 300_000)?;
+        (Purpose::Poll, suffix)
+    } else if let Some(suffix) = claim.strip_prefix("experiment-") {
         ensure((1..=WINDOW_MS).contains(&window_ms))?;
         (Purpose::Experiment { window_ms }, suffix)
     } else {

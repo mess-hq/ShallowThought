@@ -56,15 +56,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 20 adds program corrections
-// and a distinct one-use experiment confirmation.
+// of a Request, Reply or Snapshot changes. Version 21 carries a second
+// experiment setup and distinguishes the two audited measurement rules.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
-        return 19;
+        return 20;
     }
 
-    20
+    21
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

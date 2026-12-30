@@ -50,9 +50,12 @@ checks the same decisions through both native protocols without a live call.
 
 From a supported, approved plan you can [correct an evaluator, review
 tested bytes and supervise one separately authorized comparison](docs/questions.md#review-and-correct-an-evaluator).
-The Linux ARM64 path remains closed pending the independently reviewed
-installation. The offline tests use injected observations and never
-run saved source.
+For [Sweep #92](examples/sweep-92/poll/), the owner can compare stock
+50 µs with 10 and 25 µs on a fixed warm tree. It checks each result,
+scores paired measurements and decides whether to release a second block.
+A new release needs its own Linux ARM64 installation evidence, evaluator
+qualification, human review and experiment grant. The tests inject
+observations and run no scanner or saved program.
 
 ## Start with a question
 

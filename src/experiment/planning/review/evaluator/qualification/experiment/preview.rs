@@ -38,7 +38,7 @@ impl Inspection {
 
         let source = tested.source(review)?;
 
-        let status = if tested.basis.evaluator_review_required {
+        let status = if tested.needs_review() {
             "Required"
         } else {
             "Voluntary"
@@ -100,7 +100,7 @@ pub(in super::super::super) struct Terms {
     pub previous: Option<String>,
     pub tested: Tested,
     pub reviewed: Option<String>,
-    pub setup: Setup,
+    pub setup: Plan,
     pub order: Vec<(String, String)>,
     pub issued_ms: u64,
     pub issued_tick: u64,
@@ -111,20 +111,27 @@ impl Terms {
         db: &Connection,
         history: &History,
         review: &Review,
-        setup: Setup,
+        setup: impl Into<Plan>,
         id: String,
         origin: go::Origin,
     ) -> Result<Self> {
         let tested = Tested::current(db, review)?;
         let reviewed = history.approval(&tested);
+        let setup = setup.into();
+
+        let (purpose, order) = match &setup {
+            Plan::Profile(_) => ("user-space-pairs-v2", order()),
+            Plan::Poll(plan) => (poll::PURPOSE, plan.order()?),
+        };
+
         let terms = Self {
-            purpose: "user-space-pairs-v1".into(),
+            purpose: purpose.into(),
             id,
             previous: history.tip(),
             tested,
             reviewed,
             setup,
-            order: order(),
+            order,
             issued_ms: origin.issued_ms,
             issued_tick: origin.issued_tick,
         };
@@ -134,24 +141,48 @@ impl Terms {
 
     fn check(&self) -> Result<()> {
         ensure(
-            !self.tested.basis.evaluator_review_required || self.reviewed.is_some(),
+            !self.tested.needs_review() || self.reviewed.is_some(),
             "this approval requires evaluator review",
         )?;
         self.setup.validate()?;
+
+        let consistent = match &self.setup {
+            Plan::Profile(_) => {
+                self.tested.poll_plan.is_none()
+                    && matches!(
+                        self.purpose.as_str(),
+                        "user-space-pairs-v1" | "user-space-pairs-v2"
+                    )
+                    && self.order == order()
+            }
+            Plan::Poll(plan) => {
+                self.tested.poll_plan.as_deref() == Some(super::super::POLL.plan_sha256)
+                    && self.purpose == poll::PURPOSE
+                    && plan.host_sha256 == self.tested.selection.candidate.instance_sha256
+                    && self.order == plan.order()?
+            }
+        };
+
         ensure(
-            self.purpose == "user-space-pairs-v1"
-                && self.order == order()
+            consistent
                 && self
                     .id
-                    .strip_prefix("experiment-")
+                    .strip_prefix(self.setup.prefix())
                     .is_some_and(|id| hex(id, 32))
-                && self.issued_ms.checked_add(self.setup.total_ms).is_some(),
+                && self.issued_ms.checked_add(self.setup.total_ms()).is_some(),
             "invalid experiment terms",
         )
     }
 
+    pub fn enough(&self, index: usize, at: u64) -> bool {
+        match &self.setup {
+            Plan::Profile(_) => true,
+            Plan::Poll(_) => self.window_us().saturating_sub(at) >= poll::reservation_us(index),
+        }
+    }
+
     pub fn until(&self) -> u64 {
-        self.issued_ms.saturating_add(self.setup.total_ms)
+        self.issued_ms.saturating_add(self.setup.total_ms())
     }
 
     pub fn origin(&self) -> go::Origin {
@@ -168,7 +199,7 @@ impl Terms {
     }
 
     pub fn window_us(&self) -> u64 {
-        self.setup.total_ms * 1000
+        self.setup.total_ms() * 1000
     }
 }
 
@@ -211,8 +242,7 @@ impl Preview {
         let tx = db.transaction()?;
         let tested = Tested::current(&tx, review)?;
         ensure(
-            !tested.basis.evaluator_review_required
-                || History::read(&tx)?.approval(&tested).is_some(),
+            !tested.needs_review() || History::read(&tx)?.approval(&tested).is_some(),
             "use evaluator review for this qualification first",
         )?;
         tx.commit()?;
@@ -235,7 +265,7 @@ impl Preview {
     pub(in super::super::super) fn freeze(
         home: &Path,
         review: &Review,
-        setup: Setup,
+        setup: impl Into<Plan>,
         signals: &Signals,
     ) -> Result<Self> {
         let mut db = planning::open(home)?;
@@ -248,7 +278,8 @@ impl Preview {
         slot_free(&tx)?;
         let history = History::read(&tx)?;
         let current = events::load(&tx, review.id())?;
-        let id = format!("experiment-{}", store::random_id(&tx)?);
+        let setup = setup.into();
+        let id = format!("{}{}", setup.prefix(), store::random_id(&tx)?);
         let terms = Terms::derive(
             &tx,
             &history,
@@ -292,7 +323,27 @@ fn order() -> Vec<(String, String)> {
 fn describe(terms: &Terms, sha: &str) -> Result<String> {
     let candidate = &terms.tested.selection.candidate;
     let review = terms.reviewed.as_deref().unwrap_or("optional · none");
-    let setup = &terms.setup;
+
+    let setup = match &terms.setup {
+        Plan::Profile(setup) => setup,
+        Plan::Poll(plan) => {
+            return Ok(format!(
+                "Experiment {} · shorter polls · SHA-256 {sha}\n{}\nHuman review {review}\n\
+                 Owner executable {} · {}\n{}\n{}\n\
+                 Whole budget {} ms from preview · expires at {} Unix ms. Cleanup may outlast it.\n\
+                 Keep raw captures privately. [I] Plan, source, limits and all terms   [Enter] Cancel",
+                terms.id,
+                terms.tested.describe(),
+                candidate.executable_sha256,
+                candidate.kernel,
+                plan.describe()?,
+                quote(&serde_json::to_string_pretty(plan)?),
+                plan.total_ms,
+                terms.until(),
+            ));
+        }
+    };
+
     Ok(format!(
         "Experiment {} · one comparison · SHA-256 {sha}\n{}\nHuman review {review}\n\
          Owner executable {} · {}\n\

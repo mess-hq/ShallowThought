@@ -2,17 +2,14 @@
 //! runner and the last wait. Each new effect has its own committed intent.
 
 mod guard;
+mod scan;
 
 use std::sync::{Arc, atomic::Ordering};
-use std::time::Instant;
 
 use super::*;
-use crate::experiment::{
-    process::{Capture, Local, Status},
-    service::HomeLock,
-};
-use collector::{Collect, Collector, Scan, scan_deadline};
-use evidence::{Action, Cause, Collection, Disposal, Intent, Loss, Outcome, Receipt, Stop};
+use crate::experiment::service::HomeLock;
+use collector::{Collect, Collector};
+use evidence::{Action, Cause, Disposal, Intent, Loss, Outcome, Receipt, Stop};
 use journal::Entry;
 use preview::Terms;
 
@@ -52,7 +49,7 @@ impl Job {
         lock: &Arc<HomeLock>,
         confirmed: Confirmation,
         owner: &str,
-        setup: Setup,
+        setup: impl Into<Plan>,
         signals: Signals,
         installation: super::super::Installation,
     ) -> Result<Self> {
@@ -147,7 +144,7 @@ impl Job {
             &terms.id,
             &terms.tested.selection,
             terms.origin(),
-            terms.setup.total_ms,
+            terms.setup.total_ms(),
             &self.signals.cancelled,
         ) else {
             return self.before_start(Stop::InstallationChanged);
@@ -252,6 +249,12 @@ impl Job {
             }
 
             let index = run.attempts.len();
+
+            if !self.terms.enough(index, at) {
+                run.stop = Some(Stop::InsufficientBudget);
+                return Ok(None);
+            }
+
             let intent = action.intent(run, index, at);
             run.attempts.push(intent.clone());
             Ok(Some((action, intent)))
@@ -289,48 +292,6 @@ impl Job {
             }
 
             run.settled_us = Some(now);
-            Ok(())
-        })
-    }
-
-    fn collect(&self, collector: &dyn Collect, intent: &Intent, bytes: &[u8]) -> Result<()> {
-        let end = (intent.at_us + self.terms.setup.scan_ms * 1000).min(self.terms.window_us());
-        let window = intent.at_us..end;
-        let expired = || !window.contains(&self.now());
-
-        let scan = if self.signals.cancelled.load(Ordering::Acquire) {
-            Scan::Unstarted(Status::Cancelled)
-        } else if let Some(until) = scan_deadline(&window, || self.now(), Instant::now) {
-            match Local::in_dir(
-                &self.signals.cancelled,
-                until,
-                self.lock.dir(),
-                std::ffi::OsStr::new(""),
-            ) {
-                Ok(local) => collector.scan(bytes, local.with_expiry(&expired)),
-                Err(error) => Scan::Unstarted(error.into()),
-            }
-        } else {
-            Scan::Unstarted(Status::Timeout)
-        };
-
-        let at_us = self.now();
-
-        let (started, capture) = match scan {
-            Scan::Settled(capture) => (true, capture),
-            Scan::Unstarted(reason) => (false, Capture::stopped(reason)),
-            Scan::Unsettled(partial) => {
-                self.loss(intent, Cause::LostCollector(partial), at_us)?;
-                return Err(Failure::Missing);
-            }
-        };
-
-        self.update(|run| {
-            let current = pending(run, intent)?;
-            current.receipt = Some(Receipt {
-                at_us,
-                outcome: Outcome::Scan(Collection { started, capture }),
-            });
             Ok(())
         })
     }

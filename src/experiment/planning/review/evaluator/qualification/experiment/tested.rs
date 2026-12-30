@@ -16,6 +16,9 @@ pub(super) struct Tested {
     pub bundle_sha256: String,
     pub mode: Mode,
     pub selection: go::Selection,
+    // Preserve exact historical v1 profiling event bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll_plan: Option<String>,
 }
 
 impl Tested {
@@ -23,7 +26,7 @@ impl Tested {
         let assigned = review.applicability(None).assigned()?;
         let record = review.preparation(None).ok_or(Failure::Missing)?;
         ensure(
-            assigned.entry.identity.plan_content_sha256 == SWEEP.plan_sha256,
+            assigned.entry.identity.executable(),
             "only the reviewed Sweep #92 comparison is supported",
         )?;
         let preparation = &record.inputs.id;
@@ -91,6 +94,8 @@ impl Tested {
             bundle_sha256: bundle_sha256.clone(),
             mode,
             selection: boundary.selection.clone(),
+            poll_plan: (terms.plan_content_sha256 == super::super::POLL.plan_sha256)
+                .then(|| terms.plan_content_sha256.clone()),
         };
         Ok((tested, reading.current))
     }
@@ -108,9 +113,19 @@ impl Tested {
         Ok(draft.source)
     }
 
+    pub fn needs_review(&self) -> bool {
+        self.poll_plan.is_some() || self.basis.evaluator_review_required
+    }
+
     pub fn describe(&self) -> String {
+        let question = if self.poll_plan.is_some() {
+            "Shorter polls · "
+        } else {
+            ""
+        };
+
         format!(
-            "Plan v{} · {} · SHA-256 {}\nApproval {} · SHA-256 {}\nDraft {} · {}\nSource SHA-256 {}\nSubmission SHA-256 {}\n{}\n{} · 17/17 synthetic matches\nBundle SHA-256 {}\nBoundary report SHA-256 {}",
+            "{question}Plan v{} · {} · SHA-256 {}\nApproval {} · SHA-256 {}\nDraft {} · {}\nSource SHA-256 {}\nSubmission SHA-256 {}\n{}\n{} · 17/17 synthetic matches\nBundle SHA-256 {}\nBoundary report SHA-256 {}",
             self.basis.revision,
             self.basis.source.proposal,
             self.basis.plan_sha256,

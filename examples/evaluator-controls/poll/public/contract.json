@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "name": "block",
+      "quantities": [
+        {
+          "name": "P",
+          "unit": "pairs"
+        },
+        {
+          "name": "L",
+          "unit": "pairs"
+        },
+        {
+          "name": "B",
+          "unit": "pairs"
+        }
+      ]
+    },
+    {
+      "name": "pass"
+    },
+    {
+      "name": "latency_miss"
+    },
+    {
+      "name": "insufficient"
+    },
+    {
+      "name": "inconclusive"
+    }
+  ]
+}

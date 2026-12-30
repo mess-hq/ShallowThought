@@ -79,6 +79,8 @@ jobs:
         run: python3 -B examples/planning/test_setup.py target/release/tho
       - name: Offline evaluator drafts from an approved plan
         run: python3 -B examples/planning/test_evaluator.py target/release/tho
+      - name: Shorter-poll plan and independent controls (no scanner or Go launches)
+        run: python3 -B examples/planning/test_poll.py target/release/tho
       - name: Offline contract design and independent authors
         run: python3 -B examples/planning/test_generated.py target/release/tho
       - name: Offline independent review of proposed controls

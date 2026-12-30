@@ -150,7 +150,7 @@ fn inspection_rotates_the_code_and_declining_writes_nothing() {
         );
         assert_eq!(confirmed, accepted);
         assert!(text.contains("4 collector calls at most"));
-        assert_eq!(text.contains("user-space-pairs-v1"), lines.len() == 2);
+        assert_eq!(text.contains("user-space-pairs-v2"), lines.len() == 2);
         assert_eq!(lab.saved(), saved);
     }
 }

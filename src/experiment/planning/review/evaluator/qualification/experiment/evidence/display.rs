@@ -28,18 +28,28 @@ impl Run {
                 hash(&terms.setup)?,
                 self.admitted_us,
                 self.settled_us.unwrap_or(analysis.latest),
-                terms.setup.total_ms
+                terms.setup.total_ms()
             ),
         ];
         self.charges(&mut lines, &analysis.records);
-        lines.push(format!(
-            "Parsed observations in order · {}",
-            serde_json::to_string(&analysis.observations)?
-        ));
+
+        if let Plan::Poll(setup) = &terms.setup {
+            analysis.poll.describe(setup, &mut lines)?;
+        } else {
+            lines.push(format!(
+                "Parsed observations in order · {}",
+                serde_json::to_string(&analysis.observations)?
+            ));
+        }
 
         self.outcome(&mut lines, analysis);
 
-        lines.push("One pair per workload only. Collector attestations remain assumptions. Kernel attribution and generalization remain open. Hold tuning. Type experiment raw for private records.".into());
+        if matches!(&terms.setup, Plan::Poll(_)) {
+            lines.push("One warm tree on one host. Repeatability, other workloads and the wider CPU gap remain open. Type experiment raw for private records.".into());
+        } else {
+            lines.push("One pair per workload only. Collector attestations remain assumptions. Kernel attribution and generalization remain open. Hold tuning. Type experiment raw for private records.".into());
+        }
+
         Ok(displayed(&lines.join("\n")))
     }
 
@@ -79,7 +89,7 @@ impl Run {
                     && let Ok(budget) = self.tested().selection.candidate.policy.budget_until(
                         row.input_sha256.is_none(),
                         row.since_us,
-                        self.grant.terms.setup.total_ms,
+                        self.grant.terms.setup.total_ms(),
                     )
                     && let Err(reason) = budget.check(None, Some(trip), false, false)
                 {
@@ -115,8 +125,16 @@ impl Run {
             }
         }
 
+        let max_scans = self.grant.terms.order.len();
+
+        let max_tools = if self.tested().poll_plan.is_some() {
+            4
+        } else {
+            3
+        };
+
         lines.push(format!(
-            "{scans}/4 confirmed collector starts · {tools}/3 confirmed tool starts · 0 model calls · no retry"
+            "{scans}/{max_scans} confirmed collector starts · {tools}/{max_tools} confirmed tool starts · 0 model calls · no retry"
         ));
     }
 
@@ -148,6 +166,11 @@ impl Run {
         if let Some(answers) = analysis.answers.filter(|_| {
             !self.held() && self.stop.is_none() && !analysis.late && analysis.failure.is_none()
         }) {
+            if self.tested().poll_plan.is_some() {
+                lines.push(analysis.poll.decision());
+                return;
+            }
+
             lines.push("Verified observations and evaluator response · Sweep minus gdu".into());
 
             for (name, answer) in answers {
@@ -187,7 +210,22 @@ impl Intent {
         ));
 
         let (started, capture) = match self.receipt.as_ref().map(|r| &r.outcome) {
-            Some(Outcome::Scan(scan)) => (scan.started, &scan.capture),
+            Some(Outcome::Scan(scan)) => {
+                if let Some(check) = &scan.recheck {
+                    let result = if check.matched { "matched" } else { "failed" };
+                    lines.push(format!(
+                        "  After scan +{} µs · fixture recheck {result}",
+                        check.scan_end_us
+                    ));
+                }
+
+                if let Some(m) = &scan.measurement {
+                    let u = &m.usage;
+                    lines.push(format!("  {} µs poll · child {} · user {} µs · system {} µs · wall {} µs · peak {} B",m.poll,u.pid,u.user_us,u.system_us,u.wall_us,u.max_rss_bytes));
+                }
+
+                (scan.started, &scan.capture)
+            }
             _ => match self.loss.as_ref().map(|loss| &loss.cause) {
                 Some(Cause::LostCollector(partial)) => {
                     lines.push(

@@ -30,7 +30,7 @@ const SWEEP: Domain = Domain {
     },
     programs: Pinned {
         text: include_str!("sweep/programs.json"),
-        sha256: "e438ab74d460e9ebed33d4c1140a56db5e65c962eb5ab256da8195e7e608520c",
+        sha256: "d0c80a78938aa23ee745847865cef07421bfc0d35a5530121277672ee947b4f9",
     },
     sources: &[
         ("corrected", include_str!("sweep/programs/corrected.go")),

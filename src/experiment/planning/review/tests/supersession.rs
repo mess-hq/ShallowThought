@@ -213,7 +213,7 @@ fn losing_a_replacement_cannot_restore_the_approval_it_retired() {
 fn a_reference_that_disagrees_is_reported_and_never_rebuilt() {
     let newer = format!(
         "DROP TABLE proposal_heads; PRAGMA user_version={}",
-        crate::experiment::session::drafts::EXPERIMENT_FORMAT + 1
+        crate::experiment::session::drafts::FORMAT + 1
     );
     for (damage, reason) in [
         ("DELETE FROM proposal_heads", "nothing on record confirms"),

@@ -1,17 +1,22 @@
 # Supervised evidence for one comparison
 
-The [review menu](questions.md#supervise-one-comparison) supports the
-[reviewed user-space plan](../examples/evaluator-controls/sweep/plan.json).
-It asks whether the samples distinguish polling from construction. It
-leaves tuning, attribution of kernel time and transfer beyond this host
-open. There is no general command field in a plan or grant.
+The [review menu](questions.md#supervise-one-comparison) offers two
+Sweep #92 comparisons. The assignment, evaluator, reviewed installation,
+collector and grant must all match the same plan.
+
+* **Does a shorter poll help?** The [paired workflow](../examples/sweep-92/poll/)
+  uses the built-in collector, private setup version 2, three pinned Linux
+  builds and one warm tree. A fresh qualification and human review precede
+  a grant for at most two blocks. The owner independently checks the
+  measurements, evaluator answers and stopping rule on every replay.
+* **Can user stacks separate two activities?** The [profiling plan](../examples/evaluator-controls/sweep/plan.json)
+  uses the external adapter described below. It leaves tuning open.
 
 **Keep real work on hold.** The [installation observation](../examples/isolated-runner/qualification.md)
-is still outstanding. No collector, private data, profiler, sampled
-workload or execution authority ships with the release. The deterministic
+belongs to one exact executable. No private inputs, scanner, profiler or
+execution authority ship with the release. The deterministic
 [walkthrough tests](../src/experiment/planning/review/evaluator/tests/qualification/released/supervision.rs)
-inject all process observations. They exercise the real grant, service
-job, journal and reader without running a workload.
+inject observations into the grant, service job, journal and reader.
 
 ## Who supplies each input
 
@@ -20,8 +25,10 @@ job, journal and reader without running a workload.
 | Question and design | The current approval names the exact proposal, plan revision, methodology review, constraints and permissions. |
 | Program | One counted public-contract draft with the maintainer assignment, complete isolated qualification and any required human review. |
 | Execution boundary | The administrator-reviewed report pins this host installation, release, compiler, linker, import map and policy. A changed identity needs a new decision. |
-| Project measurements | A separately trusted local collector and setup supplied by the operator. The planner and evaluator cannot supply them. |
+| Project measurements | The operator pins the private setup and builds. Only the profiling plan takes an external collector. |
 | Start permission | A fresh code for this experiment only. It covers one comparison on the displayed terms. |
+
+## Profiling with collector protocol v1
 
 The adapter is trusted local code running with the operator's permissions.
 Review it and every project input before use. It must verify the requested
@@ -34,7 +41,7 @@ A lost service cannot guarantee termination of a trusted collector.
 Its outstanding intent holds the slot until ownership can be reconciled.
 Do not use this interface for untrusted commands or provider-written code.
 
-## Collector protocol v1
+### Files and records
 
 The private home contains two ordinary, single-link files owned by the
 operator with no group, other or special mode bits. `collector` is a
@@ -102,7 +109,10 @@ all four label counts. gdu reports only `other`. A missing label is
 different from a measured zero. Stop at a failed scan, mismatched setup,
 lost safeguard, malformed output or unequal paired totals. Keep the
 failure bytes and issue no further request. A mixed sample is a measured
-negative answer to distinguishability.
+negative answer to distinguishability. With zero mixed samples, require at
+least one polling or construction sample for a positive answer. With only
+unrelated samples the check is blocked. Historical v1 grants retain their
+original interpretation on replay. Fresh grants use `user-space-pairs-v2`.
 
 The owner constructs only the public version 1 observation input for the
 evaluator. A fresh isolated build and a single run share the reviewed
@@ -117,8 +127,9 @@ Inspection cannot grant authority. Admission rechecks the selected
 installation, setup, tested bytes, decision and review in the private
 owner. The confirmation includes the previous journal digest. A competing
 confirmation, even for the same bytes, cannot spend a used reservation.
-The first human acceptance or project grant advances the draft format
-to 10 in its transaction. Older owners cannot ignore this execution slot.
+The first human acceptance installs the experiment journal in format 10
+or later. A shorter-poll review or fresh comparison advances the format
+to 11 in the same transaction. An older owner cannot take over that slot.
 
 Before each effect the owner commits an intent. Disconnecting the client
 leaves the owner in charge. A cancellation can still leave a committed

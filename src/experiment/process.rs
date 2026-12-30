@@ -2,6 +2,9 @@
 //! the toolchain and its children together without interpreting saved argv.
 
 mod isolated;
+mod measured;
+
+pub(super) use measured::ChildUsage;
 
 pub(super) use isolated::go;
 
@@ -87,6 +90,7 @@ pub(super) struct Unsettled {
 }
 
 pub(super) struct Running {
+    started: Instant,
     child: Child,
     scratch: TempDir,
     private_streams: bool,
@@ -199,6 +203,7 @@ impl<'a> Local<'a> {
         }
 
         Ok(Running {
+            started: Instant::now(),
             child: spawn(command)?,
             scratch,
             private_streams,
@@ -211,12 +216,22 @@ impl<'a> Local<'a> {
     }
 
     pub fn collect_observed(&mut self, running: Running) -> Result<(Capture, TempDir), Unsettled> {
+        self.observe(running, None)
+    }
+
+    fn observe(
+        &mut self,
+        running: Running,
+        meter: Option<&mut measured::Meter>,
+    ) -> Result<(Capture, TempDir), Unsettled> {
         let (mut stdout, mut stderr) = (vec![], vec![]);
-        let status = match self.supervise(
+
+        let status = match self.supervise_child(
             running.child,
             &mut stdout,
             &mut stderr,
             running.private_streams,
+            meter,
         ) {
             Ok(status) => status,
             Err(e) => {
@@ -286,15 +301,34 @@ impl<'a> Local<'a> {
         self.launch(&mut command, scratch)
     }
 
+    #[cfg(test)]
     fn supervise(
+        &self,
+        child: Child,
+        stdout: &mut Vec<u8>,
+        stderr: &mut Vec<u8>,
+        require_eof: bool,
+    ) -> io::Result<Status> {
+        self.supervise_child(child, stdout, stderr, require_eof, None)
+    }
+
+    fn supervise_child(
         &self,
         mut child: Child,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
         require_eof: bool,
+        mut meter: Option<&mut measured::Meter>,
     ) -> io::Result<Status> {
         let pid = Pid::from_child(&child);
-        let reason = self.monitor(&mut child, pid, stdout, stderr, require_eof);
+        let reason = self.monitor(
+            &mut child,
+            pid,
+            stdout,
+            stderr,
+            require_eof,
+            meter.as_deref_mut(),
+        );
 
         // NOWAIT keeps the leader's PID reserved until we signal its group.
         // A descendant holding a pipe open must not keep the runner waiting.
@@ -304,7 +338,10 @@ impl<'a> Local<'a> {
             let _ = child.kill();
         }
 
-        let exit = child.wait()?;
+        let exit = match meter {
+            Some(timing) => timing.reap(pid)?,
+            None => child.wait()?,
+        };
 
         confirm_stopped(
             killed,
@@ -332,7 +369,9 @@ impl<'a> Local<'a> {
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
         require_eof: bool,
+        mut meter: Option<&mut measured::Meter>,
     ) -> io::Result<Option<Status>> {
+        let wake = measured::Wake::open(pid, meter.is_some())?;
         let mut out = nonblocking(child.stdout.take())?;
         let mut err = nonblocking(child.stderr.take())?;
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
@@ -343,6 +382,11 @@ impl<'a> Local<'a> {
             // ask for exits. A stopped child still owes an ending.
             let done = waitid(WaitId::Pid(pid), options)?
                 .is_some_and(|status| status.exited() || status.killed() || status.dumped());
+
+            if done && let Some(timing) = meter.as_deref_mut() {
+                timing.observed();
+            }
+
             let drained = drain(&mut out, stdout)?.max(drain(&mut err, stderr)?);
 
             if drained == Drained::Overflow {
@@ -363,7 +407,7 @@ impl<'a> Local<'a> {
                 return Err(io::Error::other("incomplete output at process exit"));
             }
 
-            thread::sleep(Duration::from_millis(5));
+            wake.wait(done)?;
         }
     }
 }

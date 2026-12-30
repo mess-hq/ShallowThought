@@ -19,6 +19,13 @@ These are real program runs on **synthetic** records. Both programs got the
 same facts, each in the format it reads. No scan, benchmark, provider or
 project experiment took place. **Hold tuning.**
 
+The recording keeps the original profiling sources. The current
+`corrected` and `last_row_wins` programs also block a separation claim
+when all samples are unrelated. Their source digests changed, so replay
+reports a different checkout for Sweep. The original cases and results
+remain intact. The [paired measurement evaluator](poll/public/contract.md)
+has its own assignment and [operator procedure](../sweep-92/poll/).
+
 ## See it without Go
 
 From the repository root, with the pinned Rust toolchain and cached

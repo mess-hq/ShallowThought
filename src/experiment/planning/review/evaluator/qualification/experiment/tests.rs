@@ -61,7 +61,7 @@ fn operator_files_must_be_private_local_and_match_the_displayed_image() {
     assert!(open().is_err());
     fs::write(&image, bytes).unwrap();
     fs::set_permissions(&image, fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(open().unwrap().setup, setup);
+    assert_eq!(open().unwrap().setup, setup.clone().into());
 
     fs::set_permissions(&image, fs::Permissions::from_mode(0o640)).unwrap();
     assert!(open().is_err());

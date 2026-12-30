@@ -20,16 +20,18 @@ const V1: &str = "simulated-qualification-v1";
 const V2: &str = "simulated-qualification-v2";
 const PURPOSE: &str = "simulated-qualification-v3";
 const ISOLATED_V1: &str = "isolated-sweep-qualification-v1";
+const ISOLATED_POLL: &str = "isolated-sweep-poll-qualification-v1";
 const ISOLATED: &str = "isolated-sweep-qualification-v2";
 #[cfg(test)]
 const SYNTHETIC: &str = "synthetic-sweep-qualification-v2";
 
 impl super::Policy {
-    fn purpose(&self) -> &'static str {
+    fn purpose(&self, plan: &str) -> &'static str {
         match (self.boundary.is_some(), self.pins.mode) {
             (false, _) => PURPOSE,
             #[cfg(test)]
             (true, Mode::Simulated) => SYNTHETIC,
+            (true, _) if plan == super::POLL.plan_sha256 => ISOLATED_POLL,
             (true, _) => ISOLATED,
         }
     }
@@ -147,7 +149,10 @@ impl Selection<'_> {
             "budget",
         )?;
         let terms = Terms {
-            purpose: self.policy.purpose().into(),
+            purpose: self
+                .policy
+                .purpose(&assigned.identity.plan_content_sha256)
+                .into(),
             boundary: self.policy.boundary.clone(),
             assignment_id: Some(self.verified.id.clone()),
             id: id.into(),
@@ -247,7 +252,7 @@ impl Terms {
             return true;
         }
 
-        self.purpose == ISOLATED
+        matches!(self.purpose.as_str(), ISOLATED | ISOLATED_POLL)
     }
 
     fn supported(&self) -> bool {
@@ -255,7 +260,13 @@ impl Terms {
 
         if let Some(boundary) = &self.boundary {
             let purpose = self.purpose.as_str();
-            let isolated = pins.mode == Mode::Isolated && matches!(purpose, ISOLATED | ISOLATED_V1);
+            let poll = self.plan_content_sha256 == super::POLL.plan_sha256;
+            let isolated = pins.mode == Mode::Isolated
+                && if poll {
+                    purpose == ISOLATED_POLL
+                } else {
+                    matches!(purpose, ISOLATED | ISOLATED_V1)
+                };
             #[cfg(test)]
             let isolated = isolated
                 || (pins.mode == Mode::Simulated
@@ -266,7 +277,7 @@ impl Terms {
                     .id
                     .strip_prefix("qualification-")
                     .is_some_and(|id| crate::experiment::planning::hex(id, 32))
-                && self.plan_content_sha256 == super::SWEEP.plan_sha256
+                && (poll || self.plan_content_sha256 == super::SWEEP.plan_sha256)
                 && self.target == go::TARGET
                 && self
                     .assignment_id
