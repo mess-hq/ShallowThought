@@ -20,6 +20,50 @@ const UNAVAILABLE: &str = "Evaluator preparation unavailable";
 const USAGE: &str = "Use evaluator, optionally with a number and one of checks, contract, controls, blind, validation, source, refs or history.";
 
 impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
+    pub(super) fn inspect_tested(&mut self, review: &Review) -> Step<String> {
+        let preview = match qualification::experiment::Inspection::open(&self.library.home, review)
+        {
+            Ok(preview) => preview,
+            Err(reason) => return Ok(reason),
+        };
+
+        if !self.accept_terms(
+            &preview.summary,
+            &preview.details,
+            "accept this tested evaluator locally",
+        )? {
+            return Ok("Cancelled. No review recorded.".into());
+        }
+
+        Ok(preview
+            .accept(&self.library.home)
+            .unwrap_or_else(|reason| reason))
+    }
+
+    pub(super) fn experiment(&mut self, review: &Review) -> Step<String> {
+        let preview = match qualification::experiment::Preview::open(&self.library.home, review) {
+            Ok(preview) => preview,
+            Err(reason) => return Ok(format!("{reason}\nNo grant · 0 starts")),
+        };
+
+        if !self.accept_terms(
+            &preview.summary,
+            &preview.details,
+            "allow this one experiment",
+        )? {
+            return Ok("Cancelled. No grant or starts.".into());
+        }
+
+        let request = Task::Experiment(Box::new(preview.confirm()));
+        Ok(match service::plan(request, self.cancel) {
+            Ok(()) => "Experiment admitted. You may detach. Type experiment evidence for progress, X to cancel.".into(),
+            Err(_) => qualification::experiment::with_hold(
+                &self.library.home,
+                "Admission unconfirmed. Inspect experiment evidence for charges and cleanup. No automatic retry.".into(),
+            ),
+        })
+    }
+
     pub(super) fn qualify(&mut self, review: &Review) -> Step<String> {
         let preview = match qualification::Preview::open(&self.library.home, review) {
             Ok(preview) => preview,
@@ -32,7 +76,10 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let request = Task::Qualify(Box::new(confirmed));
         Ok(match service::plan(request, self.cancel) {
             Ok(()) => "Qualification admitted. You can close this terminal. Type evaluator checks for progress or reopen later.".into(),
-            Err(_) => "Admission unconfirmed. Reopen evaluator checks for charges and cleanup before any further decision. No automatic retry.".into(),
+            Err(_) => qualification::experiment::with_hold(
+                &self.library.home,
+                "Admission unconfirmed. Reopen evaluator checks for charges and cleanup before any further decision. No automatic retry.".into(),
+            ),
         })
     }
 
@@ -40,11 +87,25 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         &mut self,
         preview: qualification::Preview,
     ) -> Step<Option<qualification::Confirmation>> {
+        let yes = self.accept_terms(
+            &preview.summary,
+            &preview.inspection,
+            "allow this one qualification",
+        )?;
+        Ok(yes.then(|| preview.confirm()))
+    }
+
+    pub(super) fn accept_terms(
+        &mut self,
+        summary: &str,
+        details: &str,
+        purpose: &str,
+    ) -> Step<bool> {
         loop {
-            match self.review_code(&preview.summary, "allow this one qualification")? {
-                Response::Confirm => return Ok(Some(preview.confirm())),
-                Response::Inspect => self.show(&preview.inspection)?,
-                _ => return Ok(None),
+            match self.review_code(summary, purpose)? {
+                Response::Confirm => return Ok(true),
+                Response::Inspect => self.show(details)?,
+                _ => return Ok(false),
             }
         }
     }
@@ -54,14 +115,32 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             return Ok(problem(UNAVAILABLE, &error));
         }
 
-        self.prepare_stage(review, None)
+        self.prepare_stage(review, None, None)
+    }
+
+    pub(super) fn correct(&mut self, review: &Review) -> Step<String> {
+        let parent = match review.correction_parent() {
+            Ok(number) => number,
+            Err(error) => return Ok(problem(UNAVAILABLE, &error)),
+        };
+
+        let text = self.ask(
+            &format!("Correction for evaluator {parent}. Send only the program change. Omit private data, control cases and answers. For a design change cancel, withdraw and use change. Enter cancels."),
+            CARET,
+        )?;
+
+        if text.trim().is_empty() {
+            return Ok(CANCELLED.into());
+        }
+
+        self.prepare_stage(review, None, Some(&text))
     }
 
     pub(super) fn prepare_checks(&mut self, review: &Review, redesign: bool) -> Step<String> {
         match review.checks_action(redesign) {
             Ok(Action::Read) => Ok(review.evaluator(None, Part::Checks)),
             Ok(Action::Ordinary) => self.prepare(review),
-            Ok(Action::Preview(stage)) => self.prepare_stage(review, Some(stage)),
+            Ok(Action::Preview(stage)) => self.prepare_stage(review, Some(stage), None),
             Err(error) => Ok(problem(UNAVAILABLE, &error)),
         }
     }
@@ -123,7 +202,12 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         }
     }
 
-    fn prepare_stage(&mut self, review: &Review, stage: Option<Stage>) -> Step<String> {
+    fn prepare_stage(
+        &mut self,
+        review: &Review,
+        stage: Option<Stage>,
+        change: Option<&str>,
+    ) -> Step<String> {
         let mut edit = false;
         let need = stage.map_or(Need::Planner, Stage::need);
 
@@ -136,6 +220,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
             let preview = match stage {
                 Some(stage) => Preview::checks(review, home, stage),
+                None if let Some(text) = change => Preview::correct(review, home, text),
                 None => Preview::prepare(review, home),
             };
 

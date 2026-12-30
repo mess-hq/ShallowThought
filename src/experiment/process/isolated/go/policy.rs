@@ -19,14 +19,12 @@ pub(super) const RUNNER: &str = "tho-linux-arm64-qualification-1";
 
 /// Keep the larger elapsed time. CLOCK_BOOTTIME includes suspend on
 /// Linux and UTC cannot grant extra time when it is set back.
-#[cfg(any(test, target_os = "linux"))]
 #[derive(Clone, Copy)]
 pub(in crate::experiment) struct Origin {
     pub issued_ms: u64,
     pub issued_tick: u64,
 }
 
-#[cfg(any(test, target_os = "linux"))]
 impl Origin {
     pub fn at(self, ms: u64, tick: u64) -> Result<u64> {
         let elapsed = tick
@@ -36,11 +34,25 @@ impl Origin {
         Ok(elapsed.max(unix.saturating_mul(1000)))
     }
 
-    #[cfg(target_os = "linux")]
     pub fn elapsed(self) -> Result<u64> {
         let unix = crate::experiment::store::now_ms().map_err(|_| super::Error::Lost)?;
         self.at(unix, super::tick_us())
     }
+}
+
+// Instant starts after the grant offset is sampled. A scheduling pause
+// between the two reads or a suspend can leave that local clock behind.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn phase_elapsed(
+    local: std::time::Duration,
+    clock: Option<(Origin, u64)>,
+    read: impl FnOnce(Origin) -> Result<u64>,
+) -> Result<std::time::Duration> {
+    let Some((origin, since)) = clock else {
+        return Ok(local);
+    };
+    let elapsed = read(origin)?.checked_sub(since).ok_or(super::Error::Lost)?;
+    Ok(local.max(std::time::Duration::from_micros(elapsed)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +102,30 @@ impl Policy {
                 .min((self.outer_ms * 1000).saturating_sub(since_us)),
             tasks: self.tasks,
         }
+    }
+
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn begin_phase(
+        &self,
+        build: bool,
+        window_ms: u64,
+        elapsed: impl FnOnce() -> Result<u64>,
+        instant: impl FnOnce() -> std::time::Instant,
+    ) -> Result<(u64, std::time::Instant, Budget)> {
+        // The absolute grant clock still includes the pause at every reading.
+        let (since, origin) = crate::experiment::process::sample_time(elapsed, instant);
+        let since = since?;
+        let budget = self.budget_until(build, since, window_ms)?;
+        Ok((since, origin, budget))
+    }
+
+    /// An experiment may have less time than the installation ceiling.
+    /// Use the same effective allowance at dispatch and on a cold read.
+    pub fn budget_until(&self, build: bool, since_us: u64, window_ms: u64) -> Result<Budget> {
+        ensure((1..=self.outer_ms).contains(&window_ms) && since_us < window_ms * 1000)?;
+        let mut budget = self.budget(build, since_us);
+        budget.wall_us = budget.wall_us.min(window_ms * 1000 - since_us);
+        Ok(budget)
     }
 
     pub fn applied(&self, limits: &Limits) -> Applied {

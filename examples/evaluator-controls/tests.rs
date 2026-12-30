@@ -108,7 +108,34 @@ fn the_recording_tells_correct_programs_from_plausible_wrong_ones() {
     let saved = recorded();
 
     for (domain, replay) in &saved.replays {
-        assert!(current(domain, replay).unwrap(), "{}", domain.name);
+        // The archived profiling run predates the empty-frame correction.
+        // Match every saved source, and keep the two identities distinct.
+        assert_eq!(current(domain, replay).unwrap(), domain.name != "sweep");
+        assert_eq!(
+            replay.suite_sha256,
+            domain.suite().unwrap().sha256().unwrap()
+        );
+        let programs = domain.programs().unwrap();
+        assert_eq!(programs.len(), replay.findings.len());
+
+        for program in programs {
+            let name = program.entry.name.as_str();
+            let saved = replay.findings.iter().find(|f| f.program == name).unwrap();
+            let current = digest(program.source.as_bytes());
+
+            let historical = match (domain.name, name) {
+                ("sweep", "corrected") => {
+                    "7ba76ce822e2e2a2272cbe4643a86c686f7338484664bd72700b2b38312f8e5d"
+                }
+                ("sweep", "last_row_wins") => {
+                    "2b238b6540adc7f3730ca67196534233ab0ed3098457690c3aec1772b95c3b8f"
+                }
+                _ => &current,
+            };
+
+            assert_eq!(saved.source_sha256, historical);
+        }
+
         assert!(matches!(replay.execution, Execution::Real { .. }));
 
         // A readable answer decided every one of them. None failed to parse.
@@ -171,6 +198,7 @@ fn the_screen_leads_with_the_lost_scan() {
         "Observed        holds · cites o1 o2",
         "Decisive case   swapped-ends · 2 observations",
         "Checkout        Holds the same controls and programs",
+        "Checkout        Holds other controls or programs than this record",
     ] {
         assert!(screen.contains(line), "{line}");
     }

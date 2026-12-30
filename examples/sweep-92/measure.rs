@@ -29,72 +29,8 @@ impl Measurement {
     }
 }
 
-#[derive(Debug, Serialize, PartialEq)]
-pub(super) struct Scores {
-    pub category: &'static str,
-    pub counts: [usize; 3],
-    pub all: Summary,
-    pub stock_first: Summary,
-    pub variant_first: Summary,
-}
-
-#[derive(Debug, Serialize, PartialEq)]
-pub(super) struct Summary {
-    pub saved_us: [Fraction; 3],
-    pub wall_ratio: [Fraction; 3],
-    pub label: &'static str,
-}
-
-// Launch counters fit u32. Cross products compare individual ratios exactly.
-// The mean of the two middle ratios needs up to 65 bits before reduction.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Fraction(i128, i128);
-
-impl Fraction {
-    pub fn display_value(self) -> f64 {
-        self.0 as f64 / self.1 as f64
-    }
-
-    fn mean(self, other: Self) -> Self {
-        Self(self.0 * other.1 + other.0 * self.1, 2 * self.1 * other.1)
-    }
-}
-
-impl std::fmt::Display for Fraction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (mut a, mut b) = (self.0.abs(), self.1);
-
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-
-        write!(f, "{}", self.0 / a)?;
-
-        if self.1 != a {
-            write!(f, "/{}", self.1 / a)?;
-        }
-
-        Ok(())
-    }
-}
-
-impl Serialize for Fraction {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-struct Launch {
-    stock: bool,
-    cpu: i128,
-    wall: i128,
-}
-
-struct Pair {
-    stock_first: bool,
-    saved: Fraction,
-    ratio: Fraction,
-}
+pub(super) use super::super::paired::Scores;
+use super::super::paired::{Scan as Launch, block as score};
 
 pub(super) fn evaluate(cap: Cap, block: &Block, schedule: &str) -> Measurement {
     if block.rows.len() != LAUNCHES || block.id.is_empty() {
@@ -115,23 +51,10 @@ pub(super) fn evaluate(cap: Cap, block: &Block, schedule: &str) -> Measurement {
         Err(why) => return Measurement::Invalid(why),
     };
 
-    let mut pairs = Vec::new();
-
-    for pair in launches[2..].as_chunks::<2>().0 {
-        let (stock, variant) = if pair[0].stock {
-            (&pair[0], &pair[1])
-        } else {
-            (&pair[1], &pair[0])
-        };
-
-        pairs.push(Pair {
-            stock_first: pair[0].stock,
-            saved: Fraction(stock.cpu - variant.cpu, 1),
-            ratio: Fraction(variant.wall, stock.wall),
-        });
+    match score(&launches) {
+        Some(scores) => Measurement::Valid(Box::new(scores)),
+        None => Measurement::Invalid("invalid trial order"),
     }
-
-    Measurement::Valid(Box::new(score(&pairs)))
 }
 
 fn launch(cap: Cap, id: &str, slot: &str, line: &str) -> Result<Launch, &'static str> {
@@ -165,14 +88,10 @@ fn launch(cap: Cap, id: &str, slot: &str, line: &str) -> Result<Launch, &'static
         return Err("incomplete report, diagnostics or wrong allocated total");
     }
 
-    let counter = |s: &str| {
-        s.parse::<u32>()
-            .map(i128::from)
-            .map_err(|_| "invalid counter")
-    };
+    let counter = |s: &str| s.parse::<u32>().map_err(|_| "invalid counter");
 
     let wall = counter(fields[14])?;
-    let cpu = counter(fields[15])? + counter(fields[16])?;
+    let cpu = i64::from(counter(fields[15])?) + i64::from(counter(fields[16])?);
     counter(fields[17])?;
     counter(fields[18])?;
 
@@ -181,71 +100,4 @@ fn launch(cap: Cap, id: &str, slot: &str, line: &str) -> Result<Launch, &'static
     }
 
     Ok(Launch { stock, cpu, wall })
-}
-
-fn score(pairs: &[Pair]) -> Scores {
-    let mut counts = [0; 3];
-
-    for pair in pairs {
-        let index = match category(pair.saved, pair.ratio) {
-            "P" => 0,
-            "L" => 1,
-            _ => 2,
-        };
-
-        counts[index] += 1;
-    }
-
-    let all = summarize(pairs.iter());
-    let stock_first = summarize(pairs.iter().filter(|p| p.stock_first));
-    let variant_first = summarize(pairs.iter().filter(|p| !p.stock_first));
-    let category = ["P", "L", "B"]
-        .into_iter()
-        .zip(counts)
-        .find(|&(label, count)| {
-            count >= 10 && stock_first.label == label && variant_first.label == label
-        })
-        .map_or("inconclusive", |(label, _)| label);
-
-    Scores {
-        category,
-        counts,
-        all,
-        stock_first,
-        variant_first,
-    }
-}
-
-fn summarize<'a>(pairs: impl Iterator<Item = &'a Pair>) -> Summary {
-    let (saved, ratios) = pairs.map(|p| (p.saved, p.ratio)).unzip();
-    let saved_us = range(saved);
-    let wall_ratio = range(ratios);
-    let label = category(saved_us[1], wall_ratio[1]);
-
-    Summary {
-        saved_us,
-        wall_ratio,
-        label,
-    }
-}
-
-fn range(mut values: Vec<Fraction>) -> [Fraction; 3] {
-    // Only the 12 scheduled pairs or a six-pair order can reach this point.
-    values.sort_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)));
-    let mid = values.len() / 2;
-    [
-        values[0],
-        values[mid - 1].mean(values[mid]),
-        values[values.len() - 1],
-    ]
-}
-
-fn category(saved: Fraction, ratio: Fraction) -> &'static str {
-    if saved.0 < 20_000 * saved.1 {
-        "B"
-    } else if 20 * ratio.0 > 21 * ratio.1 {
-        "L"
-    } else {
-        "P"
-    }
 }

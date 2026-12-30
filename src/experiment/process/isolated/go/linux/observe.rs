@@ -44,8 +44,27 @@ pub(in crate::experiment::process::isolated::go) fn prepare(trusted: &str) -> Re
         cumulative_cpu_ms: observation::lowered().build.cpu_ms.get(),
         starts: 7,
     };
+    save(&lab, &plan)
+}
+
+/// Re-identify a private copy of the previous release's tools. No staging
+/// command or preflight runs here. Refuse to touch an existing selection.
+pub(in crate::experiment::process::isolated::go) fn reuse(pin: &str) -> Result<String> {
+    let (lock, lab) = location()?;
+    ensure(!rustix::process::geteuid().is_root() && fs::read_dir(&lab)?.count() == 4)?;
+    let prior = observation::selected(&lab.join("prior.json"), pin)?;
+    let archive = lab.join(stage::DISTRIBUTION);
+    let trusted = &prior.candidate.distribution_sha256;
+    ensure(fs::symlink_metadata(&archive)?.is_file() && file_sha256(&archive)? == *trusted)?;
+    let (candidate, tools, _) = install::identify(&lab, trusted)?;
+    let plan = prior.for_release(candidate, tools.inventory())?;
+    ensure(lock.current())?;
+    save(&lab, &plan)
+}
+
+fn save(lab: &Path, plan: &Plan) -> Result<String> {
     let sha = plan.check()?;
-    ensure(channel::reserve(&lab, "candidate.json", &plan)? == sha)?;
+    ensure(channel::reserve(lab, "candidate.json", plan)? == sha)?;
     plan.description()
 }
 

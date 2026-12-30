@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::review::evaluator::qualification::experiment;
+
 use super::{
     Error, Launches, Need, Submission, invalid,
     inventory::Excerpt,
@@ -36,6 +38,7 @@ pub(crate) enum Task {
     Perspectives(Box<perspectives::Submission>),
     Prepare(Box<evaluator::Submission>),
     Qualify(Box<evaluator::qualification::Confirmation>),
+    Experiment(Box<experiment::Confirmation>),
 }
 
 impl Task {
@@ -46,6 +49,7 @@ impl Task {
             Self::Perspectives(job) => job.id(),
             Self::Prepare(job) => job.id(),
             Self::Qualify(job) => job.id(),
+            Self::Experiment(job) => job.id(),
         }
     }
 }
@@ -92,6 +96,11 @@ impl Active {
                 let draft = job.draft.clone();
                 let operation = Operation::Round(Arc::clone(&job));
                 return Self::own(id, draft, operation, move || job.run());
+            }
+            Task::Experiment(confirmed) => {
+                let job = Arc::new(experiment::Job::admit(lock, *confirmed, owner)?);
+                let operation = Operation::Experiment(Arc::clone(&job));
+                return Self::own(id, job.draft.clone(), operation, move || job.run());
             }
             Task::Qualify(confirmed) => {
                 let job = Arc::new(evaluator::qualification::Job::admit(
@@ -148,10 +157,41 @@ impl Active {
         })
     }
 
+    #[cfg(test)]
+    pub(in crate::experiment::planning) fn simulated_experiment(
+        id: String,
+        job: Arc<experiment::Job>,
+        run: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        Self::own(
+            id,
+            job.draft.clone(),
+            Operation::Experiment(job),
+            move || {
+                run();
+                Ok(())
+            },
+        )
+        .unwrap()
+    }
+
+    /// The worker may still owe cleanup after a committed cancellation.
+    /// Only offer X while this exact reservation can still be cancelled.
+    pub fn experiment_hint(&self, home: &std::path::Path) -> Option<String> {
+        if !matches!(self.operation, Operation::Experiment(_)) {
+            return None;
+        }
+
+        let verified = experiment::active_hint(home, Some((&self.id, &self.draft)));
+        Some(verified.unwrap_or_else(|| super::experiment_busy(&self.draft, false)))
+    }
+
     /// Notice an approval that another process retired.
     pub fn watch(&self) {
-        if let Operation::Preparation(job) = &self.operation {
-            job.watch();
+        match &self.operation {
+            Operation::Preparation(job) => job.watch(),
+            Operation::Experiment(job) => job.watch(),
+            _ => {}
         }
     }
 
@@ -163,7 +203,11 @@ impl Active {
             Operation::Round(round) if self.id == id => return round.cancel(),
             Operation::Preparation(job) if self.id == id => return job.cancel(),
             Operation::Qualification(job) if self.id == id => return job.cancel(),
-            Operation::Round(_) | Operation::Preparation(_) | Operation::Qualification(_) => {
+            Operation::Experiment(job) if self.id == id => return job.cancel(),
+            Operation::Round(_)
+            | Operation::Preparation(_)
+            | Operation::Qualification(_)
+            | Operation::Experiment(_) => {
                 return Err(inactive());
             }
         };
@@ -211,6 +255,7 @@ enum Operation {
     /// One evaluator preparation under a single grant and deadline.
     Preparation(Arc<evaluator::Job>),
     Qualification(Arc<evaluator::qualification::Job>),
+    Experiment(Arc<experiment::Job>),
 }
 
 enum Work {

@@ -82,6 +82,11 @@ impl Job {
         })
     }
 
+    #[cfg(test)]
+    pub(in super::super) fn clock(&self) -> &std::sync::atomic::AtomicU64 {
+        &self.signals.ms
+    }
+
     pub fn cancel(&self) -> std::result::Result<(), Error> {
         self.signals.cancelled.store(true, Ordering::Release);
         Ok(())
@@ -102,8 +107,8 @@ impl Job {
             self.lock.dir(),
             &self.ticket.id,
             &boundary.selection,
-            boundary.issued_ms,
-            boundary.issued_tick,
+            boundary.origin(),
+            go::WINDOW_MS,
             &self.signals.cancelled,
         )?;
         self.execute(runner.as_mut())
@@ -124,12 +129,21 @@ impl Job {
                 "different phase input",
             )?;
             owner.intent(ticket, request)?;
-            dispatched = true;
-            let reply = runner.dispatch(request, bytes, &mut |row| {
+            let mut witnessed = false;
+            let mut reply = runner.dispatch(request, bytes, &mut |row| {
+                witnessed = true;
                 owner
                     .progress(ticket, request, row)
                     .map_err(|_| go::Error::Held)
             });
+
+            // A checkpoint rules out a pre-dispatch refusal even if the
+            // driver reports one. Preserve that intent as uncertain.
+            if witnessed && matches!(reply, Err(go::Error::Unsent)) {
+                reply = Err(go::Error::Lost);
+            }
+
+            dispatched |= !matches!(reply, Err(go::Error::Unsent));
             let raw = owner.delivery(ticket, request, reply)?;
             owner.receive(ticket, request.attempt, &raw)?;
             Ok::<_, Failure>(raw)

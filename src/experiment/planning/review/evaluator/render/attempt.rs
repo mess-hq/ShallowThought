@@ -57,7 +57,7 @@ impl Record {
         lines
     }
 
-    fn advice(&self, review: &Review) -> String {
+    pub(super) fn advice(&self, review: &Review) -> String {
         if self.blocks(review.offline) {
             return if review.offline || self.stop == Some(Stop::Uncertain) {
                 "type A to account for the lost call. Nothing is retried.".into()
@@ -80,6 +80,12 @@ impl Record {
 
         if self.basis.loss(review).is_some() {
             return "type history to inspect the proposal and its decisions.".into();
+        }
+
+        if let Some(parent) = review.failed_correction_parent() {
+            return format!(
+                "type evaluator {parent} source to read the parent or evaluator correct to preview a new call. A fresh code is required."
+            );
         }
 
         if let Err(error) = review.check_prepare() {

@@ -236,7 +236,14 @@ evaluator preparations. Format 8 tracks the active preparation separately
 so losing its row cannot free the slot. A busy format 7 home can still
 settle its attempt before upgrading. Format 9 keeps a qualification hold
 visible to a successor after service loss. Protocol 18 and older owners
-refuse a format 9 home. Run formats are unchanged.
+refuse a format 9 home. Protocol 20 adds correction requests and experiment
+confirmations. The first evaluator acceptance or experiment reservation
+advances the journal to format 10, which protocol 19 owners refuse.
+Protocol 21 adds the shorter-poll setup and the revised sample test.
+The first shorter-poll review or new measurement grant writes format 11
+atomically. Protocol 20 owners refuse that home. Reading a historical
+qualification or cancelling a preview keeps its format. Run formats are
+unchanged.
 New proposals use planning record v2 and new review events
 use v2. Original planning and review v1 bytes and identities still replay.
 Old `codex-planning-v1` and `codex-review-change-v1` grants have no reviewer
@@ -691,8 +698,9 @@ exercises both receipt boundaries and reopens damaged copies as well.
 ### Assign a reviewed suite locally
 
 Maintainers review each plan, public interface and independently fixed
-case set together. The [release policy](../src/experiment/reviewed_controls/catalog-v1.sha256)
-pins **one** SHA-256 for catalog v1. The [offline packager](../examples/evaluator-controls/catalog.py)
+case set together. Separate pins cover [catalog v1](../src/experiment/reviewed_controls/catalog-v1.sha256)
+for Sweep profiling and reversal and [catalog v2](../src/experiment/reviewed_controls/catalog-v2.sha256)
+for shorter polls. The [offline packager](../examples/evaluator-controls/catalog.py)
 copies only plan, declaration, guide and withheld case bytes, plus format,
 version and rule. A [separate test](../src/experiment/reviewed_controls/catalog.rs)
 reconstructs those bytes from the original reviewed file and suite pins.
@@ -700,10 +708,11 @@ Changing an answer requires a reviewed policy change. The build never
 generates its own trust anchor.
 
 Only [`assign checks`](questions.md#assign-reviewed-checks) reads
-`checks-v1.json` from the private home. It takes a single bounded snapshot
+`checks-v1.json` or `checks-v2.json` from the private home. The interface
+selects exactly one catalog. It takes a single bounded snapshot
 of a regular file (128 KiB maximum) before opening a write transaction.
-The whole checksum must match before parsing. Both distinct plan contents
-and their declaration, guide, version and response format must match the
+The whole checksum must match before parsing. Every included plan,
+declaration, guide, version and response format must match the
 [registry](../src/experiment/reviewed_controls.rs). The [suite reader](../src/experiment/controls/suite.rs)
 checks the plan references, records, answers, units and citations. The
 host binds each case ID to its input and answer digests. The agent's claims,
@@ -724,7 +733,8 @@ program identity and potential scores play no part in selection.
    mapping, comparison rule and catalog version and checksum complete the
    decision. Order, budget, runner and future attempts belong to a later grant.
 3. One [SQLite transaction](../src/experiment/planning/review/evaluator/assignment/storage.rs)
-   saves the verified catalog once, the decision and an independent link.
+   saves each verified catalog version once, the decision and an independent
+   link. The published v1 assignment keeps its identity alongside v2.
    These additive tables appear only on a successful first assignment.
    A new proposal reuses that copy only after the same bounded read and
    an exact comparison with the verified external snapshot. Assignment
@@ -904,12 +914,14 @@ Both runs exited 0. Final drain found the extra byte on the second run.
 No stop was requested. This result and the earlier 256 B policy remain
 historical. Neither approval transfers to another executable.
 
-**ST.2j.2i · Offline verification only.** The released
+**ST.2j.2i · Check each installation.** The released
 [preview](questions.md#preview-one-qualification) and
 [owner](../src/experiment/planning/review/evaluator/qualification/job.rs)
 share the assignment, terms, slot, reservations, checker and reader with
 the offline path. Only a current counted v2 submission bound under
-assignment v1 for the exact Sweep plan can proceed. Reversal and generated
+assignment policy v1 for an exact Sweep plan can proceed. The
+[shorter-poll plan](../examples/sweep-92/poll/) has a separate catalog,
+public contract, purpose and independent case set. Reversal and generated
 work cannot select this runner. The [synthetic release rehearsal](../examples/planning/evaluator-92/#preview-the-walkthrough-draft)
 uses a draft outside the simulator roster. A double supplies measurements,
 including deliberate errors. No evaluator was built or started.
@@ -936,8 +948,9 @@ including deliberate errors. No evaluator was built or started.
    0700 directories. Copied evidence needs neither directory to replay.
    The operator must follow [the reviewed procedure](../examples/isolated-runner/qualification.md).
    No user flag, configuration entry or simulator selects this capability.
-2. **Preview.** The host derives `isolated-sweep-qualification-v1` terms
-   in execution mode `isolated`. It commits to the ordered assignment,
+2. **Preview.** The host derives `isolated-sweep-qualification-v2` terms
+   for profiling or `isolated-sweep-poll-qualification-v1` for the paired
+   comparison in execution mode `isolated`. It commits to the ordered assignment,
    attempt IDs, source, target, approval, prior settlements and scope.
    The previous verdict and the predecessor in the grant come from one
    read transaction. The host checks that SQLite opened the draft journal
@@ -947,7 +960,9 @@ including deliberate errors. No evaluator was built or started.
    A live owner must confirm the same reviewed boundary and a free slot.
    Discovery never starts an owner or repairs an interrupted run.
    The host recomputes `compact-json-lf-v1` before the prompt and at admission.
-   A trial needs 1,983 of 4,096 B, leaving 2,113 B. Retained trial stdout
+   The largest profiling reply needs 1,983 of 4,096 B, leaving 2,113 B.
+   The paired poll reply needs at most 1,158 B, leaving 2,938 B per trial.
+   For either contract, retained trial stdout
    totals at most 69,632 B. One source allows 18 logical dispatches and
    at most 19 workload starts. The 720 s deadline starts at preview
    and includes consent, setup and settlement. The 60 s build and
@@ -973,13 +988,23 @@ including deliberate errors. No evaluator was built or started.
    one clock, cgroup and pair of stream allowances. One sealed artifact
    gives each input a fresh image, process and scratch area. The host
    checks actual exec witnesses, waits, counters, output stops, both
-   EOFs and disposal before accepting a record. It judges state, amounts,
+   EOFs and disposal before accepting a record. The owner records each
+   intent, checkpoint and receipt against the guard's preview clock and
+   verifies the start and duration before acknowledging progress. A
+   watchdog intervention and the final resource limit can differ when
+   cleanup consumes more time. Replay verifies both from the readings.
+   The host judges state, amounts,
    units and citation sets. A semantic mismatch leaves the remaining
    authorized trials independent. A failed build leaves trials unstarted.
    Neither a matching prefix nor a real exit 0 repairs lost output.
 5. **Reopen.** Checkpoints and receipts survive lost acknowledgments.
+   Earlier isolated v1 records remain readable as history. They lack
+   the owner timing needed for a fresh review or experiment.
    A committed intent can still cost work after withdrawal. Retain late
-   observations as history. A lost delivery, rejected guard witness and
+   observations as history. A phase refused before dispatch keeps its
+   reservation and adds zero starts. A refused build has no guard. A
+   refused trial still requires confirmed disposal of the build guard.
+   A lost delivery, rejected guard witness and
    missing guard exit are distinct from owner loss. Keep a bounded rejection
    privately, or only its digest if retaining it would exceed the limits.
    Show the latest known cumulative CPU and wall charges as a minimum
@@ -994,9 +1019,10 @@ including deliberate errors. No evaluator was built or started.
 The [four-check procedure](../examples/isolated-runner/qualification.md)
 requires separate approval first for trusted preparation, then for one
 fixed observation. Later reviewed installation and evaluator consent
-are independent. Evaluator review and correction, supervised project
-execution and [the first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76)
-remain separate. [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77)
+are independent. [Human review and correction](questions.md#review-and-correct-an-evaluator)
+and [project supervision](collection.md) have distinct decisions. The
+[first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76)
+still requires its own approved installation, collector and budget. [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77)
 covers broader isolation research.
 
 ## Ask independent agents

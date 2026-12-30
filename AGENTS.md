@@ -90,6 +90,7 @@ python3 -B examples/planning/test_profiles.py target/release/tho
 python3 -B examples/planning/test_perspectives.py target/release/tho
 python3 -B examples/planning/test_setup.py target/release/tho
 python3 -B examples/planning/test_evaluator.py target/release/tho
+python3 -B examples/planning/test_poll.py target/release/tho
 python3 -B examples/planning/test_generated.py target/release/tho
 python3 -B examples/planning/test_validation.py target/release/tho
 cargo deny check

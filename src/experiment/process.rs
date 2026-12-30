@@ -2,6 +2,9 @@
 //! the toolchain and its children together without interpreting saved argv.
 
 mod isolated;
+mod measured;
+
+pub(super) use measured::ChildUsage;
 
 pub(super) use isolated::go;
 
@@ -78,7 +81,16 @@ impl Capture {
     }
 }
 
+/// A child was launched but its wait or group cleanup is unconfirmed.
+/// Only the owning operation may retain these bytes as partial evidence.
+pub(super) struct Unsettled {
+    pub error: io::Error,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
 pub(super) struct Running {
+    started: Instant,
     child: Child,
     scratch: TempDir,
     private_streams: bool,
@@ -96,6 +108,7 @@ pub(super) struct Local<'a> {
     home: TempDir,
     path: OsString,
     deadline: Instant,
+    expired: Option<&'a (dyn Fn() -> bool + Sync)>,
     cancel: &'a AtomicBool,
 }
 
@@ -119,8 +132,16 @@ impl<'a> Local<'a> {
             home: super::private_dir(parent)?,
             path: path.to_owned(),
             deadline,
+            expired: None,
             cancel,
         })
+    }
+
+    /// A caller can impose an earlier cutoff on its own clock. Both the
+    /// final spawn gate and every monitor poll consult it.
+    pub fn with_expiry(mut self, expired: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        self.expired = Some(expired);
+        self
     }
 
     pub fn invoke(&mut self, inputs: &Inputs, step: Step) -> Capture {
@@ -182,6 +203,7 @@ impl<'a> Local<'a> {
         }
 
         Ok(Running {
+            started: Instant::now(),
             child: spawn(command)?,
             scratch,
             private_streams,
@@ -190,12 +212,26 @@ impl<'a> Local<'a> {
 
     // The writer must be settled before its owner inspects any deliverable.
     pub fn collect(&mut self, running: Running) -> io::Result<(Capture, TempDir)> {
+        self.collect_observed(running).map_err(|loss| loss.error)
+    }
+
+    pub fn collect_observed(&mut self, running: Running) -> Result<(Capture, TempDir), Unsettled> {
+        self.observe(running, None)
+    }
+
+    fn observe(
+        &mut self,
+        running: Running,
+        meter: Option<&mut measured::Meter>,
+    ) -> Result<(Capture, TempDir), Unsettled> {
         let (mut stdout, mut stderr) = (vec![], vec![]);
-        let status = match self.supervise(
+
+        let status = match self.supervise_child(
             running.child,
             &mut stdout,
             &mut stderr,
             running.private_streams,
+            meter,
         ) {
             Ok(status) => status,
             Err(e) => {
@@ -205,11 +241,15 @@ impl<'a> Local<'a> {
                 let scratch = running.scratch.keep();
 
                 if !running.private_streams {
-                    let _ = fs::write(scratch.join("partial.stdout"), stdout);
-                    let _ = fs::write(scratch.join("partial.stderr"), stderr);
+                    let _ = fs::write(scratch.join("partial.stdout"), &stdout);
+                    let _ = fs::write(scratch.join("partial.stderr"), &stderr);
                 }
 
-                return Err(e);
+                return Err(Unsettled {
+                    error: e,
+                    stdout,
+                    stderr,
+                });
             }
         };
         Ok((
@@ -222,10 +262,10 @@ impl<'a> Local<'a> {
         ))
     }
 
-    fn stop(&self) -> Option<Status> {
+    pub(super) fn stop(&self) -> Option<Status> {
         if self.cancel.load(Ordering::Relaxed) {
             Some(Status::Cancelled)
-        } else if Instant::now() >= self.deadline {
+        } else if Instant::now() >= self.deadline || self.expired.is_some_and(|expired| expired()) {
             Some(Status::Timeout)
         } else {
             None
@@ -261,15 +301,34 @@ impl<'a> Local<'a> {
         self.launch(&mut command, scratch)
     }
 
+    #[cfg(test)]
     fn supervise(
+        &self,
+        child: Child,
+        stdout: &mut Vec<u8>,
+        stderr: &mut Vec<u8>,
+        require_eof: bool,
+    ) -> io::Result<Status> {
+        self.supervise_child(child, stdout, stderr, require_eof, None)
+    }
+
+    fn supervise_child(
         &self,
         mut child: Child,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
         require_eof: bool,
+        mut meter: Option<&mut measured::Meter>,
     ) -> io::Result<Status> {
         let pid = Pid::from_child(&child);
-        let reason = self.monitor(&mut child, pid, stdout, stderr, require_eof);
+        let reason = self.monitor(
+            &mut child,
+            pid,
+            stdout,
+            stderr,
+            require_eof,
+            meter.as_deref_mut(),
+        );
 
         // NOWAIT keeps the leader's PID reserved until we signal its group.
         // A descendant holding a pipe open must not keep the runner waiting.
@@ -279,7 +338,10 @@ impl<'a> Local<'a> {
             let _ = child.kill();
         }
 
-        let exit = child.wait()?;
+        let exit = match meter {
+            Some(timing) => timing.reap(pid)?,
+            None => child.wait()?,
+        };
 
         confirm_stopped(
             killed,
@@ -307,7 +369,9 @@ impl<'a> Local<'a> {
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
         require_eof: bool,
+        mut meter: Option<&mut measured::Meter>,
     ) -> io::Result<Option<Status>> {
+        let wake = measured::Wake::open(pid, meter.is_some())?;
         let mut out = nonblocking(child.stdout.take())?;
         let mut err = nonblocking(child.stderr.take())?;
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
@@ -318,6 +382,11 @@ impl<'a> Local<'a> {
             // ask for exits. A stopped child still owes an ending.
             let done = waitid(WaitId::Pid(pid), options)?
                 .is_some_and(|status| status.exited() || status.killed() || status.dumped());
+
+            if done && let Some(timing) = meter.as_deref_mut() {
+                timing.observed();
+            }
+
             let drained = drain(&mut out, stdout)?.max(drain(&mut err, stderr)?);
 
             if drained == Drained::Overflow {
@@ -338,7 +407,7 @@ impl<'a> Local<'a> {
                 return Err(io::Error::other("incomplete output at process exit"));
             }
 
-            thread::sleep(Duration::from_millis(5));
+            wake.wait(done)?;
         }
     }
 }
@@ -461,6 +530,17 @@ fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>) -> io::Result<Drained> {
     }
 
     Ok(state)
+}
+
+/// Pair an external time with the local clock used to measure an interval.
+pub(super) fn sample_time<T>(
+    read: impl FnOnce() -> T,
+    instant: impl FnOnce() -> Instant,
+) -> (T, Instant) {
+    // Anchor the local interval after the external reading. A pause
+    // between the two samples must never be charged to both clocks.
+    let time = read();
+    (time, instant())
 }
 
 pub(super) fn search_path() -> OsString {

@@ -39,7 +39,7 @@ class Case(unittest.TestCase):
         failure = lab.login / "double-error"
         if failure.exists():
             self.fail(failure.read_text())
-        inert(lab)
+        inert(lab, getattr(self, "correction", None))
 
     def approved(self, flag=True):
         """A settled and approved plan. Later counts leave its calls out."""
@@ -179,6 +179,56 @@ class Examples(Case):
             self.assertEqual(lab.database.read_bytes(), before)
             self.assertEqual(self.spent(), (1, 0))
 
+    def test_program_correction_and_experiment_gates_are_separate(self):
+        window = self.reversal()
+        lab = self.lab
+        stage(lab)
+        parent = self.drafted(window)
+        window.enter("assign checks", "Assigned     5 synthetic cases")
+        before = lab.database.read_bytes()
+        window.enter("evaluator review", "only the reviewed Sweep")
+        window.enter("experiment run", "No grant · 0 starts")
+        window.enter("experiment evidence", "No evaluator review or experiment recorded")
+        self.assertEqual(lab.database.read_bytes(), before)
+        lab.mode("evaluator-correction")
+        change = "Check the whole list, including its middle positions."
+        window.enter("evaluator correct", "Correction for evaluator 1")
+        prompt = window.enter(change, "to allow this one call")
+        self.assertIn("evaluator-correction-v1", prompt)
+        self.assertIn(parent["draft"]["submission_sha256"], prompt)
+        inspected = window.enter("i", "Response schema · SHA-256")
+        self.assertIn("amendment", inspected)
+        self.assertIn(change, inspected)
+        self.assertNotEqual(code(prompt), code(inspected))
+        self.assertEqual(self.spent(), (1, 0))
+        start(window, inspected)
+        second = finished(lab, self.proposal, 2)
+        self.assertEqual(parent["basis"], second["basis"])
+        self.assertEqual(parent["draft"]["source_sha256"], second["draft"]["source_sha256"])
+        self.assertNotEqual(parent["draft"]["submission_sha256"], second["draft"]["submission_sha256"])
+        original, replacement = lab.calls()[-2:]
+        self.assertEqual({k: v for k, v in replacement.items() if k not in {"instructions", "amendment"}},
+                         {k: v for k, v in original.items() if k != "instructions"})
+        amendment = replacement["amendment"]
+        self.assertEqual(sha(canonical(replacement)), second["inputs"]["stdin_sha256"])
+        self.correction = lab.login / f"{self.calls + 2}.stdin", second["inputs"]["stdin_sha256"]
+        self.assertEqual(sha(amendment["source"].encode()), parent["draft"]["source_sha256"])
+        self.assertEqual(amendment["correction"], {
+            "number": 1, "instruction": change,
+            "submission_sha256": parent["draft"]["submission_sha256"],
+        })
+        window.enter("evaluator checks", "No trusted private assignment")
+        window.enter("evaluator 1 checks", "A newer preparation replaced this one")
+        window.enter("assign checks", "Assigned     5 synthetic cases")
+        window.enter("experiment run", "No grant · 0 starts")
+        self.assertEqual(self.spent(), (2, 0))
+        window.close()
+        lab.stop()
+        back = self.reopen()
+        back.enter("evaluator 2 history", change)
+        back.enter("evaluator 1 source", "package main")
+        self.assertEqual(self.spent(), (2, 0))
+
     def test_prepare_checks_keeps_the_reviewed_one_call_path(self):
         window = self.reversal()
         prompt = window.enter("prepare checks", "to allow this one call")
@@ -208,7 +258,7 @@ class Examples(Case):
         # The Rust owner test submits this precise answer without a Go process.
         message = evidence["preparation"]["attempt"]["completion"]["message"]["Ok"]
         self.assertEqual(json.loads(message)["answer"],
-                         json.loads((HERE / "evaluator-92/sweep-v2.json").read_bytes()))
+                         json.loads((HERE / "evaluator-92/sweep-observed.json").read_bytes()))
         raw = canonical(evidence["request"])
         self.assertEqual(len(raw), 18296)
         self.assertEqual(sha(raw), "db61f91f7eaefc85d9a8b4ea152aa280536cd9755a0f361511cc9532cef58e8f")
@@ -508,7 +558,7 @@ class Examples(Case):
                  "sweep": "0838e899f27f57f4cbb07d16b8999e85a63f63a928ab588a014add1bb17a3e86"}
         # The unrelated starter project has a field named "baseline".
         binary = BINARY.read_bytes().replace(b'"baseline": "baseline.go"', b'')
-        ordinary = json.loads((HERE / "evaluator-92/sweep-v2.json").read_bytes())
+        ordinary = json.loads((HERE / "evaluator-92/sweep-observed.json").read_bytes())
         self.assertNotIn(ordinary["source"].encode(), binary)
         self.assertNotIn(sha(ordinary["source"].encode()).encode(), binary)
         for data in (binary, canonical(request), *screens):
@@ -534,6 +584,7 @@ class Examples(Case):
                     embedded = canonical(canonical(case[key]).decode())[1:-1]
                     self.assertFalse(embedded in data, case["id"])
             for marker in (b"SIMULATION ONLY", b"synthetic-sweep-qualification-v1",
+                           b"synthetic-sweep-qualification-v2",
                            b"records-only-v1", b"none-simulated-v1", b"synthetic-records-v1",
                            b"simulated-boundary", b"double-compiler", b"one simulated artifact",
                            b"No matching simulated program", b"last_row_wins", b"endpoints_only"):

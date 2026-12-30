@@ -34,13 +34,18 @@ prepare checks redesign   Preview a replacement design before any author result 
 evaluator [N] [checks|source|refs|history]  Read a saved draft locally. Nothing runs it
 evaluator checks  See which controls match the plan, their cost and what blocks use
 assign checks    Bind reviewed cases locally to this draft. No grant or call
+evaluator review  Inspect and accept the tested source locally. No experiment grant
+experiment run  Preview a separate one-use grant for the reviewed Sweep comparison
+experiment evidence  Review saved observations and charges offline. experiment raw shows private records
+experiment verify SHA256  Check one record against a separately saved digest
+evaluator correct  Preview one new author call for the same design. Fresh checks required
 evaluator qualify  Check the Linux ARM64 runner and preview a separate one-use grant
 evaluator contract  Read the proposed public declaration and guide locally
 evaluator controls  Private view of synthetic inputs and proposed answers
 evaluator blind  Read the local blind projection. No call
 validate checks  Check duplicate claims locally, then preview one independent review if needed
 evaluator [N] validation  Private answers, discrepancies, support and coverage
-Only ask, change, request, perspectives, prepare and validate checks can send text to agents. Use agents at their previews. Each request needs consent.";
+Only ask, change, request, perspectives, prepare, evaluator correct and validate checks can send text to agents. Use agents at their previews. Each request needs consent.";
 const CANCELLED: &str = "Cancelled. No request sent or decision made.";
 
 #[derive(PartialEq, Eq)]
@@ -88,7 +93,7 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
             // these commands read what is saved now.
             if matches!(
                 key.split(' ').next(),
-                Some("evaluator" | "prepare" | "validate")
+                Some("evaluator" | "prepare" | "validate" | "experiment")
             ) {
                 match Review::load(&self.library.home, review.id()) {
                     Ok(saved) => review = saved,
@@ -123,6 +128,21 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
                 "change" if !historical => self.review_turn(&review, Role::Change)?,
                 "request" if !historical => self.review_turn(&review, Role::Methodology)?,
                 "perspectives" if !historical => self.perspectives(&review)?,
+                "evaluator review" if !historical => self.inspect_tested(&review)?,
+                "experiment run" if !historical => self.experiment(&review)?,
+                key if key.starts_with("experiment verify ") => {
+                    screen = review.verify_experiment(
+                        &self.library.home,
+                        key["experiment verify ".len()..].trim(),
+                    );
+                    continue;
+                }
+                "experiment evidence" | "experiment raw" => {
+                    screen =
+                        review.experiment_evidence(&self.library.home, key == "experiment raw");
+                    continue;
+                }
+                "evaluator correct" if !historical => self.correct(&review)?,
                 "prepare" if !historical && !review.prepared() => self.prepare(&review)?,
                 "validate checks" if !historical => self.validate_checks(&review)?,
                 "prepare checks" | "prepare checks redesign" if !historical => {
@@ -356,6 +376,12 @@ fn inspect(review: &Review, key: &str, historical: &mut bool) -> String {
 
     // The standing approval already has its draft. Open it and send nothing.
     if key == "prepare" && review.prepared() {
+        if let Some(parent) = review.failed_correction_parent() {
+            return format!(
+                "The correction did not replace the program. No request sent. Type evaluator {parent} source to read its parent or evaluator correct for a fresh preview."
+            );
+        }
+
         return format!(
             "This approval already has a draft. No request sent.\n{}",
             evaluator::read(review, "")

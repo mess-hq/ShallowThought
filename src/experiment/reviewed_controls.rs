@@ -44,9 +44,33 @@ pub(super) const REVERSAL: Reviewed = Reviewed {
     suite_sha256: "88ac65dfa2e2f9737fbd27eb4fb4a91e84e61cfdc1ae8682c0f9a9b99853db29",
 };
 
+pub(super) const POLL: Reviewed = Reviewed {
+    name: "Sweep #92 shorter polls",
+    plan_sha256: "f9571a85c6bf6478d3b0240ea0d8c63e8a57dbbd12891344bafca110ef84d4e1",
+    count: 17,
+    challenge: "Zero failures in the measured pairs cannot excuse an invalid warm-up.",
+    collector: "The owner must bind all three builds and independently verify the warm fixture.",
+    contract_sha256: "31af1f711c2d6dd6fb2fa07c7024a68f73ace04088598477fa349fcf38fe388a",
+    guide_sha256: "34481c184bdc0a0882e04f04ca5904832be157af61fc8b31571846f183dd280f",
+    public: Public {
+        declaration: include_str!("../../examples/evaluator-controls/poll/public/contract.json"),
+        guide: include_str!("../../examples/evaluator-controls/poll/public/contract.md"),
+        format: Format::QuantitiesV1,
+    },
+    #[cfg(test)]
+    suite_sha256: "ff8ad2e3dccefe2f5fa70847a9332d3e52d8c86ebe34d2b3737900210c6d61de",
+};
+
+/// The approval stores the operator's preference verbatim. A paired
+/// experiment also needs review when that preference was left unset.
+pub(super) fn requires_review(requested: bool, plan: Option<&str>) -> bool {
+    requested || plan == Some(POLL.plan_sha256)
+}
+
 // Keep v1 resolvable for recorded decisions if the active registry changes.
 const V1: &[Reviewed] = &[SWEEP, REVERSAL];
-const REVIEWED: &[Reviewed] = V1;
+const V2: &[Reviewed] = &[POLL];
+const REVIEWED: &[Reviewed] = &[POLL, SWEEP, REVERSAL];
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Reviewed {
@@ -122,6 +146,20 @@ pub(super) struct Identity {
 }
 
 impl Identity {
+    pub fn catalog_version(&self) -> u32 {
+        if self.plan_content_sha256 == POLL.plan_sha256 {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn executable(&self) -> bool {
+        [SWEEP, POLL]
+            .iter()
+            .any(|entry| entry.verified().as_ref() == Ok(self))
+    }
+
     pub fn original(&self) -> Option<&'static Public> {
         self.resolve(REVIEWED)
     }

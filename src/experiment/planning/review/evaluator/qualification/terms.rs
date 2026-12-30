@@ -19,19 +19,20 @@ use crate::experiment::{
 const V1: &str = "simulated-qualification-v1";
 const V2: &str = "simulated-qualification-v2";
 const PURPOSE: &str = "simulated-qualification-v3";
-const ISOLATED: &str = "isolated-sweep-qualification-v1";
+const ISOLATED_V1: &str = "isolated-sweep-qualification-v1";
+const ISOLATED_POLL: &str = "isolated-sweep-poll-qualification-v1";
+const ISOLATED: &str = "isolated-sweep-qualification-v2";
+#[cfg(test)]
+const SYNTHETIC: &str = "synthetic-sweep-qualification-v2";
 
 impl super::Policy {
-    fn purpose(&self) -> &'static str {
-        #[cfg(test)]
-        if self.boundary.is_some() && self.pins.mode == Mode::Simulated {
-            return "synthetic-sweep-qualification-v1";
-        }
-
-        if self.boundary.is_some() {
-            ISOLATED
-        } else {
-            PURPOSE
+    fn purpose(&self, plan: &str) -> &'static str {
+        match (self.boundary.is_some(), self.pins.mode) {
+            (false, _) => PURPOSE,
+            #[cfg(test)]
+            (true, Mode::Simulated) => SYNTHETIC,
+            (true, _) if plan == super::POLL.plan_sha256 => ISOLATED_POLL,
+            (true, _) => ISOLATED,
         }
     }
 }
@@ -43,6 +44,15 @@ pub(in super::super) struct Boundary {
     pub issued_ms: u64,
     pub issued_tick: u64,
     pub starts: usize,
+}
+
+impl Boundary {
+    pub fn origin(&self) -> go::Origin {
+        go::Origin {
+            issued_ms: self.issued_ms,
+            issued_tick: self.issued_tick,
+        }
+    }
 }
 
 impl Association {
@@ -139,7 +149,10 @@ impl Selection<'_> {
             "budget",
         )?;
         let terms = Terms {
-            purpose: self.policy.purpose().into(),
+            purpose: self
+                .policy
+                .purpose(&assigned.identity.plan_content_sha256)
+                .into(),
             boundary: self.policy.boundary.clone(),
             assignment_id: Some(self.verified.id.clone()),
             id: id.into(),
@@ -233,22 +246,45 @@ pub(in super::super) struct Terms {
 }
 
 impl Terms {
+    pub(super) fn needs_review(&self) -> bool {
+        crate::experiment::reviewed_controls::requires_review(
+            self.basis.evaluator_review_required,
+            Some(&self.plan_content_sha256),
+        )
+    }
+
+    pub(super) fn timed(&self) -> bool {
+        #[cfg(test)]
+        if self.purpose == SYNTHETIC {
+            return true;
+        }
+
+        matches!(self.purpose.as_str(), ISOLATED | ISOLATED_POLL)
+    }
+
     fn supported(&self) -> bool {
         let pins = &self.assignment.pins;
 
         if let Some(boundary) = &self.boundary {
-            let isolated = self.purpose == ISOLATED && pins.mode == Mode::Isolated;
+            let purpose = self.purpose.as_str();
+            let poll = self.plan_content_sha256 == super::POLL.plan_sha256;
+            let isolated = pins.mode == Mode::Isolated
+                && if poll {
+                    purpose == ISOLATED_POLL
+                } else {
+                    matches!(purpose, ISOLATED | ISOLATED_V1)
+                };
             #[cfg(test)]
             let isolated = isolated
-                || (self.purpose == "synthetic-sweep-qualification-v1"
-                    && pins.mode == Mode::Simulated);
+                || (pins.mode == Mode::Simulated
+                    && matches!(purpose, SYNTHETIC | "synthetic-sweep-qualification-v1"));
 
             return isolated
                 && self
                     .id
                     .strip_prefix("qualification-")
                     .is_some_and(|id| crate::experiment::planning::hex(id, 32))
-                && self.plan_content_sha256 == super::SWEEP.plan_sha256
+                && (poll || self.plan_content_sha256 == super::SWEEP.plan_sha256)
                 && self.target == go::TARGET
                 && self
                     .assignment_id

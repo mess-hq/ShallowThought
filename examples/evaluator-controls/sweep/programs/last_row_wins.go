@@ -167,7 +167,7 @@ func frames(samples map[string]int64) string {
 	_, construction := samples["construction"]
 	mixed, sorted := samples["mixed"]
 
-	if !polling || !construction || !sorted {
+	if !polling || !construction || !sorted || (mixed == 0 && samples["polling"] == 0 && samples["construction"] == 0) {
 		return "blocked"
 	}
 

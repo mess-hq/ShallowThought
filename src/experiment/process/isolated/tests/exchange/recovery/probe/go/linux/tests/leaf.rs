@@ -32,8 +32,13 @@ impl FakeLeaf {
 }
 
 impl Surface for FakeLeaf {
-    fn sample(&self, _: Instant) -> io::Result<Reading> {
+    fn elapsed(&self, start: Instant) -> crate::experiment::process::go::Result<Duration> {
+        Ok(start.elapsed())
+    }
+
+    fn sample(&self, start: Instant) -> io::Result<Reading> {
         let mut reading = Reading::default();
+        reading.usage.wall_us = start.elapsed().as_micros() as u64;
         reading.usage.cpu_us = self.cpu.load(Ordering::Acquire);
         reading.usage.peak_tasks = 1;
 

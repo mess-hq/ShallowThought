@@ -49,6 +49,18 @@ impl Review {
         lines.join("\n")
     }
 
+    // Historical approvals keep the rule for their own plan even after
+    // a withdrawal and a change to a different experiment.
+    fn approval_requirement(&self, revision: usize, requested: bool) -> &'static str {
+        let Some(plan) = self
+            .revision(revision)
+            .and_then(|r| super::hash(&r.plan).ok())
+        else {
+            return "Cannot verify the evaluator review requirement for this plan.";
+        };
+        requirement(requested, Some(&plan))
+    }
+
     pub fn open_plan(&self) -> String {
         let mut lines = vec![
             format!(
@@ -72,7 +84,10 @@ impl Review {
                 receipt.source.record_sha256,
                 receipt.source.review_required,
                 receipt.review_flag,
-                requirement(receipt.evaluator_review_required),
+                self.approval_requirement(
+                    receipt.decision.revision,
+                    receipt.evaluator_review_required
+                ),
             ));
             lines.push(short(
                 "Approved constraints",
@@ -95,6 +110,10 @@ impl Review {
 
     // An approval settles the design, whether or not a draft exists.
     fn boundary(&self) -> String {
+        if let Some(summary) = &self.preparations.experiment_summary {
+            return format!("Design approval only. {summary}\n{AUTHORITY}");
+        }
+
         let evaluator = if self.has_qualification_history() {
             "Type evaluator checks for results and any unsettled work."
         } else if self.has_draft() {
@@ -230,7 +249,7 @@ impl Review {
                 Approve plan v{n} as written? Approval spends nothing.",
                 self.method(None),
                 self.show_plan(None),
-                requirement(*evaluator_review_required),
+                self.approval_requirement(n, *evaluator_review_required),
                 self.source.review_required,
                 review_flag,
                 self.boundary()
@@ -342,9 +361,11 @@ impl Preview {
     }
 }
 
-pub(super) fn requirement(required: bool) -> &'static str {
-    if required {
+pub(super) fn requirement(requested: bool, plan: Option<&str>) -> &'static str {
+    if requested {
         "Evaluator review requested and required before any later execution."
+    } else if crate::experiment::reviewed_controls::requires_review(requested, plan) {
+        "This plan requires evaluator review before use. Evaluator work still needs separate authority."
     } else {
         "Evaluator review was not requested. Evaluator work still needs separate authority."
     }

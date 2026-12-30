@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-pub(super) type Predictions = BTreeMap<String, BTreeMap<String, Vec<u8>>>;
+pub(in crate::experiment) type Predictions = BTreeMap<String, BTreeMap<String, Vec<u8>>>;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Decision {
+pub(in crate::experiment) struct Decision {
     pub survivors: Vec<String>,
     pub contradicted_by: BTreeMap<String, String>,
     pub largest_groups: BTreeMap<String, usize>,
@@ -26,7 +26,7 @@ pub(super) fn decide(predictions: &Predictions, observed: &[(&str, &[u8])]) -> D
     decision(survivors, contradicted_by, largest_groups)
 }
 
-pub(super) fn classify(
+pub(in crate::experiment) fn classify(
     predictions: &Predictions,
     observed: &[(&str, &[u8])],
 ) -> (Vec<String>, BTreeMap<String, String>) {
@@ -49,7 +49,7 @@ pub(super) fn classify(
 
 // The proposal follows the first observation. All rows compete on equal
 // terms and only contain predictions for inputs still to be checked.
-pub(super) fn choose(predictions: &Predictions) -> Decision {
+pub(in crate::experiment) fn choose(predictions: &Predictions) -> Decision {
     let survivors: Vec<_> = predictions.keys().cloned().collect();
     let largest_groups = scores(predictions, &survivors, None);
     decision(survivors, BTreeMap::new(), largest_groups)

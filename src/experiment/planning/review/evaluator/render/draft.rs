@@ -240,8 +240,14 @@ impl Review {
     // the individual draft view should describe that draft as unusable.
     pub(super) fn standing(&self, record: &Record) -> String {
         if record.draft.is_some() && !record.counted() && record.basis.loss(self).is_none() {
-            return "Historical · it arrived after its call was stopped. It can never be used."
-                .into();
+            let status =
+                "Historical · it arrived after its call was stopped. It can never be used.";
+
+            if record.inputs.correction.is_some() {
+                return format!("{status}\nNext · {}", record.advice(self));
+            }
+
+            return status.into();
         }
 
         self.approval_standing(record)
@@ -377,6 +383,11 @@ impl Record {
     pub(super) fn before_use(&self) -> &'static str {
         if self.basis.evaluator_review_required {
             "Independent checks and your requested evaluator review"
+        } else if crate::experiment::reviewed_controls::requires_review(
+            self.basis.evaluator_review_required,
+            self.inputs.bound_plan(),
+        ) {
+            "Independent checks and the evaluator review required by this plan"
         } else {
             "Independent checks. Evaluator review is optional because you did not request it"
         }
@@ -404,12 +415,7 @@ impl Record {
             draft.source.len(),
             self.identity().join("\n")
         );
-        shown.push_str(&numbered(&draft.source, 1));
-
-        if !draft.source.ends_with('\n') {
-            shown.push_str("\n      [no final newline]");
-        }
-
+        shown.push_str(&super::numbered_program(&draft.source));
         shown
     }
 }

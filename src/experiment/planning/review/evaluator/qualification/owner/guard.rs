@@ -3,7 +3,8 @@
 
 use super::super::{go, hash};
 use super::{
-    End, Failure, Owner, Request, Result, State, Ticket, TransactionBehavior, planning, require,
+    End, Failure, Owner, Request, Result, State, Ticket, TransactionBehavior, planning, replay,
+    require,
 };
 
 impl Owner<'_> {
@@ -16,18 +17,25 @@ impl Owner<'_> {
         let mut db = planning::open(self.lock.dir())?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut state = self.load(&tx, ticket)?;
-        let intent = state.intents.last_mut().ok_or(Failure::Missing)?;
+        let (intent, earlier) = state.intents.split_last_mut().ok_or(Failure::Missing)?;
         require(
             intent.attempt == request.attempt && intent.receipt.is_none() && state.closed.is_none(),
             "no pending guard dispatch",
         )?;
-        let accepted = row.belongs(request, &state.consent.terms.assignment.pins)
+        // A later deadline can take precedence over a completed drain.
+        // Verify the counters before acknowledging that transition.
+        let terms = &state.consent.terms;
+        let (_, at_us) = self.timestamp()?;
+        let interval = intent.interval.as_mut().ok_or(Failure::Missing)?;
+        let accepted = at_us.is_some_and(|at| interval.accepts(row, at))
+            && replay::check_progress(terms, earlier, request, row).is_ok()
             && intent
                 .progress
                 .as_deref()
                 .is_none_or(|old| row.extends(old));
 
         if accepted {
+            interval.checkpoint_us = at_us;
             intent.progress = Some(Box::new(row.clone()));
         } else {
             state.end = Some(self.rejected(row, request)?);
@@ -43,7 +51,7 @@ impl Owner<'_> {
         let policy = self.trust.policy.as_ref().ok_or(Failure::Missing)?;
         let bounded = row.bounded(request.input_sha256.is_none(), &policy.pins);
         Ok(End::InvalidGuard {
-            at_ms: self.signals.now(),
+            at_ms: self.timestamp()?.0,
             sha256: hash(row)?,
             row: bounded.then(|| Box::new(row.clone())),
         })
@@ -58,7 +66,15 @@ impl Owner<'_> {
         let row = match result {
             Ok(row) => row,
             Err(error) => {
-                self.interrupt(ticket, End::DeliveryLost)?;
+                let end = if matches!(error, go::Error::Unsent) {
+                    End::Unsent {
+                        at_ms: self.timestamp()?.0,
+                    }
+                } else {
+                    End::DeliveryLost
+                };
+
+                self.interrupt(ticket, end)?;
                 return Err(error.into());
             }
         };

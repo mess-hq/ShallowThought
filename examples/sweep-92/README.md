@@ -6,6 +6,10 @@ Sweep used 102.30 ms more process CPU than gdu at the paired median on
 The workloads differ in several ways. [Sweep #92](https://github.com/ziflex/sweep/issues/92)
 still needs cost attribution.
 
+For the released comparison, see [the operator procedure](poll/).
+It uses the same [paired arithmetic](../../src/experiment/investigation/paired.rs)
+and selector as this rehearsal. Project launches require separate approval.
+
 ## Run offline
 
 From the Shallow Thought root, use the pinned Rust toolchain, cached
@@ -116,11 +120,11 @@ outside `tho verify`.
 
 ## Starting from a valid measurement
 
-The [current worker path](../../src/experiment/investigation/evidence.rs)
-stops at `FirstMatch` when the first correctness check passes. For design
-review, add an explicit, approved research trigger for a valid performance
-observation. Keep the passing correctness verdict. Leave the existing
-mismatch trigger and historical replay unchanged.
+The [worker path](../../src/experiment/investigation/evidence.rs)
+still stops at `FirstMatch` when the first correctness check passes.
+The [released comparison](poll/) starts from an approved measurement
+plan. A correct scan counts toward the block and the paired measurements
+decide whether to continue.
 
 Freeze a versioned measurement rule, permitted inputs, order, budget and
 provenance with the plan. Keep record integrity, correctness, measurement

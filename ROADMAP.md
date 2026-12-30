@@ -426,7 +426,7 @@ judgment and cold replay. The [synthetic rehearsal](examples/planning/evaluator-
 uses the walkthrough submission, 18 receipts and 19 simulated starts.
 No saved source runs. Assignment, inspection and reopening spend nothing.
 
-**Still open.** [One fixed observation](examples/isolated-runner/qualification.md)
+**For each new release.** [One fixed observation](examples/isolated-runner/qualification.md)
 must establish the permitted view, a cumulative compiler-to-linker stop,
 a live stdout stop and cleanup after Go owner loss on that exact installation.
 The earlier stdout observation detected excess after exit and sent no stop.
@@ -438,6 +438,19 @@ and [ISO.0c](https://github.com/mess-hq/ShallowThought/issues/102) stay
 separate from [the first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76).
 Saved and generated evaluator execution and Sweep tuning stay on hold.
 
+**ST.2k · Supervision and evidence.** The [review menu](docs/questions.md#review-and-correct-an-evaluator)
+binds human review to a current complete qualification. A program correction
+makes a new submission and leaves the previous one readable. The
+[private owner](docs/collection.md) admits one separately funded comparison,
+records each intent and receipt and verifies a copied journal without
+dispatch. The [shorter-poll path](examples/sweep-92/poll/) compares
+stock 50 µs with 10 and 25 µs in adaptive paired blocks on one warm
+Linux ARM64 tree. The owner checks a separate measurement evaluator
+against the raw observations. Offline doubles cover both successful and
+interrupted work. Prior profiling evidence cannot authorize the new
+release or answer the performance question. The actual experiment and
+any tuning decision remain open.
+
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
 says what a consumer must recheck and record when it commits work.
@@ -445,8 +458,6 @@ says what a consumer must recheck and record when it commits work.
 | Milestone | Adds |
 | --- | --- |
 | ST.2j.2 | Challenge the draft. Under a separate qualification grant and reviewed isolation, run the frozen program on synthetic inputs whose expected results were fixed independently and withheld from its author. Include plausible wrong programs that keep every declared reference. Make the cost of writing those controls visible. |
-| ST.2j.3 | Review and correct. Bind review to the tested bytes and the current decision, and honor a required evaluator review. A correction makes a new revision with fresh checks. A design change returns to plan review. |
-| ST.2k | Supervise separately authorized experiments and collect evidence. |
 | ST.2l | The first end-to-end investigation, on Sweep #92. |
 
 **Final validation.** Reserve Ferret and Forge for final validation.

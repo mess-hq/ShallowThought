@@ -7,8 +7,9 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use super::{
-    Failure, Result, hash, require,
-    storage::{self, End, State},
+    Failure, Result, go, hash, require,
+    storage::{self, End, Intent, State},
+    terms::Terms,
 };
 use crate::experiment::controls::{self, Evidence, Execution, Ledger, Replay, Request};
 
@@ -20,6 +21,13 @@ pub(in super::super) struct Reading {
 }
 
 impl Reading {
+    pub(super) fn all_matched(&self) -> bool {
+        self.result.as_ref().is_some_and(|result| {
+            matches!(result.findings.as_slice(), [finding] if finding.judgments.len() == 17
+                && finding.judgments.values().all(|j| *j == controls::Judgment::Matched))
+        })
+    }
+
     #[cfg(test)]
     pub fn report(&self) -> String {
         let terms = &self.state.consent.terms;
@@ -124,6 +132,7 @@ pub(super) fn read(tx: &Connection, review: &super::Review, state: State) -> Res
     )?;
     let result = state.verified(tx)?;
     let current = result.is_some()
+        && (terms.boundary.is_none() || terms.timed())
         && storage::latest(tx, preparation)?.as_deref() == Some(id)
         && review
             .applicability(Some(number))
@@ -206,15 +215,75 @@ pub(super) fn check_next(state: &State, request: Request<'_>) -> Result<()> {
     Ok(())
 }
 
+/// A lost receipt leaves this checkpoint as the only start and charge
+/// evidence. Recheck it under the same frozen terms used for the live ACK.
+pub(super) fn check_progress(
+    terms: &Terms,
+    earlier: &[Intent],
+    request: Request<'_>,
+    row: &go::Row,
+) -> Result<()> {
+    check_order(earlier, row)?;
+    let boundary = terms
+        .boundary
+        .as_ref()
+        .ok_or(Failure::Refused("unexpected guard progress"))?;
+    row.verify_progress(
+        &boundary.selection.candidate,
+        &terms.assignment.pins,
+        request,
+        go::WINDOW_MS,
+    )?;
+    Ok(())
+}
+
+// A verified execution counts even if the receipt never arrives. Its scratch
+// tree and time interval must therefore agree with the entire prefix first.
+fn check_order(earlier: &[Intent], row: &go::Row) -> Result<()> {
+    let tree = row
+        .tree
+        .as_deref()
+        .ok_or(Failure::Refused("missing scratch identity"))?;
+    require(
+        tree.starts_with(".tho-") && !tree.contains('/'),
+        "invalid scratch identity",
+    )?;
+    require(
+        row.latest_reading()
+            .is_none_or(|end| row.since_us.checked_add(end.usage.wall_us).is_some()),
+        "invalid elapsed time",
+    )?;
+
+    for intent in earlier {
+        let previous = intent
+            .progress
+            .as_deref()
+            .ok_or(Failure::Refused("missing guard observations"))?;
+        let after = previous
+            .final_reading
+            .as_ref()
+            .ok_or(Failure::Refused("no final reading"))?;
+        require(
+            intent.receipt.is_some()
+                && previous.tree != row.tree
+                && previous
+                    .since_us
+                    .checked_add(after.usage.wall_us)
+                    .is_some_and(|end| end <= row.since_us),
+            "reused scratch or overlapping phases",
+        )?;
+    }
+
+    Ok(())
+}
+
 fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec<u8>>> {
     let evidence = Evidence::from_frozen(&state.manifest)?;
     let terms = &state.consent.terms;
     require(terms.covers(&evidence)?, "manifest does not match preview")?;
-    let mut intents = state.intents.iter();
-    let mut trees = std::collections::BTreeSet::new();
-    let mut earliest = 0;
+    let mut intents = state.intents.iter().enumerate();
     let submitted = evidence.submit(&mut Ledger::default(), |request, _| {
-        let Some(intent) = intents.next() else {
+        let Some((index, intent)) = intents.next() else {
             if let Some(next) = proposed.take() {
                 require(request == next, "wrong execution request")?;
             }
@@ -222,14 +291,12 @@ fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec
             return Err(Failure::Missing);
         };
         require(request.attempt == intent.attempt, "wrong dispatch")?;
+        let earlier = &state.intents[..index];
 
         if intent.receipt.is_none()
             && let Some(row) = &intent.progress
         {
-            require(
-                row.belongs(request, &terms.assignment.pins),
-                "unrelated checkpoint",
-            )?;
+            check_progress(terms, earlier, request, row)?;
         }
 
         let receipt = intent.receipt.as_ref().ok_or(Failure::Missing)?;
@@ -240,28 +307,7 @@ fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec
                 .as_deref()
                 .ok_or(Failure::Refused("missing guard observations"))?;
             let pins = &terms.assignment.pins;
-            let tree = progress
-                .tree
-                .as_deref()
-                .ok_or(Failure::Refused("missing scratch identity"))?;
-            require(
-                tree.starts_with(".tho-")
-                    && !tree.contains('/')
-                    && trees.insert(tree)
-                    && progress.since_us >= earliest,
-                "reused scratch or overlapping phases",
-            )?;
-            earliest = progress
-                .since_us
-                .checked_add(
-                    progress
-                        .final_reading
-                        .as_ref()
-                        .ok_or(Failure::Refused("no final reading"))?
-                        .usage
-                        .wall_us,
-                )
-                .ok_or(Failure::Refused("invalid elapsed time"))?;
+            check_order(earlier, progress)?;
             let verified = progress.record(&boundary.selection.candidate, pins, request)?;
             require(
                 verified == receipt.raw.as_bytes(),

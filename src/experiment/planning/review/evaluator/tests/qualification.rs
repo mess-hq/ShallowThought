@@ -122,9 +122,16 @@ impl Home {
                     .evaluator(None, Part::Checks)
                     .contains("No trusted private assignment")
             );
-            std::fs::write(lab.home.join(catalog::FILE), catalog::fixture()).unwrap();
+
+            let (name, bytes) = if answer["checks"] == "Classify one shorter-poll block." {
+                ("checks-v2.json", catalog::poll_fixture())
+            } else {
+                (catalog::FILE, catalog::fixture())
+            };
+
+            std::fs::write(lab.home.join(name), bytes).unwrap();
             saved.assign_checks(&lab.home).unwrap();
-            std::fs::remove_file(lab.home.join(catalog::FILE)).unwrap();
+            std::fs::remove_file(lab.home.join(name)).unwrap();
         }
 
         let trust = register(preparation);

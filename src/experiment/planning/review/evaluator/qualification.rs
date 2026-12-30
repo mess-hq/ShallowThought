@@ -2,6 +2,7 @@
 //! A scripted program roster exists solely in the legacy simulation tests.
 
 pub(super) mod budget;
+pub(in crate::experiment) mod experiment;
 mod history;
 mod job;
 mod screen;
@@ -25,8 +26,8 @@ use crate::experiment::{
     controls::{self, Pins},
     execution::Mode,
     planning::{digest, hash, journal as planning, review::journal as events},
-    process::go,
-    reviewed_controls::SWEEP,
+    process::{go, sample_time},
+    reviewed_controls::{POLL, SWEEP},
     store,
 };
 
@@ -36,6 +37,8 @@ pub(super) type Result<T> = std::result::Result<T, Failure>;
 pub(super) enum Failure {
     #[error(transparent)]
     Blocked(#[from] Obstacle),
+    #[error("Experiment on hold · {0}")]
+    Experiment(&'static str),
     #[error("qualification refused · {0}")]
     Refused(&'static str),
     #[error(
@@ -133,7 +136,11 @@ impl Association {
             return Err(Obstacle::Replaced);
         }
 
-        if record.inputs.binding.as_ref() != Some(&SWEEP.verified().map_err(|_| Obstacle::Invalid)?)
+        if !record
+            .inputs
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.executable())
         {
             return Err(Obstacle::Unsupported);
         }
@@ -247,12 +254,20 @@ pub(super) struct Signals {
 
 impl Signals {
     pub(super) fn system() -> Result<Self> {
-        let start = Instant::now();
+        let (wall, start) = sample_time(store::now_ms, Instant::now);
         Ok(Self {
             start: Some(start),
-            ms: AtomicU64::new(store::now_ms()?),
+            ms: AtomicU64::new(wall?),
             cancelled: AtomicBool::new(false),
         })
+    }
+
+    fn elapsed_us(&self, mode: Mode, origin: go::Origin) -> Option<u64> {
+        if mode == Mode::Isolated {
+            origin.elapsed().ok()
+        } else {
+            self.now().checked_sub(origin.issued_ms)?.checked_mul(1000)
+        }
     }
 
     fn now(&self) -> u64 {
@@ -275,6 +290,7 @@ impl Signals {
 pub(in crate::experiment::planning) fn reconcile(
     db: &mut rusqlite::Connection,
 ) -> std::result::Result<(), Error> {
+    experiment::recover(db)?;
     owner::recover(db).map_err(|_| super::invalid("cannot verify the qualification journal"))?;
 
     if storage::held(db)? {

@@ -4,6 +4,7 @@
 mod assignment;
 mod basis;
 mod contract;
+mod correction;
 mod dispatch;
 mod generated;
 mod inputs;
@@ -174,12 +175,27 @@ impl Preview {
         launch: Launches,
         path: OsString,
     ) -> Result<Self, Error> {
-        review.check_prepare()?;
+        Self::freeze_author(review, home, launch, path, None)
+    }
+
+    pub fn correct(review: &Review, home: &Path, text: &str) -> Result<Self, Error> {
+        review.correction_parent()?;
+        let launch = Launches::prepare(home, review.draft(), NEED)?;
+        Self::freeze_author(review, home, launch, process::search_path(), Some(text))
+    }
+
+    fn freeze_author(
+        review: &Review,
+        home: &Path,
+        launch: Launches,
+        path: OsString,
+        change: Option<&str>,
+    ) -> Result<Self, Error> {
         let approved = review.handoff().map_err(|_| stale())?;
         let db = planning::open(home)?;
         let assigned = DraftSettings::preview(home, &db, review.draft(), NEED, &path)?;
         let settings = Settings::bind(&assigned, NEED, &launch, &path)?;
-        let request = Request::admissible(review)?;
+        let request = review.author_request(change)?;
         let basis = Basis::of(&approved);
         let inputs = Inputs::new(&basis, journal::next(&db, review.id())?, &request, settings)?;
         Ok(Self {
@@ -287,8 +303,12 @@ impl Submission {
                 request,
             )
         } else {
-            review.check_prepare()?;
-            let request = Request::admissible(review)?;
+            let request = review.author_request(
+                inputs
+                    .correction
+                    .as_ref()
+                    .map(|change| change.instruction.as_str()),
+            )?;
             (Inputs::new(&basis, number, &request, settings)?, request)
         };
 

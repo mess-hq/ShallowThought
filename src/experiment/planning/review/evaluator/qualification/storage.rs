@@ -1,7 +1,10 @@
 //! The original qualification journal also holds isolated grants. Retain
 //! the original SQLite names and serialized fields for spent simulations.
 
+mod interval;
 mod slot;
+
+pub(super) use interval::Interval;
 
 pub(in super::super) use slot::held;
 pub(super) use slot::installed;
@@ -17,6 +20,9 @@ use crate::experiment::execution::{Cleanup, Record};
 pub(in super::super) enum End {
     Lost,
     DeliveryLost,
+    Unsent {
+        at_ms: u64,
+    },
     DisposalLost,
     InvalidGuard {
         at_ms: u64,
@@ -81,6 +87,8 @@ pub(in super::super) struct Intent {
     pub receipt: Option<Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<Box<go::Row>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval: Option<Interval>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -168,12 +176,23 @@ impl State {
         matches!(self.end, None | Some(End::Uncertain))
             || self.pending()
             || (self.consent.terms.boundary.is_some()
-                && !self.intents.is_empty()
+                && self.guard_expected()
                 && self.closed.is_none())
     }
 
+    // An unsent build never acquired a guard. Refusing a trial
+    // still owes disposal of the guard that owns the built artifact.
+    fn guard_expected(&self) -> bool {
+        match self.intents.len() {
+            0 => false,
+            1 => !matches!(self.end, Some(End::Unsent { .. })),
+            _ => true,
+        }
+    }
+
     pub fn pending(&self) -> bool {
-        self.intents.last().is_some_and(|i| i.receipt.is_none())
+        !matches!(self.end, Some(End::Unsent { .. }))
+            && self.intents.last().is_some_and(|i| i.receipt.is_none())
     }
 
     pub(super) fn save(&self, tx: &rusqlite::Transaction<'_>, bundle: Option<&[u8]>) -> Result<()> {
@@ -248,46 +267,11 @@ impl State {
             )?;
         }
 
+        self.check_intervals()?;
         self.check_times(&reserved)
     }
 
-    fn check_times(&self, reserved: &[(i64, String)]) -> Result<()> {
-        let deadline = self.consent.terms.budget.deadline_ms;
-        let mut last = self.admitted_ms;
-        let mut uncertain = false;
-        require(last < deadline, "late admission")?;
-
-        for (i, intent) in self.intents.iter().enumerate() {
-            require(
-                !uncertain
-                    && intent.attempt == reserved[i].1
-                    && intent.at_ms >= last
-                    && intent.at_ms < deadline,
-                "invalid intent",
-            )?;
-
-            if let Some(receipt) = &intent.receipt {
-                if receipt.late {
-                    require(
-                        i + 1 == self.intents.len()
-                            && matches!(
-                                self.end,
-                                Some(End::Uncertain | End::Cancelled | End::Expired | End::Retired)
-                            ),
-                        "continued after retirement",
-                    )?;
-                } else {
-                    require(receipt.at_ms < deadline, "late settlement")?;
-                }
-
-                last = receipt.at_ms;
-                uncertain = receipt.verify(intent.at_ms)? == Cleanup::Unknown;
-            } else {
-                require(i + 1 == self.intents.len(), "gap in observations")?;
-                last = intent.at_ms;
-            }
-        }
-
+    fn check_end(&self, last: u64, uncertain: bool) -> Result<()> {
         match &self.end {
             Some(End::Rejected { at_ms, .. }) => {
                 require(self.pending() && *at_ms >= last, "no unresolved intent")?;
@@ -304,6 +288,15 @@ impl State {
                     "lost rejected guard witness",
                 )?;
             }
+            Some(End::Unsent { at_ms }) => require(
+                self.consent.terms.timed()
+                    && *at_ms >= last
+                    && self.intents.last().is_some_and(|intent| {
+                        intent.progress.is_none() && intent.receipt.is_none()
+                    })
+                    && (self.guard_expected() || self.closed.is_none()),
+                "invalid pre-dispatch refusal",
+            )?,
             Some(End::DeliveryLost) => require(self.pending(), "no missing delivery")?,
             Some(End::DisposalLost) => require(
                 self.closed.is_none() && !self.intents.is_empty(),

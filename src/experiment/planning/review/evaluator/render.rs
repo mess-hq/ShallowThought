@@ -48,6 +48,15 @@ impl Preview {
             short("Decision", &request.plan.decision),
         ];
 
+        if let Some(change) = &self.inputs.correction {
+            lines.extend([
+                format!("Correction    Send the full source of draft {} and this instruction", change.number),
+                format!("Submission    SHA-256 {}", change.submission_sha256),
+                format!("              {}", quote(&change.instruction)),
+                "This replaces eligibility immediately, even on failure. New assignment, checks and any required review must start over. For a design change cancel, withdraw and use change.".into(),
+            ]);
+        }
+
         if let Some(earlier) = &self.earlier {
             lines.push(format!("Earlier       {earlier}"));
         }
@@ -71,7 +80,11 @@ impl Preview {
                 Some(binding) => format!("Interface     {}", interface(binding)),
                 None => "Interface     Generic v1. No reviewed contract matches this exact plan.".into(),
             },
-            "Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers".into(),
+            if self.inputs.correction.is_some() {
+                "Withheld      No private notes, discussion, findings, unselected files, checkout or control materials added.".into()
+            } else {
+                "Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers".into()
+            },
             format!(
                 "Maximum       1 model call · {} s · no experiments",
                 settings.seconds
@@ -86,7 +99,7 @@ impl Preview {
                 "Approval      {} · SHA-256 {}",
                 basis.decision, basis.decision_sha256
             ),
-            requirement(basis.evaluator_review_required).into(),
+            requirement(basis.evaluator_review_required, self.inputs.bound_plan()).into(),
             format!("{} · input SHA-256 {}", self.inputs.grant_name(), self.inputs.stdin_sha256),
             "Usage may be billed. Billed amount unknown. No tools authorized. CLI isolation is not guaranteed.".into(),
             "[I] Inspect exact inputs   agents · change assignments   [Enter] Cancel".into(),
@@ -231,4 +244,16 @@ pub(super) fn grouped(bytes: u64) -> String {
     }
 
     text
+}
+
+/// Only validated Go source can reach this view. Escaping combining
+/// characters here would make them indistinguishable from literal escapes.
+pub(super) fn numbered_program(source: &str) -> String {
+    let mut shown = crate::experiment::planning::render::numbered(source, 1);
+
+    if !source.ends_with('\n') {
+        shown.push_str("\n      [no final newline]");
+    }
+
+    shown
 }

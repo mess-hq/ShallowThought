@@ -61,10 +61,20 @@ pub(in crate::experiment::process::isolated::go) fn run() -> Result<String> {
 fn serve(lab: &measure::Lab<'_>, artifact: &mut Handle) -> Result<()> {
     let mut next = 1;
     loop {
+        // An optional second block can take longer than a single tool
+        // phase. Keep the sealed artifact only within the original grant.
+        if next == 3 && lab.start.purpose == Purpose::Poll {
+            let remaining = lab.start.since().map_or(0, |us| 300_000_000 - us);
+            lab.owner
+                .set_read_timeout(Some(std::time::Duration::from_micros(
+                    remaining.max(1_000_000),
+                )))?;
+        }
+
         let Some(phase) = channel::receive::<Option<Phase>>(lab.owner)? else {
             return Ok(());
         };
-        ensure(next <= 18 && !lab.cancel.load(Ordering::Acquire))?;
+        ensure(next <= lab.start.phases() && !lab.cancel.load(Ordering::Acquire))?;
         lab.start.since()?;
         verify(lab.start, next, &phase)?;
         let mut ledger = Ledger::new(lab, &phase, next);
@@ -75,7 +85,10 @@ fn serve(lab: &measure::Lab<'_>, artifact: &mut Handle) -> Result<()> {
         // Only a failed build prevents dispatch of fresh, separately
         // bounded trials. The owner decides whether another intent is
         // authorized after verifying this record and its cleanup.
-        if (!done && next == 1) || lab.start.purpose == Purpose::Cumulative || next == 18 {
+        if (!done && next == 1)
+            || lab.start.purpose == Purpose::Cumulative
+            || next == lab.start.phases()
+        {
             ensure(channel::receive::<Option<Phase>>(lab.owner)?.is_none())?;
             return Ok(());
         }
@@ -95,7 +108,7 @@ fn verify(start: &Start, next: usize, phase: &Phase) -> Result<()> {
             && (build || phase.payload.len() <= 4096),
     )?;
 
-    if start.purpose != Purpose::Qualification {
+    if matches!(start.purpose, Purpose::Cumulative | Purpose::Observation) {
         ensure(
             phase.source == observation::FIXTURE
                 && match next {

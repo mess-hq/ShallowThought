@@ -5,6 +5,7 @@ mod failures;
 mod migration;
 mod readiness;
 mod recovery;
+mod supervision;
 
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -23,29 +24,41 @@ use serde_json::value::RawValue;
 
 const ANSWER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/examples/planning/evaluator-92/sweep-v2.json"
+    "/examples/planning/evaluator-92/sweep-observed.json"
 ));
 const CASES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/examples/evaluator-controls/sweep/withheld/cases.json"
 ));
-const SOURCE: &str = "c2fd0175e453e9acbbb0c5ce51f4ddbaa157dee51a90a02bf863066ac7645e7e";
+const SOURCE: &str = "528066adeef5f89c07cc288bd0b6ea5c9310544a4250ce0959ae7a17a4efd7eb";
 
 fn walkthrough() -> Home {
+    walkthrough_with_review(true)
+}
+
+fn walkthrough_with_review(required: bool) -> Home {
+    walkthrough_in(required, None)
+}
+
+fn walkthrough_in(required: bool, earlier: Option<Lab>) -> Home {
     let plan = serde_json::from_str(Fixture::sweep(CORRECTED).plan).unwrap();
     let answer: Value = serde_json::from_str(ANSWER).unwrap();
-    Home::author(sweep::approved(plan), &answer, |record| {
-        assert_eq!(record.draft.as_ref().unwrap().source_sha256, SOURCE);
-        assert_ne!(SOURCE, Fixture::sweep(CORRECTED).source_sha256);
-        assert_ne!(SOURCE, Fixture::sweep(LAST).source_sha256);
-        Association {
-            preparation: record.inputs.id.clone(),
-            proposal: record.basis.source.proposal.clone(),
-            program: None,
-            reverse: false,
-            policy: None,
-        }
-    })
+    Home::author(
+        sweep::approved_with_review(plan, required, earlier),
+        &answer,
+        |record| {
+            assert_eq!(record.draft.as_ref().unwrap().source_sha256, SOURCE);
+            assert_ne!(SOURCE, Fixture::sweep(CORRECTED).source_sha256);
+            assert_ne!(SOURCE, Fixture::sweep(LAST).source_sha256);
+            Association {
+                preparation: record.inputs.id.clone(),
+                proposal: record.basis.source.proposal.clone(),
+                program: None,
+                reverse: false,
+                policy: None,
+            }
+        },
+    )
 }
 
 fn policy(home: &Home) -> Policy {
@@ -103,13 +116,18 @@ type Change<'a> = dyn Fn(&mut go::Row) -> go::Result<()> + 'a;
 
 #[derive(Default)]
 struct Synthetic<'a> {
+    poll: bool,
+    clock: Option<&'a std::sync::atomic::AtomicU64>,
+    origin: Option<go::Origin>,
     claim: String,
     replace: bool,
     attempts: BTreeSet<String>,
     inputs: BTreeSet<String>,
+    stage: Option<&'a Change<'a>>,
     change: Option<&'a Change<'a>>,
     closed: bool,
     disposal_lost: bool,
+    refuse_phase: Option<usize>,
 }
 
 impl go::Runner for Synthetic<'_> {
@@ -120,24 +138,57 @@ impl go::Runner for Synthetic<'_> {
         checkpoint: &mut dyn FnMut(&go::Row) -> go::Result<()>,
     ) -> go::Result<go::Row> {
         assert!(!self.closed && self.attempts.insert(r.attempt.into()));
-        assert_eq!(r.source_sha256, SOURCE);
+
+        if self.refuse_phase == Some(self.attempts.len()) {
+            return Err(go::Error::Unsent);
+        }
+
+        let source = if self.poll {
+            supervision::poll::SOURCE
+        } else {
+            SOURCE
+        };
+
+        assert_eq!(r.source_sha256, source);
 
         let stdout = if let Some(sha) = r.input_sha256 {
             assert_eq!(digest(payload.as_bytes()), sha);
             assert!(self.inputs.insert(payload.into()));
             assert_eq!(r.artifact, Some(artifact().as_str()));
-            double::sweep::response(sha, self.replace)
+            if self.poll {
+                supervision::poll::matching_case(payload)
+            } else {
+                double::sweep::response(sha, self.replace)
+            }
         } else {
-            let answer: Value = serde_json::from_str(ANSWER).unwrap();
             assert_eq!(self.attempts.len(), 1);
-            assert_eq!(payload, answer["source"].as_str().unwrap());
+
+            if self.poll {
+                assert_eq!(payload, supervision::poll::GO);
+            } else {
+                let answer: Value = serde_json::from_str(ANSWER).unwrap();
+                assert_eq!(payload, answer["source"].as_str().unwrap());
+            }
+
             assert!(r.artifact.is_none());
             vec![]
         };
 
         let mut row = measured(r, stdout);
         row.tree = Some(format!(".tho-phase-{}", self.attempts.len()));
-        row.since_us = self.attempts.len() as u64 * 1000;
+        let index = self.attempts.len() as u64;
+
+        row.since_us = if let Some(origin) = self.origin {
+            origin.elapsed()?
+        } else {
+            self.clock.unwrap().store(index * 2, Ordering::SeqCst);
+            if index == 1 {
+                1600
+            } else {
+                index * 2000 - 1000
+            }
+        };
+
         let mut partial = row.clone();
         partial.final_reading = None;
         partial.no_children = false;
@@ -152,6 +203,10 @@ impl go::Runner for Synthetic<'_> {
             active.capture = None;
             active.stdout.clear();
             active.stderr.clear();
+        }
+
+        if let Some(stage) = self.stage {
+            stage(&mut partial)?;
         }
 
         checkpoint(&partial)?;
@@ -202,6 +257,7 @@ fn walkthrough_qualifies_only_in_the_offline_double() {
         let worker = std::thread::spawn(move || {
             let mut driver = Synthetic {
                 claim: identifier,
+                clock: Some(job.clock()),
                 replace,
                 ..Synthetic::default()
             };
@@ -318,7 +374,7 @@ fn no_preview_or_stale_confirmation_can_spend_a_grant() {
     // environment flag or confirmation can select it in the executable.
     let shown = Preview::check(&lab.home, &review, |_| Ok(selection())).unwrap();
     assert!(shown.summary.contains(SOURCE));
-    assert!(shown.inspection.contains("isolated-sweep-qualification-v1"));
+    assert!(shown.inspection.contains("isolated-sweep-qualification-v2"));
     assert!(!shown.inspection.contains("synthetic-sweep-qualification"));
     assert!(
         session::scripted_qualification(&lab.home, shown, &["i", ""])

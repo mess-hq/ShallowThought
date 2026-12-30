@@ -79,6 +79,7 @@ impl Review {
             ));
         }
 
+        lines.extend(self.preparations.experiments.get(&n).cloned());
         lines.push(record.author_request());
         let assignment = assessment.recorded;
         let current = assessment.assigned();
@@ -125,11 +126,7 @@ impl Review {
             format!(
                 "Type assign checks to bind the reviewed cases locally. Type evaluator {n} history for the recorded request and schema."
             )
-        } else if current.is_ok_and(|saved| {
-            saved.entry.identity.plan_content_sha256
-                == crate::experiment::reviewed_controls::SWEEP.plan_sha256
-        }) && result.is_none()
-        {
+        } else if current.is_ok_and(|saved| saved.entry.identity.executable()) && result.is_none() {
             format!(
                 "Type evaluator qualify to check Linux ARM64 availability. Type evaluator {n} history for the assignment, approval and author request."
             )
@@ -228,10 +225,7 @@ impl Record {
 impl Assessment<'_> {
     fn blockers(&self) -> Vec<String> {
         match self.assigned() {
-            Ok(v)
-                if v.entry.identity.plan_content_sha256
-                    == crate::experiment::reviewed_controls::SWEEP.plan_sha256 =>
-            {
+            Ok(v) if v.entry.identity.executable() => {
                 vec![
                     "Runner       Requires a reviewed Linux ARM64 installation and fresh consent."
                         .into(),

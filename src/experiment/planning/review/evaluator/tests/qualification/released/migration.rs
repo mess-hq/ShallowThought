@@ -63,6 +63,7 @@ fn synthetic_measurements_traverse_the_isolated_terms_and_recheck_installation()
 
     let mut driver = Synthetic {
         claim: consent.id().to_owned(),
+        origin: Some(b.origin()),
         change: Some(&capture),
         ..Default::default()
     };

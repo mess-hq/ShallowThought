@@ -75,6 +75,7 @@ fn withdrawal_after_intent_keeps_the_late_receipt_and_retires_the_artifact() {
 
     let mut driver = Synthetic {
         claim: consent.id().into(),
+        clock: Some(job.clock()),
         change: Some(&withdraw),
         ..Default::default()
     };
@@ -109,6 +110,7 @@ fn decisive_mismatch_survives_later_exit_zero_truncation() {
 
     let mut driver = Synthetic {
         claim: consent.id().into(),
+        clock: Some(job.clock()),
         replace: true,
         change: Some(&truncate),
         ..Default::default()
@@ -157,6 +159,7 @@ fn a_lost_final_dispatch_keeps_verified_earlier_failures_private_and_visible() {
 
     let mut driver = Synthetic {
         claim: consent.id().into(),
+        clock: Some(job.clock()),
         replace: true,
         change: Some(&loss),
         ..Default::default()
@@ -206,6 +209,7 @@ fn nonzero_link_prevents_every_trial_but_a_nonzero_trial_is_independent() {
 
         let mut driver = Synthetic {
             claim: consent.id().into(),
+            clock: Some(job.clock()),
             change: Some(&fail),
             ..Default::default()
         };

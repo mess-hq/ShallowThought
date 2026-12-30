@@ -1,7 +1,7 @@
 # ST.2j.2i · Review one Linux ARM64 installation
 
-**Offline candidate only. Real admission is closed.** There is no guest
-result for this boundary. The [earlier stdout observation](stdout.md#arm64-stdout-observation)
+**A changed release needs its own observation.** A prior installation
+can supply verified prerequisites only. The [earlier stdout observation](stdout.md#arm64-stdout-observation)
 at `5d15970` found an excess byte after exit, with no stop request.
 **Experiment DEMONSTRATED · Checker INCOMPLETE.** Its approval and the
 [256 B observation](go-fixture.md#arm64-go-observation) are spent.
@@ -215,6 +215,29 @@ import map and exact plan against the original console. Review the
 trusted build and policy independently. **Stop for a second decision.**
 A candidate alone cannot start an observation.
 
+### Reusing verified prerequisites for a changed release
+
+When the reviewed executable changes, keep the earlier lab and its
+selection intact. Use a distinct private release directory for the
+new source bundle, build and state. Check the same guest, revision,
+tree, distribution provenance and fixture as above. A new release can
+reuse the verified Go inventory without another export. In the new
+`go-boundary-v1` directory put only the fixed source as data, the trusted
+distribution archive, an independent copy of the protected `tools`
+tree preserving permissions, and an exact copy of the previously
+verified `candidate.json` named `prior.json`. Use no links.
+
+In place of the original standard library export, invoke the new release
+once with `tho boundary reuse "$PRIOR_SELECTION"` and the new private
+`THO_HOME`. Supply the original independently held SHA-256 of the
+selection. This operation verifies that pin and rehashes the fixture,
+archive and protected inventory. Only the revision, executable and private
+installation identity may change, and all three must change. It checks
+the kernel, helper digests, toolchain, imports, policy and workload limits.
+A mismatch leaves preparation on hold. Never copy reports, reservations
+or installation approval. Repeat the Mac verification of the **new**
+selection and stop before preflight. The old approval cannot transfer.
+
 ## Decision 2 · one approved fixed observation
 
 Require explicit approval of this exact `selection` and the seven-start
@@ -253,6 +276,7 @@ systemd-run --user --quiet --wait --pipe --collect --service-type=exec \
         case "$2" in
             observe) exec target/release/tho boundary observe "$3" ;;
             cancel) exec python3 -B examples/planning/qualification.py target/release/tho cancel "$(cat "$4/proposal")" ;;
+            cancel-poll) exec python3 -B examples/planning/qualification.py target/release/tho cancel "$(cat "$4/proposal")" --poll ;;
             *) exit 2 ;;
         esac
     ' bash "$2" "$3" "$4" "$1" </dev/null
@@ -396,16 +420,27 @@ prepared home. The second command goes through the released terminal
 under a fresh delegated service. The driver sends **I** and **Enter**
 only at the qualification prompt.
 
+Select the approved plan **once**. Use `plan=poll` for the
+[shorter-poll comparison](../sweep-92/poll/) or `plan=profile` for the
+user-stack walkthrough. Keep the prior journal unchanged. Never seed a
+second plan into this home.
+
 ```bash
-guest bash -se -- "$base" <<'GUEST'
+case "${plan:?}" in
+    profile|poll) ;;
+    *) exit 2 ;;
+esac
+guest bash -se -- "$base" "$plan" <<'GUEST'
 set -euo pipefail
 umask 077
 cd "$1/source"
 test ! -e "$1/proposal"
 export THO_HOME="$1/state"
-python3 -B examples/planning/qualification.py target/release/tho seed > "$1/proposal"
+options=()
+if test "$2" = poll; then options+=(--poll); fi
+python3 -B examples/planning/qualification.py target/release/tho seed "${options[@]}" > "$1/proposal"
 GUEST
-delegated cancel
+if test "$plan" = poll; then delegated cancel-poll; else delegated cancel; fi
 ```
 
 Require `Cancelled`, the exact source, rotated code, unchanged journal,

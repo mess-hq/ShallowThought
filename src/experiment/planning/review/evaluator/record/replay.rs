@@ -163,12 +163,17 @@ impl Record {
             return terms.recorded(review, &self.basis, prior, &self.inputs.settings);
         }
 
-        Request::recorded(
+        let request = Request::recorded(
             review,
             self.basis.revision,
             self.version,
             self.inputs.binding.as_ref(),
-        )
+        )?;
+
+        match &self.inputs.correction {
+            Some(change) => request.amend(prior, &self.basis, &change.instruction),
+            None => Ok(request),
+        }
     }
 
     /// Check the actual prompt and schema at the point of disclosure.
@@ -190,6 +195,7 @@ impl Record {
 
         if self.version != request.version
             || self.inputs.binding.as_ref() != request.binding()
+            || self.inputs.correction.as_ref() != request.correction()
             || !matched
         {
             return Err(damaged());

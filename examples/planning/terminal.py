@@ -183,11 +183,11 @@ class Lab:
         self.configure()
         self.mode("ok")
 
-    def install(self):
+    def install(self, prelude=""):
         """Put both scripted clients on PATH."""
         plans = [sha((HERE.parent / "evaluator-controls" / domain / "plan.json").read_bytes())
-                 for domain in ("sweep", "reversal")]
-        client = f"#!{sys.executable} -I\nREVIEWED_PLANS = {plans!r}\n".encode() + b"".join(
+                 for domain in ("sweep", "reversal", "poll")]
+        client = f"#!{sys.executable} -I\nREVIEWED_PLANS = {plans!r}\n{prelude}\n".encode() + b"".join(
             (HERE / name).read_bytes() for name in (
                 "methodology_double.py", "evaluator_double.py", "evaluator_v2_double.py",
                 "page_order_double.py", "page_controls_double.py",

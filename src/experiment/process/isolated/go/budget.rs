@@ -85,6 +85,45 @@ impl Budget {
         link()
     }
 
+    // No blocking operation between the fresh deadline check and the
+    // nonblocking gate write. The receipt keeps the actual release time.
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn reply(
+        &self,
+        reading: &mut Reading,
+        elapsed: super::Result<std::time::Duration>,
+        send: impl FnOnce(&Reading) -> std::result::Result<(), Stop>,
+    ) -> std::result::Result<(), Stop> {
+        let elapsed = elapsed.map_err(|_| Stop::Counters)?;
+        self.check_deadline(reading, elapsed)?;
+        let wall = u64::try_from(elapsed.as_micros()).map_err(|_| Stop::Counters)?;
+
+        if wall < reading.usage.wall_us {
+            return Err(Stop::Counters);
+        }
+
+        reading.usage.wall_us = wall;
+        send(reading)
+    }
+
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn check_deadline(
+        &self,
+        reading: &mut Reading,
+        elapsed: std::time::Duration,
+    ) -> std::result::Result<(), Stop> {
+        if elapsed < std::time::Duration::from_micros(self.wall_us) {
+            return Ok(());
+        }
+
+        // The timer can resume after the deadline between sampling the leaf
+        // and the final gate. Retain that wall reading with the counters
+        // already observed, without delaying the stop for more I/O.
+        let wall = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        reading.usage.wall_us = reading.usage.wall_us.max(wall);
+        Err(Stop::Wall)
+    }
+
     pub fn balance(&self, reading: &Reading) -> Balance {
         let s = &reading.usage;
         Balance {

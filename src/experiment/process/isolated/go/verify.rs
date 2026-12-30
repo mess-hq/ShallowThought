@@ -16,9 +16,19 @@ impl Row {
         pins: &Pins,
         request: Request<'_>,
     ) -> Result<Vec<u8>> {
+        self.record_until(candidate, pins, request, candidate.policy.outer_ms)
+    }
+
+    pub fn record_until(
+        &self,
+        candidate: &Candidate,
+        pins: &Pins,
+        request: Request<'_>,
+        window_ms: u64,
+    ) -> Result<Vec<u8>> {
         let build = request.input_sha256.is_none();
         let policy = &candidate.policy;
-        let budget = policy.budget(build, self.since_us);
+        let budget = policy.budget_until(build, self.since_us, window_ms)?;
         let limits = budget.limits;
         ensure(
             self.since_us < policy.outer_ms * 1000
@@ -83,11 +93,79 @@ impl Row {
         Ok(Record::new(subject, observation).encode()?)
     }
 
+    /// A checkpoint can end before dispatch, during the live launch or
+    /// after a tool was reaped. Never count an image from a different grant.
+    pub fn verify_progress(
+        &self,
+        candidate: &Candidate,
+        pins: &Pins,
+        request: Request<'_>,
+        window_ms: u64,
+    ) -> Result<()> {
+        ensure(self.belongs(request, pins))?;
+
+        if self.final_reading.is_some() {
+            return self
+                .record_until(candidate, pins, request, window_ms)
+                .map(|_| ());
+        }
+
+        let policy = &candidate.policy;
+        let budget =
+            policy.budget_until(request.input_sha256.is_none(), self.since_us, window_ms)?;
+        ensure(
+            self.applied.as_ref() == Some(&policy.applied(&budget.limits))
+                && self.unexpected_children.is_empty()
+                && self.intervention.is_none()
+                && self.kill_sent.is_none()
+                && self.stop
+                    == self
+                        .steps
+                        .last()
+                        .filter(|s| s.truncated)
+                        .map(|_| Stop::Output)
+                && !self.no_children
+                && !self.leaf_removed
+                && !self.unmounted
+                && !self.tree_removed,
+        )?;
+        self.steps_until(candidate, &budget, request.artifact, true)?;
+
+        // A live output stop is journaled before the two pipes are drained.
+        // The watchdog's intervention is published only with the final reading.
+        if let Some(output) = &self.output_request {
+            let step = self.steps.last().ok_or(Error::Damaged)?;
+            let release = step.released.as_ref().ok_or(Error::Damaged)?;
+            let pid = step.spawned.ok_or(Error::Damaged)?;
+            ensure(
+                step.started
+                    && output.at.follows(release)
+                    && (output.at.usage.live(pid) || output.at.usage.empty())
+                    && step
+                        .after
+                        .as_ref()
+                        .is_none_or(|after| step.truncated && after.follows(&output.at)),
+            )?;
+        }
+
+        Ok(())
+    }
+
     pub(super) fn verify_steps(
         &self,
         c: &Candidate,
         budget: &Budget,
         artifact: Option<&str>,
+    ) -> Result<()> {
+        self.steps_until(c, budget, artifact, false)
+    }
+
+    fn steps_until(
+        &self,
+        c: &Candidate,
+        budget: &Budget,
+        artifact: Option<&str>,
+        pending: bool,
     ) -> Result<()> {
         let mut previous = None;
         let mut stdout = 0;
@@ -111,18 +189,28 @@ impl Row {
                 _ => return Err(Error::Damaged),
             };
 
+            let open = pending && i + 1 == self.steps.len() && step.after.is_none();
             ensure(
                 step.program == name
                     && step.attempt == self.attempt
                     && step.staged_sha256 == sha
-                    && (step.product.is_none()
-                        || (name != "artifact"
+                    && step.product.as_ref().is_none_or(|product| {
+                        name != "artifact"
+                            && product.valid_for(name)
                             && step.reaped == Some(Exit::Code(0))
-                            && !step.truncated))
-                    && step.executed_sha256.as_deref() == Some(sha)
+                            && !step.truncated
+                    })
+                    && (step.executed_sha256.as_deref() == Some(sha)
+                        || (open && step.executed_sha256.is_none()))
                     && (i == 1) == step.object_sha256.is_some(),
             )?;
-            step.verify(budget, previous)?;
+            step.before_launch(budget, previous)?;
+
+            if open {
+                return step.pending(budget);
+            }
+
+            step.verify(budget)?;
             previous = step.after.as_ref();
             stdout += step.stdout.len() as u64;
             stderr += step.stderr.len() as u64;
@@ -162,27 +250,25 @@ impl Row {
             )?;
         }
 
+        let fault = budget.check(Some(after), Some(last), false, false).err();
+
         if let Some(trip) = &self.intervention {
-            // A successful budget check cannot justify sending a kill, even
-            // if the process later exits normally and both EOFs are present.
-            let reason = budget
-                .check(None, Some(trip), false, false)
-                .err()
-                .ok_or(Error::Damaged)?;
+            // Independently justify the kill and the final status. A late
+            // limit can supersede an earlier one but never excuse a healthy kill.
             ensure(
                 self.kill_sent == Some(true)
+                    && budget.check(None, Some(trip), false, false).is_err()
+                    && fault.is_some()
                     && trip.follows(released)
                     // A trip with a live member precedes the empty post-wait reading.
                     // An already empty leaf can still accumulate late counter charges.
                     && (trip.usage.empty() || (trip.usage.live(pid) && after.follows(trip)))
-                    && last.follows(trip)
-                    && self.stop == Some(reason),
+                    && last.follows(trip),
             )?;
         } else {
             ensure(self.kill_sent.is_none())?;
         }
 
-        let fault = budget.check(Some(after), Some(last), false, false).err();
         let expected = fault.or_else(|| step.truncated.then_some(Stop::Output));
         ensure(self.stop == expected && self.stop != Some(Stop::Counters))
     }
@@ -207,34 +293,70 @@ impl Row {
 }
 
 impl Step {
-    fn verify(&self, budget: &Budget, previous: Option<&Reading>) -> Result<()> {
+    fn before_launch(&self, budget: &Budget, previous: Option<&Reading>) -> Result<()> {
+        let start = &self.before;
+        ensure(
+            !self.spawn_failed
+                && start.usage.empty()
+                && previous.map_or_else(
+                    || start.fresh() && start.storage() == (0, 0),
+                    |p| p.storage() == start.storage(),
+                )
+                && budget.check(previous, Some(start), true, false).is_ok(),
+        )
+    }
+
+    fn release_witness(&self, budget: &Budget) -> Result<&Reading> {
         let pid = self.spawned.ok_or(Error::Damaged)?;
         let release = self.released.as_ref().ok_or(Error::Damaged)?;
+        ensure(
+            pid > 0
+                && release.usage.live(pid)
+                && budget
+                    .check(Some(&self.before), Some(release), true, false)
+                    .is_ok()
+                && self.left == Some(budget.balance(release))
+                && self.before.storage() == release.storage(),
+        )?;
+        Ok(release)
+    }
+
+    /// Exec is witnessed while the new image is stopped. The Started
+    /// acknowledgement comes later, so losing it cannot erase that charge.
+    fn pending(&self, budget: &Budget) -> Result<()> {
+        ensure(
+            self.product.is_none()
+                && self.reaped.is_none()
+                && self.capture.is_none()
+                && self.cleanup_us == 0
+                && self.stdout.is_empty()
+                && self.stderr.is_empty()
+                && !self.truncated
+                && self.stdout_discarded == 0
+                && self.stderr_discarded == 0
+                && self.spawned.is_none_or(|pid| pid > 0),
+        )?;
+
+        if self.released.is_none() {
+            return ensure(self.left.is_none() && self.executed_sha256.is_none() && !self.started);
+        }
+
+        self.release_witness(budget)?;
+        ensure(!self.started || self.executed_sha256.is_some())
+    }
+
+    fn verify(&self, budget: &Budget) -> Result<()> {
+        let release = self.release_witness(budget)?;
         let after = self.after.as_ref().ok_or(Error::Damaged)?;
-        let start = &self.before;
         ensure(
             self.started
                 && matches!(
                     self.reaped,
                     Some(Exit::Code(0..=255) | Exit::Signal(1..=64))
                 )
-                && !self.spawn_failed
-                && pid > 0
-                && start.usage.empty()
-                && release.usage.live(pid)
                 && after.usage.empty()
-                && previous.map_or_else(
-                    || start.fresh() && start.storage() == (0, 0),
-                    |p| p.storage() == start.storage(),
-                )
-                && budget.check(previous, Some(start), true, false).is_ok()
-                && budget
-                    .check(Some(start), Some(release), true, false)
-                    .is_ok()
-                && self.left == Some(budget.balance(release))
-                && start.storage() == release.storage()
                 && after.follows(release)
-                && after.usage.cpu_us > start.usage.cpu_us
+                && after.usage.cpu_us > self.before.usage.cpu_us
                 && after.usage.memory_peak > 0
                 && self.cleanup_us <= after.usage.wall_us.saturating_sub(release.usage.wall_us),
         )

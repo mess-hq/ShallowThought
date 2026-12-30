@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::experiment::planning::{fixture, review::Review};
-use crate::experiment::session::review::Response;
 
 /// Use the same input, discard, inspection and fresh-code path as review.
 /// The simulation has no command, dispatcher or service request.
@@ -24,13 +23,10 @@ pub(in crate::experiment) fn scripted_consent(
     let mut out = Vec::new();
     let mut terminal = Session::new(input, &mut out, &lab.runs, setting, cancel);
 
-    let confirmed = loop {
-        match terminal.review_code(summary, "allow this simulation once") {
-            Ok(Response::Confirm) => break true,
-            Ok(Response::Inspect) => assert!(terminal.show(details).is_ok()),
-            Ok(Response::Agents | Response::Cancel) | Err(Leave::Quit) => break false,
-            Err(_) => panic!("unexpected terminal failure"),
-        }
+    let confirmed = match terminal.accept_terms(summary, details, "allow this simulation once") {
+        Ok(answer) => answer,
+        Err(Leave::Quit) => false,
+        Err(_) => panic!("unexpected terminal failure"),
     };
 
     assert!(lab.runs.calls.borrow().is_empty());
@@ -63,6 +59,25 @@ pub(in crate::experiment) fn scripted_qualification(
     (confirmed, String::from_utf8(out).unwrap())
 }
 
+pub(in crate::experiment) fn scripted_blocked(
+    home: &std::path::Path,
+    review: &Review,
+) -> [String; 2] {
+    let lab = Lab::new();
+    let mut setting = lab.setting(0);
+    setting.home = home.into();
+    let input = Input::new(Script(typed(&[]).into()));
+    let mut out = Vec::new();
+    let cancel = AtomicBool::new(false);
+    let mut terminal = Session::new(input, &mut out, &lab.runs, setting, &cancel);
+    let (Ok(run), Ok(qualify)) = (terminal.experiment(review), terminal.qualify(review)) else {
+        panic!("a blocked preview must not ask for confirmation");
+    };
+
+    assert!(lab.runs.calls.borrow().is_empty() && out.is_empty());
+    [run, qualify]
+}
+
 fn original(lab: &Lab) -> String {
     fixture::reviewed(&lab.path("home")).1
 }
@@ -82,7 +97,7 @@ fn a_queued_correct_code_a_late_yes_and_a_reused_code_approve_nothing() {
         "q",
     ]);
     assert!(text.contains(
-        "Only ask, change, request, perspectives, prepare and validate checks can send text to agents."
+        "Only ask, change, request, perspectives, prepare, evaluator correct and validate checks can send text to agents."
     ));
     assert!(text.contains("validate checks  Check duplicate claims locally"));
     assert!(text.contains("evaluator [N] validation  Private answers"));

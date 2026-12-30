@@ -89,6 +89,47 @@ fn plan() -> Plan {
     }
 }
 
+#[test]
+fn reuse_requires_a_new_release_and_exact_prior_prerequisites() {
+    let original = plan();
+    let tools = &original.tools;
+    let prior = &original.candidate;
+    let mut next = prior.clone();
+    next.revision = "d".repeat(40);
+    next.executable_sha256 = digest(b"next release");
+    next.instance_sha256 = digest(b"other location");
+    let selection = original.clone().for_release(next.clone(), tools).unwrap();
+    assert_ne!(selection.check().unwrap(), original.check().unwrap());
+    assert_eq!(selection.tools, original.tools);
+    let mut changed = tools.clone();
+    changed.insert("std/os.a".into(), digest(b"different"));
+    assert!(
+        original
+            .clone()
+            .for_release(next.clone(), &changed)
+            .is_err()
+    );
+
+    for mismatch in 0..8 {
+        let mut actual = next.clone();
+
+        match mismatch {
+            0 => actual.revision.clone_from(&prior.revision),
+            1 => actual
+                .executable_sha256
+                .clone_from(&prior.executable_sha256),
+            2 => actual.instance_sha256.clone_from(&prior.instance_sha256),
+            3 => actual.kernel.push('1'),
+            4 => actual.helpers_sha256 = digest(b"replacement"),
+            5 => actual.distribution_sha256 = digest(b"new archive"),
+            6 => actual.policy.swap = 1,
+            _ => actual.imports_sha256 = digest(b"new config"),
+        }
+
+        assert!(original.clone().for_release(actual, tools).is_err());
+    }
+}
+
 fn preflight() -> Readiness {
     let host = Readings {
         linux: true,

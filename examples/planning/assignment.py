@@ -23,10 +23,10 @@ HISTORICAL = "Historical   17 synthetic cases · reviewed catalog v1 · this sub
 TABLES = {"check_catalogs", "evaluator_assignments", "assignment_links"}
 
 
-def stage(lab):
-    subprocess.run([sys.executable, "-IB", CONTROLS / "catalog.py", lab.home],
+def stage(lab, version=1):
+    subprocess.run([sys.executable, "-IB", CONTROLS / "catalog.py", lab.home, "--version", str(version)],
                    check=True, stdout=subprocess.PIPE)
-    catalog = lab.home / "checks-v1.json"
+    catalog = lab.home / f"checks-v{version}.json"
     assert catalog.stat().st_mode & 0o077 == 0
     return catalog
 
@@ -64,14 +64,17 @@ def mapping(text):
     return dict(sorted(result.items()))
 
 
-def verify(lab, catalog, records):
+def verify(lab, catalog, records, version=1):
     """Check all decision bytes against the frozen records and separate files."""
     with lab.connection() as db:
-        assert db.execute("SELECT * FROM check_catalogs").fetchall() == [(1, catalog)]
+        assert db.execute("SELECT * FROM check_catalogs").fetchall() == [(version, catalog)]
         decisions = db.execute("SELECT * FROM evaluator_assignments ORDER BY number").fetchall()
         links = db.execute("SELECT * FROM assignment_links ORDER BY number").fetchall()
-    entry, other = json.loads(catalog)["entries"]
-    for name, data in (("sweep", entry), ("reversal", other)):
+    package = json.loads(catalog)
+    assert package["version"] == version
+    entry = package["entries"][0]
+    domains = {1: ("sweep", "reversal"), 2: ("poll",)}[version]
+    for name, data in zip(domains, package["entries"], strict=True):
         for key, path in (("plan", "plan.json"), ("declaration", "public/contract.json"),
                           ("guide", "public/contract.md"), ("cases", "withheld/cases.json")):
             assert data[key].encode() == (CONTROLS / name / path).read_bytes()
@@ -81,7 +84,7 @@ def verify(lab, catalog, records):
     suite = ('{"plan":' + entry["plan"].strip() + ',"contract":' + entry["declaration"].strip()
              + ',"guide_sha256":"' + sha(entry["guide"].encode()) + '","cases":'
              + entry["cases"].strip() + '}').encode()
-    checks = dict(catalog_version=1, catalog_sha256=sha(catalog), entry=1,
+    checks = dict(catalog_version=version, catalog_sha256=sha(catalog), entry=1,
                   suite_sha256=sha(suite), rule="evaluator-controls-v3", cases=cases)
     identities = []
     for record, row, link in zip(records, decisions, links, strict=True):

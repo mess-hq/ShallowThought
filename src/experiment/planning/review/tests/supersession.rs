@@ -211,13 +211,14 @@ fn losing_a_replacement_cannot_restore_the_approval_it_retired() {
 
 #[test]
 fn a_reference_that_disagrees_is_reported_and_never_rebuilt() {
+    let newer = format!(
+        "DROP TABLE proposal_heads; PRAGMA user_version={}",
+        crate::experiment::session::drafts::FORMAT + 1
+    );
     for (damage, reason) in [
         ("DELETE FROM proposal_heads", "nothing on record confirms"),
         ("DROP TABLE proposal_heads", "no such table"),
-        (
-            "DROP TABLE proposal_heads; PRAGMA user_version=10",
-            "newer tho",
-        ),
+        (newer.as_str(), "newer tho"),
         (
             "UPDATE proposal_heads SET number=7",
             "request 7 was the latest",

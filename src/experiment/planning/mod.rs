@@ -39,7 +39,7 @@ pub(super) use dispatch::Active;
 pub(crate) use dispatch::Task;
 pub(super) use head::track;
 pub(super) use history::History;
-pub(super) use hold::{Hold, kind};
+pub(super) use hold::{Hold, experiment_busy, kind};
 pub(super) use journal::{held, idle, migrate, reconcile, settle};
 
 const GRANT: &str = "planning-v2";

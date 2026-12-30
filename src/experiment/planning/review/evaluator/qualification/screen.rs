@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::super::render::grouped;
 use super::{
-    Association, Confirmation, Failure, Obstacle, Policy, Result, Review, SWEEP, Signals, go, hash,
+    Association, Confirmation, Failure, Obstacle, POLL, Policy, Result, Review, Signals, go, hash,
     planning, require, terms::Terms,
 };
 use crate::experiment::{
@@ -22,6 +22,7 @@ pub(in crate::experiment) struct Preview {
 impl Preview {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
         Self::check(home, review, go::reviewed)
+            .map_err(|why| super::experiment::with_hold(home, why))
     }
 
     pub(in super::super) fn check(
@@ -45,7 +46,7 @@ impl Preview {
             .record
             .ok_or_else(|| refused(Obstacle::Missing))?;
 
-        if saved.entry.identity.plan_content_sha256 != SWEEP.plan_sha256 {
+        if !saved.entry.identity.executable() {
             return Err(refused(Obstacle::Unsupported));
         }
 
@@ -56,6 +57,7 @@ impl Preview {
             .reply_bytes
             .ok_or_else(|| refused(Obstacle::Sizing))?;
         let summary = work(
+            &saved.entry.identity.name,
             record.inputs.number,
             review.qualification_status(record.inputs.number),
             count,
@@ -121,6 +123,7 @@ impl Preview {
 }
 
 fn work(
+    name: &str,
     number: i64,
     previous: Option<&str>,
     cases: usize,
@@ -130,7 +133,7 @@ fn work(
 ) -> String {
     let status = previous.unwrap_or("Behavior unchecked");
     format!(
-        "Draft {number} · Sweep #92 · {status}\n\
+        "Draft {number} · {name} · {status}\n\
          Assigned    {cases} synthetic cases · {checks} public checks · quantities_v1\n\
          Work        1 build, up to {cases} fresh trials · up to {} workload starts\n\
          Output      {} B required · {} B available per trial\n\
@@ -146,6 +149,11 @@ fn describe(terms: &Terms, checks: usize, review: &Review) -> Result<String> {
     let pins = &terms.assignment.pins;
     let budget = &terms.budget;
     let details = work(
+        if terms.plan_content_sha256 == POLL.plan_sha256 {
+            POLL.name
+        } else {
+            super::SWEEP.name
+        },
         terms.number,
         review.qualification_status(terms.number),
         budget.trials,
@@ -154,7 +162,7 @@ fn describe(terms: &Terms, checks: usize, review: &Review) -> Result<String> {
         output.effective,
     );
 
-    let review = if terms.basis.evaluator_review_required {
+    let review = if terms.needs_review() {
         "required before use"
     } else {
         "optional"

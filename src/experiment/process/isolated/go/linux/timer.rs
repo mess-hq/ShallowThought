@@ -12,7 +12,11 @@ use super::*;
 use boundary::{Boundary, counter};
 use std::sync::mpsc::RecvTimeoutError;
 
+#[cfg(test)]
+mod tests;
+
 pub(in crate::experiment) trait Surface: Sync {
+    fn elapsed(&self, start: Instant) -> Result<Duration>;
     fn sample(&self, start: Instant) -> io::Result<Reading>;
     fn verify(&self, pid: i32) -> bool;
     fn terminate(&self) -> bool;
@@ -25,6 +29,10 @@ pub(in crate::experiment) struct Leaf<'a> {
 }
 
 impl Surface for Leaf<'_> {
+    fn elapsed(&self, start: Instant) -> Result<Duration> {
+        policy::phase_elapsed(start.elapsed(), self.clock, Origin::elapsed)
+    }
+
     fn sample(&self, start: Instant) -> io::Result<Reading> {
         let leaf = &self.boundary.leaf;
         let scratch = self.boundary.root.join("scratch");
@@ -43,12 +51,8 @@ impl Surface for Leaf<'_> {
         }
 
         let mut usage = self.boundary.reading(start)?;
-
-        if let Some((origin, phase)) = self.clock {
-            let since = origin.elapsed().map_err(io::Error::other)?;
-            let elapsed = since.checked_sub(phase).ok_or(io::ErrorKind::InvalidData)?;
-            usage.wall_us = usage.wall_us.max(elapsed);
-        }
+        let elapsed = self.elapsed(start).map_err(io::Error::other)?;
+        usage.wall_us = u64::try_from(elapsed.as_micros()).map_err(io::Error::other)?;
 
         Ok(Reading {
             logical,
@@ -198,7 +202,7 @@ impl Timer<'_> {
             }
 
             observed = self.surface.sample(self.start).ok();
-            let current = observed.as_ref().ok_or(Stop::Counters)?;
+            let current = observed.as_mut().ok_or(Stop::Counters)?;
             let gate = matches!(action, Some(Action::Before | Action::Release(..)));
             self.budget.check(
                 previous.as_ref(),
@@ -211,14 +215,19 @@ impl Timer<'_> {
                 return Err(Stop::Owner);
             }
 
-            if self.remaining().is_zero() {
-                return Err(Stop::Wall);
-            }
+            self.budget
+                .reply(current, self.surface.elapsed(self.start), |at| {
+                    if self.cancel.load(Ordering::Acquire) {
+                        return Err(Stop::Cancelled);
+                    }
 
-            if let Some((action, reply)) = request {
-                respond(action, current, self.gate_sends, self.surface)?;
-                reply.send(current.clone()).map_err(|_| Stop::Cancelled)?;
-            }
+                    if let Some((action, reply)) = request {
+                        respond(action, at, self.gate_sends, self.surface)?;
+                        reply.send(at.clone()).map_err(|_| Stop::Cancelled)?;
+                    }
+
+                    Ok(())
+                })?;
 
             previous = Some(current.clone());
             Ok(())
@@ -253,7 +262,11 @@ impl Timer<'_> {
     }
 
     fn remaining(&self) -> Duration {
-        Duration::from_micros(self.budget.wall_us).saturating_sub(self.start.elapsed())
+        self.surface
+            .elapsed(self.start)
+            .map_or(Duration::ZERO, |elapsed| {
+                Duration::from_micros(self.budget.wall_us).saturating_sub(elapsed)
+            })
     }
 }
 

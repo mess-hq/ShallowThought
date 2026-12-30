@@ -159,20 +159,25 @@ impl Reading {
             lines.push(format!("Replay · bundle v2 SHA-256 {bundle_sha256}"));
         }
 
-        let next = if state.end.is_none() {
+        lines.push(self.next_step().into());
+        lines.join("\n")
+    }
+
+    fn next_step(&self) -> &'static str {
+        let state = &self.state;
+        if state.end.is_none() {
             "Slot held · reload evaluator checks for progress. If the owner was lost, preserve the evidence and reconcile before any further work."
         } else if state.held() {
             "Slot held · preserve the private evidence and reconcile ownership. No retry."
         } else if !self.current {
             "No current result. Inspect the current approval and assignment before a new decision."
-        } else if terms.basis.evaluator_review_required {
-            "Evaluator review still required. No project work authorized."
+        } else if !self.all_matched() {
+            "Not all checks matched. Type evaluator correct to revise the program, or withdraw before changing the design."
+        } else if state.consent.terms.needs_review() {
+            "The plan requires evaluator review. Type evaluator review to inspect the tested bytes, then experiment run for a separate preview."
         } else {
-            "Evaluator review optional. No project work authorized."
-        };
-
-        lines.push(next.into());
-        lines.join("\n")
+            "Evaluator review optional. Type evaluator review to inspect the tested bytes or experiment run for a separate preview."
+        }
     }
 
     fn unpublished(&self, lines: &mut Vec<String>, prefix: &str) {
@@ -183,6 +188,9 @@ impl Reading {
             Some(End::Lost) => "owner lost",
             Some(End::Rejected { .. }) => "receipt rejected",
             Some(End::InvalidGuard { .. }) => "guard evidence rejected",
+            Some(End::Unsent { .. }) => {
+                "phase refused before dispatch · zero starts for this phase"
+            }
             Some(End::DeliveryLost) => "delivery unconfirmed",
             Some(End::DisposalLost) => "guard exit or disposal unconfirmed",
             Some(End::Uncertain) => "cleanup unknown",

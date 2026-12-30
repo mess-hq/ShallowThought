@@ -19,7 +19,10 @@ const DATABASE: &str = "drafts.sqlite3";
 // Protocol 18 cannot see the qualification hold. Only the first isolated
 // grant upgrades an idle format 8 home, in its admission transaction.
 pub(in crate::experiment) const QUALIFICATION_FORMAT: i64 = 9;
-const FORMAT: i64 = QUALIFICATION_FORMAT;
+pub(in crate::experiment) const EXPERIMENT_FORMAT: i64 = 10;
+// Do not let a profiling-only service take over a paired comparison.
+pub(in crate::experiment) const PAIRED_FORMAT: i64 = 11;
+pub(in crate::experiment) const FORMAT: i64 = PAIRED_FORMAT;
 const COLUMNS: &str =
     "id,revision,question,context,review_required,directory,origin,origin_path,origin_sha256";
 

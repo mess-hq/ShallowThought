@@ -51,7 +51,9 @@ pub(super) fn advance(
 }
 
 pub(in crate::experiment) fn held(db: &Connection) -> Result<bool, Error> {
-    if super::super::qualification::storage::held(db)? {
+    if super::super::qualification::storage::held(db)?
+        || super::super::qualification::experiment::held(db)?
+    {
         return Ok(true);
     }
 
@@ -67,6 +69,7 @@ pub(in crate::experiment::planning) fn held_draft(db: &Connection) -> Option<Str
             })
         })
         .ok()
+        .or_else(|| super::super::qualification::experiment::held_draft(db))
 }
 
 pub(super) fn active(db: &Connection) -> Result<Option<(Record, String)>, Error> {
