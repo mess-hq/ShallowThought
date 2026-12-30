@@ -3,7 +3,8 @@
 
 use super::super::{go, hash};
 use super::{
-    End, Failure, Owner, Request, Result, State, Ticket, TransactionBehavior, planning, require,
+    End, Failure, Owner, Request, Result, State, Ticket, TransactionBehavior, planning, replay,
+    require,
 };
 
 impl Owner<'_> {
@@ -21,18 +22,9 @@ impl Owner<'_> {
             intent.attempt == request.attempt && intent.receipt.is_none() && state.closed.is_none(),
             "no pending guard dispatch",
         )?;
-        let terms = &state.consent.terms;
-        let boundary = terms.boundary.as_ref().ok_or(Failure::Missing)?;
         // A later deadline can take precedence over a completed drain.
         // Verify the counters before acknowledging that transition.
-        let accepted = row
-            .verify_progress(
-                &boundary.selection.candidate,
-                &terms.assignment.pins,
-                request,
-                go::WINDOW_MS,
-            )
-            .is_ok()
+        let accepted = replay::check_progress(&state.consent.terms, request, row).is_ok()
             && intent
                 .progress
                 .as_deref()

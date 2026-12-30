@@ -26,7 +26,7 @@ use crate::experiment::{
     controls::{self, Pins},
     execution::Mode,
     planning::{digest, hash, journal as planning, review::journal as events},
-    process::go,
+    process::{go, sample_time},
     reviewed_controls::SWEEP,
     store,
 };
@@ -250,10 +250,10 @@ pub(super) struct Signals {
 
 impl Signals {
     pub(super) fn system() -> Result<Self> {
-        let start = Instant::now();
+        let (wall, start) = sample_time(store::now_ms, Instant::now);
         Ok(Self {
             start: Some(start),
-            ms: AtomicU64::new(store::now_ms()?),
+            ms: AtomicU64::new(wall?),
             cancelled: AtomicBool::new(false),
         })
     }

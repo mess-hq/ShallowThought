@@ -8,6 +8,27 @@ use collector::Collector;
 use protocol::Observations;
 use serde_json::{Value, json};
 
+#[test]
+fn a_pause_between_grant_and_local_samples_keeps_the_remaining_scan_time() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    let base = Instant::now();
+    let window = 0..5_000_000;
+    let time = Cell::new(0);
+    let sample = || time.replace(3_000_000);
+    let until =
+        collector::scan_deadline(&window, sample, || base + Duration::from_micros(sample()))
+            .unwrap();
+    // The independent grant gate still closes at the original end, even
+    // if a late local sample would give us more time.
+    let open = |at| base + Duration::from_micros(at) < until && window.contains(&at);
+    assert!(open(3_000_000));
+    assert!(open(4_999_999));
+    assert!(!open(5_000_000));
+    assert!(collector::scan_deadline(&window, || window.end, Instant::now).is_none());
+}
+
 fn example() -> Setup {
     let guide = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/collection.md"));
     let setup: Setup = serde_json::from_str(

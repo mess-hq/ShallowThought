@@ -6,13 +6,14 @@ use std::io::{self, Read, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::experiment::{
     evaluate::Object,
     execution::valid_hash,
     private_dir,
-    process::{Capture, Local, Running, Status},
+    process::{Capture, Local, Running, Status, sample_time},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +153,17 @@ impl Collect for Collector {
             }),
         }
     }
+}
+
+pub(super) fn scan_deadline(
+    window: &std::ops::Range<u64>,
+    elapsed: impl FnOnce() -> u64,
+    instant: impl FnOnce() -> Instant,
+) -> Option<Instant> {
+    let (now, start) = sample_time(elapsed, instant);
+    window
+        .contains(&now)
+        .then(|| start + Duration::from_micros(window.end - now))
 }
 
 fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {

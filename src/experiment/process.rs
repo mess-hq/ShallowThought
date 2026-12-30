@@ -488,6 +488,17 @@ fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>) -> io::Result<Drained> {
     Ok(state)
 }
 
+/// Pair an external time with the local clock used to measure an interval.
+pub(super) fn sample_time<T>(
+    read: impl FnOnce() -> T,
+    instant: impl FnOnce() -> Instant,
+) -> (T, Instant) {
+    // Anchor the local interval after the external reading. A pause
+    // between the two samples must never be charged to both clocks.
+    let time = read();
+    (time, instant())
+}
+
 pub(super) fn search_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
 }

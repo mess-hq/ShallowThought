@@ -161,12 +161,13 @@ impl Terms {
         }
     }
 
-    /// Boot time counts suspend. Moving the wall clock cannot add time.
-    pub fn elapsed_us(&self, now: u64) -> Option<u64> {
+    /// The owner and guard must sample the same UTC and boot clocks.
+    /// A process-local estimate of UTC could put an intent ahead of exec.
+    pub fn elapsed_us(&self, signals: &Signals) -> Option<u64> {
         if self.tested.mode == Mode::Isolated {
-            self.origin().at(now, go::tick_us()).ok()
+            self.origin().elapsed().ok()
         } else {
-            now.checked_sub(self.issued_ms)?.checked_mul(1000)
+            signals.now().checked_sub(self.issued_ms)?.checked_mul(1000)
         }
     }
 

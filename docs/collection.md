@@ -137,26 +137,31 @@ phase running. The owner distinguishes three cases.
   the last checkpoint, the rejection digest and bounded rejected bytes
   separately from any withdrawal, cancellation and guard disposal failure.
 
-The owner and guard use microsecond offsets from the preview. Both use
-the larger of elapsed boot time and UTC time. Staging counts toward the
-scan deadline. Before launch and during every poll, the owner checks both
-the scan deadline and the whole grant. Each phase must start after its
-intent. The guard reads the grant offset before starting its local clock
-so a pause between samples counts once. The owner checks the start and
-latest reading before acknowledging each checkpoint. Replay checks that
-interval against the saved observation time even when no final receipt
-arrived. The reader allows less than one millisecond at the end for UTC
-clock resolution.
+The owner and guard read the same UTC and boot clocks. They use the
+larger elapsed time in microseconds since preview. For a scan or guarded
+phase, the offset is read before the local timer starts so a pause
+between samples counts once. Staging counts toward the scan deadline.
+Before launch and on every poll, the owner checks both that deadline
+and the whole grant.
+
+Each phase must start at or after its intent. The owner checks the start
+and latest reading before acknowledging each checkpoint. Replay checks
+that interval against the saved observation time even when no final
+receipt arrived. The reader allows less than one millisecond at the end
+for UTC clock resolution.
 
 Only a witnessed execution of the expected image counts. The owner and
 reader check the attempt, tool, staged image, live child at release,
 remaining budget and any archive or sealed artifact handed on. Losing the
-later start acknowledgment leaves that charge intact. A rejected checkpoint
-contributes no confirmed starts. If a phase exhausts its budget while a
-truncated capture awaits acknowledgment, the final counters determine the
-stop reason. The capture and any earlier output stop request must still
-match exactly. A late receipt counts towards effort and cannot support a
-completed finding.
+later start acknowledgment leaves that charge intact. The qualification
+reader also verifies a pending checkpoint against the frozen assignment
+before counting starts. A rejected checkpoint contributes no confirmed
+starts.
+
+If a phase exhausts its budget while a truncated capture awaits
+acknowledgment, the final counters determine the stop reason. The capture
+and any earlier output stop request must still match exactly. A late
+receipt counts toward effort and cannot support a completed finding.
 
 Missing delivery, uncertain cleanup or an unconfirmed guard exit holds
 the slot through restart. Recovery dispatches nothing. If another draft

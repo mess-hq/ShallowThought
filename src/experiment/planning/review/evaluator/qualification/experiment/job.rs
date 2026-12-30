@@ -4,14 +4,14 @@
 mod guard;
 
 use std::sync::{Arc, atomic::Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::*;
 use crate::experiment::{
     process::{Capture, Local, Status},
     service::HomeLock,
 };
-use collector::{Collect, Collector, Scan};
+use collector::{Collect, Collector, Scan, scan_deadline};
 use evidence::{Action, Cause, Collection, Disposal, Intent, Loss, Outcome, Receipt, Stop};
 use journal::Entry;
 use preview::Terms;
@@ -77,7 +77,7 @@ impl Job {
             "stale experiment preview",
         )?;
         let source = terms.tested.source(&review)?;
-        let now = terms.elapsed_us(signals.now()).ok_or(Failure::Missing)?;
+        let now = terms.elapsed_us(&signals).ok_or(Failure::Missing)?;
         ensure(
             lock.current() && now < terms.window_us() && !signals.cancelled.load(Ordering::Acquire),
             "cancelled or expired",
@@ -108,9 +108,7 @@ impl Job {
     /// The owner and guard charge the larger of wall and boot time from
     /// preview. A missing or regressed clock closes every dispatch gate.
     fn now(&self) -> u64 {
-        self.terms
-            .elapsed_us(self.signals.now())
-            .unwrap_or(u64::MAX)
+        self.terms.elapsed_us(&self.signals).unwrap_or(u64::MAX)
     }
 
     #[cfg(test)]
@@ -296,18 +294,13 @@ impl Job {
     }
 
     fn collect(&self, collector: &dyn Collect, intent: &Intent, bytes: &[u8]) -> Result<()> {
-        let start = Instant::now();
         let end = (intent.at_us + self.terms.setup.scan_ms * 1000).min(self.terms.window_us());
         let window = intent.at_us..end;
-        let now = self.now();
         let expired = || !window.contains(&self.now());
 
         let scan = if self.signals.cancelled.load(Ordering::Acquire) {
             Scan::Unstarted(Status::Cancelled)
-        } else if !window.contains(&now) {
-            Scan::Unstarted(Status::Timeout)
-        } else {
-            let until = start + Duration::from_micros(end - now);
+        } else if let Some(until) = scan_deadline(&window, || self.now(), Instant::now) {
             match Local::in_dir(
                 &self.signals.cancelled,
                 until,
@@ -317,6 +310,8 @@ impl Job {
                 Ok(local) => collector.scan(bytes, local.with_expiry(&expired)),
                 Err(error) => Scan::Unstarted(error.into()),
             }
+        } else {
+            Scan::Unstarted(Status::Timeout)
         };
 
         let at_us = self.now();

@@ -34,7 +34,6 @@ impl Origin {
         Ok(elapsed.max(unix.saturating_mul(1000)))
     }
 
-    #[cfg(target_os = "linux")]
     pub fn elapsed(self) -> Result<u64> {
         let unix = crate::experiment::store::now_ms().map_err(|_| super::Error::Lost)?;
         self.at(unix, super::tick_us())
@@ -98,11 +97,9 @@ impl Policy {
         elapsed: impl FnOnce() -> Result<u64>,
         instant: impl FnOnce() -> std::time::Instant,
     ) -> Result<(u64, std::time::Instant, Budget)> {
-        // The guard adds local elapsed time to the grant offset. Read that
-        // offset first so a scheduling pause cannot count in both values.
-        // The grant clock still includes the pause in every phase reading.
-        let since = elapsed()?;
-        let origin = instant();
+        // The absolute grant clock still includes the pause at every reading.
+        let (since, origin) = crate::experiment::process::sample_time(elapsed, instant);
+        let since = since?;
         let budget = self.budget_until(build, since, window_ms)?;
         Ok((since, origin, budget))
     }

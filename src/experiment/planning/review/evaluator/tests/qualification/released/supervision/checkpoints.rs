@@ -10,6 +10,7 @@ enum Fault {
     Tool,
     NoSpawn,
     NoRelease,
+    Wall,
     None,
 }
 
@@ -76,6 +77,7 @@ impl go::Runner for Interrupted<'_> {
                 step.released = None;
                 step.left = None;
             }
+            Fault::Wall => row.stop = Some(go::Stop::Wall),
             Fault::None => unreachable!(),
         }
 
@@ -103,6 +105,7 @@ fn partial_launches_require_the_matching_staged_image_and_live_release() {
         Fault::Tool,
         Fault::NoSpawn,
         Fault::NoRelease,
+        Fault::Wall,
         Fault::None,
     ] {
         let (home, lock) = reviewed();
@@ -138,6 +141,57 @@ fn partial_launches_require_the_matching_staged_image_and_live_release() {
             assert!(!report.contains("execution observed"));
             assert!(raw.contains("\"rejected\":{\"sha256\":") && raw.contains("\"row\":{"));
             assert!(!raw.contains("\"progress\":{"));
+        }
+    }
+}
+
+#[test]
+fn a_missing_qualification_receipt_still_requires_a_verified_execution() {
+    let home = walkthrough();
+    let (_lock, consent, job) = super::super::failures::ready(&home);
+    let mut guard = Interrupted {
+        clock: &AtomicU64::new(0),
+        claim: consent.id(),
+        fault: Fault::None,
+        closed: false,
+    };
+    assert!(job.execute(&mut guard).is_err());
+    assert!(guard.closed);
+    let mut state = reopen(&home.lab.home, &home.trust.preparation, consent.id())
+        .unwrap()
+        .state;
+    let valid = state.intents[0].progress.clone().unwrap();
+    let step = &valid.steps[0];
+    assert!(!step.started && step.executed_sha256.is_some());
+
+    for fault in [Fault::None, Fault::Image, Fault::NoSpawn, Fault::Wall] {
+        state.intents[0].progress = Some(valid.clone());
+        let row = state.intents[0].progress.as_mut().unwrap();
+        let step = &mut row.steps[0];
+
+        match fault {
+            Fault::None => {}
+            Fault::Image => step.executed_sha256 = Some(digest(b"wrong compiler")),
+            Fault::NoSpawn => step.spawned = None,
+            Fault::Wall => row.stop = Some(go::Stop::Wall),
+            _ => unreachable!(),
+        }
+
+        integrity::write_state(&home, &state);
+        let copy = proof::copy(&home);
+        let read = reopen(copy.path(), &home.trust.preparation, consent.id());
+        let saved = Review::load(copy.path(), &home.lab.proposal).unwrap();
+        let view = saved.evaluator(None, Part::Checks);
+
+        if fault == Fault::None {
+            assert!(read.unwrap().state.held());
+            assert!(
+                view.contains("1 confirmed starts") && view.contains("Slot held"),
+                "{view}"
+            );
+        } else {
+            assert!(read.is_err(), "accepted {fault:?}");
+            assert!(!view.contains("confirmed starts"), "{view}");
         }
     }
 }

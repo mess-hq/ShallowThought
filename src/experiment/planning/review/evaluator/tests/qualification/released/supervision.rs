@@ -89,6 +89,7 @@ impl Collect for Scans<'_> {
 struct Guard<'a> {
     clock: Option<&'a AtomicU64>,
     advance: Option<&'a dyn Fn(usize)>,
+    timing: Option<&'a dyn Fn(usize) -> (u64, u64)>,
     refused: usize,
     blocked_dir: Option<&'a std::path::Path>,
     uncertain: bool,
@@ -152,8 +153,11 @@ impl go::Runner for Guard<'_> {
 
         let mut row = measured(request, output);
         let receipt = self.calls as u64 * 2;
+        let (since, receipt) = self
+            .timing
+            .map_or((receipt - 1, receipt), |timing| timing(self.calls));
         self.clock.unwrap().store(receipt, Ordering::SeqCst);
-        row.since_us = (receipt - 1) * 1000 + if self.future { 3000 } else { 0 };
+        row.since_us = since * 1000 + if self.future { 3000 } else { 0 };
         let tree = if self.reused { 1 } else { self.calls };
         row.tree = Some(format!(".tho-test-{tree}"));
 

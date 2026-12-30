@@ -7,8 +7,9 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use super::{
-    Failure, Result, hash, require,
+    Failure, Result, go, hash, require,
     storage::{self, End, State},
+    terms::Terms,
 };
 use crate::experiment::controls::{self, Evidence, Execution, Ledger, Replay, Request};
 
@@ -213,6 +214,22 @@ pub(super) fn check_next(state: &State, request: Request<'_>) -> Result<()> {
     Ok(())
 }
 
+/// A lost receipt leaves this checkpoint as the only start and charge
+/// evidence. Recheck it under the same frozen terms used for the live ACK.
+pub(super) fn check_progress(terms: &Terms, request: Request<'_>, row: &go::Row) -> Result<()> {
+    let boundary = terms
+        .boundary
+        .as_ref()
+        .ok_or(Failure::Refused("unexpected guard progress"))?;
+    row.verify_progress(
+        &boundary.selection.candidate,
+        &terms.assignment.pins,
+        request,
+        go::WINDOW_MS,
+    )?;
+    Ok(())
+}
+
 fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec<u8>>> {
     let evidence = Evidence::from_frozen(&state.manifest)?;
     let terms = &state.consent.terms;
@@ -233,10 +250,7 @@ fn verify(state: &State, mut proposed: Option<Request<'_>>) -> Result<Option<Vec
         if intent.receipt.is_none()
             && let Some(row) = &intent.progress
         {
-            require(
-                row.belongs(request, &terms.assignment.pins),
-                "unrelated checkpoint",
-            )?;
+            check_progress(terms, request, row)?;
         }
 
         let receipt = intent.receipt.as_ref().ok_or(Failure::Missing)?;
