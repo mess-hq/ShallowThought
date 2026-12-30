@@ -1,0 +1,145 @@
+# Supervised evidence for one comparison
+
+The [review menu](questions.md#supervise-one-comparison) supports the
+[reviewed user-space plan](../examples/evaluator-controls/sweep/plan.json).
+It asks whether the samples distinguish polling from construction. It
+leaves tuning, attribution of kernel time and transfer beyond this host
+open. There is no general command field in a plan or grant.
+
+**Keep real work on hold.** The [installation observation](../examples/isolated-runner/qualification.md)
+is still outstanding. No collector, private data, profiler, sampled
+workload or execution authority ships with the release. The deterministic
+[walkthrough tests](../src/experiment/planning/review/evaluator/tests/qualification/released/supervision.rs)
+inject all process observations. They exercise the real grant, service
+job, journal and reader without running a workload.
+
+## Who supplies each input
+
+| Input | Source and scope |
+| --- | --- |
+| Question and design | The current approval names the exact proposal, plan revision, methodology review, constraints and permissions. |
+| Program | One counted public-contract draft with the maintainer assignment, complete isolated qualification and any required human review. |
+| Execution boundary | The administrator-reviewed report pins this host installation, release, compiler, linker, import map and policy. A changed identity needs a new decision. |
+| Project measurements | A separately trusted local collector and setup supplied by the operator. The planner and evaluator cannot supply them. |
+| Start permission | A fresh code for this experiment only. It covers one comparison on the displayed terms. |
+
+The adapter is trusted local code running with the operator's permissions.
+Review it and every project input before use. It must verify the requested
+builds and setup, limit itself to the specified single summary scan,
+observe only user-space stacks, respect the budget and wait for all of
+its children. It must stay in its process group. The service enforces
+the outer time and stream limits, supervises the group and records
+its status. There is no project sandbox, CPU or memory containment.
+A lost service cannot guarantee termination of a trusted collector.
+Its outstanding intent holds the slot until ownership can be reconciled.
+Do not use this interface for untrusted commands or provider-written code.
+
+## Collector protocol v1
+
+The private home contains two ordinary, single-link files owned by the
+operator with no group, other or special mode bits. `collector` is a
+reviewed Linux ARM64 ELF image up to 64 MiB. `collection.json` is a
+UTF-8 object up to 16 KiB. These are illustrative values only.
+
+```json
+{
+  "version": 1,
+  "collector_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "sweep_revision": "2222222222222222222222222222222222222222",
+  "sweep_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "gdu_revision": "4444444444444444444444444444444444444444",
+  "gdu_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+  "sampler_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+  "tree_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+  "wide_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+  "host": "one reviewed ARM64 guest",
+  "permissions": "ordinary user",
+  "filesystem": "ext4",
+  "cache_state": "warm",
+  "summary_scope": "one filesystem",
+  "workers": 4,
+  "samples_per_scan": 1000,
+  "scan_ms": 10000,
+  "total_ms": 240000
+}
+```
+
+Use lowercase commit IDs for both revisions and SHA-256 for each
+executable and fixture definition. Use short, visible ASCII descriptions
+up to 128 bytes for the common conditions. Set 1–256 workers, at most
+1,000,000 samples per scan, 1–120,000 ms per scan and at most 720,000 ms
+overall, including the confirmation wait. A shorter overall remainder
+limits the next operation. Cleanup still has to finish.
+
+The owner takes a fresh snapshot of the pinned image. Each invocation
+gets an empty environment, private working directory, no arguments and
+one compact UTF-8 JSON request on stdin through EOF. The keys in byte
+order are `version` (1), `attempt` (the grant ID followed by `-scan-N`),
+`id`, `workload`, `tool`, `round` (1), `stacks` (`user`) and `setup`
+(the complete object above). Compute the request digest from the
+received bytes. Each scan has independent 65,536-byte stdout and stderr
+caps. Neither the brief nor the program nor a private answer key is sent.
+
+| N | id | workload | tool |
+| --- | --- | --- | --- |
+| 1 | o1 | tree | sweep |
+| 2 | o2 | tree | gdu |
+| 3 | o3 | wide | gdu |
+| 4 | o4 | wide | sweep |
+
+Exit successfully with one JSON object on stdout.
+
+| Key | Required value |
+| --- | --- |
+| `request_sha256` | Digest of the exact request for this attempt |
+| `observed` | A complete setup object derived from the checked local conditions, matching the approved setup |
+| `observation` | One [public scan object](../examples/evaluator-controls/sweep/public/contract.md#input) with the exact ID, workload, round and tool |
+
+Require successful scans, nonnegative CPU times, positive wall time
+within budget, allocated bytes, user stacks and positive total samples
+within budget. Sweep must report both filesystem checks enabled and
+all four label counts. gdu reports only `other`. A missing label is
+different from a measured zero. Stop at a failed scan, mismatched setup,
+lost safeguard, malformed output or unequal paired totals. Keep the
+failure bytes and issue no further request. A mixed sample is a measured
+negative answer to distinguishability.
+
+The owner constructs only the public version 1 observation input for the
+evaluator. A fresh isolated build and a single run share the reviewed
+[phase limits](../examples/isolated-runner/qualification.md#what-the-selection-covers).
+Compilation and linking share a counter. The trial consumes the sealed
+artifact from this build. There are at most four collector invocations,
+three evaluator tool starts, zero model calls and zero retries.
+
+## Verification and recovery
+
+Inspection cannot grant authority. Admission rechecks the selected
+installation, setup, tested bytes, decision and review in the private
+owner. The confirmation includes the previous journal digest. A competing
+confirmation, even for the same bytes, cannot spend a used reservation.
+The first human acceptance or project grant advances the draft format
+to 10 in its transaction. Older owners cannot ignore this execution slot.
+
+Before each effect the owner commits an intent. Collector captures, guard
+checkpoints, final counters, output, cleanup and disposal stay private.
+Disconnecting the client leaves the owner in charge. A late receipt counts
+towards effort and cannot support a completed finding. Interruption after
+a known settlement leaves history. Missing delivery, uncertain cleanup
+or a missing guard exit holds the slot through restart. Recovery dispatches
+nothing. Never delete records to free it.
+
+`experiment evidence` checks the ordered journal and independently
+replays qualification, scan order, inputs, statuses, artifact handoff,
+limits, citations, units and amounts. Sweep minus gdu is reported for
+user CPU, system CPU and wall time. The entire CPU difference remains
+unattributed. Label counts alone do not apportion CPU. Tuning stays
+blocked. Neither the reader nor the evaluator can independently prove
+how faithfully a trusted sampler classified its stacks.
+
+For transfer, privately pin the settled experiment digest before taking
+a consistent SQLite backup. Use the [offline reader](questions.md#supervise-one-comparison)
+on the copy. The pin is the SHA-256 of the exact canonical event bytes in
+`experiment_events.body`, including its predecessor. The database alone
+cannot detect an adversary replacing all bytes and their hashes. A private
+copy can contain sensitive project output and provider material. Never
+commit it. The operator owns the separate decision to adopt any result.

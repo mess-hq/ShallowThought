@@ -37,7 +37,7 @@ impl Lab<'_> {
         let policy = self.start.policy();
         let since = self.start.since()?;
         let build = phase.input.is_none();
-        let budget = policy.budget(build, since);
+        let budget = policy.budget_until(build, since, self.start.window_ms())?;
         let expected = policy.applied(&budget.limits);
         let mut boundary = Boundary::new(self.parent)?;
         log.current.since_us = since;

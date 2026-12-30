@@ -54,16 +54,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 19 adds the one-use
-// qualification confirmation and read-only slot check. A replay is never
-// a dispatch request.
+// of a Request, Reply or Snapshot changes. Version 20 adds program corrections
+// and a distinct one-use experiment confirmation.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
-        return 18;
+        return 19;
     }
 
-    19
+    20
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

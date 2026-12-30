@@ -289,6 +289,20 @@ impl Record {
             .is_some_and(|a| a.completion.is_some() && !a.late)
     }
 
+    /// A checked author can start before it is allowed to see the request.
+    /// A reply cannot stand in for a timely delivery receipt.
+    pub(super) fn delivered(&self) -> bool {
+        self.attempt.as_ref().is_some_and(|attempt| {
+            let Some(completion) = &attempt.completion else {
+                return false;
+            };
+            attempt.sent_ms.is_some_and(|sent| {
+                (attempt.started_ms..=completion.settled_ms).contains(&sent)
+                    && sent < self.deadline_ms
+            })
+        })
+    }
+
     pub fn exposure(&self) -> Exposure {
         Exposure::of(self.attempt.as_ref())
     }

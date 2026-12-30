@@ -64,7 +64,7 @@ fn serve(lab: &measure::Lab<'_>, artifact: &mut Handle) -> Result<()> {
         let Some(phase) = channel::receive::<Option<Phase>>(lab.owner)? else {
             return Ok(());
         };
-        ensure(next <= 18 && !lab.cancel.load(Ordering::Acquire))?;
+        ensure(next <= lab.start.phases() && !lab.cancel.load(Ordering::Acquire))?;
         lab.start.since()?;
         verify(lab.start, next, &phase)?;
         let mut ledger = Ledger::new(lab, &phase, next);
@@ -75,7 +75,10 @@ fn serve(lab: &measure::Lab<'_>, artifact: &mut Handle) -> Result<()> {
         // Only a failed build prevents dispatch of fresh, separately
         // bounded trials. The owner decides whether another intent is
         // authorized after verifying this record and its cleanup.
-        if (!done && next == 1) || lab.start.purpose == Purpose::Cumulative || next == 18 {
+        if (!done && next == 1)
+            || lab.start.purpose == Purpose::Cumulative
+            || next == lab.start.phases()
+        {
             ensure(channel::receive::<Option<Phase>>(lab.owner)?.is_none())?;
             return Ok(());
         }
@@ -95,7 +98,7 @@ fn verify(start: &Start, next: usize, phase: &Phase) -> Result<()> {
             && (build || phase.payload.len() <= 4096),
     )?;
 
-    if start.purpose != Purpose::Qualification {
+    if matches!(start.purpose, Purpose::Cumulative | Purpose::Observation) {
         ensure(
             phase.source == observation::FIXTURE
                 && match next {

@@ -79,6 +79,7 @@ impl Review {
             ));
         }
 
+        lines.extend(self.preparations.experiments.get(&n).cloned());
         lines.push(record.author_request());
         let assignment = assessment.recorded;
         let current = assessment.assigned();

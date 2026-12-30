@@ -165,10 +165,15 @@ impl Reading {
             "Slot held · preserve the private evidence and reconcile ownership. No retry."
         } else if !self.current {
             "No current result. Inspect the current approval and assignment before a new decision."
+        } else if !self.result.as_ref().is_some_and(|result| {
+            matches!(result.findings.as_slice(), [finding] if finding.judgments.len() == 17
+                && finding.judgments.values().all(|j| *j == Judgment::Matched))
+        }) {
+            "Not all checks matched. Type evaluator correct to revise the program, or withdraw before changing the design."
         } else if terms.basis.evaluator_review_required {
-            "Evaluator review still required. No project work authorized."
+            "The plan requires evaluator review. Type evaluator review to inspect the tested bytes, then experiment run for a separate preview."
         } else {
-            "Evaluator review optional. No project work authorized."
+            "Evaluator review optional. Type evaluator review to inspect the tested bytes or experiment run for a separate preview."
         };
 
         lines.push(next.into());

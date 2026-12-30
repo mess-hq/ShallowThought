@@ -16,6 +16,33 @@ pub(in super::super) struct Plan {
 }
 
 impl Plan {
+    /// A new reviewed release may reuse the exact protected tools in a
+    /// distinct home. Nothing from a report, grant or spent marker transfers.
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn for_release(
+        mut self,
+        actual: Candidate,
+        tools: &BTreeMap<PathBuf, String>,
+    ) -> Result<Self> {
+        self.check()?;
+        ensure(
+            self.tools == *tools
+                && self.candidate.revision != actual.revision
+                && self.candidate.executable_sha256 != actual.executable_sha256
+                && self.candidate.instance_sha256 != actual.instance_sha256,
+        )?;
+        self.candidate.revision.clone_from(&actual.revision);
+        self.candidate
+            .executable_sha256
+            .clone_from(&actual.executable_sha256);
+        self.candidate
+            .instance_sha256
+            .clone_from(&actual.instance_sha256);
+        ensure(self.candidate == actual)?;
+        self.check()?;
+        Ok(self)
+    }
+
     pub fn description(&self) -> Result<String> {
         let c = &self.candidate;
         let selection = self.check()?;

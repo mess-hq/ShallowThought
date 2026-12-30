@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::correction::Correction;
+
 use super::{Basis, Error, Request, Stage, contract::SCHEMA, generated::Terms, validation};
 use crate::experiment::{
     definition::agents::{DraftSettings, Need},
@@ -30,6 +32,12 @@ pub(super) struct Inputs {
         deserialize_with = "generated"
     )]
     pub generated: Option<Terms>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "correction"
+    )]
+    pub correction: Option<Correction>,
 }
 
 impl Inputs {
@@ -57,6 +65,7 @@ impl Inputs {
             settings,
             binding: request.binding().cloned(),
             generated,
+            correction: request.correction().cloned(),
         };
         inputs.id = inputs.identity(basis)?;
         Ok(inputs)
@@ -79,6 +88,7 @@ impl Inputs {
         if let Some(terms) = &self.generated {
             return Ok(version == terms.stage.version()
                 && self.binding.is_none()
+                && self.correction.is_none()
                 && self.number >= 1
                 && terms.consistent(&self.settings)
                 && self.id == self.identity(basis)?);
@@ -86,6 +96,7 @@ impl Inputs {
 
         let supported = match (version, &self.binding) {
             // Original v1 IDs were random, including on plans now reviewed.
+            (1, None) if self.correction.is_some() => self.id == self.identity(basis)?,
             (1, None) => self
                 .id
                 .strip_prefix("prepare-")
@@ -105,6 +116,8 @@ impl Inputs {
     pub fn grant_name(&self) -> &'static str {
         if let Some(terms) = &self.generated {
             terms.stage.grant()
+        } else if self.correction.is_some() {
+            "evaluator-correction-v1"
         } else if self.binding.is_some() {
             "evaluator-author-v2"
         } else {
@@ -151,6 +164,10 @@ impl Inputs {
 // contain the complete v2 identity.
 fn binding<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Identity>, D::Error> {
     Identity::deserialize(input).map(Some)
+}
+
+fn correction<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Correction>, D::Error> {
+    Correction::deserialize(input).map(Some)
 }
 
 fn generated<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Terms>, D::Error> {

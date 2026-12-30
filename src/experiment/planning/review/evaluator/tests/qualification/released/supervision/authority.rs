@@ -1,0 +1,164 @@
+//! Neither a preview nor the same program bytes can follow a new decision.
+
+use super::*;
+
+#[test]
+fn voluntary_review_is_available_and_also_invalidates_an_older_preview() {
+    let home = walkthrough_with_review(false);
+    let lab = &home.lab;
+    let lock = Arc::new(HomeLock::held(&lab.home));
+    qualify(&home, &lock, false);
+    let before = grant(&home).unwrap();
+    let voluntary = Inspection::open(&lab.home, &lab.read()).unwrap();
+    assert!(voluntary.summary.contains("Voluntary"));
+    voluntary.accept(&lab.home).unwrap();
+    assert!(claim_experiment(&lock, before).is_err());
+    assert!(grant(&home).is_ok());
+}
+
+#[test]
+fn an_incomplete_or_failed_suite_has_no_route_to_a_human_acceptance() {
+    let home = walkthrough();
+    let lab = &home.lab;
+    let lock = Arc::new(HomeLock::held(&lab.home));
+    assert!(Inspection::open(&lab.home, &lab.read()).is_err());
+    qualify(&home, &lock, true);
+    let before = lab.saved();
+    assert!(Inspection::open(&lab.home, &lab.read()).is_err());
+    assert!(grant(&home).is_err());
+    assert_eq!(lab.saved(), before);
+    assert_eq!(lab.version(), 8);
+}
+
+#[test]
+fn inspection_rotates_the_code_and_declining_writes_nothing() {
+    let (home, _lock) = reviewed();
+    let lab = &home.lab;
+    let saved = lab.saved();
+    let screen =
+        experiment::Preview::freeze(&lab.home, &lab.read(), setup(), &home.signals).unwrap();
+
+    for (lines, accepted) in [
+        (vec![""], false),
+        (vec!["i", "4824821"], false),
+        (vec!["i", "4824822"], true),
+    ] {
+        let (confirmed, text) = session::scripted_consent(
+            &lab.home,
+            &screen.summary,
+            &screen.details,
+            &lines,
+            &AtomicBool::new(false),
+            || {},
+        );
+        assert_eq!(confirmed, accepted);
+        assert!(text.contains("4 collector calls at most"));
+        assert_eq!(text.contains("user-space-pairs-v1"), lines.len() == 2);
+        assert_eq!(lab.saved(), saved);
+    }
+}
+
+#[test]
+fn repeated_qualification_and_reapproval_invalidate_displayed_review() {
+    let home = walkthrough();
+    let lab = &home.lab;
+    let lock = Arc::new(HomeLock::held(&lab.home));
+    qualify(&home, &lock, false);
+    let open = || Inspection::open(&lab.home, &lab.read()).unwrap();
+    let first = open();
+    qualify(&home, &lock, false);
+    assert!(first.accept(&lab.home).is_err());
+    let (latest, stale) = (open(), open());
+    latest.accept(&lab.home).unwrap();
+    assert!(stale.accept(&lab.home).is_err());
+    let sealed = grant(&home).unwrap();
+    qualify(&home, &lock, false);
+    assert!(grant(&home).is_err());
+    assert!(claim_experiment(&lock, sealed).is_err());
+    let pending = open();
+    lab.decide(Choice::Withdraw);
+    lab.decide(Choice::Approve);
+    assert!(pending.accept(&lab.home).is_err());
+    assert!(
+        lab.read()
+            .experiment_evidence(&lab.home, false)
+            .contains("Historical")
+    );
+    assert!(idle(&lab.db()).unwrap());
+}
+
+#[test]
+fn changed_setup_clock_boundary_or_rehashed_claim_cannot_open_the_slot() {
+    let (home, lock) = reviewed();
+    let consent = grant(&home).unwrap();
+    let before = home.lab.saved();
+    let mut different = setup();
+    different.workers += 1;
+
+    let claim = |image, signals, installed| {
+        experiment::Job::claim(&lock, consent.clone(), "owner", image, signals, installed)
+    };
+
+    assert!(claim(different, Signals::default(), |_| Ok(selection())).is_err());
+    let late = Signals::default();
+    late.ms.store(setup().total_ms, Ordering::SeqCst);
+    assert!(claim(setup(), late, |_| Ok(selection())).is_err());
+    assert!(claim(setup(), Signals::default(), |_| Err("missing")).is_err());
+    let mut changed = json!(consent);
+    changed["terms"]["reviewed"] = Value::Null;
+    let altered: experiment::Confirmation = serde_json::from_value(changed).unwrap();
+    assert!(claim_experiment(&lock, altered).is_err());
+    assert!(experiment::Job::admit(&lock, consent.clone(), "owner").is_err());
+    assert_eq!(home.lab.saved(), before);
+    let job = claim_experiment(&lock, consent.clone()).unwrap();
+    assert!(claim_experiment(&lock, consent.clone()).is_err());
+    job.cancel().unwrap();
+    let scans = Scans::default();
+    job.execute(&scans, &mut Guard::default()).unwrap();
+    assert_eq!(scans.calls.get(), 0);
+    assert!(claim_experiment(&lock, consent).is_err());
+    assert!(idle(&home.lab.db()).unwrap());
+}
+
+#[test]
+fn reservation_loss_and_owner_loss_never_restore_a_spent_confirmation() {
+    let (home, lock) = reviewed();
+    let original = grant(&home).unwrap();
+    let competitor = grant(&home).unwrap();
+    drop(claim_experiment(&lock, original.clone()).unwrap());
+    let lab = &home.lab;
+    let mut db = lab.db();
+    experiment::recover(&mut db).unwrap();
+    assert!(idle(&db).unwrap());
+
+    for consent in [original, competitor] {
+        assert!(claim_experiment(&lock, consent).is_err());
+    }
+
+    assert!(
+        lab.read()
+            .experiment_evidence(&lab.home, false)
+            .contains("OwnerLost")
+    );
+    assert!(grant(&home).is_ok());
+    db.execute("DELETE FROM experiment_events WHERE seq=2", [])
+        .unwrap();
+    assert!(slot_free(&db).is_err());
+    assert!(grant(&home).is_err());
+    assert!(experiment::recover(&mut db).is_err());
+}
+
+#[test]
+fn removing_the_original_bundle_blocks_admission_and_cold_replay() {
+    let (home, lock) = reviewed();
+    let consent = grant(&home).unwrap();
+    let lab = &home.lab;
+    lab.db()
+        .execute("UPDATE simulations SET bundle=NULL", [])
+        .unwrap();
+    assert!(claim_experiment(&lock, consent).is_err());
+    assert!(slot_free(&lab.db()).is_err());
+    let report = lab.read().experiment_evidence(&lab.home, false);
+    assert!(!report.contains("Human review accepted"));
+    assert!(!report.contains("Verified observations"));
+}

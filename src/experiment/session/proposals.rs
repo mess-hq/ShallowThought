@@ -82,6 +82,9 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
 
     pub(super) fn cancel_proposal(&self, id: &str) -> String {
         match service::cancel_planning(id) {
+            Ok(()) if id.starts_with("experiment-") => {
+                "Cancellation requested. A committed operation may finish. Reopen experiment evidence for settlement.".into()
+            }
             Ok(()) if id.starts_with("qualification-") => {
                 "Cancellation requested. A committed phase may finish. Reopen evaluator checks for settlement.".into()
             }

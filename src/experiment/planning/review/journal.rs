@@ -223,7 +223,7 @@ pub(super) fn append<T>(
     // A busy older writer must be able to read its own settlement. No
     // new grant or decision can be written under the old rules.
     let version = match format {
-        5..=drafts::QUALIFICATION_FORMAT => 2,
+        5..=drafts::EXPERIMENT_FORMAT => 2,
         3 | 4 if matches!(entry, Entry::Mark { .. } | Entry::Completion(_)) => 1,
         _ => {
             return Err(invalid(&format!(

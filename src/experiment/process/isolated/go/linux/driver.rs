@@ -10,6 +10,7 @@ use crate::experiment::controls::Request;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Purpose {
     Qualification,
+    Experiment { window_ms: u64 },
     Cumulative,
     Observation,
 }
@@ -25,6 +26,20 @@ pub(super) struct Start {
 }
 
 impl Start {
+    pub fn phases(&self) -> usize {
+        match self.purpose {
+            Purpose::Experiment { .. } => 2,
+            Purpose::Qualification | Purpose::Cumulative | Purpose::Observation => 18,
+        }
+    }
+
+    pub fn window_ms(&self) -> u64 {
+        match self.purpose {
+            Purpose::Experiment { window_ms } => window_ms,
+            _ => self.candidate.policy.outer_ms,
+        }
+    }
+
     pub fn origin(&self) -> policy::Origin {
         policy::Origin {
             issued_ms: self.issued_ms,
@@ -34,7 +49,8 @@ impl Start {
 
     pub fn since(&self) -> Result<u64> {
         let since = self.origin().elapsed()?;
-        ensure(since < self.candidate.policy.outer_ms * 1000)?;
+        let window = self.window_ms();
+        ensure((1..=self.candidate.policy.outer_ms).contains(&window) && since < window * 1000)?;
         Ok(since)
     }
 
@@ -68,21 +84,28 @@ pub(in crate::experiment) fn runner<'a>(
     home: &Path,
     claim: &str,
     selection: &Selection,
-    issued_ms: u64,
-    issued_tick: u64,
+    origin: policy::Origin,
+    window_ms: u64,
     cancel: &'a AtomicBool,
 ) -> Result<Box<dyn Runner + 'a>> {
-    ensure(
-        claim
-            .strip_prefix("qualification-")
-            .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())),
-    )?;
+    let (purpose, suffix) = if let Some(suffix) = claim.strip_prefix("experiment-") {
+        ensure((1..=WINDOW_MS).contains(&window_ms))?;
+        (Purpose::Experiment { window_ms }, suffix)
+    } else {
+        ensure(window_ms == WINDOW_MS)?;
+        (
+            Purpose::Qualification,
+            claim.strip_prefix("qualification-").ok_or(Error::Lost)?,
+        )
+    };
+
+    ensure(suffix.len() == 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let start = Start {
         candidate: selection.candidate.clone(),
         claim: claim.into(),
-        issued_ms,
-        issued_tick,
-        purpose: Purpose::Qualification,
+        issued_ms: origin.issued_ms,
+        issued_tick: origin.issued_tick,
+        purpose,
     };
     Ok(Box::new(Driver::new(workspace::lab(home)?, start, cancel)))
 }
@@ -132,7 +155,7 @@ impl Runner for Driver<'_> {
         self.start.since()?;
         ensure(
             !self.cancel.load(Ordering::Acquire)
-                && self.next < 18
+                && self.next < self.start.phases()
                 && (self.next == 0) == r.input_sha256.is_none()
                 && r.input_sha256.is_some() == r.artifact.is_some()
                 && digest(payload.as_bytes()) == r.input_sha256.unwrap_or(r.source_sha256),

@@ -895,6 +895,70 @@ and runner records. Reconcile ownership before considering new work. Reopening n
 Withdrawal makes a result historical. A match covers only the assigned
 inputs and leaves any required evaluator review and project permission open.
 
+### Review and correct an evaluator
+
+Open the proposal with `tho --review proposal-…`. Read `evaluator checks`,
+`evaluator source` and `evaluator refs`. You can inspect the stored material
+even on a Mac without a runner.
+
+**`evaluator correct`** asks for a change to the program only. Enter a
+short instruction, up to 4,096 bytes. Keep private information, test
+inputs and expected answers out of it. **I** shows the complete request.
+The selected planner gets the approved authoring material, the parent
+source and your instruction. The usual disclosure, time and output
+limits still apply. A new code allows one call. Leaving before confirmation
+keeps the current draft. Admission replaces its eligibility immediately.
+
+`evaluator N history` preserves the parent submission digest, instruction,
+request and accounting. Even an identical replacement needs fresh
+assignment, qualification and any required human review. After a failed
+correction, you can explicitly request another from the last counted
+program under the same approval. Earlier work stays historical. This
+command handles ordinary drafts from `prepare`. Generated control
+proposals retain their separate review and replacement rules.
+
+For a change to the question, comparisons, permissions or stop rule,
+**withdraw** and use **change**. Review the revised method and plan before
+approving it. Never send hidden controls to an author to repair a design.
+
+**`evaluator review`** opens the full program and the binding to the
+current decision, submission, assignment and latest qualification.
+The supported runner requires all 17 independent synthetic cases to
+match and cleanup to be settled. Read the plan and references with **I**.
+**Enter** leaves the decision open. The code records local acceptance
+of these tested bytes only. If the brief or approval requested human
+review this step is mandatory. Otherwise it is voluntary. A newer
+qualification requires a new review even when the source stayed the same.
+
+### Supervise one comparison
+
+**Real work remains on hold.** The [fixed observation](../examples/isolated-runner/qualification.md),
+its independent review, an approved installation and a separate successful
+evaluator qualification must come first. A prepared release grants none
+of them. The [collector protocol](collection.md) explains the trusted
+local adapter, its limits and the evidence retained.
+
+* **`experiment run`** previews the exact reviewed Sweep #92 comparison
+  on its Linux ARM64 installation. Inspect the build and fixture digests,
+  sampling conditions, budget and unresolved assumptions. **I** shows
+  the source, plan and all grant terms and rotates the code. **Enter**
+  cancels. A fresh code grants only that one comparison. An old prompt
+  cannot follow a changed setup, approval, review, program or reservation.
+* Close the terminal after admission. Reopen the same proposal to inspect
+  progress. **X** requests cancellation. **withdraw** retires the approval.
+  A committed operation can still cost work. Later evidence remains
+  readable. A lost receipt or unknown cleanup holds the slot. Preserve
+  the private home, including incomplete work. Never retry automatically.
+* **`experiment evidence`** verifies the chain and reconstructs the inputs,
+  charges, stops and supported findings. **`experiment raw`** includes
+  private captures as byte arrays. Keep these private. Record the settled
+  experiment's full SHA-256 separately. With the service stopped, copy
+  the intact draft database using a consistent SQLite backup. Open the
+  same proposal in the private copy and use **`experiment verify SHA256`**
+  with the original digest. Verification runs no project or evaluator.
+  A matching digest confirms the selected record. Human acceptance of
+  a conclusion stays separate.
+
 ## Save a reusable copy
 
 Choose **P** or **M** at the end and give the copy a name. Check the

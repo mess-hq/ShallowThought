@@ -994,9 +994,10 @@ including deliberate errors. No evaluator was built or started.
 The [four-check procedure](../examples/isolated-runner/qualification.md)
 requires separate approval first for trusted preparation, then for one
 fixed observation. Later reviewed installation and evaluator consent
-are independent. Evaluator review and correction, supervised project
-execution and [the first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76)
-remain separate. [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77)
+are independent. [Human review and correction](questions.md#review-and-correct-an-evaluator)
+and [project supervision](collection.md) have distinct decisions. The
+[first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76)
+still requires its own approved installation, collector and budget. [ISO #77](https://github.com/mess-hq/ShallowThought/issues/77)
 covers broader isolation research.
 
 ## Ask independent agents

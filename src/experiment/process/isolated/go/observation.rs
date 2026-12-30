@@ -302,10 +302,14 @@ fn pinned<T: serde::de::DeserializeOwned + Serialize>(path: &Path, pin: &str) ->
     Ok(record)
 }
 
-pub(super) fn inspect(path: &Path, pin: &str) -> Result<String> {
+pub(super) fn selected(path: &Path, pin: &str) -> Result<Plan> {
     let plan: Plan = pinned(path, pin)?;
     ensure(plan.check()? == pin)?;
-    plan.description()
+    Ok(plan)
+}
+
+pub(super) fn inspect(path: &Path, pin: &str) -> Result<String> {
+    selected(path, pin)?.description()
 }
 
 pub(super) fn verified(path: &Path, pin: &str) -> Result<Report> {

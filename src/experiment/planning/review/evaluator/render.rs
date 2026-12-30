@@ -48,6 +48,15 @@ impl Preview {
             short("Decision", &request.plan.decision),
         ];
 
+        if let Some(change) = &self.inputs.correction {
+            lines.extend([
+                format!("Correction    Send the full source of draft {} and this instruction", change.number),
+                format!("Submission    SHA-256 {}", change.submission_sha256),
+                format!("              {}", quote(&change.instruction)),
+                "This replaces eligibility immediately, even on failure. New assignment, checks and any required review must start over. For a design change cancel, withdraw and use change.".into(),
+            ]);
+        }
+
         if let Some(earlier) = &self.earlier {
             lines.push(format!("Earlier       {earlier}"));
         }
@@ -71,7 +80,11 @@ impl Preview {
                 Some(binding) => format!("Interface     {}", interface(binding)),
                 None => "Interface     Generic v1. No reviewed contract matches this exact plan.".into(),
             },
-            "Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers".into(),
+            if self.inputs.correction.is_some() {
+                "Withheld      No private notes, discussion, findings, unselected files, checkout or control materials added.".into()
+            } else {
+                "Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers".into()
+            },
             format!(
                 "Maximum       1 model call · {} s · no experiments",
                 settings.seconds

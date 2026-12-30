@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::experiment::planning::{fixture, review::Review};
-use crate::experiment::session::review::Response;
 
 /// Use the same input, discard, inspection and fresh-code path as review.
 /// The simulation has no command, dispatcher or service request.
@@ -24,13 +23,10 @@ pub(in crate::experiment) fn scripted_consent(
     let mut out = Vec::new();
     let mut terminal = Session::new(input, &mut out, &lab.runs, setting, cancel);
 
-    let confirmed = loop {
-        match terminal.review_code(summary, "allow this simulation once") {
-            Ok(Response::Confirm) => break true,
-            Ok(Response::Inspect) => assert!(terminal.show(details).is_ok()),
-            Ok(Response::Agents | Response::Cancel) | Err(Leave::Quit) => break false,
-            Err(_) => panic!("unexpected terminal failure"),
-        }
+    let confirmed = match terminal.accept_terms(summary, details, "allow this simulation once") {
+        Ok(answer) => answer,
+        Err(Leave::Quit) => false,
+        Err(_) => panic!("unexpected terminal failure"),
     };
 
     assert!(lab.runs.calls.borrow().is_empty());

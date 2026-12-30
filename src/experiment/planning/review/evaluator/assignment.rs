@@ -68,18 +68,7 @@ impl<'a> Target<'a> {
             .filter(|_| record.version == 2)
             .ok_or(Obstacle::Generic)?;
 
-        // A checked provider can begin before it is allowed to receive
-        // the request. A counted reply must also have a timely handoff.
-        let attempt = record.attempt.as_ref().ok_or(Obstacle::NoDraft)?;
-        let settled = attempt
-            .completion
-            .as_ref()
-            .ok_or(Obstacle::NoDraft)?
-            .settled_ms;
-
-        if !attempt.sent_ms.is_some_and(|sent| {
-            (attempt.started_ms..=settled).contains(&sent) && sent < record.deadline_ms
-        }) {
+        if !record.delivered() {
             return Err(Obstacle::Delivery);
         }
 

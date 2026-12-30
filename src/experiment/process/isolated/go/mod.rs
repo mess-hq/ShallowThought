@@ -19,7 +19,7 @@ mod verify;
 #[cfg(any(test, target_os = "linux"))]
 pub(in crate::experiment) mod workspace;
 
-pub(in crate::experiment) use policy::{Candidate, Policy, Selection, TARGET, WINDOW_MS};
+pub(in crate::experiment) use policy::{Candidate, Origin, Policy, Selection, TARGET, WINDOW_MS};
 #[cfg(target_os = "linux")]
 pub(in crate::experiment) mod linux;
 mod preflight;
@@ -114,7 +114,7 @@ pub(in crate::experiment) fn runner(
     _: &std::path::Path,
     _: &str,
     _: &Selection,
-    _: u64,
+    _: Origin,
     _: u64,
     _: &std::sync::atomic::AtomicBool,
 ) -> Result<Box<dyn Runner>> {

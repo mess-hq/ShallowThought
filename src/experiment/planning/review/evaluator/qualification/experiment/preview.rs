@@ -1,0 +1,307 @@
+//! The first code records the human's review. A second, independent
+//! confirmation freezes the host, trial order, budget and exact predecessor.
+
+use super::*;
+use crate::experiment::planning::{render::quote, review::evaluator::Part};
+use collector::Collector;
+use journal::Entry;
+
+pub(in crate::experiment) struct Inspection {
+    pub summary: String,
+    pub details: String,
+    tested: Tested,
+}
+
+impl Inspection {
+    pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
+        Self::prepare(home, review).map_err(refusal)
+    }
+
+    fn prepare(home: &Path, review: &Review) -> Result<Self> {
+        let mut db = planning::open(home)?;
+        let tx = db.transaction()?;
+        let tested = Tested::current(&tx, review)?;
+        let current = events::load(&tx, review.id())?;
+        ensure(
+            Tested::current(&tx, &current)? == tested,
+            "tested draft changed",
+        )?;
+        let saved = History::read(&tx)?.approval(&tested);
+        let source = tested.source(review)?;
+
+        let status = if tested.basis.evaluator_review_required {
+            "Required"
+        } else {
+            "Voluntary"
+        };
+
+        let summary = format!(
+            "{status} human review · inspect this complete program\n{}\n{}\n{}\n\
+             Check scope, missing inputs, citations and stop behavior. Only the synthetic cases were tested.\n\
+             Accept these bytes for this decision only. No experiment, call or start.\n\
+             [I] Plan, limits and references   [Enter] Cancel   evaluator correct · revise code   withdraw then change · revise design",
+            tested.describe(),
+            review.evaluator(None, Part::Summary),
+            quote(&source),
+        );
+        let details = format!(
+            "{}\n{}",
+            review.show_plan(None),
+            review.evaluator(None, Part::References)
+        );
+
+        ensure(
+            saved.is_none(),
+            "already reviewed. Type experiment evidence for the recorded decision",
+        )?;
+
+        Ok(Self {
+            tested,
+            summary,
+            details,
+        })
+    }
+
+    pub fn accept(self, home: &Path) -> std::result::Result<String, String> {
+        self.record(home).map_err(refusal)
+    }
+
+    fn record(self, home: &Path) -> Result<String> {
+        let mut db = planning::open(home)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        slot_free(&tx)?;
+        let current = events::load(&tx, &self.tested.basis.source.proposal)?;
+        let history = History::read(&tx)?;
+        ensure(
+            Tested::current(&tx, &current)? == self.tested
+                && history.approval(&self.tested).is_none(),
+            "decision or tested draft changed",
+        )?;
+        let entry = Entry::Reviewed {
+            tested: Box::new(self.tested),
+            at_ms: store::now_ms()?,
+        };
+        history.append(&tx, entry)?;
+        tx.commit()?;
+        Ok("Human review saved for this tested draft. No experiment authorized.".into())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in super::super::super) struct Terms {
+    pub purpose: String,
+    pub id: String,
+    pub previous: Option<String>,
+    pub tested: Tested,
+    pub reviewed: Option<String>,
+    pub setup: Setup,
+    pub order: Vec<(String, String)>,
+    pub issued_ms: u64,
+    pub issued_tick: u64,
+}
+
+impl Terms {
+    pub fn derive(
+        db: &Connection,
+        history: &History,
+        review: &Review,
+        setup: Setup,
+        id: String,
+        origin: go::Origin,
+    ) -> Result<Self> {
+        let tested = Tested::current(db, review)?;
+        let reviewed = history.approval(&tested);
+        let terms = Self {
+            purpose: "user-space-pairs-v1".into(),
+            id,
+            previous: history.tip(),
+            tested,
+            reviewed,
+            setup,
+            order: order(),
+            issued_ms: origin.issued_ms,
+            issued_tick: origin.issued_tick,
+        };
+        terms.check()?;
+        Ok(terms)
+    }
+
+    fn check(&self) -> Result<()> {
+        ensure(
+            !self.tested.basis.evaluator_review_required || self.reviewed.is_some(),
+            "this approval requires evaluator review",
+        )?;
+        self.setup.validate()?;
+        ensure(
+            self.purpose == "user-space-pairs-v1"
+                && self.order == order()
+                && self
+                    .id
+                    .strip_prefix("experiment-")
+                    .is_some_and(|id| hex(id, 32))
+                && self.issued_ms.checked_add(self.setup.total_ms).is_some(),
+            "invalid experiment terms",
+        )
+    }
+
+    pub fn until(&self) -> u64 {
+        self.issued_ms.saturating_add(self.setup.total_ms)
+    }
+
+    pub fn origin(&self) -> go::Origin {
+        go::Origin {
+            issued_ms: self.issued_ms,
+            issued_tick: self.issued_tick,
+        }
+    }
+
+    /// Boot time counts suspend. Moving the wall clock cannot add time.
+    pub fn remaining(&self, now: u64) -> Option<u64> {
+        let elapsed = if self.tested.mode == Mode::Isolated {
+            self.origin().at(now, go::tick_us()).ok()?.div_ceil(1000)
+        } else {
+            now.checked_sub(self.issued_ms)?
+        };
+
+        self.setup.total_ms.checked_sub(elapsed).filter(|n| *n > 0)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Confirmation {
+    pub(super) terms: Terms,
+    pub(super) sha256: String,
+}
+
+impl Confirmation {
+    pub(in crate::experiment) fn id(&self) -> &str {
+        &self.terms.id
+    }
+
+    pub(super) fn verify(&self) -> Result<()> {
+        self.terms.check()?;
+        ensure(hash(&self.terms)? == self.sha256, "preview changed")
+    }
+}
+
+pub(in crate::experiment) struct Preview {
+    pub summary: String,
+    pub details: String,
+    confirmed: Confirmation,
+}
+
+impl Preview {
+    pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
+        Self::prepare(home, review).map_err(refusal)
+    }
+
+    fn prepare(home: &Path, review: &Review) -> Result<Self> {
+        let mut db = planning::open(home)?;
+        let tx = db.transaction()?;
+        let tested = Tested::current(&tx, review)?;
+        ensure(
+            !tested.basis.evaluator_review_required
+                || History::read(&tx)?.approval(&tested).is_some(),
+            "use evaluator review for this qualification first",
+        )?;
+        tx.commit()?;
+        let selected = go::reviewed(home).map_err(Failure::Experiment)?;
+        ensure(
+            selected == tested.selection,
+            "the reviewed installation has changed",
+        )?;
+        crate::experiment::service::qualification_ready(home, &selected.report_sha256)
+            .map_err(Failure::Experiment)?;
+        let setup = Collector::open(home)?.setup;
+        let screen = Self::freeze(home, review, setup, &Signals::system()?)?;
+        ensure(
+            screen.confirmed.terms.tested == tested,
+            "qualification changed during preview",
+        )?;
+        Ok(screen)
+    }
+
+    pub(in super::super::super) fn freeze(
+        home: &Path,
+        review: &Review,
+        setup: Setup,
+        signals: &Signals,
+    ) -> Result<Self> {
+        let mut db = planning::open(home)?;
+
+        if db.is_readonly(rusqlite::MAIN_DB)? {
+            return Err(Failure::ReadOnlyJournal);
+        }
+
+        let tx = db.transaction()?;
+        slot_free(&tx)?;
+        let history = History::read(&tx)?;
+        let current = events::load(&tx, review.id())?;
+        let id = format!("experiment-{}", store::random_id(&tx)?);
+        let terms = Terms::derive(
+            &tx,
+            &history,
+            &current,
+            setup,
+            id,
+            go::Origin {
+                issued_ms: signals.now(),
+                issued_tick: go::tick_us(),
+            },
+        )?;
+        ensure(
+            Tested::current(&tx, review)? == terms.tested,
+            "approval or assignment changed",
+        )?;
+        let sha256 = hash(&terms)?;
+        let inspected = terms.tested.source(review)?;
+        let details = format!(
+            "{}\n{}\n{}\n",
+            review.show_plan(None),
+            quote(&inspected),
+            quote(&serde_json::to_string_pretty(&terms)?)
+        );
+        let summary = describe(&terms, &sha256)?;
+        Ok(Self {
+            summary,
+            details,
+            confirmed: Confirmation { terms, sha256 },
+        })
+    }
+
+    pub fn confirm(self) -> Confirmation {
+        self.confirmed
+    }
+}
+
+fn order() -> Vec<(String, String)> {
+    protocol::ORDER.map(|(w, t)| (w.into(), t.into())).into()
+}
+
+fn describe(terms: &Terms, sha: &str) -> Result<String> {
+    let candidate = &terms.tested.selection.candidate;
+    let review = terms.reviewed.as_deref().unwrap_or("optional · none");
+    let setup = &terms.setup;
+    Ok(format!(
+        "Experiment {} · one comparison · SHA-256 {sha}\n{}\nHuman review {review}\n\
+         Owner executable {} · {}\n\
+         Trust this operator collector with your local permissions. No sandbox or CPU/memory limit on project work.\n{}\n\
+         4 collector calls at most · tree Sweep then gdu · wide gdu then Sweep · one pair each\n\
+         User stacks only · up to {} samples and {} ms per scan · 65536 B per stream\n\
+         Stop on scan error, setup drift, missing safeguards or unequal totals. No tuning.\n\
+         At most 1 isolated build and 1 evaluation (3 tool starts) · 0 model calls · 0 retries\n\
+         Whole budget {} ms from preview · expires at {} Unix ms. Cleanup may outlast it.\n\
+         Keep raw captures privately. [I] Plan, source, limits and all terms   [Enter] Cancel",
+        terms.id,
+        terms.tested.describe(),
+        candidate.executable_sha256,
+        candidate.kernel,
+        quote(&serde_json::to_string_pretty(setup)?),
+        setup.samples_per_scan,
+        setup.scan_ms,
+        setup.total_ms,
+        terms.until(),
+    ))
+}

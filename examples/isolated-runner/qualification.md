@@ -215,6 +215,29 @@ import map and exact plan against the original console. Review the
 trusted build and policy independently. **Stop for a second decision.**
 A candidate alone cannot start an observation.
 
+### Reusing verified prerequisites for a changed release
+
+When the reviewed executable changes, keep the earlier lab and its
+selection intact. Use a distinct private release directory for the
+new source bundle, build and state. Check the same guest, revision,
+tree, distribution provenance and fixture as above. A new release can
+reuse the verified Go inventory without another export. In the new
+`go-boundary-v1` directory put only the fixed source as data, the trusted
+distribution archive, an independent copy of the protected `tools`
+tree preserving permissions, and an exact copy of the previously
+verified `candidate.json` named `prior.json`. Use no links.
+
+In place of the original standard library export, invoke the new release
+once with `tho boundary reuse "$PRIOR_SELECTION"` and the new private
+`THO_HOME`. Supply the original independently held SHA-256 of the
+selection. This operation verifies that pin and rehashes the fixture,
+archive and protected inventory. Only the revision, executable and private
+installation identity may change, and all three must change. It checks
+the kernel, helper digests, toolchain, imports, policy and workload limits.
+A mismatch leaves preparation on hold. Never copy reports, reservations
+or installation approval. Repeat the Mac verification of the **new**
+selection and stop before preflight. The old approval cannot transfer.
+
 ## Decision 2 · one approved fixed observation
 
 Require explicit approval of this exact `selection` and the seven-start

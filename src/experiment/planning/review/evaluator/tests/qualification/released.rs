@@ -5,6 +5,7 @@ mod failures;
 mod migration;
 mod readiness;
 mod recovery;
+mod supervision;
 
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -32,20 +33,28 @@ const CASES: &str = include_str!(concat!(
 const SOURCE: &str = "c2fd0175e453e9acbbb0c5ce51f4ddbaa157dee51a90a02bf863066ac7645e7e";
 
 fn walkthrough() -> Home {
+    walkthrough_with_review(true)
+}
+
+fn walkthrough_with_review(required: bool) -> Home {
     let plan = serde_json::from_str(Fixture::sweep(CORRECTED).plan).unwrap();
     let answer: Value = serde_json::from_str(ANSWER).unwrap();
-    Home::author(sweep::approved(plan), &answer, |record| {
-        assert_eq!(record.draft.as_ref().unwrap().source_sha256, SOURCE);
-        assert_ne!(SOURCE, Fixture::sweep(CORRECTED).source_sha256);
-        assert_ne!(SOURCE, Fixture::sweep(LAST).source_sha256);
-        Association {
-            preparation: record.inputs.id.clone(),
-            proposal: record.basis.source.proposal.clone(),
-            program: None,
-            reverse: false,
-            policy: None,
-        }
-    })
+    Home::author(
+        sweep::approved_with_review(plan, required),
+        &answer,
+        |record| {
+            assert_eq!(record.draft.as_ref().unwrap().source_sha256, SOURCE);
+            assert_ne!(SOURCE, Fixture::sweep(CORRECTED).source_sha256);
+            assert_ne!(SOURCE, Fixture::sweep(LAST).source_sha256);
+            Association {
+                preparation: record.inputs.id.clone(),
+                proposal: record.basis.source.proposal.clone(),
+                program: None,
+                reverse: false,
+                policy: None,
+            }
+        },
+    )
 }
 
 fn policy(home: &Home) -> Policy {

@@ -102,8 +102,11 @@ impl Job {
             self.lock.dir(),
             &self.ticket.id,
             &boundary.selection,
-            boundary.issued_ms,
-            boundary.issued_tick,
+            go::Origin {
+                issued_ms: boundary.issued_ms,
+                issued_tick: boundary.issued_tick,
+            },
+            go::WINDOW_MS,
             &self.signals.cancelled,
         )?;
         self.execute(runner.as_mut())

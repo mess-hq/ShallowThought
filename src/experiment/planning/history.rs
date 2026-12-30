@@ -58,6 +58,7 @@ impl History {
 
         if let Some(review) = &mut review {
             review.read_qualifications(db);
+            review.read_experiments(db);
             review.check_owner(home)?;
         }
 

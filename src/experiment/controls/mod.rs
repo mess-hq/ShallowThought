@@ -44,6 +44,15 @@ pub(super) use legacy::historical_fixture;
 #[cfg(test)]
 pub(super) use tests::sizing::widest_reply;
 
+/// Decode the public evaluator protocol without consulting synthetic answers.
+pub(super) fn quantities(
+    declaration: &str,
+    bytes: &[u8],
+    ids: &std::collections::BTreeSet<String>,
+) -> Result<Answers, String> {
+    contract::Contract::read(declaration, &Format::QuantitiesV1)?.parse(bytes, ids, &Answers::new())
+}
+
 #[cfg(test)]
 mod tests;
 

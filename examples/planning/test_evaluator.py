@@ -39,7 +39,7 @@ class Case(unittest.TestCase):
         failure = lab.login / "double-error"
         if failure.exists():
             self.fail(failure.read_text())
-        inert(lab)
+        inert(lab, getattr(self, "correction", None))
 
     def approved(self, flag=True):
         """A settled and approved plan. Later counts leave its calls out."""
@@ -178,6 +178,56 @@ class Examples(Case):
             self.assertEqual(preparations(lab, self.proposal), [(False, record)])
             self.assertEqual(lab.database.read_bytes(), before)
             self.assertEqual(self.spent(), (1, 0))
+
+    def test_program_correction_and_experiment_gates_are_separate(self):
+        window = self.reversal()
+        lab = self.lab
+        stage(lab)
+        parent = self.drafted(window)
+        window.enter("assign checks", "Assigned     5 synthetic cases")
+        before = lab.database.read_bytes()
+        window.enter("evaluator review", "only the reviewed Sweep")
+        window.enter("experiment run", "No grant · 0 starts")
+        window.enter("experiment evidence", "No evaluator review or experiment recorded")
+        self.assertEqual(lab.database.read_bytes(), before)
+        lab.mode("evaluator-correction")
+        change = "Check the whole list, including its middle positions."
+        window.enter("evaluator correct", "Correction for evaluator 1")
+        prompt = window.enter(change, "to allow this one call")
+        self.assertIn("evaluator-correction-v1", prompt)
+        self.assertIn(parent["draft"]["submission_sha256"], prompt)
+        inspected = window.enter("i", "Response schema · SHA-256")
+        self.assertIn("amendment", inspected)
+        self.assertIn(change, inspected)
+        self.assertNotEqual(code(prompt), code(inspected))
+        self.assertEqual(self.spent(), (1, 0))
+        start(window, inspected)
+        second = finished(lab, self.proposal, 2)
+        self.assertEqual(parent["basis"], second["basis"])
+        self.assertEqual(parent["draft"]["source_sha256"], second["draft"]["source_sha256"])
+        self.assertNotEqual(parent["draft"]["submission_sha256"], second["draft"]["submission_sha256"])
+        original, replacement = lab.calls()[-2:]
+        self.assertEqual({k: v for k, v in replacement.items() if k not in {"instructions", "amendment"}},
+                         {k: v for k, v in original.items() if k != "instructions"})
+        amendment = replacement["amendment"]
+        self.assertEqual(sha(canonical(replacement)), second["inputs"]["stdin_sha256"])
+        self.correction = lab.login / f"{self.calls + 2}.stdin", second["inputs"]["stdin_sha256"]
+        self.assertEqual(sha(amendment["source"].encode()), parent["draft"]["source_sha256"])
+        self.assertEqual(amendment["correction"], {
+            "number": 1, "instruction": change,
+            "submission_sha256": parent["draft"]["submission_sha256"],
+        })
+        window.enter("evaluator checks", "No trusted private assignment")
+        window.enter("evaluator 1 checks", "A newer preparation replaced this one")
+        window.enter("assign checks", "Assigned     5 synthetic cases")
+        window.enter("experiment run", "No grant · 0 starts")
+        self.assertEqual(self.spent(), (2, 0))
+        window.close()
+        lab.stop()
+        back = self.reopen()
+        back.enter("evaluator 2 history", change)
+        back.enter("evaluator 1 source", "package main")
+        self.assertEqual(self.spent(), (2, 0))
 
     def test_prepare_checks_keeps_the_reviewed_one_call_path(self):
         window = self.reversal()

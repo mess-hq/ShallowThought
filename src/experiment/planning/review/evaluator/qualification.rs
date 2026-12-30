@@ -2,6 +2,7 @@
 //! A scripted program roster exists solely in the legacy simulation tests.
 
 pub(super) mod budget;
+pub(in crate::experiment) mod experiment;
 mod history;
 mod job;
 mod screen;
@@ -36,6 +37,8 @@ pub(super) type Result<T> = std::result::Result<T, Failure>;
 pub(super) enum Failure {
     #[error(transparent)]
     Blocked(#[from] Obstacle),
+    #[error("Experiment on hold · {0}")]
+    Experiment(&'static str),
     #[error("qualification refused · {0}")]
     Refused(&'static str),
     #[error(
@@ -275,6 +278,7 @@ impl Signals {
 pub(in crate::experiment::planning) fn reconcile(
     db: &mut rusqlite::Connection,
 ) -> std::result::Result<(), Error> {
+    experiment::recover(db)?;
     owner::recover(db).map_err(|_| super::invalid("cannot verify the qualification journal"))?;
 
     if storage::held(db)? {

@@ -16,9 +16,19 @@ impl Row {
         pins: &Pins,
         request: Request<'_>,
     ) -> Result<Vec<u8>> {
+        self.record_until(candidate, pins, request, candidate.policy.outer_ms)
+    }
+
+    pub fn record_until(
+        &self,
+        candidate: &Candidate,
+        pins: &Pins,
+        request: Request<'_>,
+        window_ms: u64,
+    ) -> Result<Vec<u8>> {
         let build = request.input_sha256.is_none();
         let policy = &candidate.policy;
-        let budget = policy.budget(build, self.since_us);
+        let budget = policy.budget_until(build, self.since_us, window_ms)?;
         let limits = budget.limits;
         ensure(
             self.since_us < policy.outer_ms * 1000

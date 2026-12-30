@@ -72,6 +72,11 @@ fn operate(
                 Error::Invalid("BLOCKED · cannot prepare this exact boundary. 0 fixture starts".into())
             });
         }
+        ("reuse", Some(sha)) => {
+            return observe::reuse(sha).map_err(|_| {
+                Error::Invalid("HOLD · cannot bind verified prerequisites to this release. 0 fixture starts".into())
+            });
+        }
         ("observe", Some(sha)) => {
             return observe::observe(sha, cancel).map_err(|e| match e {
                 super::Error::Blocked(why) => Error::Invalid(format!(

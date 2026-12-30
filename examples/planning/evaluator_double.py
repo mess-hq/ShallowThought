@@ -235,6 +235,13 @@ def program(request):
 def author(request, mode):
     """Refuse an input that carries anything beyond the approved material."""
     extra = {"public_contract"} if request["version"] == 2 else set()
+    if mode == "evaluator-correction":
+        extra.add("amendment")
+        amendment = request["amendment"]
+        assert set(amendment) == {"source", "correction"}
+        assert set(amendment["correction"]) == {"number", "submission_sha256", "instruction"}
+        assert amendment["correction"]["number"] == 1
+        assert amendment["source"].startswith("package main")
     assert set(request) == extra | {
         "version", "role", "instructions", "brief", "revision", "plan", "corrections",
         "excerpts", "methodology_limits", "references",

@@ -104,3 +104,35 @@ fn suspend_and_clock_changes_cannot_extend_the_grant() {
     assert!(origin.at(3999, 3010).is_err());
     assert!(origin.at(4001, 2999).is_err());
 }
+
+#[test]
+fn a_shorter_grant_limits_each_tool_release_and_cold_replay() {
+    let target = selection();
+    let pins = target
+        .pins(crate::experiment::execution::Mode::Simulated)
+        .unwrap();
+    let candidate = target.candidate;
+    let policy = &candidate.policy;
+    let source = digest(b"source");
+    let request = Request {
+        attempt: "experiment-build",
+        source_sha256: &source,
+        input_sha256: None,
+        artifact: None,
+    };
+    let mut row = measured(request, Vec::new());
+    row.since_us = 2_500_000;
+    let budget = policy.budget_until(true, row.since_us, 3000).unwrap();
+    assert_eq!(budget.wall_us, 500_000);
+    assert!(policy.budget_until(false, 3_000_000, 3000).is_err());
+    assert!(policy.budget_until(true, 0, WINDOW_MS + 1).is_err());
+    assert!(row.record(&candidate, &pins, request).is_ok());
+    assert!(row.record_until(&candidate, &pins, request, 3000).is_err());
+
+    for step in &mut row.steps {
+        step.left = Some(budget.balance(step.released.as_ref().unwrap()));
+    }
+
+    assert!(row.record_until(&candidate, &pins, request, 3000).is_ok());
+    assert!(row.record(&candidate, &pins, request).is_err());
+}

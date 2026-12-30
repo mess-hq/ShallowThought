@@ -48,6 +48,12 @@ next. The worker's words are quoted. The cause stays open. The
 [two-provider rehearsal](examples/cache-challenge/README.md#compare-both-providers)
 checks the same decisions through both native protocols without a live call.
 
+From a supported, approved plan you can [correct an evaluator, review
+tested bytes and supervise one separately authorized comparison](docs/questions.md#review-and-correct-an-evaluator).
+The Linux ARM64 path remains closed pending the independently reviewed
+installation. The offline tests use injected observations and never
+run saved source.
+
 ## Start with a question
 
 Put a [release build](#build-and-run-from-source) of `tho` on your PATH. In

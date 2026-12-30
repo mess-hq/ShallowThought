@@ -28,12 +28,15 @@ def guard(lab):
         path.chmod(0o700)
 
 
-def inert(lab):
-    """No tool ran, and only the private database ever held the program."""
+def inert(lab, correction=None):
+    """A correction double may also keep one specifically granted stdin."""
     ran = lab.login / "forbidden"
     assert not ran.exists(), ran.read_text()
     for path in lab.base.rglob("*"):
         if lab.bin in path.parents or path.name.startswith("drafts.sqlite3") or not path.is_file():
+            continue
+        if correction and path == correction[0]:
+            assert sha(path.read_bytes()) == correction[1]
             continue
         assert b"func main()" not in path.read_bytes(), path.relative_to(lab.base)
 
