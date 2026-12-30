@@ -49,6 +49,18 @@ impl Review {
         lines.join("\n")
     }
 
+    // Historical approvals keep the rule for their own plan even after
+    // a withdrawal and a change to a different experiment.
+    fn approval_requirement(&self, revision: usize, requested: bool) -> &'static str {
+        let Some(plan) = self
+            .revision(revision)
+            .and_then(|r| super::hash(&r.plan).ok())
+        else {
+            return "Cannot verify the evaluator review requirement for this plan.";
+        };
+        requirement(requested, Some(&plan))
+    }
+
     pub fn open_plan(&self) -> String {
         let mut lines = vec![
             format!(
@@ -72,9 +84,9 @@ impl Review {
                 receipt.source.record_sha256,
                 receipt.source.review_required,
                 receipt.review_flag,
-                requirement(
-                    receipt.evaluator_review_required,
-                    super::hash(&receipt.revision.plan).ok().as_deref()
+                self.approval_requirement(
+                    receipt.decision.revision,
+                    receipt.evaluator_review_required
                 ),
             ));
             lines.push(short(
@@ -237,10 +249,7 @@ impl Review {
                 Approve plan v{n} as written? Approval spends nothing.",
                 self.method(None),
                 self.show_plan(None),
-                requirement(
-                    *evaluator_review_required,
-                    super::hash(&self.latest().plan).ok().as_deref()
-                ),
+                self.approval_requirement(n, *evaluator_review_required),
                 self.source.review_required,
                 review_flag,
                 self.boundary()

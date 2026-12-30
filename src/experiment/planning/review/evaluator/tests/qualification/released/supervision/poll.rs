@@ -103,6 +103,9 @@ fn the_paired_plan_requires_review_without_a_generic_preference() {
     let lab = &home.lab;
     let review = lab.read();
     assert!(!review.handoff().unwrap().evaluator_review_required);
+    let decision = review.history();
+    assert!(decision.contains("This plan requires evaluator review"));
+    assert!(!decision.contains("evaluator review required false"));
     assert!(
         review
             .open_plan()
@@ -123,6 +126,24 @@ fn the_paired_plan_requires_review_without_a_generic_preference() {
     let result = qualified.lab.read().evaluator(None, Part::Checks);
     assert!(result.contains("plan requires evaluator review"));
     assert!(!result.contains("review optional"));
+}
+
+#[test]
+fn history_uses_the_approved_revision_after_the_plan_changes() {
+    let mut plan: Value = serde_json::from_str(poll_file!("plan.json")).unwrap();
+    let lab = sweep::approved_with_review(plan.clone(), false, None);
+    lab.decide(Choice::Withdraw);
+    plan["decision"] = json!("Do the proposed measurements address the wider CPU gap?");
+    let changed = lab.send(
+        Role::Change,
+        "Reconsider the scope of this question.",
+        json!({"kind":"revision", "summary":"Narrow the question.", "plan":plan}),
+    );
+    assert_eq!(changed.number(), 3);
+    let history = changed.history();
+    assert!(history.contains("This plan requires evaluator review"));
+    assert!(history.contains("withdrew"));
+    assert!(!history.contains("evaluator review required false"));
 }
 
 #[test]

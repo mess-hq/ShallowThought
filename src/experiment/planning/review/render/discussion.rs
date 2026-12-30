@@ -29,7 +29,8 @@ impl Review {
                     review_flag,
                     assessment,
                 } => format!(
-                    "approved · --review used {review_flag} · evaluator review required {evaluator_review_required} · {}",
+                    "approved · --review used {review_flag} · {} · {}",
+                    self.approval_requirement(decision.revision, *evaluator_review_required),
                     assessment.as_ref().map_or_else(
                         || "legacy approval without methodology review".into(),
                         |a| format!("{} · assessment SHA-256 {}", a.review, a.sha256)
