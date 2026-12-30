@@ -3,6 +3,52 @@
 use super::*;
 
 #[test]
+fn a_competing_draft_can_identify_the_holder_without_a_grant() {
+    let (earlier, first) = reviewed();
+    let competing = earlier.lab.read();
+    drop(first);
+    let home = walkthrough_in(true, Some(earlier.lab));
+    let lab = &home.lab;
+    assert_ne!(competing.draft(), lab.draft);
+    let lock = Arc::new(HomeLock::held(&lab.home));
+    qualify(&home, &lock, false);
+    Inspection::open(&lab.home, &lab.read())
+        .unwrap()
+        .accept(&lab.home)
+        .unwrap();
+    let job = claim_experiment(&lock, grant(&home).unwrap()).unwrap();
+
+    let blocked = |can_cancel| {
+        let before = lab.saved();
+
+        for message in session::scripted_blocked(&lab.home, &competing) {
+            assert!(message.contains(&lab.draft), "{message}");
+            assert!(message.contains("experiment evidence"));
+            assert!(message.contains("No grant · 0 starts"));
+            assert_eq!(message.contains("X to request cancellation"), can_cancel);
+        }
+
+        assert_eq!(lab.saved(), before);
+    };
+
+    blocked(true);
+    job.drop_after_scan_intent();
+    drop(lock);
+    blocked(false);
+    let _successor = HomeLock::held(&lab.home);
+    assert!(experiment::recover(&mut lab.db()).is_err());
+    blocked(false);
+
+    lab.db()
+        .execute("UPDATE experiment_head SET sha256='damaged'", [])
+        .unwrap();
+
+    for message in session::scripted_blocked(&lab.home, &competing) {
+        assert!(!message.contains(&lab.draft) && !message.contains("X to request cancellation"));
+    }
+}
+
+#[test]
 fn voluntary_review_is_available_and_also_invalidates_an_older_preview() {
     let home = walkthrough_with_review(false);
     let lab = &home.lab;

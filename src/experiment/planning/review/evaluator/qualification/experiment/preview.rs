@@ -67,7 +67,8 @@ impl Inspection {
     }
 
     pub fn accept(self, home: &Path) -> std::result::Result<String, String> {
-        self.record(home).map_err(refusal)
+        self.record(home)
+            .map_err(|err| with_hold(home, refusal(err)))
     }
 
     fn record(self, home: &Path) -> Result<String> {
@@ -205,7 +206,7 @@ pub(in crate::experiment) struct Preview {
 
 impl Preview {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
-        Self::prepare(home, review).map_err(refusal)
+        Self::prepare(home, review).map_err(|err| with_hold(home, refusal(err)))
     }
 
     fn prepare(home: &Path, review: &Review) -> Result<Self> {

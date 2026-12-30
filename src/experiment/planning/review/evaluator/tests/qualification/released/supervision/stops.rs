@@ -197,7 +197,7 @@ fn refused_before_send_spends_the_attempt_but_only_a_real_guard_owes_disposal() 
             let job = claim_experiment(&lock, consent.clone()).unwrap();
             let id = consent.id().to_owned();
             assert_eq!(planning::kind(&id), "experiment");
-            let busy = planning::experiment_busy(&job.draft);
+            let busy = planning::experiment_busy(&job.draft, true);
             assert!(busy.contains(lab.read().draft()) && busy.contains("experiment evidence"));
 
             let pause = |i| {
@@ -350,6 +350,26 @@ pub(super) fn reject_future_phase(
     proposal: &str,
     since: u64,
 ) {
+    let cold = replace_field(
+        db,
+        home,
+        proposal,
+        &format!("\"since_us\":{since},"),
+        "\"since_us\":5000,",
+    );
+    assert!(
+        cold.contains("inconsistent guard timing") && !cold.contains("Verified observations"),
+        "{cold}"
+    );
+}
+
+pub(super) fn replace_field(
+    db: &std::path::Path,
+    home: &std::path::Path,
+    proposal: &str,
+    original: &str,
+    other: &str,
+) -> String {
     let conn = rusqlite::Connection::open(db).unwrap();
     let body: Vec<u8> = conn
         .query_row(
@@ -359,7 +379,7 @@ pub(super) fn reject_future_phase(
         )
         .unwrap();
     let text = String::from_utf8(body).unwrap();
-    let changed = text.replacen(&format!("\"since_us\":{since},"), "\"since_us\":5000,", 1);
+    let changed = text.replacen(original, other, 1);
     assert_ne!(changed, text);
     let sha = digest(changed.as_bytes());
     conn.execute(
@@ -371,9 +391,5 @@ pub(super) fn reject_future_phase(
         .unwrap();
     drop(conn);
     let saved = Review::load(home, proposal).unwrap();
-    let cold = saved.verify_experiment(home, &sha);
-    assert!(
-        cold.contains("inconsistent guard timing") && !cold.contains("Verified observations"),
-        "{cold}"
-    );
+    saved.verify_experiment(home, &sha)
 }

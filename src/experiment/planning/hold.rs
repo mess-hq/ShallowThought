@@ -16,9 +16,15 @@ pub(in crate::experiment) fn kind(id: &str) -> &'static str {
     }
 }
 
-pub(in crate::experiment) fn experiment_busy(draft: &str) -> String {
+pub(in crate::experiment) fn experiment_busy(draft: &str, cancellable: bool) -> String {
+    let next = if cancellable {
+        " or X to request cancellation"
+    } else {
+        ""
+    };
+
     format!(
-        "An experiment for {draft} holds the execution slot. Reopen this draft and type experiment evidence to inspect it or X to request cancellation."
+        "An experiment for {draft} holds the execution slot. Reopen that draft and type experiment evidence to inspect it{next}."
     )
 }
 

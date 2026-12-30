@@ -45,16 +45,16 @@ pub(super) fn runner() -> Double {
 }
 
 pub(super) fn approved(plan: Value) -> Lab {
-    approved_with_review(plan, true)
+    approved_with_review(plan, true, None)
 }
 
-pub(super) fn approved_with_review(plan: Value, required: bool) -> Lab {
+pub(super) fn approved_with_review(plan: Value, required: bool, earlier: Option<Lab>) -> Lab {
     let mut initial = plan.clone();
     initial["kind"] = json!("proposal");
     initial["decision"] = json!("Decide whether polling explains the repeatable CPU gap.");
     initial["stop"] =
         json!("Attribute the repeatable gap to polling if its frames dominate on tree.");
-    let lab = proposed(&initial, required);
+    let lab = proposed(&initial, required, earlier);
     let rejected = lab.send(Role::Methodology, "", assessment(&initial, false));
     assert!(rejected.confirm(Choice::Approve, true).is_err());
     let revision = lab.send(
@@ -98,7 +98,7 @@ fn assessment(plan: &Value, supported: bool) -> Value {
     assessment
 }
 
-fn proposed(initial: &Value, required: bool) -> Lab {
+fn proposed(initial: &Value, required: bool, earlier: Option<Lab>) -> Lab {
     let directory = excerpts();
     let project = directory.path().canonicalize().unwrap();
     let brief = Brief::new(
@@ -106,7 +106,7 @@ fn proposed(initial: &Value, required: bool) -> Lab {
         Some("Keep identity and automount checks. Explain the gap before tuning anything. Only user-space sampling is available."),
         required,
     ).unwrap();
-    let mut lab = Lab::question(&brief, Some(&project));
+    let mut lab = Lab::question_in(&brief, Some(&project), earlier);
     let mut job = planning::Preview::freeze(
         &lab.draft(),
         &lab.home,

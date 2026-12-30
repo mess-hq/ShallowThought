@@ -239,7 +239,7 @@ impl Owner {
 
         if let Some(job) = &self.planning {
             if planning::kind(&job.id) == "experiment" {
-                return Err(invalid(planning::experiment_busy(&job.draft)));
+                return Err(invalid(planning::experiment_busy(&job.draft, true)));
             }
 
             return Err(invalid(format!(
@@ -583,7 +583,7 @@ impl Owner {
             Request::SettlePlanning(id) => self.settle_planning(id),
             Request::Stop | Request::Retire => match (&self.planning, &self.worker) {
                 (Some(job), _) if planning::kind(&job.id) == "experiment" => {
-                    Err(invalid(planning::experiment_busy(&job.draft)))
+                    Err(invalid(planning::experiment_busy(&job.draft, true)))
                 }
                 (Some(job), _) => Err(invalid(format!(
                     "busy planning for {}. Reopen it to cancel or wait for completion",

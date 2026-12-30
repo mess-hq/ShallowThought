@@ -143,13 +143,21 @@ scan deadline. Before launch and during every poll, the owner checks both
 the scan deadline and the whole grant. Each phase must start after its
 intent. The owner checks the start and latest reading before acknowledging
 each checkpoint. Replay checks that interval against the saved observation
-time even when no final receipt arrived. A rejected checkpoint contributes
-no confirmed starts. The reader allows less than one millisecond at the
-end for UTC clock resolution. A late receipt counts towards effort and
+time even when no final receipt arrived. The reader allows less than one
+millisecond at the end for UTC clock resolution.
+
+Only a witnessed execution of the expected image counts. The owner and
+reader check the attempt, tool, staged image, live child at release,
+remaining budget and any archive or sealed artifact handed on. Losing the
+later start acknowledgment leaves that charge intact. A rejected checkpoint
+contributes no confirmed starts. A late receipt counts towards effort and
 cannot support a completed finding. Missing delivery, uncertain cleanup
 or an unconfirmed guard exit holds the slot through restart. Recovery
-dispatches nothing. A recovered hold has no worker to cancel. Preserve
-the private evidence and never delete records to free the slot.
+dispatches nothing. If another draft holds the slot, a blocked preview
+names the draft when the journal verifies it. Reopen that draft and use
+`experiment evidence` to inspect it. A recovered hold has no worker to
+cancel. Preserve the private evidence and never delete records to free
+the slot.
 
 `experiment evidence` checks the ordered journal and independently
 replays qualification, scan order, inputs, statuses, artifact handoff,

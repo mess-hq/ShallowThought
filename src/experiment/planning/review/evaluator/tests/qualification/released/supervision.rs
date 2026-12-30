@@ -7,6 +7,7 @@ use std::{
 };
 
 mod authority;
+mod checkpoints;
 mod deadline;
 mod stops;
 

@@ -65,7 +65,16 @@ impl Lab {
 
     /// A new home with no older proposals or assessments to count.
     pub fn question(brief: &Brief, directory: Option<&std::path::Path>) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        Self::question_in(brief, directory, None)
+    }
+
+    pub fn question_in(
+        brief: &Brief,
+        directory: Option<&std::path::Path>,
+        earlier: Option<Self>,
+    ) -> Self {
+        let first = earlier.is_none();
+        let root = earlier.map_or_else(|| tempfile::tempdir().unwrap(), |lab| lab._root);
         let home = root.path().join("state");
         let local = Local {
             directory,
@@ -74,8 +83,12 @@ impl Lab {
         let draft = Drafts::new(home.clone())
             .create(brief, &Origin::Typed, &local)
             .unwrap();
-        fs::write(home.join("environment.toml"), OPERATOR).unwrap();
-        fixture::program(&home);
+
+        if first {
+            fs::write(home.join("environment.toml"), OPERATOR).unwrap();
+            fixture::program(&home);
+        }
+
         Self {
             _root: root,
             home,

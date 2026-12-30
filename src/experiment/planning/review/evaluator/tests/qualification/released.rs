@@ -37,10 +37,14 @@ fn walkthrough() -> Home {
 }
 
 fn walkthrough_with_review(required: bool) -> Home {
+    walkthrough_in(required, None)
+}
+
+fn walkthrough_in(required: bool, earlier: Option<Lab>) -> Home {
     let plan = serde_json::from_str(Fixture::sweep(CORRECTED).plan).unwrap();
     let answer: Value = serde_json::from_str(ANSWER).unwrap();
     Home::author(
-        sweep::approved_with_review(plan, required),
+        sweep::approved_with_review(plan, required, earlier),
         &answer,
         |record| {
             assert_eq!(record.draft.as_ref().unwrap().source_sha256, SOURCE);

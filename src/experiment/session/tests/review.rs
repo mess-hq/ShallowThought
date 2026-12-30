@@ -59,6 +59,25 @@ pub(in crate::experiment) fn scripted_qualification(
     (confirmed, String::from_utf8(out).unwrap())
 }
 
+pub(in crate::experiment) fn scripted_blocked(
+    home: &std::path::Path,
+    review: &Review,
+) -> [String; 2] {
+    let lab = Lab::new();
+    let mut setting = lab.setting(0);
+    setting.home = home.into();
+    let input = Input::new(Script(typed(&[]).into()));
+    let mut out = Vec::new();
+    let cancel = AtomicBool::new(false);
+    let mut terminal = Session::new(input, &mut out, &lab.runs, setting, &cancel);
+    let (Ok(run), Ok(qualify)) = (terminal.experiment(review), terminal.qualify(review)) else {
+        panic!("a blocked preview must not ask for confirmation");
+    };
+
+    assert!(lab.runs.calls.borrow().is_empty() && out.is_empty());
+    [run, qualify]
+}
+
 fn original(lab: &Lab) -> String {
     fixture::reviewed(&lab.path("home")).1
 }

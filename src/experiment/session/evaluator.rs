@@ -57,7 +57,10 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let request = Task::Experiment(Box::new(preview.confirm()));
         Ok(match service::plan(request, self.cancel) {
             Ok(()) => "Experiment admitted. You may detach. Type experiment evidence for progress, X to cancel.".into(),
-            Err(_) => "Admission unconfirmed. Inspect experiment evidence for charges and cleanup. No automatic retry.".into(),
+            Err(_) => qualification::experiment::with_hold(
+                &self.library.home,
+                "Admission unconfirmed. Inspect experiment evidence for charges and cleanup. No automatic retry.".into(),
+            ),
         })
     }
 
@@ -73,7 +76,10 @@ impl<S: Source, W: Write, R: Runs> Session<'_, S, W, R> {
         let request = Task::Qualify(Box::new(confirmed));
         Ok(match service::plan(request, self.cancel) {
             Ok(()) => "Qualification admitted. You can close this terminal. Type evaluator checks for progress or reopen later.".into(),
-            Err(_) => "Admission unconfirmed. Reopen evaluator checks for charges and cleanup before any further decision. No automatic retry.".into(),
+            Err(_) => qualification::experiment::with_hold(
+                &self.library.home,
+                "Admission unconfirmed. Reopen evaluator checks for charges and cleanup before any further decision. No automatic retry.".into(),
+            ),
         })
     }
 

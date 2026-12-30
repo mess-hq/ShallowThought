@@ -98,6 +98,21 @@ impl Checkpoint {
             "inconsistent guard timing or scratch identity",
         )?;
 
+        // A lost delivery can leave this as the only evidence of execution.
+        // Complete receipts go through record_until in guarded below.
+        if intent.receipt.is_none() {
+            ensure(
+                row.verify_progress(
+                    &tested.selection.candidate,
+                    &pins,
+                    action.request(intent, tested),
+                    run.grant.terms.setup.total_ms,
+                )
+                .is_ok(),
+                "inconsistent guard checkpoint",
+            )?;
+        }
+
         if let Action::Evaluate { .. } = action {
             let build = &run
                 .attempts

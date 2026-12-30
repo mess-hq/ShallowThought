@@ -93,6 +93,86 @@ pub fn measured(request: Request<'_>, stdout: Vec<u8>) -> Row {
 }
 
 #[test]
+fn pending_link_and_artifact_use_the_verified_handoff_and_release() {
+    let target = selection();
+    let pins = target
+        .pins(crate::experiment::execution::Mode::Simulated)
+        .unwrap();
+    let source = digest(b"source");
+    let input = digest(b"input");
+    let binary = artifact();
+    let build = Request {
+        attempt: "experiment-1",
+        source_sha256: &source,
+        input_sha256: None,
+        artifact: None,
+    };
+
+    let trial = Request {
+        attempt: "experiment-2",
+        input_sha256: Some(&input),
+        artifact: Some(&binary),
+        ..build
+    };
+
+    for request in [build, trial] {
+        let full = measured(request, vec![]);
+        let check = |row: &Row| row.verify_progress(&target.candidate, &pins, request, WINDOW_MS);
+        check(&full).unwrap();
+        let mut row = full.clone();
+        row.no_children = false;
+        row.tree_removed = false;
+        row.leaf_removed = false;
+        row.unmounted = false;
+        row.final_reading = None;
+        row.step().unwrap().product = None;
+        check(&row).unwrap();
+        let step = row.step().unwrap();
+        step.after = None;
+        step.reaped = None;
+        step.capture = None;
+        check(&row).unwrap();
+        assert!(full.extends(&row));
+
+        let mut wrong = row.clone();
+        wrong.step().unwrap().spawned = Some(8);
+        assert!(check(&wrong).is_err());
+        let mut wrong = row.clone();
+        wrong.step().unwrap().left = None;
+        assert!(check(&wrong).is_err());
+        let mut wrong = row.clone();
+        wrong.step().unwrap().staged_sha256 = source.clone();
+        assert!(check(&wrong).is_err());
+        let mut wrong = row.clone();
+        wrong.step().unwrap().executed_sha256 = None;
+        assert!(check(&wrong).is_err());
+        let mut wrong = row.clone();
+
+        if request.artifact.is_some() {
+            wrong.input_sha256 = Some(source.clone());
+        } else {
+            wrong.step().unwrap().object_sha256 = Some(source.clone());
+        }
+
+        assert!(check(&wrong).is_err());
+
+        let mut wrong = row.clone();
+        wrong.step().unwrap().stdout.push(b'x');
+        assert!(check(&wrong).is_err());
+        let mut wrong = row.clone();
+        wrong.intervention = full.final_reading.clone();
+        assert!(check(&wrong).is_err());
+
+        let step = row.step().unwrap();
+        let at = step.released.clone().unwrap();
+        row.output_request = Some(OutputRequest { at, sent: true });
+        check(&row).unwrap();
+        row.output_request.as_mut().unwrap().at.usage.wall_us = 0;
+        assert!(check(&row).is_err());
+    }
+}
+
+#[test]
 fn suspend_and_clock_changes_cannot_extend_the_grant() {
     let origin = policy::Origin {
         issued_ms: 4000,
