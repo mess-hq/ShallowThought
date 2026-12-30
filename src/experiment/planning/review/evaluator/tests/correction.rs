@@ -77,6 +77,14 @@ fn failed_correction_is_charged_and_retry_needs_a_new_code_and_a_live_parent() {
     begin(&mut journal);
     settle(&mut journal, &request, failed());
     assert!(admit(&lab, &grant).is_err());
+
+    for part in [Part::Summary, Part::Checks] {
+        let shown = lab.read().evaluator(None, part);
+        assert!(shown.contains("evaluator 1 source"), "{shown}");
+        assert!(shown.contains("evaluator correct") && shown.contains("fresh code"));
+        assert!(!shown.contains("Use evaluator to read it"));
+    }
+
     let later = revise(&lab, "Only revise the check.")
         .unwrap()
         .grant()
@@ -93,4 +101,16 @@ fn failed_correction_is_charged_and_retry_needs_a_new_code_and_a_live_parent() {
             .evaluator(Some(2), Part::History)
             .contains("Try again.")
     );
+}
+
+#[test]
+fn both_consent_views_preserve_literal_escapes_combining_marks_and_newlines() {
+    let comment = "//\tcafe\u{301} and cafe\\u{301}";
+
+    for ending in ["", "\n"] {
+        let text = format!("package main\n{comment}{ending}");
+        let shown = render::numbered_program(&text);
+        assert!(shown.contains(&format!("  2 │ {comment}")));
+        assert_eq!(shown.ends_with("[no final newline]"), ending.is_empty());
+    }
 }

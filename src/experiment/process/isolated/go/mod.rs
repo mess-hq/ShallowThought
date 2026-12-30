@@ -48,6 +48,10 @@ pub(in crate::experiment) enum Error {
     #[cfg(target_os = "linux")]
     #[error("{0}")]
     Blocked(&'static str),
+    /// Only the pre-send gate may return this. Once connection or
+    /// transmission begins a missing acknowledgement remains uncertain.
+    #[error("phase refused before dispatch")]
+    Unsent,
     #[error("runner or guard unavailable")]
     Lost,
     #[cfg(all(test, target_os = "linux"))]

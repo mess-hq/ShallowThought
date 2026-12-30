@@ -11,8 +11,15 @@ pub(in crate::experiment) fn kind(id: &str) -> &'static str {
         Some(("round", _)) => ROUND,
         Some(("prepare", _)) => PREPARATION,
         Some(("qualification", _)) => "qualification",
+        Some(("experiment", _)) => "experiment",
         _ => "planning",
     }
+}
+
+pub(in crate::experiment) fn experiment_busy(draft: &str) -> String {
+    format!(
+        "An experiment for {draft} holds the execution slot. Reopen this draft and type experiment evidence to inspect it or X to request cancellation."
+    )
 }
 
 /// Why the owner cannot hand out the execution slot. A person resolves it

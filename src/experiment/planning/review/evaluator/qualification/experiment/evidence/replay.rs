@@ -10,22 +10,23 @@ impl Run {
         let mut result = Analysis {
             observations: Observations::empty(),
             artifact: None,
-            latest: self.admitted_ms,
+            latest: self.admitted_us,
             failure: None,
+            late: false,
             answers: None,
             records: Vec::new(),
         };
 
         for (i, intent) in self.attempts.iter().enumerate() {
             let action = result.action(self, i)?.ok_or(Failure::Missing)?;
-            let expected = action.intent(self, i, intent.at_ms);
+            let expected = action.intent(self, i, intent.at_us);
             ensure(
                 intent.id == expected.id
                     && intent.payload_sha256 == expected.payload_sha256
-                    && (result.latest..terms.until()).contains(&intent.at_ms),
+                    && (result.latest..terms.window_us()).contains(&intent.at_us),
                 "unexpected dispatch",
             )?;
-            result.latest = intent.at_ms;
+            result.latest = intent.at_us;
 
             if let Some(row) = intent.progress.as_deref() {
                 let tested = self.tested();
@@ -37,27 +38,68 @@ impl Run {
                 )?;
             }
 
+            if let Some(loss) = &intent.loss {
+                loss.check(self, intent, &action)?;
+                result.latest = loss.at_us;
+            }
+
             let Some(receipt) = &intent.receipt else {
                 ensure(i + 1 == self.attempts.len(), "missing receipt")?;
                 break;
             };
-            ensure(receipt.at_ms >= intent.at_ms, "backdated receipt")?;
-            result.latest = receipt.at_ms;
+            ensure(receipt.at_us >= intent.at_us, "backdated receipt")?;
+            result.latest = receipt.at_us;
 
-            match (&action, &receipt.scan) {
-                (Action::Collect(_), Some(scan)) => result.scan(&terms.setup, intent, scan)?,
-                (Action::Build | Action::Evaluate { .. }, None) => {
+            match (&action, &receipt.outcome) {
+                (Action::Collect(_), Outcome::Scan(scan)) => {
+                    result.scan(&terms.setup, intent, scan)?
+                }
+                (Action::Build | Action::Evaluate { .. }, Outcome::Guarded) => {
                     result.guarded(self, intent, &action)?;
+                }
+                (Action::Build | Action::Evaluate { .. }, Outcome::Unsent)
+                    if intent.progress.is_none() =>
+                {
+                    result.failure =
+                        Some("phase refused before dispatch · zero starts for this phase");
                 }
                 _ => return Err(Failure::Experiment("wrong receipt type")),
             }
 
-            if receipt.at_ms >= terms.until() {
-                result.failure = Some("late receipt");
-            }
+            result.late = receipt.at_us >= terms.window_us();
         }
 
         Ok(result)
+    }
+}
+
+impl Loss {
+    fn check(&self, run: &Run, intent: &Intent, action: &Action) -> Result<()> {
+        ensure(
+            intent.receipt.is_none() && self.at_us >= intent.at_us,
+            "contradictory loss",
+        )?;
+
+        let valid = match (&self.cause, action) {
+            (Cause::LostCollector(capture), Action::Collect(_)) => {
+                capture.stdout.len() <= LIMIT
+                    && capture.stderr.len() <= LIMIT
+                    && matches!(capture.status, Status::Io(_))
+            }
+            (Cause::LostGuard, Action::Build | Action::Evaluate { .. }) => true,
+            (Cause::Rejected { sha256, row }, Action::Build | Action::Evaluate { .. }) => {
+                let tested = run.tested();
+                let pins = tested.selection.pins(tested.mode)?;
+                crate::experiment::execution::valid_hash(sha256)
+                    && row.as_ref().is_none_or(|r| {
+                        r.bounded(matches!(action, Action::Build), &pins)
+                            && hash(r).as_ref().ok() == Some(sha256)
+                    })
+            }
+            _ => false,
+        };
+
+        ensure(valid, "unrelated or oversized lost observation")
     }
 }
 
@@ -78,14 +120,14 @@ impl Analysis {
         )?;
         self.failure = if !scan.started || captured.status != Status::Exit(0) {
             Some("collector failed or was stopped")
-        } else if self.latest - intent.at_ms > setup.scan_ms {
+        } else if self.latest - intent.at_us > setup.scan_ms * 1000 {
             Some("scan time exceeded")
         } else {
             self.observations
                 .push(
                     setup,
                     &intent.payload_sha256,
-                    self.latest - intent.at_ms,
+                    (self.latest - intent.at_us) / 1000,
                     &captured.stdout,
                 )
                 .err()
@@ -104,9 +146,21 @@ impl Analysis {
             run.grant.terms.setup.total_ms,
         )?;
         let record = Record::decode(&bytes).map_err(controls::Error::from)?;
+        let wall = row
+            .final_reading
+            .as_ref()
+            .ok_or(Failure::Missing)?
+            .usage
+            .wall_us;
+        // Both sides use the grant origin. Guard wall time also includes
+        // Instant time. The UTC component of the origin has ms precision.
         ensure(
-            record.elapsed_ms <= self.latest - intent.at_ms
-                && row.since_us / 1000 >= intent.at_ms - run.grant.terms.issued_ms
+            (intent.at_us..=self.latest).contains(&row.since_us)
+                && row
+                    .since_us
+                    .checked_add(wall)
+                    .is_some_and(|end| end <= self.latest.saturating_add(999))
+                && record.elapsed_ms <= (self.latest - intent.at_us) / 1000
                 && row
                     .tree
                     .as_deref()

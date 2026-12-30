@@ -15,11 +15,12 @@ use protocol::Observations;
 pub(super) struct Run {
     pub grant: Confirmation,
     pub owner: String,
-    pub admitted_ms: u64,
+    /// All *_us timestamps in the run are offsets from the grant origin.
+    pub admitted_us: u64,
     pub attempts: Vec<Intent>,
-    pub closed: Option<go::Closed>,
+    pub disposal: Option<Disposal>,
     pub stop: Option<Stop>,
-    pub settled_ms: Option<u64>,
+    pub settled_us: Option<u64>,
 }
 
 impl Run {
@@ -32,7 +33,7 @@ impl Run {
     }
 
     pub fn held(&self) -> bool {
-        self.settled_ms.is_none()
+        self.settled_us.is_none()
     }
 
     pub fn latest(&self) -> Result<u64> {
@@ -44,12 +45,20 @@ impl Run {
     }
 
     pub fn guarded(&self) -> bool {
-        self.attempts.len() > protocol::ORDER.len()
+        self.attempts
+            .get(protocol::ORDER.len())
+            .is_some_and(|build| {
+                !matches!(
+                    build.receipt.as_ref().map(|r| &r.outcome),
+                    Some(Outcome::Unsent)
+                )
+            })
     }
 
     pub fn accounted(&self) -> bool {
         !self.pending()
-            && (!self.guarded() || self.closed.as_ref().is_some_and(|c| c.confirmed(self.id())))
+            && (!self.guarded()
+                || matches!(&self.disposal, Some(Disposal::Confirmed(c)) if c.confirmed(self.id())))
     }
 
     pub fn verify(&self, prior: &Option<String>, approval: &Option<String>) -> Result<()> {
@@ -59,35 +68,23 @@ impl Run {
             !self.owner.is_empty()
                 && terms.previous == *prior
                 && terms.reviewed == *approval
-                && (terms.issued_ms..terms.until()).contains(&self.admitted_ms)
+                && self.admitted_us < terms.window_us()
                 && self.attempts.len() <= 6
                 && self
-                    .closed
+                    .disposal
                     .as_ref()
-                    .is_none_or(|c| self.guarded() && c.confirmed(self.id())),
+                    .is_none_or(|d| self.guarded() && d.consistent(self.id())),
             "different reservation, authority or disposal",
         )?;
 
-        if let Some(Stop::Rejected { sha256, row }) = &self.stop {
-            ensure(
-                self.guarded()
-                    && self.pending()
-                    && crate::experiment::execution::valid_hash(sha256)
-                    && row
-                        .as_ref()
-                        .is_none_or(|r| hash(r).as_ref().ok() == Some(sha256)),
-                "unrelated rejected observation",
-            )?;
-        }
-
         let analysis = self.replay()?;
 
-        if let Some(at) = self.settled_ms {
+        if let Some(at) = self.settled_us {
             ensure(
                 self.accounted()
                     && at >= analysis.latest
                     && (self.stop.is_some()
-                        || (at < terms.until()
+                        || (at < terms.window_us()
                             && (analysis.failure.is_some() || analysis.answers.is_some()))),
                 "unconfirmed settlement",
             )?;
@@ -97,7 +94,7 @@ impl Run {
     }
 
     pub fn next(&self) -> Result<Option<Action>> {
-        if !self.held() || self.stop.is_some() || self.closed.is_some() || self.pending() {
+        if !self.held() || self.stop.is_some() || self.disposal.is_some() || self.pending() {
             return Ok(None);
         }
 
@@ -113,31 +110,68 @@ pub(super) enum Stop {
     Retired,
     InstallationChanged,
     CollectorUnavailable,
-    LostCollector,
-    LostGuard,
-    Rejected {
-        sha256: String,
-        row: Option<Box<go::Row>>,
-    },
-    LostDisposal,
     OwnerLost,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Disposal {
+    Confirmed(go::Closed),
+    Lost(Option<go::Closed>),
+}
+
+impl Disposal {
+    fn consistent(&self, id: &str) -> bool {
+        match self {
+            Self::Confirmed(closed) => closed.confirmed(id),
+            Self::Lost(witness) => witness.as_ref().is_none_or(|c| !c.confirmed(id)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Intent {
     pub id: String,
-    pub at_ms: u64,
+    pub at_us: u64,
     pub payload_sha256: String,
     pub progress: Option<Box<go::Row>>,
     pub receipt: Option<Receipt>,
+    pub loss: Option<Loss>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Receipt {
-    pub at_ms: u64,
-    pub scan: Option<Collection>,
+    pub at_us: u64,
+    pub outcome: Outcome,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Outcome {
+    Scan(Collection),
+    Guarded,
+    Unsent,
+}
+
+/// A witnessed loss cannot fill the receipt or override a retirement.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Loss {
+    pub at_us: u64,
+    pub cause: Cause,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Cause {
+    LostCollector(Capture),
+    LostGuard,
+    Rejected {
+        sha256: String,
+        row: Option<Box<go::Row>>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -156,7 +190,7 @@ pub(super) enum Action {
 }
 
 impl Action {
-    pub fn intent(&self, run: &Run, index: usize, at_ms: u64) -> Intent {
+    pub fn intent(&self, run: &Run, index: usize, at_us: u64) -> Intent {
         let (suffix, payload_sha256) = match self {
             Self::Collect(bytes) => (format!("scan-{}", index + 1), digest(bytes)),
             Self::Build => ("1".into(), run.tested().draft.source_sha256.clone()),
@@ -165,10 +199,11 @@ impl Action {
 
         Intent {
             id: format!("{}-{suffix}", run.id()),
-            at_ms,
+            at_us,
             payload_sha256,
             progress: None,
             receipt: None,
+            loss: None,
         }
     }
 
@@ -192,13 +227,14 @@ struct Analysis {
     artifact: Option<String>,
     latest: u64,
     failure: Option<&'static str>,
+    late: bool,
     answers: Option<controls::Answers>,
     records: Vec<Record>,
 }
 
 impl Analysis {
     fn action(&self, run: &Run, index: usize) -> Result<Option<Action>> {
-        if self.failure.is_some() || self.answers.is_some() {
+        if self.late || self.failure.is_some() || self.answers.is_some() {
             return Ok(None);
         }
 

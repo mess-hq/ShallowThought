@@ -1,14 +1,20 @@
 //! The same records and owner used in production. Only the installation,
 //! process observations and project collector are doubles. No program starts.
 
-use std::{cell::Cell, io, sync::atomic::AtomicBool, time::Instant};
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, AtomicU64},
+    time::Instant,
+};
 
 mod authority;
 mod stops;
 
 use super::*;
 use crate::experiment::{
-    planning::review::evaluator::qualification::experiment::{self, Collect, Inspection, Setup},
+    planning::review::evaluator::qualification::experiment::{
+        self, Collect, Inspection, Scan, Setup,
+    },
     process::{Capture, Status},
 };
 
@@ -22,12 +28,16 @@ struct Scans<'a> {
 }
 
 impl Collect for Scans<'_> {
-    fn scan(&self, bytes: &[u8], _: Instant, _: &AtomicBool) -> io::Result<(bool, Capture)> {
+    fn scan(&self, bytes: &[u8], _: Instant, _: &AtomicBool) -> Scan {
         let i = self.calls.get();
         self.calls.set(i + 1);
 
         if self.lose {
-            return Err(io::Error::other("no cleanup witness"));
+            return Scan::Unsettled(Capture {
+                status: Status::Io("private cleanup failure".into()),
+                stdout: b"first".to_vec(),
+                stderr: b"second".to_vec(),
+            });
         }
 
         let sent: Value = serde_json::from_slice(bytes).unwrap();
@@ -65,19 +75,22 @@ impl Collect for Scans<'_> {
             change(i, &mut reply);
         }
 
-        Ok((
-            true,
-            Capture {
-                status: Status::Exit(0),
-                stdout: serde_json::to_vec(&reply).unwrap(),
-                stderr: b"private\x1b[2J".to_vec(),
-            },
-        ))
+        Scan::Settled(Capture {
+            status: Status::Exit(0),
+            stdout: serde_json::to_vec(&reply).unwrap(),
+            stderr: b"private\x1b[2J".to_vec(),
+        })
     }
 }
 
 #[derive(Default)]
-struct Guard {
+struct Guard<'a> {
+    clock: Option<&'a AtomicU64>,
+    advance: Option<&'a dyn Fn(usize)>,
+    refused: usize,
+    uncertain: bool,
+    closes: usize,
+    future: bool,
     id: String,
     calls: usize,
     forged: bool,
@@ -86,7 +99,7 @@ struct Guard {
     reused: bool,
 }
 
-impl go::Runner for Guard {
+impl go::Runner for Guard<'_> {
     fn dispatch(
         &mut self,
         request: controls::Request<'_>,
@@ -101,6 +114,18 @@ impl go::Runner for Guard {
             digest(payload.as_bytes())
         );
 
+        if self.refused == self.calls {
+            if let Some(advance) = self.advance {
+                advance(self.calls);
+            }
+
+            return Err(go::Error::Unsent);
+        }
+
+        if self.uncertain {
+            return Err(go::Error::Lost);
+        }
+
         let output = if self.calls == 1 {
             assert!(request.artifact.is_none());
             vec![]
@@ -113,10 +138,18 @@ impl go::Runner for Guard {
         };
 
         let mut row = measured(request, output);
-        row.since_us = self.calls as u64 * 1000;
+        let receipt = self.calls as u64 * 2;
+        self.clock.unwrap().store(receipt, Ordering::SeqCst);
+        row.since_us = (receipt - 1) * 1000 + if self.future { 3000 } else { 0 };
         let tree = if self.reused { 1 } else { self.calls };
         row.tree = Some(format!(".tho-test-{tree}"));
         checkpoint(&row)?;
+
+        if self.refused == 0
+            && let Some(advance) = self.advance
+        {
+            advance(self.calls);
+        }
 
         if self.rejected {
             row.attempt.push('x');
@@ -126,6 +159,7 @@ impl go::Runner for Guard {
     }
 
     fn finish(&mut self) -> go::Result<go::Closed> {
+        self.closes += 1;
         assert!(self.calls > 0);
         Ok(go::Closed {
             claim: self.id.clone(),
@@ -175,6 +209,7 @@ fn grant(home: &Home) -> Result<experiment::Confirmation> {
     let screen = experiment::Preview::freeze(&lab.home, &lab.read(), setup(), &home.signals)?;
     assert!(screen.summary.contains("0 retries"));
     assert!(screen.summary.contains("90000") && screen.details.contains(SOURCE));
+    assert!(screen.details.contains("  1 │"));
     let confirmation = screen.confirm();
     let wire = serde_json::to_vec(&Request::Planning(Task::Experiment(Box::new(confirmation))))?;
     assert!(wire.len() < 256 * 1024);
@@ -200,7 +235,7 @@ fn reviewed() -> (Home, Arc<HomeLock>) {
     qualify(&home, &lock, false);
     assert!(grant(&home).is_err());
     let prompt = Inspection::open(&lab.home, &lab.read()).unwrap();
-    assert!(prompt.summary.contains(SOURCE));
+    assert!(prompt.summary.contains(SOURCE) && prompt.summary.contains("  1 │"));
     assert!(prompt.summary.contains("17/17"));
     prompt.accept(&lab.home).unwrap();
     assert_eq!(lab.version(), 10);
@@ -253,6 +288,7 @@ fn verified_project_evidence_survives_detachment_copy_and_withdrawal() {
     let worker = std::thread::spawn(move || {
         let scans = Scans::default();
         let mut guard = Guard {
+            clock: Some(job.clock()),
             id,
             ..Default::default()
         };
@@ -305,6 +341,9 @@ fn verified_project_evidence_survives_detachment_copy_and_withdrawal() {
         assert_eq!(std::fs::read(&db).unwrap(), original);
     }
 
+    // Even after recomputing both index digests, the last phase cannot
+    // begin later than the owner's independently recorded receipt.
+    stops::reject_future_phase(&db, copy.path(), lab.read().id());
     lab.decide(Choice::Withdraw);
     lab.decide(Choice::Approve);
     assert!(

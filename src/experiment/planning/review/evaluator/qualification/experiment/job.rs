@@ -11,8 +11,8 @@ use crate::experiment::{
     process::{Capture, Status},
     service::HomeLock,
 };
-use collector::{Collect, Collector};
-use evidence::{Action, Collection, Intent, Receipt, Stop};
+use collector::{Collect, Collector, Scan};
+use evidence::{Action, Cause, Collection, Disposal, Intent, Loss, Outcome, Receipt, Stop};
 use journal::Entry;
 use preview::Terms;
 
@@ -77,21 +77,19 @@ impl Job {
             "stale experiment preview",
         )?;
         let source = terms.tested.source(&review)?;
-        let now = signals.now();
+        let now = terms.elapsed_us(signals.now()).ok_or(Failure::Missing)?;
         ensure(
-            lock.current()
-                && terms.remaining(now).is_some()
-                && !signals.cancelled.load(Ordering::Acquire),
+            lock.current() && now < terms.window_us() && !signals.cancelled.load(Ordering::Acquire),
             "cancelled or expired",
         )?;
         let run = Run {
             grant: confirmed,
             owner: owner.into(),
-            admitted_ms: now,
+            admitted_us: now,
             attempts: Vec::new(),
-            closed: None,
+            disposal: None,
             stop: None,
-            settled_ms: None,
+            settled_us: None,
         };
         run.verify(&history.tip(), &history.approval(&terms.tested))?;
         history.append(&tx, Entry::Experiment(Box::new(run)))?;
@@ -105,6 +103,27 @@ impl Job {
             source,
             installation,
         })
+    }
+
+    /// The owner and guard charge the larger of wall and boot time from
+    /// preview. A missing or regressed clock closes every dispatch gate.
+    fn now(&self) -> u64 {
+        self.terms
+            .elapsed_us(self.signals.now())
+            .unwrap_or(u64::MAX)
+    }
+
+    #[cfg(test)]
+    pub(in super::super::super) fn clock(&self) -> &std::sync::atomic::AtomicU64 {
+        &self.signals.ms
+    }
+
+    #[cfg(test)]
+    pub(in super::super::super) fn drop_after_scan_intent(self) {
+        assert!(matches!(
+            self.reserve().unwrap(),
+            Some((Action::Collect(_), _))
+        ));
     }
 
     pub fn run(&self) -> std::result::Result<(), Error> {
@@ -144,7 +163,7 @@ impl Job {
         self.update(|run| {
             ensure(run.attempts.is_empty(), "a dispatch may have started")?;
             run.stop.get_or_insert(reason);
-            run.settled_ms = Some(self.signals.now());
+            run.settled_us = Some(self.now());
             Ok(())
         })
     }
@@ -166,7 +185,7 @@ impl Job {
         };
 
         if !self.lock.current()
-            || self.terms.remaining(self.signals.now()).is_none()
+            || self.now() >= self.terms.window_us()
             || !matches!(live(), Ok(true))
         {
             self.signals.cancelled.store(true, Ordering::Release);
@@ -188,7 +207,7 @@ impl Job {
 
             let stop = if !current {
                 Some(Stop::Retired)
-            } else if self.terms.remaining(self.signals.now()).is_none() {
+            } else if self.now() >= self.terms.window_us() {
                 Some(Stop::Expired)
             } else if self.signals.cancelled.load(Ordering::Acquire) {
                 Some(Stop::Cancelled)
@@ -227,9 +246,9 @@ impl Job {
             let Some(action) = run.next()? else {
                 return Ok(None);
             };
-            let at = self.signals.now();
+            let at = self.now();
 
-            if self.terms.remaining(at).is_none() {
+            if at >= self.terms.window_us() {
                 run.stop = Some(Stop::Expired);
                 return Ok(None);
             }
@@ -251,10 +270,7 @@ impl Job {
             while let Some((action, intent)) = self.reserve()? {
                 match action {
                     Action::Collect(bytes) => self.collect(collector, &intent, &bytes)?,
-                    _ => {
-                        guarded = true;
-                        self.evaluate(runner, &intent, &action)?;
-                    }
+                    _ => self.evaluate(runner, &intent, &action, &mut guarded)?,
                 }
             }
 
@@ -268,48 +284,59 @@ impl Job {
         outcome?;
         self.update(|run| {
             ensure(run.accounted(), "missing receipt or disposal")?;
-            let now = self.signals.now();
+            let now = self.now();
 
-            if self.terms.remaining(now).is_none() {
+            if now >= self.terms.window_us() {
                 run.stop.get_or_insert(Stop::Expired);
             }
 
-            run.settled_ms = Some(now);
+            run.settled_us = Some(now);
             Ok(())
         })
     }
 
     fn collect(&self, collector: &dyn Collect, intent: &Intent, bytes: &[u8]) -> Result<()> {
         let start = Instant::now();
-        let now = self.signals.now();
-        let budget = self.terms.remaining(now).unwrap_or_default().min(
-            self.terms
-                .setup
-                .scan_ms
-                .saturating_sub(now.saturating_sub(intent.at_ms)),
+        let now = self.now();
+        let budget = self.terms.window_us().saturating_sub(now).min(
+            (self.terms.setup.scan_ms * 1000).saturating_sub(now.saturating_sub(intent.at_us)),
         );
 
-        let capture = if self.signals.cancelled.load(Ordering::Acquire) {
-            Ok((false, Capture::stopped(Status::Cancelled)))
+        let scan = if self.signals.cancelled.load(Ordering::Acquire) {
+            Scan::Unstarted(Status::Cancelled)
         } else if budget == 0 {
-            Ok((false, Capture::stopped(Status::Timeout)))
+            Scan::Unstarted(Status::Timeout)
         } else {
-            let until = start + Duration::from_millis(budget);
+            let until = start + Duration::from_micros(budget);
             collector.scan(bytes, until, &self.signals.cancelled)
         };
 
-        let at_ms = self.signals.now();
-        let Ok((started, capture)) = capture else {
-            self.interrupt(Stop::LostCollector)?;
-            return Err(Failure::Missing);
+        let at_us = self.now();
+
+        let (started, capture) = match scan {
+            Scan::Settled(capture) => (true, capture),
+            Scan::Unstarted(reason) => (false, Capture::stopped(reason)),
+            Scan::Unsettled(partial) => {
+                self.loss(intent, Cause::LostCollector(partial), at_us)?;
+                return Err(Failure::Missing);
+            }
         };
 
         self.update(|run| {
             let current = pending(run, intent)?;
             current.receipt = Some(Receipt {
-                at_ms,
-                scan: Some(Collection { started, capture }),
+                at_us,
+                outcome: Outcome::Scan(Collection { started, capture }),
             });
+            Ok(())
+        })
+    }
+
+    fn loss(&self, intent: &Intent, cause: Cause, at_us: u64) -> Result<()> {
+        self.update(|run| {
+            pending(run, intent)?
+                .loss
+                .get_or_insert(Loss { at_us, cause });
             Ok(())
         })
     }
@@ -341,10 +368,20 @@ pub(super) fn recover(db: &mut Connection) -> Result<()> {
     }
 
     let free = history.update(&tx, |run| {
-        run.stop.get_or_insert(Stop::OwnerLost);
+        // The same recovery path runs after a live owner's worker reports
+        // a loss. Do not manufacture an owner crash in that case.
+        if run.attempts.last().is_none_or(|a| a.loss.is_none())
+            && !matches!(run.disposal, Some(Disposal::Lost(_)))
+        {
+            run.stop.get_or_insert(Stop::OwnerLost);
+        }
 
         if run.accounted() {
-            run.settled_ms = Some(store::now_ms()?.max(run.latest()?));
+            // Recovery may follow a reboot. Never reuse the old boot clock.
+            let wall = store::now_ms()?
+                .saturating_sub(run.grant.terms.issued_ms)
+                .saturating_mul(1000);
+            run.settled_us = Some(wall.max(run.latest()?));
         }
 
         Ok(!run.held())

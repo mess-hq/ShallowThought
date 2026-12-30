@@ -21,9 +21,9 @@ use super::{
     go, hash, planning, replay, storage, store,
 };
 use crate::experiment::planning::{hex, invalid, review::slot_free};
-#[cfg(test)]
-pub(in super::super) use collector::Collect;
 pub(in super::super) use collector::Setup;
+#[cfg(test)]
+pub(in super::super) use collector::{Collect, Scan};
 use evidence::Run;
 use journal::History;
 use tested::Tested;
@@ -92,6 +92,11 @@ fn refusal(error: Failure) -> String {
         }
         _ => "Cannot verify the private journal, authority or setup. Preserve the evidence.".into(),
     }
+}
+
+pub(in crate::experiment::planning) fn held_draft(db: &Connection) -> Option<String> {
+    let history = History::read(db).ok()?;
+    Some(history.active()?.tested().basis.source.draft.clone())
 }
 
 pub(in crate::experiment) fn held(db: &Connection) -> std::result::Result<bool, Error> {

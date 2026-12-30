@@ -2,7 +2,10 @@
 //! confirmation freezes the host, trial order, budget and exact predecessor.
 
 use super::*;
-use crate::experiment::planning::{render::quote, review::evaluator::Part};
+use crate::experiment::planning::{
+    render::quote,
+    review::evaluator::{Part, render::numbered_program},
+};
 use collector::Collector;
 use journal::Entry;
 
@@ -48,7 +51,7 @@ impl Inspection {
              [I] Plan, limits and references   [Enter] Cancel   evaluator correct · revise code   withdraw then change · revise design",
             tested.describe(),
             review.evaluator(None, Part::Summary),
-            quote(&source),
+            numbered_program(&source),
         );
         let details = format!(
             "{}\n{}",
@@ -158,14 +161,16 @@ impl Terms {
     }
 
     /// Boot time counts suspend. Moving the wall clock cannot add time.
-    pub fn remaining(&self, now: u64) -> Option<u64> {
-        let elapsed = if self.tested.mode == Mode::Isolated {
-            self.origin().at(now, go::tick_us()).ok()?.div_ceil(1000)
+    pub fn elapsed_us(&self, now: u64) -> Option<u64> {
+        if self.tested.mode == Mode::Isolated {
+            self.origin().at(now, go::tick_us()).ok()
         } else {
-            now.checked_sub(self.issued_ms)?
-        };
+            now.checked_sub(self.issued_ms)?.checked_mul(1000)
+        }
+    }
 
-        self.setup.total_ms.checked_sub(elapsed).filter(|n| *n > 0)
+    pub fn window_us(&self) -> u64 {
+        self.setup.total_ms * 1000
     }
 }
 
@@ -266,7 +271,7 @@ impl Preview {
         let details = format!(
             "{}\n{}\n{}\n",
             review.show_plan(None),
-            quote(&inspected),
+            numbered_program(&inspected),
             quote(&serde_json::to_string_pretty(&terms)?)
         );
         let summary = describe(&terms, &sha256)?;

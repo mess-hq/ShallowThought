@@ -82,6 +82,12 @@ impl Record {
             return "type history to inspect the proposal and its decisions.".into();
         }
 
+        if let Some(parent) = review.failed_correction_parent() {
+            return format!(
+                "type evaluator {parent} source to read the parent or evaluator correct to preview a new call. A fresh code is required."
+            );
+        }
+
         if let Err(error) = review.check_prepare() {
             return format!(
                 "type L to reload. Preparation unavailable · {}.",

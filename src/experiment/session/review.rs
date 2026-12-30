@@ -376,6 +376,12 @@ fn inspect(review: &Review, key: &str, historical: &mut bool) -> String {
 
     // The standing approval already has its draft. Open it and send nothing.
     if key == "prepare" && review.prepared() {
+        if let Some(parent) = review.failed_correction_parent() {
+            return format!(
+                "The correction did not replace the program. No request sent. Type evaluator {parent} source to read its parent or evaluator correct for a fresh preview."
+            );
+        }
+
         return format!(
             "This approval already has a draft. No request sent.\n{}",
             evaluator::read(review, "")

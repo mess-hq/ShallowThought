@@ -238,6 +238,10 @@ impl Owner {
         }
 
         if let Some(job) = &self.planning {
+            if planning::kind(&job.id) == "experiment" {
+                return Err(invalid(planning::experiment_busy(&job.draft)));
+            }
+
             return Err(invalid(format!(
                 "{} for {} holds the execution slot. Reopen it to check or cancel",
                 planning::kind(&job.id),
@@ -578,6 +582,9 @@ impl Owner {
             }
             Request::SettlePlanning(id) => self.settle_planning(id),
             Request::Stop | Request::Retire => match (&self.planning, &self.worker) {
+                (Some(job), _) if planning::kind(&job.id) == "experiment" => {
+                    Err(invalid(planning::experiment_busy(&job.draft)))
+                }
                 (Some(job), _) => Err(invalid(format!(
                     "busy planning for {}. Reopen it to cancel or wait for completion",
                     job.draft

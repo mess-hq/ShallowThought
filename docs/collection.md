@@ -120,13 +120,28 @@ confirmation, even for the same bytes, cannot spend a used reservation.
 The first human acceptance or project grant advances the draft format
 to 10 in its transaction. Older owners cannot ignore this execution slot.
 
-Before each effect the owner commits an intent. Collector captures, guard
-checkpoints, final counters, output, cleanup and disposal stay private.
-Disconnecting the client leaves the owner in charge. A late receipt counts
-towards effort and cannot support a completed finding. Interruption after
-a known settlement leaves history. Missing delivery, uncertain cleanup
-or a missing guard exit holds the slot through restart. Recovery dispatches
-nothing. Never delete records to free it.
+Before each effect the owner commits an intent. Disconnecting the client
+leaves the owner in charge. A cancellation can still leave a committed
+phase running. The owner distinguishes three cases.
+
+* A refusal before sending consumes the attempt with zero starts for that
+  phase. If the build already started, its guard still owes disposal.
+* A known collector launch with uncertain cleanup counts as a start. The
+  owner keeps any bounded partial output privately and leaves the receipt
+  open. A lost intent acknowledgment with no launch witness leaves a
+  possible charge. Both hold the slot through restart.
+* A guard checkpoint can survive a rejected reply. The owner preserves
+  the last checkpoint, the rejection digest and bounded rejected bytes
+  separately from any withdrawal, cancellation and guard disposal failure.
+
+The owner and guard use microsecond offsets from the preview. Both use
+the larger of elapsed boot time and UTC time. Each phase must start after
+its intent and finish by the owner’s receipt. The reader allows less than
+one millisecond at the end for UTC clock resolution. A late receipt
+counts towards effort and cannot support a completed finding. Missing
+delivery, uncertain cleanup or an unconfirmed guard exit holds the slot
+through restart. Recovery dispatches nothing. Preserve the private
+evidence and never delete records to free the slot.
 
 `experiment evidence` checks the ordered journal and independently
 replays qualification, scan order, inputs, statuses, artifact handoff,

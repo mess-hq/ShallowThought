@@ -78,6 +78,14 @@ impl Capture {
     }
 }
 
+/// A child was launched but its wait or group cleanup is unconfirmed.
+/// Only the owning operation may retain these bytes as partial evidence.
+pub(super) struct Unsettled {
+    pub error: io::Error,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
 pub(super) struct Running {
     child: Child,
     scratch: TempDir,
@@ -190,6 +198,10 @@ impl<'a> Local<'a> {
 
     // The writer must be settled before its owner inspects any deliverable.
     pub fn collect(&mut self, running: Running) -> io::Result<(Capture, TempDir)> {
+        self.collect_observed(running).map_err(|loss| loss.error)
+    }
+
+    pub fn collect_observed(&mut self, running: Running) -> Result<(Capture, TempDir), Unsettled> {
         let (mut stdout, mut stderr) = (vec![], vec![]);
         let status = match self.supervise(
             running.child,
@@ -205,11 +217,15 @@ impl<'a> Local<'a> {
                 let scratch = running.scratch.keep();
 
                 if !running.private_streams {
-                    let _ = fs::write(scratch.join("partial.stdout"), stdout);
-                    let _ = fs::write(scratch.join("partial.stderr"), stderr);
+                    let _ = fs::write(scratch.join("partial.stdout"), &stdout);
+                    let _ = fs::write(scratch.join("partial.stderr"), &stderr);
                 }
 
-                return Err(e);
+                return Err(Unsettled {
+                    error: e,
+                    stdout,
+                    stderr,
+                });
             }
         };
         Ok((

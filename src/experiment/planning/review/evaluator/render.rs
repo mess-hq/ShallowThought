@@ -245,3 +245,15 @@ pub(super) fn grouped(bytes: u64) -> String {
 
     text
 }
+
+/// Only validated Go source can reach this view. Escaping combining
+/// characters here would make them indistinguishable from literal escapes.
+pub(super) fn numbered_program(source: &str) -> String {
+    let mut shown = crate::experiment::planning::render::numbered(source, 1);
+
+    if !source.ends_with('\n') {
+        shown.push_str("\n      [no final newline]");
+    }
+
+    shown
+}

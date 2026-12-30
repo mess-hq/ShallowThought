@@ -152,10 +152,12 @@ impl Runner for Driver<'_> {
         payload: &str,
         checkpoint: &mut dyn FnMut(&Row) -> Result<()>,
     ) -> Result<Row> {
-        self.start.since()?;
+        if self.start.since().is_err() || self.cancel.load(Ordering::Acquire) {
+            return Err(Error::Unsent);
+        }
+
         ensure(
-            !self.cancel.load(Ordering::Acquire)
-                && self.next < self.start.phases()
+            self.next < self.start.phases()
                 && (self.next == 0) == r.input_sha256.is_none()
                 && r.input_sha256.is_some() == r.artifact.is_some()
                 && digest(payload.as_bytes()) == r.input_sha256.unwrap_or(r.source_sha256),

@@ -404,12 +404,7 @@ impl Record {
             draft.source.len(),
             self.identity().join("\n")
         );
-        shown.push_str(&numbered(&draft.source, 1));
-
-        if !draft.source.ends_with('\n') {
-            shown.push_str("\n      [no final newline]");
-        }
-
+        shown.push_str(&super::numbered_program(&draft.source));
         shown
     }
 }

@@ -69,6 +69,7 @@ pub(in crate::experiment::planning) fn held_draft(db: &Connection) -> Option<Str
             })
         })
         .ok()
+        .or_else(|| super::super::qualification::experiment::held_draft(db))
 }
 
 pub(super) fn active(db: &Connection) -> Result<Option<(Record, String)>, Error> {

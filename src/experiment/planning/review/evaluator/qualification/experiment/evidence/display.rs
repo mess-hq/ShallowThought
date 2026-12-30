@@ -24,10 +24,10 @@ impl Run {
                 self.tested().describe()
             ),
             format!(
-                "Setup SHA-256 {} · admitted {} · elapsed since preview {} ms · {} ms budget",
+                "Setup SHA-256 {} · admitted at +{} µs · elapsed since preview {} µs · {} ms budget",
                 hash(&terms.setup)?,
-                self.admitted_ms,
-                self.settled_ms.unwrap_or(analysis.latest) - terms.issued_ms,
+                self.admitted_us,
+                self.settled_us.unwrap_or(analysis.latest),
                 terms.setup.total_ms
             ),
         ];
@@ -48,28 +48,7 @@ impl Run {
         let mut tools = 0;
 
         for attempt in &self.attempts {
-            let receipt = attempt.receipt.as_ref();
-
-            let state = match receipt {
-                None => "pending · possible charge".into(),
-                Some(r) => format!("{} ms", r.at_ms - attempt.at_ms),
-            };
-
-            lines.push(format!(
-                "{} · {state} · input SHA-256 {}",
-                attempt.id, attempt.payload_sha256
-            ));
-
-            if let Some(scan) = receipt.and_then(|r| r.scan.as_ref()) {
-                scans += usize::from(scan.started);
-                let capture = &scan.capture;
-                lines.push(format!(
-                    "  {} · stdout {} B · stderr {} B",
-                    capture.status,
-                    capture.stdout.len(),
-                    capture.stderr.len()
-                ));
-            }
+            scans += attempt.observation(lines);
 
             if let Some(row) = &attempt.progress {
                 tools += row
@@ -122,30 +101,32 @@ impl Run {
 
     fn outcome(&self, lines: &mut Vec<String>, analysis: Analysis) {
         if let Some(stop) = &self.stop {
-            let reason = match stop {
-                Stop::Rejected { .. } => "Rejected guard evidence".into(),
-                _ => format!("{stop:?}"),
-            };
-
-            lines.push(format!("Stopped · {reason}"));
+            lines.push(format!("Stopped · {stop:?}"));
         }
 
         if let Some(failure) = analysis.failure {
             lines.push(format!("Stopped · {failure}"));
         }
 
-        if let Some(at) = self.settled_ms {
-            lines.push(format!("Settled at {at} Unix ms · cleanup confirmed"));
+        if analysis.late {
+            lines.push("Stopped · late receipt".into());
+        }
+
+        if matches!(self.disposal, Some(Disposal::Lost(_))) {
+            lines.push("LostDisposal · guard exit or disposal unconfirmed".into());
+        }
+
+        if let Some(at) = self.settled_us {
+            lines.push(format!("Settled at +{at} µs · cleanup confirmed"));
         } else {
             lines.push(
                 "HOLD · execution slot reserved. Effects or cleanup may be outstanding.".into(),
             );
         }
 
-        if let Some(answers) = analysis
-            .answers
-            .filter(|_| !self.held() && self.stop.is_none() && analysis.failure.is_none())
-        {
+        if let Some(answers) = analysis.answers.filter(|_| {
+            !self.held() && self.stop.is_none() && !analysis.late && analysis.failure.is_none()
+        }) {
             lines.push("Verified observations and evaluator response · Sweep minus gdu".into());
 
             for (name, answer) in answers {
@@ -168,6 +149,59 @@ impl Run {
         } else {
             lines.push("No complete result. Preserve partial and late evidence.".into());
         }
+    }
+}
+
+impl Intent {
+    fn observation(&self, lines: &mut Vec<String>) -> usize {
+        let state = match (&self.receipt, &self.loss) {
+            (Some(r), _) => format!("{} µs", r.at_us - self.at_us),
+            (_, Some(loss)) => format!("pending after {} µs", loss.at_us - self.at_us),
+            _ => "pending · possible charge".into(),
+        };
+
+        lines.push(format!(
+            "{} · {state} · input SHA-256 {}",
+            self.id, self.payload_sha256
+        ));
+
+        let (started, capture) = match self.receipt.as_ref().map(|r| &r.outcome) {
+            Some(Outcome::Scan(scan)) => (scan.started, &scan.capture),
+            _ => match self.loss.as_ref().map(|loss| &loss.cause) {
+                Some(Cause::LostCollector(partial)) => {
+                    lines.push(
+                        "  LostCollector · start confirmed · partial output · cleanup unknown"
+                            .into(),
+                    );
+                    (true, partial)
+                }
+                Some(Cause::Rejected { sha256, .. }) => {
+                    lines.push(format!(
+                        "  Rejected guard evidence · possible charge · SHA-256 {sha256}"
+                    ));
+                    return 0;
+                }
+                Some(Cause::LostGuard) => {
+                    lines.push("  LostGuard · possible charge".into());
+                    return 0;
+                }
+                None => return 0,
+            },
+        };
+
+        let status = match &capture.status {
+            crate::experiment::process::Status::Io(_) => {
+                "I/O error · details in private record".into()
+            }
+            other => other.to_string(),
+        };
+
+        lines.push(format!(
+            "  {status} · stdout {} B · stderr {} B",
+            capture.stdout.len(),
+            capture.stderr.len()
+        ));
+        usize::from(started)
     }
 }
 

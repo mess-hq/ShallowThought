@@ -26,6 +26,17 @@ impl Review {
         Ok(parent(&self.preparations.list, &basis)?.inputs.number)
     }
 
+    pub fn failed_correction_parent(&self) -> Option<i64> {
+        let latest = self.preparation(None)?;
+        latest.inputs.correction.as_ref()?;
+
+        if latest.draft.is_some() || latest.held() {
+            return None;
+        }
+
+        self.correction_parent().ok()
+    }
+
     pub(super) fn author_request(&self, change: Option<&str>) -> Result<Request, Error> {
         if change.is_none() {
             self.check_prepare()?;

@@ -78,14 +78,14 @@ impl Setup {
     }
 }
 
+pub(in super::super::super) enum Scan {
+    Unstarted(Status),
+    Settled(Capture),
+    Unsettled(Capture),
+}
+
 pub(in super::super::super) trait Collect {
-    /// An error means the process group could not be accounted for.
-    fn scan(
-        &self,
-        request: &[u8],
-        until: Instant,
-        cancel: &AtomicBool,
-    ) -> io::Result<(bool, Capture)>;
+    fn scan(&self, request: &[u8], until: Instant, cancel: &AtomicBool) -> Scan;
 }
 
 pub(super) struct Collector {
@@ -151,15 +151,19 @@ impl Collector {
 }
 
 impl Collect for Collector {
-    fn scan(
-        &self,
-        request: &[u8],
-        until: Instant,
-        cancel: &AtomicBool,
-    ) -> io::Result<(bool, Capture)> {
-        match self.launch(request, until, cancel) {
-            Ok((mut local, running)) => local.finish(running).map(|capture| (true, capture)),
-            Err(status) => Ok((false, Capture::stopped(status))),
+    fn scan(&self, request: &[u8], until: Instant, cancel: &AtomicBool) -> Scan {
+        let (mut local, running) = match self.launch(request, until, cancel) {
+            Ok(started) => started,
+            Err(status) => return Scan::Unstarted(status),
+        };
+
+        match local.collect_observed(running) {
+            Ok((capture, _)) => Scan::Settled(capture),
+            Err(loss) => Scan::Unsettled(Capture {
+                status: Status::Io(loss.error.to_string()),
+                stdout: loss.stdout,
+                stderr: loss.stderr,
+            }),
         }
     }
 }
