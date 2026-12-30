@@ -11,6 +11,7 @@ mod checkpoints;
 mod deadline;
 mod drain;
 mod stops;
+mod timing;
 
 use super::*;
 use crate::experiment::{
@@ -89,6 +90,7 @@ impl Collect for Scans<'_> {
 struct Guard<'a> {
     clock: Option<&'a AtomicU64>,
     advance: Option<&'a dyn Fn(usize)>,
+    observe: Option<&'a dyn Fn(&mut go::Row)>,
     timing: Option<&'a dyn Fn(usize) -> (u64, u64)>,
     refused: usize,
     blocked_dir: Option<&'a std::path::Path>,
@@ -165,6 +167,10 @@ impl go::Runner for Guard<'_> {
             row.final_reading.as_mut().unwrap().usage.wall_us = 3000;
         }
 
+        if let Some(observe) = self.observe {
+            observe(&mut row);
+        }
+
         let acknowledged = checkpoint(&row);
 
         if self.future || self.future_end {
@@ -224,15 +230,17 @@ fn setup() -> Setup {
     }
 }
 
-fn qualify(home: &Home, lock: &Arc<HomeLock>, replace: bool) {
+fn qualify(home: &Home, lock: &Arc<HomeLock>, replace: bool) -> String {
     let confirmation = ask(home, &["4824821"]).0.unwrap();
     let job = claim(home, lock, &confirmation).unwrap();
     let mut guard = Synthetic {
         claim: confirmation.id().into(),
+        clock: Some(job.clock()),
         replace,
         ..Default::default()
     };
     job.execute(&mut guard).unwrap();
+    guard.claim
 }
 
 fn grant(home: &Home) -> Result<experiment::Confirmation> {

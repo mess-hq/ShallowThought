@@ -116,6 +116,8 @@ type Change<'a> = dyn Fn(&mut go::Row) -> go::Result<()> + 'a;
 
 #[derive(Default)]
 struct Synthetic<'a> {
+    clock: Option<&'a std::sync::atomic::AtomicU64>,
+    origin: Option<go::Origin>,
     claim: String,
     replace: bool,
     attempts: BTreeSet<String>,
@@ -151,7 +153,19 @@ impl go::Runner for Synthetic<'_> {
 
         let mut row = measured(r, stdout);
         row.tree = Some(format!(".tho-phase-{}", self.attempts.len()));
-        row.since_us = self.attempts.len() as u64 * 1000;
+        let index = self.attempts.len() as u64;
+
+        row.since_us = if let Some(origin) = self.origin {
+            origin.elapsed()?
+        } else {
+            self.clock.unwrap().store(index * 2, Ordering::SeqCst);
+            if index == 1 {
+                1600
+            } else {
+                index * 2000 - 1000
+            }
+        };
+
         let mut partial = row.clone();
         partial.final_reading = None;
         partial.no_children = false;
@@ -220,6 +234,7 @@ fn walkthrough_qualifies_only_in_the_offline_double() {
         let worker = std::thread::spawn(move || {
             let mut driver = Synthetic {
                 claim: identifier,
+                clock: Some(job.clock()),
                 replace,
                 ..Synthetic::default()
             };
@@ -336,7 +351,7 @@ fn no_preview_or_stale_confirmation_can_spend_a_grant() {
     // environment flag or confirmation can select it in the executable.
     let shown = Preview::check(&lab.home, &review, |_| Ok(selection())).unwrap();
     assert!(shown.summary.contains(SOURCE));
-    assert!(shown.inspection.contains("isolated-sweep-qualification-v1"));
+    assert!(shown.inspection.contains("isolated-sweep-qualification-v2"));
     assert!(!shown.inspection.contains("synthetic-sweep-qualification"));
     assert!(
         session::scripted_qualification(&lab.home, shown, &["i", ""])

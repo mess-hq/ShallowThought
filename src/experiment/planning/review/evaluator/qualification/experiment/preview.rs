@@ -164,11 +164,7 @@ impl Terms {
     /// The owner and guard must sample the same UTC and boot clocks.
     /// A process-local estimate of UTC could put an intent ahead of exec.
     pub fn elapsed_us(&self, signals: &Signals) -> Option<u64> {
-        if self.tested.mode == Mode::Isolated {
-            self.origin().elapsed().ok()
-        } else {
-            signals.now().checked_sub(self.issued_ms)?.checked_mul(1000)
-        }
+        signals.elapsed_us(self.tested.mode, self.origin())
     }
 
     pub fn window_us(&self) -> u64 {

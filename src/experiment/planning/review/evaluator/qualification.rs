@@ -258,6 +258,14 @@ impl Signals {
         })
     }
 
+    fn elapsed_us(&self, mode: Mode, origin: go::Origin) -> Option<u64> {
+        if mode == Mode::Isolated {
+            origin.elapsed().ok()
+        } else {
+            self.now().checked_sub(origin.issued_ms)?.checked_mul(1000)
+        }
+    }
+
     fn now(&self) -> u64 {
         let base = self.ms.load(Ordering::SeqCst);
         let Some(start) = self.start else {

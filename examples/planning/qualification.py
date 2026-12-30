@@ -92,7 +92,7 @@ def cancel_preview(binary, home, proposal, *, eligible):
                 assert "69,632 B maximum" in screen and "2,113 B spare" in screen
                 inspected = window.enter("i", "Exact Go source")
                 assert code(inspected) != code(screen)
-                assert "isolated-sweep-qualification-v1" in inspected
+                assert "isolated-sweep-qualification-v2" in inspected
                 assert "expected_sha256" not in inspected and "input_sha256" not in inspected
                 window.enter("", "Cancelled. No grant or starts.")
             else:

@@ -24,13 +24,18 @@ impl Owner<'_> {
         )?;
         // A later deadline can take precedence over a completed drain.
         // Verify the counters before acknowledging that transition.
-        let accepted = replay::check_progress(&state.consent.terms, earlier, request, row).is_ok()
+        let terms = &state.consent.terms;
+        let (_, at_us) = self.timestamp()?;
+        let interval = intent.interval.as_mut().ok_or(Failure::Missing)?;
+        let accepted = at_us.is_some_and(|at| interval.accepts(row, at))
+            && replay::check_progress(terms, earlier, request, row).is_ok()
             && intent
                 .progress
                 .as_deref()
                 .is_none_or(|old| row.extends(old));
 
         if accepted {
+            interval.checkpoint_us = at_us;
             intent.progress = Some(Box::new(row.clone()));
         } else {
             state.end = Some(self.rejected(row, request)?);
@@ -46,7 +51,7 @@ impl Owner<'_> {
         let policy = self.trust.policy.as_ref().ok_or(Failure::Missing)?;
         let bounded = row.bounded(request.input_sha256.is_none(), &policy.pins);
         Ok(End::InvalidGuard {
-            at_ms: self.signals.now(),
+            at_ms: self.timestamp()?.0,
             sha256: hash(row)?,
             row: bounded.then(|| Box::new(row.clone())),
         })

@@ -250,27 +250,25 @@ impl Row {
             )?;
         }
 
+        let fault = budget.check(Some(after), Some(last), false, false).err();
+
         if let Some(trip) = &self.intervention {
-            // A successful budget check cannot justify sending a kill, even
-            // if the process later exits normally and both EOFs are present.
-            let reason = budget
-                .check(None, Some(trip), false, false)
-                .err()
-                .ok_or(Error::Damaged)?;
+            // Independently justify the kill and the final status. A late
+            // limit can supersede an earlier one but never excuse a healthy kill.
             ensure(
                 self.kill_sent == Some(true)
+                    && budget.check(None, Some(trip), false, false).is_err()
+                    && fault.is_some()
                     && trip.follows(released)
                     // A trip with a live member precedes the empty post-wait reading.
                     // An already empty leaf can still accumulate late counter charges.
                     && (trip.usage.empty() || (trip.usage.live(pid) && after.follows(trip)))
-                    && last.follows(trip)
-                    && self.stop == Some(reason),
+                    && last.follows(trip),
             )?;
         } else {
             ensure(self.kill_sent.is_none())?;
         }
 
-        let fault = budget.check(Some(after), Some(last), false, false).err();
         let expected = fault.or_else(|| step.truncated.then_some(Stop::Output));
         ensure(self.stop == expected && self.stop != Some(Stop::Counters))
     }

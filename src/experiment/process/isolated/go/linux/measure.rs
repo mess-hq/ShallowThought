@@ -233,16 +233,7 @@ fn finish(
         final_reading = surface.sample(start)?;
     }
 
-    let after = row.steps.last().and_then(|s| s.after.as_ref());
-    let fault = budget
-        .check(after, Some(&final_reading), false, false)
-        .err();
-
-    if row.stop.is_none() || row.stop == Some(Stop::Output) {
-        row.stop = fault
-            .or(row.stop)
-            .or_else(|| result.is_err().then_some(Stop::Io));
-    }
+    row.finish_stop(budget, &final_reading, result.is_err());
 
     if let Some(step) = row.steps.last_mut()
         && step.reaped.is_some()

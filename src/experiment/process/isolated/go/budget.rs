@@ -85,6 +85,27 @@ impl Budget {
         link()
     }
 
+    // No blocking operation between the fresh deadline check and the
+    // nonblocking gate write. The receipt keeps the actual release time.
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn reply(
+        &self,
+        reading: &mut Reading,
+        elapsed: super::Result<std::time::Duration>,
+        send: impl FnOnce(&Reading) -> std::result::Result<(), Stop>,
+    ) -> std::result::Result<(), Stop> {
+        let elapsed = elapsed.map_err(|_| Stop::Counters)?;
+        self.check_deadline(reading, elapsed)?;
+        let wall = u64::try_from(elapsed.as_micros()).map_err(|_| Stop::Counters)?;
+
+        if wall < reading.usage.wall_us {
+            return Err(Stop::Counters);
+        }
+
+        reading.usage.wall_us = wall;
+        send(reading)
+    }
+
     #[cfg(any(test, target_os = "linux"))]
     pub fn check_deadline(
         &self,

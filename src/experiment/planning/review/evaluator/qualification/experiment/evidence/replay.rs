@@ -80,17 +80,9 @@ impl Checkpoint {
             "foreign checkpoint",
         )?;
 
-        // All readings share the grant origin. The guard also measures
-        // Instant time. UTC contributes at most 999 µs of rounding here.
-        let wall = row.latest_reading().map_or(0, |r| r.usage.wall_us);
         ensure(
-            (intent.at_us..=self.at_us).contains(&row.since_us)
+            row.observed_within(intent.at_us, self.at_us)
                 && row.since_us < run.grant.terms.window_us()
-                && row
-                    .since_us
-                    .checked_add(wall)
-                    .is_some_and(|end| end <= self.at_us.saturating_add(999))
-                && wall / 1000 <= (self.at_us - intent.at_us) / 1000
                 && row
                     .tree
                     .as_deref()

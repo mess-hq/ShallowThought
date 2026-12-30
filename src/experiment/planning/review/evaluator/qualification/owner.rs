@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
     Association, Failure, Result, Signals, digest, go, planning, replay, require,
-    storage::{self, End, Intent, Receipt, State},
+    storage::{self, End, Intent, Interval, Receipt, State},
     terms::{Confirmation, Terms},
 };
 use crate::experiment::{
@@ -90,7 +90,7 @@ impl<'a> Owner<'a> {
         let state = State {
             consent: consent.clone(),
             owner: self.identity.clone(),
-            admitted_ms: self.signals.now(),
+            admitted_ms: self.timestamp()?.0,
             manifest,
             intents: Vec::new(),
             end: None,
@@ -145,6 +145,24 @@ impl<'a> Owner<'a> {
         Ok(state)
     }
 
+    // Admission verified the exact policy and grant origin. Keep the
+    // milliseconds and grant offset from a single sample at every write.
+    fn timestamp(&self) -> Result<(u64, Option<u64>)> {
+        let policy = self.trust.policy.as_ref().ok_or(Failure::Missing)?;
+        let Some(boundary) = &policy.boundary else {
+            return Ok((self.signals.now(), None));
+        };
+        let us = self
+            .signals
+            .elapsed_us(policy.pins.mode, boundary.origin())
+            .ok_or(go::Error::Lost)?;
+        let ms = boundary
+            .issued_ms
+            .checked_add(us / 1000)
+            .ok_or(go::Error::Lost)?;
+        Ok((ms, Some(us)))
+    }
+
     fn advance(&self, ticket: &Ticket, step: Step<'_>) -> Result<()> {
         let mut db = planning::open(self.lock.dir())?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -170,10 +188,11 @@ impl<'a> Owner<'a> {
         }
 
         let available = self.trust.policy.as_ref().is_some_and(|p| p.available());
-        let at_ms = self.signals.now();
+        let (at_ms, offset) = self.timestamp()?;
         let stop = self
             .signals
             .stopped(terms)
+            .or_else(|| (at_ms >= terms.budget.deadline_ms).then_some(End::Expired))
             .or_else(|| (!intact || !available).then_some(End::Retired));
         let late = stop.is_some();
         let mut bundle = None;
@@ -189,7 +208,7 @@ impl<'a> Owner<'a> {
                     "duplicate or unassigned reply",
                 )?;
 
-                if let Err(error) = state.observe(at_ms, late, raw) {
+                if let Err(error) = state.observe(at_ms, offset, late, raw) {
                     state.end = Some(End::Rejected {
                         at_ms,
                         raw: raw.to_vec(),
@@ -206,6 +225,7 @@ impl<'a> Owner<'a> {
                     at_ms,
                     receipt: None,
                     progress: None,
+                    interval: offset.map(Interval::new),
                 });
             }
             Step::Publish(bytes) => {
@@ -223,7 +243,7 @@ impl<'a> Owner<'a> {
 }
 
 impl State {
-    fn observe(&mut self, at_ms: u64, late: bool, raw: &[u8]) -> Result<()> {
+    fn observe(&mut self, at_ms: u64, offset: Option<u64>, late: bool, raw: &[u8]) -> Result<()> {
         let intent = self.intents.last_mut().ok_or(Failure::Missing)?;
         let receipt = Receipt {
             at_ms,
@@ -238,12 +258,22 @@ impl State {
             self.end = Some(End::Uncertain);
         }
 
+        if let Some(interval) = &mut intent.interval {
+            interval.receipt_us = offset;
+        }
+
         intent.receipt = Some(receipt);
 
         if let Err(error) = replay::rebuild(self) {
             // Preserve a foreign or malformed response separately. Only
             // a matching execution record can discharge this intent.
-            self.intents.last_mut().ok_or(Failure::Missing)?.receipt = None;
+            let last = self.intents.last_mut().ok_or(Failure::Missing)?;
+            last.receipt = None;
+
+            if let Some(interval) = &mut last.interval {
+                interval.receipt_us = None;
+            }
+
             return Err(error);
         }
 

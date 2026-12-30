@@ -584,6 +584,7 @@ class Examples(Case):
                     embedded = canonical(canonical(case[key]).decode())[1:-1]
                     self.assertFalse(embedded in data, case["id"])
             for marker in (b"SIMULATION ONLY", b"synthetic-sweep-qualification-v1",
+                           b"synthetic-sweep-qualification-v2",
                            b"records-only-v1", b"none-simulated-v1", b"synthetic-records-v1",
                            b"simulated-boundary", b"double-compiler", b"one simulated artifact",
                            b"No matching simulated program", b"last_row_wins", b"endpoints_only"):

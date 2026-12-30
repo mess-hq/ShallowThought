@@ -74,6 +74,21 @@ impl Run {
                     ));
                 }
 
+                if let (Some(trip), Some(last), Some(stop)) =
+                    (&row.intervention, &row.final_reading, row.stop)
+                    && let Ok(budget) = self.tested().selection.candidate.policy.budget_until(
+                        row.input_sha256.is_none(),
+                        row.since_us,
+                        self.grant.terms.setup.total_ms,
+                    )
+                    && let Err(reason) = budget.check(None, Some(trip), false, false)
+                {
+                    lines.push(format!(
+                        "  watchdog {reason:?} at {} µs · final {stop:?} at {} µs",
+                        trip.usage.wall_us, last.usage.wall_us,
+                    ));
+                }
+
                 for (step, cpu, handoff) in row.charges() {
                     let cost = cpu.map_or_else(|| "unknown".into(), |n| format!("{n} µs"));
 

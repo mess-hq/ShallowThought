@@ -190,6 +190,25 @@ impl Row {
         self.kill_sent = Some(sent);
     }
 
+    // Preserve the watchdog reading independently. Reaping and draining
+    // can consume the rest of the wall grant after a CPU intervention.
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn finish_stop(&mut self, budget: Budget, last: &Reading, failed: bool) {
+        if matches!(
+            self.stop,
+            None | Some(
+                Stop::Output | Stop::Cpu | Stop::Wall | Stop::Memory | Stop::Tasks | Stop::Scratch
+            )
+        ) {
+            let after = self.steps.last().and_then(|s| s.after.as_ref());
+            self.stop = budget
+                .check(after, Some(last), false, false)
+                .err()
+                .or(self.stop)
+                .or_else(|| failed.then_some(Stop::Io));
+        }
+    }
+
     /// An exec error is different from losing the witness after release.
     /// Only a known pre-exec failure permits a partial compiler receipt.
     #[cfg(test)]

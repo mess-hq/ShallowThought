@@ -14,20 +14,28 @@ enum Trial {
     Invalid,
     Reused,
     Overlap,
+    Future,
 }
 
 impl Trial {
-    const FAULTS: [Self; 4] = [Self::Missing, Self::Invalid, Self::Reused, Self::Overlap];
+    const FAULTS: [Self; 5] = [
+        Self::Missing,
+        Self::Invalid,
+        Self::Reused,
+        Self::Overlap,
+        Self::Future,
+    ];
 
     fn apply(self, row: &mut go::Row) {
         assert!(row.input_sha256.is_some());
-        row.since_us = 1400;
+        row.since_us = 2000;
         match self {
             Self::Fresh => {}
             Self::Missing => row.tree = None,
             Self::Invalid => row.tree = Some(".tho-trial/other".into()),
             Self::Reused => row.tree = Some(".tho-phase-1".into()),
             Self::Overlap => row.since_us -= 1,
+            Self::Future => row.since_us = 100_000_000,
         }
     }
 }
@@ -56,6 +64,7 @@ fn interrupted_trial(fault: Trial) -> (Home, State, bool) {
 
     let mut guard = Synthetic {
         claim: consent.id().into(),
+        clock: Some(job.clock()),
         stage: Some(&stage),
         change: Some(&lose),
         ..Default::default()
@@ -67,7 +76,7 @@ fn interrupted_trial(fault: Trial) -> (Home, State, bool) {
     let build = read.state.intents[0].progress.as_ref().unwrap();
     assert_eq!(
         build.since_us + build.final_reading.as_ref().unwrap().usage.wall_us,
-        1400
+        2000
     );
     assert!(read.result.is_none() && read.state.pending() && read.state.held());
     (home, read.state, acknowledged.get())
@@ -164,12 +173,14 @@ fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
 
         let mut driver = Synthetic {
             claim: consent.id().into(),
+            clock: Some(job.clock()),
             change: Some(&break_delivery),
             ..Default::default()
         };
         assert!(job.execute(&mut driver).is_err(), "{fault}");
         assert_eq!(driver.attempts.len(), 2);
         assert!(driver.closed);
+        let attempts = driver.attempts;
         drop(job);
         drop(lock);
         for _ in 0..2 {
@@ -207,7 +218,7 @@ fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
                     && !view.contains("owner lost"),
                 "{view}"
             );
-            assert_eq!(driver.attempts.len(), 2);
+            assert_eq!(attempts.len(), 2);
         }
     }
 }
@@ -218,6 +229,7 @@ fn all_receipts_without_confirmed_guard_exit_cannot_release_the_slot() {
     let (lock, consent, job) = ready(&home);
     let mut driver = Synthetic {
         claim: consent.id().into(),
+        clock: Some(job.clock()),
         disposal_lost: true,
         ..Default::default()
     };
@@ -241,6 +253,7 @@ fn a_lost_link_retains_the_compiler_and_latest_known_charges() {
     let (_lock, consent, job) = ready(&home);
     let mut driver = Synthetic {
         claim: consent.id().into(),
+        clock: Some(job.clock()),
         change: Some(&|_| Err(go::Error::Lost)),
         ..Default::default()
     };
@@ -294,6 +307,7 @@ fn an_active_grant_can_be_cancelled_without_declaring_an_interruption() {
 
     let mut driver = Synthetic {
         claim: consent.id().into(),
+        clock: Some(job.clock()),
         change: Some(&pause),
         ..Default::default()
     };

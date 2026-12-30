@@ -18,6 +18,18 @@ impl Row {
             .max_by_key(|r| (r.usage.wall_us, r.usage.cpu_us))
     }
 
+    /// The guard and owner use one grant origin. Instant can contribute
+    /// a sub-millisecond remainder when the UTC reading was rounded down.
+    pub fn observed_within(&self, intent_us: u64, at_us: u64) -> bool {
+        let wall = self.latest_reading().map_or(0, |r| r.usage.wall_us);
+        (intent_us..=at_us).contains(&self.since_us)
+            && self
+                .since_us
+                .checked_add(wall)
+                .is_some_and(|end| end <= at_us.saturating_add(999))
+            && wall / 1000 <= (at_us - intent_us) / 1000
+    }
+
     pub fn belongs(&self, request: Request<'_>, pins: &Pins) -> bool {
         self.attempt == request.attempt
             && self.input_sha256.as_deref() == request.input_sha256

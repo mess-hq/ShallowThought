@@ -72,6 +72,7 @@ impl Tested {
             .ok_or_else(incomplete)?;
 
         if !accepted
+            || !terms.timed()
             || terms.assignment_id.as_ref() != Some(&assigned.id)
             || state.held()
             || !reading.all_matched()

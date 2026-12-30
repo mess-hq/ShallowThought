@@ -19,19 +19,18 @@ use crate::experiment::{
 const V1: &str = "simulated-qualification-v1";
 const V2: &str = "simulated-qualification-v2";
 const PURPOSE: &str = "simulated-qualification-v3";
-const ISOLATED: &str = "isolated-sweep-qualification-v1";
+const ISOLATED_V1: &str = "isolated-sweep-qualification-v1";
+const ISOLATED: &str = "isolated-sweep-qualification-v2";
+#[cfg(test)]
+const SYNTHETIC: &str = "synthetic-sweep-qualification-v2";
 
 impl super::Policy {
     fn purpose(&self) -> &'static str {
-        #[cfg(test)]
-        if self.boundary.is_some() && self.pins.mode == Mode::Simulated {
-            return "synthetic-sweep-qualification-v1";
-        }
-
-        if self.boundary.is_some() {
-            ISOLATED
-        } else {
-            PURPOSE
+        match (self.boundary.is_some(), self.pins.mode) {
+            (false, _) => PURPOSE,
+            #[cfg(test)]
+            (true, Mode::Simulated) => SYNTHETIC,
+            (true, _) => ISOLATED,
         }
     }
 }
@@ -43,6 +42,15 @@ pub(in super::super) struct Boundary {
     pub issued_ms: u64,
     pub issued_tick: u64,
     pub starts: usize,
+}
+
+impl Boundary {
+    pub fn origin(&self) -> go::Origin {
+        go::Origin {
+            issued_ms: self.issued_ms,
+            issued_tick: self.issued_tick,
+        }
+    }
 }
 
 impl Association {
@@ -233,15 +241,25 @@ pub(in super::super) struct Terms {
 }
 
 impl Terms {
+    pub(super) fn timed(&self) -> bool {
+        #[cfg(test)]
+        if self.purpose == SYNTHETIC {
+            return true;
+        }
+
+        self.purpose == ISOLATED
+    }
+
     fn supported(&self) -> bool {
         let pins = &self.assignment.pins;
 
         if let Some(boundary) = &self.boundary {
-            let isolated = self.purpose == ISOLATED && pins.mode == Mode::Isolated;
+            let purpose = self.purpose.as_str();
+            let isolated = pins.mode == Mode::Isolated && matches!(purpose, ISOLATED | ISOLATED_V1);
             #[cfg(test)]
             let isolated = isolated
-                || (self.purpose == "synthetic-sweep-qualification-v1"
-                    && pins.mode == Mode::Simulated);
+                || (pins.mode == Mode::Simulated
+                    && matches!(purpose, SYNTHETIC | "synthetic-sweep-qualification-v1"));
 
             return isolated
                 && self

@@ -186,6 +186,69 @@ fn suspend_and_clock_changes_cannot_extend_the_grant() {
 }
 
 #[test]
+fn two_scheduling_pauses_cannot_release_after_the_absolute_grant_deadline() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    let clock = Origin {
+        issued_ms: 2000,
+        issued_tick: 30,
+    };
+    let base = Instant::now();
+    let phase = Cell::new(2_500_000);
+    let (since, start, budget) = Policy::proposed()
+        .begin_phase(
+            false,
+            3000,
+            || Ok(phase.replace(2_600_000)),
+            || base + Duration::from_micros(phase.get()),
+        )
+        .unwrap();
+    assert_eq!(budget.wall_us, 500_000);
+    let local = |us| (base + Duration::from_micros(since + us)).duration_since(start);
+
+    let elapsed = |local, absolute: Option<u64>| {
+        policy::phase_elapsed(local, Some((clock, since)), |origin| {
+            origin.at(2000, origin.issued_tick + absolute.ok_or(Error::Lost)?)
+        })
+    };
+
+    let mut sample = Reading::default();
+    sample.usage.wall_us = elapsed(local(450_000), Some(since + 450_000))
+        .unwrap()
+        .as_micros() as u64;
+    budget.check(None, Some(&sample), true, false).unwrap();
+    // At +510 ms the local clock alone is still 90 ms short.
+    assert_eq!(local(510_000), Duration::from_millis(410));
+
+    for (at, grant, expected) in [
+        (499_999, Some(since + 499_999), Ok(())),
+        (500_000, Some(since + 500_000), Err(Stop::Wall)),
+        (510_000, Some(since + 510_000), Err(Stop::Wall)),
+        (600_000, Some(since + 490_000), Err(Stop::Wall)),
+        (499_999, None, Err(Stop::Counters)),
+        (499_999, Some(since - 1), Err(Stop::Counters)),
+        (499_999, Some(since + 449_999), Err(Stop::Counters)),
+    ] {
+        let mut current = sample.clone();
+        let mut sends = 0;
+        let result = budget.reply(&mut current, elapsed(local(at), grant), |_| {
+            sends += 1;
+            Ok(())
+        });
+        assert_eq!(result, expected);
+        assert_eq!(sends, usize::from(expected.is_ok()));
+
+        if expected != Err(Stop::Counters) {
+            assert_eq!(
+                current.usage.wall_us,
+                grant.unwrap().saturating_sub(since).max(at - 100_000)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_watchdog_pause_between_counters_and_the_deadline_gate_keeps_the_actual_stop_time() {
     use std::time::Duration;
 

@@ -939,7 +939,7 @@ including deliberate errors. No evaluator was built or started.
    0700 directories. Copied evidence needs neither directory to replay.
    The operator must follow [the reviewed procedure](../examples/isolated-runner/qualification.md).
    No user flag, configuration entry or simulator selects this capability.
-2. **Preview.** The host derives `isolated-sweep-qualification-v1` terms
+2. **Preview.** The host derives `isolated-sweep-qualification-v2` terms
    in execution mode `isolated`. It commits to the ordered assignment,
    attempt IDs, source, target, approval, prior settlements and scope.
    The previous verdict and the predecessor in the grant come from one
@@ -976,11 +976,18 @@ including deliberate errors. No evaluator was built or started.
    one clock, cgroup and pair of stream allowances. One sealed artifact
    gives each input a fresh image, process and scratch area. The host
    checks actual exec witnesses, waits, counters, output stops, both
-   EOFs and disposal before accepting a record. It judges state, amounts,
+   EOFs and disposal before accepting a record. The owner records each
+   intent, checkpoint and receipt against the guard's preview clock and
+   verifies the start and duration before acknowledging progress. A
+   watchdog intervention and the final resource limit can differ when
+   cleanup consumes more time. Replay verifies both from the readings.
+   The host judges state, amounts,
    units and citation sets. A semantic mismatch leaves the remaining
    authorized trials independent. A failed build leaves trials unstarted.
    Neither a matching prefix nor a real exit 0 repairs lost output.
 5. **Reopen.** Checkpoints and receipts survive lost acknowledgments.
+   Earlier isolated v1 records remain readable as history. They lack
+   the owner timing needed for a fresh review or experiment.
    A committed intent can still cost work after withdrawal. Retain late
    observations as history. A lost delivery, rejected guard witness and
    missing guard exit are distinct from owner loss. Keep a bounded rejection

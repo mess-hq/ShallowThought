@@ -184,10 +184,9 @@ fn a_later_stop_cannot_replace_the_acknowledged_capture() {
 fn qualification_rejects_a_final_stop_without_the_matching_budget_fault() {
     let home = walkthrough();
     let (_lock, consent, job) = super::super::failures::ready(&home);
-    let clock = AtomicU64::new(0);
     let mut guard = Drain {
         id: consent.id(),
-        clock: &clock,
+        clock: job.clock(),
         pause_us: 0,
         delivery: Delivery::Premature,
         closed: false,

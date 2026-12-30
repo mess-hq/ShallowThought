@@ -1,7 +1,10 @@
 //! The original qualification journal also holds isolated grants. Retain
 //! the original SQLite names and serialized fields for spent simulations.
 
+mod interval;
 mod slot;
+
+pub(super) use interval::Interval;
 
 pub(in super::super) use slot::held;
 pub(super) use slot::installed;
@@ -81,6 +84,8 @@ pub(in super::super) struct Intent {
     pub receipt: Option<Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<Box<go::Row>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval: Option<Interval>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -248,6 +253,7 @@ impl State {
             )?;
         }
 
+        self.check_intervals()?;
         self.check_times(&reserved)
     }
 

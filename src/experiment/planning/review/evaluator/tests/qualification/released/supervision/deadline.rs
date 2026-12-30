@@ -3,6 +3,80 @@
 
 use super::*;
 
+fn cpu_then_wall(row: &mut go::Row, justified: bool) {
+    if row.input_sha256.is_none() {
+        return;
+    }
+
+    let policy = selection().candidate.policy;
+    let budget = policy
+        .budget_until(false, row.since_us, setup().total_ms)
+        .unwrap();
+    assert_eq!(budget.wall_us, 550_000);
+    let step = row.step().unwrap();
+    let mut trip = step.released.clone().unwrap();
+    step.left = Some(budget.balance(&trip));
+    step.stdout.clear();
+    step.reaped = Some(go::Exit::Signal(9));
+    trip.usage.wall_us = 520_000;
+    trip.usage.cpu_us = if justified { 500_000 } else { 499_999 };
+    let after = step.after.as_mut().unwrap();
+    after.usage.wall_us = 540_000;
+    after.usage.cpu_us = 500_020;
+    let mut last = after.clone();
+    last.usage.wall_us = 570_000;
+    row.watchdog(go::Stop::Cpu, Some(trip), true);
+    row.finish_stop(budget, &last, true);
+    assert_eq!(row.stop, Some(go::Stop::Wall));
+    row.final_reading = Some(last);
+}
+
+#[test]
+fn cleanup_crossing_the_wall_limit_preserves_the_earlier_cpu_intervention() {
+    for justified in [true, false] {
+        let (home, lock) = reviewed();
+        let lab = &home.lab;
+        let consent = grant(&home).unwrap();
+        let job = claim_experiment(&lock, consent.clone()).unwrap();
+        let mut guard = Guard {
+            clock: Some(job.clock()),
+            id: consent.id().into(),
+            timing: Some(&|phase| if phase == 1 { (1, 2) } else { (89_450, 90_020) }),
+            observe: Some(&|row| cpu_then_wall(row, justified)),
+            ..Default::default()
+        };
+        let result = job.execute(&Scans::default(), &mut guard);
+        let report = lab.read().experiment_evidence(&lab.home, false);
+        assert_eq!(
+            slot_free(&lab.db()).is_ok(),
+            justified,
+            "{result:?} {report}"
+        );
+        assert_eq!((guard.calls, guard.closes), (2, 1));
+        assert!(!report.contains("Verified observations"));
+        assert_eq!(report.contains("HOLD"), !justified);
+
+        if justified {
+            for fact in [
+                "watchdog Cpu at 520000 µs",
+                "final Wall at 570000 µs",
+                "Timeout",
+                "late receipt",
+                "cleanup confirmed",
+            ] {
+                assert!(report.contains(fact), "{fact} missing in {report}");
+            }
+        } else {
+            assert!(report.contains("Rejected guard evidence"), "{report}");
+        }
+
+        let copy = proof::copy(&home);
+        let read = Review::load(copy.path(), &lab.proposal).unwrap();
+        assert_eq!(report, read.experiment_evidence(copy.path(), false));
+        assert!(claim_experiment(&lock, consent).is_err());
+    }
+}
+
 struct Pause<'a> {
     ms: &'a AtomicU64,
     started: bool,

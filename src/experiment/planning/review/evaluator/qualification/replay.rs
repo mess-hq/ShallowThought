@@ -132,6 +132,7 @@ pub(super) fn read(tx: &Connection, review: &super::Review, state: State) -> Res
     )?;
     let result = state.verified(tx)?;
     let current = result.is_some()
+        && (terms.boundary.is_none() || terms.timed())
         && storage::latest(tx, preparation)?.as_deref() == Some(id)
         && review
             .applicability(Some(number))
