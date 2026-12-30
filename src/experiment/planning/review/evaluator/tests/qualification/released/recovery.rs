@@ -135,9 +135,56 @@ fn copied_qualification_checks_phase_order_even_without_the_last_receipt() {
 }
 
 #[test]
+fn refused_phases_stay_spent_without_inventing_a_charge_or_disposal() {
+    for (phase, disposal_lost) in [(1, false), (2, false), (2, true)] {
+        let home = walkthrough();
+        let (lock, consent, job) = ready(&home);
+        let mut driver = Synthetic {
+            claim: consent.id().into(),
+            clock: Some(job.clock()),
+            refuse_phase: Some(phase),
+            disposal_lost,
+            ..Default::default()
+        };
+        assert!(job.execute(&mut driver).is_err());
+        assert_eq!(driver.attempts.len(), phase);
+        assert_eq!(driver.closed, phase > 1);
+        drop(job);
+        drop(lock);
+        let next = Arc::new(HomeLock::held(&home.lab.home));
+        recover(&mut home.lab.db()).unwrap();
+        let copy = proof::copy(&home);
+        let read = reopen(copy.path(), &home.trust.preparation, consent.id()).unwrap();
+        assert!(read.result.is_none() && !read.state.pending());
+        assert_eq!(read.state.held(), disposal_lost);
+        assert_eq!(read.state.closed.is_some(), phase > 1 && !disposal_lost);
+        assert_eq!(slot_free(&home.lab.db()).is_err(), disposal_lost);
+        assert!(claim(&home, &next, &consent).is_err());
+        let review = Review::load(copy.path(), &home.lab.proposal).unwrap();
+        let view = review.evaluator(None, Part::Checks);
+        assert!(view.contains("refused before dispatch"), "{view}");
+        assert!(view.contains("18 reservations"));
+        assert!(view.contains(&format!("{} confirmed starts", (phase - 1) * 2)));
+        assert!(!view.contains("possible additional charge"));
+        assert_eq!(view.contains("Slot held"), disposal_lost);
+
+        if phase == 2 && !disposal_lost {
+            let mut state = read.state;
+            let intent = &state.intents[1];
+            state.end = Some(End::Unsent {
+                at_ms: intent.at_ms - 1,
+            });
+            integrity::write_state(&home, &state);
+            assert!(reopen(&home.lab.home, &home.trust.preparation, consent.id()).is_err());
+        }
+    }
+}
+
+#[test]
 fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
     for fault in [
         "loss",
+        "refusal after checkpoint",
         "foreign",
         "different image",
         "erased exec",
@@ -152,6 +199,7 @@ fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
         let break_delivery = |row: &mut go::Row| {
             if row.input_sha256.is_some() {
                 match fault {
+                    "refusal after checkpoint" => return Err(go::Error::Unsent),
                     "foreign" => row.attempt = "another-consent-2".into(),
                     "different image" => {
                         row.steps[0].executed_sha256 = Some(digest(b"wrong artifact"))
@@ -190,7 +238,7 @@ fn interrupted_delivery_or_wrong_witness_holds_the_slot_on_two_successors() {
             assert!(read.state.pending() && read.state.held() && read.result.is_none());
             assert!(read.state.intents[1].progress.as_ref().unwrap().steps[0].started);
 
-            let reason = if fault == "loss" {
+            let reason = if matches!(fault, "loss" | "refusal after checkpoint") {
                 assert_eq!(read.state.end, Some(End::DeliveryLost));
                 "delivery unconfirmed"
             } else {

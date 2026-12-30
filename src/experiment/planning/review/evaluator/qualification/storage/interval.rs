@@ -2,7 +2,7 @@
 //! Keep these bounds with the intent even if delivery is interrupted.
 
 use super::super::Failure;
-use super::{Deserialize, Result, Serialize, State, go, require};
+use super::{Cleanup, Deserialize, End, Result, Serialize, State, go, require};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,5 +79,45 @@ impl State {
         }
 
         Ok(())
+    }
+
+    pub(super) fn check_times(&self, reserved: &[(i64, String)]) -> Result<()> {
+        let deadline = self.consent.terms.budget.deadline_ms;
+        let mut last = self.admitted_ms;
+        let mut uncertain = false;
+        require(last < deadline, "late admission")?;
+
+        for (i, intent) in self.intents.iter().enumerate() {
+            require(
+                !uncertain
+                    && intent.attempt == reserved[i].1
+                    && intent.at_ms >= last
+                    && intent.at_ms < deadline,
+                "invalid intent",
+            )?;
+
+            if let Some(receipt) = &intent.receipt {
+                if receipt.late {
+                    require(
+                        i + 1 == self.intents.len()
+                            && matches!(
+                                self.end,
+                                Some(End::Uncertain | End::Cancelled | End::Expired | End::Retired)
+                            ),
+                        "continued after retirement",
+                    )?;
+                } else {
+                    require(receipt.at_ms < deadline, "late settlement")?;
+                }
+
+                last = receipt.at_ms;
+                uncertain = receipt.verify(intent.at_ms)? == Cleanup::Unknown;
+            } else {
+                require(i + 1 == self.intents.len(), "gap in observations")?;
+                last = intent.at_ms;
+            }
+        }
+
+        self.check_end(last, uncertain)
     }
 }

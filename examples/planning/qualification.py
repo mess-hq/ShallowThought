@@ -101,8 +101,8 @@ def cancel_preview(binary, home, proposal, *, eligible, version=1):
             if eligible:
                 assert digest in screen and "allow this one qualification" in screen
                 assert "69,632 B maximum" in screen
-                if version == 1:
-                    assert "2,113 B spare" in screen
+                spare = "2,113" if version == 1 else "2,938"
+                assert f"{spare} B spare" in screen
                 inspected = window.enter("i", "Exact Go source")
                 assert code(inspected) != code(screen)
                 assert purpose in inspected

@@ -383,6 +383,11 @@ impl Record {
     pub(super) fn before_use(&self) -> &'static str {
         if self.basis.evaluator_review_required {
             "Independent checks and your requested evaluator review"
+        } else if crate::experiment::reviewed_controls::requires_review(
+            self.basis.evaluator_review_required,
+            self.inputs.bound_plan(),
+        ) {
+            "Independent checks and the evaluator review required by this plan"
         } else {
             "Independent checks. Evaluator review is optional because you did not request it"
         }

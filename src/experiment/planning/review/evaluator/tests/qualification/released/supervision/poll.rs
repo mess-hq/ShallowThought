@@ -37,7 +37,7 @@ fn prepare(earlier: Option<Lab>) -> Home {
     let mut answer: Value = serde_json::from_str(poll_file!("submission.json")).unwrap();
     answer["source"] = json!(GO);
     Home::author(
-        sweep::approved_with_review(plan, true, earlier),
+        sweep::approved_with_review(plan, false, earlier),
         &answer,
         |record| {
             assert_eq!(record.draft.as_ref().unwrap().source_sha256, SOURCE);
@@ -58,6 +58,7 @@ fn reviewed() -> (Home, Arc<HomeLock>) {
     let lock = Arc::new(HomeLock::held(&lab.home));
     let screen = Preview::prepare(&lab.home, &lab.read(), policy(&home), &home.signals).unwrap();
     assert!(screen.summary.contains("19 workload starts"));
+    assert!(screen.summary.contains("2,938 B spare"));
     assert!(screen.inspection.contains(SOURCE));
     assert!(!screen.inspection.contains("inclusive"));
     let consent = session::scripted_qualification(&lab.home, screen, &["4824821"])
@@ -94,6 +95,34 @@ fn qualification_is_separate_from_review_and_one_experiment() {
     assert!(preview.details.contains("sweep-poll-blocks-v1"));
     assert!(preview.summary.contains("52 sequential starts"));
     assert!(idle(&lab.db()).unwrap());
+}
+
+#[test]
+fn the_paired_plan_requires_review_without_a_generic_preference() {
+    let home = prepare(None);
+    let lab = &home.lab;
+    let review = lab.read();
+    assert!(!review.handoff().unwrap().evaluator_review_required);
+    assert!(
+        review
+            .open_plan()
+            .contains("This plan requires evaluator review")
+    );
+    assert!(
+        !review
+            .evaluator(None, Part::Summary)
+            .contains("review is optional")
+    );
+    let preview = Preview::prepare(&lab.home, &review, policy(&home), &home.signals).unwrap();
+    assert!(
+        preview
+            .summary
+            .contains("evaluator review required before use")
+    );
+    let (qualified, _) = reviewed();
+    let result = qualified.lab.read().evaluator(None, Part::Checks);
+    assert!(result.contains("plan requires evaluator review"));
+    assert!(!result.contains("review optional"));
 }
 
 #[test]
@@ -142,6 +171,8 @@ fn decisive_miss_releases_only_the_other_cap_and_replays_cold() {
         "SYNTHETIC",
         "cap-10 · L",
         "cap-25 · P",
+        "Decisive miss",
+        "Survivors",
         "20000, 21/20",
         "independently confirm 25",
         "52/52",
@@ -178,6 +209,30 @@ fn decisive_miss_releases_only_the_other_cap_and_replays_cold() {
         "\"user_us\":68001",
     );
     assert!(!refused.contains("independently confirm 25"));
+}
+
+#[test]
+fn a_late_reply_cannot_eliminate_predictions_or_release_a_second_block() {
+    let (home, lock) = reviewed();
+    execute(&home, &lock, Scenario::Late, 26, 2);
+    let copy = proof::copy(&home);
+
+    for path in [home.lab.home.as_path(), copy.path()] {
+        let review = Review::load(path, home.lab.read().id()).unwrap();
+        let screen = review.experiment_evidence(path, false);
+        assert!(screen.contains("26/52 confirmed collector starts"));
+        assert!(screen.contains("Stopped · late receipt"));
+        assert!(screen.contains("No complete result"));
+
+        for unsupported in [
+            "Survivors",
+            "first contradictions",
+            "Decisive miss",
+            "cap-10 · L",
+        ] {
+            assert!(!screen.contains(unsupported), "{unsupported}");
+        }
+    }
 }
 
 #[test]

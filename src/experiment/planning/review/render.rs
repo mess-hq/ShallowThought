@@ -72,7 +72,10 @@ impl Review {
                 receipt.source.record_sha256,
                 receipt.source.review_required,
                 receipt.review_flag,
-                requirement(receipt.evaluator_review_required),
+                requirement(
+                    receipt.evaluator_review_required,
+                    super::hash(&receipt.revision.plan).ok().as_deref()
+                ),
             ));
             lines.push(short(
                 "Approved constraints",
@@ -234,7 +237,10 @@ impl Review {
                 Approve plan v{n} as written? Approval spends nothing.",
                 self.method(None),
                 self.show_plan(None),
-                requirement(*evaluator_review_required),
+                requirement(
+                    *evaluator_review_required,
+                    super::hash(&self.latest().plan).ok().as_deref()
+                ),
                 self.source.review_required,
                 review_flag,
                 self.boundary()
@@ -346,9 +352,11 @@ impl Preview {
     }
 }
 
-pub(super) fn requirement(required: bool) -> &'static str {
-    if required {
+pub(super) fn requirement(requested: bool, plan: Option<&str>) -> &'static str {
+    if requested {
         "Evaluator review requested and required before any later execution."
+    } else if crate::experiment::reviewed_controls::requires_review(requested, plan) {
+        "This plan requires evaluator review before use. Evaluator work still needs separate authority."
     } else {
         "Evaluator review was not requested. Evaluator work still needs separate authority."
     }

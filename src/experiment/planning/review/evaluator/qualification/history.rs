@@ -173,7 +173,7 @@ impl Reading {
             "No current result. Inspect the current approval and assignment before a new decision."
         } else if !self.all_matched() {
             "Not all checks matched. Type evaluator correct to revise the program, or withdraw before changing the design."
-        } else if state.consent.terms.basis.evaluator_review_required {
+        } else if state.consent.terms.needs_review() {
             "The plan requires evaluator review. Type evaluator review to inspect the tested bytes, then experiment run for a separate preview."
         } else {
             "Evaluator review optional. Type evaluator review to inspect the tested bytes or experiment run for a separate preview."
@@ -188,6 +188,9 @@ impl Reading {
             Some(End::Lost) => "owner lost",
             Some(End::Rejected { .. }) => "receipt rejected",
             Some(End::InvalidGuard { .. }) => "guard evidence rejected",
+            Some(End::Unsent { .. }) => {
+                "phase refused before dispatch · zero starts for this phase"
+            }
             Some(End::DeliveryLost) => "delivery unconfirmed",
             Some(End::DisposalLost) => "guard exit or disposal unconfirmed",
             Some(End::Uncertain) => "cleanup unknown",

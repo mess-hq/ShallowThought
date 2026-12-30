@@ -165,6 +165,11 @@ impl Progress {
             "Parsed scans in order · {}",
             serde_json::to_string(&self.rows)?
         ));
+        Ok(())
+    }
+
+    pub(in super::super) fn conclusions(&self, setup: &Setup, lines: &mut Vec<String>) {
+        let predictions = setup.predictions();
         let mut checked = Vec::new();
 
         for (index, (cap, score)) in self.accepted.iter().enumerate() {
@@ -187,14 +192,14 @@ impl Progress {
             }
 
             if index == 0 && matches!(score.category, "L" | "B") {
-                lines.push("Decisive miss · the rule permits the other cap only within the same grant and budget, regardless of survivors.".into());
+                lines.push("Decisive miss · the first block selected the other cap within the same grant, regardless of survivors.".into());
             }
         }
 
-        Ok(())
+        lines.push(self.decision());
     }
 
-    pub(in super::super) fn decision(&self) -> String {
+    fn decision(&self) -> String {
         match self.accepted.last() {
             Some((cap, score)) if score.category == "P" => {
                 format!("Pass · independently confirm {cap} µs before any adoption.")

@@ -960,7 +960,9 @@ including deliberate errors. No evaluator was built or started.
    A live owner must confirm the same reviewed boundary and a free slot.
    Discovery never starts an owner or repairs an interrupted run.
    The host recomputes `compact-json-lf-v1` before the prompt and at admission.
-   A trial needs 1,983 of 4,096 B, leaving 2,113 B. Retained trial stdout
+   The largest profiling reply needs 1,983 of 4,096 B, leaving 2,113 B.
+   The paired poll reply needs at most 1,158 B, leaving 2,938 B per trial.
+   For either contract, retained trial stdout
    totals at most 69,632 B. One source allows 18 logical dispatches and
    at most 19 workload starts. The 720 s deadline starts at preview
    and includes consent, setup and settlement. The 60 s build and
@@ -999,7 +1001,10 @@ including deliberate errors. No evaluator was built or started.
    Earlier isolated v1 records remain readable as history. They lack
    the owner timing needed for a fresh review or experiment.
    A committed intent can still cost work after withdrawal. Retain late
-   observations as history. A lost delivery, rejected guard witness and
+   observations as history. A phase refused before dispatch keeps its
+   reservation and adds zero starts. A refused build has no guard. A
+   refused trial still requires confirmed disposal of the build guard.
+   A lost delivery, rejected guard witness and
    missing guard exit are distinct from owner loss. Keep a bounded rejection
    privately, or only its digest if retaining it would exceed the limits.
    Show the latest known cumulative CPU and wall charges as a minimum

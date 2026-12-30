@@ -114,7 +114,10 @@ impl Tested {
     }
 
     pub fn needs_review(&self) -> bool {
-        self.poll_plan.is_some() || self.basis.evaluator_review_required
+        crate::experiment::reviewed_controls::requires_review(
+            self.basis.evaluator_review_required,
+            self.poll_plan.as_deref(),
+        )
     }
 
     pub fn describe(&self) -> String {

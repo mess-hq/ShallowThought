@@ -99,7 +99,7 @@ impl Preview {
                 "Approval      {} · SHA-256 {}",
                 basis.decision, basis.decision_sha256
             ),
-            requirement(basis.evaluator_review_required).into(),
+            requirement(basis.evaluator_review_required, self.inputs.bound_plan()).into(),
             format!("{} · input SHA-256 {}", self.inputs.grant_name(), self.inputs.stdin_sha256),
             "Usage may be billed. Billed amount unknown. No tools authorized. CLI isolation is not guaranteed.".into(),
             "[I] Inspect exact inputs   agents · change assignments   [Enter] Cancel".into(),

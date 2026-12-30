@@ -129,12 +129,21 @@ impl Job {
                 "different phase input",
             )?;
             owner.intent(ticket, request)?;
-            dispatched = true;
-            let reply = runner.dispatch(request, bytes, &mut |row| {
+            let mut witnessed = false;
+            let mut reply = runner.dispatch(request, bytes, &mut |row| {
+                witnessed = true;
                 owner
                     .progress(ticket, request, row)
                     .map_err(|_| go::Error::Held)
             });
+
+            // A checkpoint rules out a pre-dispatch refusal even if the
+            // driver reports one. Preserve that intent as uncertain.
+            if witnessed && matches!(reply, Err(go::Error::Unsent)) {
+                reply = Err(go::Error::Lost);
+            }
+
+            dispatched |= !matches!(reply, Err(go::Error::Unsent));
             let raw = owner.delivery(ticket, request, reply)?;
             owner.receive(ticket, request.attempt, &raw)?;
             Ok::<_, Failure>(raw)

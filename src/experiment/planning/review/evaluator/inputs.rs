@@ -71,6 +71,12 @@ impl Inputs {
         Ok(inputs)
     }
 
+    pub(super) fn bound_plan(&self) -> Option<&str> {
+        self.binding
+            .as_ref()
+            .map(|b| b.plan_content_sha256.as_str())
+    }
+
     pub fn settings_for(
         &self,
         assigned: &DraftSettings,

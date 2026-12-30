@@ -166,8 +166,8 @@ impl Run {
         if let Some(answers) = analysis.answers.filter(|_| {
             !self.held() && self.stop.is_none() && !analysis.late && analysis.failure.is_none()
         }) {
-            if self.tested().poll_plan.is_some() {
-                lines.push(analysis.poll.decision());
+            if let Plan::Poll(setup) = &self.grant.terms.setup {
+                analysis.poll.conclusions(setup, lines);
                 return;
             }
 

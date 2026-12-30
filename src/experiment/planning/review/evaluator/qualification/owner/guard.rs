@@ -66,7 +66,15 @@ impl Owner<'_> {
         let row = match result {
             Ok(row) => row,
             Err(error) => {
-                self.interrupt(ticket, End::DeliveryLost)?;
+                let end = if matches!(error, go::Error::Unsent) {
+                    End::Unsent {
+                        at_ms: self.timestamp()?.0,
+                    }
+                } else {
+                    End::DeliveryLost
+                };
+
+                self.interrupt(ticket, end)?;
                 return Err(error.into());
             }
         };

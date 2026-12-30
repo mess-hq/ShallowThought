@@ -15,6 +15,7 @@ pub(super) enum Scenario {
     Drift,
     Disagree,
     Short,
+    Late,
 }
 
 struct Meters<'a> {
@@ -134,6 +135,10 @@ impl go::Runner for Blocks<'_> {
         if self.calls == 2 && matches!(self.scenario, Scenario::Short) {
             // One millisecond less than the second block needs.
             self.clock.store(192_001, Ordering::SeqCst);
+        }
+
+        if self.calls == 2 && matches!(self.scenario, Scenario::Late) {
+            self.clock.store(300_001, Ordering::SeqCst);
         }
 
         Ok(row)

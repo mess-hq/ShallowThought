@@ -162,7 +162,7 @@ fn describe(terms: &Terms, checks: usize, review: &Review) -> Result<String> {
         output.effective,
     );
 
-    let review = if terms.basis.evaluator_review_required {
+    let review = if terms.needs_review() {
         "required before use"
     } else {
         "optional"

@@ -127,6 +127,7 @@ struct Synthetic<'a> {
     change: Option<&'a Change<'a>>,
     closed: bool,
     disposal_lost: bool,
+    refuse_phase: Option<usize>,
 }
 
 impl go::Runner for Synthetic<'_> {
@@ -137,6 +138,10 @@ impl go::Runner for Synthetic<'_> {
         checkpoint: &mut dyn FnMut(&go::Row) -> go::Result<()>,
     ) -> go::Result<go::Row> {
         assert!(!self.closed && self.attempts.insert(r.attempt.into()));
+
+        if self.refuse_phase == Some(self.attempts.len()) {
+            return Err(go::Error::Unsent);
+        }
 
         let source = if self.poll {
             supervision::poll::SOURCE

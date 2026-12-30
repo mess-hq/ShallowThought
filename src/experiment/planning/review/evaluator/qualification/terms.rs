@@ -246,6 +246,13 @@ pub(in super::super) struct Terms {
 }
 
 impl Terms {
+    pub(super) fn needs_review(&self) -> bool {
+        crate::experiment::reviewed_controls::requires_review(
+            self.basis.evaluator_review_required,
+            Some(&self.plan_content_sha256),
+        )
+    }
+
     pub(super) fn timed(&self) -> bool {
         #[cfg(test)]
         if self.purpose == SYNTHETIC {

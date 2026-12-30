@@ -29,7 +29,7 @@ impl Preview {
                 "Per call      192 KiB input · 64 KiB per output stream · 32 KiB accepted reply".into(),
                 "Usage may be billed. Ratings do not cap cost. CLI isolation is not guaranteed.".into(),
                 "No tools or experiments authorized. Source stays text. Qualification unavailable.".into(),
-                requirement(self.basis.evaluator_review_required).into(),
+                requirement(self.basis.evaluator_review_required, self.inputs.bound_plan()).into(),
                 "[I] Inspect exact stdin and schema   agents · change this recipient   [Enter] Cancel".into(),
             ]);
             return lines.join("\n");
@@ -88,7 +88,7 @@ impl Preview {
             "Per call      192 KiB input · 64 KiB per output stream · 32 KiB accepted reply".into(),
             "Usage may be billed. Cost ratings do not set a money limit. CLI isolation is not guaranteed.".into(),
             "No tools or experiments authorized. Source stays text. Answers stay provisional.".into(),
-            requirement(self.basis.evaluator_review_required).into(),
+            requirement(self.basis.evaluator_review_required, self.inputs.bound_plan()).into(),
             "[I] Inspect exact inputs and schemas   agents · change assignments   [Enter] Cancel".into(),
         ]);
         lines.join("\n")

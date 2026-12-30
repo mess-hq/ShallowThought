@@ -61,6 +61,12 @@ pub(super) const POLL: Reviewed = Reviewed {
     suite_sha256: "ff8ad2e3dccefe2f5fa70847a9332d3e52d8c86ebe34d2b3737900210c6d61de",
 };
 
+/// The approval stores the operator's preference verbatim. A paired
+/// experiment also needs review when that preference was left unset.
+pub(super) fn requires_review(requested: bool, plan: Option<&str>) -> bool {
+    requested || plan == Some(POLL.plan_sha256)
+}
+
 // Keep v1 resolvable for recorded decisions if the active registry changes.
 const V1: &[Reviewed] = &[SWEEP, REVERSAL];
 const V2: &[Reviewed] = &[POLL];
