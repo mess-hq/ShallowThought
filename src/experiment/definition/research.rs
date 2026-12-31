@@ -25,19 +25,19 @@ impl Grant {
             return Ok(None);
         };
 
-        if approve_plan.is_none() {
+        let Some(plan_id) = approve_plan else {
             return Ok(Some(Self::Generate(*launch.clone())));
-        }
+        };
 
         let file = environment.as_deref().ok_or(Error::EnvironmentRequired)?;
         Ok(Some(Self::Research(ResearchGrant::bind(
-            file, launch, path,
+            file, launch, path, plan_id,
         )?)))
     }
 
     pub fn binding(&self) -> Option<&str> {
         match self {
-            Self::Research(grant) => grant.binding(),
+            Self::Research(grant) => Some(&grant.identity),
             Self::Generate(_) => None,
         }
     }
@@ -49,11 +49,17 @@ pub(in crate::experiment) struct ResearchGrant {
     pub approved: Launch,
     resolved: Option<Launch>,
     identity: String,
-    checked: bool,
+    plan_id: String,
+    pub checked: bool,
 }
 
 impl ResearchGrant {
-    pub fn bind(file: &Path, launch: &Launch, path: &OsStr) -> Result<Box<Self>, Error> {
+    pub fn bind(
+        file: &Path,
+        launch: &Launch,
+        path: &OsStr,
+        plan_id: &str,
+    ) -> Result<Box<Self>, Error> {
         if !file.is_absolute() {
             return Err(changed());
         }
@@ -94,20 +100,20 @@ impl ResearchGrant {
             approved: launch.clone(),
             resolved,
             identity,
+            plan_id: plan_id.into(),
             checked: runtime.policy().and_then(worker::Policy::check).is_some(),
         }))
-    }
-
-    /// Only checked grants require a private journal binding across owners.
-    /// Old direct journals retain their exact shape and require a new grant.
-    pub fn binding(&self) -> Option<&str> {
-        self.checked.then_some(&self.identity)
     }
 
     pub fn authorize(&self, plan: Option<&Plan>, binding: Option<&str>) -> Result<(), Error> {
         worker::authorize(plan, Some(&self.approved))?;
 
-        if self.binding() != binding {
+        let plan = plan.ok_or_else(changed)?;
+        let policy = plan.effective.research().ok_or_else(changed)?;
+
+        if plan.plan_id != self.plan_id
+            || policy.requires_binding().then_some(self.identity.as_str()) != binding
+        {
             return Err(changed());
         }
 
@@ -115,7 +121,7 @@ impl ResearchGrant {
     }
 
     pub fn current(&self, path: &OsStr) -> bool {
-        Self::bind(&self.file, &self.approved, path).is_ok_and(|now| *now == *self)
+        Self::bind(&self.file, &self.approved, path, &self.plan_id).is_ok_and(|now| *now == *self)
     }
 
     pub fn program(&self) -> Option<&Launch> {

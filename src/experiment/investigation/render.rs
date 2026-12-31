@@ -52,7 +52,7 @@ impl Spec {
 }
 
 impl Stop {
-    fn reason(self) -> &'static str {
+    pub(super) fn reason(self) -> &'static str {
         match self {
             Self::MultipleSurvivors => {
                 "Several explanations fit. A challenge requires exactly one survivor."
@@ -61,6 +61,12 @@ impl Stop {
             Self::IncumbentSurvived => {
                 "The incumbent survived the challenge. No reopening is allowed."
             }
+            Self::DirectorStopped => "The director chose to stop with work available.",
+            Self::ProbeLimit => "All four permitted probes were checked.",
+            Self::DirectorLimit => "Both director attempts were spent.",
+            Self::WorkerLimit => "Both worker attempts were spent. No further rival is allowed.",
+            Self::InvalidDirection => "Invalid director reply. No further work was launched.",
+            Self::DirectorFailed => "The director attempt failed. No further work was launched.",
             Self::ReopenLimit => "The policy allows one reopening. Its test is complete.",
             Self::RequestLimit => {
                 "The public request exceeds the byte limit. No further worker ran."

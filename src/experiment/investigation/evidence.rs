@@ -1,6 +1,8 @@
 //! A successful assessor call establishes one complete row. An exception,
 //! missing capture or failed reference check never supplies a prediction.
 
+mod handoff;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +11,7 @@ use super::super::bundle::digest;
 use super::super::evaluate::{Contract, Evaluation, Failure, Step, Verdict};
 use super::super::process::Status;
 use super::super::unique;
-use super::research::{Attempt, Context, Disposition, FailureKind, Proposal, Stage};
+use super::research::{Attempt, Context, Direction, FailureKind, Menu, Proposal, Stage};
 use super::selection::{self, Decision, Predictions};
 use super::{Error, Rule, Spec, bytes, case};
 
@@ -23,7 +25,10 @@ pub(in crate::experiment) struct Choice {
     pub stage: Stage,
     pub response_id: String,
     pub incumbent: Option<String>,
-    pub proposal: Proposal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<Proposal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) direction: Option<Direction>,
     #[serde(deserialize_with = "unique::map")]
     pub largest_groups: BTreeMap<String, usize>,
     pub selection: Option<Selection>,
@@ -71,6 +76,12 @@ pub(in crate::experiment) enum Stop {
     InputsExhausted,
     IncumbentSurvived,
     ReopenLimit,
+    DirectorStopped,
+    ProbeLimit,
+    DirectorLimit,
+    WorkerLimit,
+    InvalidDirection,
+    DirectorFailed,
     Abstained,
     RequestLimit,
     InvalidProposal,
@@ -144,6 +155,12 @@ impl Finding {
             stop_reason: None,
             correctness: Verdict::Unresolved,
         }
+    }
+
+    pub(super) fn proposals(&self) -> impl Iterator<Item = &Proposal> {
+        self.proposal
+            .iter()
+            .chain(self.decisions.iter().filter_map(|d| d.proposal.as_ref()))
     }
 
     pub(super) fn failed(&mut self, error: &Failure) {
@@ -275,73 +292,6 @@ impl Finding {
         });
     }
 
-    pub(super) fn admit(
-        &mut self,
-        spec: &Spec,
-        contract: &Contract,
-        (context, attempt): Turn<'_>,
-    ) -> Result<Option<Failure>, Error> {
-        let stage = self.pending_research.ok_or_else(missing_choice)?;
-        let proposal = attempt.verify(context, spec, contract, self)?;
-
-        let Some(done) = &attempt.completion else {
-            return Ok(None);
-        };
-        self.pending_research = None;
-
-        let Some(reply) = proposal else {
-            self.stop_reason = Some(match done.disposition {
-                Disposition::Cancelled => Stop::Cancelled,
-                Disposition::Expired => Stop::DeadlineExpired,
-                Disposition::Invalid { .. } => Stop::InvalidProposal,
-                _ => Stop::WorkerFailed,
-            });
-
-            // A verified pair has already tested a selection. A worker that
-            // fails afterwards leaves research incomplete, not the result.
-            if stage != Stage::Propose
-                && let Disposition::Failed(reason) = done.disposition
-            {
-                self.incomplete = Some(Incomplete { stage, reason });
-                return Ok(None);
-            }
-
-            return Ok(Some(Failure::Research(done.disposition.describe())));
-        };
-        let mut rows = reply.predictions();
-
-        if rows.is_empty() {
-            self.stop_reason = Some(Stop::Abstained);
-        } else if let Some((id, row)) = attempt.request.frozen_row() {
-            // Verification rebuilt this row from the original claim and
-            // projected it onto the same unused inputs as the new reply.
-            rows.insert(id, row);
-        }
-
-        let decision = selection::choose(&rows);
-        let selection = self.select(contract, &rows, &decision, Some(done.response_id.clone()))?;
-
-        if spec.challenges() {
-            // A proposed rival is untested until the next observation.
-            // Keep the last tested survivors separate from the new rows.
-            self.decisions.push(Choice {
-                stage,
-                response_id: done.response_id.clone(),
-                incumbent: self.survivors.first().cloned(),
-                proposal: reply,
-                largest_groups: decision.largest_groups,
-                selection,
-            });
-        } else {
-            self.survivors = decision.survivors;
-            self.largest_groups = decision.largest_groups;
-            self.selection = selection;
-            self.proposal = Some(reply);
-        }
-
-        Ok(None)
-    }
-
     pub(in crate::experiment) fn latest_selection(&self) -> Option<&Selection> {
         self.decisions
             .last()
@@ -379,6 +329,15 @@ impl Finding {
         self.contradicted_by
             .extend(contradicted.into_iter().map(|id| (id, row.probe.clone())));
 
+        if spec.format().adaptive() {
+            match Menu::offer(self) {
+                Ok(_) => self.pending_research = Some(Stage::Direct),
+                Err(stop) => self.stop_reason = Some(stop),
+            }
+
+            return Ok(());
+        }
+
         let Some(choice) = self.decisions.last() else {
             self.finish();
             return Ok(());
@@ -402,6 +361,7 @@ impl Finding {
             _ if self.unchecked.is_empty() => self.stop_reason = Some(Stop::InputsExhausted),
             Stage::Propose => self.pending_research = Some(Stage::Challenge),
             Stage::Challenge => self.pending_research = Some(Stage::Reopen),
+            Stage::Direct | Stage::Rival => return Err(missing_choice()),
         }
 
         Ok(())

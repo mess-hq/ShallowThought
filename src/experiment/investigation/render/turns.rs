@@ -8,8 +8,10 @@ impl Finding {
     pub(super) fn describe_turns(&self, mut lines: Vec<String>) -> String {
         lines.push(format!("Rule         {}", self.rule.describe()));
 
-        for (index, choice) in self.decisions.iter().enumerate() {
-            let result = self.observations.get(index + 1);
+        let mut results = self.observations.iter().skip(1);
+
+        for choice in &self.decisions {
+            let result = choice.selection.as_ref().and_then(|_| results.next());
             choice.describe(&mut lines, result);
         }
 
@@ -31,7 +33,10 @@ impl Finding {
             // The verified pairs stand without the worker that failed.
             lines.push("Research     INCOMPLETE".into());
             lines.push(format!("Stopped at   {}", stopped.stage.name()));
-            lines.push(format!("Reason       {}", stopped.reason));
+            lines.push(format!(
+                "Reason       {}",
+                stopped.reason.for_stage(stopped.stage)
+            ));
             lines.push(format!("Observations {} verified", self.observations.len()));
             lines.push(
                 "Replay       Available. Repeats the verified checks without a worker.".into(),
@@ -55,12 +60,28 @@ impl Choice {
             lines.push(format!("Frozen claim {id}"));
         }
 
-        for item in &self.proposal.explanations {
-            lines.push(format!("Worker claim {} {:?}", item.id, item.explanation));
+        if let Some(direction) = &self.direction {
+            lines.push(format!(
+                "Director     Proposed {}. Reason {:?}",
+                direction.action.label(),
+                direction.reason
+            ));
+            for citation in &direction.citations {
+                lines.push(format!("Cites        {}", citation.describe()));
+            }
+        }
+
+        if let Some(proposal) = &self.proposal {
+            for item in &proposal.explanations {
+                lines.push(format!("Worker claim {} {:?}", item.id, item.explanation));
+            }
+
+            if !proposal.abstention.is_empty() {
+                lines.push(format!("Abstention   {:?}", proposal.abstention));
+            }
         }
 
         let Some(selection) = &self.selection else {
-            lines.push(format!("Abstention   {:?}", self.proposal.abstention));
             return;
         };
 

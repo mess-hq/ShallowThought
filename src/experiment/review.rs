@@ -102,7 +102,11 @@ impl Review {
                 .research_attempts()
                 .iter()
                 .enumerate()
-                .map(|(i, a)| journal.research_context(i).map(|ctx| (ctx, a)))
+                .map(|(i, a)| {
+                    journal
+                        .research_context(i, a.request.round())
+                        .map(|ctx| (ctx, a))
+                })
                 .collect::<Result<_, _>>()?,
             "inconsistent recovery prefix",
         )
@@ -121,8 +125,8 @@ impl Review {
                     &evidence.run_id,
                     &evidence.approved_plan_id,
                     evidence.deadline_unix_ms,
-                    attempts,
-                    index,
+                    &attempts[..index],
+                    attempt.request.round(),
                     |step| record.parent_attempt(step),
                 )?;
                 turns.push((context, attempt));

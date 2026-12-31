@@ -368,3 +368,71 @@ fn switching_requires_the_new_plan_and_grant_including_foreground() {
     checked.calls(FULL);
     assert_eq!(checked.record()["version"], 10);
 }
+
+// Exercise the second existing runtime and its structured output with
+// disposable shell events only. No synthesis grant applies to this policy.
+#[test]
+fn adaptive_directions_have_separate_checked_deliveries_and_complete_usage() {
+    use super::super::adaptive;
+
+    let f = adaptive::adaptive();
+    let root = f.root.path();
+    let path = root.join("research-double");
+    let program = fs::read_to_string(&path).unwrap();
+    fs::write(path, program.replacen(DOUBLE_SETUP, START, 1)).unwrap();
+    fs::write(root.join("operator.toml"), requesting("medium")).unwrap();
+
+    for (stage, mut answer) in adaptive::responses() {
+        if stage == "direct" || stage == "next" {
+            answer["reason"] = json!("x".repeat(256));
+        }
+
+        if stage == "rival" {
+            answer["explanations"][0]["id"] = json!("r".repeat(64));
+        }
+
+        let mut envelope = native(answer);
+        envelope["usage"] = json!({"input_tokens":u64::MAX, "cache_read_input_tokens":0,
+            "cache_creation_input_tokens":0, "output_tokens":u64::MAX});
+        write(&f, stage, envelope);
+    }
+
+    let view = done(&f);
+    assert_eq!(f.record()["version"], 11);
+    assert_eq!(view["finding"]["survivors"], json!(["first"]));
+    assert_eq!(efforts(&f), ["medium"; 4]);
+
+    for turn in view["turns"].as_array().unwrap() {
+        assert_eq!(turn["completion"]["delivery"], "model_started");
+        assert_eq!(turn["billed_cost"], "unknown");
+    }
+
+    let text = summary(&f);
+    assert!(text.contains("73786976294838206460 in, 73786976294838206460 out"));
+    assert!(text.contains("Billed cost unknown"));
+    assert!(details(&f).contains("requested effort medium"));
+    verification::check_views(&f.out);
+    f.calls(&[
+        "version",
+        "original start",
+        "narrow start",
+        "login",
+        "model",
+        "prompt",
+        "original left",
+        "narrow left",
+        "login",
+        "model",
+        "prompt",
+        "original right",
+        "narrow right",
+        "login",
+        "model",
+        "prompt",
+        "login",
+        "model",
+        "prompt",
+        "original tail",
+        "narrow tail",
+    ]);
+}

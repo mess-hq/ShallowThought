@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{
     Error, Step, Verdict,
-    investigation::{Finding, research, synthesis},
+    investigation::{Finding, costs, research, synthesis},
     process::Status,
     recovery::{self, Destination, Inspection, Progress},
     store::{Intent, Managed, Store, now_ms},
@@ -133,6 +133,8 @@ pub(super) struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     research_runtime: Option<worker::Runtime>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    adaptive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     research: Option<Box<research::Attempt>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     turns: Vec<research::Attempt>,
@@ -225,10 +227,16 @@ impl Snapshot {
             Progress::Research(finding) => {
                 let stage = finding.pending_research.map_or("research", |s| s.name());
 
-                let detail = if j.pending_research().is_some() {
-                    format!("{stage} worker intent recorded, completion pending")
+                let role = if finding.pending_research == Some(research::Stage::Direct) {
+                    "director".to_owned()
                 } else {
-                    format!("verified observation, {stage} worker pending")
+                    format!("{stage} worker")
+                };
+
+                let detail = if j.pending_research().is_some() {
+                    format!("{role} intent recorded, completion pending")
+                } else {
+                    format!("verified observation, {role} pending")
                 };
 
                 (
@@ -437,6 +445,7 @@ impl Snapshot {
                 .collect(),
             worker: WorkerView::read(store),
             research_runtime: policy.map(|p| p.runtime.clone()),
+            adaptive: policy.filter(|p| p.adaptive()).map(|_| true),
             research: j.research.clone(),
             turns: j.turns.clone(),
             synthesis: j.synthesis.clone(),
@@ -641,6 +650,17 @@ impl Snapshot {
             ));
         }
 
+        if self.adaptive == Some(true)
+            && let Some(finding) = &self.finding
+        {
+            lines.extend(finding.adaptive_status());
+            lines.extend(costs(
+                &self.turns,
+                self.completed.len()
+                    + usize::from(matches!(self.outstanding, Some(Outstanding::Evaluator(_)))),
+            ));
+        }
+
         for turn in self.research.as_deref().into_iter().chain(&self.turns) {
             lines.push(turn.describe());
         }
@@ -649,7 +669,9 @@ impl Snapshot {
             lines.push(checkpoint.audit());
         }
 
-        if let Some(finding) = &self.finding {
+        if let Some(finding) = &self.finding
+            && self.adaptive != Some(true)
+        {
             lines.push(finding.describe());
         }
 

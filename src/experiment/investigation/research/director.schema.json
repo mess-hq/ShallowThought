@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["parent", "citations", "action", "reason"],
+  "properties": {
+    "parent": {"type": "string"},
+    "citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["probe", "first_difference"],
+        "properties": {
+          "probe": {"type": "string"},
+          "first_difference": {"type": ["integer", "null"]}
+        }
+      }
+    },
+    "action": {"type": "string", "enum": ["test_existing", "ask_rival", "stop"]},
+    "reason": {"type": "string"}
+  }
+}

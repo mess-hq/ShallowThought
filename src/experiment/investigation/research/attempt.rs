@@ -2,11 +2,11 @@
 //! attempt stays with the owner. Both links are recomputed on every read.
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use super::super::{Spec, evidence::Finding, valid_attempt_id};
 use super::{
-    Delivery, Error, LIMIT, MAX_REPLY, Proposal, Request, digest, proposal::Invalid, worker,
+    Delivery, Disposition, Error, LIMIT, Reply, Request, Stage, digest, director::Charge,
+    reply::Invalid, worker,
 };
 use crate::experiment::{
     evaluate::{Contract, Evaluation, Step},
@@ -28,23 +28,23 @@ impl<'a> Context<'a> {
         plan_id: &'a str,
         deadline_ms: u64,
         turns: &'a [Attempt],
-        index: usize,
+        round: usize,
         parent: impl FnOnce(Step) -> Option<&'a str>,
     ) -> Result<Self, Error> {
         let invalid = || Error::Invalid("missing research parent attempt".into());
-        let mode = Evaluation::PROBES.get(index).ok_or_else(invalid)?;
+        let mode = Evaluation::PROBES.get(round).ok_or_else(invalid)?;
 
-        let previous_response_id = match index.checked_sub(1) {
-            None => None,
-            Some(i) => Some(
-                turns
-                    .get(i)
-                    .and_then(|a| a.completion.as_ref())
-                    .ok_or_else(invalid)?
-                    .response_id
-                    .as_str(),
-            ),
-        };
+        // A request for a rival and the ensuing worker share a candidate
+        // observation. Their sequential replies still form a single chain.
+        let previous_response_id = turns
+            .last()
+            .map(|a| {
+                a.completion
+                    .as_ref()
+                    .map(|c| c.response_id.as_str())
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
 
         Ok(Self {
             run_id,
@@ -68,6 +68,8 @@ pub(in crate::experiment) struct Attempt {
     pub previous_response_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     billed_cost: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    charge: Option<Charge>,
     pub parent_observation_sha256: String,
     pub request: Request,
     pub request_id: String,
@@ -116,7 +118,20 @@ impl Attempt {
             &request,
         );
 
-        let request_id = if spec.challenges() {
+        let charge = request
+            .history
+            .as_ref()
+            .and_then(|h| h.limits)
+            .map(|limits| limits.charge(request.stage()))
+            .transpose()?;
+
+        let request_id = if let Some(charge) = &charge {
+            digest(&serde_json::to_vec(&(
+                identity,
+                context.previous_response_id,
+                charge,
+            ))?)
+        } else if spec.challenges() {
             digest(&serde_json::to_vec(&(
                 identity,
                 context.previous_response_id,
@@ -131,6 +146,7 @@ impl Attempt {
             started_unix_ms,
             parent_attempt_id: spec.challenges().then(|| context.parent_attempt_id.into()),
             previous_response_id: context.previous_response_id.map(str::to_owned),
+            charge,
             billed_cost: (spec.challenges() || spec.format().version == super::PORTABLE)
                 .then(|| "unknown".into()),
             parent_observation_sha256,
@@ -146,21 +162,47 @@ impl Attempt {
             self.id, self.owner, self.request_id
         );
 
+        let role = if self.request.stage() == Stage::Direct {
+            "Director"
+        } else {
+            "Worker"
+        };
+
         if let Some(history) = &self.request.history {
             text.push_str(&format!(
                 "\nTurn         {} ({} ms remaining at handoff)",
                 history.stage.name(),
                 self.request.remaining_ms
             ));
+
+            if let Some((charge, limits)) = self.charge.as_ref().zip(history.limits) {
+                text.push_str(&format!(
+                    "\nCharge       {} attempt {}\nBefore turn  {} worker and {} director attempts left, {}\nParent       {}",
+                    charge.role, charge.attempt, limits.remaining_worker_attempts,
+                    limits.remaining_director_attempts, super::count(self.request.remaining_probes, "probe"), history.parent,
+                ));
+
+                if let Some(menu) = &history.menu {
+                    let offered = menu
+                        .available_actions
+                        .iter()
+                        .map(|a| a.label())
+                        .collect::<Vec<_>>();
+                    text.push_str(&format!("\nOffered      {}", offered.join(" or ")));
+                }
+            }
+
             if self.completion.is_none() {
-                text.push_str("\nWorker       intent outstanding, usage and billed cost unknown");
+                text.push_str(&format!(
+                    "\n{role:12} intent outstanding, usage and billed cost unknown"
+                ));
             }
         }
 
         if let Some(done) = &self.completion {
             text.push_str(&format!(
-                "\nReply        {}\nWorker       {} ({} ms, {})\nModel        {} observed, usage {}, billed cost unknown",
-                done.response_id, done.disposition.describe(), done.elapsed_ms, done.status,
+                "\nReply        {}\n{role:12} {} ({} ms, {})\nModel        {} observed, usage {}, billed cost unknown",
+                done.response_id, done.disposition.for_stage(self.request.stage()), done.elapsed_ms, done.status,
                 done.observation.observed_model.as_deref().unwrap_or("unknown"),
                 worker::Usage::describe(done.observation.usage),
             ));
@@ -173,13 +215,13 @@ impl Attempt {
         text
     }
 
-    pub fn verify(
+    pub(in crate::experiment::investigation) fn verify(
         &self,
         context: Context<'_>,
         spec: &Spec,
         contract: &Contract,
         finding: &Finding,
-    ) -> Result<Option<Proposal>, Error> {
+    ) -> Result<Option<Reply>, Error> {
         let rebuilt = Self::new(
             context,
             spec,
@@ -199,6 +241,7 @@ impl Attempt {
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             || self.parent_attempt_id != rebuilt.parent_attempt_id
             || self.previous_response_id != rebuilt.previous_response_id
+            || self.charge != rebuilt.charge
             || self.billed_cost != rebuilt.billed_cost
             || self.request != rebuilt.request
             || self.parent_observation_sha256 != rebuilt.parent_observation_sha256
@@ -261,7 +304,7 @@ impl Completion {
         attempt: &Attempt,
         spec: &Spec,
         deadline_ms: u64,
-    ) -> Result<Option<Proposal>, Error> {
+    ) -> Result<Option<Reply>, Error> {
         let runtime = &spec.research.as_ref().ok_or_else(inconsistent)?.runtime;
         let model = runtime.live().ok_or_else(inconsistent)?.model;
 
@@ -311,7 +354,9 @@ impl Completion {
                 bytes,
                 sha256,
             } if *bytes <= LIMIT
-                && (*bytes > MAX_REPLY) == (*problem == Invalid::Oversized)
+                && problem.possible(attempt.request.stage())
+                && (*bytes > attempt.request.max_reply_bytes)
+                    == (*problem == Invalid::Oversized)
                 && sha256.len() == 64
                 && sha256
                     .bytes()
@@ -319,7 +364,7 @@ impl Completion {
             {
                 Ok(None)
             }
-            Disposition::Accepted { answer } => Proposal::read(answer, &attempt.request)
+            Disposition::Accepted { answer } => Reply::read(answer, &attempt.request)
                 .map(Some)
                 .map_err(|_| inconsistent()),
             _ => Err(inconsistent()),
@@ -343,87 +388,6 @@ impl Completion {
         };
 
         Ok(digest(&bytes))
-    }
-}
-
-// Keep the exact admitted final message. A failed or malformed response
-// can contain private diagnostics, so retain only safe structured facts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub(in crate::experiment) enum Disposition {
-    Accepted {
-        answer: String,
-    },
-    Invalid {
-        problem: Invalid,
-        bytes: usize,
-        sha256: String,
-    },
-    Failed(FailureKind),
-    Cancelled,
-    Expired,
-}
-
-impl Disposition {
-    pub fn check(answer: String, request: &Request) -> Self {
-        match Proposal::read(&answer, request) {
-            Ok(_) => Self::Accepted { answer },
-            Err(problem) => Self::Invalid {
-                problem,
-                bytes: answer.len(),
-                sha256: digest(answer.as_bytes()),
-            },
-        }
-    }
-
-    pub fn describe(&self) -> String {
-        match self {
-            Self::Accepted { .. } => "accepted research reply".into(),
-            Self::Invalid { problem, .. } => problem.to_string(),
-            Self::Failed(cause) => cause.to_string(),
-            Self::Cancelled => "research cancelled".into(),
-            Self::Expired => "research deadline expired".into(),
-        }
-    }
-}
-
-#[derive(Debug, Copy, Clone, Serialize, Deserialize, Error, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::experiment) enum FailureKind {
-    #[error("worker could not start")]
-    Launch,
-    #[error("worker process failed")]
-    Process,
-    #[error("invalid provider event stream")]
-    Protocol,
-    #[error("worker reported a different model")]
-    Model,
-    #[error("worker quota exhausted")]
-    Quota,
-    #[error("worker authentication missing")]
-    Unauthenticated,
-    #[error("worker refused the request")]
-    Refused,
-}
-
-impl FailureKind {
-    pub fn consistent(
-        self,
-        status: &Status,
-        observation: &worker::Observation,
-        different: bool,
-    ) -> bool {
-        match self {
-            Self::Protocol => *status == Status::Exit(0),
-            Self::Model => *status == Status::Exit(0) && different,
-            Self::Process => *status != Status::Exit(0),
-            Self::Launch => {
-                matches!(status, Status::Io(_))
-                    && observation.observed_model.is_none()
-                    && observation.usage.is_none()
-            }
-            Self::Quota | Self::Unauthenticated | Self::Refused => true,
-        }
     }
 }
 

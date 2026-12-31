@@ -4,6 +4,41 @@ use super::super::synthesis::Checkpoint;
 use super::{HEIGHT, Settled, WIDTH, count};
 use crate::experiment::worker::Usage;
 
+pub(super) struct Totals {
+    pub elapsed: u128,
+    pub input: u128,
+    pub output: u128,
+    pub reported: usize,
+}
+
+pub(super) fn totals(work: impl Iterator<Item = (u64, Option<Usage>)>) -> Totals {
+    // At most four observations, each as large as u64::MAX. Cached input
+    // and reasoning output are subtotals, not additional tokens.
+    let mut elapsed = 0_u128;
+    let mut input = 0_u128;
+    let mut output = 0_u128;
+    let mut reported = 0;
+
+    for (ms, usage) in work {
+        elapsed += u128::from(ms);
+
+        if let Some(usage) = usage
+            && let (Some(i), Some(o)) = (usage.input_tokens, usage.output_tokens)
+        {
+            input += u128::from(i);
+            output += u128::from(o);
+            reported += 1;
+        }
+    }
+
+    Totals {
+        elapsed,
+        input,
+        output,
+        reported,
+    }
+}
+
 pub(super) fn summary(
     lines: &mut Vec<String>,
     attempts: &[Settled<'_>],
@@ -19,29 +54,17 @@ pub(super) fn summary(
         return;
     }
 
-    // At most four observations, each as large as u64::MAX. Cached input
-    // and reasoning output are subtotals, not additional tokens.
-    let mut elapsed = 0_u128;
-    let mut input = 0_u128;
-    let mut output = 0_u128;
-    let mut reported = 0;
-
     let work = attempts
         .iter()
         .map(|a| (a.done.elapsed_ms, a.done.observation.usage))
         .chain(extra.map(|d| (d.elapsed_ms, d.observation.usage)));
 
-    for (ms, usage) in work {
-        elapsed += u128::from(ms);
-
-        if let Some(usage) = usage
-            && let (Some(i), Some(o)) = (usage.input_tokens, usage.output_tokens)
-        {
-            input += u128::from(i);
-            output += u128::from(o);
-            reported += 1;
-        }
-    }
+    let Totals {
+        elapsed,
+        input,
+        output,
+        reported,
+    } = totals(work);
 
     let time = format!("{}.{:03} s total", elapsed / 1000, elapsed % 1000);
 

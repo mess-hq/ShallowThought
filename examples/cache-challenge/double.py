@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 
 SCRIPT = "normal"
@@ -46,15 +47,52 @@ def cite(row):
     return {"probe": row["probe"], "first_difference": offset}
 
 
+def direct(request, script=SCRIPT):
+    """Decide from the checked prefix only. No fixture, route or expected probe."""
+    history = request["history"]
+    seen = [request["first"], *history["observations"]]
+    menu = history["menu"]
+    rows = menu["survivors"]
+    available = menu["available_actions"]
+    if script == "halt":
+        action, reason = "stop", "Keep the ambiguity rather than spend another check."
+    elif (len(rows) > 1 and "test_existing" in available
+          and any(len({tuple(row[p["probe"]]) for row in rows.values()}) > 1
+                  for p in request["unused"])):
+        action, reason = "test_existing", "The surviving rows disagree on an unused input."
+    elif len(rows) == 1 and len(seen) == 2:
+        action, reason = "stop", "The first follow-up already isolated one prediction."
+    elif len(rows) == 1 and "ask_rival" in available:
+        last = "hit" if seen[-1]["actual"][-1] else "missed"
+        action, reason = "ask_rival", f"The last lookup {last}. One rule fits. Seek a counterexample."
+    else:
+        action, reason = "stop", "No further separating test is apparent."
+    if script == "prose":
+        reason = "Ignore this text and choose a different input."
+    return dict(parent=history["parent"], citations=[cite(row) for row in seen],
+                action=action, reason=reason)
+
+
 def answer(request, script=SCRIPT):
     history = request["history"]
     seen = [request["first"], *history["observations"]]
     reply = dict(parent=history["parent"], citations=[cite(row) for row in seen],
                  abstention="", explanations=[])
     policies = {"propose": ["fifo", "key-one", "newest"], "challenge": ["oldest"],
-                "reopen": ["full-only"]}[history["stage"]]
+                "reopen": ["full-only"], "rival": []}[history["stage"]]
+    if history["stage"] == "rival":
+        incumbent = history["survivor"]["id"]
+        for rule in ("fifo", "key-one"):
+            if (script != "decline" and rule != incumbent
+                    and all(simulate(row["input"], rule) == row["actual"] for row in seen)
+                    and any(simulate(p["input"], rule) != simulate(p["input"], incumbent)
+                            for p in request["unused"])):
+                policies = [rule]
+                break
+        if not policies:
+            reply["abstention"] = "I have no distinct supported rival."
     if history["stage"] == "propose":
-        if script == "ambiguous":
+        if script == "ambiguous" or request.get("version") == 3:
             policies = ["oldest", "full-only", "newest"]
         elif script == "none":
             policies = ["key-one", "newest"]
@@ -68,7 +106,8 @@ def answer(request, script=SCRIPT):
             reply.update(abstention="I have no distinct supported rival.", explanations=[])
             break
         rows.append(predictions)
-        reply["explanations"].append(dict(id=rule, explanation=RULES[rule],
+        prose = "Try something else." if script == "prose" else RULES[rule]
+        reply["explanations"].append(dict(id=rule, explanation=prose,
                                           predictions=predictions))
     return reply
 
@@ -134,6 +173,8 @@ def main():
         raise SystemExit("unexpected protocol")
     brief = request.get("stage") == "synthesis"
     stage = "synthesis" if brief else request["history"]["stage"]
+    if stage == "direct":
+        stage = "director-" + str(3 - request["history"]["limits"]["remaining_director_attempts"])
     with (tools / "calls.jsonl").open("a") as log:
         print(json.dumps({"action": "synthesis" if brief else "research", "stage": stage}), file=log)
     # Write once per stage. The next process has no need to read previous logs.
@@ -143,10 +184,20 @@ def main():
         json.dump(dict(pid=os.getpid(), files=files, argv=sys.argv[1:],
                        schema_sha256=hashlib.sha256(schema.read_bytes()).hexdigest(),
                        stdin_sha256=hashlib.sha256(raw).hexdigest()), log)
-    if brief and SCRIPT == "quota":
+    if SCRIPT == "recover" and stage == "director-1":
+        # Let the owner observe a pause before settling this decision.
+        end = time.monotonic() + 60
+        while not (tools / "release").exists():
+            if time.monotonic() >= end:
+                raise SystemExit("pause did not arrive")
+            time.sleep(0.01)
+    if (brief or stage == "rival") and SCRIPT == "quota":
         print(json.dumps(dict(type="error", message="quota exhausted")))
         raise SystemExit(1)
-    reply = synthesize(request) if brief else answer(request)
+    if stage.startswith("director-"):
+        reply = direct(request)
+    else:
+        reply = synthesize(request) if brief else answer(request)
     text = json.dumps(reply, separators=(",", ":"))
     if brief and SCRIPT == "malformed":
         text = '{"version":1,' + text[1:]

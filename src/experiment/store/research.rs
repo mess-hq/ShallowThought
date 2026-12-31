@@ -18,15 +18,17 @@ impl Journal {
                 || finding.is_some_and(|f| f.pending_research.is_some()))
     }
 
-    pub fn research_context(&self, index: usize) -> Result<Context<'_>, Error> {
+    pub fn research_context(&self, index: usize, round: usize) -> Result<Context<'_>, Error> {
         Context::at(
             &self.run_id,
             self.approved_plan_id
                 .as_deref()
                 .ok_or(Error::PlanApproval)?,
             self.deadline_ms,
-            self.research_attempts(),
-            index,
+            self.research_attempts()
+                .get(..index)
+                .ok_or_else(|| Error::Invalid("missing research prefix".into()))?,
+            round,
             |step| {
                 self.completed
                     .iter()
@@ -83,7 +85,10 @@ impl Store {
         let spec = j.investigation().ok_or_else(denied)?;
         let started = now_ms()?;
         let attempt = Attempt::new(
-            j.research_context(j.research_attempts().len())?,
+            j.research_context(
+                j.research_attempts().len(),
+                finding.observations.len().saturating_sub(1),
+            )?,
             spec,
             contract,
             finding,

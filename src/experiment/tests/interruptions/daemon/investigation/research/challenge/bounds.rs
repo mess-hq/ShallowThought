@@ -30,8 +30,12 @@ fn a_large_survivor_cannot_force_a_truncated_or_retried_handoff() {
 }
 
 pub(super) fn wide_public_inputs(f: &Fixture) {
+    wide_handoff(f, "challenge-v1", 4096, 7);
+}
+
+pub(super) fn wide_handoff(f: &Fixture, policy: &str, width: usize, long_predictions: usize) {
     let project = f.root.path().join("source");
-    let public = "\\".repeat(4096);
+    let public = "\\".repeat(width);
     let campaign = format!(
         r#"
 version = 1
@@ -43,16 +47,16 @@ question = '{public}'
 rule = "minimax-v1"
 first = "start"
 [investigation.research]
-policy = "challenge-v1"
+policy = "{policy}"
 requirements = '{public}'
 framing = '{public}'
 "#
     );
     fs::write(project.join("choose.toml"), campaign).unwrap();
-    large_inputs(f, &project);
+    large_inputs(f, &project, long_predictions);
 }
 
-fn large_inputs(f: &Fixture, project: &Path) {
+fn large_inputs(f: &Fixture, project: &Path, long_predictions: usize) {
     let path = project.join("contract.json");
     let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let mut answer = proposal(&["start"], &[("first", &[20]), ("other", &[21])]);
@@ -62,8 +66,7 @@ fn large_inputs(f: &Fixture, project: &Path) {
         {"name":"left","input":vec![254; 1024],"expected":[20]}
     ]);
 
-    // Even one very long row and one short one fit in the initial reply.
-    // Its projection plus two verified observations cannot fit in 128 KiB.
+    // Vary the projected row independently of the public inputs.
     for i in 0..14 {
         let name = format!("probe-{i}");
         data["cases"]
@@ -71,7 +74,12 @@ fn large_inputs(f: &Fixture, project: &Path) {
             .unwrap()
             .push(json!({"name":name,"input":vec![200+i;1024],"expected":[0]}));
 
-        let output = if i < 7 { bytes.as_slice() } else { &[] };
+        let output = if i < long_predictions {
+            bytes.as_slice()
+        } else {
+            &[]
+        };
+
         for (j, value) in [output, &[]].iter().enumerate() {
             answer["explanations"][j]["predictions"]
                 .as_array_mut()

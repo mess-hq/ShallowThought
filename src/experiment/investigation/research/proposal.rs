@@ -4,38 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use super::super::{bytes, selection::Predictions, valid_name};
+use super::reply::{Invalid, decode};
 use super::request::{Stage, difference};
 use super::{COUNT_LIMIT, Error, MAX_PROSE, MAX_REPLY, Request, SAMPLE_LIMIT, worker};
 use crate::experiment::evaluate::Contract;
 
 pub(super) const CHALLENGE_SCHEMA: &str = include_str!("challenge.schema.json");
 pub(super) const SCHEMA: &str = include_str!("response.schema.json");
-
-#[derive(Debug, Clone, Copy, Error, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::experiment) enum Invalid {
-    #[error("reply exceeds the byte limit")]
-    Oversized,
-    #[error("malformed research reply")]
-    Malformed,
-    #[error("expected a reasoned abstention or 2–{COUNT_LIMIT} competing explanations")]
-    Alternatives,
-    #[error("wrong number of new explanations for this turn")]
-    RivalCount,
-    #[error("stale parent or incorrect observation citations")]
-    History,
-    #[error("invalid or repeated explanation ID or invalid explanation text")]
-    Explanation,
-    #[error("citation does not match the first differing byte of the observation")]
-    Citation,
-    #[error("expected one bounded prediction per unused probe")]
-    Predictions,
-    #[error("redundant explanations have identical predictions")]
-    Redundant,
-}
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -50,20 +27,7 @@ pub(in crate::experiment) struct Proposal {
 
 impl Proposal {
     pub(in crate::experiment) fn read(message: &str, request: &Request) -> Result<Self, Invalid> {
-        if message.len() > MAX_REPLY {
-            return Err(Invalid::Oversized);
-        }
-
-        let reply: Self = serde_json::from_str(message).map_err(|_| Invalid::Malformed)?;
-        // Derived structs also accept positional arrays. Require named
-        // objects at every depth after the typed decoder has checked keys.
-        let original: serde_json::Value =
-            serde_json::from_str(message).map_err(|_| Invalid::Malformed)?;
-
-        if serde_json::to_value(&reply).map_err(|_| Invalid::Malformed)? != original {
-            return Err(Invalid::Malformed);
-        }
-
+        let reply: Self = decode(message, MAX_REPLY)?;
         reply.check_references(request)?;
 
         if reply.explanations.is_empty() && prose(&reply.abstention) {
@@ -121,28 +85,15 @@ impl Proposal {
     }
 
     fn check_references(&self, request: &Request) -> Result<(), Invalid> {
-        let Some(history) = &request.history else {
-            return if self.parent.is_none() && self.citations.is_none() {
-                Ok(())
-            } else {
-                Err(Invalid::History)
-            };
-        };
-        let expected = std::iter::once(&request.first)
-            .chain(&history.observations)
-            .map(|row| Citation {
-                probe: row.probe.clone(),
-                first_difference: difference(&row.expected, &row.actual),
-            })
-            .collect::<Vec<_>>();
-
-        if self.parent.as_ref() != Some(&history.parent)
-            || self.citations.as_deref() != Some(expected.as_slice())
-        {
-            return Err(Invalid::History);
+        match (self.parent.as_deref(), self.citations.as_deref()) {
+            (None, None) if request.history.is_none() => Ok(()),
+            (Some(parent), Some(citations)) => request.check_citations(parent, citations),
+            _ => Err(Invalid::History),
         }
+    }
 
-        Ok(())
+    pub(in crate::experiment::investigation) fn citations(&self) -> &[Citation] {
+        self.citations.as_deref().unwrap_or_default()
     }
 
     pub(in crate::experiment) fn predictions(&self) -> Predictions {
@@ -252,6 +203,10 @@ impl Explanation {
         survivor
     }
 
+    pub(in crate::experiment::investigation) fn prediction_count(&self) -> usize {
+        self.predictions.len()
+    }
+
     pub(in crate::experiment::investigation) fn row(&self) -> BTreeMap<String, Vec<u8>> {
         self.predictions
             .iter()
@@ -262,9 +217,21 @@ impl Explanation {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Citation {
-    probe: String,
-    first_difference: Option<usize>,
+pub(in crate::experiment::investigation) struct Citation {
+    pub probe: String,
+    pub first_difference: Option<usize>,
+}
+
+impl Citation {
+    pub(in crate::experiment::investigation) fn describe(&self) -> String {
+        let offset = self
+            .first_difference
+            .map_or("reference match".to_owned(), |n| {
+                format!("first difference at byte {n}")
+            });
+
+        format!("{} ({offset})", self.probe)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]

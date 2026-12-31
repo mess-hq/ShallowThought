@@ -1280,6 +1280,15 @@ public request and reply versions stay independent of that number.
 | One turn | Claude Code `restricted-print-v2` | 10 | Optional `research` | Check the v1 reply and delivery |
 | `challenge-v1` | Same Claude policy | 10 | `turns` and decisions | Check the v2 chain and deliveries |
 | Challenge with `brief-v1` | Same Claude policy | 10 | Chain and `synthesis` | Also check the v1 brief or skip and any delivery |
+| `adaptive-v1` | Codex or the same Claude policy | 11 | `turns` with role charges and decisions | Rebuild the v3 handoffs, selections and any checked deliveries |
+
+Both runtimes use v11 for [adaptive direction](investigations.md#let-a-director-change-course).
+The owner binds each role charge to its v3 request. The same candidate
+attempt can parent a director reply and a subsequent rival request. Each
+turn also binds the preceding response. The private journal pins the
+approved installation across restarts for both roles. Service protocol 22
+carries adaptive turns and decisions in status snapshots. A protocol 21
+observer refuses the handshake before requesting one.
 
 Single attempts and chains are mutually exclusive. Only a brief policy
 permits a synthesis checkpoint and publication requires it to be settled.

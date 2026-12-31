@@ -7,6 +7,12 @@ return 1 and misses return 0. The reference refreshes every hit. The
 planted implementation skips the refresh when the key is in the oldest
 slot, even before the cache fills.
 
+For the ambiguous case, try [adaptive direction](adaptive.md). Approve
+one bounded investigation and detach. Follow the owner from two rules
+at `r2` to one at `r6`, test a fresh rival or stop early. Compare
+`challenge-v1`, `adaptive-v1` and a fixed schedule on five candidates
+with the same Go checks. The original campaign below keeps `challenge-v1`.
+
 ## Run offline
 
 From the repository root, use the pinned Rust toolchain, Python 3.11+
