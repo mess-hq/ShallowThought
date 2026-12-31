@@ -530,25 +530,42 @@ assignments as the default while testing automatic selection.
 
 **[ST.4a · Preview the choices](https://github.com/mess-hq/ShallowThought/issues/130).**
 Choose Economical, Balanced or Thorough once per investigation. The
-director describes the work. The engine selects eligible profiles and
-explains the model and requested effort for each role. Respect pins,
-independent review and limits. Show missing choices before any call.
-Keep deterministic checks free of model calls.
+engine checks declared capabilities, pins, independence and limits.
+A local rule can choose the first planner without history or a model
+call. An authorized director can recommend a profile and effort for
+later work. The engine validates the proposal and explains its choice.
+Avoid maintaining a table of model strengths. Keep deterministic checks
+free of model calls.
 
 **[ST.4b · Run and replay approved choices](https://github.com/mess-hq/ShallowThought/issues/131).**
-Bind each selection to its authorization. Preserve it across restarts
-and explain every attempt offline. Hold when a replacement or higher
-effort would exceed the grant. Distinguish requested effort from what
-the provider confirms.
+Bind each choice to its authorization. Hold if a change exceeds the
+grant. Preserve the recommendation, decision, model version, requested
+and confirmed effort, and every attempt in the private journal. Link
+each assignment to the checks that can assess it. A sound experiment
+can reject a hypothesis. Replay the decision offline after a restart.
 
 **[ST.4c · Measure the benefit](https://github.com/mess-hq/ShallowThought/issues/132).**
-Compare the best single agent, fixed role assignments and automatic
-selection on fresh cases under equal limits. Vary model and effort
-separately, then together. Measure the second runtime from ST.1h and
-optional pools separately. Keep the same-model comparison in MATH.2
-intact. Count unsupported claims, reproducible findings, time and cost
-across all attempts. Report unknown costs. Rehearse offline before any
-separately approved, budgeted live trial.
+Compare the best single agent, fixed assignments, the local rule and
+director recommendations on fresh cases under equal limits. Disable
+history for these baselines. Vary model and effort separately, then
+together. Measure the second runtime from ST.1h and optional pools
+separately. Preserve the same-model comparison in MATH.2. Count
+unsupported claims, reproducible findings, time and cost across all
+attempts. Report unknown costs. Rehearse offline before any separately
+approved, budgeted live trial.
+
+**[ST.4d · Learn from my local results](https://github.com/mess-hq/ShallowThought/issues/134).**
+Derive per-user recommendations from local journals and verified
+evidence. Compare similar assignments by project, model version and
+effort. Show sample sizes and uncertainty. Use the rule from ST.4a
+when evidence is weak. Let users limit history to one project, disable
+it, set retention or reset it. Keep history on device with no telemetry
+or provider disclosure by default.
+
+Test a transparent rule against the same selector without history.
+Later, if enough comparable evidence accumulates, evaluate a local
+machine learning model against that rule on fresh cases. Keep the same
+approval limits and require a measurable gain before adoption.
 
 **Decision** — Which combinations, if any, improve verified results
 enough to justify their cost? Decide separately whether to change defaults.
