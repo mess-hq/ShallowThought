@@ -36,6 +36,100 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":11,"output_tok
 }
 
 #[test]
+fn an_unreadable_marker_does_not_end_observation_of_a_live_continuation() {
+    let f = candidate();
+    let mut owner = f.serve("methodology-candidate,methodology-intent");
+    submit(&f, "Planning started");
+    owner.checkpoint("methodology-candidate");
+    let home = f.root.path().join(".tho");
+    let draft = latest(&f);
+    let saved = || History::load(&home, &draft, None).unwrap().unwrap();
+    let marker = home.join("daemon.identity");
+    let held = home.join("temporarily-unavailable");
+    fs::rename(&marker, &held).unwrap();
+    let waiting = saved().reading().unwrap();
+    fs::rename(&held, &marker).unwrap();
+
+    owner.release();
+    owner.checkpoint("methodology-intent");
+    let admitted = saved().reading().unwrap();
+    owner.crash();
+    let lost = saved().reading().unwrap();
+    assert_eq!(admitted.id, waiting.id);
+    assert_eq!(admitted.phase, Phase::Reviewing);
+    assert_eq!(lost.id, waiting.id);
+    assert_eq!(lost.phase, Phase::Uncertain);
+    assert!(lost.plan.is_some());
+    f.calls(&["called"]);
+    assert_eq!(waiting.phase, Phase::PlanSaved);
+}
+
+#[test]
+fn an_intent_accepted_before_expiry_can_commit_after_the_deadline() {
+    let f = candidate();
+    let seconds = 5;
+    f.configure(&format!("max_elapsed_seconds = {seconds}\n{OPERATOR}"));
+    let mut owner = f.serve("methodology-before-commit,methodology-intent");
+    submit(&f, "Planning started");
+    owner.checkpoint("methodology-before-commit");
+    let home = f.root.path().join(".tho");
+    let draft = latest(&f);
+    let saved = || History::load(&home, &draft, None).unwrap().unwrap();
+
+    // The worker has captured accepted_ms and cannot commit until released.
+    // Wait out the entire budget so even the latest possible deadline passed.
+    std::thread::sleep(Duration::from_secs(seconds));
+    let waiting = saved().reading().unwrap();
+    owner.release();
+    owner.checkpoint("methodology-intent");
+    owner.crash();
+    let lost = saved().reading().unwrap();
+    assert_eq!(lost.id, waiting.id);
+    assert_eq!(lost.phase, Phase::Uncertain);
+    assert!(lost.plan.is_some());
+    f.calls(&["called"]);
+    assert_eq!(waiting.phase, Phase::PlanSaved);
+}
+
+#[test]
+fn expiry_before_review_admission_waits_for_the_saved_skip_reason() {
+    let f = candidate();
+    let seconds = 5;
+    f.configure(&format!("max_elapsed_seconds = {seconds}\n{OPERATOR}"));
+    let mut owner = f.serve("methodology-candidate");
+    submit(&f, "Planning started");
+    owner.checkpoint("methodology-candidate");
+    let home = f.root.path().join(".tho");
+    let draft = latest(&f);
+    let saved = || History::load(&home, &draft, None).unwrap().unwrap();
+
+    // The same expiry before acceptance must produce a skip, never an intent.
+    std::thread::sleep(Duration::from_secs(seconds));
+    let waiting = saved().reading().unwrap();
+    assert_eq!(waiting.phase, Phase::PlanSaved);
+    owner.release();
+    let until = Instant::now() + Duration::from_secs(10);
+
+    loop {
+        let current = saved().reading().unwrap();
+        assert_eq!(current.id, waiting.id);
+        assert!(current.plan.is_some());
+
+        if current.phase == Phase::ReviewMissing {
+            assert!(current.detail.contains("ran out of time before review"));
+            break;
+        }
+
+        assert_eq!(current.phase, Phase::PlanSaved);
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    owner.stop(&f);
+    f.calls(&["called"]);
+}
+
+#[test]
 fn review_progress_belongs_to_the_same_snapshot_as_the_saved_plan() {
     let f = candidate();
     let mut owner = f.serve("methodology-candidate,methodology-intent");

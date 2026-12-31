@@ -250,11 +250,11 @@ pub(super) fn home(access: HomeAccess) -> Result<Option<PathBuf>, Error> {
     home_at(&home_path()?, access)
 }
 
-/// A display hint for a continuation held only in the original worker's
-/// memory. A successor occupying the same home cannot finish that handoff.
-pub(super) fn still_owns_home(dir: &Path, instance: &str) -> bool {
-    matches!(owner_absent(dir), Ok(false))
-        && transport::Identity::read(dir).is_ok_and(|id| id.instance == instance)
+/// For display only. A free lock or verified successor rules out the
+/// original worker. An unreadable marker does not prove it has left.
+pub(super) fn owner_departed(dir: &Path, instance: &str) -> bool {
+    matches!(owner_absent(dir), Ok(true))
+        || transport::Identity::read(dir).is_ok_and(|id| id.instance != instance)
 }
 
 pub(super) fn home_at(dir: &Path, access: HomeAccess) -> Result<Option<PathBuf>, Error> {

@@ -63,6 +63,12 @@ desktop records the request ID and original editor text before sending.
 Closing the window after admission leaves the owner running. Reopening reads
 the same journal even without the profile or provider executable. An
 unconfirmed delivery never triggers a retry.
+
+The window may still be waiting for the owner's decision when the deadline
+passes. A review accepted just before expiry can appear in the journal
+afterward. Checking for that record never extends the deadline or authorizes
+another call.
+
 There is one desktop bookmark per home in this version. Plan decisions,
 corrections, profile editing, attachments and execution are outside this
 window.
@@ -102,7 +108,9 @@ On Linux, build from the root with the platform development libraries
 available, including fontconfig, FreeType, Wayland, XCB and xkbcommon with
 X11 support. For example, on ARM64 or with a matching linker and sysroot,
 run `cargo build --locked --manifest-path desktop/Cargo.toml --target aarch64-unknown-linux-gnu`.
-The desktop needs a graphical session and supported graphics backend to run.
+The window needs a graphical session and supported graphics backend. On
+Linux, a launch without Wayland or X11 exits with a diagnostic. The owner
+still runs without a display.
 
 ## Dependency decision before merge
 

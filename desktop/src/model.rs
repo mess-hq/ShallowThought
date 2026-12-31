@@ -88,11 +88,12 @@ pub struct Page {
 impl Page {
     pub fn refresh_after(&self) -> Option<Duration> {
         match self.reading.as_ref()?.phase {
-            Phase::Admitted
-            | Phase::Planning
-            | Phase::PlanSaved
-            | Phase::Reviewing
-            | Phase::Cancelling => Some(Duration::from_millis(350)),
+            Phase::Admitted | Phase::Planning | Phase::Reviewing | Phase::Cancelling => {
+                Some(Duration::from_millis(350))
+            }
+            // The journal may still be waiting for the owner's decision.
+            // Check less often without inferring a call or timing it out here.
+            Phase::PlanSaved => Some(Duration::from_secs(1)),
             // A delayed receipt can appear even after the exchange has
             // failed. Re-read the same identity without contacting the owner.
             Phase::Unconfirmed => Some(Duration::from_secs(3)),

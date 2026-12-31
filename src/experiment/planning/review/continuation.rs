@@ -79,8 +79,9 @@ impl Permit {
     }
 
     pub fn awaiting_intent(&self, home: &Path) -> bool {
-        store::now_ms().is_ok_and(|now| now < self.deadline_ms)
-            && crate::experiment::service::still_owns_home(home, &self.owner)
+        // The owner checks the deadline before committing its decision.
+        // A reader past that deadline can still be waiting for the commit.
+        !crate::experiment::service::owner_departed(home, &self.owner)
     }
 }
 
@@ -185,6 +186,8 @@ impl Continuation {
                 reviewer_stdin: reviewer_stdin(&request)?,
             };
             let next = Job::new(&self.home, review, &intent, request);
+            #[cfg(test)]
+            crate::experiment::tests::checkpoint("methodology-before-commit");
             Ok((Entry::Intent(Box::new(intent)), Some(next)))
         })
     }
