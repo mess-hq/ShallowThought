@@ -1,8 +1,6 @@
 //! Read-only projections of the same frozen inputs and verified records used
 //! by the owner. No launch paths, mutable grant or terminal markup cross over.
 
-use std::path::Path;
-
 use super::{
     Brief, Error, GRANT, History, Origin, Preview, Runtime,
     contract::{Answer, Request, Role, Validation},
@@ -118,6 +116,7 @@ pub enum Phase {
     ChangesNeeded,
     Clarification,
     ReviewMissing,
+    Refused,
     Stopped,
     Uncertain,
     Unconfirmed,
@@ -157,6 +156,16 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub(in crate::experiment) fn refused(id: &str, text: &str) -> Self {
+        Self {
+            id: id.into(),
+            question: text.into(),
+            phase: Phase::Refused,
+            detail: "This request was not admitted. Reopen the window to see the current draft or investigation.".into(),
+            plan: None,
+        }
+    }
+
     pub(in crate::experiment) fn unconfirmed(id: &str, text: &str) -> Self {
         let mut detail = String::from("The saved request could not be verified.");
 
@@ -176,12 +185,12 @@ impl Reading {
 }
 
 impl History {
-    pub(in crate::experiment) fn reading(&self, home: &Path) -> Result<Reading, Error> {
+    pub(in crate::experiment) fn reading(&self) -> Result<Reading, Error> {
         let i = &self.record.inputs;
         let question = Brief::recorded(&i.brief)?;
 
         let (phase, detail, plan) = if let Some(review) = &self.review {
-            let (phase, detail, plan) = review.reading(home);
+            let (phase, detail, plan) = review.reading();
             (phase, detail, Some(plan))
         } else if let Some(Answer::Clarification { question, why }) = self.record.answer() {
             (Phase::Clarification, format!("{question}\n{why}"), None)

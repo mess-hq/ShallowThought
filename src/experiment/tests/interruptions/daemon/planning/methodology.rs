@@ -36,6 +36,31 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":11,"output_tok
 }
 
 #[test]
+fn review_progress_belongs_to_the_same_snapshot_as_the_saved_plan() {
+    let f = candidate();
+    let mut owner = f.serve("methodology-candidate,methodology-intent");
+    submit(&f, "Planning started");
+    owner.checkpoint("methodology-candidate");
+    let home = f.root.path().join(".tho");
+    let draft = latest(&f);
+    let saved = || History::load(&home, &draft, None).unwrap().unwrap();
+    let before = saved();
+
+    owner.release();
+    owner.checkpoint("methodology-intent");
+    owner.crash();
+
+    // Rendering a delayed snapshot must still ask for another observation.
+    let previous = before.reading().unwrap();
+    assert_eq!(previous.phase, Phase::PlanSaved);
+    let current = saved().reading().unwrap();
+    assert_eq!(current.id, previous.id);
+    assert_eq!(current.phase, Phase::Uncertain);
+    assert!(current.plan.is_some());
+    f.calls(&["called"]);
+}
+
+#[test]
 fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
     for (point, held) in [
         ("methodology-candidate", false),
@@ -49,24 +74,18 @@ fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
         let draft = latest(&f);
         let saved = || History::load(&home, &draft, None).unwrap().unwrap();
 
-        let active = if held {
-            Phase::Reviewing
+        let (active, stopped) = if held {
+            (Phase::Reviewing, Phase::Uncertain)
         } else {
-            Phase::PlanSaved
+            (Phase::PlanSaved, Phase::ReviewMissing)
         };
 
-        assert_eq!(saved().reading(&home).unwrap().phase, active);
+        assert_eq!(saved().reading().unwrap().phase, active);
         owner.crash();
 
         let check = || {
-            let stopped = if held {
-                Phase::Uncertain
-            } else {
-                Phase::ReviewMissing
-            };
-
             let history = saved();
-            let page = history.reading(&home).unwrap();
+            let page = history.reading().unwrap();
             assert_eq!(page.phase, stopped);
             assert!(page.plan.is_some());
             let review = history.review.unwrap();

@@ -132,6 +132,8 @@ fn a_definite_refusal_after_a_concurrent_edit_keeps_the_new_revision() {
     cursor
         .reserve(&desktop.drafts, &format!("proposal-{}", "a".repeat(32)))
         .unwrap();
+    let observer = open(&root);
+    assert_eq!(observer.reading().unwrap().phase, Phase::Unconfirmed);
     let local = Local {
         directory: None,
         greeting: "intro",
@@ -147,6 +149,10 @@ fn a_definite_refusal_after_a_concurrent_edit_keeps_the_new_revision() {
         .unwrap()
         .unwrap();
     cursor.refused(&desktop.drafts).unwrap();
+    let notice = observer.reading().unwrap();
+    assert_eq!(notice.phase, Phase::Refused);
+    assert_eq!(notice.question, "First");
+    assert!(notice.detail.contains("not admitted"), "{}", notice.detail);
     assert!(matches!(
         cursor.verify(&desktop.drafts),
         Err(Error::DraftConflict)

@@ -93,7 +93,9 @@ The native exercise compares the expanded disclosure with both providers'
 observed inputs and schema digests. It counts the grant, proposal, review,
 calls and experiment rows. It checks focus, selection, scrolling, blocked
 saves, stale settings, concurrent edits, owner handoff, reconnect, a blocking
-critique, a failed review and owner loss. All provider processes are doubles.
+critique, a failed review and owner loss. It also opens a second window
+during submission and verifies that it recognizes a definitive refusal
+without starting anything. All provider processes are doubles.
 Only test setup and teardown use administrative commands from `tho`.
 
 On Linux, build from the root with the platform development libraries

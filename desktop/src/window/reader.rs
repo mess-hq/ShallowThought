@@ -205,6 +205,7 @@ fn status(phase: Phase) -> (&'static str, &'static str) {
         Phase::ChangesNeeded => ("Proposed plan", "Changes needed"),
         Phase::Clarification => ("Clarification needed", "Question for you"),
         Phase::ReviewMissing => ("Proposed plan", "Review unavailable"),
+        Phase::Refused => ("Request refused", "Not started"),
         Phase::Stopped => ("Planning stopped", "No plan saved"),
         Phase::Uncertain => ("Call outcome uncertain", "Do not retry"),
         Phase::Unconfirmed => ("Receipt unconfirmed", "Delivery unknown"),

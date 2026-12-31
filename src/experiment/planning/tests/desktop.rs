@@ -17,7 +17,7 @@ fn standalone() -> Lab {
 }
 
 fn reading(lab: &Lab) -> Reading {
-    lab.history().unwrap().unwrap().reading(&lab.home).unwrap()
+    lab.history().unwrap().unwrap().reading().unwrap()
 }
 
 #[test]
@@ -44,10 +44,17 @@ fn a_different_admitted_request_does_not_keep_a_refused_reservation() {
     let terminal = lab.preview(false).grant().unwrap();
     assert_ne!(desktop.inputs.id, terminal.inputs.id);
     cursor.reserve(&drafts, &desktop.inputs.id).unwrap();
+    let observer = Cursor::load(&drafts).unwrap().unwrap();
     lab.admit(&terminal).unwrap();
     assert!(lab.admit(&desktop).is_err());
     let before = lab.history().unwrap().unwrap().sha256;
+    assert!(!observer.release_confirmed(&drafts).unwrap());
     cursor.refused(&drafts).unwrap();
+    assert!(observer.release_confirmed(&drafts).unwrap());
+    assert_eq!(
+        observer.request.as_deref(),
+        Some(desktop.inputs.id.as_str())
+    );
     let restored = Cursor::load(&drafts).unwrap().unwrap();
     assert!(restored.request.is_none());
     assert!(
@@ -56,6 +63,37 @@ fn a_different_admitted_request_does_not_keep_a_refused_reservation() {
     assert!(Cursor::save(&drafts, Some(&restored), "Overwrite").is_err());
     assert_eq!(lab.history().unwrap().unwrap().sha256, before);
     assert!(!lab.home.join("daemon.sock").exists());
+
+    journal::open(&lab.home)
+        .unwrap()
+        .execute("UPDATE proposals SET body=X'00'", [])
+        .unwrap();
+    assert!(observer.release_confirmed(&drafts).is_err());
+}
+
+#[test]
+fn observers_require_a_verified_replacement_and_never_relabel_an_admission() {
+    let lab = standalone();
+    let drafts = Drafts::new(lab.home.clone());
+    let mut sender = Cursor::load(&drafts).unwrap().unwrap();
+    let first = lab.preview(false).inputs.id;
+    sender.reserve(&drafts, &first).unwrap();
+    let observer = Cursor::load(&drafts).unwrap().unwrap();
+    sender.refused(&drafts).unwrap();
+
+    let replacement = lab.preview(false).grant().unwrap();
+    sender.reserve(&drafts, &replacement.inputs.id).unwrap();
+    assert!(!observer.release_confirmed(&drafts).unwrap());
+    lab.admit(&replacement).unwrap();
+    assert!(observer.release_confirmed(&drafts).unwrap());
+    assert_eq!(observer.request, Some(first));
+
+    // An inconsistent bookmark cannot override the actual admission.
+    journal::open(&lab.home)
+        .unwrap()
+        .execute("UPDATE desktop_session SET request=NULL", [])
+        .unwrap();
+    assert!(!sender.release_confirmed(&drafts).unwrap());
 }
 
 #[test]

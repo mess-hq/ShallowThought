@@ -132,6 +132,7 @@ pub(in crate::experiment) struct Review {
     skipped: Option<continuation::Reason>,
     position: Position,
     offline: bool,
+    awaiting_intent: bool,
     rounds: Rounds,
     preparations: Preparations,
     /// A later damaged or unsupported event leaves a readable prefix,
@@ -213,6 +214,7 @@ impl Review {
             rounds: Rounds::default(),
             preparations: Preparations::default(),
             offline: false,
+            awaiting_intent: false,
             problem: None,
         };
 
@@ -232,6 +234,14 @@ impl Review {
     pub(super) fn check_owner(&mut self, home: &Path) -> Result<(), Error> {
         let open = self.pending().is_some() || self.rounds.open() || self.preparations.open();
         self.offline = open && crate::experiment::service::owner_absent(home)?;
+
+        // Keep this hint inside the journal read transaction. After it closes
+        // the owner could commit a review intent and die before we render.
+        self.awaiting_intent = self.current()
+            && self
+                .permit
+                .as_ref()
+                .is_some_and(|p| p.awaiting_intent(home));
         Ok(())
     }
 

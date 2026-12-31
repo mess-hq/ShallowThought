@@ -1,8 +1,6 @@
 //! The same replay that qualifies a methodology assessment for the CLI
 //! supplies the desktop. A missing or late critique never hides the method.
 
-use std::path::Path;
-
 use super::{
     Mark, Position, Proposal, Review,
     method::{Assessment, Outcome, Severity},
@@ -10,7 +8,7 @@ use super::{
 use crate::experiment::planning::desktop::{Phase, Plan, Section};
 
 impl Review {
-    pub(in crate::experiment::planning) fn reading(&self, home: &Path) -> (Phase, String, Plan) {
+    pub(in crate::experiment::planning) fn reading(&self) -> (Phase, String, Plan) {
         let mut plan = project(&self.latest().plan, self.number());
 
         if self.problem.is_some() || matches!(self.position, Position::Unknown(_)) {
@@ -33,7 +31,7 @@ impl Review {
                 Outcome::Clarification => (Phase::Clarification, assessment.question.clone()),
             }
         } else {
-            self.missing_review(home)
+            self.missing_review()
         };
 
         if !self.current() {
@@ -45,9 +43,9 @@ impl Review {
         (phase, detail, plan)
     }
 
-    fn missing_review(&self, home: &Path) -> (Phase, String) {
+    fn missing_review(&self) -> (Phase, String) {
         let Some(turn) = self.methodology(self.number()) else {
-            return self.before_review(home);
+            return self.before_review();
         };
 
         match (turn.mark, &turn.completion) {
@@ -85,17 +83,12 @@ impl Review {
 
     // Saving the plan and admitting its conditional review are separate
     // commits. Never imply a call in the gap between them.
-    fn before_review(&self, home: &Path) -> (Phase, String) {
+    fn before_review(&self) -> (Phase, String) {
         if let Some(reason) = self.skipped {
             return unavailable(reason.describe());
         }
 
-        if self.current()
-            && self
-                .permit
-                .as_ref()
-                .is_some_and(|p| p.awaiting_intent(home))
-        {
+        if self.awaiting_intent {
             return (Phase::PlanSaved, "Waiting for a review record.".into());
         }
 

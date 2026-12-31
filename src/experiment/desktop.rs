@@ -117,10 +117,15 @@ impl Desktop {
         let reading = History::by_id(&self.home, id)
             .ok()
             .filter(|history| history.draft() == cursor.draft.id)
-            .and_then(|history| history.reading(&self.home).ok())
-            .unwrap_or_else(|| Reading::unconfirmed(id, &cursor.text));
+            .and_then(|history| history.reading().ok());
 
-        Some(reading)
+        Some(match reading {
+            Some(reading) => reading,
+            None if matches!(cursor.release_confirmed(&self.drafts), Ok(true)) => {
+                Reading::refused(id, &cursor.text)
+            }
+            None => Reading::unconfirmed(id, &cursor.text),
+        })
     }
 
     fn at(home: PathBuf) -> Result<Self, Error> {

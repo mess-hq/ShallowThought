@@ -121,6 +121,27 @@ impl Cursor {
         Ok(())
     }
 
+    /// Another window may have observed the reservation before the sender
+    /// received a refusal. A missing receipt alone never proves a refusal.
+    pub fn release_confirmed(&self, drafts: &Drafts) -> Result<bool, Error> {
+        let id = self.request.as_deref().ok_or_else(conflict)?;
+        let mut db = drafts.history()?.ok_or_else(conflict)?;
+        let tx = db.transaction()?;
+        let saved = Self::read(&tx)?.ok_or_else(conflict)?;
+
+        if saved.draft.id != self.draft.id
+            || saved.draft.revision < self.draft.revision
+            || saved.request == self.request
+        {
+            return Ok(false);
+        }
+
+        // Never follow a replacement request. Require a cleared bookmark
+        // or a replacement verified in the same snapshot as the journal.
+        let first = planning::first_request(&tx, &self.draft.id)?;
+        Ok(first.as_deref() != Some(id) && (saved.request.is_none() || saved.request == first))
+    }
+
     pub fn verify(&self, drafts: &Drafts) -> Result<(), Error> {
         if self.request.is_some() {
             return Err(conflict());

@@ -1,11 +1,12 @@
 """Opt-in native window exercise. Every process uses the disposable environment."""
 
 import argparse
+import fcntl
 import json
 import os
 import sqlite3
 import subprocess
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 from ledger import bookmark, no_start, rows, verify, verify_disclosure
@@ -236,6 +237,33 @@ def stale():
     print("A competing window blocked the old offer.")
 
 
+def refused_observer():
+    with offline() as lab, Window(lab) as sender, ExitStack() as windows:
+        sender.type(QUESTION)
+        sender.ready()
+        # Hold discovery between the durable reservation and owner admission.
+        home = os.open(lab.home, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(home, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            sender.send("click id:start")
+            until(lambda: bookmark(lab))
+            observer = windows.enter_context(Window(lab))
+            observer.phase("Delivery unknown")
+            lab.configure(seconds=65)
+        finally:
+            os.close(home)
+
+        until(lambda: sender.element("notice"))
+        assert "65 s" in sender.element("budget")["label"]
+        assert bookmark(lab) is None
+        until(lambda: observer.element("phase").get("label") == "Not started", timeout=10)
+        assert "not admitted" in observer.element("explanation")["label"]
+        assert not observer.element("start")
+        assert not rows(lab.db, "SELECT id FROM proposals")
+        assert lab.launched() == 0
+    print("A second window recognized the refused request without following a new offer.")
+
+
 def pending_save():
     with offline() as lab, Window(lab) as w:
         w.type("First")
@@ -404,6 +432,7 @@ if __name__ == "__main__":
     changed_scope()
     invisible_formatting()
     stale()
+    refused_observer()
     pending_save()
     write_failure()
     other_outcomes()
