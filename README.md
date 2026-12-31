@@ -48,6 +48,13 @@ next. The worker's words are quoted. The cause stays open. The
 [two-provider rehearsal](examples/cache-challenge/README.md#compare-both-providers)
 checks the same decisions through both native protocols without a live call.
 
+When two rules still fit, [let a director change course](examples/cache-challenge/adaptive.md).
+Opt into `adaptive-v1` to test surviving predictions, request a fresh
+rival or stop early. Review the limits once, detach and return to
+`tho status`. Read the same decisions offline with `tho verify`. The
+cache walkthrough compares five candidates against both the existing
+challenge policy and a fixed schedule.
+
 From a supported, approved plan you can [correct an evaluator, review
 tested bytes and supervise one separately authorized comparison](docs/questions.md#review-and-correct-an-evaluator).
 For [Sweep #92](examples/sweep-92/poll/), the owner can compare stock
@@ -512,7 +519,8 @@ ordinary supplied candidates, v3 for scripted workers, v4 for Codex, v5 for
 Claude Code and v6 for fixed predictions. Codex research uses v7 for
 one proposal, v8 for the [optional challenge](docs/investigations.md#challenge-the-survivor)
 and v9 when the challenge also enables `synthesis = "brief-v1"`.
-Claude Code uses [v10 for all three research modes](docs/providers.md#investigation-records-and-recovery).
+Claude Code uses [v10 for those three modes](docs/providers.md#investigation-records-and-recovery).
+Both runtimes use v11 for [adaptive direction](docs/investigations.md#let-a-director-change-course).
 A waiting foreground client exits 1 with an unresolved result at a live
 worker's review pause.
 
@@ -800,7 +808,7 @@ is generated from this evidence. `record.sha256` checks the record itself.
 These checks can detect damage. They cannot identify who supplied the code.
 
 Use `tho verify BUNDLE` to check the record, captures, verdict and exact
-saved report without launching tools. For investigations (v6–v10) the
+saved report without launching tools. For investigations (v6–v11) the
 default text now leads with the finding. A candidate can fail even when
 research is complete and the evidence verifies. The
 [guide to reading a result](docs/investigations.md#read-a-verified-result)
@@ -808,7 +816,7 @@ explains what each status means.
 
 | Command | What you get |
 | --- | --- |
-| `tho verify BUNDLE` | The question, verdict, decisive checks, stop reason, uncertainty and worker totals. |
+| `tho verify BUNDLE` | The question, verdict, decisive checks, stop reason, uncertainty and attempt totals. |
 | `tho verify BUNDLE --details` | The same conclusion followed by citations, claims, predictions, scores, observations and attempts. |
 | `tho verify BUNDLE --verbose` | The previous text output, including the verification header and full audit report. |
 | `tho verify BUNDLE --json` | The unchanged checked record. Use this for automation. |

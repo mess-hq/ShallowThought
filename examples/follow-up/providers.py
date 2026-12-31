@@ -129,7 +129,9 @@ def views(binary, destination, env, status, log):
         require(evidence.get(key) == status.get(key), f"{key} changed on publication")
     runtime = record["plan"]["effective"]["investigation"]["research"]["runtime"]
     version = 9 if "synthesis" in status else (8 if "turns" in status else 7)
-    if runtime["runtime"] == "claude":
+    if record["plan"]["effective"]["investigation"]["research"]["public"].get("policy") == "adaptive-v1":
+        version = 11
+    elif runtime["runtime"] == "claude":
         version = 10
     require(runtime == status["research_runtime"] and record["version"] == version
             and record == json.loads(before["record.json"]), "changed evidence or runtime")
@@ -185,9 +187,10 @@ def identities(record):
     turns = e.get("turns", [e["research"]] if e.get("research") else [])
     previous = None
     for i, turn in enumerate(turns):
-        parent = local[2 + 2 * i]
         request = turn["request"]
-        observed = digest(finding["observations"][i])
+        index = len(request["history"]["observations"]) if record["version"] == 11 else i
+        parent = local[2 + 2 * index]
+        observed = digest(finding["observations"][index])
         require(turn["id"] not in ids and turn["parent_observation_sha256"] == observed and
                 parent["started_unix_ms"] <= turn["started_unix_ms"] < end and
                 request["remaining_ms"] == end - turn["started_unix_ms"], "wrong worker parent")
@@ -199,10 +202,12 @@ def identities(record):
             require(turn["parent_attempt_id"] == parent["id"]
                     and turn.get("previous_response_id") == previous, "broken turn chain")
             identity = [identity, previous]
+            if record["version"] == 11:
+                identity.append(turn["charge"])
         require(turn["request_id"] == digest(identity), "wrong research identity")
         previous = response(turn, "research", end)
-        if i * 2 + 3 < len(local):
-            require(turn["completion"]["finished_unix_ms"] <= local[i * 2 + 3]["started_unix_ms"],
+        if index * 2 + 3 < len(local):
+            require(turn["completion"]["finished_unix_ms"] <= local[index * 2 + 3]["started_unix_ms"],
                     "local check preceded worker settlement")
 
     if "synthesis" in e:

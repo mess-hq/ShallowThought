@@ -261,7 +261,7 @@ before sharing. Checksums detect damage and cannot establish authorship.
 ## Read a verified result
 
 Copy just the bundle and run `tho verify BUNDLE`. For investigation records
-(v6–v10), the default text starts with the question and the result.
+(v6–v11), the default text starts with the question and the result.
 The [offline cache example](../examples/cache-challenge/README.md#read-the-planted-result)
 shows how a check that **matched** the reference ruled out a worker's
 explanation while the original rejection stood.
@@ -277,7 +277,7 @@ explanation while the original rejection stood.
   [Failure and replay rules](#challenge-the-survivor) depend on which
   observations were already established.
 - **Evidence** means the saved files agree. Verification reconstructs every
-  choice, checks worker requests and replies where present, and compares
+  choice, checks worker and director handoffs where present, and compares
   the original `report.txt` byte for byte. It cannot authenticate the
   source. It runs no saved code and needs no daemon or project.
 
@@ -294,13 +294,13 @@ even if a check started.
 
 Supplied predictions (v6) can be tested by the first observation. The
 summary shows what that check ruled out along with any mismatch. A worker
-claim (v7–v10) can only be tested by a later observation with unchanged
+claim (v7–v11) can only be tested by a later observation with unchanged
 input. A frozen choice alone tests nothing. The summary counts each
 tested explanation once. A surviving prediction establishes consistency
 on those checks. The cause remains open.
 
-Worker time adds elapsed milliseconds across attempts, including failed
-attempts. It excludes local checks and time between turns. Token totals
+Provider time adds elapsed milliseconds across worker and director
+attempts, including failed attempts. It excludes local checks and time between turns. Token totals
 use reported input and output counts. Cached input and reasoning output
 are already included. If only some attempts report usage, the summary
 labels that coverage. Actual billed cost remains unknown.
@@ -413,7 +413,7 @@ downtime. An unconfirmed launch blocks further attempts and the slot.
 JSON readers disagree about which value of a repeated key counts. Each
 prediction, finding and `input_sha256` map must therefore name a key once.
 Verification, replay and recovery refuse a repeat, even with an equal value
-or a different escape spelling. The `input_sha256` rule covers v1–v10 records.
+or a different escape spelling. The `input_sha256` rule covers v1–v11 records.
 `tho` has never written a repeated key, so its own records are unaffected.
 
 Copy just the bundle and run `tho verify BUNDLE --json`. This checks the
@@ -525,6 +525,7 @@ Use `tho status RUN_ID --json` to inspect `research.request`, the completion
 and `finding`. The record places these under `investigation`. Codex retains
 v7, v8 and v9 for single, challenge and brief campaigns respectively.
 Claude Code uses [v10 for all three](providers.md#investigation-records-and-recovery).
+Both runtimes use v11 for [adaptive direction](#let-a-director-change-course).
 Status includes `research_runtime`. A settled checked turn records whether
 the login check failed, delivery was withheld or the model started. An
 authentication error from a started model still counts as a model call.
@@ -648,6 +649,77 @@ original `--environment FILE`. The deadline never resets. An uncertain intent bl
 after expiry. Verification reconstructs each turn from earlier evidence
 without a worker. Trusted replay uses the recorded pairs in order and
 stops on the first disagreement.
+
+## Let a director change course
+
+For the [adaptive cache walkthrough](../examples/cache-challenge/adaptive.md),
+change just `policy` in the research table to `"adaptive-v1"`. Keep
+the public requirements and framing. This mode needs a supplied candidate,
+an eligible research runtime and a new plan approval. It rejects
+`brief-v1`, supplied prediction tables, custom actions and extra turn
+allowances at preview. Omitting the new policy preserves earlier plans.
+
+Read `tho plan CAMPAIGN` and its JSON `authorization` before consenting.
+The plan binds the runtime, disclosure, inputs, selector, v3 instructions
+and both response schemas. The initial `--approve-plan ID` grants local
+execution on the reviewed inputs. `--allow-provider PROVIDER` must match
+the reviewed environment. One slot and a single deadline of at most
+300 seconds include pauses and downtime. Cleanup can finish later.
+At most four distinct
+probes include the incident. The two worker attempts include the initial
+proposal. There are two separate director attempts. The same read-only
+runtime starts a fresh process for each turn. Its private preflight, if
+required, counts separately. An intent spends the role's allowance even
+when the process fails or delivery is uncertain. No application retry,
+model substitution or billing cap applies.
+
+The owner follows the proposal and first test rules above. After each
+later usable check it rebuilds the surviving frozen rows over unused
+inputs. Only when another step is feasible can the director propose
+one of the offered actions.
+
+| Action | Owner decision |
+| --- | --- |
+| `test_existing` | With multiple surviving rows that disagree, minimize the largest group and break ties by lowest ID. Commit the predictions and input without a worker. |
+| `ask_rival` | With one survivor, a worker attempt and a test left, freeze the incumbent and ask a fresh worker for a single new row or a reasoned abstention. Only a distinct complete row can earn a test. |
+| `stop` | Record a cited reason even when more work was available. Dispatch nothing else. |
+
+Director stdin carries the public question, rules, checked prefix,
+contradictions, unused input bytes, remaining time and allowances,
+`history.menu.survivors` and `history.menu.available_actions`. It
+omits worker prose, transcripts, private identifiers, code and future
+answers. A rival worker gets the incumbent claim and projected row.
+The director's rationale stays out of the next request. The
+[director reply](../src/experiment/investigation/research/director.schema.json)
+must echo `history.parent` and cite every checked observation using the
+same first-difference rule as the [worker](../src/experiment/investigation/research/challenge.schema.json).
+A single-line reason takes 1–256 visible UTF-8 bytes. The owner treats
+it as quoted data. It cannot specify a probe or grant permission.
+Requests are limited to 96 KiB, worker replies to 32 KiB and director
+replies to 4 KiB. Before offering `ask_rival`, the owner checks that
+both requests fit, including the worker's copy of the incumbent claim.
+An oversized handoff records `request_limit` before a new intent.
+
+A v11 record preserves the public request, private linkage digests,
+role and attempt number in `investigation.turns`. Match accepted
+`completion.response_id` values with `finding.decisions`. Only entries
+with a selection authorize a local pair. A director asking for a rival
+and the subsequent worker share a candidate observation. The worker
+also links to that director's response. A new claim receives credit
+only for a later verified check. A later match can refute it while
+the original rejection stands. `finding.stop_reason` distinguishes
+an intentional stop from exhausted limits, failed turns, abstention
+and lack of another usable test.
+
+The same [recovery rules](#challenge-the-survivor) apply to both roles.
+Resume an already selected local pair with `--trust-local`. Renew both
+permissions for an unstarted director or rival. A failed provider after
+a tested selection leaves research incomplete and the rejection replayable.
+An invalid reply, expiry or cancellation leaves the run unresolved
+with the supported candidate rejection visible separately. An unsettled
+intent holds the slot. `verify` checks the entire order, role charges,
+citations and minimax choices from the saved bytes. Only explicit
+`replay --trust-local` reruns local checks. Neither path launches a provider.
 
 ## Explain the finding
 

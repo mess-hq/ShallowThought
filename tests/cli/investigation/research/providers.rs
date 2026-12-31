@@ -16,6 +16,7 @@ fn validate_and_plan_show_the_exact_grants_for_each_mode_without_children() {
     for (extra, calls, version) in [
         ("", 1, 7),
         ("policy='challenge-v1'", 3, 8),
+        ("policy='adaptive-v1'", 4, 11),
         ("policy='challenge-v1'\nsynthesis='brief-v1'", 4, 9),
     ] {
         fs::write(&campaign, format!("{CAMPAIGN}\n{extra}")).unwrap();
@@ -46,7 +47,11 @@ fn validate_and_plan_show_the_exact_grants_for_each_mode_without_children() {
             assert_eq!(checked["budget_seconds"], 300);
             assert_eq!(
                 auth["record_version"],
-                if checks == 0 { version } else { 10 }
+                if checks == 0 || version == 11 {
+                    version
+                } else {
+                    10
+                }
             );
             assert_eq!(auth["runtime"], policy["runtime"]);
             assert_eq!(auth["runtime"]["runtime"], provider);

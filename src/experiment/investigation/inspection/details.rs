@@ -86,10 +86,7 @@ fn hypotheses(lines: &mut Vec<String>, history: &History<'_>) {
         }
     }
 
-    let proposals = finding
-        .proposal
-        .iter()
-        .chain(finding.decisions.iter().map(|d| &d.proposal));
+    let proposals = finding.proposals();
     for proposal in proposals {
         if !proposal.abstention.is_empty() {
             lines.push(format!("\nWorker abstention {:?}", proposal.abstention));

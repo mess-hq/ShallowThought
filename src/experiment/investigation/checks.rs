@@ -78,25 +78,29 @@ pub(in crate::experiment) fn assess_probes<'a>(
 
         finding.record(spec, contract, mode, row)?;
 
-        if finding.pending_research.is_some()
-            && spec.challenges()
-            && !Request::fits(spec, contract, &finding)?
-        {
-            finding.pending_research = None;
-            finding.stop_reason = Some(Stop::RequestLimit);
-            return Ok((
-                Err(Failure::Research(
-                    "public request exceeds the byte limit".into(),
-                )),
-                finding,
-            ));
-        }
+        // A committed request for a rival opens a worker handoff before
+        // another local pair. An outstanding intent always ends the prefix.
+        while finding.pending_research.is_some() {
+            if spec.challenges() && !Request::fits(spec, contract, &finding)? {
+                finding.pending_research = None;
+                finding.stop_reason = Some(Stop::RequestLimit);
+                return Ok((
+                    Err(Failure::Research(
+                        "public request exceeds the byte limit".into(),
+                    )),
+                    finding,
+                ));
+            }
 
-        if finding.pending_research.is_some()
-            && let Some(turn) = turns.next()
-            && let Some(failure) = finding.admit(spec, contract, turn)?
-        {
-            return Ok((Err(failure), finding));
+            let Some(turn) = turns.next() else { break };
+
+            if let Some(failure) = finding.admit(spec, contract, turn)? {
+                return Ok((Err(failure), finding));
+            }
+
+            if turn.1.completion.is_none() {
+                break;
+            }
         }
 
         if finding.pending_research.is_some() || finding.stop_reason.is_some() {

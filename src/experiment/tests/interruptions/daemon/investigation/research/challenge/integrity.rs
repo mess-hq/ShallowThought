@@ -228,7 +228,7 @@ fn a_failed_first_worker_still_leaves_the_question_unresolved() {
     f.calls(&CALLS[..4]);
 }
 
-fn replace_completion(turn: &mut Value, edit: impl FnOnce(&mut Completion)) -> String {
+pub(super) fn replace_completion(turn: &mut Value, edit: impl FnOnce(&mut Completion)) -> String {
     let mut attempt: Attempt = serde_json::from_value(turn.clone()).unwrap();
     let mut done = attempt.completion.take().unwrap();
     edit(&mut done);
@@ -246,7 +246,13 @@ fn replace_completion(turn: &mut Value, edit: impl FnOnce(&mut Completion)) -> S
     fresh.response_id
 }
 
-fn reject_with_report(f: &Fixture, review: &Review, base: &Saved, record: &Value, expected: &str) {
+pub(super) fn reject_with_report(
+    f: &Fixture,
+    review: &Review,
+    base: &Saved,
+    record: &Value,
+    expected: &str,
+) {
     let edited = serde_json::from_value(record.clone()).unwrap();
     let report = review.report(&base.experiment, &edited).unwrap();
     f.replace_record(record);

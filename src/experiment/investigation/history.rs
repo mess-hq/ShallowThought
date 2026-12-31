@@ -32,10 +32,7 @@ impl<'a> History<'a> {
             hypotheses.insert(id, Hypothesis::default());
         }
 
-        let proposals = finding
-            .proposal
-            .iter()
-            .chain(finding.decisions.iter().map(|d| &d.proposal));
+        let proposals = finding.proposals();
 
         for item in proposals.flat_map(|p| &p.explanations) {
             hypotheses.entry(&item.id).or_default().claim = Some(&item.explanation);

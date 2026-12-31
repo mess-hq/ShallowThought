@@ -513,7 +513,12 @@ impl Owner {
                     environment,
                     ..
                 } => {
-                    let grant = ResearchGrant::bind(&environment, &launch, &path)?;
+                    let plan_id = store
+                        .journal
+                        .approved_plan_id
+                        .as_deref()
+                        .ok_or(Error::PlanApproval)?;
+                    let grant = ResearchGrant::bind(&environment, &launch, &path, plan_id)?;
                     grant.authorize(
                         store.journal.plan.as_ref(),
                         store.journal.research_binding_sha256.as_deref(),

@@ -110,6 +110,7 @@ struct Selection {
 struct Generation {
     /// Authorize one generation or the reviewed research turns (up to three with challenge-v1).
     /// An approved brief-v1 plan also permits one final read-only interpretation.
+    /// An adaptive-v1 grant covers up to two worker and two director attempts.
     #[arg(long, value_enum)]
     allow_provider: Option<Provider>,
     /// Legacy Codex generation alias. Research requires a named --allow-provider grant.
@@ -193,7 +194,8 @@ enum Command {
     /// Preview a named campaign without running any code.
     ///
     /// With challenge-v1, synthesis = "brief-v1" adds one optional final
-    /// interpretation. Review the disclosure and limits before approving.
+    /// interpretation. With adaptive-v1, a director can propose testing surviving
+    /// predictions, requesting one rival or stopping. Review both roles and limits.
     Plan {
         campaign: String,
         #[command(flatten)]
@@ -276,6 +278,8 @@ enum Command {
     ///
     /// After research finishes, --trust-local alone publishes without an unstarted
     /// brief. Add --allow-provider <PROVIDER> with the matching environment to request it.
+    /// In adaptive-v1 a committed pair needs local trust alone. Renew both grants
+    /// at an unstarted director or worker turn.
     Resume {
         /// Allow the frozen code to execute with your local permissions.
         #[arg(
@@ -304,11 +308,12 @@ enum Command {
         run_id: String,
         attempt_id: String,
     },
-    /// Check saved evidence without execution. Summarize investigations (v6–v10).
+    /// Check saved evidence without execution. Summarize investigations (v6–v11).
     ///
     /// Fixed experiments (v1–v5) keep their audit report in all text views.
     /// Success means the saved evidence checks out, even for a rejection
     /// or an unresolved run. Choose at most one output option.
+    /// Adaptive-v1 reconstructs the director actions, worker predictions and owner checks.
     /// A saved brief-v1 answer is worker interpretation. Verification checks
     /// its citations. The cause remains unconfirmed. No view contacts a provider.
     Verify {

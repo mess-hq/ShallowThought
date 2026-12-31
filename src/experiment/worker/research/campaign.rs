@@ -77,9 +77,18 @@ impl ReadOnlyWorker<'_> {
             .ok_or_else(|| Error::Invalid("missing research runtime".into()))?
             .model
             .to_owned();
-        let workspace = self
-            .prepare(self.deadline, policy.terms().schema)
-            .map_err(|_| Error::Invalid("research workspace unavailable".into()))?;
+
+        // Older policies stage before admission. An adaptive attempt
+        // spends its role allowance even if staging subsequently fails.
+        let staged = if policy.adaptive() {
+            None
+        } else {
+            Some(
+                self.prepare(self.deadline, policy.terms().schema)
+                    .map_err(|_| Error::Invalid("research workspace unavailable".into()))?,
+            )
+        };
+
         let attempt = guard.begin_research(self.owner, &self.grant.approved)?;
         let started = Instant::now();
         #[cfg(test)]
@@ -94,7 +103,9 @@ impl ReadOnlyWorker<'_> {
         let (reply, delivery) = self.dispatch(
             guard,
             Turn::Research(&attempt),
-            Ok(workspace),
+            staged
+                .map(Ok)
+                .unwrap_or_else(|| self.prepare(self.deadline, attempt.request.schema())),
             &model,
             self.deadline,
         )?;
@@ -195,7 +206,9 @@ impl ReadOnlyWorker<'_> {
         let child = workspace.and_then(|workspace| {
             self.release(&guard, &turn, end).map_err(status)?;
             match turn {
-                Turn::Research(a) => workspace.start(&a.request),
+                Turn::Research(a) => workspace.start_guarded(&a.request, || {
+                    self.release(&guard, &turn, end).map_err(status)
+                }),
                 Turn::Synthesis(_, request) => workspace.start(request),
             }
         });
@@ -218,17 +231,14 @@ impl ReadOnlyWorker<'_> {
             Ok(guard)
         })?;
 
-        let delivery = self
-            .grant
-            .binding()
-            .map(|_| match reply.preflight_confirmed {
-                None => Delivery::CheckNotStarted,
-                Some(false) => Delivery::LoginUnconfirmed,
-                Some(true) if reply.message == Err(FailureKind::Launch) => {
-                    denied.unwrap_or(Delivery::ModelNotStarted)
-                }
-                Some(true) => Delivery::ModelStarted,
-            });
+        let delivery = self.grant.checked.then(|| match reply.preflight_confirmed {
+            None => Delivery::CheckNotStarted,
+            Some(false) => Delivery::LoginUnconfirmed,
+            Some(true) if reply.message == Err(FailureKind::Launch) => {
+                denied.unwrap_or(Delivery::ModelNotStarted)
+            }
+            Some(true) => Delivery::ModelStarted,
+        });
 
         Ok((reply, delivery))
     }

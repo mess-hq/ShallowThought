@@ -3,14 +3,19 @@
 
 mod attempt;
 mod delivery;
+mod director;
 mod format;
 mod proposal;
+mod reply;
 mod request;
 
-pub(in crate::experiment) use attempt::{Attempt, Completion, Context, Disposition, FailureKind};
+pub(in crate::experiment) use attempt::{Attempt, Completion, Context};
 pub(in crate::experiment) use delivery::Delivery;
-pub(in crate::experiment) use format::{Format, PORTABLE};
+pub(super) use director::{Action, Direction, Menu};
+pub(in crate::experiment) use format::{ADAPTIVE, Format, PORTABLE};
 pub(in crate::experiment) use proposal::Proposal;
+pub(super) use reply::Reply;
+pub(in crate::experiment) use reply::{Disposition, FailureKind};
 pub(super) use request::difference;
 pub(in crate::experiment) use request::{Request, Stage};
 
@@ -55,10 +60,35 @@ const DISCLOSURE: &str = "question, public requirements and framing, first probe
 const CHALLENGE_DISCLOSURE: &str = "question, public requirements and framing, verified observations including matches, unused probe IDs and inputs, surviving claim and predictions, eliminated IDs with contradiction witnesses, remaining limits, instructions and response schema";
 const CONDITIONS: &str = "Propose after a verified mismatch with unchanged input. Challenge only a sole survivor of the first follow-up. Stop if it survives. If contradicted, reopen once with one rival or two new explanations if both failed. Each fresh worker may abstain. Test only a separating unused input. Stop after the reopened test or when inputs run out.";
 
+const SINGLE: Terms = Terms {
+    steps: &Step::INVESTIGATION,
+    request_domain: "tho.research.request.v1",
+    instructions: request::INSTRUCTIONS,
+    schema: proposal::SCHEMA,
+    wire_version: 1,
+    disclosure: DISCLOSURE,
+    max_attempts: 1,
+    max_probes: 2,
+    max_request: MAX_REQUEST,
+};
+
+const CHALLENGE: Terms = Terms {
+    steps: &Step::CHALLENGE,
+    request_domain: "tho.research.request.v2",
+    instructions: request::CHALLENGE_INSTRUCTIONS,
+    schema: proposal::CHALLENGE_SCHEMA,
+    wire_version: 2,
+    disclosure: CHALLENGE_DISCLOSURE,
+    max_attempts: MAX_TURNS,
+    max_probes: MAX_TURNS + 1,
+    max_request: MAX_REQUEST,
+};
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum Mode {
     ChallengeV1,
+    AdaptiveV1,
 }
 
 // The formats and ceilings one policy fixes. Every site that picks a
@@ -72,38 +102,7 @@ pub(in crate::experiment) struct Terms {
     disclosure: &'static str,
     max_attempts: usize,
     max_probes: usize,
-}
-
-const SINGLE: Terms = Terms {
-    steps: &Step::INVESTIGATION,
-    request_domain: "tho.research.request.v1",
-    instructions: request::INSTRUCTIONS,
-    schema: proposal::SCHEMA,
-    wire_version: 1,
-    disclosure: DISCLOSURE,
-    max_attempts: 1,
-    max_probes: 2,
-};
-
-const CHALLENGE: Terms = Terms {
-    steps: &Step::CHALLENGE,
-    request_domain: "tho.research.request.v2",
-    instructions: request::CHALLENGE_INSTRUCTIONS,
-    schema: proposal::CHALLENGE_SCHEMA,
-    wire_version: 2,
-    disclosure: CHALLENGE_DISCLOSURE,
-    max_attempts: MAX_TURNS,
-    max_probes: MAX_TURNS + 1,
-};
-
-impl Public {
-    // Exhaustive on purpose. A second mode cannot inherit these by default.
-    fn terms(&self) -> &'static Terms {
-        match self.policy {
-            None => &SINGLE,
-            Some(Mode::ChallengeV1) => &CHALLENGE,
-        }
-    }
+    max_request: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -115,6 +114,17 @@ pub(in crate::experiment) struct Public {
     synthesis: Option<synthesis::Mode>,
     pub(super) requirements: String,
     pub(super) framing: String,
+}
+
+impl Public {
+    // Exhaustive on purpose. A second mode cannot inherit these by default.
+    fn terms(&self) -> &'static Terms {
+        match self.policy {
+            None => &SINGLE,
+            Some(Mode::ChallengeV1) => &CHALLENGE,
+            Some(Mode::AdaptiveV1) => &director::ADAPTIVE,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -136,6 +146,8 @@ pub(in crate::experiment) struct Policy {
     max_prose_bytes: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub synthesis: Option<synthesis::Terms>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    director: Option<director::Terms>,
 }
 
 impl Policy {
@@ -157,6 +169,7 @@ impl Policy {
             .map(|mode| synthesis::Terms::new(mode, format.version));
 
         Ok(Self {
+            director: format.adaptive().then(director::Terms::new),
             public,
             runtime: runtime.clone(),
             disclosure: terms.disclosure.into(),
@@ -166,7 +179,7 @@ impl Policy {
             schema_sha256: digest(terms.schema.as_bytes()),
             max_attempts: terms.max_attempts,
             max_probes: terms.max_probes,
-            max_request_bytes: MAX_REQUEST,
+            max_request_bytes: terms.max_request,
             max_reply_bytes: MAX_REPLY,
             max_explanations: COUNT_LIMIT,
             max_prediction_bytes: SAMPLE_LIMIT,
@@ -177,6 +190,19 @@ impl Policy {
 
     pub fn terms(&self) -> &'static Terms {
         self.public.terms()
+    }
+
+    pub fn adaptive(&self) -> bool {
+        self.public.policy == Some(Mode::AdaptiveV1)
+    }
+
+    pub fn requires_binding(&self) -> bool {
+        self.adaptive()
+            || self
+                .runtime
+                .policy()
+                .and_then(worker::Policy::check)
+                .is_some()
     }
 
     // Whether the owner keeps a chain of turns and decisions.
@@ -251,6 +277,10 @@ impl Policy {
             "deadline": "one original deadline including downtime",
         });
 
+        if let Some(terms) = &self.director {
+            terms.disclose(&mut summary);
+        }
+
         if let Some(terms) = &self.synthesis {
             summary["synthesis"] = serde_json::json!(terms);
         }
@@ -259,7 +289,13 @@ impl Policy {
     }
 
     pub fn preview(&self) -> Vec<String> {
-        let (conditions, attempts, phase) = if self.challenges() {
+        let (conditions, attempts, phase) = if let Some(terms) = &self.director {
+            (
+                format!("adaptive-v1. {}", terms.conditions),
+                terms.limits(),
+                "initial ",
+            )
+        } else if self.challenges() {
             (
                 format!("challenge-v1. {CONDITIONS}"),
                 format!("At most {} sequential turns", self.max_attempts),
@@ -279,7 +315,8 @@ impl Policy {
             format!("Sends        {}", self.disclosure),
             format!("Research     {conditions}"),
             format!(
-                "Limits       {attempts}, {MAX_REQUEST} request bytes, {MAX_REPLY} reply bytes, {LIMIT} bytes per stream"
+                "Limits       {attempts}, {} request bytes, {MAX_REPLY} reply bytes, {LIMIT} bytes per stream",
+                self.max_request_bytes
             ),
             format!(
                 "Response     v{} abstention or 2–{COUNT_LIMIT} {phase}explanations with citations, prose up to {MAX_PROSE} bytes and exact predictions up to {SAMPLE_LIMIT} bytes each",
@@ -290,6 +327,14 @@ impl Policy {
                 self.grant()
             ),
         ];
+
+        if let Some(terms) = &self.director {
+            lines.push(terms.preview());
+            lines.push(format!(
+                "Worker       Instructions {}\n             Schema {}",
+                self.instructions_sha256, self.schema_sha256
+            ));
+        }
 
         let (calls, checks) = self.calls();
         lines.push(format!("Checks       One version check and at most {} distinct probes including the incident. One deadline includes downtime.", self.max_probes));
