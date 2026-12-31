@@ -30,6 +30,7 @@ pub struct Disclosure {
     pub planner: Agent,
     pub reviewer: Agent,
     pub question: String,
+    pub escaped_question: Option<String>,
     pub brief: String,
     pub planner_instructions: String,
     pub review_instructions: &'static str,
@@ -60,6 +61,7 @@ impl Preview {
         }
 
         let planner = Request::new(Role::Propose, &i.brief, &i.inventory, &[]);
+        let visible = crate::experiment::escape::displayed(brief.question());
         Ok(Disclosure {
             id: i.id.clone(),
             revision: i.revision,
@@ -69,6 +71,7 @@ impl Preview {
             planner: self.agent(&i.profile, &i.runtime)?,
             reviewer: self.agent(&reviewer.profile, &reviewer.runtime)?,
             question: brief.question().into(),
+            escaped_question: (visible != brief.question()).then_some(visible),
             brief: i.brief.clone(),
             planner_input: serde_json::to_string(&planner)?,
             planner_instructions: planner.instructions,
@@ -155,11 +158,18 @@ pub struct Reading {
 
 impl Reading {
     pub(in crate::experiment) fn unconfirmed(id: &str, text: &str) -> Self {
+        let mut detail = String::from("The saved request could not be verified.");
+
+        if text.is_empty() {
+            detail.push_str(" The original question is unavailable.");
+        }
+
+        detail.push_str(" It may have reached a provider and incurred charges. Preserve the private history. Do not retry.");
         Self {
             id: id.into(),
             question: text.into(),
             phase: Phase::Unconfirmed,
-            detail: "The saved request could not be verified. It may have reached a provider and incurred charges. Preserve the private history. Do not retry.".into(),
+            detail,
             plan: None,
         }
     }

@@ -156,19 +156,74 @@ def unavailable():
     print("Missing and unusable profiles retained the edit without starting.")
 
 
+def changed_scope():
+    for context, review in (("Extra context", 0), (None, 1)):
+        with offline() as lab:
+            with Window(lab) as w:
+                w.type(QUESTION)
+                w.ready()
+            with closing(sqlite3.connect(lab.db)) as db:
+                db.execute("UPDATE drafts SET revision=revision+1, context=?, review_required=?",
+                           (context, review))
+                db.commit()
+            with Window(lab) as w:
+                assert w.element("save-status")["label"] == "Read only"
+                assert "another client" in w.element("notice")["label"]
+                assert w.element("start")["disabled"]
+                w.send("key backspace")
+                assert w.editor()["value"] == QUESTION
+                w.close()
+            assert rows(lab.db, "SELECT question,context,review_required FROM drafts") == [
+                (QUESTION, context, review)
+            ]
+            no_start(lab)
+    print("Changes to context and review preference left the saved question visible and read-only.")
+
+
+def invisible_formatting():
+    with offline() as lab, Window(lab) as w:
+        w.type("ab")
+        w.ready()
+        w.send("click id:inspect")
+        label = 'label:"Formatting shown as escapes"'
+        assert not w.find(label)
+        w.send("key secondary-a")
+        question = "a\u200bb"
+        w.type(question)
+        w.ready()
+        assert w.find(label)["value"] == r"a\u{200b}b"
+        shown = w.disclosure()
+        w.send("click id:start")
+        w.phase("Question for you")
+        verify(lab, 1, question)
+        assert shown["Exact planner input"].encode() == (lab.login / "1.stdin").read_bytes()
+    print("Inspection exposed invisible formatting and preserved the original planner input.")
+
+
 def stale():
     with offline() as lab, Window(lab) as w:
         w.type(QUESTION)
         w.ready()
         assert "300 s" in w.element("budget")["label"]
         assert "gpt-6.2-sol" in w.element("Reviewer")["label"]
+        w.send("click id:inspect")
+        original = w.find('label:"Request ID"')["value"]
         lab.configure(seconds=65, reviewer="offline-planner")
         w.send("click id:start count=2")
         until(lambda: w.element("notice"))
         assert "65 s" in w.element("budget")["label"]
         assert "offline-planner" in w.element("Reviewer")["label"]
+        replacement = w.find('label:"Request ID"')["value"]
+        assert replacement != original
         no_start(lab)
+        w.send("click id:start")
+        w.phase("Method reviewed")
+        assert verify(lab, 2, seconds=65, reviewer="offline-planner") == replacement
+    print("Changed terms required a fresh activation of the new request.")
 
+    with offline() as lab, Window(lab) as w:
+        w.type(QUESTION)
+        w.ready()
         with Window(lab) as other:
             other.type(" More?")
             other.ready()
@@ -178,7 +233,7 @@ def stale():
         assert w.editor()["value"] == QUESTION
         assert rows(lab.db, "SELECT question FROM drafts") == [(QUESTION + " More?",)]
         no_start(lab)
-    print("Stale settings and a competing window blocked the old offer.")
+    print("A competing window blocked the old offer.")
 
 
 def pending_save():
@@ -346,6 +401,8 @@ if __name__ == "__main__":
     journey(folder, options.show)
     keyboard_scroll()
     unavailable()
+    changed_scope()
+    invisible_formatting()
     stale()
     pending_save()
     write_failure()

@@ -90,6 +90,14 @@ pub enum Error {
     #[error("This draft changed elsewhere. Copy your edit before reopening the saved question.")]
     DraftConflict,
     #[error(
+        "This question now has context or a review preference from another client. The desktop only starts standalone questions. The saved draft is read-only here."
+    )]
+    DraftScopeChanged,
+    #[error(
+        "Another client already requested planning for this draft ({0}). Check that history in tho. This window will not submit another request."
+    )]
+    DraftAlreadyPlanned(String),
+    #[error(
         "ambiguous submission {campaign}. Use ./{campaign} for the file or --project {} for the campaign",
         project.display()
     )]

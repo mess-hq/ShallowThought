@@ -1,6 +1,9 @@
 //! Blocking operations for the window. Only Start can spend an offer.
 //! Moving this client to one background task at a time preserves edit order.
 
+#[cfg(all(test, feature = "native-test"))]
+mod paste;
+
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -15,6 +18,7 @@ pub enum Work {
     Refresh,
 }
 
+#[cfg_attr(test, derive(Default))]
 pub struct Client(Option<Desktop>);
 
 impl Client {
@@ -77,6 +81,7 @@ pub struct Page {
     pub offer: Option<Disclosure>,
     pub notice: Option<String>,
     pub unsaved: bool,
+    pub read_only: bool,
     pub reading: Option<Reading>,
 }
 
@@ -113,6 +118,14 @@ impl Page {
         let (offer, notice) = match desktop.preview() {
             Ok(offer) => (offer, notice.map(|e| format!("Request not started. {e}"))),
             Err(Error::DraftConflict) => return Self::unsaved(text, Error::DraftConflict),
+            Err(error @ (Error::DraftScopeChanged | Error::DraftAlreadyPlanned(_))) => {
+                return Self {
+                    text,
+                    notice: Some(error.to_string()),
+                    read_only: true,
+                    ..Self::default()
+                };
+            }
             Err(Error::EnvironmentRequired) => (None, Some(
                 "No planning profile yet. Add a planner and reviewer in environment.toml to start. You can keep writing here.".into()
             )),
@@ -156,9 +169,6 @@ impl Activation {
         self.0 = None;
     }
 }
-
-#[cfg(all(test, feature = "native-test"))]
-mod paste;
 
 #[cfg(test)]
 mod tests {

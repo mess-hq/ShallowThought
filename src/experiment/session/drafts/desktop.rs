@@ -85,8 +85,8 @@ impl Cursor {
         Self::check(&tx, Some(self))?;
 
         if tx.execute(
-            "UPDATE desktop_session SET request=? WHERE one=1 AND request IS NULL",
-            [id],
+            "UPDATE desktop_session SET request=?,editor=? WHERE one=1 AND request IS NULL",
+            (id, &self.text),
         )? != 1
         {
             return Err(conflict());
@@ -103,10 +103,14 @@ impl Cursor {
         let mut db = drafts.history()?.ok_or_else(conflict)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        if planning::next_request(&tx, &self.draft.id)? != 1
+        let id = self.request.as_deref().ok_or_else(conflict)?;
+
+        // A different first request rules out this reservation. Preserve our
+        // own admission and any reservation whose history cannot be verified.
+        if planning::first_request(&tx, &self.draft.id)?.as_deref() == Some(id)
             || tx.execute(
                 "UPDATE desktop_session SET request=NULL WHERE one=1 AND draft=? AND request=?",
-                (&self.draft.id, &self.request),
+                (&self.draft.id, id),
             )? != 1
         {
             return Err(conflict());
@@ -132,10 +136,16 @@ impl Cursor {
             return Err(conflict());
         }
 
-        if let Some(old) = seen
-            && planning::next_request(db, &old.draft.id)? != 1
-        {
-            return Err(conflict());
+        let Some(old) = seen else {
+            return Ok(());
+        };
+
+        if let Some(id) = planning::first_request(db, &old.draft.id)? {
+            return Err(Error::DraftAlreadyPlanned(id));
+        }
+
+        if old.draft.brief.context().is_some() || old.draft.brief.review_required() {
+            return Err(Error::DraftScopeChanged);
         }
 
         Ok(())
@@ -170,16 +180,19 @@ impl Cursor {
             return Ok(None);
         };
         let draft = read(db, draft_id(&id).ok_or_else(conflict)?)?.ok_or_else(conflict)?;
-        let text = editor
-            .filter(|_| draft.revision == revision)
-            .unwrap_or_else(|| draft.brief.question().to_owned());
+
+        // A later CLI edit must never be described as the text of a
+        // possibly delivered request. A verified receipt has its own brief.
+        let text = match (editor, request.is_some(), draft.revision == revision) {
+            (Some(text), true, _) | (Some(text), _, true) => text,
+            (None, true, false) => String::new(),
+            _ => draft.brief.question().to_owned(),
+        };
 
         if request.is_none()
             && (draft.origin != Origin::Typed
                 || draft.directory.is_some()
                 || draft.directory_id.is_some()
-                || draft.brief.context().is_some()
-                || draft.brief.review_required()
                 || (!text.trim().is_empty() && text.trim() != draft.brief.question()))
         {
             return Err(conflict());

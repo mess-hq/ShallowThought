@@ -155,3 +155,78 @@ fn a_definite_refusal_after_a_concurrent_edit_keeps_the_new_revision() {
     assert_eq!(restored.text(), "Newer");
     assert!(restored.reading().is_none());
 }
+
+#[test]
+fn an_unconfirmed_request_never_claims_a_later_edit_was_sent() {
+    let root = tempfile::tempdir().unwrap();
+    let mut desktop = open(&root);
+    desktop.edit("First").unwrap();
+    let cursor = desktop.cursor.as_mut().unwrap();
+    let id = format!("proposal-{}", "c".repeat(32));
+    cursor.reserve(&desktop.drafts, &id).unwrap();
+    let local = Local {
+        directory: None,
+        greeting: "intro",
+    };
+    desktop
+        .drafts
+        .save(
+            &cursor.draft,
+            &Brief::new("Second", None, false).unwrap(),
+            &Standing::Absent,
+            &local,
+        )
+        .unwrap()
+        .unwrap();
+    let mut restored = open(&root);
+    let record = restored.reading().unwrap();
+    assert_eq!(record.phase, Phase::Unconfirmed);
+    assert_eq!(record.id, id);
+    assert_eq!(record.question, "First");
+    assert!(restored.preview().is_err());
+    assert!(restored.edit("Another question").is_err());
+    assert!(!restored.home.join("daemon.sock").exists());
+    assert_eq!(
+        desktop
+            .drafts
+            .load(&cursor.draft.id)
+            .unwrap()
+            .brief
+            .question(),
+        "Second"
+    );
+}
+
+#[test]
+fn extended_drafts_remain_visible_without_overwriting_the_other_client() {
+    for (context, review) in [(Some("New context"), false), (None, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let mut desktop = open(&root);
+        desktop.edit("First").unwrap();
+        let original = desktop.cursor.as_ref().unwrap();
+        let local = Local {
+            directory: None,
+            greeting: "intro",
+        };
+        let saved = desktop
+            .drafts
+            .save(
+                &original.draft,
+                &Brief::new("Extended", context, review).unwrap(),
+                &Standing::Absent,
+                &local,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(matches!(desktop.preview(), Err(Error::DraftConflict)));
+        let mut restored = open(&root);
+        assert_eq!(restored.text(), "Extended");
+        assert!(matches!(restored.preview(), Err(Error::DraftScopeChanged)));
+        assert!(matches!(
+            restored.edit("New"),
+            Err(Error::DraftScopeChanged)
+        ));
+        assert_eq!(restored.drafts.load(&saved.id).unwrap(), saved);
+        assert!(!restored.home.join("daemon.sock").exists());
+    }
+}

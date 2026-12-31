@@ -22,6 +22,8 @@ Type this question exactly, including the micro signs.
 
 **Review request** replaces the illustration. Scroll through the frozen
 brief, recipients, instructions, actual planner input and response schemas.
+For questions with invisible formatting, a separate escaped view identifies
+those characters without changing the request.
 At narrow widths the disclosure follows the editor. Escape closes it. Return
 in the question adds a line. Tab and Shift-Tab move among the controls.
 
@@ -51,13 +53,16 @@ database. The desktop bookmark there preserves the editor text separately
 when the canonical brief trims whitespace or the editor has been cleared.
 A cleared editor cannot submit the previous nonempty brief. Changes to the
 same draft by another client block stale writes and starts. Copy unsaved
-text before discarding it.
+text before discarding it. If another client added context, requested review
+or started planning, the saved question reopens read-only here. Use the
+existing `tho` history to inspect that client's work.
 
 The library freezes the planning request with inspection off. A deliberate
 activation consumes that offer and the owner checks admission again. The
-desktop records the request ID before sending. Closing an admitted request
-leaves the owner running. Reopening reads the same journal even without the
-profile or executable. An unconfirmed delivery never triggers a retry.
+desktop records the request ID and original editor text before sending.
+Closing the window after admission leaves the owner running. Reopening reads
+the same journal even without the profile or provider executable. An
+unconfirmed delivery never triggers a retry.
 There is one desktop bookmark per home in this version. Plan decisions,
 corrections, profile editing, attachments and execution are outside this
 window.
@@ -113,8 +118,8 @@ cargo deny --manifest-path desktop/Cargo.toml --config deny.toml --locked \
   -t x86_64-unknown-linux-gnu -t aarch64-unknown-linux-gnu check
 ```
 
-The desktop graph fails the repository license allowlist. The locked graph
-has the following transitive requirements outside the current policy.
+The desktop graph fails the repository license allowlist. The macOS and
+Linux targets above have these transitive requirements outside the policy.
 No exception has been applied. The dependency decision remains with the
 maintainer before merge.
 
@@ -126,6 +131,9 @@ maintainer before merge.
 | Zlib | foldhash, slotmap |
 | ISC | libloading |
 | CC0-1.0 | tiny-keccak |
+
+Running the desktop command without target filters adds one Windows-only
+dependency, `dwrote` (MPL-2.0). The headless policy check passes separately.
 
 ## Native captures
 

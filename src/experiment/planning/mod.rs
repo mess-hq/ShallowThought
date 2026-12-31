@@ -38,7 +38,7 @@ use settings::{Launches, Recipient, Settings};
 
 pub(super) use dispatch::Active;
 pub(crate) use dispatch::Task;
-pub(super) use head::next as next_request;
+pub(super) use head::first as first_request;
 pub(super) use head::track;
 pub(super) use history::History;
 pub(super) use hold::{Hold, experiment_busy, kind};

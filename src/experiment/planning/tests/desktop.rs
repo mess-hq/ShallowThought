@@ -36,6 +36,45 @@ fn a_failure_after_admission_cannot_release_the_saved_identity() {
 }
 
 #[test]
+fn a_different_admitted_request_does_not_keep_a_refused_reservation() {
+    let lab = standalone();
+    let drafts = Drafts::new(lab.home.clone());
+    let mut cursor = Cursor::load(&drafts).unwrap().unwrap();
+    let desktop = lab.preview(false).grant().unwrap();
+    let terminal = lab.preview(false).grant().unwrap();
+    assert_ne!(desktop.inputs.id, terminal.inputs.id);
+    cursor.reserve(&drafts, &desktop.inputs.id).unwrap();
+    lab.admit(&terminal).unwrap();
+    assert!(lab.admit(&desktop).is_err());
+    let before = lab.history().unwrap().unwrap().sha256;
+    cursor.refused(&drafts).unwrap();
+    let restored = Cursor::load(&drafts).unwrap().unwrap();
+    assert!(restored.request.is_none());
+    assert!(
+        matches!(restored.verify(&drafts), Err(Error::DraftAlreadyPlanned(id)) if id == terminal.inputs.id)
+    );
+    assert!(Cursor::save(&drafts, Some(&restored), "Overwrite").is_err());
+    assert_eq!(lab.history().unwrap().unwrap().sha256, before);
+    assert!(!lab.home.join("daemon.sock").exists());
+}
+
+#[test]
+fn a_damaged_competing_record_does_not_clear_a_reservation() {
+    let lab = standalone();
+    let drafts = Drafts::new(lab.home.clone());
+    let mut cursor = Cursor::load(&drafts).unwrap().unwrap();
+    let id = lab.preview(false).inputs.id;
+    cursor.reserve(&drafts, &id).unwrap();
+    lab.admit(&lab.preview(false).grant().unwrap()).unwrap();
+    journal::open(&lab.home)
+        .unwrap()
+        .execute("UPDATE proposals SET body=X'00'", [])
+        .unwrap();
+    assert!(cursor.refused(&drafts).is_err());
+    assert_eq!(Cursor::load(&drafts).unwrap().unwrap().request, Some(id));
+}
+
+#[test]
 fn only_the_exact_standalone_offer_can_be_consumed() {
     let project = Lab::new();
     assert!(project.preview(false).disclosure().is_err());

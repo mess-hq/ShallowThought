@@ -85,6 +85,9 @@ fn details(c: Palette, d: &Disclosure) -> Div {
         .child(label(c.muted).child(format!("Draft revision {}  ·  {} calls max  ·  {} s total", d.revision, d.calls, d.seconds)))
         .child(recipient(c, "1    Planner", &d.planner))
         .child(div().child(format!("“{}”", d.question)))
+        .when_some(d.escaped_question.as_deref(), |view, text| {
+            view.child(raw(c, "Formatting shown as escapes", text))
+        })
         .child(div().text_color(rgb(c.muted))
             .child("Question only. No project path, file inventory, excerpts or attachments."))
         .child(recipient(c, "2    Methodology reviewer", &d.reviewer))

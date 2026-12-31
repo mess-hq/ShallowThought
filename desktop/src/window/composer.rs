@@ -58,10 +58,13 @@ impl Investigation {
             .track_scroll(&self.document)
             .pt(px(top))
             .pb(px(40.))
-            .child(title(self.color, left).flex_none())
+            .child(title(self.color, left, self.page.read_only).flex_none())
             .child(self.field(window, cx).flex_none())
             .child(self.summary(offer).flex_none())
-            .child(self.actions(offer.is_some(), left, cx).flex_none())
+            .child(
+                self.actions(offer.map(|o| o.id.as_str()), left, cx)
+                    .flex_none(),
+            )
             .when(!wide && self.expanded, |d| {
                 d.child(self.request(offer, right, request_height, cx).mt(px(gap)))
             });
@@ -90,7 +93,16 @@ impl Investigation {
         }
 
         self.last_focus = focus;
-        if self.start_button.is_focused(window) || self.inspect_button.is_focused(window) {
+        let start = self.start_button.is_focused(window);
+        // GPUI may redraw a dirty window inside key dispatch. Remember the
+        // offer that received keyboard focus before that redraw.
+        self.keyboard_offer = if start {
+            self.offer(cx).map(|o| o.id.clone())
+        } else {
+            None
+        };
+
+        if start || self.inspect_button.is_focused(window) {
             self.document.scroll_to_item(ACTIONS);
         } else if !self.expanded && self.editor.focus_handle(cx).is_focused(window) {
             self.reveal_editor();
@@ -137,6 +149,8 @@ impl Investigation {
             "Saving locally…"
         } else if self.page.unsaved {
             "Not saved"
+        } else if self.page.read_only {
+            "Read only"
         } else if self.page.text.is_empty() {
             "Private draft"
         } else {
@@ -173,7 +187,11 @@ impl Investigation {
                         div()
                             .text_color(rgb(c.accent))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Question only"),
+                            .child(if self.page.read_only {
+                                "Saved locally"
+                            } else {
+                                "Question only"
+                            }),
                     )
                     .child(
                         div()
@@ -246,8 +264,15 @@ impl Investigation {
     }
 }
 
-fn title(c: Palette, width: f32) -> Div {
+fn title(c: Palette, width: f32, read_only: bool) -> Div {
     let font = (width / 12.5).clamp(32., 52.);
+
+    let text = if read_only {
+        "Saved question"
+    } else {
+        "What would you like to investigate?"
+    };
+
     column()
         .w_full()
         .gap(px(14.))
@@ -257,7 +282,7 @@ fn title(c: Palette, width: f32) -> Div {
                 .when(width > 400., |d| d.child(stripe(13.)))
                 .child(label(c.muted).child("MINISTRY OF EXTREMELY SERIOUS SCIENCE")),
         )
-        .child(heading(font).child("What would you like to investigate?"))
+        .child(heading(font).child(text))
 }
 
 fn summary(c: Palette, req: &Disclosure) -> Div {
@@ -272,6 +297,12 @@ fn summary(c: Palette, req: &Disclosure) -> Div {
             .mt(px(4.)).font_weight(FontWeight::SEMIBOLD).child(budget))
         .child("The planner gets your question. A fresh reviewer also gets the plan if one is saved.")
         .child(div().text_color(rgb(c.muted)).child("Cost unknown. No files, tools or experiments authorized. Read-only controls cannot guarantee isolation."));
+
+    if req.escaped_question.is_some() {
+        block = block.child(div().text_color(rgb(c.primary)).child(
+            "The question contains special formatting. Review request shows those characters as escapes.",
+        ));
+    }
 
     for warning in [
         req.planner.warning,

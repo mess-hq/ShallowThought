@@ -42,7 +42,7 @@ def verify_disclosure(lab, shown):
         assert digest == (lab.login / f"{slot}.schema").read_text()
 
 
-def verify(lab, count, question=QUESTION):
+def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol"):
     assert lab.launched() == count
     assert not (lab.login / "double-error").exists()
     assert not rows(lab.home / "runs.sqlite3", "SELECT * FROM runs")
@@ -51,8 +51,8 @@ def verify(lab, count, question=QUESTION):
     record = json.loads(body)
     inputs = record["inputs"]
     assert inputs["id"] == identity and inputs["number"] == 1
-    assert inputs["calls"] == 2 and inputs["seconds"] == 300
-    assert record["deadline_ms"] == record["accepted_ms"] + 300_000
+    assert inputs["calls"] == 2 and inputs["seconds"] == seconds
+    assert record["deadline_ms"] == record["accepted_ms"] + seconds * 1000
     assert inputs["directory"] is None and inputs["directory_id"] is None
     assert not inputs["inventory"]["inspected"] and not inputs["inventory"]["entries"]
     assert record["selected"] == [] and record["grant"]["name"] == "planning-v2"
@@ -79,7 +79,7 @@ def verify(lab, count, question=QUESTION):
     assert intent["owner"] == record["owner"]
     assert last["stamp"]["previous"] == {"number": 1, "sha256": events[0][2]}
     assert last["entry"]["completion"]["id"] == intent["inputs"]["id"]
-    review = sent(lab, 2, intent["inputs"], "gpt-6.2-sol")
+    review = sent(lab, 2, intent["inputs"], reviewer)
     assert review["role"] == "methodology" and review["brief"] == inputs["brief"]
     assert review == json.loads(intent["reviewer_stdin"])
     assert not review["excerpts"] and not review["corrections"]

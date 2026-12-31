@@ -61,6 +61,10 @@ impl Desktop {
             return Err(stale());
         }
 
+        if let Some(cursor) = &self.cursor {
+            cursor.verify(&self.drafts)?;
+        }
+
         if Setup::absent(&self.home)? {
             return Err(Error::EnvironmentRequired);
         }
@@ -70,7 +74,6 @@ impl Desktop {
         }
 
         let cursor = self.cursor.as_ref().ok_or_else(stale)?;
-        cursor.verify(&self.drafts)?;
         let preview = Preview::prepare(&cursor.draft, &self.home, false)?;
         let display = preview.disclosure()?;
         self.offer = Some(preview);

@@ -10,8 +10,9 @@ use super::{ACTIONS, Investigation};
 use crate::{model::Work, theme::row};
 
 impl Investigation {
-    pub(super) fn actions(&self, ready: bool, width: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn actions(&self, drawn: Option<&str>, width: f32, cx: &Context<Self>) -> Div {
         let c = self.color;
+        let ready = drawn.is_some();
 
         let toggle = if self.expanded {
             "Hide request"
@@ -66,13 +67,22 @@ impl Investigation {
             .font_weight(FontWeight::SEMIBOLD)
             .bg(rgb(c.primary))
             .text_color(rgb(c.on_primary))
-            .when(ready, |b| {
+            .when_some(drawn, |b, id| {
+                // Input can hit this frame after the model has changed.
+                // Each listener must carry the terms its button displayed.
+                let mouse = id.to_owned();
+                let keyboard = mouse.clone();
                 b.track_focus(&self.start_button)
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.9))
                     .focus_visible(|s| s.border_2().border_color(rgb(c.accent)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::press_start))
-                    .on_key_down(cx.listener(Self::key_start))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event, _, cx| this.press_start(&mouse, event, cx)),
+                    )
+                    .on_key_down(
+                        cx.listener(move |this, event, _, cx| this.key_start(&keyboard, event, cx)),
+                    )
                     .on_click(cx.listener(Self::release_start))
             })
             .when(!ready, |b| b.opacity(0.55))
@@ -110,16 +120,23 @@ impl Investigation {
         }
     }
 
-    fn press_start(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let id = self.offer(cx).map(|offer| offer.id.clone());
+    fn press_start(&mut self, drawn: &str, event: &MouseDownEvent, cx: &Context<Self>) {
+        let current = self.offer(cx).is_some_and(|o| o.id == drawn);
         self.press.press(
-            id.as_deref(),
+            current.then_some(drawn),
             false,
             event.click_count != 1 || event.first_mouse || event.modifiers.modified(),
         );
     }
 
-    fn key_start(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_start(&mut self, drawn: &str, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.keyboard_offer.as_deref() != Some(drawn) {
+            // An intervening offer needs a fresh press on its own terms.
+            self.press.clear();
+            self.keyboard_offer = Some(drawn.to_owned());
+            return;
+        }
+
         if !self.visible(ACTIONS) {
             self.press.clear();
             self.document.scroll_to_item(ACTIONS);
@@ -130,9 +147,9 @@ impl Investigation {
         let stroke = &event.keystroke;
         let clean =
             matches!(stroke.key.as_str(), "enter" | "space") && !stroke.modifiers.modified();
-        let id = self.offer(cx).map(|offer| offer.id.clone());
+        let current = self.offer(cx).is_some_and(|o| o.id == drawn);
         self.press
-            .press(id.as_deref(), true, event.is_held || !clean);
+            .press(current.then_some(drawn), true, event.is_held || !clean);
     }
 
     fn release_start(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {

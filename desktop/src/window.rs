@@ -3,6 +3,8 @@
 
 mod composer;
 mod reader;
+#[cfg(all(test, feature = "native-test"))]
+mod tests;
 
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle,
@@ -37,6 +39,7 @@ pub struct Investigation {
     inspect_button: FocusHandle,
     start_button: FocusHandle,
     last_focus: Option<FocusHandle>,
+    keyboard_offer: Option<String>,
     reader: FocusHandle,
     color: Palette,
     art: Art,
@@ -63,6 +66,7 @@ impl Investigation {
             );
             let end = page.text.len();
             editor.set_selected_range(end..end, cx);
+            editor.set_readonly(page.read_only, cx);
             editor
         });
         let reader = cx.focus_handle().tab_stop(true);
@@ -101,6 +105,7 @@ impl Investigation {
             inspect_button: cx.focus_handle().tab_stop(true),
             start_button: cx.focus_handle().tab_stop(true),
             last_focus: None,
+            keyboard_offer: None,
             reader,
             color,
             art,
@@ -117,7 +122,11 @@ impl Investigation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::Change) && !self.starting && self.page.reading.is_none() {
+        if matches!(event, InputEvent::Change)
+            && !self.starting
+            && !self.page.read_only
+            && self.page.reading.is_none()
+        {
             self.discard_warning = false;
             self.reveal_editor();
             self.details.set_offset(Default::default());
@@ -183,6 +192,12 @@ impl Investigation {
         }
 
         self.page = page;
+
+        if self.page.read_only {
+            self.expanded = false;
+            self.editor
+                .update(cx, |editor, cx| editor.set_readonly(true, cx));
+        }
 
         if self.starting {
             self.after_start(window, cx);
