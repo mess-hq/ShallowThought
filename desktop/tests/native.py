@@ -1,0 +1,353 @@
+"""Opt-in native window exercise. Every process uses the disposable environment."""
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from ledger import bookmark, no_start, rows, verify, verify_disclosure
+from offline import CLI, QUESTION, offline, until
+from window import BINARY, Window
+
+
+def edit(lab):
+    with Window(lab) as w:
+        assert w.editor()["focused"] and w.editor()["value"] == ""
+        assert w.element("start")["disabled"]
+        assert not lab.db.exists()
+        w.type("Check π")
+        w.send("key enter")
+        w.type("Δ時間 25 µs")
+        w.ready()
+        assert w.editor()["value"] == "Check π\nΔ時間 25 µs"
+        w.send("key shift-left")
+        w.send("click id:inspect")
+        w.send("resize 600 820")
+        assert w.editor()["focused"]
+        w.send("key escape")
+        assert not w.element("inspect")["expanded"]
+        w.type("S")
+        assert w.editor()["value"] == "Check π\nΔ時間 25 µS"
+        w.ready()
+        w.send("click id:inspect")
+        w.send("key secondary-a")
+        w.type(QUESTION)
+        w.close()
+    no_start(lab)
+    assert rows(lab.db, "SELECT question, directory, context FROM drafts") == [(QUESTION, None, None)]
+
+
+def inspect(w, captures, narrow=False):
+    w.ready()
+    editor = w.editor()
+    assert editor["focused"] and editor["value"] == QUESTION
+    start = w.element("start")["bounds"]
+    w.capture(captures, "01-question")
+    w.send("click id:inspect")
+    assert w.element("inspect")["expanded"]
+    assert w.editor() == editor and w.element("start")["bounds"] == start
+    assert w.element("request-scroll")["bounds"]["x"] > start["x"] + start["width"]
+    w.capture(captures, "02-request")
+    shown = w.disclosure()
+    if narrow:
+        w.send("resize 640 940")
+        until(lambda: w.send("windows")["windows"][0]["width"] == 640)
+        assert w.element("request-scroll")["bounds"]["y"] > w.element("start")["bounds"]["y"]
+        assert w.editor()["value"] == QUESTION
+        w.capture(captures, "narrow")
+        w.send("resize 1280 832")
+        until(lambda: w.send("windows")["windows"][0]["width"] >= 985)
+    w.send("click id:close-request")
+    assert w.editor()["focused"] and not w.element("inspect")["expanded"]
+    no_start(w.lab)
+    return shown
+
+
+def keyboard_scroll():
+    with offline() as lab, Window(lab) as w:
+        w.type(QUESTION)
+        w.ready()
+        w.send("resize 360 440")
+        until(lambda: not w.element("start")["visible"])
+        w.send("key tab tab")
+        assert w.element("start")["visible"]
+        w.send("key shift-tab enter")
+        assert w.editor()["focused"] and w.element("inspect")["expanded"]
+        w.send("key pagedown")
+        assert w.element("request-scroll")["visible"]
+        w.send("key escape")
+        assert w.editor()["focused"] and w.editor()["visible"]
+        assert w.editor()["value"] == QUESTION
+        no_start(lab)
+    print("Keyboard navigation revealed the actions, request and editor at minimum size.")
+
+
+def journey(captures, show):
+    with offline() as lab:
+        edit(lab)
+        with Window(lab, "dark") as w:
+            inspect(w, captures)
+        lab.hold("propose")
+        lab.hold("methodology")
+        with Window(lab, foreground=show) as w:
+            if show:
+                until(lambda: w.send("windows")["windows"][0]["visible"])
+            shown = inspect(w, captures, narrow=True)
+            w.send("click id:start count=2")
+            w.phase("Planning in progress")
+            lab.ready("propose")
+            request = bookmark(lab)
+            marker = lab.home / "daemon.identity"
+            owner = marker.read_bytes()
+            assert request and lab.launched() == 1
+            lab.release("propose")
+            w.phase("Review in progress")
+            lab.ready("methodology")
+            w.capture(captures, "03-planning")
+            w.close()
+        assert lab.socket.exists() and lab.launched() == 2
+        busy = subprocess.run([CLI, "daemon", "start"], cwd=lab.checkout, env=lab.env,
+                              timeout=15, capture_output=True)
+        assert busy.returncode == 1 and marker.read_bytes() == owner
+        with Window(lab, "dark") as w:
+            w.phase("Review in progress")
+            assert marker.read_bytes() == owner and bookmark(lab) == request
+            w.capture(captures, "03-planning")
+            lab.release("methodology")
+            w.phase("Method reviewed")
+            w.capture(captures, "04-plan")
+        lab.stop()
+        lab.config.unlink()
+        (lab.home.parent / "bin" / "codex").unlink()
+        with Window(lab) as w:
+            w.phase("Method reviewed")
+            assert w.find('label:"First test"')["visible"]
+            assert w.find('label:"Decision rule"')["visible"]
+            w.capture(captures, "04-plan")
+            w.send("key end")
+            assert not w.find('label:"First test"').get("visible")
+            w.send("key home")
+            assert w.find('label:"First test"')["visible"]
+            assert not w.element("start")
+        assert not lab.socket.exists()
+        assert verify(lab, 2) == request
+        verify_disclosure(lab, shown)
+    print("Cold start, double activation, close, busy owner, restore and offline read passed.")
+    print("The inspected ID, grant, planner input, both briefs, instructions and schemas matched.")
+    print("1 grant, 1 proposal, 1 conditional review, 2 offline calls, 0 experiments.")
+
+
+def unavailable():
+    with offline() as lab:
+        lab.config.unlink()
+        with Window(lab) as w:
+            w.type(QUESTION)
+            w.saved()
+            assert "profile" in w.element("notice")["label"]
+            assert w.editor()["value"] == QUESTION and w.element("start")["disabled"]
+        lab.config.write_text("version = false")
+        with Window(lab) as w:
+            assert w.editor()["value"] == QUESTION
+            assert w.element("notice") and w.element("start")["disabled"]
+        no_start(lab)
+    print("Missing and unusable profiles retained the edit without starting.")
+
+
+def stale():
+    with offline() as lab, Window(lab) as w:
+        w.type(QUESTION)
+        w.ready()
+        assert "300 s" in w.element("budget")["label"]
+        assert "gpt-6.2-sol" in w.element("Reviewer")["label"]
+        lab.configure(seconds=65, reviewer="offline-planner")
+        w.send("click id:start count=2")
+        until(lambda: w.element("notice"))
+        assert "65 s" in w.element("budget")["label"]
+        assert "offline-planner" in w.element("Reviewer")["label"]
+        no_start(lab)
+
+        with Window(lab) as other:
+            other.type(" More?")
+            other.ready()
+        w.send("click id:start")
+        until(lambda: w.element("start")["disabled"])
+        until(lambda: "elsewhere" in w.element("notice").get("label", ""))
+        assert w.editor()["value"] == QUESTION
+        assert rows(lab.db, "SELECT question FROM drafts") == [(QUESTION + " More?",)]
+        no_start(lab)
+    print("Stale settings and a competing window blocked the old offer.")
+
+
+def pending_save():
+    with offline() as lab, Window(lab) as w:
+        w.type("First")
+        w.ready()
+        with closing(sqlite3.connect(lab.db)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            w.type(" edit")
+            w.type(" and the latest text")
+            assert w.element("save-status")["label"] == "Saving locally…"
+            button = w.element("start")
+            assert button["disabled"]
+            bounds = button["bounds"]
+            w.send(f"click {bounds['x'] + 20} {bounds['y'] + 20}")
+            no_start(lab)
+            db.rollback()
+        w.ready()
+        assert w.editor()["value"] == "First edit and the latest text"
+        assert rows(lab.db, "SELECT question FROM drafts") == [(w.editor()["value"],)]
+        no_start(lab)
+    print("Pending saves kept the editor responsive and queued only the newest edit.")
+
+
+def write_failure():
+    with offline() as lab, Window(lab) as w:
+        w.type("First")
+        w.ready()
+        with closing(sqlite3.connect(lab.db)) as db:
+            db.execute("CREATE TRIGGER fail BEFORE UPDATE ON drafts BEGIN SELECT RAISE(ABORT, 'write refused'); END")
+            w.type(" edit")
+            until(lambda: w.element("save-status").get("label") == "Not saved")
+            assert w.editor()["value"] == "First edit"
+            assert w.element("notice") and w.element("start")["disabled"]
+            assert rows(lab.db, "SELECT question FROM drafts") == [("First",)]
+            w.send("key secondary-w")
+            assert w.editor()["value"] == "First edit"
+            bounds = w.element("start")["bounds"]
+            w.send(f"click {bounds['x'] + 20} {bounds['y'] + 20}")
+            no_start(lab)
+            db.execute("DROP TRIGGER fail")
+        w.send("click id:question")
+        w.send("key secondary-a")
+        w.type("Saved")
+        w.ready()
+        assert rows(lab.db, "SELECT question FROM drafts") == [("Saved",)]
+        no_start(lab)
+    print("An aborted save kept the new text, withdrew the offer and recovered on edit.")
+
+
+@contextmanager
+def owner(lab, binary):
+    proc = subprocess.Popen([binary, "daemon", "serve"], cwd=lab.checkout, env=lab.env,
+                            stdin=subprocess.DEVNULL)
+    try:
+        marker = lab.home / "daemon.identity"
+        until(marker.exists)
+        yield proc, marker.read_bytes()
+    finally:
+        lab.stop()
+        assert proc.wait(timeout=15) == 0
+
+
+def other_outcomes():
+    with offline() as lab, owner(lab, BINARY) as (server, marker):
+        with Window(lab) as w:
+            w.type("Which intervals?")
+            w.ready()
+            w.send("key tab tab")
+            assert not w.editor()["focused"]
+            assert lab.launched() == 0
+            w.send("key enter")
+            w.phase("Question for you")
+            assert (lab.home / "daemon.identity").read_bytes() == marker
+            assert server.poll() is None
+        verify(lab, 1, "Which intervals?")
+    print("Keyboard Start reused the existing desktop owner. Clarification took one call.")
+
+    with offline() as lab, owner(lab, CLI) as (server, marker):
+        (lab.login / "mode-gpt-6.2-sol").write_text("fail-methodology")
+        with Window(lab) as w:
+            w.type(QUESTION)
+            w.ready()
+            w.send("click id:start")
+            w.phase("Review unavailable")
+            until(lambda: "failed" in w.element("explanation").get("label", ""))
+            assert "PRIVATE" not in w.element("explanation")["label"]
+            assert server.wait(timeout=15) == 0
+            assert (lab.home / "daemon.identity").read_bytes() != marker
+        with Window(lab) as w:
+            w.phase("Review unavailable")
+            assert w.find('label:"First test"')["visible"]
+            assert not w.element("start")
+        verify(lab, 2)
+    print("The idle CLI owner retired. A failed review left its proposal readable across reopen.")
+
+    with offline() as lab, Window(lab) as w:
+        (lab.login / "blocker").touch()
+        w.type(QUESTION)
+        w.ready()
+        w.send("click id:start")
+        w.phase("Changes needed")
+        assert "blocking concern" in w.element("explanation")["label"]
+        verify(lab, 2)
+    print("The recorded critique required changes.")
+
+
+def owner_loss():
+    with offline() as lab:
+        lab.hold("methodology")
+        owner = subprocess.Popen([BINARY, "daemon", "serve"], cwd=lab.checkout, env=lab.env,
+                                 stdin=subprocess.DEVNULL)
+        try:
+            until((lab.home / "daemon.identity").exists)
+            with Window(lab) as w:
+                w.type(QUESTION)
+                w.ready()
+                w.send("click id:inspect")
+                w.send("click id:start")
+                w.phase("Review in progress")
+                lab.ready("methodology")
+                pid, _ = json.loads((lab.login / "2.process").read_bytes())
+                request = bookmark(lab)
+                owner.kill()
+                owner.wait(timeout=10)
+                lab.release("methodology")
+                w.phase("Do not retry")
+                assert "uncertain" in w.element("explanation")["label"]
+                assert w.find('label:"First test"')["visible"]
+
+                def exited():
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        return True
+
+                until(exited)
+        finally:
+            if owner.poll() is None:
+                lab.release("methodology")
+                owner.terminate()
+                owner.wait(timeout=15)
+            # Only the successor may reconcile the uncompleted intent.
+            subprocess.run([CLI, "daemon", "start"], env=lab.env, cwd=lab.checkout,
+                           capture_output=True, check=True, timeout=15)
+        with Window(lab) as w:
+            w.phase("Do not retry")
+            assert not w.element("start")
+        assert lab.launched() == 2 and bookmark(lab) == request
+        events = rows(lab.db, "SELECT body FROM review_events ORDER BY number")
+        [intent, lost] = [json.loads(raw)["entry"] for raw, in events]
+        assert lost["mark"]["kind"] == "lost"
+        assert lost["mark"]["id"] == intent["intent"]["inputs"]["id"]
+    print("Owner death during review preserved the request and an unsettled call across recovery.")
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--captures", type=Path, help="New directory for nine GPUI-rendered PNGs")
+    args.add_argument("--show", action="store_true", help="Bring the primary walkthrough window forward")
+    options = args.parse_args()
+    folder = options.captures.resolve() if options.captures else None
+    if folder:
+        folder.mkdir(parents=True)
+    journey(folder, options.show)
+    keyboard_scroll()
+    unavailable()
+    stale()
+    pending_save()
+    write_failure()
+    other_outcomes()
+    owner_loss()

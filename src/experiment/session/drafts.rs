@@ -1,19 +1,21 @@
 //! Private history of what a person asked. It shares the private home with
 //! the run registry. Only the optional proposal journal involves the owner.
 
+mod desktop;
+mod write;
+
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 
-use super::super::definition::agents::{Selection, Stored};
+use super::super::definition::agents::Selection;
+use super::super::planning::{self, review::Standing};
 use super::super::service::{self, HomeAccess};
-use super::super::{
-    planning::{self, review::Standing},
-    store,
-};
 use super::{Brief, Error, invalid};
+
+pub(in crate::experiment) use desktop::Cursor;
 
 const DATABASE: &str = "drafts.sqlite3";
 // Protocol 18 cannot see the qualification hold. Only the first isolated
@@ -153,38 +155,8 @@ impl Drafts {
         let mut db = self.writable()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prepare(&tx)?;
-        let id = format!("draft-{}", store::random_id(&tx)?);
-        let now = now()?;
-        let (kind, path, sha256) = origin.columns();
-        let root = local
-            .directory
-            .and_then(|p| p.symlink_metadata().ok())
-            .filter(|m| m.is_dir())
-            .map(|m| directory_id(&m));
-        tx.execute(
-            "INSERT INTO drafts(id,revision,question,context,review_required,directory,
-                origin,origin_path,origin_sha256,created_ms,updated_ms,directory_id)
-             VALUES (?1,1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
-            (
-                &id,
-                brief.question(),
-                brief.context(),
-                brief.review_required(),
-                local.directory.and_then(Path::to_str),
-                kind,
-                path,
-                sha256,
-                now,
-                root,
-            ),
-        )?;
-
-        if let Some(selected) = selected {
-            Stored::write(&tx, &id, selected)?;
-        }
-
+        let saved = write::insert(&tx, brief, origin, local.directory, selected)?;
         remember(&tx, local.greeting)?;
-        let saved = read(&tx, &id)?.ok_or_else(|| invalid("the draft was not stored"))?;
         tx.commit()?;
         Ok(saved)
     }
@@ -199,28 +171,12 @@ impl Drafts {
         standing: &Standing,
         local: &Local<'_>,
     ) -> Result<Option<Draft>, Error> {
-        let missing = || invalid("this draft is no longer in the private home");
         let mut db = self.writable()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         prepare(&tx)?;
-
-        if read(&tx, &seen.id)?.ok_or_else(missing)?.revision != seen.revision {
+        let Some(saved) = write::replace(&tx, seen, brief, standing)? else {
             return Ok(None);
-        }
-
-        standing.check(&tx, &seen.id)?;
-        tx.execute(
-            "UPDATE drafts SET revision=revision+1,question=?,context=?,review_required=?,updated_ms=?
-             WHERE id=?",
-            (
-                brief.question(),
-                brief.context(),
-                brief.review_required(),
-                now()?,
-                &seen.id,
-            ),
-        )?;
-        let saved = read(&tx, &seen.id)?.ok_or_else(missing)?;
+        };
         remember(&tx, local.greeting)?;
         tx.commit()?;
         Ok(Some(saved))
@@ -386,10 +342,6 @@ pub(in crate::experiment) fn read(db: &Connection, id: &str) -> Result<Option<Dr
 }
 
 // SQLite stores signed integers.
-fn now() -> Result<i64, Error> {
-    i64::try_from(store::now_ms()?).map_err(|_| invalid("the system clock is out of range"))
-}
-
 fn draft(row: &Row<'_>) -> Result<Draft, Error> {
     let context: Option<String> = row.get(3)?;
     Ok(Draft {

@@ -134,9 +134,11 @@ impl Request {
     /// For idempotent reads there is no submission to reconcile.
     fn lost_receipt(&self, repeated: bool) -> Result<bool, Error> {
         match self {
-            Self::Planning(_) | Self::CancelPlanning(_) | Self::SettlePlanning(_) => Err(invalid(
-                "request receipt unconfirmed. Reopen the draft and check its history before any new request",
-            )),
+            Self::Planning(_) | Self::CancelPlanning(_) | Self::SettlePlanning(_) => {
+                Err(Error::PlanningReceiptUnconfirmed(
+                    "request receipt unconfirmed. Reopen the draft and check its history before any new request",
+                ))
+            }
             Self::Control { id, .. } => Err(invalid(format!(
                 "action unconfirmed. Check tho status {id} before taking another action"
             ))),
@@ -248,6 +250,13 @@ pub(super) fn home(access: HomeAccess) -> Result<Option<PathBuf>, Error> {
     home_at(&home_path()?, access)
 }
 
+/// A display hint for a continuation held only in the original worker's
+/// memory. A successor occupying the same home cannot finish that handoff.
+pub(super) fn still_owns_home(dir: &Path, instance: &str) -> bool {
+    matches!(owner_absent(dir), Ok(false))
+        && transport::Identity::read(dir).is_ok_and(|id| id.instance == instance)
+}
+
 pub(super) fn home_at(dir: &Path, access: HomeAccess) -> Result<Option<PathBuf>, Error> {
     // A trailing slash or /. makes even lstat follow the final link. Strip
     // them without resolving parent links or changing the meaning of "..".
@@ -297,7 +306,7 @@ pub(super) fn plan(
 
     match client::planning(&Request::Planning(job), cancel)? {
         Reply::Planning(saved) if saved == id => Ok(()),
-        _ => Err(invalid(
+        _ => Err(Error::PlanningReceiptUnconfirmed(
             "request receipt unconfirmed. Reopen the draft before taking action",
         )),
     }

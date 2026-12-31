@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::*;
 use crate::experiment::planning::contract::Request;
 
-fn proposal() -> Value {
+pub(super) fn proposal() -> Value {
     json!({
         "version": 1,
         "answer": {

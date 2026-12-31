@@ -2,6 +2,7 @@
 //! here yields a campaign, an executable plan or authority to evaluate code.
 
 mod contract;
+pub(super) mod desktop;
 mod dispatch;
 #[cfg(test)]
 pub(super) mod fixture;
@@ -37,6 +38,7 @@ use settings::{Launches, Recipient, Settings};
 
 pub(super) use dispatch::Active;
 pub(crate) use dispatch::Task;
+pub(super) use head::next as next_request;
 pub(super) use head::track;
 pub(super) use history::History;
 pub(super) use hold::{Hold, experiment_busy, kind};

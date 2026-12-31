@@ -77,7 +77,7 @@ pub(super) enum Position {
 }
 
 /// The number a new request takes. A missing request keeps its own.
-pub(super) fn next(db: &Connection, draft: &str) -> Result<i64, Error> {
+pub(in crate::experiment) fn next(db: &Connection, draft: &str) -> Result<i64, Error> {
     Ok(Head::read(db, draft)?.map_or(1, |head| head.number + 1))
 }
 

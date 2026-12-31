@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::experiment::desktop::Phase;
 
 // A brief-only request gets a valid design on the first call. Reuse the
 // pinned proposal shape without claiming any project observations.
@@ -44,12 +45,30 @@ fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
         let mut owner = f.serve(point);
         submit(&f, "Planning started");
         owner.checkpoint(point);
-        owner.crash();
         let home = f.root.path().join(".tho");
         let draft = latest(&f);
+        let saved = || History::load(&home, &draft, None).unwrap().unwrap();
+
+        let active = if held {
+            Phase::Reviewing
+        } else {
+            Phase::PlanSaved
+        };
+
+        assert_eq!(saved().reading(&home).unwrap().phase, active);
+        owner.crash();
 
         let check = || {
-            let history = History::load(&home, &draft, None).unwrap().unwrap();
+            let stopped = if held {
+                Phase::Uncertain
+            } else {
+                Phase::ReviewMissing
+            };
+
+            let history = saved();
+            let page = history.reading(&home).unwrap();
+            assert_eq!(page.phase, stopped);
+            assert!(page.plan.is_some());
             let review = history.review.unwrap();
             assert!(review.confirm(Choice::Approve, false).is_err());
             assert!(review.handoff().is_err());

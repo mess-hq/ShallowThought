@@ -77,6 +77,11 @@ impl Permit {
             && self.deadline_ms == intent.deadline_ms
             && (self.settled_ms..self.deadline_ms).contains(&intent.accepted_ms)
     }
+
+    pub fn awaiting_intent(&self, home: &Path) -> bool {
+        store::now_ms().is_ok_and(|now| now < self.deadline_ms)
+            && crate::experiment::service::still_owns_home(home, &self.owner)
+    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

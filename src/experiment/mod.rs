@@ -5,6 +5,7 @@
 mod bundle;
 mod controls;
 pub(crate) mod definition;
+pub mod desktop;
 pub(crate) mod escape;
 mod evaluate;
 mod execution;
@@ -84,6 +85,10 @@ pub enum Error {
     UnexpectedPlanApproval,
     #[error("investigation deadline expired before admission")]
     DeadlineExpired,
+    #[error("{0}")]
+    PlanningReceiptUnconfirmed(&'static str),
+    #[error("This draft changed elsewhere. Copy your edit before reopening the saved question.")]
+    DraftConflict,
     #[error(
         "ambiguous submission {campaign}. Use ./{campaign} for the file or --project {} for the campaign",
         project.display()

@@ -7,6 +7,7 @@ use super::*;
 use crate::experiment::definition::Selected;
 use crate::experiment::service::owner_absent;
 
+pub(super) mod desktop;
 mod environment;
 mod generated;
 mod inspection;

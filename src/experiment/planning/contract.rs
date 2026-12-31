@@ -52,7 +52,7 @@ impl Role {
 pub(super) struct Request {
     pub version: u32,
     pub role: Role,
-    instructions: String,
+    pub(super) instructions: String,
     brief: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inventory: Vec<Source>,

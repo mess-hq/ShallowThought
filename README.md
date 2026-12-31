@@ -11,6 +11,10 @@ Try the [offline Sweep #92 methodology review](examples/planning/methodology-92/
 The same two scans can show whether profiling works while leaving the
 cause of a repeatable CPU gap unresolved.
 
+Try the [experimental GPUI desktop](desktop/README.md) with a disposable
+offline profile. Type one standalone question, inspect the request if you
+wish and read the proposed method and its critique in the same window.
+
 Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
 tests whether a faster implementation preserves first-occurrence order.

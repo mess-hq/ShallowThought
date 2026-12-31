@@ -49,7 +49,7 @@ case "$*" in
 esac
 "#;
 
-fn setup() -> Fixture {
+pub(super) fn setup() -> Fixture {
     let f = Fixture::new();
     f.configure(OPERATOR);
     let root = f.root.path();
