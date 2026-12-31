@@ -524,10 +524,34 @@ active human savings and billed cost remain open.
 
 ## ST.4 · Test diversity
 
-Compare runtimes and optional model pools against the best single-agent
-run. ST.1h supplies the second runtime. Account for the extra effort and cost.
+Does choosing a model and reasoning effort for each assignment yield
+more independently verified findings within the same budget? Keep manual
+assignments as the default while testing automatic selection.
 
-**Decision** — Which combinations, if any, improve results enough to keep?
+**[ST.4a · Preview the choices](https://github.com/mess-hq/ShallowThought/issues/130).**
+Choose Economical, Balanced or Thorough once per investigation. The
+director describes the work. The engine selects eligible profiles and
+explains the model and requested effort for each role. Respect pins,
+independent review and limits. Show missing choices before any call.
+Keep deterministic checks free of model calls.
+
+**[ST.4b · Run and replay approved choices](https://github.com/mess-hq/ShallowThought/issues/131).**
+Bind each selection to its authorization. Preserve it across restarts
+and explain every attempt offline. Hold when a replacement or higher
+effort would exceed the grant. Distinguish requested effort from what
+the provider confirms.
+
+**[ST.4c · Measure the benefit](https://github.com/mess-hq/ShallowThought/issues/132).**
+Compare the best single agent, fixed role assignments and automatic
+selection on fresh cases under equal limits. Vary model and effort
+separately, then together. Measure the second runtime from ST.1h and
+optional pools separately. Keep the same-model comparison in MATH.2
+intact. Count unsupported claims, reproducible findings, time and cost
+across all attempts. Report unknown costs. Rehearse offline before any
+separately approved, budgeted live trial.
+
+**Decision** — Which combinations, if any, improve verified results
+enough to justify their cost? Decide separately whether to change defaults.
 
 ## MATH · Experimental mathematics with CayleyPy
 
