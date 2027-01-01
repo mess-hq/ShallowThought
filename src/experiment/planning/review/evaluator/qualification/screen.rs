@@ -21,6 +21,8 @@ pub(in crate::experiment) struct Preview {
 
 impl Preview {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("qualification-discovery");
         Self::check(home, review, go::reviewed)
             .map_err(|why| super::experiment::with_hold(home, why))
     }

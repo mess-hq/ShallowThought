@@ -138,7 +138,9 @@ impl History {
         ));
 
         if self.cancellable().is_some() {
-            lines.push("Cancellation is still possible. The owner continues independently.".into());
+            lines.push(
+                "The owner continues independently. Cancellation requires a compatible client. History is read-only.".into(),
+            );
         }
 
         if self.unsettled().is_some() {

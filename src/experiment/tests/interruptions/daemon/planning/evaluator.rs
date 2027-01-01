@@ -63,6 +63,31 @@ impl Approved {
 }
 
 #[test]
+fn qualification_discovery_does_not_block_a_journal_commit() {
+    let a = Approved::new();
+    let command = format!("tho history {} qualification", a.proposal);
+    let mut reader = a.f.observer(&command, "qualification-discovery");
+    reader.checkpoint("qualification-discovery");
+
+    // An owner committing another job cannot also answer the slot probe.
+    // A reserved write lock alone would miss a lingering shared reader.
+    let mut writer = Connection::open(a.home.join("drafts.sqlite3")).unwrap();
+    writer.busy_timeout(Duration::ZERO).unwrap();
+    let tx = writer.transaction().unwrap();
+    assert_eq!(
+        tx.execute("UPDATE session SET greeting='new'", []).unwrap(),
+        1
+    );
+    tx.commit().unwrap();
+    reader.release();
+    assert_eq!(reader.exit_status().code(), Some(1));
+    let reason = std::io::read_to_string(reader.0.stderr.as_mut().unwrap()).unwrap();
+    assert!(reason.contains("No grant · 0 starts"), "{reason}");
+    assert!(approval(&a.home, &a.proposal).is_some());
+    a.f.calls(&[]);
+}
+
+#[test]
 fn an_owner_lost_before_the_intent_leaves_nothing_to_account_for() {
     let a = Approved::new();
     let mut owner = a.f.serve("evaluator-admitted");

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use super::{Draft, Drafts, Error, Origin, drafts, invalid};
 use crate::experiment::{
@@ -133,7 +133,7 @@ pub(crate) fn inspect(
     let text = if drafts::draft_id(id).is_some() {
         draft(&tx, &home, id, number, view.is_some())?
     } else {
-        proposal(&tx, &home, id, view, number.map(|n| n as usize), pin)?
+        proposal(tx, &home, id, view, number.map(|n| n as usize), pin)?
     };
 
     // Source and reference views may contain combining marks. Keep the
@@ -199,23 +199,26 @@ fn draft(
 ) -> Result<String, Error> {
     let saved =
         drafts::read(db, id)?.ok_or_else(|| invalid("no such draft in this private home"))?;
-    let history = History::for_draft(db, home, id, number.map(i64::from))?;
+    let history = History::for_draft(db, home, id, number.map(i64::from));
 
     if request {
-        return history
+        return history?
             .map(|h| h.details(&saved))
             .ok_or_else(|| invalid("no such request for this draft"));
     }
 
-    let mut text = describe(&saved);
+    // The editable draft has its own record. A damaged latest request
+    // cannot erase it or make an older request current.
+    let status = match history {
+        Ok(Some(history)) => history.summary(&saved),
+        Ok(None) => "No planning request recorded.".into(),
+        Err(error) => format!(
+            "Cannot verify planning history ({}).\nInspect an earlier request with tho history {id} request N",
+            diagnostic(&error.to_string(), 512)
+        ),
+    };
 
-    if let Some(history) = history {
-        text.push_str(&format!("\n{}", history.summary(&saved)));
-    } else {
-        text.push_str("\nNo planning request recorded.");
-    }
-
-    Ok(text)
+    Ok(format!("{}\n{status}", describe(&saved)))
 }
 
 pub(super) fn describe(saved: &Draft) -> String {
@@ -254,17 +257,17 @@ pub(super) fn describe(saved: &Draft) -> String {
 }
 
 fn proposal(
-    db: &Connection,
+    tx: Transaction<'_>,
     home: &Path,
     id: &str,
     view: Option<View>,
     number: Option<usize>,
     pin: Option<&str>,
 ) -> Result<String, Error> {
-    let history = History::for_proposal(db, home, id)?;
+    let history = History::for_proposal(&tx, home, id)?;
 
     if view == Some(View::Request) || (view.is_none() && history.review.is_none()) {
-        let saved = drafts::read(db, history.draft())?.ok_or_else(|| invalid("missing draft"))?;
+        let saved = drafts::read(&tx, history.draft())?.ok_or_else(|| invalid("missing draft"))?;
         return Ok(history.details(&saved));
     }
 
@@ -276,13 +279,15 @@ fn proposal(
     };
 
     match view {
-        // Installation checks pin the caller's executable. A test worker
-        // cannot attest to a release. The offer is consumed by inspection
-        // and there is no route from this command to owner admission.
-        View::Qualification => qualification::Preview::open(home, &review)
-            .map(qualification::Preview::discard)
-            .map_err(invalid),
-        View::Evidence | View::Raw => review.inspect_experiment(db, view == View::Raw, pin),
+        View::Qualification => {
+            // The owner may need to commit before it can answer the slot
+            // probe. The preview rechecks the assignment in a fresh snapshot.
+            drop(tx);
+            qualification::Preview::open(home, &review)
+                .map(qualification::Preview::discard)
+                .map_err(invalid)
+        }
+        View::Evidence | View::Raw => review.inspect_experiment(&tx, view == View::Raw, pin),
         _ => view.read(&review, number),
     }
 }

@@ -243,9 +243,9 @@ impl Owner {
             }
 
             return Err(invalid(format!(
-                "{} for {} holds the execution slot. Reopen it to check or cancel",
+                "{} for {draft} holds the execution slot. Inspect with tho history {draft} and wait for completion",
                 planning::kind(&job.id),
-                job.draft
+                draft = job.draft
             )));
         }
 
@@ -590,8 +590,8 @@ impl Owner {
                 (Some(job), _) => Err(invalid(
                     job.experiment_hint(self.lock.dir()).unwrap_or_else(|| {
                         format!(
-                            "busy planning for {}. Reopen it to cancel or wait for completion",
-                            job.draft
+                            "busy planning for {draft}. Inspect with tho history {draft} and wait for completion",
+                            draft = job.draft
                         )
                     }),
                 )),

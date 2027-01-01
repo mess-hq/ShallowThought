@@ -73,11 +73,17 @@ class Workflow(unittest.TestCase):
         lab.mode("block-select")
         a.grant(first)
         until(lambda: (lab.login / "1.schema").exists())
-        b.commit(second, "holds the execution slot", error=True)
-        self.assertNotEqual(lab.daemon("stop").returncode, 0)
+        busy = b.commit(second, "holds the execution slot", error=True)
+        stopped = lab.daemon("stop")
+        self.assertEqual(stopped.returncode, 1)
+        for reason in [busy, stopped.stderr]:
+            self.assertIn(f"tho history {draft}", reason)
+            self.assertIn("wait for completion", reason)
+        self.assertIn("compatible client", lab.history(draft))
         self.assertEqual(len(lab.calls()), 1)
         (lab.login / "release").touch()
         lab.assessed(draft)
+        self.assertNotIn("compatible client", lab.history(draft))
         self.assertEqual(len(lab.calls()), 3)
 
     def test_selection_follows_the_new_inventory_and_uses_previewed_bytes(self):
@@ -232,8 +238,10 @@ class Workflow(unittest.TestCase):
         draft = client.create(QUESTION)
         client.grant(client.preview())
         until(lambda: (lab.login / "1.schema").exists())
+        self.assertIn("compatible client", lab.history(draft))
         client.cancel()
         record = lab.settled(draft)
+        self.assertNotIn("compatible client", lab.history(draft))
         self.assertEqual(record["stop"], "cancelled")
         self.assertEqual(record["attempts"][0]["completion"]["status"], "cancelled")
         self.assertEqual(len(lab.calls()), 1)
@@ -304,6 +312,7 @@ class Workflow(unittest.TestCase):
             owner.kill()
             owner.wait(timeout=10)
         client.reload("Do not retry")
+        self.assertNotIn("compatible client", lab.history(draft))
         pending = client.lost()
 
         # A successor cannot tell whether the worker stopped. It names the
@@ -390,13 +399,24 @@ class Workflow(unittest.TestCase):
             failure = client.request("Inspect this attempt")
             self.assertNotIn("awaiting review", failure)
             self.assertNotIn("PRIVATE_", failure)
+        client.save_edit({"context": CONTEXT})
         lab.stop()
         with lab.connection() as db:
             db.execute("UPDATE proposals SET body=x'00' WHERE number=?", (number,))
+        before = sha(lab.database.read_bytes())
+        saved = lab.history(draft)
+        for text in [QUESTION, CONTEXT, str(lab.project), "revision 2", "Cannot verify planning history",
+                     "damaged planning record", f"tho history {draft} request N"]:
+            self.assertIn(text, saved)
+        for text in ["No planning request", "current", "approved"]:
+            self.assertNotIn(text, saved)
         client.request("damaged planning record", error=True)
+        client.request("damaged planning record", number=number, error=True)
         details = client.request("verified locally", number=1)
         self.assertIn("tree +102.30 ms", details)
         self.assertIn(QUESTION, details)
+        self.assertNotIn(CONTEXT, details)
+        self.assertEqual(sha(lab.database.read_bytes()), before)
         self.assertEqual(lab.settled(draft), first)
         self.assertEqual(len(lab.calls()), count)
         self.assertFalse((lab.home / "daemon.sock").exists())

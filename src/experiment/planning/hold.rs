@@ -18,7 +18,7 @@ pub(in crate::experiment) fn kind(id: &str) -> &'static str {
 
 pub(in crate::experiment) fn experiment_busy(draft: &str, cancellable: bool) -> String {
     let next = if cancellable {
-        " Cancellation can still be requested."
+        " Cancellation can still be requested through a compatible client."
     } else {
         ""
     };

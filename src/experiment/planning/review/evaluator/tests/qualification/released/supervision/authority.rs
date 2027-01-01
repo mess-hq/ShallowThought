@@ -43,6 +43,7 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
                 message.contains("Cancellation can still be requested"),
                 can_cancel
             );
+            assert_eq!(message.contains("compatible client"), can_cancel);
         }
 
         assert_eq!(lab.saved(), before);
@@ -111,6 +112,7 @@ fn cancellation_stops_the_offer_while_the_worker_still_owes_disposal() {
                 cancellable,
                 "{message}"
             );
+            assert_eq!(message.contains("compatible client"), cancellable);
         }
     }
 

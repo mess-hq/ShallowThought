@@ -34,6 +34,11 @@ number to inspect work superseded by an edit or a failed request. Copy the
 proposal ID from that record to read a particular plan directly. A
 clarification can have a proposal ID without a plan.
 
+If the latest request is unreadable, `tho history DRAFT_ID` still shows
+an intact draft with a warning. It cannot establish a current plan.
+An explicit `request` read of the damaged record exits 1. Use a known
+earlier request number to inspect its evidence separately.
+
 `tho history --help` lists the views. Usage errors exit 2. An unreadable
 database or an unknown ID exits 1. A readable report can itself describe
 failure, incomplete evidence or a damaged suffix. Read the report before
@@ -405,11 +410,13 @@ the private history. There is no automatic repair or fallback.
 Real work remains on hold. Inspect recorded decisions with `checks`
 and `preparations`. To check local availability for a saved assignment,
 use `tho history PROPOSAL_ID qualification` on the intended installation.
-This view also checks the host, executable and slot. It can query an
-existing owner. It never starts one. An unavailable preview reports why
-on stderr and exits 1. An available one shows the exact source and terms
-and discards them. The one-use preview ID and deadline vary on every
-successful check. No ID from this read can authorize a start.
+This view releases the history snapshot before checking the host,
+executable and slot. It can query an existing owner. It never starts one.
+It rechecks the assignment in a fresh snapshot before showing terms.
+An unavailable preview reports why on stderr and exits 1. An available
+one shows the exact source and terms and discards them. The one-use
+preview ID and deadline vary on every successful check. No ID from this
+read can authorize a start.
 
 An actual qualification would also require an exact
 reviewed [Linux ARM64 installation](../examples/isolated-runner/qualification.md),
