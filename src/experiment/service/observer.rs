@@ -96,9 +96,16 @@ fn display(
     observing: &AtomicBool,
 ) -> Result<bool, Error> {
     let text = format!("{text}\n");
-    // A concurrent writer can take the last space even after a readiness
-    // check. Arm the executable's signal handler only after the RPC is over.
+    // Arm shutdown after the RPC. A signal before this store sets cancel,
+    // and a later signal can interrupt a blocked write. Even one final
+    // byte could otherwise wait forever for a reader that has left.
     observing.store(true, Ordering::SeqCst);
+
+    if cancel.load(Ordering::SeqCst) {
+        observing.store(false, Ordering::SeqCst);
+        return Ok(false);
+    }
+
     let result = out.write_all(text.as_bytes()).and_then(|()| out.flush());
     observing.store(false, Ordering::SeqCst);
 
@@ -128,7 +135,7 @@ pub(crate) fn attach(
 
     loop {
         if cancel.load(Ordering::Relaxed) {
-            break;
+            return Ok(());
         }
 
         let result = if first {
@@ -138,7 +145,7 @@ pub(crate) fn attach(
         };
 
         if cancel.load(Ordering::Relaxed) {
-            break;
+            return Ok(());
         }
 
         let reply = result
@@ -158,7 +165,7 @@ pub(crate) fn attach(
 
         if snapshot.watching() {
             text.push_str(&format!(
-                "\nDetach with Ctrl-C. To cancel, use tho cancel {id}."
+                "\nDetach with Ctrl-C. Reattach with tho attach {id}. To cancel, use tho cancel {id}."
             ));
         }
 
@@ -168,12 +175,22 @@ pub(crate) fn attach(
 
         thread::sleep(REFRESH);
     }
+}
 
-    display(
-        out,
-        &format!("Detached from {id}. Reattach with tho attach {id}"),
-        cancel,
-        observing,
-    )?;
-    Ok(())
+#[test]
+fn an_interrupted_observer_does_not_start_another_write() {
+    let cancel = AtomicBool::new(true);
+    let observing = AtomicBool::new(false);
+    let mut out = Vec::new();
+    attach(
+        String::from("run-interrupted"),
+        &mut out,
+        &cancel,
+        &observing,
+    )
+    .unwrap();
+    assert!(out.is_empty());
+    assert!(!display(&mut out, "next frame", &cancel, &observing).unwrap());
+    assert!(out.is_empty());
+    assert!(!observing.load(Ordering::SeqCst));
 }

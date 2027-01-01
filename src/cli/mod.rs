@@ -3,8 +3,6 @@
 //! [`run`] takes its arguments and output streams explicitly so that every
 //! command can be tested in-process without spawning the binary.
 
-mod output;
-
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -12,8 +10,6 @@ use std::sync::atomic::AtomicBool;
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
-
-pub use output::run_with_signals;
 
 use crate::experiment::{
     VerifyView,
@@ -396,10 +392,12 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    dispatch(args, version, out, err, cancel, &AtomicBool::new(false))
+    run_with_signals(args, version, out, err, cancel, &AtomicBool::new(false))
 }
 
-fn dispatch<I, T>(
+/// Like [`run_with_cancel`] for the executable's signal handlers.
+/// Only a passive observer can exit inside a write without cleanup.
+pub fn run_with_signals<I, T>(
     args: I,
     version: &Version,
     out: &mut impl Write,

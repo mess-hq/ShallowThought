@@ -142,7 +142,7 @@ def stall_observer(project, env, run, terminal, sig):
                     assert time.monotonic() < end, frame
                     if select.select([reader], [], [], .1)[0]:
                         frame.extend(os.read(reader, 4096))
-                assert run.encode() in frame
+                assert f"Reattach with tho attach {run}.".encode() in frame
                 for chunk in (b"x" * 4096, b"x"):
                     try:
                         while os.write(filler, chunk):
@@ -151,8 +151,8 @@ def stall_observer(project, env, run, terminal, sig):
                         pass
                 assert os.get_blocking(writer)
                 if sig == signal.SIGINT:
-                    # Exercise a stalled refresh too. The other signal
-                    # can arrive before the final notice is written.
+                    # Let a refresh stall. The hangup case also exercises
+                    # cancellation between frames with no room for a notice.
                     assert not select.select([observer.stderr], [], [], .8)[0]
                 observer.send_signal(sig)
                 _, err = observer.communicate(timeout=5)

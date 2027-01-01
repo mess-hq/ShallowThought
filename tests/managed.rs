@@ -63,7 +63,7 @@ fn success(output: Output) -> String {
 }
 
 fn read_frame(stream: &mut (impl Read + std::os::fd::AsFd)) -> String {
-    read_until(stream, "Detach with")
+    read_until(stream, "To cancel, use tho cancel")
 }
 
 struct Fixture {
@@ -199,6 +199,7 @@ impl Fixture {
         let mut child = self.cmd(&["attach", id]).spawn().unwrap();
         let view = read_frame(child.stdout.as_mut().unwrap());
         assert!(view.contains(id) && view.contains("candidate"), "{view}");
+        assert!(view.contains(&format!("tho attach {id}")), "{view}");
         child
     }
 
@@ -1155,7 +1156,7 @@ fn explicit_list_selection_and_deliberate_detach() {
     let mut view = f.attach(&id);
     kill_process(Pid::from_child(&view), Signal::INT).unwrap();
     wait(&mut view);
-    assert!(success(view.wait_with_output().unwrap()).contains(&format!("tho attach {id}")));
+    success(view.wait_with_output().unwrap());
     f.calls(3);
     f.release();
     f.state(&id, "finished");
