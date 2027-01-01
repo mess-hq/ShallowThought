@@ -524,10 +524,15 @@ including the exact program its author returned. A separate reference names the 
 request of each draft. Keep that database private. A draft write upgrades older
 storage through version 8 in a transaction. Qualification and comparison
 records use later formats through version 11. Upgrades preserve the
-original planning and review bytes. While an earlier owner still has a call in the slot, you
-can save drafts and the upgrade waits until that call settles or you
-account for it. New review grants and decisions wait for that upgrade. Reading alone
-requires no upgrade.
+original planning and review bytes. While an earlier owner still has
+a call in the slot, you can save drafts. The upgrade waits until that
+call settles or a compatible client records your
+[accounting decision](#account-for-a-lost-call). New review grants and
+decisions wait for that upgrade. Reading alone requires no upgrade.
+
+An interrupted write can leave a rollback journal beside the database.
+History reads, including qualification checks, never repair that write.
+If inspection fails, preserve the database and its companion files together.
 
 If a latest request disappears, earlier approvals stay retired. Try a
 known request number or proposal ID. Preserve the database. A missing

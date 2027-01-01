@@ -945,7 +945,7 @@ class Retirement(Case):
         start(client, ask(client))
         until(lambda: self.spent() == (1, 0))
         client.reload()
-        prompt = client.decision("withdraw")
+        prompt = client.decision("withdraw", "cannot be recalled and may be billed")
         client.commit(prompt)
         record = finished(self.lab, self.proposal)
         self.assertEqual(record["attempt"]["completion"]["status"], "cancelled")

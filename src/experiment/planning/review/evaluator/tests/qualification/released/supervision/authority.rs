@@ -31,14 +31,15 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
 
     let blocked = |can_cancel| {
         let before = lab.saved();
+        let [experiment, qualification] = blocked_previews(&lab.home, &competing);
+        assert!(
+            qualification.contains("No grant · 0 starts"),
+            "{qualification}"
+        );
 
-        for message in blocked_previews(&lab.home, &competing) {
+        for message in [experiment, qualification] {
             assert!(message.contains(&lab.draft), "{message}");
             assert!(message.contains("experiment evidence"));
-            assert!(
-                message.contains("hold") || message.contains("No grant · 0 starts"),
-                "{message}"
-            );
             assert_eq!(
                 message.contains("Cancellation can still be requested"),
                 can_cancel

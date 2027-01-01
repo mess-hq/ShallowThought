@@ -543,9 +543,12 @@ process tree and any effects independently. Neither lock release, a PID,
 nor deadline expiry establishes that it stopped. Never signal a remembered
 PID. There is no force release. Only after accounting for all work and
 preserving the evidence should you retire that environment and authorize
-a new experiment in a fresh one. Lost planning and review calls have a separate procedure.
-No later step uses its output, so you can [record your accounting](docs/questions.md#account-for-a-lost-call)
-from its draft and keep the home.
+a new experiment in a fresh one.
+
+For a [lost planning or review call](docs/questions.md#account-for-a-lost-call),
+keep the home and inspect the recorded request. The slot stays on hold
+until a compatible client records your accounting decision. This build
+can read that decision but cannot record it.
 
 For normal cleanup, check every mapped run and copy any bundles you want
 to keep. Once all work is accounted for, stop the daemon. Copy
