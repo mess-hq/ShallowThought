@@ -5,6 +5,19 @@ Rust library, thin CLI and CI checks. **ST.0** establishes the `tho` command,
 project identity and engineering principles. The stages below describe the
 evidence needed to decide what to build next.
 
+**Current product focus** — [Reach a reviewed plan on the desktop](#gpui--investigate-on-the-desktop).
+Build on [GPUI.1](https://github.com/mess-hq/ShallowThought/pull/135)
+with agent setup and plan decisions. Retire the TUI and keep
+[`tho` non-interactive](#cli--develop-and-test-the-core) for development,
+automation and testing. Next, let [coding agents submit research](#delegate-research-from-a-coding-agent)
+with the same [file permissions](#input--choose-files-for-an-investigation)
+as the desktop. Use [`thod`](#runtime--one-daemon-for-both-clients) as
+the shared local daemon so either client can follow the same work.
+
+The [README](README.md) describes the current build. Terminal prompts in
+the ST milestones below record earlier workflows. The desktop, CLI and
+runtime sections describe the transition.
+
 ## ST.1 · Trust one result
 
 Run one local investigation with a fixed plan. Detach, interrupt it and
@@ -608,57 +621,175 @@ checkable findings to justify its cost and a live pilot?
 
 ## BRAND · Give Shallow Thought a Ministry identity
 
-The [BRAND workstream](https://github.com/mess-hq/ShallowThought/issues/66)
-gives the Ministry of Extremely Serious Science a skeptical employee.
-Shallow Thought owns the orange computer. The Ministry website owns
-the MESS sunburst.
+Reuse the [five native portraits and compact mark](assets/brand/README.md)
+on desktop. The [BRAND workstream](https://github.com/mess-hq/ShallowThought/issues/66)
+keeps the Ministry seal distinct from the orange computer.
+[BRAND.1](https://github.com/mess-hq/ShallowThought/issues/68) checks the
+existing artwork in light and dark layouts. Keep the magnifier for live
+work and the receipt for genuine research uncertainty. A person must
+understand every action and outcome with the artwork hidden.
+[Website adoption](https://github.com/mess-hq/mess-hq.github.io/issues/3)
+remains independent.
 
-**Prepare the artwork ([BRAND.1](https://github.com/mess-hq/ShallowThought/issues/68)).**
-Start alongside TUI.1. Publish one set of five poses, a compact mark
-and portable terminal artwork. Reserve the magnifier for live work and
-the question slip for review. A stamp can accompany a rejection. The
-“IT DEPENDS” receipt belongs only on a genuinely unresolved question.
+## INPUT · Choose files for an investigation
 
-**Optional website adoption ([BRAND.2](https://github.com/mess-hq/mess-hq.github.io/issues/3)).**
-Use the reviewed idle export as a [visual reference](assets/brand/README.md#website-handoff)
-for the website’s own Fig. 01 illustration. Keep the recorded case intact.
-Website adoption can ship independently of the CLI.
+[INPUT.1](https://github.com/mess-hq/ShallowThought/issues/137) gives
+the desktop and CLI one way to attach files in the Rust library. Keep
+standalone questions and existing v1 files usable. A v2 question can
+list individual files relative to the document. Preview only the
+selected material, with each file’s purpose, digest and recipients.
 
-**Decision** — Is the employee recognizable at both sizes, and can a
-reader still understand every state with the artwork hidden?
+Separate planning context, experiment inputs and private evaluator
+checks. Importing a file grants no access. Freeze the reviewed bytes
+and require fresh approval for a changed selection or recipient.
+Rehearse with a note, a CSV, a private check and an unselected file.
+Verify what each role receives and reopen the accepted snapshot after
+the original files disappear.
 
-## TUI · Follow an investigation from question to verdict
+## GPUI · Investigate on the desktop
 
-The [TUI workstream](https://github.com/mess-hq/ShallowThought/issues/67)
-brings the Ministry desk to `tho`. Both workstreams can proceed independently
-of the investigation milestones.
+The [desktop workstream](https://github.com/mess-hq/ShallowThought/issues/121)
+owns the interactive experience on macOS and Linux. Build one increment
+at a time and try it in the desktop app before widening scope. Share the
+Rust library and private home with the CLI. Both clients will use
+[`thod`](#runtime--one-daemon-for-both-clients) for managed work.
+Keep workflows and permissions out of the rendering layer.
 
-**Start at the desk.** [TUI.1](https://github.com/mess-hq/ShallowThought/issues/69)
-makes the rich welcome the default when standard input and output are
-terminals and the display can fit it. Run `THO_UI=plain tho` to use the
-plain interface. Unsupported or small terminals fall back automatically.
-`NO_COLOR` removes color while keeping the layout. Redirected streams,
-scripts and JSON keep their existing behavior.
+### First milestone · From question to reviewed plan
 
-Once BRAND.1 and TUI.1 land, [TUI.2](https://github.com/mess-hq/ShallowThought/issues/70)
-brings private drafts, recent work and reopening by ID to the home screen.
+**1. [Ask a question](https://github.com/mess-hq/ShallowThought/issues/122).**
+With an agent configured, the path is **Question → Planning → Proposed
+plan**. Save edits locally as the user types. A standalone question needs
+no project or inspection of the current directory. Show the recipients,
+scope, limits, possible charges and material warnings before Start.
+**Review request** expands in place to show the exact disclosure.
 
-**Follow the work.** [TUI.3](https://github.com/mess-hq/ShallowThought/issues/71)
-shows recorded progress and lets observers detach and return to the same
-run. [TUI.4](https://github.com/mess-hq/ShallowThought/issues/72) leads
-with the verdict and decisive evidence. Keep verification, publication
-and the research outcome distinct.
+One deliberate **Start investigation** authorizes the current planning
+request and its conditional method review. Reject a stale request.
+Follow real progress and open the saved proposal, clarification or hold.
+Explain uncertainty without repeating a possibly billed call. Demonstrate
+the first increment offline with provider doubles.
 
-**Review a plan.** [TUI.5](https://github.com/mess-hq/ShallowThought/issues/73)
-can proceed alongside TUI.3 and TUI.4 once TUI.2 lands and the ST.2j
-review flow settles. Show critiques and evaluator holds. Preserve the
-existing prompts for sharing, spending and approval.
+**2. [Set up an agent](https://github.com/mess-hq/ShallowThought/issues/124).**
+On a clean home, keep the question editable and show **Open Settings**.
+Without an agent, Start opens the same separate Settings window. Save or
+cancel returns to the question and any selected files. Saving a setting
+never sends a question. Require a fresh Start after setup.
 
-**Verify the full workflow ([TUI.6](https://github.com/mess-hq/ShallowThought/issues/74)).**
-After TUI.2 through TUI.5, exercise the default and `THO_UI=plain` on
-Linux and macOS. Check terminal recovery, consent, saved evidence and
-scripted output in both modes. Record any regressions and how to
-reproduce them.
+**3. [Decide on the plan](https://github.com/mess-hq/ShallowThought/issues/125).**
+Show the proposed test, criteria, critique and limits. Keep the history
+when the user requests a change. Accept only the exact eligible revision.
+An accepted plan is a useful stopping point. It grants no experiment.
+
+**Exit test.** Give someone a question in an unrelated checkout. Can they
+tell what Start will share and spend, reach a checked plan without a
+terminal and explain what it would establish? Record the first hesitation.
+Distinguish uncoached use from scripted checks.
+
+### Next · Projects, execution and results
+
+- [Projects and storage](https://github.com/mess-hq/ShallowThought/issues/126).
+  Build GPUI.4 on [INPUT.1](#input--choose-files-for-an-investigation).
+  Use the shared preview in the composer. Project selection and cleanup
+  can ship independently of CLI.2. Keep durable project files under the
+  private home, separate from disposable attempt workspaces. Protect
+  evidence, originals and unresolved work during cleanup.
+- [Authorize one run](https://github.com/mess-hq/ShallowThought/issues/127).
+  Explain missing prerequisites. Review inputs, evaluator, permissions
+  and limits separately. Closing the window detaches observation. Show
+  progress from the owner, return to the same work and confirm a stop.
+- [Read the finding](https://github.com/mess-hq/ShallowThought/issues/128).
+  Lead with the recommendation and its limits. Let the reader inspect
+  evidence and decision history offline. Keep verification, outcome and
+  publication distinct. Offer a read-only example and a linked follow-up
+  with fresh permissions. Test a supported case through to its finding.
+
+### Later · Dev Panel
+
+Open the optional [Dev Panel](https://github.com/mess-hq/ShallowThought/issues/129)
+to see how many agents are running and investigate a failure. Separate
+active agents from queued work, retries and stale observations. Show
+attempt history, last activity, limits and redacted failure details.
+Read live counts from the owner and saved history from the journal.
+Lost contact means the count is unknown. Opening the panel must never
+start the daemon or change a run.
+
+## CLI · Develop and test the core
+
+[CLI.1](https://github.com/mess-hq/ShallowThought/issues/123) retires
+both terminal interfaces. The [original welcome](https://github.com/mess-hq/ShallowThought/issues/69)
+shipped. The [remaining TUI work](https://github.com/mess-hq/ShallowThought/issues/67)
+is retired. Remove prompts, automatic terminal watching and
+`THO_UI=plain` in a separate migration. Keep GPUI out of headless builds.
+
+Use explicit arguments, files and grants. Bare `tho` prints usage and
+exits 2. Never launch a window, wait for a key or infer permission from
+the terminal. Keep scripts, JSON, diagnostics, exit codes, foreground
+and detached ownership predictable. Port the core checks behind the
+terminal tests before removing the old presentation. Test the same
+commands with a TTY, closed stdin and redirected streams on both systems.
+
+### Delegate research from a coding agent
+
+A developer can ask Codex or Claude Code to investigate a question.
+The agent writes a research document, calls `tho` and reports what the
+saved evidence supports. Keep CLI.1 focused on terminal migration.
+
+1. **[CLI.2](https://github.com/mess-hq/ShallowThought/issues/138) · Submit a question.**
+   After CLI.1 and [INPUT.1](#input--choose-files-for-an-investigation),
+   preview a TOML question locally. Show the files, recipients, limits
+   and missing permissions. Submit authorized work, detach and return
+   by ID. Keep planning, design acceptance and experiment grants
+   separate. Prove one eligible case through to saved evidence.
+2. **[CLI.3](https://github.com/mess-hq/ShallowThought/issues/139) · Read the result.**
+   Extend the existing JSON commands with progress, actionable errors
+   and next steps. Distinguish execution, verification, outcome and
+   publication. Let a caller inspect the decisive measurements and
+   limitations offline without parsing terminal text.
+3. **[AGENT.1](https://github.com/mess-hq/ShallowThought/issues/140) · Ship both skills.**
+   Ship Codex and Claude Code skills with one shared workflow. Retain
+   the receipt across interruptions, surface missing approvals and
+   verify evidence before recommending a change.
+
+**Exit test.** Rehearse the Sweep polling question with offline doubles.
+Stop for a missing grant. Resume the same investigation after the caller
+exits, with no duplicate submission. Both skills should explain why the
+verified result supports keeping the baseline and cite the evidence.
+Alter the evidence and confirm both report the verification failure.
+
+## Runtime · One daemon for both clients
+
+**DAEMON.1 · Give managed work a dedicated `thod` executable.** Today
+each client can start a headless copy of itself with `daemon serve`.
+Move that entry point into a small binary backed by the existing Rust
+service. A user should be able to start work on the desktop, quit the
+app, check progress with `tho` and reopen the same investigation.
+
+Schedule this separately after [CLI.1](https://github.com/mess-hq/ShallowThought/issues/123).
+Aim to prove the handoff before [GPUI.5](https://github.com/mess-hq/ShallowThought/issues/127).
+Settings and plan review can proceed with the current service.
+
+- **Start on demand.** Ship a compatible `thod` with each client on
+  macOS and Linux. Both connect over the existing Unix socket to one
+  owner per `THO_HOME` (default `~/.tho`). Keep `tho daemon start`,
+  `tho daemon status` and `tho daemon stop`. The owner exits after ten
+  idle minutes. No display or login service is required.
+- **Work offline.** Let people edit drafts, save settings and read saved
+  evidence with the daemon stopped. Preserve CLI foreground
+  behavior. The daemon owns admitted planning and managed experiments,
+  including agent lifetimes, grant checks, deadlines and recovery.
+- **Protect active work.** Verify the daemon's identity and protocol.
+  Hand off from an older owner only when idle. A missing or incompatible
+  helper must leave existing work intact and explain how to recover.
+  Reuse the private journals, configuration and evidence in place.
+
+**Exit test.** With offline doubles on macOS and Linux, request startup
+from both clients simultaneously. Verify one owner. Submit one managed
+job, close both clients and reconnect while it runs. A busy owner must
+survive an attempted upgrade. Confirm the same ID, attempts, deadline
+and charges, with no extra grant or provider call on reconnect. After
+completion and idle exit, read the evidence without starting `thod`.
+Start it again and verify that both clients see the same result.
 
 ## Later · Forge
 

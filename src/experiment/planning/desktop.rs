@@ -66,6 +66,7 @@ impl Preview {
             || i.directory_id.is_some()
             || brief.context().is_some()
             || brief.review_required()
+            || i.attachments.is_some()
             || i.inventory.inspected
             || !i.inventory.entries.is_empty()
             || !self.excerpts.is_empty()

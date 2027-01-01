@@ -39,7 +39,7 @@ use super::service::{
 };
 use super::welcome::{self, Display, Welcome};
 use super::{Error, planning::History, process};
-pub(super) use brief::Brief;
+pub(super) use brief::{Brief, QuestionFile};
 use drafts::Local;
 pub(super) use drafts::{Draft, Drafts, Origin};
 use entry::{Entry, HELP, HINTS, Place};
