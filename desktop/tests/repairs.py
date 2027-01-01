@@ -93,6 +93,51 @@ def temporary_planner(w):
     until(lambda: "codex-astra" in w.element("assignments")["label"])
 
 
+def reviewer_after_clear():
+    for choice, label in enumerate(("Follow planner", "offline-planner")):
+        with offline() as lab, Window(lab) as w:
+            w.type(QUESTION)
+            w.ready()
+            expected = settings(lab)
+            w.settings()
+            w.send("click id:defaults")
+            w.send("click id:reviewer")
+            w.send(f"click id:review-option-{choice}")
+            assert w.element("reviewer")["label"] == label
+            w.send("click id:providers")
+            temporary_planner(w)
+            w.send("click id:defaults")
+            w.send("click id:reviewer")
+            w.send("click id:review-option-1")
+            assert w.element("reviewer")["label"] == "codex-astra"
+            w.send("click id:providers")
+            w.send('click label:"Model ID"')
+            w.send("key secondary-a backspace")
+            for tab in ("codex", "claude", "codex"):
+                w.send("click id:" + tab)
+                until(lambda: w.enabled("save-settings"))
+                assert not w.field("Model ID")["value"]
+                assert w.element("assignments")["label"].endswith(label)
+                w.send("click id:defaults")
+                assert w.element("reviewer")["label"] == label
+                w.send("click id:providers")
+            w.leave()
+            w.ready()
+            if choice:
+                expected["roles"]["methodology_reviewer"] = label
+            else:
+                del expected["roles"]["methodology_reviewer"]
+            assert settings(lab) == expected
+            assert w.element("Reviewer")["label"].startswith("offline-planner ")
+            w.settings()
+            w.send("click id:defaults")
+            assert w.element("reviewer")["label"] == label
+            w.leave("click id:cancel")
+            assert not lab.launches()
+            no_start(lab)
+    print("Clearing a pending reviewer restored the shared follow or pin choice on both tabs.")
+
+
 def planner_after_clear(captures=None, show=False):
     with offline() as lab, Window(lab, foreground=show) as w:
         w.type(QUESTION)

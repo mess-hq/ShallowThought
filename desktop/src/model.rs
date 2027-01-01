@@ -18,18 +18,25 @@ pub enum Work {
     Refresh,
 }
 
-#[cfg_attr(test, derive(Default))]
-pub struct Client(Option<Desktop>);
+#[derive(Default)]
+pub struct Client {
+    desktop: Option<Desktop>,
+    start_error: Option<Error>,
+}
 
 impl Client {
     pub fn open() -> (Self, Page) {
         match Desktop::open() {
             Ok(mut desktop) => {
                 let page = Page::current(&mut desktop, None);
-                (Self(Some(desktop)), page)
+                let client = Self {
+                    desktop: Some(desktop),
+                    start_error: None,
+                };
+                (client, page)
             }
             Err(error) => (
-                Self(None),
+                Self::default(),
                 Page {
                     notice: Some(format!("Could not open the private home. {error}")),
                     ..Page::default()
@@ -39,7 +46,7 @@ impl Client {
     }
 
     pub fn withdraw(&mut self) {
-        if let Some(desktop) = &mut self.0 {
+        if let Some(desktop) = &mut self.desktop {
             desktop.withdraw();
         }
     }
@@ -50,7 +57,7 @@ impl Client {
     }
 
     fn apply(&mut self, work: Work) -> Page {
-        let Some(desktop) = &mut self.0 else {
+        let Some(desktop) = &mut self.desktop else {
             let text = match work {
                 Work::Save(text) => text,
                 _ => String::new(),
@@ -65,19 +72,20 @@ impl Client {
             );
         };
 
-        let notice = match work {
+        match work {
             Work::Save(text) => {
+                self.start_error = None;
                 if let Err(error) = desktop.edit(&text) {
                     return Page::unsaved(text, error);
                 }
-
-                None
             }
-            Work::Start(id) => desktop.start(&id, &AtomicBool::new(false)).err(),
-            Work::Refresh => None,
-        };
+            Work::Start(id) => self.start_error = desktop.start(&id, &AtomicBool::new(false)).err(),
+            // Returning from Settings may refresh immediately after a refusal.
+            // Keep its explanation until the next edit or deliberate Start.
+            Work::Refresh => {}
+        }
 
-        Page::current(desktop, notice)
+        Page::current(desktop, self.start_error.as_ref())
     }
 }
 
@@ -126,7 +134,7 @@ impl Page {
         }
     }
 
-    fn current(desktop: &mut Desktop, notice: Option<Error>) -> Self {
+    fn current(desktop: &mut Desktop, notice: Option<&Error>) -> Self {
         let text = desktop.text().to_owned();
 
         if let Some(reading) = desktop.reading() {

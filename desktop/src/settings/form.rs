@@ -17,7 +17,7 @@ use super::{Menu, Settings};
 
 pub(super) struct Form {
     pub source: Arc<AgentSettings>,
-    planner: Option<String>,
+    shared: Defaults,
     fields: [Inputs; 2],
     pub selected: usize,
     pub menu: Option<Menu>,
@@ -37,11 +37,11 @@ impl Form {
         let fields = source
             .providers
             .each_ref()
-            .map(|cli| Inputs::new(cli, source.defaults.reviewer.clone(), window, cx));
+            .map(|cli| Inputs::new(cli, window, cx));
         Self {
             selected,
             fields,
-            planner: source.defaults.planner.clone(),
+            shared: source.defaults.clone(),
             source: Arc::new(source),
             menu: None,
             checked: None,
@@ -114,9 +114,12 @@ impl Form {
             planner: if fields.planner_from_model {
                 None
             } else {
-                self.planner.clone()
+                self.shared.planner.clone()
             },
-            reviewer: fields.reviewer.clone(),
+            reviewer: fields
+                .pending_reviewer
+                .clone()
+                .or_else(|| self.shared.reviewer.clone()),
         }
     }
 
@@ -148,20 +151,13 @@ impl Form {
     }
 
     pub fn path_changed(&mut self, window: &mut Window, cx: &mut App) {
-        self.fields[self.selected].chosen = true;
-        self.manual_version();
-        let fields = self.fields();
-        let original = self.cli().initial();
-
-        let version = if original.executable == fields.path.read(cx).value().as_ref() {
-            original.version
-        } else {
-            String::new()
-        };
-
+        let fields = &mut self.fields[self.selected];
+        fields.chosen = true;
+        fields.probe = None;
+        // Returning to the same path does not identify the file that answered a probe.
         fields
             .version
-            .update(cx, |input, cx| input.set_value(version, window, cx));
+            .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
     pub fn manual_version(&mut self) {
@@ -180,17 +176,21 @@ impl Form {
         // Saved profiles are available on both tabs. A pending name belongs
         // only to the provider that will create it.
         let shared = value.is_empty() || self.source.profiles.iter().any(|(n, _)| n == value);
-        let name = (!value.is_empty()).then(|| value.to_owned());
 
-        if menu == Menu::Planner && shared {
-            self.planner = name.clone();
+        if shared {
+            let name = (!value.is_empty()).then(|| value.to_owned());
+            match menu {
+                Menu::Planner => self.shared.planner = name,
+                Menu::Reviewer => self.shared.reviewer = name,
+                _ => return,
+            }
         }
 
         for (index, fields) in self.fields.iter_mut().enumerate() {
             if shared || index == self.selected {
                 match menu {
                     Menu::Planner => fields.planner_from_model = !shared,
-                    Menu::Reviewer => fields.reviewer.clone_from(&name),
+                    Menu::Reviewer => fields.pending_reviewer = (!shared).then(|| value.to_owned()),
                     _ => {}
                 }
             }
@@ -207,12 +207,7 @@ impl Form {
 
         fields.planner_from_model = !model.is_empty();
         fields.last_model = model;
-
-        if let Some(name) = &fields.reviewer
-            && !self.source.profiles.iter().any(|(saved, _)| saved == name)
-        {
-            fields.reviewer.clone_from(&self.source.defaults.reviewer);
-        }
+        fields.pending_reviewer = None;
     }
 }
 
@@ -223,24 +218,26 @@ pub(super) struct Inputs {
     pub model: Entity<InputState>,
     chosen: bool,
     planner_from_model: bool,
-    reviewer: Option<String>,
+    pending_reviewer: Option<String>,
     last_model: String,
 }
 
 impl Inputs {
-    fn new(
-        cli: &Cli,
-        reviewer: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Settings>,
-    ) -> Self {
-        let mut program = cli.initial();
+    fn initial(cli: &Cli) -> Program {
+        let program = cli.initial();
 
         // A single-line editor would strip separators from a saved path,
-        // potentially showing (and later running) a different program.
+        // potentially showing a different program. Compare edits against
+        // the same blank fields so an untouched declaration stays on disk.
         if program.executable.chars().any(char::is_control) {
-            program = Program::default();
+            return Program::default();
         }
+
+        program
+    }
+
+    fn new(cli: &Cli, window: &mut Window, cx: &mut Context<Settings>) -> Self {
+        let program = Self::initial(cli);
 
         let mut field = |kind, label: &'static str, hint: &'static str, value: String| {
             let input = cx.new(|cx| {
@@ -293,7 +290,7 @@ impl Inputs {
             chosen: false,
             probe: None,
             planner_from_model: false,
-            reviewer,
+            pending_reviewer: None,
             last_model: String::new(),
         }
     }
@@ -305,7 +302,7 @@ impl Inputs {
         };
         // The displayed absolute path can stand for a saved bare command.
         // Choosing that exact file deliberately pins it. Opening does not.
-        let changed = self.chosen || adopt || program != cli.initial();
+        let changed = self.chosen || adopt || program != Self::initial(cli);
         InstallationEdit {
             program: changed.then_some(program),
             probe: self.probe.clone(),

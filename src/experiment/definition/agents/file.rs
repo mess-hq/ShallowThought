@@ -118,6 +118,9 @@ impl Original {
         self.text()?;
         // A writer may have waited while a selected installation changed.
         check()?;
+        // A manual editor need not take our lock. Recheck the original
+        // bytes after potentially slow installation lookups.
+        self.text()?;
         staged.persist(&self.file).map_err(|e| e.error)?;
         Ok(true)
     }

@@ -91,6 +91,8 @@ that editor. Autosaves finish in order before Start becomes available.
   version yourself or use **Read version** for an executable you trust.
   This runs that file directly with `--version`, closed input, a temporary
   working directory and home, bounded output and a three-second timeout.
+  Changing the executable path clears the version, even when you return
+  to a previously selected path.
   If the file changes after a version check, read or enter the version again.
   This is still a local program running with your permissions.
 - Entering a model ID chooses a matching profile or creates one. Clearing
@@ -100,12 +102,16 @@ that editor. Autosaves finish in order before Start becomes available.
   precedence over a model already entered.
 - Under **Defaults**, set the methodology reviewer to **Follow planner**
   to use the planner in a fresh session. Choosing its name instead pins
-  that reviewer even when the planner changes. Draft-specific choices take
-  precedence over the defaults.
+  that reviewer even when the planner changes. If you pin a new model as
+  reviewer and then clear the model, the tab returns to your last shared
+  reviewer choice. Draft-specific choices take precedence over the defaults.
 - Saving uses the same private `environment.toml` as the CLI. An unchanged
   save leaves the file alone. If another writer changes it, **Go back**
   keeps your values for comparison. **Discard edits and reload** reads
   the latest file. A malformed file must be repaired before saving.
+  Settings checks the file again after validating the installations.
+  Finish manual file edits before saving in Settings. An external editor
+  that ignores the lock can still write between the last check and replacement.
 - If another writer holds the file lock, the desktop waits up to one
   second to acquire it. A busy message means the attempt has ended.
   Your edits are still available. Save again to retry or Cancel to leave.

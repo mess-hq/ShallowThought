@@ -13,9 +13,11 @@ from first_run import configure_first, keyboard_setup, write_first
 from ledger import bookmark, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
 from repairs import (busy_settings, pending_reviewer, pin_bare_command, planner_after_clear,
-                     planner_precedence, repair_installations, replacement_during_save)
+                     planner_precedence, repair_installations, replacement_during_save,
+                     reviewer_after_clear)
 from settings import (admitted_call, conflict, installations, newer_edit, repair_reviewer,
-                      replaced_after_probe, save_failure, scroll_and_focus)
+                      replaced_after_probe, save_failure, scroll_and_focus, untouched_path,
+                      version_after_reselection)
 from window import BINARY, Window
 
 
@@ -283,7 +285,7 @@ def stale():
     print("A competing window blocked the old offer.")
 
 
-def refused_observer():
+def refused_observer(visit=False):
     with offline() as lab, Window(lab) as sender, ExitStack() as windows:
         sender.type(QUESTION)
         sender.ready()
@@ -296,11 +298,16 @@ def refused_observer():
             assert sender.element("start")["disabled"] and not sender.element("local-only")
             observer = windows.enter_context(Window(lab))
             observer.phase("Delivery unknown")
+            if visit:
+                sender.settings()
+                sender.leave("key escape")
+                assert not sender.enabled("start") and bookmark(lab)
             lab.configure(seconds=65)
         finally:
             os.close(home)
 
-        until(lambda: sender.element("notice"))
+        until(lambda: sender.enabled("start"))
+        assert "Request not started" in sender.element("notice").get("label", "")
         assert "65 s" in sender.element("budget")["label"]
         assert bookmark(lab) is None
         until(lambda: observer.element("phase").get("label") == "Not started", timeout=10)
@@ -308,6 +315,11 @@ def refused_observer():
         assert not observer.element("start")
         assert not rows(lab.db, "SELECT id FROM proposals")
         assert lab.launched() == 0
+        if visit:
+            sender.type(" Revised")
+            sender.ready()
+            assert sender.editor()["value"] == QUESTION + " Revised"
+            assert not sender.element("notice") and lab.launched() == 0
     print("A second window recognized the refused request without following a new offer.")
 
 
@@ -484,10 +496,13 @@ if __name__ == "__main__":
     keyboard_setup(folder, options.show)
     installations()
     replaced_after_probe()
+    version_after_reselection()
+    untouched_path()
     repair_reviewer()
     save_failure()
     pin_bare_command()
     pending_reviewer()
+    reviewer_after_clear()
     planner_after_clear(folder, options.show)
     planner_precedence()
     repair_installations()
@@ -503,6 +518,7 @@ if __name__ == "__main__":
     invisible_formatting()
     stale()
     refused_observer()
+    refused_observer(visit=True)
     pending_save()
     write_failure()
     other_outcomes()

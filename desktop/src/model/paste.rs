@@ -43,7 +43,12 @@ fn paste_survives_a_reopen(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn paste_is_an_edit_even_when_storage_is_unavailable(cx: &mut TestAppContext) {
-    check_paste(cx, (Client(None), Page::default()), "Not saved", Some(true));
+    check_paste(
+        cx,
+        (Client::default(), Page::default()),
+        "Not saved",
+        Some(true),
+    );
 }
 
 fn check_paste(

@@ -1,5 +1,6 @@
 """Adverse Settings paths. Every executable is an instrumented local double."""
 
+import json
 import os
 import sqlite3
 import time
@@ -170,6 +171,64 @@ def replaced_after_probe():
         assert len(lab.probes()) == 2 and not lab.db.exists()
         no_start(lab)
     print("Two probes stayed bound to their files through rechecks and Save. Manual entry recovered.")
+
+
+def version_after_reselection():
+    with offline() as lab:
+        first = lab.tools / "codex"
+        second = lab.tools.parent / "other" / "codex"
+        lab.install(second)
+        lab.env["PATH"] += os.pathsep + str(second.parent)
+        original = file_state(lab)
+        with Window(lab) as w:
+            w.settings()
+            reaped(probe(w, "ok"))
+            until(lambda: w.enabled("save-settings"))
+            assert w.field("CLI version")["value"] == "0.179.0"
+            first.rename(lab.tools / "old")
+            lab.install(first)
+            first.write_bytes(first.read_bytes().replace(b"codex-cli 0.179.0", b"codex-cli 0.178.0"))
+            for index, path in ((1, second), (0, first)):
+                w.send("click id:detected-paths")
+                w.send(f"click id:path-option-{index}")
+                assert w.field("Executable")["value"] == str(path)
+                assert not w.field("CLI version")["value"]
+                assert not w.enabled("save-settings")
+                assert file_state(lab) == original and len(lab.probes()) == 1
+            reaped(probe(w, "ok"))
+            until(lambda: w.field("CLI version")["value"] == "0.178.0")
+            w.leave()
+            saved = settings(lab)["providers"]["codex"]
+            assert saved["executable"] == str(first) and saved["cli_version"] == "0.178.0"
+            assert len(lab.probes()) == 2
+            no_start(lab)
+    print("Returning to a replaced executable required a fresh version before Save.")
+
+
+def untouched_path():
+    with offline() as lab:
+        extra = lab.tools / "other\tprogram"
+        lab.install(extra)
+        declaration = (f'\n[providers.claude]\nexecutable = {json.dumps(str(extra))}\n'
+                       'cli_version = "2.1.353"\n')
+        lab.config.write_text(lab.config.read_text() + declaration)
+        original = file_state(lab)
+        with Window(lab) as w:
+            w.settings()
+            w.send("click id:claude")
+            assert not w.field("Executable")["value"] and not w.enabled("read-version")
+            w.leave()
+            assert file_state(lab) == original
+            w.settings()
+            w.send("click id:defaults")
+            w.send("click id:reviewer")
+            w.send("click id:review-option-0")
+            w.leave()
+            assert lab.config.read_text().endswith(declaration)
+            assert "methodology_reviewer" not in settings(lab)["roles"]
+            assert not lab.launches()
+            no_start(lab)
+    print("An untouched path outside the single-line editor survived an unrelated role edit.")
 
 
 def save_failure():
