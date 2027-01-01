@@ -118,7 +118,7 @@ fn fit(room: usize, name: &str, sentence: impl Fn(&str) -> String) -> String {
 
 // Long names can share their first letters. The position in the order of
 // checks tells them apart and leads to the full name in the details.
-fn label(position: usize, probe: &str) -> String {
+pub(super) fn label(position: usize, probe: &str) -> String {
     if probe.len() <= LABEL {
         return probe.to_owned();
     }
@@ -128,7 +128,7 @@ fn label(position: usize, probe: &str) -> String {
 
 // Tool diagnostics and reference samples can be large. Keep them in the
 // detailed view so they cannot crowd the verdict off screen.
-fn blocking_reason(error: &Failure) -> String {
+pub(super) fn blocking_reason(error: &Failure) -> String {
     match error {
         Failure::Tool {
             step,
@@ -143,7 +143,7 @@ fn blocking_reason(error: &Failure) -> String {
     }
 }
 
-fn candidate(finding: &Finding) -> String {
+pub(super) fn candidate(finding: &Finding) -> String {
     let rows = &finding.observations;
     let mismatches = rows.iter().filter(|r| r.expected != r.actual).count();
     // A changed input rejects the candidate even when every output matched.
@@ -167,12 +167,12 @@ fn candidate(finding: &Finding) -> String {
     )
 }
 
-fn research(finding: &Finding, attempts: &[Settled<'_>]) -> String {
+pub(super) fn research(finding: &Finding, attempts: &[Settled<'_>]) -> String {
     if let Some(stop) = finding.incomplete {
         return format!(
             "Research    INCOMPLETE   {}: {}.",
             stop.stage.name(),
-            stop.reason
+            stop.reason.for_stage(stop.stage)
         );
     }
 
@@ -197,6 +197,12 @@ fn research(finding: &Finding, attempts: &[Settled<'_>]) -> String {
         Some(Stop::IncumbentSurvived) => {
             "COMPLETE     The original explanation survived the challenge."
         }
+        Some(Stop::DirectorStopped) => "COMPLETE     The director stopped with work available.",
+        Some(Stop::ProbeLimit) => "COMPLETE     All four permitted probes were checked.",
+        Some(Stop::DirectorLimit) => "COMPLETE     Both director attempts were spent.",
+        Some(Stop::WorkerLimit) => "COMPLETE     Both worker attempts were spent.",
+        Some(Stop::InvalidDirection) => "INCOMPLETE   Invalid director reply.",
+        Some(Stop::DirectorFailed) => "INCOMPLETE   The director attempt failed.",
         Some(Stop::ReopenLimit) => "COMPLETE     The one permitted reopening was used.",
         Some(Stop::InsufficientExplanations) => {
             "COMPLETE     All tested explanations were ruled out."

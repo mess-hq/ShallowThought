@@ -1,6 +1,7 @@
 //! Four local pairs, separated by fresh copies of the executable double.
 //! Stage names only select fixture replies. The proposed bytes decide the probes.
 
+mod adaptive;
 mod bounds;
 mod integrity;
 mod lifecycle;

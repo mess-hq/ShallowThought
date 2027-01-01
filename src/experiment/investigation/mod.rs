@@ -17,7 +17,7 @@ mod sweep_92;
 
 pub(super) use checks::{assess_probes, repeat};
 pub(super) use evidence::{Choice, Finding, Selection, Turn};
-pub(super) use inspection::inspect;
+pub(super) use inspection::{costs, inspect};
 pub(super) use render::report;
 
 use std::collections::BTreeSet;
@@ -166,7 +166,10 @@ impl Spec {
             Some(0) => return Ok(Some(&self.first)),
             Some(1) if !self.challenges() => selection,
             // Each later pair tests the choice committed before it.
-            Some(round) => decisions.get(round - 1).and_then(|d| d.selection.as_ref()),
+            Some(round) => decisions
+                .iter()
+                .filter_map(|d| d.selection.as_ref())
+                .nth(round - 1),
             None if step == Step::Version => return Ok(None),
             None => {
                 return Err(Error::Invalid(
@@ -222,7 +225,7 @@ pub(super) fn verify_schedule(
     }
 
     let mut earliest = start;
-    let mut turns = research.iter();
+    let mut turns = research.iter().peekable();
 
     for (step, admission) in admissions {
         let Some(time) = admission.filter(|t| (earliest..deadline).contains(t)) else {
@@ -232,14 +235,12 @@ pub(super) fn verify_schedule(
         };
         earliest = time;
 
-        // A worker turn can follow the candidate of every pair but the last.
-        let handoff = step.role() == Some(Role::Candidate)
-            && step
-                .round()
-                .is_some_and(|round| round < research::MAX_TURNS);
-
-        if handoff && let Some(attempt) = turns.next() {
-            if !(time..deadline).contains(&attempt.started_unix_ms) {
+        // A director and its rival worker can follow the same pair.
+        // The request's checked prefix is independently rebuilt in Review.
+        while step.role() == Some(Role::Candidate)
+            && let Some(attempt) = turns.next_if(|a| Some(a.request.round()) == step.round())
+        {
+            if !(earliest..deadline).contains(&attempt.started_unix_ms) {
                 return Err(Error::Invalid("invalid research admission time".into()));
             }
 

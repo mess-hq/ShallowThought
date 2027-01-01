@@ -1,0 +1,203 @@
+//! Blocking operations for the window. Only Start can spend an offer.
+//! Moving this client to one background task at a time preserves edit order.
+
+#[cfg(all(test, feature = "native-test"))]
+mod paste;
+
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use shallowthought::experiment::{
+    Error,
+    desktop::{Desktop, Disclosure, Phase, Reading},
+};
+
+pub enum Work {
+    Save(String),
+    Start(String),
+    Refresh,
+}
+
+#[cfg_attr(test, derive(Default))]
+pub struct Client(Option<Desktop>);
+
+impl Client {
+    pub fn open() -> (Self, Page) {
+        match Desktop::open() {
+            Ok(mut desktop) => {
+                let page = Page::current(&mut desktop, None);
+                (Self(Some(desktop)), page)
+            }
+            Err(error) => (
+                Self(None),
+                Page {
+                    notice: Some(format!("Could not open the private home. {error}")),
+                    ..Page::default()
+                },
+            ),
+        }
+    }
+
+    pub fn run(mut self, work: Work) -> (Self, Page) {
+        let page = self.apply(work);
+        (self, page)
+    }
+
+    fn apply(&mut self, work: Work) -> Page {
+        let Some(desktop) = &mut self.0 else {
+            let text = match work {
+                Work::Save(text) => text,
+                _ => String::new(),
+            };
+
+            return Page::unsaved(
+                text,
+                Error::Invalid(
+                    "Could not open the private home. Check its permissions and reopen the window."
+                        .into(),
+                ),
+            );
+        };
+
+        let notice = match work {
+            Work::Save(text) => {
+                if let Err(error) = desktop.edit(&text) {
+                    return Page::unsaved(text, error);
+                }
+
+                None
+            }
+            Work::Start(id) => desktop.start(&id, &AtomicBool::new(false)).err(),
+            Work::Refresh => None,
+        };
+
+        Page::current(desktop, notice)
+    }
+}
+
+#[derive(Default)]
+pub struct Page {
+    pub text: String,
+    pub offer: Option<Disclosure>,
+    pub notice: Option<String>,
+    pub unsaved: bool,
+    pub read_only: bool,
+    pub reading: Option<Reading>,
+}
+
+impl Page {
+    pub fn refresh_after(&self) -> Option<Duration> {
+        match self.reading.as_ref()?.phase {
+            Phase::Admitted | Phase::Planning | Phase::Reviewing | Phase::Cancelling => {
+                Some(Duration::from_millis(350))
+            }
+            // The journal may still be waiting for the owner's decision.
+            // Check less often without inferring a call or timing it out here.
+            Phase::PlanSaved => Some(Duration::from_secs(1)),
+            // A delayed receipt can appear even after the exchange has
+            // failed. Re-read the same identity without contacting the owner.
+            Phase::Unconfirmed => Some(Duration::from_secs(3)),
+            _ => None,
+        }
+    }
+
+    fn current(desktop: &mut Desktop, notice: Option<Error>) -> Self {
+        let text = desktop.text().to_owned();
+
+        if let Some(reading) = desktop.reading() {
+            return Self {
+                text,
+                reading: Some(reading),
+                ..Self::default()
+            };
+        }
+
+        if matches!(notice, Some(Error::DraftConflict)) {
+            return Self::unsaved(text, Error::DraftConflict);
+        }
+
+        let (offer, notice) = match desktop.preview() {
+            Ok(offer) => (offer, notice.map(|e| format!("Request not started. {e}"))),
+            Err(Error::DraftConflict) => return Self::unsaved(text, Error::DraftConflict),
+            Err(error @ (Error::DraftScopeChanged | Error::DraftAlreadyPlanned(_))) => {
+                return Self {
+                    text,
+                    notice: Some(error.to_string()),
+                    read_only: true,
+                    ..Self::default()
+                };
+            }
+            Err(Error::EnvironmentRequired) => (None, Some(
+                "No planning profile yet. Add a planner and reviewer in environment.toml to start. You can keep writing here.".into()
+            )),
+            Err(error) => (None, Some(format!("Planning unavailable. {error}"))),
+        };
+
+        Self {
+            text,
+            offer,
+            notice,
+            ..Self::default()
+        }
+    }
+
+    fn unsaved(text: String, error: Error) -> Self {
+        Self {
+            text,
+            notice: Some(error.to_string()),
+            unsaved: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// A press belongs to the particular disclosure visible on key or mouse
+/// down. Repeats, redisplay and a stale release must not start a newer one.
+#[derive(Default)]
+pub struct Activation(Option<(String, bool)>);
+
+impl Activation {
+    pub fn press(&mut self, id: Option<&str>, keyboard: bool, repeated: bool) {
+        self.0 = id.filter(|_| !repeated).map(|id| (id.into(), keyboard));
+    }
+
+    pub fn release(&mut self, current: Option<&str>, keyboard: bool) -> Option<String> {
+        let (id, from_key) = self.0.take()?;
+        (current == Some(id.as_str()) && keyboard == from_key).then_some(id)
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Activation;
+
+    #[test]
+    fn only_one_complete_press_on_the_displayed_offer_counts() {
+        let mut action = Activation::default();
+        let a = Some("first");
+        let b = Some("second");
+        assert_eq!(action.release(a, true), None);
+        action.press(a, false, false);
+        assert_eq!(action.release(b, false), None);
+        action.press(None, false, false);
+        assert_eq!(action.release(a, false), None);
+        action.press(a, true, false);
+        action.press(a, true, true);
+        assert_eq!(action.release(a, true), None);
+        action.press(a, true, false);
+        action.clear();
+        assert_eq!(action.release(a, true), None);
+        action.press(a, false, false);
+        assert_eq!(action.release(a, true), None);
+
+        for keyboard in [false, true] {
+            action.press(a, keyboard, false);
+            assert_eq!(action.release(a, keyboard).as_deref(), a);
+            assert_eq!(action.release(a, keyboard), None);
+        }
+    }
+}

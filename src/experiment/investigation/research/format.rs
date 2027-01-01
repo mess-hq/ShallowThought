@@ -5,6 +5,7 @@ use super::{MAX_TURNS, Mode, Policy, Public};
 use crate::experiment::worker::Research;
 
 pub(in crate::experiment) const PORTABLE: u32 = 10;
+pub(in crate::experiment) const ADAPTIVE: u32 = 11;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fields {
@@ -12,6 +13,7 @@ enum Fields {
     Single,
     Chain,
     Brief,
+    Adaptive,
 }
 
 #[derive(Clone, Copy)]
@@ -36,10 +38,12 @@ impl Format {
             (None, _) => (Fields::Single, 7),
             (Some(Mode::ChallengeV1), None) => (Fields::Chain, 8),
             (Some(Mode::ChallengeV1), Some(_)) => (Fields::Brief, 9),
+            (Some(Mode::AdaptiveV1), _) => (Fields::Adaptive, ADAPTIVE),
         };
 
         let version = match registration {
             Some(Research::Codex) => historical,
+            Some(Research::Portable) if fields == Fields::Adaptive => ADAPTIVE,
             Some(Research::Portable) => PORTABLE,
             // A malformed record may reach the shape check before validation.
             None => 0,
@@ -49,7 +53,14 @@ impl Format {
     }
 
     pub fn challenges(self) -> bool {
-        matches!(self.fields, Fields::Chain | Fields::Brief)
+        matches!(
+            self.fields,
+            Fields::Chain | Fields::Brief | Fields::Adaptive
+        )
+    }
+
+    pub fn adaptive(self) -> bool {
+        self.fields == Fields::Adaptive
     }
 
     pub fn brief(self) -> bool {
@@ -69,7 +80,12 @@ impl Format {
         self.version != 0
             && (!single || self.fields == Fields::Single)
             && (self.challenges() || (turns == 0 && !decisions))
-            && turns <= MAX_TURNS
+            && turns
+                <= if self.adaptive() {
+                    super::director::ATTEMPTS
+                } else {
+                    MAX_TURNS
+                }
             && (!synthesis || self.brief())
             && (!published || !self.brief() || synthesis)
     }

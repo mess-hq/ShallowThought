@@ -30,6 +30,9 @@ const LIVE_LIMITATIONS: &str = "One CLI generation attempt. The operator declare
 
 fn investigation_limits(format: investigation::research::Format) -> &'static str {
     match format.version {
+        investigation::research::ADAPTIVE => {
+            "One slot, four distinct probes including the incident, two worker attempts and two director attempts at most. One deadline includes downtime and any login checks. The CLI version is declared. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit. Citations verify observations only. Director reasons and worker claims cannot establish a cause."
+        }
         investigation::research::PORTABLE if format.brief() => SYNTHESIS_LIMITATIONS,
         investigation::research::PORTABLE if format.challenges() => {
             "At most three research attempts and four distinct probes, including the incident. Login checks share the original deadline. The CLI version is declared. Internal retries and billed cost are unknown. Separate workspaces do not guarantee isolation. Trusted local code runs without a sandbox, network isolation or memory limit."
@@ -705,7 +708,7 @@ impl Saved {
                     && worker::accepted(&evidence.attempts)
                     && super::service::run_id(Path::new(&evidence.run_id)).is_some()
             }
-            (version @ 6..=investigation::research::PORTABLE, Some(plan), None) => {
+            (version @ 6..=investigation::research::ADAPTIVE, Some(plan), None) => {
                 record.investigation.as_ref().is_some_and(|evidence| {
                     let format =
                         investigation::research::Format::for_policy(plan.effective.research());
@@ -732,7 +735,7 @@ impl Saved {
 
         if !valid
             || record.attempts.len() > investigation::steps(spec).len()
-            || spec.is_some() != matches!(record.version, 6..=investigation::research::PORTABLE)
+            || spec.is_some() != matches!(record.version, 6..=investigation::research::ADAPTIVE)
             || record.investigation.is_some() != spec.is_some()
         {
             return Err(Error::Invalid(

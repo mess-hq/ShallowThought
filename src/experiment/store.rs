@@ -390,6 +390,14 @@ impl Store {
             None
         };
 
+        // Old direct worker journals omit this private field. Adaptive
+        // resumes must match the installation used at approval for both roles.
+        let research_binding_sha256 = plan
+            .as_ref()
+            .and_then(|p| p.effective.research())
+            .filter(|policy| policy.requires_binding())
+            .and_then(|_| managed?.2.map(str::to_owned));
+
         // No partial run is discoverable and a competing start cannot replace
         // an earlier one. Close SQLite before moving the initialized directory.
         let tmp = super::private_dir(bundle::parent(&out))?;
@@ -412,7 +420,7 @@ impl Store {
             worker_attempts: vec![],
             approved_candidate_sha256: None,
             approved_plan_id,
-            research_binding_sha256: managed.and_then(|(_, _, binding)| binding.map(str::to_owned)),
+            research_binding_sha256,
             selection: None,
             research: None,
             turns: Vec::new(),
@@ -520,7 +528,7 @@ impl Store {
         let tx = db.transaction()?;
         let schema: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
 
-        if !(LEGACY_SCHEMA..=i64::from(investigation::research::PORTABLE)).contains(&schema) {
+        if !(LEGACY_SCHEMA..=i64::from(investigation::research::ADAPTIVE)).contains(&schema) {
             return Err(Error::Invalid(format!(
                 "unsupported recovery schema {schema}"
             )));
@@ -660,10 +668,7 @@ fn verify_journal(journal: &Journal, material: &Material) -> Result<(), Error> {
         .investigation()
         .and_then(|spec| spec.research.as_ref());
 
-    let checked =
-        policy.is_some_and(|p| p.runtime.policy().and_then(worker::Policy::check).is_some());
-
-    if checked != journal.research_binding_sha256.is_some()
+    if policy.is_some_and(|p| p.requires_binding()) != journal.research_binding_sha256.is_some()
         || journal.research_binding_sha256.as_ref().is_some_and(|id| {
             id.len() != 64
                 || !id

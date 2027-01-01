@@ -1,6 +1,7 @@
 //! Admission and replay with injected paths. No ambient settings or tools.
 
 mod compat;
+mod desktop;
 mod options;
 mod recovery;
 mod responses;
@@ -71,6 +72,10 @@ impl Lab {
     }
 
     fn request(&self) -> Submission {
+        self.preview(true).grant().unwrap()
+    }
+
+    fn preview(&self, inspect: bool) -> Preview {
         let launch = serde_json::from_value(json!({
             "grant":"codex", "operator":{"codex":{
                 "executable":self.home.join("offline"),"cli_version":"0.179.0","model":"offline","sandbox":"read-only"
@@ -79,12 +84,10 @@ impl Lab {
         Preview::freeze(
             &self.draft,
             &self.home,
-            true,
+            inspect,
             Launches::fixture(launch, Need::Both),
             self.home.clone().into_os_string(),
         )
-        .unwrap()
-        .grant()
         .unwrap()
     }
 

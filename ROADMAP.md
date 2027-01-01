@@ -160,7 +160,7 @@ direction belongs to ST.3.
 for the whole run. The owner checks authority again after every private
 login check. The [two-provider rehearsal](examples/cache-challenge/README.md#compare-both-providers)
 checks the same decisions and citations with both native CLI doubles.
-Claude research uses v10. Existing Codex records keep their original
+These Claude research modes use v10. Existing Codex records keep their original
 identities and reports. Mixed-provider turns, live Claude qualification
 and comparisons of model quality remain separate work.
 
@@ -446,7 +446,7 @@ fresh request for [real qualification](docs/providers.md#what-blocks-the-first-r
 Repeatability and pressure remain separate. [ISO.0b](https://github.com/mess-hq/ShallowThought/issues/101)
 and [ISO.0c](https://github.com/mess-hq/ShallowThought/issues/102) stay
 separate from [the first Sweep investigation](https://github.com/mess-hq/ShallowThought/issues/76).
-Saved and generated evaluator execution and Sweep tuning stay on hold.
+Qualification of other saved or generated programs needs its own evidence.
 
 **ST.2k · Supervision and evidence.** The [review menu](docs/questions.md#review-and-correct-an-evaluator)
 binds human review to a current complete qualification. A program correction
@@ -457,9 +457,26 @@ dispatch. The [shorter-poll path](examples/sweep-92/poll/) compares
 stock 50 µs with 10 and 25 µs in adaptive paired blocks on one warm
 Linux ARM64 tree. The owner checks a separate measurement evaluator
 against the raw observations. Offline doubles cover both successful and
-interrupted work. Prior profiling evidence cannot authorize the new
-release or answer the performance question. The actual experiment and
-any tuning decision remain open.
+interrupted work. Prior profiling evidence cannot authorize another
+release.
+
+**ST.2l · Hold stock at 50 µs.** [Sweep #92's first investigation](https://github.com/mess-hq/ShallowThought/issues/76)
+checked all 52 summaries on one warm Linux ARM64 ext4 tree with four
+workers. Four warm-ups were excluded. A pair needed at least 20 ms
+of CPU savings and no more than 5% wall growth. Only 2 of 12 pairs
+passed at 10 µs, a decisive miss that released the 25 µs block. There,
+3 of 12 passed and 9 missed, inconclusive under the ten-pair rule.
+Both order groups also had to agree. Neither setting earned adoption. The cause of the gap remains open.
+One approval covered detached execution, 55 receipts and 27.285 s
+of a 300 s budget. No intervention or repeat was needed. The saved
+copy verified. Active human minutes were unmeasured.
+
+**Runner decision.** [Keep the current split for this workload](https://github.com/mess-hq/ShallowThought/issues/78).
+The trusted scanner ran natively and the reviewed generated evaluator
+ran under isolation. The owner accounted for 57 processes and three
+scratch directories. No interference or lost work justified another
+backend. Defer broader agent workspace and recovery work and further
+evaluator changes until a workload demonstrates the need.
 
 The next steps start from the [verified design lookup](src/experiment/planning/review/decision.rs).
 That lookup is a snapshot. The [handoff rule](docs/providers.md#review-a-frozen-proposal)
@@ -468,7 +485,6 @@ says what a consumer must recheck and record when it commits work.
 | Milestone | Adds |
 | --- | --- |
 | ST.2j.2 | Challenge the draft. Under a separate qualification grant and reviewed isolation, run the frozen program on synthetic inputs whose expected results were fixed independently and withheld from its author. Include plausible wrong programs that keep every declared reference. Make the cost of writing those controls visible. |
-| ST.2l | The first end-to-end investigation, on Sweep #92. |
 
 **Final validation.** Reserve Ferret and Forge for final validation.
 On an unresolved, portable Ferret question compare the fixed plan with
@@ -495,25 +511,81 @@ should we simplify it?
 
 ## ST.3 · Adapt to evidence
 
-Show that a replaceable director can replan in response to evidence, stop
-when appropriate and recover from session loss. Compare the outcome and
-effort with the fixed plan.
+**ST.3a · [Let the director change course](examples/cache-challenge/adaptive.md).**
+The opt-in `adaptive-v1` policy gives a fresh director one decision at a
+time. The owner checks the proposal, freezes each choice and selects
+tests by minimax. One deadline covers four probes, two workers and two
+director attempts. The offline cache controls change the next action by
+changing one observed byte. A new owner can finish a committed pair and
+rebuild the next request without a session transcript. A copied bundle
+explains the path without launching a process.
+
+On four ambiguous fixtures the original policy stopped after five Go
+calls. Adaptive spent nine and four provider turns, testing the surviving
+rows before requesting a rival. On newest eviction it stopped after five
+calls and two turns. A fixed schedule supplied with all five rules up
+front reached the same final distinctions in nine calls and zero turns
+per candidate. Prefer fixed when those rules are available. Keep adaptive
+optional where an explanation needs to be introduced later. The double
+establishes the feedback and recovery paths. Live reasoning quality,
+active human savings and billed cost remain open.
 
 **Decision** — Does adaptive direction earn its extra complexity?
 
 ## ST.4 · Test diversity
 
-Compare runtimes and optional model pools against the best single-agent
-run. ST.1h supplies the second runtime. Account for the extra effort and cost.
+Does choosing a model and reasoning effort for each assignment yield
+more independently verified findings within the same budget? Keep manual
+assignments as the default while testing automatic selection.
 
-**Decision** — Which combinations, if any, improve results enough to keep?
+**[ST.4a · Preview the choices](https://github.com/mess-hq/ShallowThought/issues/130).**
+Choose Economical, Balanced or Thorough once per investigation. The
+engine checks declared capabilities, pins, independence and limits.
+A local rule can choose the first planner without history or a model
+call. An authorized director can recommend a profile and effort for
+later work. The engine validates the proposal and explains its choice.
+Avoid maintaining a table of model strengths. Keep deterministic checks
+free of model calls.
+
+**[ST.4b · Run and replay approved choices](https://github.com/mess-hq/ShallowThought/issues/131).**
+Bind each choice to its authorization. Hold if a change exceeds the
+grant. Preserve the recommendation, decision, model version, requested
+and confirmed effort, and every attempt in the private journal. Link
+each assignment to the checks that can assess it. A sound experiment
+can reject a hypothesis. Replay the decision offline after a restart.
+
+**[ST.4c · Measure the benefit](https://github.com/mess-hq/ShallowThought/issues/132).**
+Compare the best single agent, fixed assignments, the local rule and
+director recommendations on fresh cases under equal limits. Disable
+history for these baselines. Vary model and effort separately, then
+together. Measure the second runtime from ST.1h and optional pools
+separately. Preserve the same-model comparison in MATH.2. Count
+unsupported claims, reproducible findings, time and cost across all
+attempts. Report unknown costs. Rehearse offline before any separately
+approved, budgeted live trial.
+
+**[ST.4d · Learn from my local results](https://github.com/mess-hq/ShallowThought/issues/134).**
+Derive per-user recommendations from local journals and verified
+evidence. Compare similar assignments by project, model version and
+effort. Show sample sizes and uncertainty. Use the rule from ST.4a
+when evidence is weak. Let users limit history to one project, disable
+it, set retention or reset it. Keep history on device with no telemetry
+or provider disclosure by default.
+
+Test a transparent rule against the same selector without history.
+Later, if enough comparable evidence accumulates, evaluate a local
+machine learning model against that rule on fresh cases. Keep the same
+approval limits and require a measurable gain before adoption.
+
+**Decision** — Which combinations, if any, improve verified results
+enough to justify their cost? Decide separately whether to change defaults.
 
 ## MATH · Experimental mathematics with CayleyPy
 
 The [MATH workstream](https://github.com/mess-hq/ShallowThought/issues/36)
 starts with a small puzzle from the
 [CayleyPy Rapaport M2 room](https://dlgt.io/rooms/cayley/).
-Sweep remains the first end-to-end investigation.
+The first end-to-end investigation was Sweep in ST.2l.
 
 **During ST.2j and ST.2k ([MATH.0](https://github.com/mess-hq/ShallowThought/issues/37)).**
 Check that the report and offline verification preserve what each claim

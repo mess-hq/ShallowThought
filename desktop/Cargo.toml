@@ -1,0 +1,42 @@
+[package]
+name = "shallowthought-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+# Separate lockfile and build graph. Even the headless all-features checks
+# should not need a window system, GPU, or platform development packages.
+[workspace]
+
+[dependencies]
+shallowthought = { path = "..", version = "=0.1.0" }
+# Upstream GPUI 0.3, its native backends and the unstyled multiline editor.
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "x11"] }
+
+[dev-dependencies]
+# A child test gets its own private home without mutating the process environment.
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+
+# Keep the owner's executable identity check inside its startup deadline.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+dbg_macro = "deny"
+todo = "deny"
+allow_attributes_without_reason = "deny"
+
+[features]
+# Only for the scripted, offline Metal/WGPU window exercise in debug builds.
+native-test = ["gpui-kit/driver"]

@@ -1,11 +1,14 @@
 """Check the offline example with only Python and the public input menu."""
 
 import json
+from pathlib import Path
+import tempfile
 import tomllib
 import unittest
 
 import double
 import lab
+import fixed
 import providers
 
 
@@ -87,6 +90,64 @@ class CacheTests(unittest.TestCase):
         renamed = request("propose", [0])
         renamed["unused"] = [dict(probe="fresh", input=CASES[5]["input"])]
         self.assertEqual(set(split(double.answer(renamed)["explanations"])), {"fresh"})
+
+    def test_changed_observation_changes_the_director_action(self):
+        initial = request("propose", [0])
+        initial["version"] = 3
+        claims = double.answer(initial)["explanations"]
+        self.assertEqual([r["id"] for r in claims], ["oldest", "full-only", "newest"])
+        rows = {r["id"]: {p["probe"]: p["output"] for p in r["predictions"]} for r in claims}
+        self.assertEqual(split(claims), {})
+        for last, expected, action in [(1, ["oldest", "full-only"], "test_existing"),
+                                       (0, ["newest"], "stop")]:
+            data = request("direct", [0, 2])
+            history = data["history"]
+            actual = history["observations"][0]["actual"]
+            actual[-1] = last
+            live = {k: {p: v for p, v in row.items() if p != "r2"}
+                    for k, row in rows.items() if row["r2"] == actual}
+            self.assertEqual(list(live), expected)
+            available = "test_existing" if len(live) > 1 else "ask_rival"
+            history["menu"] = dict(survivors=live, available_actions=[available, "stop"])
+            reply = double.direct(data)
+            self.assertEqual(reply["action"], action)
+            self.assertEqual(reply["citations"][-1]["first_difference"], None if last else 5)
+            self.assertEqual(double.direct(data, "prose")["action"], action)
+            halt = double.direct(data, "halt")
+            self.assertEqual(halt["action"], "stop")
+            self.assertEqual(halt["parent"], reply["parent"])
+            if last:
+                self.assertEqual([p for p in live["oldest"] if live["oldest"][p] !=
+                                  live["full-only"][p]], ["r6"])
+
+    def test_the_rival_must_agree_with_every_received_check_and_disagree_later(self):
+        claims = double.answer(request("propose", [0]), "ambiguous")["explanations"]
+        for index, rival, probes in [(0, "fifo", {"r4", "r7"}), (1, "key-one", {"r3", "r5"})]:
+            data = request("rival", [0, 2, 6], claims[index])
+            history = data["history"]
+            history["observations"][-1]["actual"][-1] = index
+            item, = double.answer(data)["explanations"]
+            self.assertEqual(item["id"], rival)
+            self.assertEqual(set(split([history["survivor"], item])), probes)
+            history["observations"][-1]["actual"][0] = 1
+            reply = double.answer(data)
+            self.assertTrue(reply["abstention"])
+            self.assertFalse(reply["explanations"])
+
+    def test_fixed_plan_commits_five_unique_signatures_before_any_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path, digest = fixed.freeze(folder)
+            plan = json.loads(path.read_bytes())
+            self.assertEqual(plan["schedule"], ["incident", "r3", "r4", "r6"])
+            self.assertEqual((plan["prediction_bytes"], plan["follow_up_bytes"]), (125, 95))
+            self.assertEqual(set(plan["rules"]), set(fixed.CANDIDATES))
+            self.assertEqual(len({tuple(digits(row[p]) for p in plan["schedule"][1:])
+                                  for row in plan["predictions"].values()}), 5)
+            self.assertEqual(len({lab.implementation(c) for c in fixed.CANDIDATES}), 5)
+            path.write_text("{}")
+            with self.assertRaises(ValueError):
+                fixed.run(folder, "oldest", (path, digest))
 
     def test_no_supported_split_is_an_abstention(self):
         narrow = request("propose", [0])

@@ -754,7 +754,9 @@ pub(crate) fn preview(
         })?);
     }
 
-    let mut steps = if inquiry.is_some_and(investigation::Spec::challenges) {
+    let mut steps = if inquiry.is_some_and(|s| s.format().adaptive()) {
+        "version -> incident pair -> on mismatch propose and test -> after each test a fresh director may propose testing existing predictions, asking for a rival or stopping".into()
+    } else if inquiry.is_some_and(investigation::Spec::challenges) {
         "version -> incident pair -> on mismatch propose and test -> challenge a sole survivor and test -> if contradicted reopen and test once".into()
     } else if inquiry.is_some_and(|s| s.research.is_some()) {
         "version -> baseline -> candidate -> on mismatch, one research turn -> optional follow-up baseline and candidate".into()
