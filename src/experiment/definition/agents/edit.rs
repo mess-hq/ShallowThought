@@ -17,6 +17,13 @@ use crate::experiment::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::experiment) enum Conflicts {
     Refuse,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Replacing a conflicting profile requires explicit consent"
+        )
+    )]
     Replace,
 }
 

@@ -86,34 +86,34 @@ impl Review {
 
         match assessment.decision {
             Decision::Pending | Decision::Incomplete if missing_evaluator => {
-                "Type evaluator validation to inspect the proposed cases. Type prepare checks to preview only the missing evaluator author."
+                "The validation view shows the proposed cases. Only the missing evaluator author needs a new preview."
             }
             Decision::Pending | Decision::Incomplete => {
-                "Type evaluator validation to inspect the proposed cases."
+                "The validation view shows the proposed cases."
             }
             Decision::Clarification => {
-                "Type evaluator validation to inspect the question about intent. Withdraw and revise the plan if requirements change."
+                "The validation view shows the question about intent. Withdraw and revise the plan if requirements change."
             }
             Decision::Corroborated if missing_evaluator => {
-                "Type prepare checks to preview only the missing evaluator author. Type evaluator validation to inspect the evidence."
+                "Only the missing evaluator author needs a new preview. The validation view contains the evidence."
             }
-            _ => "Type evaluator validation to inspect the evidence privately.",
+            _ => "The validation view contains the private evidence.",
         }
     }
 
     fn review_offer(&self, decision: Decision, missing_evaluator: bool) -> &'static str {
         if self.validation_action().is_err() {
-            return "Type validate checks to inspect the blocker. No call without a fresh code.";
+            return "Independent review is blocked. No call without fresh consent.";
         }
 
         if missing_evaluator {
-            return "Type validate checks to preview an independent review. Type prepare checks to preview only the missing evaluator author.";
+            return "Independent review needs a separate preview. Only the missing evaluator author needs a new preview.";
         }
 
         if decision == Decision::Incomplete {
-            "Type evaluator validation for details. Type validate checks to preview a fresh one-call review."
+            "The validation view has details. A new review needs separate consent for one call."
         } else {
-            "Type validate checks to preview one independent review call."
+            "One independent review call needs separate consent."
         }
     }
 }

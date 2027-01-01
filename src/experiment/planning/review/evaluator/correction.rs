@@ -93,6 +93,6 @@ fn parent<'a>(prior: &'a [Record], basis: &Basis) -> Result<&'a Record, Error> {
         .rev()
         .find(|r| r.basis == *basis && r.counted() && r.draft.is_some());
     record.filter(|r| !r.held() && r.delivered() && r.inputs.generated.is_none()).ok_or_else(|| {
-        invalid("correct a saved evaluator from prepare under the current approval. For a design change withdraw and use change")
+        invalid("correction requires a saved evaluator under the current approval. A design change requires withdrawal and a revised plan")
     })
 }

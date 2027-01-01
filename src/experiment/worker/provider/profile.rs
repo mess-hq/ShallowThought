@@ -137,6 +137,13 @@ impl Profile {
 
     /// The same profile with one option set, or cleared without a value.
     /// Refuses a value that is not confirmed for this exact model.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Profile editing accepts only options confirmed for this model"
+        )
+    )]
     pub fn with(&self, setting: &Setting, value: Option<&str>) -> Option<Self> {
         if value.is_some_and(|value| !(setting.choices)(&self.model).contains(&value)) {
             return None;

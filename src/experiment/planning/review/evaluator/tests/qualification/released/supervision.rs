@@ -1,10 +1,7 @@
 //! The same records and owner used in production. Only the installation,
 //! process observations and project collector are doubles. No program starts.
 
-use std::{
-    cell::Cell,
-    sync::atomic::{AtomicBool, AtomicU64},
-};
+use std::{cell::Cell, sync::atomic::AtomicU64};
 
 mod authority;
 mod checkpoints;
@@ -232,7 +229,7 @@ fn setup() -> Setup {
 }
 
 fn qualify(home: &Home, lock: &Arc<HomeLock>, replace: bool) -> String {
-    let confirmation = ask(home, &["4824821"]).0.unwrap();
+    let confirmation = disclosed(home).confirm();
     let job = claim(home, lock, &confirmation).unwrap();
     let mut guard = Synthetic {
         claim: confirmation.id().into(),

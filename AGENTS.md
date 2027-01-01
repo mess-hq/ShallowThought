@@ -50,7 +50,7 @@ exceptions in the PR.
   Cover the executable in `tests/cli.rs`.
 - Keep explicit help and `version` on stdout with status 0. Send diagnostics
   to stderr. Runtime failures return 1 and usage errors return 2. Keep the
-  no-argument usage test until interactive startup is deliberately introduced.
+  no-argument usage test. Commands never prompt or depend on terminal detection.
 - Use typed error enums deriving `thiserror::Error`. Outside tests, never use
   `unwrap`, `expect` and `panic!` on paths reachable from user input.
 - Use idiomatic Rust 2024 and `cargo fmt`. Explain why in comments. Use
@@ -76,6 +76,8 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 ./scripts/style-audit.sh
 ./scripts/style-spacing.sh check --base origin/main
 cargo test --locked --all-targets
+python3 -IB examples/isolated-runner/test_go_recovery.py
+python3 -IB examples/isolated-runner/test_boundary_evidence.py
 python3 -B examples/ferret/test_rehearsal.py
 python3 -B examples/follow-up/test_demo.py
 python3 -B examples/research-follow-up/test_double.py
@@ -93,6 +95,8 @@ python3 -B examples/planning/test_evaluator.py target/release/tho
 python3 -B examples/planning/test_poll.py target/release/tho
 python3 -B examples/planning/test_generated.py target/release/tho
 python3 -B examples/planning/test_validation.py target/release/tho
+python3 -B examples/planning/test_history.py target/release/tho
+python3 -B examples/planning/test_parity.py target/release/tho
 cargo deny check
 ```
 
@@ -101,6 +105,9 @@ The [spacing script](scripts/style-spacing.sh) installs the pinned
 on first use. Use the same script for local checks and CI.
 
 The Ferret and planning checks need Python 3.11+ and its standard library.
+Planning tests use the library test executable built by Cargo offline for
+typed actions, real owner handoffs and provider doubles. They use the release
+binary for independent reads. Only the CLI parity check needs a pseudo-terminal.
 
 CI checks formatting, Clippy, tests, the Ferret rehearsal inputs, release
 builds, the offline planning and review workflows and CLI smoke tests on Linux and macOS.

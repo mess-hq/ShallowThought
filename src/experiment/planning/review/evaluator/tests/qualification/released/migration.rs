@@ -13,9 +13,7 @@ fn synthetic_measurements_traverse_the_isolated_terms_and_recheck_installation()
     let lab = &home.lab;
     let check = |_: &std::path::Path| Ok(selection());
     let screen = Preview::check(&lab.home, &lab.read(), check).unwrap();
-    let consent = session::scripted_qualification(&lab.home, screen, &["4824821"])
-        .0
-        .unwrap();
+    let consent = screen.confirm();
     let consent = through_service(&consent);
     let b = consent.record.terms.boundary.as_ref().unwrap();
 

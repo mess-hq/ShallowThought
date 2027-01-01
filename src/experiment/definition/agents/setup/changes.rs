@@ -6,6 +6,13 @@ use crate::experiment::{escape::diagnostic, worker::Installation};
 
 const PATH_LIMIT: usize = 4096;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Settings previews report every affected profile, role and pool"
+    )
+)]
 impl Setup {
     /// Show the exact path and version even on a first save.
     pub fn cli_changes(&self) -> Vec<String> {

@@ -40,6 +40,7 @@ impl Review {
         !self.preparations.qualifications.is_empty()
     }
 
+    #[cfg(test)]
     pub fn has_preparations(&self) -> bool {
         !self.preparations.list.is_empty() || self.preparations.problem.is_some()
     }
@@ -61,11 +62,11 @@ impl Review {
             return match problem {
                 Some(reason) => self.damaged_history(reason, true).join("\n"),
                 None if list.is_empty() => {
-                    "No evaluator has been prepared. Approve a supported plan, then type prepare."
+                    "No evaluator has been prepared. Preparation requires an approved, supported plan."
                         .into()
                 }
                 None => {
-                    "No such evaluator preparation. Type evaluator history to list them.".into()
+                    "No such evaluator preparation. The preparations view lists saved records.".into()
                 }
             };
         };
@@ -78,7 +79,7 @@ impl Review {
             part,
             Part::Contract | Part::Controls | Part::Blind | Part::Validation
         ) {
-            return "No generated contract or proposed controls for this preparation. Type evaluator checks.".into();
+            return "No generated contract or proposed controls for this preparation. See the checks view.".into();
         }
 
         if part == Part::History {
@@ -96,7 +97,7 @@ impl Review {
 
             if record.inputs.stage() == Some(super::Stage::Validate) {
                 lines.push(format!(
-                    "Type evaluator {} validation for the private evidence.",
+                    "See validation {} for the private evidence.",
                     record.inputs.number
                 ));
                 return lines.join("\n");
@@ -158,7 +159,7 @@ impl Review {
                 vec![
                     format!("Evaluator · {}", record.headline(self)),
                     self.standing(record),
-                    "Type evaluator to read it.".into(),
+                    "See the evaluator view.".into(),
                 ]
             }
         };
@@ -190,17 +191,20 @@ impl Review {
 
         if let Some(last) = saved.list.last() {
             lines.push(format!(
-                "Only numbered reads through preparation {} are available. Type evaluator {} history.",
+                "Only numbered reads through preparation {} are available. See preparations {}.",
                 last.inputs.number, last.inputs.number
             ));
 
             lines.extend(
-                (last.held() || last.outstanding()).then(|| last.pending_cost(self, details)),
+                (last.held() || last.outstanding()).then(|| last.call_accounting(self, details)),
             );
         }
 
-        if let Some(active) = saved.unlisted() {
-            lines.push(active.pending_cost(self, details));
+        for record in saved.unlisted() {
+            lines.push(
+                "Preparation cannot be verified against this plan. Call accounting only.".into(),
+            );
+            lines.push(record.call_accounting(self, details));
         }
 
         lines
@@ -314,7 +318,7 @@ impl Review {
 
         lines.extend(record.identity());
         lines.push(
-            "Local · evaluator checks   evaluator source   evaluator refs   evaluator history   (add a number for an earlier one)".into(),
+            "Related views · checks, source, references and preparations. Append a number for an earlier preparation.".into(),
         );
     }
 
@@ -358,7 +362,7 @@ impl Record {
     fn headline(&self, review: &Review) -> String {
         if let Some(status) = review.qualification_status(self.inputs.number) {
             format!(
-                "{} · {status} · Type evaluator checks for details.",
+                "{} · {status} · See the checks view for details.",
                 self.name()
             )
         } else if self.draft.is_some() {

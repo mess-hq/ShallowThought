@@ -1,24 +1,52 @@
 //! Compare saved replies in the order asked. Trusted labels stay outside
 //! the indented words of an agent. No call summarizes them.
 
+use rusqlite::Connection;
+
 use super::{
     super::{
         contract::{Basis, Citation, GRANT, Material, Reply, Validation},
+        journal::Rounds,
         record::Record,
     },
     plural,
 };
 use crate::experiment::{
+    Error,
     escape::diagnostic,
     planning::{
         record::Stop,
-        render::{field, short},
+        render::{call_label, field, short},
         review::{Review, attempt::Exposure},
     },
     worker::Usage,
 };
 
+impl Rounds {
+    pub(in crate::experiment::planning::review) fn calls_without_plan(
+        db: &Connection,
+        draft: &str,
+        proposal: Option<&str>,
+        offline: bool,
+    ) -> Result<Vec<String>, Error> {
+        let mut lines = Vec::new();
+        let calls = Self::recover(db, draft, proposal, 0)?;
+
+        for round in calls.iter().filter(|r| r.outstanding()) {
+            lines.push(call_label(&round.inputs.id, round.stop, offline));
+            lines.extend(round.accounting(offline));
+        }
+
+        Ok(lines)
+    }
+}
+
 impl Review {
+    /// On damage let the reader explain why a later round cannot be read.
+    pub fn round_missing(&self, number: usize) -> bool {
+        self.rounds.problem.is_none() && !(1..=self.rounds.list.len()).contains(&number)
+    }
+
     /// A saved round by number. Reading one needs no settings or provider.
     pub fn perspectives(&self, number: usize) -> String {
         let Some(round) = number
@@ -26,7 +54,7 @@ impl Review {
             .and_then(|index| self.rounds.list.get(index))
         else {
             return self.rounds.problem.as_deref().map_or_else(
-                || "No such perspectives round. Use history to see saved rounds.".into(),
+                || "No such perspectives round. See the review view for saved rounds.".into(),
                 |reason| diagnostic(reason, 512),
             );
         };
@@ -51,7 +79,7 @@ impl Review {
 
         lines.push(round.outcome(self));
         lines.push(Material::of(self).describe());
-        lines.push("Agents answered separately. Agreement is not an independent measurement. Use change to request a correction in your own words.".into());
+        lines.push("Agents answered separately. Agreement is not an independent measurement. Corrections require a separate request.".into());
         lines.extend(round.accounting(self.offline));
         lines.join("\n")
     }
@@ -107,7 +135,7 @@ impl Review {
         }
 
         lines.push(format!(
-            "Type perspectives {} for predictions, quotes and accounting.",
+            "The perspectives view for round {} includes predictions, quotes and accounting.",
             round.inputs.number
         ));
         Some(lines.join("\n"))
@@ -124,6 +152,13 @@ impl Review {
 
         if let Some(reason) = &self.rounds.problem {
             lines.push(diagnostic(reason, 512));
+        }
+
+        // The round's own record can establish attempts independently
+        // of the plan. Do not show its answers as evidence for this plan.
+        for round in &self.rounds.accounting_only {
+            lines.push("Round cannot be verified against this plan. Call accounting only.".into());
+            lines.extend(round.accounting(self.offline));
         }
 
         lines

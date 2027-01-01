@@ -6,7 +6,7 @@ CPU gap (Sweep minus gdu) is +102.30 ms on `tree` and −31.55 ms on
 do not attribute CPU to polling. The [original fixture](../README.md)
 documents the sources and the difference between builds.
 
-The [terminal session](terminal.txt) uses the real release binary with
+The [historical terminal transcript](terminal.txt) used an earlier release with
 a scripted Codex executable. The researcher corrects the available
 profiling mode once. The terminal operator and all replies are scripted.
 The receipt belongs to this disposable test home only.
@@ -29,6 +29,8 @@ from construction. Collecting profiles still needs a budget and permission.
 ## Reproduce
 
 The table and checksummed files preserve the original ST.2i session.
+Its menu actions are historical. The current [typed test client](../client.py)
+records previews and release history reads in `inspection.txt`.
 The current driver uses **three** calls for planning and **two** for the
 correction because each resulting plan gets a fresh methodology review.
 The question still takes one call. Reopening and approving remain local.

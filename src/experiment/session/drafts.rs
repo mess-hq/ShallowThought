@@ -43,12 +43,11 @@ pub(in crate::experiment) struct Draft {
     pub revision: i64,
 }
 
-/// Who wrote the first revision. Later changes are made at the prompt and
-/// leave it as it was.
+/// Who wrote the first revision. Later edits preserve this origin.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::experiment) enum Origin {
-    /// Typed at the prompt or given as the argument.
+    /// Entered directly by the researcher.
     Typed,
     /// Read from a reusable file, whose words may be someone else's.
     File {
@@ -91,6 +90,13 @@ pub(in crate::experiment) struct Drafts {
     home: PathBuf,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Private revisions and the desktop bookmark share one journal"
+    )
+)]
 impl Drafts {
     /// `home` need not exist. Only [`Self::create`] makes it.
     pub fn new(home: PathBuf) -> Self {
@@ -162,7 +168,7 @@ impl Drafts {
     }
 
     /// Replaces the revision the caller last saw. Returns `None`, and changes
-    /// nothing, if another terminal has committed a newer one. An error is as
+    /// nothing, if another client has committed a newer one. An error is as
     /// harmless if the approval this retires is not the one the caller saw.
     pub fn save(
         &self,
@@ -184,6 +190,33 @@ impl Drafts {
 
     // Reading creates neither the home nor the database.
     pub(in crate::experiment) fn history(&self) -> Result<Option<Connection>, Error> {
+        // Existing clients can finish rolling back an interrupted commit.
+        self.existing(OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+
+    /// Offline inspection cannot recover or upgrade a database.
+    pub(in crate::experiment) fn inspection(&self) -> Result<Option<Connection>, Error> {
+        self.existing(OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+
+    /// SQLite can silently fall back to a read-only connection. Ask only
+    /// for its access mode. Even a schema query on this handle could roll
+    /// back a concurrent writer's interrupted transaction.
+    pub(in crate::experiment) fn can_update(&self) -> Result<bool, Error> {
+        let Some(db) = self.open_existing(OpenFlags::SQLITE_OPEN_READ_WRITE)? else {
+            return Ok(false);
+        };
+        Ok(!db.is_readonly(rusqlite::MAIN_DB)?)
+    }
+
+    fn existing(&self, access: OpenFlags) -> Result<Option<Connection>, Error> {
+        let Some(db) = self.open_existing(access)? else {
+            return Ok(None);
+        };
+        Ok((format(&db)? != 0).then_some(db))
+    }
+
+    fn open_existing(&self, access: OpenFlags) -> Result<Option<Connection>, Error> {
         let Some(home) = service::home_at(&self.home, HomeAccess::Inspect)? else {
             return Ok(None);
         };
@@ -192,17 +225,17 @@ impl Drafts {
             return Ok(None);
         }
 
-        // SQLite may need to finish rolling back an interrupted commit, so
-        // ask for write access. A read-only file still opens for reading.
-        let db = connect(&home, OpenFlags::empty())?;
-        Ok((format(&db)? != 0).then_some(db))
+        connect(&home, access).map(Some)
     }
 
     fn writable(&self) -> Result<Connection, Error> {
         let home = service::home_at(&self.home, HomeAccess::Manage)?
             .ok_or_else(|| invalid("cannot create the private home"))?;
         present(&home)?;
-        connect(&home, OpenFlags::SQLITE_OPEN_CREATE)
+        connect(
+            &home,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )
     }
 }
 
@@ -227,10 +260,10 @@ fn present(home: &Path) -> Result<bool, Error> {
     }
 }
 
-fn connect(home: &Path, extra: OpenFlags) -> Result<Connection, Error> {
+fn connect(home: &Path, flags: OpenFlags) -> Result<Connection, Error> {
     Ok(Connection::open_with_flags(
         home.join(DATABASE),
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW | extra,
+        OpenFlags::SQLITE_OPEN_NOFOLLOW | flags,
     )?)
 }
 

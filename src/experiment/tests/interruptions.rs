@@ -129,6 +129,20 @@ fn kill(mut child: Child) {
     crash(&mut child);
 }
 
+/// Leave actual uncommitted pages on disk, with their rollback journal.
+pub(in crate::experiment) fn interrupt_draft_write(home: &Path) -> [Vec<u8>; 2] {
+    let database = home.join("drafts.sqlite3");
+    let before = fs::read(&database).unwrap();
+    kill(pause(
+        &mut command(home, "draft-transaction"),
+        "transaction",
+    ));
+    let after = fs::read(database).unwrap();
+    let journal = fs::read(home.join("drafts.sqlite3-journal")).unwrap();
+    assert!(before != after && journal.len() > 512);
+    [after, journal]
+}
+
 /// Kills a child without letting the checkpoint that holds it continue.
 ///
 /// `wait` closes the child's input before it waits. On a busy Mac the held
@@ -180,14 +194,17 @@ fn worker() {
             assert_eq!(snapshot["completed"].as_array().unwrap().len(), 3);
             return;
         }
-        "transaction" | "index-transaction" => {
-            let (name, sql) = if mode == "transaction" {
-                (
+        "transaction" | "index-transaction" | "draft-transaction" => {
+            let (name, sql) = match mode.as_str() {
+                "transaction" => (
                     ".result.tho/run.sqlite3",
                     "BEGIN; UPDATE run SET journal=x'00'",
-                )
-            } else {
-                (".tho/runs.sqlite3", "BEGIN; DELETE FROM runs")
+                ),
+                "index-transaction" => (".tho/runs.sqlite3", "BEGIN; DELETE FROM runs"),
+                _ => (
+                    "drafts.sqlite3",
+                    "BEGIN; UPDATE session SET greeting='interrupted'",
+                ),
             };
             let db = Connection::open(name).unwrap();
             db.execute_batch(sql).unwrap();
@@ -196,6 +213,7 @@ fn worker() {
             panic!("owner should have died");
         }
         "supervisor" => return supervise_orphan(),
+        "planning" => return crate::experiment::session::fixture::drive(),
         "desktop" => return daemon::desktop::client(),
         "cli" => return cli_worker(),
         _ => {}
@@ -711,8 +729,7 @@ fn status_json(output: std::process::Output) -> Value {
 }
 
 fn cli_worker() {
-    use crate::cli::{Version, run_with_terminal};
-    use std::io::IsTerminal;
+    use crate::cli::{Version, run_with_cancel};
     let version = Version {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: env!("THO_BUILD_COMMIT").into(),
@@ -720,20 +737,12 @@ fn cli_worker() {
         rustc: env!("THO_BUILD_RUSTC").into(),
     };
     let args = std::env::var("THO_TEST_ARGS").unwrap();
-    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-
-    if terminal && std::env::var_os("THO_TEST_TERMINAL").is_some() {
-        rustix::process::setsid().unwrap();
-        rustix::process::ioctl_tiocsctty(std::io::stdin()).unwrap();
-    }
-
-    let code = run_with_terminal(
+    let code = run_with_cancel(
         args.split_whitespace(),
         &version,
         &mut std::io::stdout(),
         &mut std::io::stderr(),
         &AtomicBool::new(false),
-        args == "tho" || terminal,
     );
     std::process::exit(code);
 }

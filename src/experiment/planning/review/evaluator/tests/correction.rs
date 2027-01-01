@@ -80,8 +80,8 @@ fn failed_correction_is_charged_and_retry_needs_a_new_code_and_a_live_parent() {
 
     for part in [Part::Summary, Part::Checks] {
         let shown = lab.read().evaluator(None, part);
-        assert!(shown.contains("evaluator 1 source"), "{shown}");
-        assert!(shown.contains("evaluator correct") && shown.contains("fresh code"));
+        assert!(shown.contains("source 1"), "{shown}");
+        assert!(shown.contains("evaluator correction") && shown.contains("fresh consent"));
         assert!(!shown.contains("Use evaluator to read it"));
     }
 
@@ -131,8 +131,8 @@ fn late_correction_stays_readable_but_only_its_counted_parent_can_be_revised() {
             shown.contains("it arrived after its call was stopped"),
             "{shown}"
         );
-        assert!(shown.contains("evaluator 1 source"), "{shown}");
-        assert!(shown.contains("evaluator correct") && shown.contains("fresh code"));
+        assert!(shown.contains("source 1"), "{shown}");
+        assert!(shown.contains("evaluator correction") && shown.contains("fresh consent"));
     }
 
     let fresh = revise(&lab, "Start from the eligible parent.")

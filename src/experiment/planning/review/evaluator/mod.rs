@@ -43,6 +43,11 @@ pub(in crate::experiment) use render::Part;
 const NEED: Need = Need::Planner;
 
 impl Review {
+    /// A damaged suffix has its own explanation in the requested view.
+    pub fn preparation_missing(&self, number: usize) -> bool {
+        self.preparations.problem.is_none() && self.preparation(Some(number)).is_none()
+    }
+
     /// Only a numbered read can use a verified prefix after history loss.
     fn preparation(&self, number: Option<usize>) -> Option<&Record> {
         let saved = &self.preparations;
@@ -65,7 +70,7 @@ impl Review {
     fn preparation_basis(&self) -> Result<Basis, Error> {
         let approved = self.handoff().map_err(|reason| match reason {
             Unavailable::Legacy => invalid(
-                "this approval has no methodology review. Withdraw it, use request to review the method, then approve again",
+                "this approval has no methodology review. Withdrawal, review and a new decision are required",
             ),
             Unavailable::Unapproved => invalid("approve a supported plan first"),
             Unavailable::Withdrawn => {
@@ -83,13 +88,13 @@ impl Review {
 
         if self.prepared() {
             return Err(invalid(
-                "this approval already has an evaluator draft. Use evaluator to read it",
+                "this approval already has an evaluator draft. See the evaluator view",
             ));
         }
 
         if History::of(&self.preparations.list, &basis).attempted {
             return Err(invalid(
-                "use prepare checks to request only the missing author",
+                "only the missing author can be requested for this design",
             ));
         }
 
@@ -131,6 +136,13 @@ pub(in crate::experiment) struct Preview {
     path: Vec<u8>,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     pub fn checks(review: &Review, home: &Path, stage: Stage) -> Result<Self, Error> {
         let launch = Launches::prepare(home, review.draft(), stage.need())?;
@@ -278,7 +290,7 @@ impl Submission {
             && review.validation_action()? != Action::Preview(Stage::Validate)
         {
             return Err(invalid(
-                "no new control review is available. Type evaluator checks",
+                "no new control review is available. See the checks view",
             ));
         }
 

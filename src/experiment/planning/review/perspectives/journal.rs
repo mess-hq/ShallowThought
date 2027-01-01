@@ -195,9 +195,8 @@ pub(super) fn next(db: &Connection, proposal: &str) -> Result<i64, Error> {
 pub(in crate::experiment::planning::review) struct Rounds {
     pub(super) list: Vec<Record>,
     pub(super) problem: Option<String>,
-    /// An intact record this plan cannot verify. It may still hold the slot
-    /// and owe a person an account of its call.
-    unverified: Option<Record>,
+    /// Intact calls outside the verified prefix. Their answers cannot be used.
+    pub(super) accounting_only: Vec<Record>,
 }
 
 impl Rounds {
@@ -206,6 +205,9 @@ impl Rounds {
 
         if let Err(error) = rounds.fill(db, review) {
             rounds.problem = Some(error.to_string());
+            rounds.accounting_only =
+                Self::recover(db, review.draft(), Some(review.id()), rounds.list.len())
+                    .unwrap_or_default();
         }
 
         rounds
@@ -228,15 +230,39 @@ impl Rounds {
                 return Err(damaged());
             }
 
-            if let Err(error) = record.belongs(review) {
-                self.unverified = Some(record);
-                return Err(error);
-            }
-
+            record.belongs(review)?;
             self.list.push(record);
         }
 
         Ok(())
+    }
+
+    // The owner can settle a valid round even if an earlier one disappeared.
+    // Its own digest and grant still establish who was asked, before and after
+    // accounting. Never restore the broken prefix or display answers from here.
+    pub(super) fn recover(
+        db: &Connection,
+        draft: &str,
+        proposal: Option<&str>,
+        after: usize,
+    ) -> Result<Vec<Record>, Error> {
+        let mut query = db.prepare(&format!(
+            "SELECT {COLUMNS} FROM rounds
+             WHERE draft=?1 AND (?2 IS NULL OR proposal=?2) AND number>?3
+             ORDER BY proposal,number"
+        ))?;
+        let mut rows = query.query((draft, proposal, after as i64))?;
+        let mut calls = Vec::new();
+
+        while let Some(row) = rows.next()? {
+            if let Ok((record, _)) = decode(row)
+                && (record.held() || record.stop == Some(Stop::Accounted))
+            {
+                calls.push(record);
+            }
+        }
+
+        Ok(calls)
     }
 
     pub fn intact(&self) -> Result<(), Error> {
@@ -250,10 +276,11 @@ impl Rounds {
     }
 
     fn pending(&self) -> Option<&Record> {
-        self.unverified
-            .as_ref()
-            .or_else(|| self.list.last().filter(|_| self.problem.is_none()))
-            .filter(|r| r.held())
+        if self.problem.is_some() {
+            return self.accounting_only.iter().find(|r| r.held());
+        }
+
+        self.list.last().filter(|r| r.held())
     }
 
     pub fn cancellable(&self, offline: bool) -> Option<&str> {

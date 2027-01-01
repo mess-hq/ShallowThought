@@ -7,6 +7,7 @@ use super::{
     Draft, GRANT, History, Need, Preview,
     contract::{Answer, Validation},
     head::Position,
+    hold::{PREPARATION, REVIEW, ROUND, kind},
     inventory::{Excerpt, MAX_SELECTED},
     record::Stop,
     review::Standing,
@@ -17,6 +18,13 @@ pub(super) use detail::proposal;
 
 const BOUNDARY: &str = "No experiment has run. Nothing has been approved.";
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     pub fn summary(&self) -> String {
         let input = &self.inputs;
@@ -57,15 +65,7 @@ impl Preview {
             lines.push(format!("Inventory SHA-256 {}", input.snapshot_sha256));
         }
 
-        lines.push("Type agents to change assignments before confirming.".into());
-
-        if !self.excerpts.is_empty() {
-            lines.push("[I] Inspect exact eligible files and text   [Enter] Cancel".into());
-        } else {
-            lines.push("[Enter] Cancel".into());
-        }
-
-        // The planning code is the only confirmation, so name it here.
+        // The grant retires any existing approval even on failure.
         if let Standing::Approved(receipt) = &self.standing {
             lines.push(format!(
                 "Granting this request retires {receipt}, even if the request fails."
@@ -86,8 +86,20 @@ impl Preview {
     }
 }
 
+// Only for checked records with an attempt that has no completion.
+pub(super) fn call_label(request: &str, stop: Option<Stop>, offline: bool) -> String {
+    let state = match stop {
+        Some(Stop::Accounted) => "Accounted",
+        Some(Stop::Uncertain) => "Unsettled",
+        _ if offline => "Unsettled",
+        _ => "Pending",
+    };
+
+    format!("{state} {} request {request}", kind(request))
+}
+
 impl History {
-    pub fn summary(&self, draft: &Draft) -> String {
+    pub fn summary<'a>(&self, draft: impl Into<Option<&'a Draft>>) -> String {
         let r = &self.record;
         let i = &r.inputs;
 
@@ -110,15 +122,23 @@ impl History {
             lines.push(diagnostic(reason, 512));
         }
 
-        if draft.revision != i.revision {
-            lines.push(format!("Draft on screen · revision {}", draft.revision));
+        match draft.into() {
+            Some(draft) if draft.revision != i.revision => {
+                lines.push(format!("Saved draft · revision {}", draft.revision));
+            }
+            None => lines.push(
+                "Cannot verify the editable draft. This request cannot establish current approval."
+                    .into(),
+            ),
+            _ => {}
         }
 
         match self.record.answer() {
             Some(Answer::Proposal(_)) => {
                 if let Some(review) = &self.review {
                     lines.push(review.summary());
-                    lines.push(format!("Type review to open the plan · {}", i.id));
+                    lines.push(format!("Plan · tho history {}", i.id));
+                    lines.push(format!("Calls and decisions · tho history {} review", i.id));
                 }
             }
             Some(Answer::Clarification { question, why }) => {
@@ -133,20 +153,39 @@ impl History {
         }
 
         lines.push(self.boundary().into());
-        lines.push("[V] View proposal and sources   [V N] View request N".into());
+        lines.push(format!(
+            "Request {} · tho history {} request {}",
+            i.id, i.draft_id, i.number
+        ));
 
-        if self.cancellable().is_some() {
-            lines.push("[X] Cancel this request   [L] Reload".into());
-        }
+        if let Some(request) = self.unsettled() {
+            let kind = kind(request);
 
-        if self.unsettled().is_some() {
-            lines.push("[A] Record that you accounted for this call".into());
+            // The review log includes all participants, even when the round
+            // cannot be replayed against this plan. Never name its parent as
+            // the request to account for.
+            let view = match kind {
+                REVIEW | ROUND => "review",
+                PREPARATION => "preparations",
+                _ => "request",
+            };
+
+            lines.extend([
+                format!("Unsettled {kind} request {request}"),
+                format!("Inspect every attempt · tho history {} {view}", i.id),
+                "A process may still be running. Check each one independently and review possible disclosure and billing. See tho account --help.".into(),
+            ]);
+        } else if let Some(request) = self.cancellable() {
+            lines.push(format!(
+                "Pending {} request {request}. The owner continues independently. Cancellation requires a compatible client. History is read-only.",
+                kind(request)
+            ));
         }
 
         lines.join("\n")
     }
 
-    pub fn details(&self, draft: &Draft) -> String {
+    pub fn details<'a>(&self, draft: impl Into<Option<&'a Draft>>) -> String {
         let r = &self.record;
         let i = &r.inputs;
         let mut lines = vec![
@@ -234,10 +273,12 @@ impl History {
     }
 
     fn boundary(&self) -> &'static str {
-        if self.has_reviews {
-            "Review grants no authority to generate code or run experiments."
-        } else {
-            BOUNDARY
+        match self.has_reviews {
+            Some(true) => "Review grants no authority to generate code or run experiments.",
+            Some(false) => BOUNDARY,
+            None => {
+                "Cannot verify review history. Preserve the journal. Approval status is unknown."
+            }
         }
     }
 
@@ -268,7 +309,7 @@ impl History {
             .and_then(|a| a.completion.as_ref())
             .map(|c| &c.validation)
         {
-            Some(Validation::Proposal) if self.has_reviews => "see plan status below",
+            Some(Validation::Proposal) if self.has_reviews == Some(true) => "see plan status below",
             Some(Validation::Proposal) => "awaiting review",
             Some(Validation::Clarification) => "clarification requested",
             Some(Validation::InvalidSelection) => "invalid selection",

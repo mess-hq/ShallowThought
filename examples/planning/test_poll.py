@@ -10,14 +10,14 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
+from client import read
 
 from assignment import mapping
 from poll import ROOT, SOURCE
 from poll_verify import expected, read_event, recompute
 from qualification import cancel_preview, seed
 from review import canonical
-from terminal import Lab, Window, sha
+from fixture import Lab, sha
 
 BINARY = Path(sys.argv.pop(1)).resolve(strict=True)
 
@@ -80,15 +80,10 @@ class Poll(unittest.TestCase):
             proposal = run["grant"]["terms"]["tested"]["basis"]["source"]["proposal"]
             empty = home / "empty"
             empty.mkdir(mode=0o700)
-            client = SimpleNamespace(binary=BINARY, env={"PATH": "", "HOME": str(empty),
-                                                         "THO_HOME": str(home)})
-            window = Window(client, empty, ("--review", proposal))
-            try:
-                refused = window.enter("experiment verify " + pin)
-                self.assertIn("Cannot verify", refused)
-                self.assertNotIn("independently confirm", refused)
-            finally:
-                window.close()
+            env = {"PATH": "", "HOME": str(empty), "THO_HOME": str(home)}
+            refused = read(BINARY, env, empty, proposal, "evidence", "--sha256", pin, error=True)
+            self.assertIn("Cannot verify", refused)
+            self.assertNotIn("independently confirm", refused)
             self.assertEqual(db.read_bytes(), before)
             self.assertFalse(any(empty.iterdir()))
 

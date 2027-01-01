@@ -23,34 +23,21 @@ fn edit_question(home: &Home) {
 }
 
 #[test]
-fn blank_eof_wrong_pasted_earlier_and_interrupted_confirmations_spend_nothing() {
+fn inspecting_dropping_or_cancelling_before_admission_spends_nothing() {
     let home = Home::new(CORRECTED);
     let before = home.lab.saved();
+    let discarded = home.preview().unwrap();
+    let exact = discarded.inspect();
+    assert_eq!(discarded.inspect(), exact);
+    assert!(exact.contains("SIMULATION ONLY"));
+    assert!(exact.contains(&hash(&discarded).unwrap()));
+    drop(discarded);
+    assert_eq!(home.lab.saved(), before);
+    assert_eq!(home.counts(), (0, 0, 0));
 
-    for lines in [
-        &[][..],
-        &[""],
-        &["yes"],
-        &["4824820"],
-        &["q"],
-        &["i\n4824822", ""],
-        &["inspect", "4824821"],
-    ] {
-        let (consent, screen) = home.preview().unwrap().confirm(&home, lines, || {});
-        assert!(consent.is_none());
-        assert!(screen.contains("Type 4824821"));
-
-        if lines.first() == Some(&"inspect") {
-            assert!(screen.contains("Type 4824822"));
-            assert_eq!(screen.matches("SIMULATION ONLY").count(), 2);
-        }
-    }
-
-    let (consent, _) = home
-        .preview()
-        .unwrap()
-        .confirm(&home, &["4824821"], || home.signals.cancel());
-    assert!(consent.is_none());
+    let pending = home.preview().unwrap();
+    home.signals.cancel();
+    assert!(home.owner().admit(&pending.confirm()).is_err());
     assert_eq!(home.lab.saved(), before);
     assert_eq!(home.counts(), (0, 0, 0));
 }

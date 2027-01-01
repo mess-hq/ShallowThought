@@ -142,6 +142,7 @@ fn reference(owner: &Path, field: &str, path: &Path) -> Result<PathBuf, Error> {
 }
 
 /// The nearest project that can name itself, with its directory.
+#[cfg(test)]
 pub(super) fn nearest(dir: &Path) -> Option<(String, PathBuf)> {
     let file = discover_from(dir).ok()??;
     let (project, _) = definition::<Project>(&file).ok()?;

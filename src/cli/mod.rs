@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
@@ -16,7 +16,7 @@ use crate::experiment::{
     definition::{self, Selected, Source},
     escape::displayed,
     service::{self, Control, Request},
-    session,
+    session::history,
     worker::Provider,
 };
 
@@ -63,9 +63,24 @@ impl Version {
 /// Errors a command can fail with at runtime.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// No record was opened.
+    #[error(
+        "use tho history DRAFT_ID [request [N]] or tho history PROPOSAL_ID [VIEW [N]]. See tho history --help"
+    )]
+    HistoryUsage,
     /// The experiment could not be completed or verified.
     #[error(transparent)]
     Experiment(#[from] crate::experiment::Error),
+    /// The owner may already have recorded this decision.
+    #[error(
+        "accounting receipt unconfirmed for {0}. Check tho history DRAFT_ID and the saved attempt details. Do not repeat the command"
+    )]
+    AccountingUnconfirmed(String),
+    /// The owner confirmed the decision before the output stream failed.
+    #[error(
+        "accounting decision recorded for {request}, but receipt output failed ({source}). Check tho history DRAFT_ID and the saved attempt details. Do not repeat the command"
+    )]
+    AccountingOutput { request: String, source: io::Error },
     /// Writing to the output stream failed.
     #[error("cannot write output: {0}")]
     Output(#[from] io::Error),
@@ -75,7 +90,7 @@ pub enum Error {
 #[command(
     name = "tho",
     about = "The second greatest computer of all time.",
-    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.\nUse tho --review [\"question\" | draft-ID | proposal-ID] to review a plan. Approval requires a methodology review and explicit confirmation.\nUse tho setup to add an agent, then agents in a draft or request preview to choose named planner and reviewer profiles.",
+    after_help = "Commands never prompt. Use the desktop to start a question, or tho history to inspect saved work offline.\nRun waits by default. Use --detach for a receipt, then tho status RUN_ID --json for one snapshot.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -165,12 +180,6 @@ enum Command {
         pin: Option<String>,
         report: Option<PathBuf>,
     },
-    /// Choose a planning agent and save private defaults. Sends nothing.
-    ///
-    /// Finds installed codex and claude CLIs without running them, asks for
-    /// the version and model, and edits environment.toml in ~/.tho or THO_HOME
-    /// after one confirmation. Sign-in, model access and billing stay unchecked.
-    Setup,
     /// Create an editable dedup project here, preserving existing files.
     Init,
     /// Check all local definitions and referenced inputs offline.
@@ -205,6 +214,9 @@ enum Command {
         json: bool,
     },
     /// Run one trusted local campaign or JSON submission and save its evidence.
+    ///
+    /// Waits for the result by default. Interruption requests cancellation.
+    /// With --detach, save the receipt and use tho attach RUN_ID to observe.
     Run {
         #[arg(value_name = "CAMPAIGN_OR_JSON")]
         submission: PathBuf,
@@ -221,7 +233,7 @@ enum Command {
         /// Submit once and print the accepted run ID without watching.
         #[arg(long)]
         detach: bool,
-        /// Wait for the result even in a terminal. Interrupting cancels.
+        /// Wait for the result (the default). Interrupting requests cancellation.
         #[arg(long, conflicts_with_all = ["detach","json"])]
         foreground: bool,
         /// Print the detached acceptance receipt as JSON.
@@ -232,6 +244,49 @@ enum Command {
     Daemon {
         #[command(subcommand)]
         action: Daemon,
+    },
+    /// Read private drafts and proposals offline. Without an ID, list recent drafts.
+    ///
+    /// Use DRAFT_ID request [N] for a planning request. Use PROPOSAL_ID to read
+    /// its current status. Plan, method and diff take an optional revision.
+    /// Perspectives needs a round number. Evaluator views take an optional
+    /// preparation number. Controls, validation and raw evidence are private.
+    /// Qualification checks this installation and discards the preview.
+    /// For a lost call, inspect DRAFT_ID and the attempts it names before
+    /// considering tho account. A live call cannot be accounted for.
+    /// Reading never grants calls or authorizes execution.
+    History {
+        /// A complete draft or proposal ID.
+        #[arg(value_parser=history::id)]
+        id: Option<String>,
+        /// Which part of the saved record to read.
+        #[arg(value_enum, requires = "id")]
+        view: Option<history::View>,
+        /// Request, revision, round or preparation number, starting at 1.
+        #[arg(requires="view", value_parser=clap::value_parser!(u32).range(1..))]
+        number: Option<u32>,
+        /// List older drafts, excluding this draft.
+        #[arg(long,conflicts_with="id",value_name="DRAFT_ID",value_parser=history::draft_id)]
+        before: Option<String>,
+        /// Check the evidence view against a separately saved digest.
+        #[arg(long,requires="view", value_parser=parse_digest)]
+        sha256: Option<String>,
+    },
+    /// Record a human accounting decision for one unsettled planning request.
+    ///
+    /// Read tho history DRAFT_ID and inspect every attempt first. Use the
+    /// exact proposal-, review-, round- or prepare- ID shown as unsettled.
+    /// An absent owner, a PID or a deadline cannot prove a process stopped.
+    /// Never delegate this decision to an agent or automate it.
+    /// This cannot stop a process, retry a call, approve a plan or start work.
+    Account {
+        /// Full unsettled request ID, including its prefix.
+        #[arg(value_name = "REQUEST_ID", value_parser = history::accounting_id)]
+        request: String,
+        /// I independently checked that every outstanding process has stopped
+        /// and accept the uncertainty about disclosure, usage and possible billing.
+        #[arg(long, required = true)]
+        acknowledge_uncertainty: bool,
     },
     /// List managed runs, newest submissions first.
     List {
@@ -246,7 +301,10 @@ enum Command {
         #[arg(long, value_name = "RUN_ID", value_parser = parse_run_id)]
         before: Option<String>,
     },
-    /// Watch a managed run. Ctrl-C or q then Enter detaches.
+    /// Observe a managed run. Ctrl-C detaches only this observer.
+    ///
+    /// A successful observation exits 0 for any verdict. Use tho status RUN_ID
+    /// --json for a single snapshot and tho cancel RUN_ID to request cancellation.
     Attach {
         #[arg(value_parser=parse_run_id)]
         run_id: String,
@@ -362,60 +420,50 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_with_terminal(args, version, out, err, cancel, false)
+    run_with_signals(args, version, out, err, cancel, &AtomicBool::new(false))
 }
 
-/// The executable supplies true only when both input and output are terminals.
-/// In-process callers using arbitrary writers retain the scripted behavior.
-pub fn run_with_terminal<I, T>(
+/// Like [`run_with_cancel`] for the executable's signal handlers.
+/// Only a passive observer can exit inside a write without cleanup.
+pub fn run_with_signals<I, T>(
     args: I,
     version: &Version,
     out: &mut impl Write,
     err: &mut impl Write,
     cancel: &AtomicBool,
-    interactive: bool,
+    observing: &AtomicBool,
 ) -> i32
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-
-    let result = if matches!(args.as_slice(), [_, flag, help] if flag == "--review" && (help == "--help" || help == "-h"))
-    {
-        writeln!(
-            out,
-            "Usage: tho --review [\"question\" | draft-ID | proposal-ID]\n\n\
-            Open an interactive design review. New drafts request later evaluator review.\n\
-            Every new or changed plan needs a fresh methodology review before approval.\n\
-            G previews up to 3 read-only calls (2 from the brief alone) with Codex or Claude Code in either role.\n\
-            Type agents at G, ask, change or request to choose profiles for this draft or remember defaults.\n\
-            Saving preferences grants no calls. Claude Code checks the subscription before each Claude call.\n\
-            Use method to inspect the critique locally. Use request for one missing review.\n\
-            Use evaluator checks to see matching controls and costs offline. Nothing runs the draft.\n\
-            Use assign checks to bind reviewed cases locally. No grant or call.\n\
-            Use evaluator qualify to check Linux ARM64 availability before a separate grant.\n\
-            Ask uses one call. Change includes a second call only if the plan changes.\n\
-            Confirm each operation separately. Inspect, approve and withdraw locally.\n\
-            Approval never authorizes execution."
-        )
-        .map_err(Error::from)
-    } else if interactive && let Some((question, review)) = opening(&args) {
-        session::open(question, review, out, cancel).map_err(Error::from)
-    } else {
-        let cli = match Cli::try_parse_from(args) {
-            Ok(cli) => cli,
-            Err(error) => return usage(&error, out, err),
-        };
-        execute(cli.command, version, out, cancel, interactive)
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) => return usage(&error, out, err),
     };
-    match result {
+
+    let attaching = matches!(cli.command, Command::Attach { .. });
+
+    match execute(cli.command, version, out, cancel, observing) {
         Ok(()) => EXIT_OK,
         Err(error) => {
             // An error can quote a damaged file, a path or a tool's output.
-            let _ = writeln!(err, "tho: {}", displayed(&error.to_string()));
+            let diagnostic = format!("tho: {}", displayed(&error.to_string()));
+
+            if attaching {
+                // The stale-view diagnostic may share a stalled pipe with stdout.
+                let _ = service::write_observation(err, &diagnostic, cancel, observing);
+
+                if cancel.load(Ordering::SeqCst) {
+                    return EXIT_OK;
+                }
+            } else {
+                let _ = writeln!(err, "{diagnostic}");
+            }
+
             // Resolved by changing the arguments rather than the inputs.
             match error {
+                Error::HistoryUsage => EXIT_USAGE,
                 Error::Experiment(
                     crate::experiment::Error::CampaignOptionsOnFile
                     | crate::experiment::Error::PlanApproval
@@ -425,7 +473,6 @@ where
                     | crate::experiment::Error::EnvironmentRequired
                     | crate::experiment::Error::UnexpectedPlanApproval
                     | crate::experiment::Error::ManagedIdRequired
-                    | crate::experiment::Error::TerminalRequired
                     | crate::experiment::Error::AmbiguousSubmission { .. },
                 ) => EXIT_USAGE,
                 _ => EXIT_ERROR,
@@ -434,30 +481,12 @@ where
     }
 }
 
-/// Recognizes arguments that open a session, with the question if one was
-/// supplied. A single word may be a mistyped command, so clap reports it.
-fn opening(args: &[OsString]) -> Option<(Option<&str>, bool)> {
-    match args {
-        [_] => Some((None, false)),
-        [_, flag] if flag == "--review" => Some((None, true)),
-        [_, flag, text] if flag == "--review" => text
-            .to_str()
-            .filter(|s| !s.starts_with('-') && !s.trim().is_empty())
-            .map(|s| (Some(s), true)),
-        [_, text] => text
-            .to_str()
-            .filter(|text| !text.starts_with('-') && text.split_whitespace().nth(1).is_some())
-            .map(|s| (Some(s), false)),
-        _ => None,
-    }
-}
-
 fn execute(
     command: Command,
     version: &Version,
     out: &mut impl Write,
     cancel: &AtomicBool,
-    interactive: bool,
+    observing: &AtomicBool,
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
@@ -472,8 +501,6 @@ fn execute(
             cancel,
         )?,
         Command::ScriptedWorker => return Ok(crate::experiment::worker::scripted_worker(out)?),
-        Command::Setup if interactive => return Ok(session::setup::run(out, cancel)?),
-        Command::Setup => return Err(crate::experiment::Error::TerminalRequired.into()),
         Command::Init => definition::init(".".as_ref())?,
         Command::Validate { selection, json } => definition::validate(
             selection.project,
@@ -501,7 +528,7 @@ fn execute(
             approve_plan,
             out: destination,
             detach,
-            foreground,
+            foreground: _,
             json,
         } => {
             let source = Source::select(
@@ -512,15 +539,8 @@ fn execute(
                 approve_plan,
             )?;
 
-            if detach || (interactive && !foreground) {
-                return Ok(service::run(
-                    source,
-                    destination,
-                    detach,
-                    json,
-                    out,
-                    cancel,
-                )?);
+            if detach {
+                return Ok(service::detach(source, destination, json, out)?);
             }
 
             crate::experiment::run_source(source, &destination, &version.render(), cancel)?
@@ -531,6 +551,43 @@ fn execute(
             Daemon::Status => service::admin(Request::Hello)?,
             Daemon::Serve => return Ok(service::serve(&version.render(), cancel)?),
         },
+        Command::History {
+            id,
+            view,
+            number,
+            before,
+            sha256,
+        } => {
+            use history::View::*;
+            let draft = id.as_deref().is_some_and(|id| id.starts_with("draft-"));
+
+            if (draft && !matches!(view, None | Some(Request)))
+                || (number.is_some()
+                    && (matches!(
+                        view,
+                        Some(Sources | Review | Raw | Evidence | Qualification)
+                    ) || (!draft && view == Some(Request))))
+                || (view == Some(Perspectives) && number.is_none())
+                || (sha256.is_some() && view != Some(Evidence))
+            {
+                return Err(Error::HistoryUsage);
+            }
+
+            let text = history::inspect(
+                id.as_deref(),
+                before.as_deref(),
+                view,
+                number,
+                sha256.as_deref(),
+            )?;
+
+            if text.is_empty() {
+                return Ok(());
+            }
+
+            text
+        }
+        Command::Account { request, .. } => return account(request, out),
         Command::List {
             json,
             limit,
@@ -543,7 +600,7 @@ fn execute(
             },
             json,
         )?,
-        Command::Attach { run_id } => return Ok(service::attach(run_id, out, cancel)?),
+        Command::Attach { run_id } => return Ok(service::attach(run_id, out, cancel, observing)?),
         Command::Pause { run_id } => {
             service::request(Request::control(run_id, Control::Pause), false)?
         }
@@ -596,6 +653,24 @@ fn execute(
     Ok(())
 }
 
+fn account(request: String, out: &mut impl Write) -> Result<(), Error> {
+    match service::settle_planning(&request) {
+        Ok(()) => {}
+        Err(crate::experiment::Error::PlanningReceiptUnconfirmed(_)) => {
+            return Err(Error::AccountingUnconfirmed(request));
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    // A broken pipe after confirmation must not invite a second write.
+    writeln!(
+        out,
+        "Accounting decision recorded for {request}. Missing results and usage remain unknown. Nothing was retried or authorized."
+    )
+    .and_then(|()| out.flush())
+    .map_err(|source| Error::AccountingOutput { request, source })
+}
+
 /// Chooses the authority a managed resume carries. Only a fresh provider
 /// grant needs operator settings. Local recovery uses frozen evidence and
 /// must work even if the default settings are gone or unusable.
@@ -642,7 +717,18 @@ fn usage(error: &clap::Error, out: &mut impl Write, err: &mut impl Write) -> i32
             EXIT_OK
         }
         _ => {
-            let _ = write!(err, "{text}");
+            let _ = write!(err, "{}", displayed(&text));
+
+            if matches!(
+                error.kind(),
+                ErrorKind::InvalidSubcommand | ErrorKind::UnknownArgument
+            ) {
+                let _ = writeln!(
+                    err,
+                    "Use the desktop for questions, environment.toml for agent settings and 'tho history' to read saved work."
+                );
+            }
+
             EXIT_USAGE
         }
     }
@@ -712,6 +798,23 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert!(out.is_empty());
         assert!(err.contains("Usage: tho "), "{err}");
+    }
+
+    #[test]
+    fn each_accounting_id_needs_its_own_acknowledgment() {
+        for kind in ["proposal", "review", "round", "prepare"] {
+            let id = format!("{kind}-{}", "1234abcd".repeat(4));
+            let (code, out, err) = call(&["account", &id]);
+            assert_eq!(code, EXIT_USAGE);
+            assert!(out.is_empty() && err.contains("--acknowledge-uncertainty"));
+
+            let cli =
+                Cli::try_parse_from(["tho", "account", &id, "--acknowledge-uncertainty"]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Command::Account { request, acknowledge_uncertainty: true } if request == id
+            ));
+        }
     }
 
     #[test]

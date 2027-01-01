@@ -97,8 +97,8 @@ fn refreshing_an_old_preview_after_a_competitor_settles_requires_a_new_code() {
     assert!(owner.admit(&other).is_err());
     assert_eq!(home.counts(), (1, 6, 0));
     assert_eq!(double.calls.len(), 6);
-    let (fresh, _) = latest.confirm(&home, &["4824821"], || {});
-    assert!(owner.admit(&fresh.unwrap()).is_ok());
+    let fresh = latest.confirm();
+    assert!(owner.admit(&fresh).is_ok());
     assert_eq!(home.counts(), (2, 12, 1));
 }
 

@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from review import canonical, events, planned, save
-from terminal import Lab, code, sha, until
+from fixture import Lab, sha, until
 
 QUESTION = "What could explain the CPU gap on tree, and what would disprove it?"
 SOL, ASTRA, FABLE = "gpt-6.2-sol", "gpt-6.3-astra", "claude-fable-5"
@@ -42,14 +42,15 @@ def attempts(lab, proposal, number=1):
     return [i for i, a in enumerate(record["attempts"]) if a["completion"]]
 
 
-def ask(window, agents, question=QUESTION):
-    window.enter("perspectives", "Enter alone cancels")
-    window.enter(question, "Research pool")
-    return window.enter(agents, "to authorize this round")
+def ask(client, agents, question=QUESTION):
+    client.call("roster", "Research pool")
+    return client.call("perspectives", agents=agents, question=question)
 
 
-def start(window, prompt):
-    return window.enter(code(prompt, "authorize this round"), "Perspectives started")
+def start(client, prompt):
+    receipt = client.commit(prompt)
+    assert receipt.startswith("round-"), receipt
+    return receipt
 
 
 def comparison(text):
@@ -78,19 +79,19 @@ def check_inputs(lab, record, offset):
 
 def exercise(lab, first=ASTRA):
     lab.pooled()
-    window, plan = planned(lab)
+    client, plan = planned(lab)
     proposal = plan["inputs"]["id"]
     history = events(lab, proposal)
     offset = len(lab.calls())
-    before = window.enter("l", "Hold tuning")
+    before = client.reload("Hold tuning")
     lab.hold(ASTRA, FABLE)
 
     # The researcher sees notes and ratings while choosing, and nothing runs.
-    window.enter("perspectives", "Enter alone cancels")
-    pool = window.enter(QUESTION, "Research pool · research · up to 2 at once")
+    pool = client.call("roster", "Research pool · research · up to 2 at once")
     for note in ("Routine exploration", "concurrency and scheduling", "competing explanations"):
         assert note in pool
-    prompt = window.enter("codex-astra claude-fable", "2 independent responses requested")
+    prompt = client.call("perspectives", "2 independent responses requested",
+                         agents="codex-astra claude-fable", question=QUESTION)
     for marker in (
         "  [ ] codex-sol     Codex · gpt-6.2-sol · cost low",
         "  [x] codex-astra   Codex · gpt-6.3-astra · reasoning effort high · cost high",
@@ -98,10 +99,10 @@ def exercise(lab, first=ASTRA):
         "2 high-cost calls · up to 2 at once · 300 seconds shared", "Billed amount unknown",
     ):
         assert marker in prompt, marker
-    material = window.enter("i", "Exact stdin for every selected agent")
+    material = client.inspect("Exact stdin for every selected agent")
     assert "Duration::from_micros(50)" in material and "Hold tuning" not in material
     assert len(lab.calls()) == offset and not (lab.login / f"ready-{ASTRA}").exists()
-    start(window, material)
+    start(client, material)
 
     # Both processes announce themselves before either may answer.
     lab.ready(ASTRA, FABLE)
@@ -112,22 +113,22 @@ def exercise(lab, first=ASTRA):
     order = [ASTRA, FABLE]
     lab.release(first)
     until(lambda: attempts(lab, proposal) == [order.index(first)])
-    waiting = window.enter("l", "hypothesis saved")
+    waiting = client.reload("hypothesis saved")
     assert "asked" in waiting and "may dominate" not in waiting
     lab.release(order[1 - order.index(first)])
     record = finished(lab, proposal)
     request = check_inputs(lab, record, offset)
     assert request["question"] == QUESTION and request["excerpts"] == plan["selected"]
     assert request["brief"] == plan["inputs"]["brief"] and request["role"] == "perspective"
-    answer = window.enter("l", "2 of 2 replies · cause unresolved · plan v1 unchanged")
+    answer = client.reload("2 of 2 replies · cause unresolved · plan v1 unchanged")
     assert answer.index("codex-astra · Coordinator polling") < answer.index("claude-fable · Tree construction")
     assert "Ready for your decision" in answer and "Hold tuning" in before and "Hold tuning" in answer
-    details = window.enter("perspectives 1", "Agreement is not an independent measurement")
+    details = client.view("perspectives", "Agreement is not an independent measurement", number=1)
     assert "Potentially billed 2 · stopped before sending 0 · not started 0" in details
     assert "Provider estimate USD 0.017 · billed cost unknown" in details
     assert events(lab, proposal) == history and lab.settled(plan["inputs"]["draft_id"]) == plan
     assert len(lab.calls()) == offset + 2
-    window.close()
+    client.close()
 
     # Rereading needs no provider, settings or working tree.
     lab.stop()
@@ -135,10 +136,9 @@ def exercise(lab, first=ASTRA):
     for cli in ("codex", "claude"):
         (lab.bin / cli).unlink()
     shutil.rmtree(lab.project)
-    offline = lab.open(lab.empty, ("--review", proposal))
-    replay = offline.enter("perspectives 1", "2 of 2 replies")
+    offline = lab.reader(proposal)
+    replay = offline.view("perspectives", "2 of 2 replies", number=1)
     assert comparison(replay) == comparison(details)
-    offline.close()
     assert not (lab.home / "daemon.sock").exists() and len(lab.calls()) == offset + 2
     assert all(private not in lab.database.read_bytes()
                for private in (b"PRIVATE_DIAGNOSTIC", b"PRIVATE_ACCOUNT"))

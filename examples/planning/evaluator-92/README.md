@@ -25,14 +25,13 @@ public contract is version 1. The agent returns the same version 1 reply
 schema in both workflows. A change to one permission leaves the reversal
 example with the generic v1 request.
 
-## Short terminal transcript
+## Disclosure and saved history
 
-These excerpts follow the release binary in a disposable home. The
-researcher, planner, reviewer and author are scripted. Fresh codes,
-identifiers and digests are left out here.
+These excerpts follow the [typed client](../client.py) and release history
+reader in a disposable home. The researcher, planner, reviewer and author
+are scripted. Identifiers and digests are omitted.
 
 ```text
-› prepare
 Evaluator preparation 1 for approved plan v2
 Decision · Check only whether user-space samples distinguish polling from construction.
 Author        codex-sol · Codex · gpt-6.2-sol · cost rating unknown
@@ -41,18 +40,14 @@ Interface     Sweep #92 v1 contract and guide · 13 required checks · quantitie
 Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers
 Maximum       1 model call · 300 s · no experiments
 Returns       One Go source file as text. Nothing compiles or runs it.
-[I] Inspect exact inputs   agents · change assignments   [Enter] Cancel
-› i
-Evaluator requested. You can close this terminal. Type L or evaluator to check.
 ```
 
 Inspection shows the exact stdin and response schema. The researcher
-confirms with the new code and closes the terminal during the call. The owner saves the
+confirms the new preview and closes the client during the call. The owner saves the
 reply, then stops. The driver removes the settings and both executables.
 The checkout was already gone. Reopening by proposal ID needs none of them.
 
 ```text
-› evaluator
 Draft 1 · Behavior unchecked · Nothing has run against the project
 Proposed by the author · nobody has checked these claims
 Checks
@@ -71,7 +66,6 @@ Still open · unknowns
 Before use    Independent checks and your requested evaluator review
 Before run    A separate grant, a budget and these permissions
   │ Obtain separate approval and a budget before collecting user-space profiles.
-› evaluator checks
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
 Controls     17 synthetic cases match this plan.
@@ -79,31 +73,28 @@ Blocked      No trusted private assignment for this submission.
 Runner       No reviewed execution path for this saved draft.
 Earlier      1 possible authoring call under this approval · billed amount unknown
 This read    No grant issued · 0 builds · 0 trials · 0 model calls
-Next         Type assign checks to bind the reviewed cases locally. Type evaluator 1 history for the recorded request and schema.
+Next         A local assignment is required to bind the reviewed cases. See preparations 1 for the recorded request and schema.
 ```
 
-[`evaluator checks`](../../../docs/questions.md#inspect-evaluator-checks)
+[`tho history PROPOSAL_ID checks`](../../../docs/questions.md#inspect-evaluator-checks)
 distinguishes what the author received from the 17 synthetic cases kept
 out of the request. A duplicate scan could invalidate a pair
 even if the last scan succeeded. The collector still has to establish
 matched sampling conditions. Whether the draft can read those inputs
-and apply the rules remains unchecked. The released binary can now
-assign the cases. There is still no reviewed execution path.
+and apply the rules remains unchecked. An assignment in the test fixture
+permits no execution.
 
-`evaluator source` prints the exact program with line numbers and its
-SHA-256. `evaluator refs` puts each approved text beside the lines or the
+`tho history PROPOSAL_ID source` prints the exact program with line numbers and its
+SHA-256. `tho history PROPOSAL_ID references` puts each approved text beside the lines or the
 duty that the author assigns to it.
 
 ```text
-› evaluator refs
 plan.comparisons[1].correctness · approved text
   │ Require equal allocated bytes and successful scans. Verify identity and automount checks remain enabled.
   Author points to source lines 63–64
 A reference shows where the author claims to handle a text. It does not show that the lines do so.
-› evaluator history
 Author request v2 · Reply received · counted draft
 Recorded interface · Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
-› evaluator 1 history
 ```
 
 ## Assign the cases
@@ -129,13 +120,13 @@ different unused name in the same private home, leave `drafts.sqlite3`
 untouched and rerun the command there. This stages the reviewed file
 for assignment. It cannot repair damaged evidence inside the database.
 
-In the same proposal review, type **`assign checks`**. This one local
-action needs no answer writing, case selection, digest comparison or
-second approval. The [full screen](../../../docs/questions.md#assign-reviewed-checks)
+The [rehearsal](../assignment.py) binds the cases through the library.
+There is no release assignment command. Follow the
+[offline commands](#reproduce-it-offline) to reproduce the decision.
+The [full report](../../../docs/questions.md#assign-reviewed-checks)
 also shows the earlier possible author charge and requested review.
 
 ```console
-› assign checks
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Assigned     17 synthetic cases · reviewed catalog v1 · this submission
 Reply size   Allow 1,983 bytes of stdout per trial for compact JSON with a final newline.
@@ -145,15 +136,15 @@ Cold read 1 · 1 assignment · 17 cases · database unchanged · no new work
 Cold read 2 · 1 assignment · 17 cases · database unchanged · no new work
 ```
 
-The [release demonstration](../assignment.py) does its own setup. It
+The [offline demonstration](../assignment.py) does its own setup. It
 checks the ordinary draft is outside the simulator's roster, reconstructs
 the decision from the original evidence and removes the catalog. Two
-fresh `tho --review` processes see the same assignment using only the
+fresh `tho history` processes see the same assignment using only the
 binary and a read-only database copy. Repeating the action leaves those
 bytes unchanged. The database now contains private cases and answers.
 Protect it like the original catalog.
 
-| Action | `evaluator 1 history` | `evaluator 2 history` |
+| Action | `preparations 1` | `preparations 2` |
 | --- | --- | --- |
 | Assign A | Current, policy v1 | No draft |
 | Withdraw | Historical, approval withdrawn | No draft |
@@ -202,9 +193,9 @@ receipt and the numbered history. It recomputes the plan, schema, grant,
 source and submission digests. The driver also rebuilds the program from
 the numbered lines on screen and compares the bytes.
 
-After approval a person types `prepare`, inspects with **I** and enters
-the new code. Use `evaluator 1 history` to reopen both byte streams with
-their SHA-256 digests. Reading and inspecting spend no calls.
+The scripted researcher confirms a fresh preview after inspecting it.
+Use `tho history PROPOSAL_ID preparations 1` to reopen both byte streams
+with their SHA-256 digests. Reading and inspecting spend no calls.
 
 ## Preview the walkthrough draft
 
@@ -220,16 +211,19 @@ tmp=$(mktemp -d)
 export THO_HOME="$(cd "$tmp" && pwd -P)"
 proposal=$(python3 -B examples/planning/qualification.py target/release/tho seed)
 python3 -B examples/planning/qualification.py target/release/tho blocked "$proposal"
-target/release/tho --review "$proposal"
+target/release/tho history "$proposal" checks
+target/release/tho history "$proposal" source
+target/release/tho history "$proposal" preparations 1
 ```
 
-Use `evaluator checks`, `evaluator source`, `evaluator qualify` and
-`evaluator 1 history`. The [blocked screen](../../../docs/questions.md#preview-one-qualification)
-shows 1,983 B required and 4,096 B available. There is no code prompt.
-The [approved installation procedure](../../isolated-runner/qualification.md)
-uses this same rehearsal to inspect and cancel after independent review.
+The `blocked` rehearsal checks `tho history "$proposal" qualification`.
+Without a reviewed installation the [refusal](../../../docs/questions.md#preview-one-qualification)
+shows 1,983 B required and 4,096 B available. The
+[installation procedure](../../isolated-runner/qualification.md)
+uses the release reader to inspect and discard an eligible preview only
+after independent review. Neither action can grant work.
 
-**SYNTHETIC · zero Go starts.** The [terminal test](../test_evaluator.py)
+**SYNTHETIC · zero Go starts.** The [offline test](../test_evaluator.py)
 checks the [current scripted reply](sweep-observed.json). Its source SHA-256
 is `528066adeef5f89c07cc288bd0b6ea5c9310544a4250ce0959ae7a17a4efd7eb`.
 It blocks a claim of distinguishability when there are no polling,
@@ -348,7 +342,7 @@ input and the rows for that proposal, including the original checksums.
 It omits unrelated session state. No new authoring code produced the v1
 reply or its recorded identities.
 
-The [terminal test](../test_evaluator.py) checks the original row bytes
+The [offline test](../test_evaluator.py) checks the original row bytes
 before restoring them. It withdraws and approves again, then gives the
 v2 request the original, incompatible reply on purpose. The source
 digests agree. The submission digests and decisions differ. Two cold
@@ -362,14 +356,14 @@ and the v1 warning, with no writes, service or provider starts.
   reply and a failed process each leave no draft and say what is missing.
   A program that always prints "pass" has the right shape. It stays
   unchecked too.
-- **Two terminals** stop one at its code while the other withdraws, approves
+- **Two clients** hold one preview while the other withdraws, approves
   again, edits the draft, requests a new plan that fails or points the same
   profile at another model. None starts a process. Two confirmations at
   once, or a rival plan in the slot, admit one call.
 - **Withdrawal** during a login check sends no prompt. After sending it asks
   the call to stop and keeps the possible charge. A late reply is history.
   Approving the same plan again never brings an old draft back.
-- **Recovery** separates a closed terminal from a lost owner. Only the
+- **Recovery** separates a closed client from a lost owner. Only the
   second needs an account, and neither repeats a call.
 - **Offline reading** starts nothing and leaves the database unchanged.
   Changed source bytes, a missing latest attempt and a missing latest

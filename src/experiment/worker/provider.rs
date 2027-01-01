@@ -39,6 +39,10 @@ pub(in crate::experiment) struct Info {
     pub controls: &'static str,
     /// What a person can enter during setup, and where to find it.
     pub version_help: &'static str,
+    #[allow(
+        dead_code,
+        reason = "The desktop Settings client displays this provider-specific guidance"
+    )]
     pub model_help: &'static str,
     /// The sandbox setting that an installation must carry, if any.
     pub(super) sandbox: Option<&'static str>,

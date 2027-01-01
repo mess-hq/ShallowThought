@@ -154,58 +154,32 @@ fn a_negative_empty_or_foreign_row_covers_no_option() {
     assert!(uncovered(&rows).is_empty());
 }
 
-/// Setup gives N, M, C and T to every profile. A clash hides an option, and
-/// so does a letter that setup's own reading of an answer never yields.
-fn hidden(options: &[Setting]) -> Option<&'static str> {
-    let mut seen: Vec<_> = ["n", "m", "c", "t"].to_vec();
-
-    for setting in options {
-        let typed = setting.letter.trim().to_ascii_lowercase();
-
-        // An empty answer goes back.
-        if typed.is_empty() || typed != setting.letter {
-            return Some(setting.key);
-        }
-
-        if seen.contains(&setting.letter) || seen.contains(&setting.key) {
-            return Some(setting.key);
-        }
-
-        seen.extend([setting.letter, setting.key]);
-    }
-
-    None
+/// A duplicate field can hide a model option in previews and saved settings.
+fn duplicate_key(options: &[Setting]) -> Option<&'static str> {
+    let mut seen = std::collections::BTreeSet::new();
+    options
+        .iter()
+        .map(|setting| setting.key)
+        .find(|&key| !seen.insert(key))
 }
 
 #[test]
-fn every_option_of_one_cli_has_its_own_key_and_letter() {
+fn every_option_of_one_cli_has_its_own_key() {
     for provider in Provider::value_variants() {
-        assert_eq!(hidden(provider.info().options), None, "{provider:?}");
+        assert_eq!(duplicate_key(provider.info().options), None, "{provider:?}");
     }
 }
 
 #[test]
-fn an_option_that_setup_could_not_open_is_refused() {
-    let declared = |key, letter| Setting {
+fn a_repeated_option_key_is_detected() {
+    let declared = |key| Setting {
         key,
-        letter,
         ..Provider::Claude.info().options[0]
     };
 
-    for letter in ["n", "m", "c", "t", "E", "C", "", " e"] {
-        let options = [declared("first", "f"), declared("wrong", letter)];
-        assert_eq!(hidden(&options), Some("wrong"), "{letter:?}");
-    }
-
-    for (key, letter) in [("second", "f"), ("first", "s")] {
-        let options = [declared("first", "f"), declared(key, letter)];
-        assert_eq!(hidden(&options), Some(key), "{key} {letter}");
-    }
-
-    assert_eq!(
-        hidden(&[declared("first", "f"), declared("second", "s")]),
-        None
-    );
+    let duplicate = [declared("first"), declared("second"), declared("first")];
+    assert_eq!(duplicate_key(&duplicate), Some("first"));
+    assert_eq!(duplicate_key(&duplicate[..2]), None);
 }
 
 /// Every value of every option reaches the command and the text that a

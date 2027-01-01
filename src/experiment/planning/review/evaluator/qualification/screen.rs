@@ -6,11 +6,12 @@ use std::path::Path;
 use super::super::render::grouped;
 use super::{
     Association, Confirmation, Failure, Obstacle, POLL, Policy, Result, Review, Signals, go, hash,
-    planning, require, terms::Terms,
+    require, terms::Terms,
 };
 use crate::experiment::{
     escape::{diagnostic, displayed},
     execution::{Limits, Mode},
+    session::Drafts,
 };
 
 pub(in crate::experiment) struct Preview {
@@ -21,6 +22,8 @@ pub(in crate::experiment) struct Preview {
 
 impl Preview {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
+        #[cfg(test)]
+        crate::experiment::tests::checkpoint("qualification-discovery");
         Self::check(home, review, go::reviewed)
             .map_err(|why| super::experiment::with_hold(home, why))
     }
@@ -34,8 +37,8 @@ impl Preview {
 
         let refused = |why: Obstacle| {
             let next = match why {
-                Obstacle::Unassigned => "Type assign checks to bind this draft locally.",
-                _ => "Type evaluator checks to inspect the saved decision.",
+                Obstacle::Unassigned => "A local assignment is required to bind this draft.",
+                _ => "The checks view shows the saved decision.",
             };
 
             format!("Blocked · {why}. {next}\nNo grant · 0 starts")
@@ -86,7 +89,7 @@ impl Preview {
             match err {
                 Failure::Blocked(why) => refused(why),
                 Failure::ReadOnlyJournal => blocked(&err.to_string()),
-                _ => blocked("Cannot confirm current authority, free slot or earlier settlement. Reopen evaluator checks"),
+                _ => blocked("Cannot confirm current authority, free slot or earlier settlement. See the checks view"),
             }
         })
     }
@@ -100,8 +103,14 @@ impl Preview {
         let assigned = review.applicability(None).assigned()?;
         let record = review.preparation(None).ok_or(Obstacle::Missing)?;
         let host = Association::bound(review.id(), &record.inputs.id, policy);
-        let mut db = planning::open(home)?;
-        let (terms, current) = host.preview(&mut db, signals)?;
+        let drafts = Drafts::new(home.into());
+        let mut db = drafts.inspection()?.ok_or(Failure::Missing)?;
+
+        if !drafts.can_update()? {
+            return Err(Failure::ReadOnlyJournal);
+        }
+
+        let (terms, current) = host.snapshot(&mut db, signals)?;
         require(
             terms.assignment_id.as_ref() == Some(&assigned.id),
             "assignment changed",
@@ -117,6 +126,22 @@ impl Preview {
         })
     }
 
+    /// Inspection by the scripted client can never issue a grant.
+    pub fn discard(self) -> String {
+        drop(self.confirmed);
+        format!(
+            "{}\n{}\nPreview discarded · No grant · 0 starts",
+            self.summary, self.inspection
+        )
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Only a consenting client can submit a qualification"
+        )
+    )]
     pub fn confirm(self) -> Confirmation {
         self.confirmed
     }
@@ -183,8 +208,8 @@ fn describe(terms: &Terms, checks: usize, review: &Review) -> Result<String> {
         Build       {}\nEach trial  {}\n\
         Isolation   1 process at a time · up to 32 tasks including threads · no network or project files\n\
         Stdout      {} B maximum across trials · {} B spare per trial · no borrowing\n\
-        Deadline    {} Unix ms · 12 minutes from preview, including this prompt\n\
-        Single use  {} · [I] Inspect source and frozen terms · [Enter] Cancel",
+        Deadline    {} Unix ms · 12 minutes from preview, including confirmation\n\
+        Preview ID  {}",
         terms.preparation,
         terms.draft.submission_sha256,
         terms.draft.source_sha256,

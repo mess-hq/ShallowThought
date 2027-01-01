@@ -42,7 +42,7 @@ pub(crate) use dispatch::Task;
 pub(super) use head::first as first_request;
 pub(super) use head::track;
 pub(super) use history::History;
-pub(super) use hold::{Hold, experiment_busy, kind};
+pub(super) use hold::{Hold, experiment_busy, kind, request_id};
 pub(super) use journal::{held, idle, migrate, reconcile, settle};
 
 const GRANT: &str = "planning-v2";
@@ -255,11 +255,6 @@ impl Preview {
             excerpts: frozen.excerpts,
             costs: assigned.preferences.costs(),
         })
-    }
-
-    /// The approval that this request would retire on admission.
-    pub fn standing(&self) -> &Standing {
-        &self.standing
     }
 
     pub fn grant(self) -> Result<Submission, Error> {

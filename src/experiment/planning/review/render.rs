@@ -77,7 +77,7 @@ impl Review {
         if let Ok(receipt) = &approved {
             lines.push(format!(
                 "Local human decision {} at {} Unix ms · SHA-256 {}\nSource record SHA-256 {}\n\
-                Frozen review preference {} · --review used {}\n{}",
+                Frozen review preference {} · additional review requested {}\n{}",
                 receipt.decision.id,
                 receipt.decision.decided_ms,
                 receipt.decision_sha256,
@@ -115,7 +115,7 @@ impl Review {
         }
 
         let evaluator = if self.has_qualification_history() {
-            "Type evaluator checks for results and any unsettled work."
+            "Check results and unsettled work are in the checks view."
         } else if self.has_draft() {
             "An evaluator draft exists as text. Its behavior is unchecked."
         } else {
@@ -147,7 +147,7 @@ impl Review {
         // view and the comparison one command away.
         Some(if revised {
             format!(
-                "Local diff · v{} → v{} · Type diff to check every change.",
+                "Local diff · v{} → v{} · See the diff view for every change.",
                 turn.revision,
                 self.number()
             )
@@ -159,7 +159,7 @@ impl Review {
     pub fn show_plan(&self, number: Option<usize>) -> String {
         let n = number.unwrap_or(self.number());
         let Some(revision) = self.revision(n) else {
-            return "No such plan revision. Use history to see saved revisions.".into();
+            return "No such plan revision. See the review view for saved revisions.".into();
         };
         let s = &self.source;
 
@@ -220,8 +220,9 @@ impl Review {
                 .into(),
         );
         proposal(&revision.plan, &mut lines);
-        lines
-            .push("Suggested thresholds are advisory. Type sources for the retained lines.".into());
+        lines.push(
+            "Suggested thresholds are advisory. The sources view lists the retained lines.".into(),
+        );
         lines.join("\n")
     }
 
@@ -236,6 +237,13 @@ impl Review {
         lines.join("\n")
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "A confirmation discloses the exact decision before commitment"
+        )
+    )]
     pub fn decision_prompt(&self, confirmation: &Confirmation) -> String {
         let n = self.number();
 
@@ -245,7 +253,7 @@ impl Review {
                 review_flag,
                 ..
             } => format!(
-                "{}\n{}\n{}\nFrozen review preference {} · --review used {}\n{}\n\
+                "{}\n{}\n{}\nFrozen review preference {} · additional review requested {}\n{}\n\
                 Approve plan v{n} as written? Approval spends nothing.",
                 self.method(None),
                 self.show_plan(None),
@@ -289,6 +297,13 @@ impl Review {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     pub fn summary(&self) -> String {
         let i = &self.inputs;
@@ -334,8 +349,7 @@ impl Preview {
             "{}\n{role} v{} · {calls} · {} seconds maximum in total\n\
             {} · plan SHA-256 {}\n\
             {disclosure}\n\
-            Usage may be billed. Cost unknown. No tools authorized. CLI isolation is not guaranteed.\n\
-            [I] Inspect exact inputs   agents · change assignments   [Enter] Cancel",
+            Usage may be billed. Cost unknown. No tools authorized. CLI isolation is not guaranteed.",
             i.settings.disclosure(i.role.need(), &self.costs),
             self.stamp.revision,
             i.settings.seconds,

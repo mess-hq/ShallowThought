@@ -52,6 +52,12 @@ and the [offline comparison](../examples/cache-challenge/README.md#compare-both-
 
 ## Planning from a draft
 
+These sections describe the shared library, owner and recorded formats.
+Use the [question guide](questions.md#where-the-old-actions-went) for
+available desktop actions, read-only history commands and pending work.
+The [offline tests](../examples/planning/) exercise the other decisions
+through the library test executable.
+
 [Planning](questions.md#choose-agents) and review use the same
 [read-only workspace](../src/experiment/worker/research.rs). Each role
 supplies a request and schema. The registered adapter constructs a native
@@ -93,7 +99,7 @@ plan, assessment or receipt. If a crash interrupts an update to both
 stores, inspect each before repeating it. The file and SQLite transaction
 have separate commit points.
 
-A draft's selection keeps only the profiles it uses. [`tho setup`](../src/experiment/definition/agents/setup.rs)
+A draft's selection keeps only the profiles it uses. The [shared setup editor](../src/experiment/definition/agents/setup.rs)
 therefore edits the complete catalog, checks it as a whole and lists each
 change with everything that shares the entry. Discovery reads file metadata
 and starts no process. For a new adapter, supply its CLI name, the version
@@ -205,8 +211,7 @@ One missing researcher decision requires a focused question and no blocker.
 Otherwise the plan is eligible, with any advisory limitations visible.
 Conflicting outcomes, changed decisions, missing or fabricated references
 and malformed replies fail validation. A valid verdict cannot be sampled
-again. Neither the frozen review preference nor `--review` disables this
-check. Permission and budget for execution can still be open.
+again. The check applies regardless of the frozen review preference. Permission and budget for execution can still be open.
 
 **Admission and recovery.** The [owner](../src/experiment/planning/review/calls.rs)
 reconstructs the exact input and verifies the displayed revision,
@@ -297,7 +302,7 @@ rechecks the displayed draft, proposal, review head, revision, plan digest,
 assessment call ID and digest, eligibility and decision state in one write
 transaction.
 `Review::load(home, proposal_id)` followed by `handoff()` is a status
-lookup, as the terminal uses it. It returns the exact plan with
+lookup. It returns the exact plan with
 constraints and outstanding permissions, source, assessment, decision and evaluator
 review requirement, or why it is unavailable. Approval settles only the
 design. There is no campaign approval or execution in this path.
@@ -333,11 +338,11 @@ authorization.
 
 ## Prepare an evaluator
 
-[`prepare`](questions.md#prepare-an-evaluator-draft) is the first consumer of
+[Evaluator preparation](questions.md#prepare-an-evaluator-draft) is the first consumer of
 that handoff. One grant covers one call to the draft's planner in a fresh
-process. It covers no reviewer, retry or fallback. **I** displays the
+process. It covers no reviewer, retry or fallback. Inspection shows the
 exact serialized stdin and response schema with their SHA-256 digests.
-Inspection rotates the code. Changing agents requires another preview.
+A recipient change invalidates the preview.
 
 **Selection.** Authoring and [the checks view](questions.md#inspect-evaluator-checks)
 share [one lookup](../src/experiment/reviewed_controls.rs) by SHA-256 of
@@ -438,7 +443,7 @@ becomes current.
 **Status is derived on every read.** A draft is current only while
 `handoff()` returns the decision ID and SHA-256 in its basis. A new decision
 on identical plan bytes has another ID, so an old draft can never match
-again. `ask` and `perspectives` add no decision and change nothing.
+again. Questions and perspective rounds leave the decision intact.
 
 **Replay.** `source_sha256` covers the decoded source bytes alone.
 `submission_sha256` covers compact UTF-8 JSON in declared order. Version 2
@@ -450,9 +455,9 @@ field order, schema and grant, with no binding field.
 Reading uses the saved version and retrieves the original immutable
 public files by verified identity, independently of today's selection.
 It reconstructs the serialized request, validates the retained reply
-and compares the digests. `evaluator history` lists the attempts and
+and compares the digests. `tho history PROPOSAL_ID preparations` lists the attempts and
 distinguishes unsent requests, possible delivery, replies and counted
-drafts. `evaluator N history` includes the exact input and schema.
+drafts. `preparations N` includes the exact input and schema.
 Inconsistent versions and missing originals stop verification. No other
 decoder is tried. A separate head names the newest preparation.
 If a row, link or head disagrees, preparation stops for that
@@ -468,7 +473,7 @@ A client that disconnects changes nothing.
 
 ### Generate a contract and propose controls
 
-[`prepare checks`](questions.md#design-checks-for-a-new-question) uses
+[Check design](questions.md#design-checks-for-a-new-question) uses
 the same lookup and transaction boundaries. A reviewed match takes the
 one-call route above. A broken match stops there. Without a match,
 the following grant purposes use request and preparation version 3.
@@ -500,8 +505,8 @@ sibling, even if its old profile is no longer available. This limits what
 the host shares. It cannot prevent correlated mistakes or guarantee
 provider isolation. The operator sees the profile, model, options, cost
 rating and any prompt-free login check for each recipient. A rating is
-no monetary cap. **I** shows the exact stdin and response schema for each
-call. Inspection and recipient changes rotate the code.
+no monetary cap. Inspection shows the exact stdin and schema for each
+call. Changing the recipient requires a fresh preview.
 
 **Contract.** The [designer schema](../src/experiment/planning/review/evaluator/generated/design.schema.json)
 accepts a version 1 response. The [host](../src/experiment/planning/review/evaluator/generated/design.rs)
@@ -562,14 +567,14 @@ The owner reconciles unsent reservations after a failed send or
 cancellation checkpoint. An unaccounted attempt keeps the slot.
 A late reply or possible charge stays visible. A refused sibling leaves a
 counted result intact. After settlement and any accounting, one missing
-role can receive a fresh grant. Use `agents` to explicitly change its
-recipient. Nothing automatically retries or switches providers.
+role can receive a fresh grant. Changing its recipient requires a separate
+decision. Nothing automatically retries or switches providers.
 Withdrawal, a newer proposal, edits and replacement approval retire
 dependent work even when the plan text matches.
 
-The `Work` line in `evaluator checks` counts possible deliveries in the
+The `Work` line in `tho history PROPOSAL_ID checks` counts possible deliveries in the
 verified preparation history for that approval, through the selected
-preparation. A generic `prepare` that returned an inability still counts.
+preparation. A generic author request that returned an inability still counts.
 Unsent prompts, login checks and other approvals do not. The billed amount
 remains unknown.
 
@@ -604,8 +609,8 @@ most 1,024 UTF-8 bytes, including values within lists. Invalid cases are
 never dropped or repaired. A wrong claim can still fit the contract. Neither the registry
 nor the test-only simulation accepts generated proposals.
 
-`evaluator controls` displays the private reply explicitly.
-`evaluator blind` reconstructs only the approved requirements, exact
+`tho history PROPOSAL_ID controls` displays the private reply explicitly.
+`tho history PROPOSAL_ID blind` reconstructs only the approved requirements, exact
 public files and synthetic records. Sorting by serialized input alone
 assigns neutral handles. The private handle-to-case mapping and digest
 of the blind bytes stay in the journal. Labels, targets, reasons,
@@ -615,7 +620,7 @@ a review.
 
 ### Derive answers from blind observations
 
-**Local gate.** [`validate checks`](questions.md#review-proposed-controls)
+**Local gate.** [Independent validation](questions.md#review-proposed-controls)
 uses the current approval, frozen design and successful control attempt
 in verified history. It works after a control-only replacement. Missing,
 withdrawn, superseded, damaged or unsettled work cannot authorize a call.
@@ -637,7 +642,7 @@ stays in the history and cannot authorize another attempt.
 
 **One disclosure.** `evaluation-control-review-v1` grants one independent
 reviewer call, in a fresh read-only workspace and session, with the same
-delivery guards as the authors. The code expires after five minutes.
+delivery guards as the authors. The preview expires after five minutes.
 The budget runs from admission for at most 300 seconds or the shorter
 operator ceiling. A Claude Code subscription check receives no prompt.
 The owner rechecks settings, authority, history and deadline before
@@ -707,7 +712,7 @@ reconstructs those bytes from the original reviewed file and suite pins.
 Changing an answer requires a reviewed policy change. The build never
 generates its own trust anchor.
 
-Only [`assign checks`](questions.md#assign-reviewed-checks) reads
+Only the [assignment step](questions.md#assign-reviewed-checks) reads
 `checks-v1.json` or `checks-v2.json` from the private home. The interface
 selects exactly one catalog. It takes a single bounded snapshot
 of a regular file (128 KiB maximum) before opening a write transaction.
@@ -832,7 +837,7 @@ authorizes an experiment.
 **SIMULATION ONLY · stdout boundaries.** The [preflight](../src/experiment/planning/review/evaluator/tests/qualification/stdout.rs)
 refuses Sweep at 256, 433, 434, 1,490 and 1,982 B, and reversal at 256
 and 292 B. Each refusal reports the requirement, effective cap and shortfall.
-There are zero prompts, grants, reservations, intents or dispatches. The
+There are zero offers, grants, reservations, intents or dispatches. The
 database and slot stay unchanged. The effective cap is the smaller of run
 stdout and the [65,536-byte stream ceiling](../src/experiment/execution/record.rs).
 The 4,096 B simulation allows at most 69,632 B across 17 Sweep trials
@@ -855,11 +860,12 @@ two cold reads with no new work.
    requirement, whole-phase limits, sizing rule, required and effective
    bytes per trial and maximum work. Inspection shows
    all [terms](../src/experiment/planning/review/evaluator/qualification/terms.rs)
-   and rotates the code. A blank, EOF, cancellation or an old code spends
-   nothing. One fresh code confirms one `simulated-qualification-v3`
-   preview including its assignment ID. Its original digest stays separate from the saved record.
+   without spending a grant. The test client can discard the preview or
+   confirm it once. Confirmation binds the `simulated-qualification-v3`
+   terms including the assignment ID. The original preview digest stays
+   separate from the saved record.
    The 10,000 ms simulation deadline includes waiting for consent. No
-   transaction spans a prompt or dispatch.
+   transaction spans a decision or dispatch.
 2. **Admit.** In one immediate transaction on the disposable
    `drafts.sqlite3`, the [owner](../src/experiment/planning/review/evaluator/qualification/owner.rs)
    reloads the journal and rederives `handoff()`. It compares proposal,
@@ -883,7 +889,7 @@ two cold reads with no new work.
    receipt and charge, stops and withholds the verdict. It rechecks
    authority again before publishing. A timeout leaves incomplete evidence
    unless a clean mismatch already established failure.
-4. **Recover.** A detached terminal or lost acknowledgment cannot renew
+4. **Recover.** A disconnected client or lost acknowledgment cannot renew
    the grant. A successor with the home lock verifies the recorded attempts
    before marking unfinished ownership lost. A missing, rejected or foreign
    receipt, unknown cleanup or an unexpected bundle keeps the slot held.
@@ -933,7 +939,7 @@ including deliberate errors. No evaluator was built or started.
 | Shared build limit | Linker starts with the compiler charge and crosses the same ceiling | Needs a witnessed live cumulative CPU stop with neither accepted artifact nor trials. |
 | Owner loss | An active Go program loses its owner | Needs independent adoption, wait, charge, cleanup and two cold guest reads. |
 | Live overflow | Stop requested while the writer is alive, signal, EOFs, bounded truncation, cleanup | The earlier final drain alone cannot establish this. |
-| Fresh consent | Check all four results and the actual installation, inspect the draft and cancel, then make a separate decision | Closed pending review. A report alone, a preflight or an operator code cannot open it. |
+| Fresh consent | Check all four results and the actual installation, inspect the draft and discard the preview, then make a separate decision | Closed pending review. A report or a preflight cannot open it. |
 
 ### From preview to historical evidence
 
@@ -959,7 +965,7 @@ including deliberate errors. No evaluator was built or started.
    checks for managed work. An idle home permits a read-only snapshot.
    A live owner must confirm the same reviewed boundary and a free slot.
    Discovery never starts an owner or repairs an interrupted run.
-   The host recomputes `compact-json-lf-v1` before the prompt and at admission.
+   The host recomputes `compact-json-lf-v1` before offering consent and at admission.
    The largest profiling reply needs 1,983 of 4,096 B, leaving 2,113 B.
    The paired poll reply needs at most 1,158 B, leaving 2,938 B per trial.
    For either contract, retained trial stdout
@@ -978,10 +984,10 @@ including deliberate errors. No evaluator was built or started.
    terms. The first isolated grant moves format 8 to 9 in this transaction.
    A declined preview or refused admission cannot upgrade the journal.
    If a later owner cannot verify all three tables, earlier settlements or
-   guard disposal, the shared slot stays blocked. No transaction survives
-   a prompt or workload. Each logical
+   guard disposal, the shared slot stays blocked. No transaction spans
+   a decision or workload. Each logical
    intent commits before dispatch. Authority is checked at the next
-   intent, receipt and publication. A disconnected terminal cannot
+   intent, receipt and publication. A disconnected client cannot
    repeat the grant.
 4. **Account.** The guard receives the phase payload, never the suite.
    It compiles the frozen source directly and links that archive, with
@@ -1056,10 +1062,10 @@ stay as they were, and an outstanding call can still be accounted for.
 question, both digests, the ordered [recipients](../src/experiment/planning/review/perspectives/terms.rs)
 with their models, options and displayed ratings, the call count, the
 concurrency, the deadline and the operator file digest. The
-[pool on screen](../src/experiment/planning/review/perspectives/roster.rs)
+[pool preview](../src/experiment/planning/review/perspectives/roster.rs)
 keeps the draft settings revision and file digest it was read from. The rows,
-inspection, totals and grant all come from that one reading. An answer to a
-pool that has moved is discarded before any code appears. No lock or
+inspection, totals and grant all come from that one reading. A changed
+pool invalidates the selection before confirmation. No lock or
 transaction is held while a person decides. The owner derives all of it
 again inside the admission transaction and before each launch. The roster is
 the hard limit on model calls started by `tho`.
@@ -1210,10 +1216,8 @@ two examples. Setup, the file editor, previews and grants read the same
 declaration, so none of them needs a change.
 
 1. **Values.** Beside the adapter, define an enum and one
-   [`Setting`](../src/experiment/worker/provider/options.rs): its key, setup
-   letter, label, display phrase and the values confirmed for an exact model
-   ID. Declare the letter in lowercase, because setup lowercases the answer.
-   Avoid N, M, C and T, which every profile uses. Match whole
+   [`Setting`](../src/experiment/worker/provider/options.rs) with a unique key,
+   label, display phrase and values confirmed for an exact model ID. Match whole
    IDs from the CLI's published table. A prefix says nothing about a new
    version. Saved evidence is checked against the same rows, so add to them
    but never remove one. To retire a level, refuse it for new launches.

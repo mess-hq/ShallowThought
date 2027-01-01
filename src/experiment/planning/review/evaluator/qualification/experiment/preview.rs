@@ -9,16 +9,30 @@ use crate::experiment::planning::{
 use collector::Collector;
 use journal::Entry;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The full disclosure remains available to clients before consent"
+    )
+)]
 pub(in crate::experiment) struct Inspection {
     pub summary: String,
     pub details: String,
     tested: Tested,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "An independent review of tested bytes precedes any experiment grant"
+    )
+)]
 impl Inspection {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
         Self::prepare(home, review).map_err(refusal)?.ok_or_else(|| {
-            "Already reviewed. Type experiment evidence for the decision or experiment run for a separate preview.".into()
+            "Already reviewed. See the evidence view for the decision. Execution requires a separate preview.".into()
         })
     }
 
@@ -48,7 +62,7 @@ impl Inspection {
             "{status} human review · inspect this complete program\n{}\n{}\n{}\n\
              Check scope, missing inputs, citations and stop behavior. Only the synthetic cases were tested.\n\
              Accept these bytes for this decision only. No experiment, call or start.\n\
-             [I] Plan, limits and references   [Enter] Cancel   evaluator correct · revise code   withdraw then change · revise design",
+             Review the plan, limits and references. A revised design needs a new approval.",
             tested.describe(),
             review.evaluator(None, Part::Summary),
             numbered_program(&source),
@@ -226,12 +240,26 @@ impl Confirmation {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The full disclosure remains available to clients before consent"
+    )
+)]
 pub(in crate::experiment) struct Preview {
     pub summary: String,
     pub details: String,
     confirmed: Confirmation,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
         Self::prepare(home, review).map_err(|err| with_hold(home, refusal(err)))
@@ -243,7 +271,7 @@ impl Preview {
         let tested = Tested::current(&tx, review)?;
         ensure(
             !tested.needs_review() || History::read(&tx)?.approval(&tested).is_some(),
-            "use evaluator review for this qualification first",
+            "human review is required for this qualification first",
         )?;
         tx.commit()?;
         let selected = go::reviewed(home).map_err(Failure::Experiment)?;
@@ -331,7 +359,7 @@ fn describe(terms: &Terms, sha: &str) -> Result<String> {
                 "Experiment {} · shorter polls · SHA-256 {sha}\n{}\nHuman review {review}\n\
                  Owner executable {} · {}\n{}\n{}\n\
                  Whole budget {} ms from preview · expires at {} Unix ms. Cleanup may outlast it.\n\
-                 Keep raw captures privately. [I] Plan, source, limits and all terms   [Enter] Cancel",
+                 Keep raw captures privately. Review the plan, source, limits and all terms.",
                 terms.id,
                 terms.tested.describe(),
                 candidate.executable_sha256,
@@ -353,7 +381,7 @@ fn describe(terms: &Terms, sha: &str) -> Result<String> {
          Stop on scan error, setup drift, missing safeguards or unequal totals. No tuning.\n\
          At most 1 isolated build and 1 evaluation (3 tool starts) · 0 model calls · 0 retries\n\
          Whole budget {} ms from preview · expires at {} Unix ms. Cleanup may outlast it.\n\
-         Keep raw captures privately. [I] Plan, source, limits and all terms   [Enter] Cancel",
+         Keep raw captures privately. Review the plan, source, limits and all terms.",
         terms.id,
         terms.tested.describe(),
         candidate.executable_sha256,

@@ -4,6 +4,8 @@
 mod display;
 mod replay;
 
+pub(super) use display::inspect;
+#[cfg(test)]
 pub(super) use display::read;
 
 use super::*;

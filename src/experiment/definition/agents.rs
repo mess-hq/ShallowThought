@@ -22,8 +22,12 @@ use crate::experiment::{
 pub(in crate::experiment) use edit::Conflicts;
 pub(in crate::experiment) use pools::{Cost, Listed, Pool};
 pub(in crate::experiment) use selection::{Roles, Selection};
-pub(in crate::experiment) use setup::{Setup, Status};
-pub(in crate::experiment) use storage::{DraftSettings, Scope, Stored};
+pub(in crate::experiment) use setup::Setup;
+#[allow(unused_imports, reason = "Shared with the desktop Settings client")]
+pub(in crate::experiment) use setup::Status;
+#[cfg(test)]
+pub(in crate::experiment) use storage::Scope;
+pub(in crate::experiment) use storage::{DraftSettings, Stored};
 
 use file::Original;
 
@@ -75,12 +79,10 @@ pub(in crate::experiment) enum Need {
 
 impl Need {
     pub fn first(self) -> Role {
-        match self {
-            Self::Reviewer => Role::Reviewer,
-            Self::Planner | Self::Both => Role::Planner,
-        }
+        self.roles()[0]
     }
 
+    /// In disclosure order. Every planning operation needs at least one role.
     pub fn roles(self) -> &'static [Role] {
         match self {
             Self::Both => &[Role::Planner, Role::Reviewer],
@@ -295,6 +297,13 @@ impl Preferences {
         Ok(())
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Draft preference editing is exercised by the offline client"
+        )
+    )]
     pub fn restore(&mut self) {
         self.selected = self.env.defaults();
     }

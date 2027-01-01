@@ -1,13 +1,13 @@
-//! Capture what one terminal shows, let another decide, then try the write.
+//! Capture what one client shows, let another decide, then try the write.
 //! Compare every saved byte, because a refusal has to change none of them.
 
 use super::*;
 use crate::experiment::planning;
 
-const CHANGED: &str = "The approval changed in another terminal.\n\
-Nothing was saved or started. Press L to reload and try again";
+const CHANGED: &str = "Another client changed the approval.\n\
+Nothing was saved or started. Reload before trying again";
 
-/// What one terminal holds while it waits for a code.
+/// The draft and approval shown before confirmation.
 struct Shown {
     draft: Draft,
     standing: Standing,

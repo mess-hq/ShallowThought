@@ -39,7 +39,7 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":11,"output_tok
 fn an_unreadable_marker_does_not_end_observation_of_a_live_continuation() {
     let f = candidate();
     let mut owner = f.serve("methodology-candidate,methodology-intent");
-    submit(&f, "Planning started");
+    submit(&f, None);
     owner.checkpoint("methodology-candidate");
     let home = f.root.path().join(".tho");
     let draft = latest(&f);
@@ -70,7 +70,7 @@ fn an_intent_accepted_before_expiry_can_commit_after_the_deadline() {
     let seconds = 5;
     f.configure(&format!("max_elapsed_seconds = {seconds}\n{OPERATOR}"));
     let mut owner = f.serve("methodology-before-commit,methodology-intent");
-    submit(&f, "Planning started");
+    submit(&f, None);
     owner.checkpoint("methodology-before-commit");
     let home = f.root.path().join(".tho");
     let draft = latest(&f);
@@ -97,7 +97,7 @@ fn expiry_before_review_admission_waits_for_the_saved_skip_reason() {
     let seconds = 5;
     f.configure(&format!("max_elapsed_seconds = {seconds}\n{OPERATOR}"));
     let mut owner = f.serve("methodology-candidate");
-    submit(&f, "Planning started");
+    submit(&f, None);
     owner.checkpoint("methodology-candidate");
     let home = f.root.path().join(".tho");
     let draft = latest(&f);
@@ -133,7 +133,7 @@ fn expiry_before_review_admission_waits_for_the_saved_skip_reason() {
 fn review_progress_belongs_to_the_same_snapshot_as_the_saved_plan() {
     let f = candidate();
     let mut owner = f.serve("methodology-candidate,methodology-intent");
-    submit(&f, "Planning started");
+    submit(&f, None);
     owner.checkpoint("methodology-candidate");
     let home = f.root.path().join(".tho");
     let draft = latest(&f);
@@ -162,7 +162,7 @@ fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
     ] {
         let f = candidate();
         let mut owner = f.serve(point);
-        submit(&f, "Planning started");
+        submit(&f, None);
         owner.checkpoint(point);
         let home = f.root.path().join(".tho");
         let draft = latest(&f);
@@ -196,10 +196,10 @@ fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
         check();
 
         if held {
-            account(&f, &draft, true, "Accounting recorded");
+            account(&f, &draft, true);
         }
 
-        assert!(history(&f).contains("Use request"));
+        assert!(history(&f).contains(&format!("tho history {draft} request 1")));
         successor.stop(&f);
         f.calls(&["called"]);
     }
@@ -242,7 +242,7 @@ printf '%s' '{assessment}'
     );
     double(&echo, command);
     let mut owner = f.serve("");
-    submit(&f, "Planning started");
+    submit(&f, None);
     let home = root.join(".tho");
     let draft = latest(&f);
     let until = Instant::now() + Duration::from_secs(10);

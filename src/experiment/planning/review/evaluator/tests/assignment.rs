@@ -44,7 +44,7 @@ fn unassigned(lab: &Lab) {
     assert!(
         review
             .evaluator(None, Part::Checks)
-            .contains("Type assign checks")
+            .contains("A local assignment is required")
     );
 }
 

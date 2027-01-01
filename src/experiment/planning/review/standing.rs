@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use super::{Error, Review, decision::Unavailable, invalid, planning, position};
 use crate::experiment::planning::head::Head;
 
-const CHANGED: &str = "The approval changed in another terminal.\n\
-Nothing was saved or started. Press L to reload and try again";
+const CHANGED: &str = "Another client changed the approval.\n\
+Nothing was saved or started. Reload before trying again";
 
 /// One decision on one plan. Withdrawing and approving the same plan again
 /// changes only the decision and the work that depends on it.
@@ -56,6 +56,13 @@ pub(in crate::experiment) enum Standing {
 }
 
 impl Standing {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Client edits must identify the approval they would supersede"
+        )
+    )]
     pub fn load(home: &Path, draft: &str) -> Result<Self, Error> {
         let mut db = planning::open(home)?;
         let db = db.transaction()?;

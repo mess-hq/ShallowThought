@@ -20,6 +20,10 @@ pub(in crate::experiment) struct Roster {
     pub(super) agents: Vec<Candidate>,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Pool selection is a separate client action")
+)]
 impl Roster {
     /// Nothing is chosen for the person. None means they first need a pool.
     pub fn load(home: &Path, draft: &str) -> Result<Option<Self>, Error> {

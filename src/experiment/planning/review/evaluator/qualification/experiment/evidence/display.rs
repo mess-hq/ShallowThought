@@ -45,9 +45,9 @@ impl Run {
         self.outcome(&mut lines, analysis);
 
         if matches!(&terms.setup, Plan::Poll(_)) {
-            lines.push("One warm tree on one host. Repeatability, other workloads and the wider CPU gap remain open. Type experiment raw for private records.".into());
+            lines.push("One warm tree on one host. Repeatability, other workloads and the wider CPU gap remain open. See the raw view for private records.".into());
         } else {
-            lines.push("One pair per workload only. Collector attestations remain assumptions. Kernel attribution and generalization remain open. Hold tuning. Type experiment raw for private records.".into());
+            lines.push("One pair per workload only. Collector attestations remain assumptions. Kernel attribution and generalization remain open. Hold tuning. See the raw view for private records.".into());
         }
 
         Ok(displayed(&lines.join("\n")))
@@ -264,6 +264,7 @@ impl Intent {
     }
 }
 
+#[cfg(test)]
 pub(in super::super) fn read(
     home: &Path,
     proposal: &str,
@@ -272,7 +273,16 @@ pub(in super::super) fn read(
 ) -> Result<String> {
     let mut db = planning::open(home)?;
     let tx = db.transaction()?;
-    let history = History::read(&tx)?;
+    inspect(&tx, proposal, raw, pin)
+}
+
+pub(in super::super) fn inspect(
+    db: &Connection,
+    proposal: &str,
+    raw: bool,
+    pin: Option<&str>,
+) -> Result<String> {
+    let history = History::read(db)?;
     let mut lines = Vec::new();
 
     for (link, sha) in &history.links {
