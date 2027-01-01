@@ -9,8 +9,10 @@ evidence needed to decide what to build next.
 Build on [GPUI.1](https://github.com/mess-hq/ShallowThought/pull/135)
 with agent setup and plan decisions. Retire the TUI and keep
 [`tho` non-interactive](#cli--develop-and-test-the-core) for development,
-automation and testing. Use [`thod`](#runtime--one-daemon-for-both-clients)
-as the shared local daemon so either client can follow the same work.
+automation and testing. Next, let [coding agents submit research](#delegate-research-from-a-coding-agent)
+with the same [file permissions](#input--choose-files-for-an-investigation)
+as the desktop. Use [`thod`](#runtime--one-daemon-for-both-clients) as
+the shared local daemon so either client can follow the same work.
 
 The [README](README.md) describes the current build. Terminal prompts in
 the ST milestones below record earlier workflows. The desktop, CLI and
@@ -629,6 +631,21 @@ understand every action and outcome with the artwork hidden.
 [Website adoption](https://github.com/mess-hq/mess-hq.github.io/issues/3)
 remains independent.
 
+## INPUT · Choose files for an investigation
+
+[INPUT.1](https://github.com/mess-hq/ShallowThought/issues/137) gives
+the desktop and CLI one way to attach files in the Rust library. Keep
+standalone questions and existing v1 files usable. A v2 question can
+list individual files relative to the document. Preview only the
+selected material, with each file’s purpose, digest and recipients.
+
+Separate planning context, experiment inputs and private evaluator
+checks. Importing a file grants no access. Freeze the reviewed bytes
+and require fresh approval for a changed selection or recipient.
+Rehearse with a note, a CSV, a private check and an unselected file.
+Verify what each role receives and reopen the accepted snapshot after
+the original files disappear.
+
 ## GPUI · Investigate on the desktop
 
 The [desktop workstream](https://github.com/mess-hq/ShallowThought/issues/121)
@@ -672,10 +689,11 @@ Distinguish uncoached use from scripted checks.
 ### Next · Projects, execution and results
 
 - [Projects and storage](https://github.com/mess-hq/ShallowThought/issues/126).
-  Keep durable project files under the private home, separate from
-  disposable attempt workspaces. Make attachment and sharing explicit.
-  Bind recipients to the actual frozen inputs. Protect evidence, originals
-  and unresolved work during cleanup.
+  Build GPUI.4 on [INPUT.1](#input--choose-files-for-an-investigation).
+  Use the shared preview in the composer. Project selection and cleanup
+  can ship independently of CLI.2. Keep durable project files under the
+  private home, separate from disposable attempt workspaces. Protect
+  evidence, originals and unresolved work during cleanup.
 - [Authorize one run](https://github.com/mess-hq/ShallowThought/issues/127).
   Explain missing prerequisites. Review inputs, evaluator, permissions
   and limits separately. Closing the window detaches observation. Show
@@ -710,6 +728,34 @@ the terminal. Keep scripts, JSON, diagnostics, exit codes, foreground
 and detached ownership predictable. Port the core checks behind the
 terminal tests before removing the old presentation. Test the same
 commands with a TTY, closed stdin and redirected streams on both systems.
+
+### Delegate research from a coding agent
+
+A developer can ask Codex or Claude Code to investigate a question.
+The agent writes a research document, calls `tho` and reports what the
+saved evidence supports. Keep CLI.1 focused on terminal migration.
+
+1. **[CLI.2](https://github.com/mess-hq/ShallowThought/issues/138) · Submit a question.**
+   After CLI.1 and [INPUT.1](#input--choose-files-for-an-investigation),
+   preview a TOML question locally. Show the files, recipients, limits
+   and missing permissions. Submit authorized work, detach and return
+   by ID. Keep planning, design acceptance and experiment grants
+   separate. Prove one eligible case through to saved evidence.
+2. **[CLI.3](https://github.com/mess-hq/ShallowThought/issues/139) · Read the result.**
+   Extend the existing JSON commands with progress, actionable errors
+   and next steps. Distinguish execution, verification, outcome and
+   publication. Let a caller inspect the decisive measurements and
+   limitations offline without parsing terminal text.
+3. **[AGENT.1](https://github.com/mess-hq/ShallowThought/issues/140) · Ship both skills.**
+   Ship Codex and Claude Code skills with one shared workflow. Retain
+   the receipt across interruptions, surface missing approvals and
+   verify evidence before recommending a change.
+
+**Exit test.** Rehearse the Sweep polling question with offline doubles.
+Stop for a missing grant. Resume the same investigation after the caller
+exits, with no duplicate submission. Both skills should explain why the
+verified result supports keeping the baseline and cite the evidence.
+Alter the evidence and confirm both report the verification failure.
 
 ## Runtime · One daemon for both clients
 
