@@ -81,6 +81,18 @@ pub(super) fn next(db: &Connection, draft: &str) -> Result<i64, Error> {
     Ok(Head::read(db, draft)?.map_or(1, |head| head.number + 1))
 }
 
+/// Only the first request can compete with a standalone desktop offer.
+/// Verify the journal entry itself before attributing it to either client.
+pub(in crate::experiment) fn first(db: &Connection, draft: &str) -> Result<Option<String>, Error> {
+    if Head::read(db, draft)?.is_none() {
+        return Ok(None);
+    }
+
+    let (record, _) = journal::fetch(db, Some(draft), Some(1))?
+        .ok_or_else(|| unknown("the first planning record is missing"))?;
+    Ok(Some(record.inputs.id))
+}
+
 pub(super) fn position(db: &Connection, record: &Record) -> Result<Position, Error> {
     let i = &record.inputs;
 

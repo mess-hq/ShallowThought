@@ -1,0 +1,257 @@
+//! Read-only projections of the same frozen inputs and verified records used
+//! by the owner. No launch paths, mutable grant or terminal markup cross over.
+
+use super::{
+    Brief, Error, GRANT, History, Origin, Preview, Runtime,
+    contract::{Answer, Request, Role, Validation},
+    hash, invalid,
+    record::Stop,
+    review::{self, Standing},
+};
+
+#[derive(Debug)]
+pub struct Agent {
+    pub profile: String,
+    pub assignment: String,
+    pub cli_version: String,
+    pub cost_rating: &'static str,
+    pub warning: Option<&'static str>,
+}
+
+#[derive(Debug)]
+pub struct Disclosure {
+    pub id: String,
+    pub revision: i64,
+    pub grant: &'static str,
+    pub calls: usize,
+    pub seconds: u64,
+    pub planner: Agent,
+    pub reviewer: Agent,
+    pub question: String,
+    pub escaped_question: Option<String>,
+    pub brief: String,
+    pub planner_instructions: String,
+    pub review_instructions: &'static str,
+    pub planner_input: String,
+    pub planner_schema: &'static str,
+    pub review_schema: &'static str,
+}
+
+impl Preview {
+    pub(in crate::experiment) fn disclosure(&self) -> Result<Disclosure, Error> {
+        let i = &self.inputs;
+        let reviewer = i.reviewer.as_ref().ok_or_else(super::settings::unbound)?;
+
+        let brief = Brief::frozen(&i.brief)?;
+
+        if i.origin != Origin::Typed
+            || i.directory.is_some()
+            || i.directory_id.is_some()
+            || brief.context().is_some()
+            || brief.review_required()
+            || i.inventory.inspected
+            || !i.inventory.entries.is_empty()
+            || !self.excerpts.is_empty()
+            || i.number != 1
+            || self.standing != Standing::Absent
+        {
+            return Err(invalid("Start with a new standalone question."));
+        }
+
+        let planner = Request::new(Role::Propose, &i.brief, &i.inventory, &[]);
+        let visible = crate::experiment::escape::displayed(brief.question());
+        Ok(Disclosure {
+            id: i.id.clone(),
+            revision: i.revision,
+            grant: GRANT,
+            calls: i.calls,
+            seconds: i.seconds,
+            planner: self.agent(&i.profile, &i.runtime)?,
+            reviewer: self.agent(&reviewer.profile, &reviewer.runtime)?,
+            question: brief.question().into(),
+            escaped_question: (visible != brief.question()).then_some(visible),
+            brief: i.brief.clone(),
+            planner_input: serde_json::to_string(&planner)?,
+            planner_instructions: planner.instructions,
+            review_instructions: review::INSTRUCTIONS,
+            planner_schema: Role::Propose.schema(),
+            review_schema: review::Role::Methodology.schema(),
+        })
+    }
+
+    /// Re-freezing must reproduce every grant input except the newly
+    /// allocated request ID. Consent consumes the original, never the probe.
+    pub(in crate::experiment) fn still_current(
+        &self,
+        id: &str,
+        mut fresh: Self,
+    ) -> Result<bool, Error> {
+        fresh.inputs.id.clone_from(&self.inputs.id);
+        Ok(id == self.inputs.id
+            && self.standing == fresh.standing
+            && self.costs == fresh.costs
+            && hash(&self.inputs)? == hash(&fresh.inputs)?)
+    }
+
+    fn agent(&self, profile: &str, runtime: &Runtime) -> Result<Agent, Error> {
+        let live = runtime.live().ok_or_else(super::settings::unbound)?;
+        Ok(Agent {
+            profile: profile.into(),
+            assignment: runtime.description(),
+            cli_version: live.cli_version.into(),
+            cost_rating: self.costs.get(profile).copied().unwrap_or_default().name(),
+            warning: live.policy.and_then(|policy| policy.disclosure()),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Admitted,
+    Planning,
+    PlanSaved,
+    Reviewing,
+    Cancelling,
+    Supported,
+    ChangesNeeded,
+    Clarification,
+    ReviewMissing,
+    Refused,
+    Stopped,
+    Uncertain,
+    Unconfirmed,
+}
+
+/// Labels are application text. Bodies are always plain attributed prose.
+#[derive(Debug)]
+pub struct Section {
+    pub label: String,
+    pub body: String,
+}
+
+impl Section {
+    pub(super) fn new(label: impl Into<String>, body: &str) -> Self {
+        Self {
+            label: label.into(),
+            body: body.into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Plan {
+    pub revision: usize,
+    pub method: Vec<Section>,
+    pub critique: Vec<Section>,
+    pub details: Vec<Section>,
+}
+
+#[derive(Debug)]
+pub struct Reading {
+    pub id: String,
+    pub question: String,
+    pub phase: Phase,
+    pub detail: String,
+    pub plan: Option<Plan>,
+}
+
+impl Reading {
+    pub(in crate::experiment) fn refused(id: &str, text: &str) -> Self {
+        Self {
+            id: id.into(),
+            question: text.into(),
+            phase: Phase::Refused,
+            detail: "This request was not admitted. Reopen the window to see the current draft or investigation.".into(),
+            plan: None,
+        }
+    }
+
+    pub(in crate::experiment) fn unconfirmed(id: &str, text: &str) -> Self {
+        let mut detail = String::from("The saved request could not be verified.");
+
+        if text.is_empty() {
+            detail.push_str(" The original question is unavailable.");
+        }
+
+        detail.push_str(" It may have reached a provider and incurred charges. Preserve the private history. Do not retry.");
+        Self {
+            id: id.into(),
+            question: text.into(),
+            phase: Phase::Unconfirmed,
+            detail,
+            plan: None,
+        }
+    }
+}
+
+impl History {
+    pub(in crate::experiment) fn reading(&self) -> Result<Reading, Error> {
+        let i = &self.record.inputs;
+        let question = Brief::recorded(&i.brief)?;
+
+        let (phase, detail, plan) = if let Some(review) = &self.review {
+            let (phase, detail, plan) = review.reading();
+            (phase, detail, Some(plan))
+        } else if let Some(Answer::Clarification { question, why }) = self.record.answer() {
+            (Phase::Clarification, format!("{question}\n{why}"), None)
+        } else {
+            let (phase, detail) = self.planning_status();
+            (phase, detail, None)
+        };
+
+        Ok(Reading {
+            id: i.id.clone(),
+            question: question.question().into(),
+            phase,
+            detail,
+            plan,
+        })
+    }
+
+    fn planning_status(&self) -> (Phase, String) {
+        let stop = match self.stop() {
+            Some(Stop::Uncertain) => {
+                return (
+                    Phase::Uncertain,
+                    "The owner was lost or cleanup is uncertain. Planning may have incurred charges. Do not retry.".into(),
+                );
+            }
+            Some(Stop::Cancelled) if self.record.outstanding() => {
+                return (Phase::Cancelling, "Waiting for the planner to stop.".into());
+            }
+            Some(Stop::Cancelled) => "Planning was cancelled.",
+            Some(Stop::Expired) => "The shared deadline expired.",
+            Some(Stop::Interrupted) => "The owner stopped before dispatch.",
+            Some(Stop::Accounted) => {
+                "The missing call was accounted for. Its result and cost remain unknown."
+            }
+            None => return self.attempt_status(),
+        };
+
+        (Phase::Stopped, stop.into())
+    }
+
+    fn attempt_status(&self) -> (Phase, String) {
+        let Some(attempt) = self.record.attempts.last() else {
+            return (
+                Phase::Admitted,
+                "The owner saved the request. Waiting for a planning attempt.".into(),
+            );
+        };
+        let Some(done) = &attempt.completion else {
+            return (
+                Phase::Planning,
+                "The planning attempt is recorded. Waiting for a proposal or a clarification."
+                    .into(),
+            );
+        };
+
+        let reason = match (&done.message, &done.validation) {
+            (Err(reason), _) => format!("The planner returned no usable reply. {reason}."),
+            (_, Validation::Oversized) => "The planning reply exceeded the size limit.".into(),
+            _ => "The reply did not pass the planning checks. No valid proposal was saved.".into(),
+        };
+
+        (Phase::Stopped, reason)
+    }
+}
