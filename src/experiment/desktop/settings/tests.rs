@@ -25,21 +25,23 @@ fn program(dir: &Path, name: &str) -> String {
 fn edit(source: &AgentSettings) -> Edit {
     Edit {
         provider: Provider::Codex,
-        program: None,
-        probe: None,
+        installations: BTreeMap::new(),
         model: String::new(),
         defaults: source.defaults.clone(),
     }
 }
 
 fn first(file: &str) -> Edit {
-    Edit {
-        provider: Provider::Codex,
+    let installation = InstallationEdit {
         program: Some(Program {
             executable: file.into(),
             version: "0.179.0".into(),
         }),
         probe: None,
+    };
+    Edit {
+        provider: Provider::Codex,
+        installations: BTreeMap::from([(Provider::Codex, installation)]),
         model: SOL.into(),
         defaults: Defaults::default(),
     }
@@ -60,7 +62,8 @@ fn validate_each_field_without_running_an_executable_or_creating_a_home() {
         (&file, "0.179.0", "", Field::Model),
     ] {
         let mut edit = first(path);
-        edit.program.as_mut().unwrap().version = version.into();
+        let installation = edit.installations.get_mut(&Provider::Codex).unwrap();
+        installation.program.as_mut().unwrap().version = version.into();
         edit.model = model.into();
         assert_eq!(source.prepare(&edit).unwrap_err().field, field);
     }
@@ -99,6 +102,7 @@ fn settings_and_requests_share_the_private_catalogue() {
     preserved_settings(&dir.join("pool"), &bin);
     concurrent_writers(&dir.join("conflict"), &bin, &file);
     automatic_planner(&dir.join("automatic"), &bin);
+    repair_programs(&dir.join("moved"), &bin);
     repair_reviewer(&dir.join("reviewer"), &bin, &file);
     replacement_requires_selection(&dir.join("repair"), &bin);
 }
@@ -173,10 +177,7 @@ fn preserved_settings(home: &Path, bin: &Path) {
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
 
     let other = program(bin, "custom codex");
-    edit.program = Some(Program {
-        executable: other.clone(),
-        version: "0.179.0".into(),
-    });
+    edit.installations = first(&other).installations;
     edit.model = SOL.into();
     let change = source.prepare(&edit).unwrap();
     assert_eq!(change.profiles, source.profiles);
@@ -222,7 +223,21 @@ fn automatic_planner(home: &Path, bin: &Path) {
         .next()
         .unwrap()
         .replace("worker = \"codex-sol\"\n", "");
-    let source = catalogue(home, bin, &text);
+    let missing = bin.join("removed");
+    let damaged = text.replace(
+        "executable = \"codex\"",
+        &format!("executable = {missing:?}"),
+    );
+    let before = catalogue(home, bin, &damaged);
+    assert!(before.defaults.planner.is_none());
+    let mut repair = edit(&before);
+    repair.installations = first(bin.join("codex").to_str().unwrap()).installations;
+    let restored = before.prepare(&repair).unwrap();
+    assert_eq!(restored.defaults.planner.as_deref(), Some("codex-sol"));
+    assert!(restored.save().unwrap());
+    let saved = fs::read_to_string(home.join("environment.toml")).unwrap();
+    assert!(!saved.contains("[roles]"));
+    let source = AgentSettings::at(home, bin.into()).unwrap();
     let mut edit = edit(&source);
     assert_eq!(edit.defaults.planner.as_deref(), Some("codex-sol"));
     assert!(!source.prepare(&edit).unwrap().save().unwrap());
@@ -233,6 +248,39 @@ fn automatic_planner(home: &Path, bin: &Path) {
     let reopened = AgentSettings::at(home, bin.into()).unwrap();
     assert_eq!(reopened.profiles.len(), 2);
     assert_eq!(reopened.defaults, edit.defaults);
+}
+
+fn repair_programs(home: &Path, bin: &Path) {
+    let old = bin.join("missing");
+
+    let paths = |dir: &Path| {
+        CATALOGUE.replace(
+            "executable = \"",
+            &format!("executable = \"{}/", dir.display()),
+        )
+    };
+
+    let source = catalogue(home, bin, &paths(&old));
+    let mut change = edit(&source);
+
+    for cli in &source.providers {
+        let mut tool = cli.initial();
+        assert!(cli.missing);
+        tool.executable.clone_from(&cli.detected[0]);
+        change
+            .installations
+            .entry(cli.provider)
+            .or_default()
+            .program = Some(tool);
+    }
+
+    let checked = source.prepare(&change).unwrap();
+    assert_eq!(checked.defaults, source.defaults);
+    assert!(checked.save().unwrap());
+    assert_eq!(
+        fs::read_to_string(home.join("environment.toml")).unwrap(),
+        paths(bin)
+    );
 }
 
 fn repair_reviewer(home: &Path, bin: &Path, file: &str) {
@@ -268,7 +316,7 @@ fn replacement_requires_selection(home: &Path, bin: &Path) {
         .unwrap()
         .resolve(&source.path)
         .unwrap();
-    edit.probe = Some(VersionRead {
+    edit.installations.entry(Provider::Codex).or_default().probe = Some(VersionRead {
         program: (cli.executable.clone(), identity),
         number: cli.cli_version,
     });
@@ -278,7 +326,7 @@ fn replacement_requires_selection(home: &Path, bin: &Path) {
     assert_eq!(source.prepare(&edit).unwrap_err().field, Field::Version);
 
     // Manual entry accepts the selected file but never a different PATH hit.
-    edit.probe = None;
+    edit.installations.clear();
     let pending = source.prepare(&edit).unwrap();
     fs::remove_file(bin.join("codex")).unwrap();
     assert!(matches!(pending.save(), Err(SaveError::Unavailable(_))));

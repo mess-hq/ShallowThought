@@ -3,8 +3,9 @@
 
 use gpui_kit::{
     App, ClickEvent, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, Role, TestSupportExt, Window, base::A11yDisabledExt, prelude::*, px, rgb,
+    MouseDownEvent, Role, TestSupportExt, Window, base::A11yDisabledExt, div, prelude::*, px, rgb,
 };
+use shallowthought::experiment::desktop::Request;
 
 use super::{ACTIONS, Investigation};
 use crate::{
@@ -31,8 +32,12 @@ impl Investigation {
     pub(super) fn actions(&self, drawn: Option<Action>, width: f32, cx: &Context<Self>) -> Div {
         let c = self.color;
         let ready = drawn.is_some();
-
         let review = self.offer(cx).is_some();
+        let local = !self.starting
+            && self.client.is_some()
+            && !self.page.read_only
+            && !self.page.unsaved
+            && matches!(self.page.request, Request::Setup(_) | Request::Empty(_));
 
         let toggle = if self.expanded {
             "Hide request"
@@ -45,14 +50,20 @@ impl Investigation {
             .w_full()
             .mt(px(26.))
             .justify_between()
-            .when(!review && !self.expanded && !stacked, |bar| {
+            .when(local && !self.expanded && !stacked, |bar| {
                 bar.child(
                     row()
+                        .id("local-only")
+                        .test_support()
+                        .aria_label("Only on this device")
                         .gap(px(12.))
                         .text_color(rgb(c.muted))
                         .child(lock(c.muted))
                         .child("Only on this device"),
                 )
+            })
+            .when(!local && !review && !self.expanded && !stacked, |bar| {
+                bar.child(div().flex_1())
             })
             .gap(px(12.))
             .when(stacked, |b| b.flex_col().items_start())

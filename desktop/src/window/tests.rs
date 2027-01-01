@@ -53,6 +53,32 @@ fn composer(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Investigation>)
 }
 
 #[gpui_kit::test]
+fn failed_settings_open_survives_refresh_in_the_same_editor(cx: &mut TestAppContext) {
+    let (handle, view) = composer(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| {
+            view.settings = Some(super::visit::Visit::Opening);
+            view.open_failed(window, cx);
+            assert!(view.client.is_none());
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(view.read(cx).client.is_some());
+        assert!(!view.read(cx).starting);
+        assert_eq!(window.find("input-state").value(), Some("Why?"));
+        assert_eq!(
+            window.find("settings-unavailable").label(),
+            Some("Could not open Settings. Try again.")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn press_on_an_old_frame_cannot_authorize_replacement_terms(cx: &mut TestAppContext) {
     let (handle, view) = composer(cx);
     cx.update_window(handle, |_, window, cx| {

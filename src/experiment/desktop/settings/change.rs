@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 
-use super::{Cli, Defaults, Edit, Error, Field, Problem, Provider, Setup, profiles};
+use super::{
+    Cli, Defaults, Edit, Error, Field, InstallationEdit, Problem, Provider, Setup, profiles,
+};
 use crate::experiment::escape::diagnostic;
 
 #[derive(Debug)]
@@ -49,7 +51,9 @@ impl Change {
         let programs = resolved(&candidate, path);
 
         for (cli, found) in providers.iter().zip(&programs) {
-            verify_program(cli, edit, found.as_ref())?;
+            let update = edit.installations.get(&cli.provider);
+            verify_program(cli, update, found.as_ref())
+                .map_err(|e| e.at_provider(cli.provider, edit.provider))?;
         }
 
         Ok(Self {
@@ -72,29 +76,36 @@ impl Change {
 
     /// Setup still owns the write-time comparison, lock and atomic publish.
     pub fn save(&self) -> Result<bool, SaveError> {
-        let result = if let Some(reason) = &self.blocker {
-            Err(Error::Invalid(reason.clone()))
-        } else if self.programs != resolved(&self.candidate, &self.path) {
-            Err(Error::Invalid(
-                "An installation changed. Check the executable again.".into(),
-            ))
-        } else if let Some(reason) = self.candidate.blocker(&self.path) {
-            Err(Error::Invalid(reason))
-        } else {
-            self.candidate.save()
-        };
+        let check = || self.check_installations();
+        let blocked = self
+            .blocker
+            .clone()
+            .or_else(|| self.candidate.blocker(&self.path));
+        let ready = blocked.map_or_else(check, |reason| Err(Error::Invalid(reason)));
+        ready
+            .and_then(|()| self.candidate.save_checked(check))
+            .map_err(|reason| refusal(&self.candidate, reason))
+    }
 
-        result.map_err(|reason| refusal(&self.candidate, reason))
+    fn check_installations(&self) -> Result<(), Error> {
+        if self.programs != resolved(&self.candidate, &self.path) {
+            return Err(Error::Invalid(
+                "An installation changed. Check the executable again.".into(),
+            ));
+        }
+
+        Ok(())
     }
 }
 
 // Removing the first PATH hit cannot silently select a different file for
 // a bare command. Only a deliberate change can replace the displayed path.
-fn verify_program(cli: &Cli, edit: &Edit, found: Option<&(String, String)>) -> Result<(), Problem> {
-    let replacement = edit
-        .program
-        .as_ref()
-        .filter(|_| edit.provider == cli.provider);
+fn verify_program(
+    cli: &Cli,
+    update: Option<&InstallationEdit>,
+    found: Option<&(String, String)>,
+) -> Result<(), Problem> {
+    let replacement = update.and_then(|edit| edit.program.as_ref());
     let expected = replacement.or(cli.saved.as_ref().filter(|_| !cli.missing));
 
     if expected.map(|p| &p.executable) != found.map(|(path, _)| path) {
@@ -107,8 +118,7 @@ fn verify_program(cli: &Cli, edit: &Edit, found: Option<&(String, String)>) -> R
         ));
     }
 
-    if cli.provider == edit.provider
-        && let Some(probe) = &edit.probe
+    if let Some(probe) = update.and_then(|edit| edit.probe.as_ref())
         && found != Some(&probe.program)
     {
         return Err(Problem::new(

@@ -9,7 +9,8 @@ use gpui_kit::{
     prelude::*,
 };
 use shallowthought::experiment::desktop::{
-    AgentSettings, Change, Cli, Defaults, Edit, Field, Problem, Program, Provider, VersionRead,
+    AgentSettings, Change, Cli, Defaults, Edit, Field, InstallationEdit, Problem, Program,
+    Provider, VersionRead,
 };
 
 use super::{Menu, Settings};
@@ -18,7 +19,6 @@ pub(super) struct Form {
     pub source: Arc<AgentSettings>,
     fields: [Inputs; 2],
     pub selected: usize,
-    pub defaults: Defaults,
     pub menu: Option<Menu>,
     pub checked: Option<Result<Arc<Change>, Problem>>,
 }
@@ -36,11 +36,10 @@ impl Form {
         let fields = source
             .providers
             .each_ref()
-            .map(|cli| Inputs::new(cli, window, cx));
+            .map(|cli| Inputs::new(cli, source.defaults.clone(), window, cx));
         Self {
             selected,
             fields,
-            defaults: source.defaults.clone(),
             source: Arc::new(source),
             menu: None,
             checked: None,
@@ -56,26 +55,38 @@ impl Form {
     }
 
     pub fn edit(&self, cx: &App) -> Edit {
-        let cli = self.cli();
-        let fields = self.fields();
-        let model = fields.model.read(cx).value().to_string();
-        let program = Program {
-            executable: fields.path.read(cx).value().to_string(),
-            version: fields.version.read(cx).value().to_string(),
-        };
-        let untouched = program == cli.initial()
-            && !(fields.chosen && cli.missing)
-            && (cli.saved.is_some() || !self.source.profiles.is_empty() && model.is_empty());
-        let mut defaults = self.defaults.clone();
+        let model = self.fields().model.read(cx).value().to_string();
+        let mut defaults = self.fields().defaults.clone();
 
         if model.is_empty() && defaults.planner.is_none() {
             defaults.planner.clone_from(&self.source.defaults.planner);
         }
 
+        let installations = self
+            .source
+            .providers
+            .iter()
+            .zip(&self.fields)
+            .filter_map(|(cli, fields)| {
+                let active = cli.provider == self.cli().provider;
+
+                // A probe of an unconfigured alternative is exploratory.
+                // Repairs to installed tools must be committed together.
+                if !active && cli.saved.is_none() {
+                    return None;
+                }
+
+                let adopting = active && !model.is_empty();
+                let required = active && self.source.profiles.is_empty() && cli.saved.is_none();
+                Some((
+                    cli.provider,
+                    fields.installation(cli, adopting || required, cx),
+                ))
+            })
+            .collect();
         Edit {
-            provider: cli.provider,
-            program: (!untouched).then_some(program),
-            probe: fields.probe.clone(),
+            provider: self.cli().provider,
+            installations,
             model,
             defaults,
         }
@@ -95,7 +106,8 @@ impl Form {
     }
 
     pub fn assignments(&self) -> &Defaults {
-        self.preview().map_or(&self.defaults, |c| &c.defaults)
+        self.preview()
+            .map_or(&self.fields().defaults, |c| &c.defaults)
     }
 
     pub fn problem(&self, field: Field) -> Option<String> {
@@ -107,10 +119,8 @@ impl Form {
     }
 
     pub fn select(&mut self, index: usize) {
-        // A pending new model only exists for the currently selected provider.
         self.selected = index;
         self.menu = None;
-        self.clear_new_names();
     }
 
     pub fn set_path(&mut self, path: String, window: &mut Window, cx: &mut App) {
@@ -128,6 +138,7 @@ impl Form {
     }
 
     pub fn path_changed(&mut self, window: &mut Window, cx: &mut App) {
+        self.fields[self.selected].chosen = true;
         self.manual_version();
         let fields = self.fields();
         let original = self.cli().initial();
@@ -155,24 +166,42 @@ impl Form {
         fields.probe = Some(result);
     }
 
-    pub fn model_changed(&mut self) {
-        self.clear_new_names();
-        self.defaults.planner = None;
+    pub fn choose_role(&mut self, menu: Menu, value: &str) {
+        // Saved profiles are available on both tabs. A pending name belongs
+        // only to the provider that will create it.
+        let shared = value.is_empty() || self.source.profiles.iter().any(|(n, _)| n == value);
+
+        for (index, fields) in self.fields.iter_mut().enumerate() {
+            if shared || index == self.selected {
+                let name = (!value.is_empty()).then(|| value.to_owned());
+
+                match menu {
+                    Menu::Planner => fields.defaults.planner = name,
+                    Menu::Reviewer => fields.defaults.reviewer = name,
+                    _ => {}
+                }
+            }
+        }
     }
 
-    fn clear_new_names(&mut self) {
-        let saved = &self.source.profiles;
+    pub fn model_changed(&mut self, cx: &App) {
+        let fields = &mut self.fields[self.selected];
+        let model = fields.model.read(cx).value().to_string();
 
-        for (name, before) in [
-            (&mut self.defaults.planner, &self.source.defaults.planner),
-            (&mut self.defaults.reviewer, &self.source.defaults.reviewer),
-        ] {
-            if name
-                .as_ref()
-                .is_some_and(|n| !saved.iter().any(|(other, _)| other == n))
-            {
-                name.clone_from(before);
-            }
+        if fields.last_model == model {
+            return;
+        }
+
+        fields.last_model = model;
+        fields.defaults.planner = None;
+
+        if let Some(name) = &fields.defaults.reviewer
+            && !self.source.profiles.iter().any(|(saved, _)| saved == name)
+        {
+            fields
+                .defaults
+                .reviewer
+                .clone_from(&self.source.defaults.reviewer);
         }
     }
 }
@@ -183,10 +212,12 @@ pub(super) struct Inputs {
     probe: Option<VersionRead>,
     pub model: Entity<InputState>,
     chosen: bool,
+    defaults: Defaults,
+    last_model: String,
 }
 
 impl Inputs {
-    fn new(cli: &Cli, window: &mut Window, cx: &mut Context<Settings>) -> Self {
+    fn new(cli: &Cli, defaults: Defaults, window: &mut Window, cx: &mut Context<Settings>) -> Self {
         let mut program = cli.initial();
 
         // A single-line editor would strip separators from a saved path,
@@ -245,6 +276,22 @@ impl Inputs {
             ),
             chosen: false,
             probe: None,
+            defaults,
+            last_model: String::new(),
+        }
+    }
+
+    fn installation(&self, cli: &Cli, adopt: bool, cx: &App) -> InstallationEdit {
+        let program = Program {
+            executable: self.path.read(cx).value().to_string(),
+            version: self.version.read(cx).value().to_string(),
+        };
+        // The displayed absolute path can stand for a saved bare command.
+        // Choosing that exact file deliberately pins it. Opening does not.
+        let changed = self.chosen || adopt || program != cli.initial();
+        InstallationEdit {
+            program: changed.then_some(program),
+            probe: self.probe.clone(),
         }
     }
 }

@@ -20,7 +20,7 @@ use crate::experiment::{
 pub use change::{Change, Difference, SaveError};
 pub use version::VersionRead;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Provider {
     Codex,
     Claude,
@@ -167,13 +167,29 @@ impl Defaults {
     }
 }
 
-/// Only the selected provider and the two planning defaults are editable.
-/// Leaving the program alone preserves a saved bare command as written.
+/// A read of an unchanged version still binds the file that answered it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstallationEdit {
+    pub program: Option<Program>,
+    pub probe: Option<VersionRead>,
+}
+
+impl InstallationEdit {
+    fn apply(&self, setup: &mut Setup, provider: Provider) -> Result<(), Problem> {
+        if let Some(program) = &self.program {
+            program.install(setup, provider.adapter())?;
+        }
+
+        Ok(())
+    }
+}
+
+/// Both installed tools may need repair for one pair of assignments.
+/// The selected provider supplies the optional new planner model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edit {
     pub provider: Provider,
-    pub program: Option<Program>,
-    pub probe: Option<VersionRead>,
+    pub installations: BTreeMap<Provider, InstallationEdit>,
     pub model: String,
     pub defaults: Defaults,
 }
@@ -199,6 +215,17 @@ impl Problem {
             field,
             message: message.to_string(),
         }
+    }
+
+    fn at_provider(self, provider: Provider, selected: Provider) -> Self {
+        if provider == selected {
+            return self;
+        }
+
+        Self::new(
+            Field::Defaults,
+            format!("Check {} under Providers. {self}", provider.label()),
+        )
     }
 }
 
@@ -231,8 +258,10 @@ impl AgentSettings {
         let mut next = self.setup.clone();
         let provider = edit.provider.adapter();
 
-        if let Some(program) = &edit.program {
-            program.install(&mut next, provider)?;
+        for (&kind, installation) in &edit.installations {
+            installation
+                .apply(&mut next, kind)
+                .map_err(|e| e.at_provider(kind, edit.provider))?;
         }
 
         let mut planner = edit.defaults.planner.clone();
@@ -259,7 +288,8 @@ impl AgentSettings {
         // Adding a second usable profile can end automatic single-profile
         // selection even when the operator chose the same planner as before.
         if planner != self.defaults.planner
-            || next.planner().is_none()
+            || planner.is_some()
+                && next.planner().is_none()
                 && planner
                     != Defaults::effective(&next, &self.path)
                         .map_err(defaults)?

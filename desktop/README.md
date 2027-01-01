@@ -76,10 +76,15 @@ it brings the same window and unsaved edits forward. You can continue
 editing the question in the original window. Closing Settings returns to
 that editor. Autosaves finish in order before Start becomes available.
 
-- **Providers** edits one provider per save. Choose an installation found on
-  the local search path, use **Choose…**, or enter an absolute path. If a
-  saved executable is missing, pick its replacement explicitly. Check the
-  list of profiles and assignments sharing the installation before saving.
+- Under **Providers**, choose an installation found on the local search path,
+  use **Choose…**, or enter an absolute path. Choosing a specific file or
+  adding a model pins the displayed path, even if the previous setting was
+  a command name. If that file disappears, pick a replacement explicitly.
+  Opening Settings alone leaves command names unchanged.
+- You can repair both installed tools in one save. Check the affected
+  profiles and assignments before saving. A new model uses the selected
+  provider. Looking at an unconfigured alternative or reading its version
+  does not add it when you switch back.
 - Discovery inspects local files. The model list uses saved IDs and local
   examples. Neither confirms login, model access or price. Enter the CLI
   version yourself or use **Read version** for an executable you trust.
@@ -149,7 +154,8 @@ replacing the selected text and restoring it. They compare the window
 count, scroll positions, saved file bytes, process launches and grant
 records across setup, cancellation, explicit probes and conflicts.
 They also replace the executable between reading its version, editing the
-model and saving, and repair a missing reviewer with a new profile.
+model and saving, including while publication waits for a lock. They repair
+one automatic planner, two pinned installations and a missing reviewer.
 The Claude fixture checks login with empty input only after Start.
 
 The native exercise compares the expanded disclosure with both providers'

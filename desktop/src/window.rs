@@ -26,6 +26,7 @@ use crate::{
 
 pub struct Investigation {
     settings: Option<visit::Visit>,
+    settings_failed: bool,
     refresh_needed: bool,
     client: Option<Client>,
     page: Page,
@@ -95,6 +96,7 @@ impl Investigation {
         });
         let this = Self {
             settings: None,
+            settings_failed: false,
             refresh_needed: false,
             client: Some(client),
             page,
@@ -381,6 +383,9 @@ impl Render for Investigation {
             )
             .capture_key_down(cx.listener(Self::keys))
             .child(self.header(width, cx))
+            .when(self.settings_failed, |root| {
+                root.child(self.settings_error())
+            })
             .child(content)
     }
 }

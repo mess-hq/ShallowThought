@@ -388,12 +388,18 @@ impl Setup {
 
     /// Returns whether the file changed. An unchanged one is not touched.
     pub fn save(&self) -> Result<bool, Error> {
+        self.save_checked(|| Ok(()))
+    }
+
+    /// Run the caller's last installation check under the same publication
+    /// lock as the original-file comparison. An unchanged save publishes nothing.
+    pub fn save_checked(&self, check: impl FnOnce() -> Result<(), Error>) -> Result<bool, Error> {
         if self.before == self.after {
             self.original.text()?;
             return Ok(false);
         }
 
-        self.original.publish(&self.text()?)
+        self.original.publish_checked(&self.text()?, check)
     }
 }
 

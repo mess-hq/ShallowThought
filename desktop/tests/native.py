@@ -12,8 +12,9 @@ from pathlib import Path
 from first_run import configure_first, keyboard_setup, write_first
 from ledger import bookmark, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
+from repairs import pending_reviewer, pin_bare_command, repair_installations, replacement_during_save
 from settings import (conflict, installations, newer_edit, repair_reviewer, replaced_after_probe,
-                      save_failure, scroll_and_focus, unchanged_program)
+                      save_failure, scroll_and_focus)
 from window import BINARY, Window
 
 
@@ -148,6 +149,7 @@ def journey(captures, show):
         assert not lab.socket.exists()
         assert verify(lab, 2) == request
         verify_disclosure(lab, shown)
+        planned_elsewhere(lab, request)
     print("Cold start, double activation, close, busy owner, restore and offline read passed.")
     print("The inspected ID, grant, planner input, both briefs, instructions and schemas matched.")
     print("1 grant, 1 proposal, 1 conditional review, 2 offline calls, 0 experiments.")
@@ -176,6 +178,21 @@ def unavailable():
     print("Missing and unusable profiles retained the edit without starting.")
 
 
+def planned_elsewhere(original, request):
+    # A CLI admission has a proposal but no desktop reservation. Reproduce
+    # that shape on a copy without changing the successful run.
+    with offline() as lab:
+        with closing(sqlite3.connect(original.db)) as db, closing(sqlite3.connect(lab.db)) as copy:
+            db.backup(copy)
+            copy.execute("UPDATE desktop_session SET request=NULL")
+            copy.commit()
+        with Window(lab) as w:
+            assert request in w.element("notice")["label"]
+            assert w.element("save-status")["label"] == "Read only"
+            assert w.element("start")["disabled"] and not w.element("local-only")
+            assert not lab.launches() and not lab.socket.exists()
+
+
 def changed_scope():
     for context, review in (("Extra context", 0), (None, 1)):
         with offline() as lab:
@@ -189,6 +206,7 @@ def changed_scope():
             with Window(lab) as w:
                 assert w.element("save-status")["label"] == "Read only"
                 assert "another client" in w.element("notice")["label"]
+                assert not w.element("local-only")
                 assert w.element("start")["disabled"]
                 w.settings()
                 w.leave()
@@ -254,6 +272,7 @@ def stale():
         w.send("click id:start")
         until(lambda: w.element("start")["disabled"])
         until(lambda: "elsewhere" in w.element("notice").get("label", ""))
+        assert not w.element("local-only")
         w.settings()
         w.leave()
         assert w.element("start")["disabled"]
@@ -273,6 +292,7 @@ def refused_observer():
             fcntl.flock(home, fcntl.LOCK_EX | fcntl.LOCK_NB)
             sender.send("click id:start")
             until(lambda: bookmark(lab))
+            assert sender.element("start")["disabled"] and not sender.element("local-only")
             observer = windows.enter_context(Window(lab))
             observer.phase("Delivery unknown")
             lab.configure(seconds=65)
@@ -465,7 +485,10 @@ if __name__ == "__main__":
     replaced_after_probe()
     repair_reviewer()
     save_failure()
-    unchanged_program()
+    pin_bare_command()
+    pending_reviewer()
+    repair_installations()
+    replacement_during_save()
     newer_edit()
     scroll_and_focus()
     journey(folder, options.show)

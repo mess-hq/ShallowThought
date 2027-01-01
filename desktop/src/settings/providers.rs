@@ -29,7 +29,7 @@ impl Settings {
                 title(
                     c,
                     "Providers",
-                    "Edit one provider at a time. Existing profiles keep their models.",
+                    "Save installation edits together. A new model uses the selected provider.",
                 )
             },
             line(c, "Provider"),
@@ -74,12 +74,14 @@ impl Settings {
         rows.push(line(c, "Planning defaults"));
         rows.push(self.assignments(form));
 
-        if !first && let Some(change) = form.change() {
-            rows.extend(
-                change
-                    .changes
-                    .iter()
-                    .map(|text| note(c.muted, text.clone())),
+        if let Some(change) = form.change()
+            && (!first || form.source.providers.iter().any(|cli| cli.saved.is_some()))
+            && !change.changes.is_empty()
+        {
+            rows.push(
+                status("pending-changes", c.muted, change.changes.join("\n"))
+                    .text_size(px(14.))
+                    .line_height(px(20.)),
             );
         }
 

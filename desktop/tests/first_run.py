@@ -44,6 +44,7 @@ def fresh(w):
     assert not list(w.lab.home.iterdir())
     assert w.editor()["value"] == "" and w.editor()["focused"]
     assert w.element("notice")["label"] == "No AI agents configured"
+    assert w.element("local-only")["label"] == "Only on this device"
     assert w.element("start")["disabled"] and w.element("open-settings")["visible"]
     assert not w.lab.launches()
 

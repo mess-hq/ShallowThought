@@ -22,8 +22,8 @@ use super::{
 pub use super::planning::desktop::{Agent, Disclosure, Phase, Plan, Reading, Section};
 pub use request::{Recipients, Request, SetupNeed};
 pub use settings::{
-    AgentSettings, Change, Cli, Defaults, Difference, Edit, Field, Problem, Program, Provider,
-    SaveError, VersionRead,
+    AgentSettings, Change, Cli, Defaults, Difference, Edit, Field, InstallationEdit, Problem,
+    Program, Provider, SaveError, VersionRead,
 };
 
 /// The only copy of the currently offered grant inputs. A disclosure can

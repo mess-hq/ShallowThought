@@ -91,8 +91,16 @@ impl Original {
     /// Returns whether anything was written. Work already requested binds
     /// these bytes, so saving the same ones again must leave them alone.
     pub fn publish(&self, text: &str) -> Result<bool, Error> {
+        self.publish_checked(text, || Ok(()))
+    }
+
+    pub fn publish_checked(
+        &self,
+        text: &str,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         if !self.exists() {
-            return self.create(text);
+            return self.create(text, check);
         }
 
         if self.text()? == text {
@@ -107,16 +115,19 @@ impl Original {
         let lock = File::open(&self.file)?;
         lock.lock()?;
         self.text()?;
+        // A writer may have waited while a selected installation changed.
+        check()?;
         staged.persist(&self.file).map_err(|e| e.error)?;
         Ok(true)
     }
 
     // The home appears only now, after the person confirmed. There is no file
     // to lock yet, so the filesystem picks one of two concurrent creators.
-    fn create(&self, text: &str) -> Result<bool, Error> {
+    fn create(&self, text: &str, check: impl FnOnce() -> Result<(), Error>) -> Result<bool, Error> {
         let dir = service::home_at(self.dir()?, HomeAccess::Manage)?.ok_or_else(cannot_edit)?;
-
-        stage(&dir, text)?
+        let staged = stage(&dir, text)?;
+        check()?;
+        staged
             .persist_noclobber(dir.join(FILE))
             .map_err(|e| match e.error.kind() {
                 io::ErrorKind::AlreadyExists => changed(),

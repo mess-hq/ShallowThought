@@ -71,6 +71,7 @@ impl Investigation {
         }
 
         self.settings = Some(Visit::Opening);
+        self.settings_failed = false;
         cx.notify();
         let art = self.art.clone();
         let opened = gpui_kit::open_window(crate::options(cx, true), cx, move |window, cx| {
@@ -81,8 +82,7 @@ impl Investigation {
             let result = opened.await;
             let _ = view.update_in(cx, |this, window, cx| {
                 let Ok((handle, _)) = result else {
-                    this.returned(window, cx);
-                    this.page.notice = Some("Could not open Settings. Try again.".into());
+                    this.open_failed(window, cx);
                     return;
                 };
 
@@ -124,6 +124,28 @@ impl Investigation {
         if let Some(client) = &mut self.client {
             client.withdraw();
         }
+    }
+
+    pub(super) fn open_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // This belongs to the window and must survive a draft or history refresh.
+        self.settings_failed = true;
+        self.returned(window, cx);
+    }
+
+    pub(super) fn settings_error(&self) -> Div {
+        let message = "Could not open Settings. Try again.";
+        div()
+            .px(px(20.))
+            .py(px(8.))
+            .text_color(rgb(self.color.primary))
+            .child(
+                div()
+                    .id("settings-unavailable")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(message)
+                    .child(message),
+            )
     }
 
     fn returned(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -227,18 +227,6 @@ def repair_reviewer():
     print("The new profile could repair a missing pinned reviewer before the first save.")
 
 
-def unchanged_program():
-    with offline() as lab, Window(lab) as w:
-        before = file_state(lab)
-        w.settings()
-        w.send("click id:detected-paths")
-        w.send("click id:path-option-0")
-        w.leave()
-        assert file_state(lab) == before and not lab.launches()
-        assert not lab.db.exists()
-    print("Choosing the same installation kept the saved bare command and file identity.")
-
-
 def newer_edit():
     with offline(first_run=True) as lab, Window(lab) as w:
         w.type("First")

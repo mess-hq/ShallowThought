@@ -172,11 +172,11 @@ impl Settings {
 
                 match menu {
                     Menu::Planner => {
-                        form.defaults.planner = Some(value.clone());
+                        form.choose_role(*menu, value);
                         window.focus(&self.planner, cx);
                     }
                     Menu::Reviewer => {
-                        form.defaults.reviewer = (!value.is_empty()).then(|| value.clone());
+                        form.choose_role(*menu, value);
                         window.focus(&self.reviewer, cx);
                     }
                     Menu::Executables => {
@@ -187,7 +187,7 @@ impl Settings {
                         let model = &form.fields().model;
                         model.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
                         window.focus(&model.focus_handle(cx), cx);
-                        form.model_changed();
+                        form.model_changed(cx);
                     }
                 }
 
@@ -223,7 +223,7 @@ impl Settings {
                 form.manual_version();
                 self.cancel_probe();
             }
-            Field::Model => form.model_changed(),
+            Field::Model => form.model_changed(cx),
             Field::Defaults => {}
         }
 
