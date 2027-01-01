@@ -56,19 +56,28 @@ impl Boundary {
 }
 
 impl Association {
-    /// Drop the snapshot before asking for consent. Waiting for the human
-    /// still consumes time on the operation's original clock.
+    /// Simulations supply the actual admission connection. The installed
+    /// preview checks its writability separately from the read-only snapshot.
+    #[cfg(test)]
     pub(in super::super) fn preview(
         &self,
         db: &mut Connection,
         signals: &Signals,
     ) -> Result<(Terms, Review)> {
-        // History may open read-only even when both directories are
-        // writable. Check this connection without writing a probe row.
         if db.is_readonly(rusqlite::MAIN_DB)? {
             return Err(Failure::ReadOnlyJournal);
         }
 
+        self.snapshot(db, signals)
+    }
+
+    /// Drop the snapshot before asking for consent. Waiting for the human
+    /// still consumes time on the operation's original clock.
+    pub(super) fn snapshot(
+        &self,
+        db: &mut Connection,
+        signals: &Signals,
+    ) -> Result<(Terms, Review)> {
         let tx = db.transaction()?;
         slot_free(&tx)?;
         let id = format!("qualification-{}", store::random_id(&tx)?);

@@ -124,9 +124,13 @@ pub(in crate::experiment::planning) fn active_hint(
     home: &Path,
     expected: Option<(&str, &str)>,
 ) -> Option<String> {
-    use crate::experiment::{planning::experiment_busy, service, session::drafts};
+    use crate::experiment::{
+        planning::experiment_busy,
+        service,
+        session::{Drafts, drafts},
+    };
 
-    let mut db = planning::open(home).ok()?;
+    let mut db = Drafts::new(home.into()).inspection().ok()??;
     let tx = db.transaction().ok()?;
     let history = History::read(&tx).ok()?;
     let run = history.active()?;

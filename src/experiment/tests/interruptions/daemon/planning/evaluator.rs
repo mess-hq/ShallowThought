@@ -88,6 +88,23 @@ fn qualification_discovery_does_not_block_a_journal_commit() {
 }
 
 #[test]
+fn a_qualification_refusal_preserves_a_hot_draft_journal() {
+    let a = Approved::new();
+    let command = format!("tho history {} qualification", a.proposal);
+    let mut reader = a.f.observer(&command, "qualification-discovery");
+    reader.checkpoint("qualification-discovery");
+    let [database, journal] = interrupt_draft_write(&a.home);
+    reader.release();
+    assert_eq!(reader.exit_status().code(), Some(1));
+    let reason = std::io::read_to_string(reader.0.stderr.as_mut().unwrap()).unwrap();
+    assert!(reason.contains("No grant · 0 starts"), "{reason}");
+    assert!(fs::read(a.home.join("drafts.sqlite3")).unwrap() == database);
+    assert!(fs::read(a.home.join("drafts.sqlite3-journal")).unwrap() == journal);
+    assert!(!a.home.join("daemon.sock").exists());
+    a.f.calls(&[]);
+}
+
+#[test]
 fn an_owner_lost_before_the_intent_leaves_nothing_to_account_for() {
     let a = Approved::new();
     let mut owner = a.f.serve("evaluator-admitted");

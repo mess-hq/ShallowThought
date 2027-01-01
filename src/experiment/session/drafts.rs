@@ -195,11 +195,28 @@ impl Drafts {
     }
 
     /// Offline inspection cannot recover or upgrade a database.
-    pub(super) fn inspection(&self) -> Result<Option<Connection>, Error> {
+    pub(in crate::experiment) fn inspection(&self) -> Result<Option<Connection>, Error> {
         self.existing(OpenFlags::SQLITE_OPEN_READ_ONLY)
     }
 
+    /// SQLite can silently fall back to a read-only connection. Ask only
+    /// for its access mode. Even a schema query on this handle could roll
+    /// back a concurrent writer's interrupted transaction.
+    pub(in crate::experiment) fn can_update(&self) -> Result<bool, Error> {
+        let Some(db) = self.open_existing(OpenFlags::SQLITE_OPEN_READ_WRITE)? else {
+            return Ok(false);
+        };
+        Ok(!db.is_readonly(rusqlite::MAIN_DB)?)
+    }
+
     fn existing(&self, access: OpenFlags) -> Result<Option<Connection>, Error> {
+        let Some(db) = self.open_existing(access)? else {
+            return Ok(None);
+        };
+        Ok((format(&db)? != 0).then_some(db))
+    }
+
+    fn open_existing(&self, access: OpenFlags) -> Result<Option<Connection>, Error> {
         let Some(home) = service::home_at(&self.home, HomeAccess::Inspect)? else {
             return Ok(None);
         };
@@ -208,8 +225,7 @@ impl Drafts {
             return Ok(None);
         }
 
-        let db = connect(&home, access)?;
-        Ok((format(&db)? != 0).then_some(db))
+        connect(&home, access).map(Some)
     }
 
     fn writable(&self) -> Result<Connection, Error> {

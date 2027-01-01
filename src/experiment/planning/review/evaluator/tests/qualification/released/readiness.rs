@@ -91,6 +91,24 @@ fn an_unresolved_managed_run_blocks_preview_without_repair_or_spend() {
 }
 
 #[test]
+fn qualification_rechecks_the_assignment_without_recovering_a_hot_journal() {
+    use crate::experiment::session::Drafts;
+
+    let home = walkthrough();
+    let lab = &home.lab;
+    let review = lab.read();
+    let [database, journal] = crate::experiment::tests::interrupt_draft_write(&lab.home);
+    // A writer can also die just before the capability check.
+    assert!(Drafts::new(lab.home.clone()).can_update().unwrap());
+    let Err(reason) = Preview::check(&lab.home, &review, |_| Ok(selection())) else {
+        panic!("offered a grant from an interrupted write");
+    };
+    assert!(reason.contains("No grant · 0 starts"), "{reason}");
+    assert!(fs::read(lab.home.join("drafts.sqlite3")).unwrap() == database);
+    assert!(fs::read(lab.home.join("drafts.sqlite3-journal")).unwrap() == journal);
+}
+
+#[test]
 fn a_read_only_journal_still_explains_the_draft_but_cannot_offer_consent() {
     use rusqlite::{Connection, OpenFlags};
 

@@ -6,11 +6,12 @@ use std::path::Path;
 use super::super::render::grouped;
 use super::{
     Association, Confirmation, Failure, Obstacle, POLL, Policy, Result, Review, Signals, go, hash,
-    planning, require, terms::Terms,
+    require, terms::Terms,
 };
 use crate::experiment::{
     escape::{diagnostic, displayed},
     execution::{Limits, Mode},
+    session::Drafts,
 };
 
 pub(in crate::experiment) struct Preview {
@@ -102,8 +103,14 @@ impl Preview {
         let assigned = review.applicability(None).assigned()?;
         let record = review.preparation(None).ok_or(Obstacle::Missing)?;
         let host = Association::bound(review.id(), &record.inputs.id, policy);
-        let mut db = planning::open(home)?;
-        let (terms, current) = host.preview(&mut db, signals)?;
+        let drafts = Drafts::new(home.into());
+        let mut db = drafts.inspection()?.ok_or(Failure::Missing)?;
+
+        if !drafts.can_update()? {
+            return Err(Failure::ReadOnlyJournal);
+        }
+
+        let (terms, current) = host.snapshot(&mut db, signals)?;
         require(
             terms.assignment_id.as_ref() == Some(&assigned.id),
             "assignment changed",
