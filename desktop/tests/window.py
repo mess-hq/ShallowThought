@@ -13,8 +13,8 @@ class Window:
     def __init__(self, lab, appearance="light", *, foreground=False):
         self.lab = lab
         self.appearance = appearance
-        env = dict(lab.env, GPUI_KIT_DRIVER="stdin", GPUI_KIT_DRIVER_SIZE="1280x832",
-                   THO_TEST_APPEARANCE=appearance)
+        self.foreground = foreground
+        env = dict(lab.env, GPUI_KIT_DRIVER="stdin", THO_TEST_APPEARANCE=appearance)
         if foreground:
             env["GPUI_KIT_DRIVER_FOREGROUND"] = "1"
         self.process = subprocess.Popen(
@@ -26,6 +26,7 @@ class Window:
         try:
             windows = self.send("windows")["windows"]
             assert len(windows) == 1 and windows[0]["title"] == "Shallow Thought", windows
+            self.require_visible("Shallow Thought")
             return self
         except BaseException:
             self.process.kill()
@@ -72,6 +73,47 @@ class Window:
     def element(self, name):
         return self.find(f"id:{name}")
 
+    def require_visible(self, title):
+        if self.foreground:
+            until(lambda: any(w["visible"] and w["title"] == title
+                              for w in self.send("windows")["windows"]))
+
+    def settings(self, action="click id:settings"):
+        self.send(action)
+        until(lambda: len(self.send("windows")["windows"]) == 2)
+        self.send("target Settings")
+        windows = self.send("windows")["windows"]
+        [child] = [item for item in windows if item["target"]]
+        assert child["title"] == "Settings"
+        self.require_visible("Settings")
+        until(lambda: self.field("Executable") or self.element("settings-error"))
+        return child
+
+    def composer(self):
+        self.send('target "Shallow Thought"')
+
+    def leave(self, action="click id:save-settings"):
+        if action == "click id:save-settings":
+            until(lambda: self.enabled("save-settings"))
+        self.send(action)
+        until(lambda: len(self.send("windows")["windows"]) == 1)
+        self.composer()
+        self.require_visible("Shallow Thought")
+        until(lambda: self.element("save-status").get("label") != "Saving locally…")
+
+    def field(self, label):
+        return self.find(f'label:"{label}"')
+
+    def replace(self, label, value):
+        self.send(f'click label:"{label}"')
+        self.send("key secondary-a")
+        self.type(value)
+        assert self.field(label)["value"] == value
+
+    def enabled(self, name):
+        item = self.element(name)
+        return item and not item["disabled"]
+
     def editor(self):
         return self.find('label:"Research question"')
 
@@ -115,10 +157,11 @@ class Window:
     def capture(self, folder, name):
         if folder is not None:
             self.send("move 10 10")
-            self.send("wait 300")
+            # The embedded artwork is decoded on the background executor.
+            self.send("wait 1500" if name == "first-launch" else "wait 400")
             self.send("frame 2")
             path = folder / f"{self.appearance}-{name}.png"
             self.send("screenshot " + json.dumps(str(path)))
             assert path.stat().st_size > 1000
-            viewport = self.send("windows")["windows"][0]
+            [viewport] = [v for v in self.send("windows")["windows"] if v["target"]]
             print(f"{path.name} at {viewport['width']:g} × {viewport['height']:g} points")

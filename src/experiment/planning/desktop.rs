@@ -18,6 +18,23 @@ pub struct Agent {
     pub warning: Option<&'static str>,
 }
 
+impl Agent {
+    pub(in crate::experiment) fn configured(
+        profile: &str,
+        runtime: &Runtime,
+        cost: super::Cost,
+    ) -> Result<Self, Error> {
+        let live = runtime.live().ok_or_else(super::settings::unbound)?;
+        Ok(Self {
+            profile: profile.into(),
+            assignment: runtime.description(),
+            cli_version: live.cli_version.into(),
+            cost_rating: cost.name(),
+            warning: live.policy.and_then(|policy| policy.disclosure()),
+        })
+    }
+}
+
 #[derive(Debug)]
 pub struct Disclosure {
     pub id: String,
@@ -95,14 +112,11 @@ impl Preview {
     }
 
     fn agent(&self, profile: &str, runtime: &Runtime) -> Result<Agent, Error> {
-        let live = runtime.live().ok_or_else(super::settings::unbound)?;
-        Ok(Agent {
-            profile: profile.into(),
-            assignment: runtime.description(),
-            cli_version: live.cli_version.into(),
-            cost_rating: self.costs.get(profile).copied().unwrap_or_default().name(),
-            warning: live.policy.and_then(|policy| policy.disclosure()),
-        })
+        Agent::configured(
+            profile,
+            runtime,
+            self.costs.get(profile).copied().unwrap_or_default(),
+        )
     }
 }
 
@@ -255,4 +269,8 @@ impl History {
 
         (Phase::Stopped, reason)
     }
+}
+
+pub(in crate::experiment) fn question_calls() -> usize {
+    super::calls(&super::Inventory::default())
 }

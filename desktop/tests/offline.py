@@ -29,11 +29,11 @@ def until(check, timeout=20):
 
 
 class Lab:
-    def __init__(self, base):
+    def __init__(self, base, first_run):
         self.home = base / "state"
         self.checkout = base / "unrelated"
         self.login = base / "double"
-        tools = base / "bin"
+        self.tools = tools = base / "bin"
         for directory in (self.home, self.checkout, self.login, tools):
             directory.mkdir(mode=0o700)
         (self.checkout / "README.md").write_text(SENTINEL)
@@ -46,20 +46,29 @@ class Lab:
             "PATH": str(tools),
             "THO_HOME": str(self.home),
             "CODEX_HOME": str(self.login),
+            "CLAUDE_CONFIG_DIR": str(self.login),
             "TMPDIR": str(base),
         }
         for key in ("DISPLAY", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "XAUTHORITY"):
             if key in os.environ:
                 self.env[key] = os.environ[key]
-        client = tools / "codex"
+        self.install(tools / "codex")
+        (self.login / "mode").write_text("poll")
+        if first_run:
+            self.install(tools / "claude")
+            assert not list(self.home.iterdir())
+        else:
+            self.configure()
+
+    def install(self, client):
+        client.parent.mkdir(mode=0o700, exist_ok=True)
         client.write_bytes(
             f"#!{sys.executable} -I\n".encode()
             + (HERE / "double.py").read_bytes()
+            + (ROOT / "examples/planning/claude_double.py").read_bytes()
             + (ROOT / "examples/planning/double.py").read_bytes()
         )
         client.chmod(0o700)
-        (self.login / "mode").write_text("poll")
-        self.configure()
 
     def configure(self, seconds=300, reviewer="gpt-6.2-sol"):
         self.config.write_text(f"""version = 1
@@ -93,6 +102,13 @@ methodology_reviewer = "offline-reviewer"
     def release(self, role):
         (self.login / f"release-{role}").touch()
 
+    def launches(self):
+        log = self.login / "launches"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def probes(self):
+        return [line for line in self.launches() if line.startswith("version ")]
+
     def launched(self):
         return len(list(self.login.glob("*.call-slot")))
 
@@ -112,11 +128,11 @@ methodology_reviewer = "offline-reviewer"
 
 
 @contextlib.contextmanager
-def offline():
+def offline(*, first_run=False):
     if not CLI.is_file():
         raise SystemExit("Build the headless owner client with cargo build --locked --release")
     with tempfile.TemporaryDirectory(prefix="st-gpui-", dir="/tmp") as root:
-        lab = Lab(Path(root).resolve())
+        lab = Lab(Path(root).resolve(), first_run)
         try:
             yield lab
         finally:
@@ -127,13 +143,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reopen", action="store_true",
                         help="Open the same temporary home a second time after the window closes")
+    parser.add_argument("--first-run", action="store_true",
+                        help="Start with an empty private home and disposable Codex and Claude Code doubles")
     args = parser.parse_args()
     binary = DESKTOP / "release/shallowthought-desktop"
     if not binary.is_file():
         raise SystemExit("Build the desktop with cargo build --locked --release --manifest-path desktop/Cargo.toml")
-    with offline() as lab:
+    with offline(first_run=args.first_run) as lab:
+        if args.first_run:
+            print("Open Settings before or after typing. Choose the supplied Codex double, "
+                  "Read version and select gpt-6.2-sol. Use only the disposable CLIs.", flush=True)
         print("Offline tryout. Use this exact question for the sample proposal.", flush=True)
         print(QUESTION, flush=True)
         for _ in range(2 if args.reopen else 1):
             subprocess.run([binary], env=lab.env, cwd=lab.checkout, check=True)
-            print(f"Total offline calls so far: {lab.launched()}", flush=True)
+            print(f"Version probes: {len(lab.probes())}. Total offline calls so far: {lab.launched()}", flush=True)

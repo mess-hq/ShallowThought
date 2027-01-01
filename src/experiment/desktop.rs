@@ -2,6 +2,9 @@
 //! decisions or execution. All operations here are synchronous. The desktop
 //! client serializes them off its render thread.
 
+mod request;
+mod settings;
+
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicBool};
@@ -17,6 +20,11 @@ use super::{
 };
 
 pub use super::planning::desktop::{Agent, Disclosure, Phase, Plan, Reading, Section};
+pub use request::{Recipients, Request, SetupNeed};
+pub use settings::{
+    AgentSettings, Change, Cli, Defaults, Difference, Edit, Field, InstallationEdit, Problem,
+    Program, Provider, SaveError, VersionRead,
+};
 
 /// The only copy of the currently offered grant inputs. A disclosure can
 /// identify this offer, but contains neither credentials nor launch paths.
@@ -52,9 +60,12 @@ impl Desktop {
         Ok(())
     }
 
-    /// Produce both the short disclosure and the full local inspection.
-    /// Nothing starts a service, executes an agent or opens a checkout.
-    pub fn preview(&mut self) -> Result<Option<Disclosure>, Error> {
+    /// Withdraw even an unchanged request when the settings window opens.
+    pub fn withdraw(&mut self) {
+        self.offer = None;
+    }
+
+    fn verify(&mut self) -> Result<(), Error> {
         self.offer = None;
 
         if self.unsaved {
@@ -65,6 +76,14 @@ impl Desktop {
             cursor.verify(&self.drafts)?;
         }
 
+        Ok(())
+    }
+
+    /// Produce both the short disclosure and the full local inspection.
+    /// Nothing starts a service, executes an agent or opens a checkout.
+    pub fn preview(&mut self) -> Result<Option<Disclosure>, Error> {
+        self.verify()?;
+
         if Setup::absent(&self.home)? {
             return Err(Error::EnvironmentRequired);
         }
@@ -73,11 +92,15 @@ impl Desktop {
             return Ok(None);
         }
 
+        self.prepare().map(Some)
+    }
+
+    fn prepare(&mut self) -> Result<Disclosure, Error> {
         let cursor = self.cursor.as_ref().ok_or_else(stale)?;
         let preview = Preview::prepare(&cursor.draft, &self.home, false)?;
         let display = preview.disclosure()?;
         self.offer = Some(preview);
-        Ok(Some(display))
+        Ok(display)
     }
 
     /// Consume only the offer that was on screen for the activation.

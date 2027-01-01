@@ -9,8 +9,15 @@ import subprocess
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
+from first_run import configure_first, keyboard_setup, write_first
 from ledger import bookmark, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
+from repairs import (busy_settings, pending_reviewer, pin_bare_command, planner_after_clear,
+                     planner_precedence, repair_installations, replacement_during_save,
+                     reviewer_after_clear)
+from settings import (admitted_call, conflict, installations, newer_edit, repair_reviewer,
+                      replaced_after_probe, save_failure, scroll_and_focus, untouched_path,
+                      version_after_reselection)
 from window import BINARY, Window
 
 
@@ -94,8 +101,6 @@ def journey(captures, show):
         lab.hold("propose")
         lab.hold("methodology")
         with Window(lab, foreground=show) as w:
-            if show:
-                until(lambda: w.send("windows")["windows"][0]["visible"])
             shown = inspect(w, captures, narrow=True)
             w.send("click id:start count=2")
             w.phase("Planning in progress")
@@ -104,6 +109,10 @@ def journey(captures, show):
             marker = lab.home / "daemon.identity"
             owner = marker.read_bytes()
             assert request and lab.launched() == 1
+            w.settings()
+            w.leave("key escape")
+            assert bookmark(lab) == request and lab.launched() == 1
+            assert not w.element("start")
             lab.release("propose")
             w.phase("Review in progress")
             lab.ready("methodology")
@@ -120,6 +129,13 @@ def journey(captures, show):
             lab.release("methodology")
             w.phase("Method reviewed")
             w.capture(captures, "04-plan")
+            w.settings()
+            w.send("click id:defaults")
+            w.send("click id:reviewer")
+            w.send("click id:review-option-0")
+            w.leave()
+            w.phase("Method reviewed")
+            assert bookmark(lab) == request and lab.launched() == 2
         lab.stop()
         lab.config.unlink()
         (lab.home.parent / "bin" / "codex").unlink()
@@ -136,6 +152,7 @@ def journey(captures, show):
         assert not lab.socket.exists()
         assert verify(lab, 2) == request
         verify_disclosure(lab, shown)
+        planned_elsewhere(lab, request)
     print("Cold start, double activation, close, busy owner, restore and offline read passed.")
     print("The inspected ID, grant, planner input, both briefs, instructions and schemas matched.")
     print("1 grant, 1 proposal, 1 conditional review, 2 offline calls, 0 experiments.")
@@ -147,14 +164,36 @@ def unavailable():
         with Window(lab) as w:
             w.type(QUESTION)
             w.saved()
-            assert "profile" in w.element("notice")["label"]
-            assert w.editor()["value"] == QUESTION and w.element("start")["disabled"]
+            assert w.element("notice")["label"] == "No AI agents configured"
+            assert w.editor()["value"] == QUESTION and w.enabled("start")
+            w.settings("click id:start")
+            w.leave("click id:cancel")
+            assert not lab.config.exists()
         lab.config.write_text("version = false")
         with Window(lab) as w:
             assert w.editor()["value"] == QUESTION
             assert w.element("notice") and w.element("start")["disabled"]
+            w.settings()
+            assert w.element("settings-error") and not w.element("save-settings")
+            w.leave("key escape")
+            assert lab.config.read_text() == "version = false"
         no_start(lab)
     print("Missing and unusable profiles retained the edit without starting.")
+
+
+def planned_elsewhere(original, request):
+    # A CLI admission has a proposal but no desktop reservation. Reproduce
+    # that shape on a copy without changing the successful run.
+    with offline() as lab:
+        with closing(sqlite3.connect(original.db)) as db, closing(sqlite3.connect(lab.db)) as copy:
+            db.backup(copy)
+            copy.execute("UPDATE desktop_session SET request=NULL")
+            copy.commit()
+        with Window(lab) as w:
+            assert request in w.element("notice")["label"]
+            assert w.element("save-status")["label"] == "Read only"
+            assert w.element("start")["disabled"] and not w.element("local-only")
+            assert not lab.launches() and not lab.socket.exists()
 
 
 def changed_scope():
@@ -170,6 +209,11 @@ def changed_scope():
             with Window(lab) as w:
                 assert w.element("save-status")["label"] == "Read only"
                 assert "another client" in w.element("notice")["label"]
+                assert not w.element("local-only")
+                assert w.element("start")["disabled"]
+                w.settings()
+                w.leave()
+                assert w.element("save-status")["label"] == "Read only"
                 assert w.element("start")["disabled"]
                 w.send("key backspace")
                 assert w.editor()["value"] == QUESTION
@@ -231,13 +275,17 @@ def stale():
         w.send("click id:start")
         until(lambda: w.element("start")["disabled"])
         until(lambda: "elsewhere" in w.element("notice").get("label", ""))
+        assert not w.element("local-only")
+        w.settings()
+        w.leave()
+        assert w.element("start")["disabled"]
         assert w.editor()["value"] == QUESTION
         assert rows(lab.db, "SELECT question FROM drafts") == [(QUESTION + " More?",)]
         no_start(lab)
     print("A competing window blocked the old offer.")
 
 
-def refused_observer():
+def refused_observer(visit=False):
     with offline() as lab, Window(lab) as sender, ExitStack() as windows:
         sender.type(QUESTION)
         sender.ready()
@@ -247,13 +295,19 @@ def refused_observer():
             fcntl.flock(home, fcntl.LOCK_EX | fcntl.LOCK_NB)
             sender.send("click id:start")
             until(lambda: bookmark(lab))
+            assert sender.element("start")["disabled"] and not sender.element("local-only")
             observer = windows.enter_context(Window(lab))
             observer.phase("Delivery unknown")
+            if visit:
+                sender.settings()
+                sender.leave("key escape")
+                assert not sender.enabled("start") and bookmark(lab)
             lab.configure(seconds=65)
         finally:
             os.close(home)
 
-        until(lambda: sender.element("notice"))
+        until(lambda: sender.enabled("start"))
+        assert "Request not started" in sender.element("notice").get("label", "")
         assert "65 s" in sender.element("budget")["label"]
         assert bookmark(lab) is None
         until(lambda: observer.element("phase").get("label") == "Not started", timeout=10)
@@ -261,6 +315,11 @@ def refused_observer():
         assert not observer.element("start")
         assert not rows(lab.db, "SELECT id FROM proposals")
         assert lab.launched() == 0
+        if visit:
+            sender.type(" Revised")
+            sender.ready()
+            assert sender.editor()["value"] == QUESTION + " Revised"
+            assert not sender.element("notice") and lab.launched() == 0
     print("A second window recognized the refused request without following a new offer.")
 
 
@@ -297,6 +356,10 @@ def write_failure():
             assert w.editor()["value"] == "First edit"
             assert w.element("notice") and w.element("start")["disabled"]
             assert rows(lab.db, "SELECT question FROM drafts") == [("First",)]
+            w.settings()
+            w.leave()
+            assert w.element("start")["disabled"]
+            assert w.element("save-status")["label"] == "Not saved"
             w.send("key secondary-w")
             assert w.editor()["value"] == "First edit"
             bounds = w.element("start")["bounds"]
@@ -420,12 +483,34 @@ def owner_loss():
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--captures", type=Path, help="New directory for nine GPUI-rendered PNGs")
-    args.add_argument("--show", action="store_true", help="Bring the primary walkthrough window forward")
+    args.add_argument("--captures", type=Path, help="New directory for GPUI-rendered PNGs")
+    args.add_argument("--show", action="store_true", help="Require visible walkthrough windows")
     options = args.parse_args()
     folder = options.captures.resolve() if options.captures else None
     if folder:
         folder.mkdir(parents=True)
+    for theme in ("light", "dark"):
+        write_first(folder, theme, options.show)
+        conflict(folder, theme, options.show)
+    configure_first(folder, options.show)
+    keyboard_setup(folder, options.show)
+    installations()
+    replaced_after_probe()
+    version_after_reselection()
+    untouched_path()
+    repair_reviewer()
+    save_failure()
+    pin_bare_command()
+    pending_reviewer()
+    reviewer_after_clear()
+    planner_after_clear(folder, options.show)
+    planner_precedence()
+    repair_installations()
+    replacement_during_save()
+    busy_settings(folder, options.show)
+    admitted_call()
+    newer_edit()
+    scroll_and_focus()
     journey(folder, options.show)
     keyboard_scroll()
     unavailable()
@@ -433,6 +518,7 @@ if __name__ == "__main__":
     invisible_formatting()
     stale()
     refused_observer()
+    refused_observer(visit=True)
     pending_save()
     write_failure()
     other_outcomes()

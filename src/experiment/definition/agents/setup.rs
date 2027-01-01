@@ -9,6 +9,7 @@ mod changes;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::time::Duration;
 
 use clap::ValueEnum;
 
@@ -66,6 +67,18 @@ impl Setup {
 
     pub fn exists(&self) -> bool {
         self.original.exists()
+    }
+
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.original.digest() == other.original.digest()
+    }
+
+    pub fn declared(&self, provider: Provider) -> Option<&Installation> {
+        self.after.providers.get(&provider)
+    }
+
+    pub fn worker(&self) -> Option<&str> {
+        self.after.campaign_worker()
     }
 
     /// Every registered CLI on PATH, grouped by provider in search order.
@@ -367,7 +380,7 @@ impl Setup {
             .map(|e| e.to_string())
     }
 
-    fn preferences(&self) -> Preferences {
+    pub fn preferences(&self) -> Preferences {
         Preferences::over(self.original.clone(), self.after.clone())
     }
 
@@ -383,12 +396,24 @@ impl Setup {
 
     /// Returns whether the file changed. An unchanged one is not touched.
     pub fn save(&self) -> Result<bool, Error> {
+        self.save_checked(None, || Ok(()))
+    }
+
+    /// Run the caller's last installation check under the same publication
+    /// lock as the original-file comparison. Only acquisition is timed.
+    /// An unchanged save publishes nothing and needs no lock.
+    pub fn save_checked(
+        &self,
+        lock_wait: Option<Duration>,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         if self.before == self.after {
             self.original.text()?;
             return Ok(false);
         }
 
-        self.original.publish(&self.text()?)
+        self.original
+            .publish_checked(&self.text()?, lock_wait, check)
     }
 }
 

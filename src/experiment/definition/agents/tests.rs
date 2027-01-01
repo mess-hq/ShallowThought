@@ -20,6 +20,25 @@ fn home(text: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn a_manual_edit_during_installation_checks_survives_publication() {
+    let home = home(EXAMPLE);
+    let mut setup = Setup::open(home.path()).unwrap();
+    setup.limit(120).unwrap();
+    let other = EXAMPLE.replace("max_elapsed_seconds = 300", "max_elapsed_seconds = 180");
+    let result = setup.save_checked(Some(std::time::Duration::from_secs(1)), || {
+        // A text editor may replace the file without taking the catalogue lock.
+        let replacement = home.path().join("manual-edit");
+        fs::write(&replacement, &other)?;
+        fs::rename(replacement, setup.file())?;
+        Ok(())
+    });
+
+    assert_eq!(fs::read_to_string(setup.file()).unwrap(), other);
+    assert!(result.unwrap_err().to_string().contains("Preview again"));
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn defaults_can_be_previewed_and_edited_without_a_terminal_or_database() {
     let home = home(EXAMPLE);
     let path = home.path().join(FILE);

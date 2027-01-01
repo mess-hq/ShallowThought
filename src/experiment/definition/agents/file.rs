@@ -1,9 +1,10 @@
 //! One private operator file as a person last saw it. Its absence is also a
 //! state that a preview can show and a concurrent writer can end.
 
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use tempfile::NamedTempFile;
 
@@ -91,8 +92,17 @@ impl Original {
     /// Returns whether anything was written. Work already requested binds
     /// these bytes, so saving the same ones again must leave them alone.
     pub fn publish(&self, text: &str) -> Result<bool, Error> {
+        self.publish_checked(text, None, || Ok(()))
+    }
+
+    pub fn publish_checked(
+        &self,
+        text: &str,
+        lock_wait: Option<Duration>,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         if !self.exists() {
-            return self.create(text);
+            return self.create(text, check);
         }
 
         if self.text()? == text {
@@ -104,8 +114,12 @@ impl Original {
         // An owner locks the directory for its whole life, so waiting for
         // that would never end. A writer that waited on a replaced file
         // reads the new bytes at this path and refuses.
-        let lock = File::open(&self.file)?;
-        lock.lock()?;
+        let _lock = lock(&self.file, lock_wait)?;
+        self.text()?;
+        // A writer may have waited while a selected installation changed.
+        check()?;
+        // A manual editor need not take our lock. Recheck the original
+        // bytes after potentially slow installation lookups.
         self.text()?;
         staged.persist(&self.file).map_err(|e| e.error)?;
         Ok(true)
@@ -113,10 +127,11 @@ impl Original {
 
     // The home appears only now, after the person confirmed. There is no file
     // to lock yet, so the filesystem picks one of two concurrent creators.
-    fn create(&self, text: &str) -> Result<bool, Error> {
+    fn create(&self, text: &str, check: impl FnOnce() -> Result<(), Error>) -> Result<bool, Error> {
         let dir = service::home_at(self.dir()?, HomeAccess::Manage)?.ok_or_else(cannot_edit)?;
-
-        stage(&dir, text)?
+        let staged = stage(&dir, text)?;
+        check()?;
+        staged
             .persist_noclobber(dir.join(FILE))
             .map_err(|e| match e.error.kind() {
                 io::ErrorKind::AlreadyExists => changed(),
@@ -128,6 +143,32 @@ impl Original {
     fn dir(&self) -> Result<&Path, Error> {
         self.file.parent().ok_or_else(cannot_edit)
     }
+}
+
+// Keep the wait in the publishing task. On timeout it drops the staged
+// file and returns without leaving any writer behind to acquire the lock.
+fn lock(path: &Path, wait: Option<Duration>) -> io::Result<File> {
+    let file = File::open(path)?;
+    let Some(limit) = wait else {
+        file.lock()?;
+        return Ok(file);
+    };
+
+    let start = Instant::now();
+
+    while start.elapsed() < limit {
+        match file.try_lock() {
+            Ok(()) if start.elapsed() < limit => return Ok(file),
+            Ok(()) => break,
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) => {}
+        }
+
+        let left = limit.saturating_sub(start.elapsed());
+        std::thread::sleep(left.min(Duration::from_millis(20)));
+    }
+
+    Err(io::ErrorKind::WouldBlock.into())
 }
 
 fn stage(dir: &Path, text: &str) -> Result<NamedTempFile, Error> {

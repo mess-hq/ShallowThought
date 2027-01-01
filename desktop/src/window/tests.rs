@@ -4,7 +4,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke,
     MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, base::Root, test::TestWindowExt,
 };
-use shallowthought::experiment::desktop::{Agent, Disclosure};
+use shallowthought::experiment::desktop::{Agent, Disclosure, Request};
 
 use super::{Art, Client, Investigation, Page};
 
@@ -39,7 +39,7 @@ fn composer(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Investigation>)
     cx.update(gpui_kit::init);
     let page = Page {
         text: "Why?".into(),
-        offer: Some(offer("displayed", 30)),
+        request: Request::Offer(Box::new(offer("displayed", 30))),
         ..Page::default()
     };
     let mut view = None;
@@ -53,13 +53,39 @@ fn composer(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Investigation>)
 }
 
 #[gpui_kit::test]
+fn failed_settings_open_survives_refresh_in_the_same_editor(cx: &mut TestAppContext) {
+    let (handle, view) = composer(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| {
+            view.settings = Some(super::visit::Visit::Opening);
+            view.open_failed(window, cx);
+            assert!(view.client.is_none());
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(view.read(cx).client.is_some());
+        assert!(!view.read(cx).starting);
+        assert_eq!(window.find("input-state").value(), Some("Why?"));
+        assert_eq!(
+            window.find("settings-unavailable").label(),
+            Some("Could not open Settings. Try again.")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn press_on_an_old_frame_cannot_authorize_replacement_terms(cx: &mut TestAppContext) {
     let (handle, view) = composer(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         let position = window.find("start").bounds().center();
         view.update(cx, |view, cx| {
-            view.page.offer = Some(offer("replacement", 90));
+            view.page.request = Request::Offer(Box::new(offer("replacement", 90)));
             cx.notify();
         });
         assert!(window.find("budget").label().unwrap().contains("30 s"));
@@ -119,7 +145,7 @@ fn keyboard_start_requires_fresh_visible_terms_and_a_clean_press(cx: &mut TestAp
         window.focus(&focus, cx);
         window.render_frame(cx);
         view.update(cx, |view, cx| {
-            view.page.offer = Some(offer("replacement", 90));
+            view.page.request = Request::Offer(Box::new(offer("replacement", 90)));
             cx.notify();
         });
         window.dispatch_event(down(false), cx);
@@ -132,6 +158,26 @@ fn keyboard_start_requires_fresh_visible_terms_and_a_clean_press(cx: &mut TestAp
         window.dispatch_event(up(), cx);
         assert!(!view.read(cx).starting);
 
+        // Even with exactly the same terms on return, opening Settings
+        // retires both halves of a key activation.
+        window.dispatch_event(down(false), cx);
+        view.update(cx, |view, cx| {
+            view.withdraw();
+            view.settings = Some(super::visit::Visit::Opening);
+            assert!(view.action(cx).is_none());
+            view.settings = None;
+            view.refresh_needed = true;
+            assert!(view.action(cx).is_none());
+            view.refresh_needed = false;
+            assert!(view.action(cx).is_some());
+        });
+        window.dispatch_event(up(), cx);
+        assert!(!view.read(cx).starting);
+
+        window.focus_next(cx);
+        window.render_frame(cx);
+        window.focus(&focus, cx);
+        window.render_frame(cx);
         window.dispatch_event(down(false), cx);
         window.dispatch_event(up(), cx);
         assert!(view.read(cx).starting);

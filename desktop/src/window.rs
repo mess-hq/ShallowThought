@@ -5,26 +5,29 @@ mod composer;
 mod reader;
 #[cfg(all(test, feature = "native-test"))]
 mod tests;
+mod visit;
 
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle,
-    Window, WindowControlArea,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Role, ScrollHandle, Window,
     base::input::{
         Escape, IndentInline, InputAccessibility, InputEvent, MovePageDown, MovePageUp,
         OutdentInline, TextareaState,
     },
-    div, img, point,
+    point,
     prelude::*,
     px, rgb,
 };
 use shallowthought::experiment::desktop::Disclosure;
 
 use crate::{
-    model::{Activation, Client, Page, Work},
-    theme::{Art, Palette, column, heading, row},
+    model::{Action, Activation, Client, Page, Work},
+    theme::{Art, Palette, column},
 };
 
 pub struct Investigation {
+    settings: Option<visit::Visit>,
+    settings_failed: bool,
+    refresh_needed: bool,
     client: Option<Client>,
     page: Page,
     editor: Entity<TextareaState>,
@@ -36,10 +39,11 @@ pub struct Investigation {
     expanded: bool,
     details: ScrollHandle,
     document: ScrollHandle,
+    open_button: FocusHandle,
     inspect_button: FocusHandle,
     start_button: FocusHandle,
     last_focus: Option<FocusHandle>,
-    keyboard_offer: Option<String>,
+    keyboard_offer: Option<Action>,
     reader: FocusHandle,
     color: Palette,
     art: Art,
@@ -58,7 +62,7 @@ impl Investigation {
             let mut editor = TextareaState::new(window, cx)
                 .soft_wrap(true)
                 .rows(3)
-                .placeholder("Type a question…")
+                .placeholder("Type your question here…")
                 .default_value(page.text.clone());
             editor.set_accessibility(
                 InputAccessibility::new(Some(Role::MultilineTextInput))
@@ -91,6 +95,9 @@ impl Investigation {
                 .unwrap_or(true)
         });
         let this = Self {
+            settings: None,
+            settings_failed: false,
+            refresh_needed: false,
             client: Some(client),
             page,
             editor,
@@ -102,6 +109,7 @@ impl Investigation {
             expanded: false,
             details: ScrollHandle::new(),
             document: ScrollHandle::new(),
+            open_button: cx.focus_handle().tab_stop(true),
             inspect_button: cx.focus_handle().tab_stop(true),
             start_button: cx.focus_handle().tab_stop(true),
             last_focus: None,
@@ -139,14 +147,11 @@ impl Investigation {
     fn offer(&self, cx: &App) -> Option<&Disclosure> {
         let editor = self.editor.read(cx);
 
-        if self.client.is_none()
-            || editor.is_composing()
-            || editor.value().as_ref() != self.page.text
-        {
+        if self.starting || editor.is_composing() || editor.value().as_ref() != self.page.text {
             return None;
         }
 
-        self.page.offer.as_ref()
+        self.page.offer()
     }
 
     fn dispatch(&mut self, work: Work, window: &mut Window, cx: &mut Context<Self>) {
@@ -193,6 +198,10 @@ impl Investigation {
 
         self.page = page;
 
+        if self.settings.is_some() {
+            self.withdraw();
+        }
+
         if self.page.read_only {
             self.expanded = false;
             self.editor
@@ -206,6 +215,14 @@ impl Investigation {
         if self.closing && self.try_close(cx) {
             window.remove_window();
             return;
+        }
+
+        if self.refresh_needed {
+            self.refresh_needed = false;
+            if !self.page.unsaved && self.page.reading.is_none() {
+                self.dispatch(Work::Refresh, window, cx);
+                return;
+            }
         }
 
         self.observe(window, cx);
@@ -243,6 +260,10 @@ impl Investigation {
     }
 
     fn try_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.raise_settings(cx) {
+            return false;
+        }
+
         if self.client.is_none() && self.page.reading.is_none() {
             self.closing = true;
             return false;
@@ -262,6 +283,15 @@ impl Investigation {
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+
+        if modifiers.secondary(cx) && key == "," {
+            if !event.is_held {
+                self.open_settings(window, cx);
+            }
+
+            cx.stop_propagation();
+            return;
+        }
 
         if modifiers.secondary(cx) && matches!(key, "w" | "q") {
             if !event.is_held && self.try_close(cx) {
@@ -302,44 +332,6 @@ impl Investigation {
         scroll.set_offset(point(px(0.), next.clamp(-scroll.max_offset().y, px(0.))));
         cx.stop_propagation();
         cx.notify();
-    }
-
-    fn header(&self, width: f32) -> impl IntoElement {
-        let mac = cfg!(target_os = "macos");
-        column()
-            .flex_none()
-            .w_full()
-            .child(
-                row()
-                    .bg(rgb(self.color.header))
-                    .w_full()
-                    .h(px(58.))
-                    .pl(px(if mac { 102. } else { 24. }))
-                    .gap(px(11.))
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(img(self.art.seal.clone()).size(px(34.)))
-                    .child(
-                        heading(if width < 500. { 19. } else { 24. })
-                            .text_color(rgb(0xfff4dd))
-                            .child("Shallow Thought"),
-                    )
-                    .when(self.page.reading.is_some() && width >= 740., |bar| {
-                        bar.child(
-                            div()
-                                .ml(px(12.))
-                                .pl(px(22.))
-                                .border_l_1()
-                                .border_color(rgb(0x92705a))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xefdabe))
-                                .child("Investigation"),
-                        )
-                    }),
-            )
-            .children(
-                [(0xbf4215, 2.), (0xffb74d, 3.), (0x205a4b, 3.)]
-                    .map(|(c, h)| div().h(px(h)).w_full().bg(rgb(c))),
-            )
     }
 }
 
@@ -390,7 +382,10 @@ impl Render for Investigation {
                 },
             )
             .capture_key_down(cx.listener(Self::keys))
-            .child(self.header(width))
+            .child(self.header(width, cx))
+            .when(self.settings_failed, |root| {
+                root.child(self.settings_error())
+            })
             .child(content)
     }
 }
