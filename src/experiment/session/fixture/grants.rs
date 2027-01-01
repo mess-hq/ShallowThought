@@ -68,6 +68,7 @@ impl Offer {
             Self::Preferences(change) => return change.save(client),
             Self::Setup(setup) => return Ok(setup.save()?.to_string()),
         };
+
         let id = task.id().to_owned();
         service::plan(task, &AtomicBool::new(false))?;
         Ok(id)
@@ -87,6 +88,7 @@ impl Client {
             Offer::Preferences(change) => change.describe(),
             Offer::Setup(setup) => setup.changes().join("\n"),
         };
+
         self.offer = Some(offer);
         Ok(text)
     }
@@ -121,6 +123,7 @@ impl Client {
         } else {
             Choice::Approve
         };
+
         let confirmation = self.review().confirm(choice, flag)?;
         self.offer(Offer::Decision(Box::new(confirmation)))
     }
@@ -205,12 +208,5 @@ impl Client {
             let view = experiment::Preview::open(&self.home, self.review()).map_err(invalid)?;
             Ok(format!("{}\n{}", view.summary, view.details))
         }
-    }
-
-    pub(super) fn qualification(&mut self) -> Result<String, Error> {
-        self.refresh()?;
-        let view = qualification::Preview::open(&self.home, self.review()).map_err(invalid)?;
-        // These exercises can inspect but can never grant a qualification.
-        Ok(format!("{}\n{}", view.summary, view.inspection))
     }
 }

@@ -43,12 +43,11 @@ pub(in crate::experiment) struct Draft {
     pub revision: i64,
 }
 
-/// Who wrote the first revision. Later changes are made at the prompt and
-/// leave it as it was.
+/// Who wrote the first revision. Later edits preserve this origin.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::experiment) enum Origin {
-    /// Typed at the prompt or given as the argument.
+    /// Entered directly by the researcher.
     Typed,
     /// Read from a reusable file, whose words may be someone else's.
     File {
@@ -91,6 +90,13 @@ pub(in crate::experiment) struct Drafts {
     home: PathBuf,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Private revisions and the desktop bookmark share one journal"
+    )
+)]
 impl Drafts {
     /// `home` need not exist. Only [`Self::create`] makes it.
     pub fn new(home: PathBuf) -> Self {
@@ -162,7 +168,7 @@ impl Drafts {
     }
 
     /// Replaces the revision the caller last saw. Returns `None`, and changes
-    /// nothing, if another terminal has committed a newer one. An error is as
+    /// nothing, if another client has committed a newer one. An error is as
     /// harmless if the approval this retires is not the one the caller saw.
     pub fn save(
         &self,

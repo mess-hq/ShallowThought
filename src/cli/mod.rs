@@ -3,6 +3,8 @@
 //! [`run`] takes its arguments and output streams explicitly so that every
 //! command can be tested in-process without spawning the binary.
 
+mod output;
+
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -11,12 +13,14 @@ use std::sync::atomic::AtomicBool;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 
+pub use output::stdout;
+
 use crate::experiment::{
     VerifyView,
     definition::{self, Selected, Source},
     escape::displayed,
     service::{self, Control, Request},
-    session::{self, history},
+    session::history,
     worker::Provider,
 };
 
@@ -80,7 +84,7 @@ pub enum Error {
 #[command(
     name = "tho",
     about = "The second greatest computer of all time.",
-    after_help = "In a terminal, run tho alone or with one quoted question to draft an investigation.\nUse tho --review [\"question\" | draft-ID | proposal-ID] to review a plan. Approval requires a methodology review and explicit confirmation.\nUse tho setup to add an agent, then agents in a draft or request preview to choose named planner and reviewer profiles.",
+    after_help = "Commands never prompt. Use the desktop to start a question, or tho history to inspect saved work offline.\nRun waits by default. Use --detach for a receipt, then tho status RUN_ID --json for one snapshot.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -170,12 +174,6 @@ enum Command {
         pin: Option<String>,
         report: Option<PathBuf>,
     },
-    /// Choose a planning agent and save private defaults. Sends nothing.
-    ///
-    /// Finds installed codex and claude CLIs without running them, asks for
-    /// the version and model, and edits environment.toml in ~/.tho or THO_HOME
-    /// after one confirmation. Sign-in, model access and billing stay unchecked.
-    Setup,
     /// Create an editable dedup project here, preserving existing files.
     Init,
     /// Check all local definitions and referenced inputs offline.
@@ -210,6 +208,9 @@ enum Command {
         json: bool,
     },
     /// Run one trusted local campaign or JSON submission and save its evidence.
+    ///
+    /// Waits for the result by default. Interruption requests cancellation.
+    /// With --detach, save the receipt and use tho attach RUN_ID to observe.
     Run {
         #[arg(value_name = "CAMPAIGN_OR_JSON")]
         submission: PathBuf,
@@ -226,7 +227,7 @@ enum Command {
         /// Submit once and print the accepted run ID without watching.
         #[arg(long)]
         detach: bool,
-        /// Wait for the result even in a terminal. Interrupting cancels.
+        /// Wait for the result (the default). Interrupting requests cancellation.
         #[arg(long, conflicts_with_all = ["detach","json"])]
         foreground: bool,
         /// Print the detached acceptance receipt as JSON.
@@ -244,11 +245,16 @@ enum Command {
     /// its current status. Plan, method and diff take an optional revision.
     /// Perspectives needs a round number. Evaluator views take an optional
     /// preparation number. Controls, validation and raw evidence are private.
+    /// Qualification checks this installation and discards the preview.
+    /// Reading never grants calls or authorizes execution.
     History {
+        /// A complete draft or proposal ID.
         #[arg(value_parser=history::id)]
         id: Option<String>,
+        /// Which part of the saved record to read.
         #[arg(value_enum, requires = "id")]
         view: Option<history::View>,
+        /// Request, revision, round or preparation number, starting at 1.
         #[arg(requires="view", value_parser=clap::value_parser!(u32).range(1..))]
         number: Option<u32>,
         /// List older drafts, excluding this draft.
@@ -271,7 +277,10 @@ enum Command {
         #[arg(long, value_name = "RUN_ID", value_parser = parse_run_id)]
         before: Option<String>,
     },
-    /// Watch a managed run. Ctrl-C or q then Enter detaches.
+    /// Observe a managed run. Ctrl-C detaches only this observer.
+    ///
+    /// A successful observation exits 0 for any verdict. Use tho status RUN_ID
+    /// --json for a single snapshot and tho cancel RUN_ID to request cancellation.
     Attach {
         #[arg(value_parser=parse_run_id)]
         run_id: String,
@@ -387,54 +396,12 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_with_terminal(args, version, out, err, cancel, false)
-}
-
-/// The executable supplies true only when both input and output are terminals.
-/// In-process callers using arbitrary writers retain the scripted behavior.
-pub fn run_with_terminal<I, T>(
-    args: I,
-    version: &Version,
-    out: &mut impl Write,
-    err: &mut impl Write,
-    cancel: &AtomicBool,
-    interactive: bool,
-) -> i32
-where
-    I: IntoIterator<Item = T>,
-    T: Into<OsString> + Clone,
-{
-    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-
-    let result = if matches!(args.as_slice(), [_, flag, help] if flag == "--review" && (help == "--help" || help == "-h"))
-    {
-        writeln!(
-            out,
-            "Usage: tho --review [\"question\" | draft-ID | proposal-ID]\n\n\
-            Open an interactive design review. New drafts request later evaluator review.\n\
-            Every new or changed plan needs a fresh methodology review before approval.\n\
-            G previews up to 3 read-only calls (2 from the brief alone) with Codex or Claude Code in either role.\n\
-            Type agents at G, ask, change or request to choose profiles for this draft or remember defaults.\n\
-            Saving preferences grants no calls. Claude Code checks the subscription before each Claude call.\n\
-            Use method to inspect the critique locally. Use request for one missing review.\n\
-            Use evaluator checks to see matching controls and costs offline. Nothing runs the draft.\n\
-            Use assign checks to bind reviewed cases locally. No grant or call.\n\
-            Use evaluator qualify to check Linux ARM64 availability before a separate grant.\n\
-            Ask uses one call. Change includes a second call only if the plan changes.\n\
-            Confirm each operation separately. Inspect, approve and withdraw locally.\n\
-            Approval never authorizes execution."
-        )
-        .map_err(Error::from)
-    } else if interactive && let Some((question, review)) = opening(&args) {
-        session::open(question, review, out, cancel).map_err(Error::from)
-    } else {
-        let cli = match Cli::try_parse_from(args) {
-            Ok(cli) => cli,
-            Err(error) => return usage(&error, out, err),
-        };
-        execute(cli.command, version, out, cancel, interactive)
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) => return usage(&error, out, err),
     };
-    match result {
+
+    match execute(cli.command, version, out, cancel) {
         Ok(()) => EXIT_OK,
         Err(error) => {
             // An error can quote a damaged file, a path or a tool's output.
@@ -451,7 +418,6 @@ where
                     | crate::experiment::Error::EnvironmentRequired
                     | crate::experiment::Error::UnexpectedPlanApproval
                     | crate::experiment::Error::ManagedIdRequired
-                    | crate::experiment::Error::TerminalRequired
                     | crate::experiment::Error::AmbiguousSubmission { .. },
                 ) => EXIT_USAGE,
                 _ => EXIT_ERROR,
@@ -460,30 +426,11 @@ where
     }
 }
 
-/// Recognizes arguments that open a session, with the question if one was
-/// supplied. A single word may be a mistyped command, so clap reports it.
-fn opening(args: &[OsString]) -> Option<(Option<&str>, bool)> {
-    match args {
-        [_] => Some((None, false)),
-        [_, flag] if flag == "--review" => Some((None, true)),
-        [_, flag, text] if flag == "--review" => text
-            .to_str()
-            .filter(|s| !s.starts_with('-') && !s.trim().is_empty())
-            .map(|s| (Some(s), true)),
-        [_, text] => text
-            .to_str()
-            .filter(|text| !text.starts_with('-') && text.split_whitespace().nth(1).is_some())
-            .map(|s| (Some(s), false)),
-        _ => None,
-    }
-}
-
 fn execute(
     command: Command,
     version: &Version,
     out: &mut impl Write,
     cancel: &AtomicBool,
-    interactive: bool,
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
@@ -498,8 +445,6 @@ fn execute(
             cancel,
         )?,
         Command::ScriptedWorker => return Ok(crate::experiment::worker::scripted_worker(out)?),
-        Command::Setup if interactive => return Ok(session::setup::run(out, cancel)?),
-        Command::Setup => return Err(crate::experiment::Error::TerminalRequired.into()),
         Command::Init => definition::init(".".as_ref())?,
         Command::Validate { selection, json } => definition::validate(
             selection.project,
@@ -527,7 +472,7 @@ fn execute(
             approve_plan,
             out: destination,
             detach,
-            foreground,
+            foreground: _,
             json,
         } => {
             let source = Source::select(
@@ -538,15 +483,8 @@ fn execute(
                 approve_plan,
             )?;
 
-            if detach || (interactive && !foreground) {
-                return Ok(service::run(
-                    source,
-                    destination,
-                    detach,
-                    json,
-                    out,
-                    cancel,
-                )?);
+            if detach {
+                return Ok(service::detach(source, destination, json, out)?);
             }
 
             crate::experiment::run_source(source, &destination, &version.render(), cancel)?
@@ -569,8 +507,10 @@ fn execute(
 
             if (draft && !matches!(view, None | Some(Request)))
                 || (number.is_some()
-                    && (matches!(view, Some(Sources | Review | Raw | Evidence))
-                        || (!draft && view == Some(Request))))
+                    && (matches!(
+                        view,
+                        Some(Sources | Review | Raw | Evidence | Qualification)
+                    ) || (!draft && view == Some(Request))))
                 || (view == Some(Perspectives) && number.is_none())
                 || (sha256.is_some() && view != Some(Evidence))
             {
@@ -702,7 +642,18 @@ fn usage(error: &clap::Error, out: &mut impl Write, err: &mut impl Write) -> i32
             EXIT_OK
         }
         _ => {
-            let _ = write!(err, "{text}");
+            let _ = write!(err, "{}", displayed(&text));
+
+            if matches!(
+                error.kind(),
+                ErrorKind::InvalidSubcommand | ErrorKind::UnknownArgument
+            ) {
+                let _ = writeln!(
+                    err,
+                    "Use the desktop for questions, environment.toml for agent settings and 'tho history' to read saved work."
+                );
+            }
+
             EXIT_USAGE
         }
     }

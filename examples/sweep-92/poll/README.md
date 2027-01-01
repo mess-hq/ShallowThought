@@ -102,14 +102,16 @@ cargo test --offline --locked --lib retained_poll_inputs_match_the_independent_w
    including any unadopted profiling drafts. There is one authoritative
    journal for this installation. Record its proposal ID and the exact
    source, submission, assignment and report digests.
-3. Require a separate grant for `isolated-sweep-poll-qualification-v1`.
-   From the same delegated installation open `tho --review "$proposal"`.
-   Inspect `evaluator checks`, `evaluator source` and `evaluator qualify`.
-   Check the frozen terms and rotated code. One build and up to 17
-   fresh synthetic trials permit at most 19 tool starts in 720 seconds
-   including confirmation. No project work, retries or network. Preserve
-   every result. Check receipts, charges, cleanup, guard exit and cold
-   replay. Only a complete 17/17 match can reach `evaluator review`.
+3. Use `tho history "$proposal" checks` and `tho history "$proposal" source`
+   to inspect the saved assignment. The authorized cancelled preview uses
+   `tho history "$proposal" qualification` on the selected installation.
+   It discards the terms. There is no CLI action to grant
+   `isolated-sweep-poll-qualification-v1`. Keep qualification on hold.
+   The limits remain one build and up to 17 fresh synthetic trials with
+   at most 19 tool starts in 720 seconds including confirmation. No
+   project work, retries or network. Preserve every result. Check receipts,
+   charges, cleanup, guard exit and cold replay. Only a complete 17/17
+   match can reach human review.
 4. Human acceptance of the tested bytes is separate. A correction needs
    a new assignment, qualification and review. A user-stack evaluator
    cannot qualify this measurement plan. Approval of an evaluator starts
@@ -133,12 +135,10 @@ execution authority.
 
 ## Decide on the experiment separately
 
-In a fresh delegated owner session for the same home, open the same
-proposal and type `experiment run`. **I** shows the source, limits, plan
-and complete frozen terms. Verify the setup, selection, submission,
-qualification and human review. **Enter** cancels. Stop here until the
-operator approves this exact experiment. Only then may a new code grant
-one `sweep-poll-blocks-v1` comparison.
+This build cannot start a new supervised comparison. Keep the experiment
+on hold. A future grant for one `sweep-poll-blocks-v1` comparison requires
+inspection of the exact source, limits, plan, setup, selection, submission,
+qualification and human review. The saved terms enforce the limits below.
 
 * The 300-second clock starts at preview and includes confirmation.
   The owner reserves at least 168 seconds before block one and 108 before
@@ -189,7 +189,7 @@ late or disputed evidence, cancellation, insufficient budget or unknown
 cleanup. No automatic adoption. Generality and the remaining Sweep versus
 gdu gap stay open.
 
-Use [experiment evidence, raw and verify](../../../docs/questions.md#supervise-one-comparison)
+Use [the history views and evidence digest check](../../../docs/questions.md#supervise-one-comparison)
 to inspect the result and verify a cold copy against the separately
 retained experiment digest. Reject a wrong digest. Preserve the journal,
 build products and access restrictions, check for residual processes and

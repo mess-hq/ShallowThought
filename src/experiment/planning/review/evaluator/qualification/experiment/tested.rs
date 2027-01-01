@@ -30,8 +30,9 @@ impl Tested {
             "only the reviewed Sweep #92 comparison is supported",
         )?;
         let preparation = &record.inputs.id;
-        let id = storage::latest(db, preparation)?
-            .ok_or(Failure::Experiment("use evaluator qualify first"))?;
+        let id = storage::latest(db, preparation)?.ok_or(Failure::Experiment(
+            "a completed qualification is required first",
+        ))?;
         let (tested, current) = Self::read(db, review, preparation, &id)?;
         ensure(
             current && tested.assignment == assigned.id,
@@ -55,7 +56,7 @@ impl Tested {
 
         let incomplete = || {
             Failure::Experiment(
-                "need one settled isolated qualification with all 17 matches. Inspect evaluator checks",
+                "need one settled isolated qualification with all 17 matches. See the checks view",
             )
         };
 

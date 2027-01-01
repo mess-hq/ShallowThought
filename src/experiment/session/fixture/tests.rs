@@ -8,6 +8,8 @@ use crate::experiment::definition::{
     agents::{Selection, Stored},
 };
 
+const WHY: &str = "Why is the first scan slower?";
+
 struct Lab(tempfile::TempDir);
 
 impl Lab {
@@ -33,8 +35,6 @@ impl Client {
         })
     }
 }
-
-const WHY: &str = "Why is the first scan slower?";
 
 /// A compact file with room for a context in its reusable copy.
 fn crowded(lab: &Lab) -> (Brief, Selection, usize) {

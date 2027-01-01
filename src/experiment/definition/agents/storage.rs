@@ -73,6 +73,13 @@ impl Stored {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The settings writer distinguishes a draft override from a remembered choice"
+    )
+)]
 pub(in crate::experiment) enum Scope {
     Investigation,
     Remember(Conflicts),
@@ -84,6 +91,13 @@ pub(in crate::experiment) struct DraftSettings {
     pub preferences: Preferences,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Per-draft agent selection remains independent of the CLI"
+    )
+)]
 impl DraftSettings {
     pub fn load(home: &Path, db: &Connection, draft: &str) -> Result<Self, Error> {
         let mut preferences = Preferences::load(home)?;

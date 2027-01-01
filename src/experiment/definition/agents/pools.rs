@@ -175,6 +175,7 @@ impl Preferences {
     }
 
     /// One picker line. The note is the operator's own and stays local.
+    #[cfg(test)]
     pub fn introduce(&self, name: &str) -> String {
         let Some(profile) = self.known().remove(name) else {
             return format!("{name} · unavailable");

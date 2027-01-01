@@ -45,9 +45,9 @@ impl Run {
         self.outcome(&mut lines, analysis);
 
         if matches!(&terms.setup, Plan::Poll(_)) {
-            lines.push("One warm tree on one host. Repeatability, other workloads and the wider CPU gap remain open. Type experiment raw for private records.".into());
+            lines.push("One warm tree on one host. Repeatability, other workloads and the wider CPU gap remain open. See the raw view for private records.".into());
         } else {
-            lines.push("One pair per workload only. Collector attestations remain assumptions. Kernel attribution and generalization remain open. Hold tuning. Type experiment raw for private records.".into());
+            lines.push("One pair per workload only. Collector attestations remain assumptions. Kernel attribution and generalization remain open. Hold tuning. See the raw view for private records.".into());
         }
 
         Ok(displayed(&lines.join("\n")))
@@ -264,6 +264,7 @@ impl Intent {
     }
 }
 
+#[cfg(test)]
 pub(in super::super) fn read(
     home: &Path,
     proposal: &str,

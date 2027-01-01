@@ -329,6 +329,7 @@ fn exercise(go: bool) {
     );
     assert_eq!(live["cleanup"], "owned");
     assert!(live["worker"]["candidate_sha256"].is_null());
+
     for key in ["run_id", "plan_id", "deadline_unix_ms"] {
         assert_eq!(receipt[key], live[key]);
     }
@@ -350,6 +351,7 @@ fn exercise(go: bool) {
     drop(local.stdout.take());
     kill(watch);
     let limit = Instant::now() + Duration::from_secs(10);
+
     while local.try_wait().unwrap().is_none() {
         if Instant::now() >= limit {
             kill(local);
@@ -358,6 +360,7 @@ fn exercise(go: bool) {
 
         std::thread::sleep(Duration::from_millis(10));
     }
+
     assert!(local.wait().unwrap().success());
     let worker_log = read_log(&f, "workers");
     assert_eq!(

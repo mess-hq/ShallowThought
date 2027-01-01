@@ -22,7 +22,7 @@ Plan v1 · Methodology review · Revision needed
 Claim at risk · Decide whether polling explains the repeatable CPU gap.
 Why · One pair per workload leaves run variation unresolved. User-space samples cannot identify kernel costs.
 Smallest change · Check whether profiles separate polling from construction. Keep tuning on hold.
-Methodology review blocks approval. Use method to inspect or change to correct the plan
+Methodology review blocks approval. See the method view for the required corrections
 Planner               codex-sol · Codex · gpt-6.2-sol · cost rating unknown
 Methodology reviewer  claude-fable · Claude Code · claude-fable-5 · cost rating unknown
 one correction to v1 · up to 2 read-only calls · 300 seconds maximum in total
@@ -89,7 +89,7 @@ The first verdict and the author's summary stay out of that request.
 
 `assessments.json` contains the two bounded results and their verified
 identities. `approval.json` records the local human action on the second
-plan and assessment. `terminal.txt` contains the full redacted session.
+plan and assessment. `inspection.txt` contains the full redacted session.
 Private launch settings stay in the disposable home. These public files
 document the rehearsal. The driver verifies the private journal before
 removing it. IDs, timings and digests vary between runs.

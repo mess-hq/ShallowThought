@@ -243,11 +243,7 @@ fn recorded_receipt(dir: &Path, out: &Path, inputs: &str) -> Result<Reply, Error
 }
 
 pub(super) fn inspect(request: &Request) -> Result<Reply, Error> {
-    inspect_within(request, TIMEOUT)
-}
-
-pub(super) fn inspect_within(request: &Request, limit: Duration) -> Result<Reply, Error> {
-    interact(request, false, &Deadline::new(limit), None)
+    interact(request, false, &Deadline::new(TIMEOUT), None)
 }
 
 pub(super) fn managed(request: &Request) -> Result<Reply, Error> {
@@ -282,7 +278,7 @@ fn interact(
         return offline(None, request);
     };
     // A compatible owner can reconcile and display its own evidence. Asking
-    // it to retire here would conflict with the menu's live observation.
+    // it to retire here would disrupt other observers.
     let executable = (access == HomeAccess::Manage)
         .then(executable)
         .transpose()

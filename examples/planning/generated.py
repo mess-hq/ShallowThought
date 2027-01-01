@@ -21,40 +21,40 @@ FIELDS = {"version", "role", "instructions", "brief", "revision", "plan", "corre
 
 def approve(lab):
     """The decision comes from the real planner, review and approval journal."""
-    window = lab.open(lab.empty, review=True, question=QUESTION)
-    draft = window.draft_id
-    window.grant(window.preview(inventory=False))
+    client = lab.open(lab.empty, review=True, question=QUESTION)
+    draft = client.draft_id
+    client.grant(client.preview(inventory=False))
     original = lab.assessed(draft)
     proposal = original["inputs"]["id"]
-    window.reload("Ready for your decision")
-    submit(window, preview(window, "change", CORRECTION))
+    client.reload("Ready for your decision")
+    submit(client, preview(client, "change", CORRECTION))
     settled(lab, proposal, 6)
-    window.reload("Ready for your decision")
-    assert "Plan v2 · approved" in confirm(window)
+    client.reload("Ready for your decision")
+    assert "Plan v2 · approved" in confirm(client)
     assert not preparations(lab, proposal)
-    return window, proposal
+    return client, proposal
 
 
-def grant(window, prompt):
-    receipt = window.commit(prompt)
+def grant(client, prompt):
+    receipt = client.commit(prompt)
     assert receipt.startswith("prepare-"), receipt
     return receipt
 
 
-def design(window, proposal):
-    prompt = window.checks("Prepare checks · Contract designer")
+def design(client, proposal):
+    prompt = client.checks("Prepare checks · Contract designer")
     assert "1 model call" in prompt
-    grant(window, prompt)
-    result = finished(window.lab, proposal)
+    grant(client, prompt)
+    result = finished(client.lab, proposal)
     assert result["attempt"]["completion"]["validation"] == "contract", result
     return result
 
 
-def author(window, proposal):
-    prompt = window.checks("2 model calls")
+def author(client, proposal):
+    prompt = client.checks("2 model calls")
     assert "2 model calls" in prompt
-    grant(window, prompt)
-    return finished(window.lab, proposal, 2)
+    grant(client, prompt)
+    return finished(client.lab, proposal, 2)
 
 
 def captures(lab, offset):
@@ -174,36 +174,36 @@ def quoted(view, label):
 def exercise(lab):
     guard(lab)
     lab.pooled()
-    window, proposal = approve(lab)
+    client, proposal = approve(lab)
     offset, logins = len(lab.calls()), len(lab.checks())
-    mark = len(window.transcript)
-    window.checks("Prepare checks · Contract designer")
-    prompt = window.inspect("Exact stdin")
+    mark = len(client.transcript)
+    client.checks("Prepare checks · Contract designer")
+    prompt = client.inspect("Exact stdin")
     assert len(lab.calls()) == offset
-    grant(window, prompt)
+    grant(client, prompt)
     designer = finished(lab, proposal)
-    contract = window.view("contract", "Generated public contract")
+    contract = client.view("contract", "Generated public contract")
     assert "Confirm both captures came from the same snapshot" in contract
-    window.checks("2 model calls")
-    prompt = window.inspect("control_author")
+    client.checks("2 model calls")
+    prompt = client.inspect("control_author")
     assert len(lab.calls()) == offset + 1
-    grant(window, prompt)
+    grant(client, prompt)
     pair = finished(lab, proposal, 2)
     assert pair["draft"] and pair["products"]["proposed"], pair
     assert len(lab.calls()) == offset + 3 and len(lab.checks()) == logins + 1
-    verify = window.view("checks", "4 proposed · independent validation pending")
+    verify = client.view("checks", "4 proposed · independent validation pending")
     assert "3 authoring calls · 0 builds · 0 trials" in verify
     assert "Draft 1 · Behavior unchecked" in verify
     assert "Qualification unavailable" in verify
-    wire = inspect_wire(lab, proposal, offset, designer, pair, window.transcript[mark:])
+    wire = inspect_wire(lab, proposal, offset, designer, pair, client.transcript[mark:])
     # The shared transcript contains no private answer or generated source.
-    transcript = window.transcript[mark:].replace(str(lab.base), "<fixture>")
+    transcript = client.transcript[mark:].replace(str(lab.base), "<fixture>")
     assert all(marker not in transcript for marker in ("CONTROL_ONLY", "SOURCE_ONLY", "/Users/"))
-    draft = window.view("source", "SOURCE_ONLY")
+    draft = client.view("source", "SOURCE_ONLY")
     assert sha(shown_source(draft).encode()) == pair["draft"]["source_sha256"]
-    window.view("controls", "CONTROL_ONLY")
-    window.view("blind", "local projection only")
-    window.close()
+    client.view("controls", "CONTROL_ONLY")
+    client.view("blind", "local projection only")
+    client.close()
     lab.stop()
     before = lab.database.read_bytes()
     back = lab.open(lab.empty, review=True, saved=proposal)

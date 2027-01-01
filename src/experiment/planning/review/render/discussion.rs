@@ -29,7 +29,7 @@ impl Review {
                     review_flag,
                     assessment,
                 } => format!(
-                    "approved · --review used {review_flag} · {} · {}",
+                    "approved · additional review requested {review_flag} · {} · {}",
                     self.approval_requirement(decision.revision, *evaluator_review_required),
                     assessment.as_ref().map_or_else(
                         || "legacy approval without methodology review".into(),
@@ -133,7 +133,7 @@ impl Review {
             Some(Reply::Clarification { question, why }) => {
                 lines.push(field("Agent clarification", question));
                 lines.push(field("Why", why));
-                lines.push("Use change to clarify. For a new objective or sources, edit the draft and request a fresh proposal.".into());
+                lines.push("The design needs clarification. A new objective or sources require a fresh proposal.".into());
             }
             Some(Reply::Assessment(_)) | None => {}
         }

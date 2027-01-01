@@ -820,8 +820,8 @@ limit. Use the same build, absolute tool search path, shell and toolchain
 for recovery. The Go example uses `/bin/sh`, `mv` and Go 1.21 or newer.
 
 From the disposable `research/` directory above, run the ordered campaign
-and wait for it to finish. In a terminal `attach` lets you detach with
-**q then Enter**. To watch again, use the same ID.
+and wait for it to finish. Ctrl-C during `attach` detaches only that observer.
+To watch again, use the same ID.
 
 ```sh
 id=$("$tho" run ordered --environment ../operator.toml --out "$results/ordered" --detach)
@@ -1014,8 +1014,8 @@ cargo build --locked --release
 cargo test --locked --release --lib generated_go -- --ignored --nocapture
 ```
 
-The test closes a controlling terminal during writing, reattaches from
-elsewhere, then kills the owner after candidate acceptance and before
+The test disconnects two observers during writing, then kills the owner
+after candidate acceptance and before
 the first evaluator call. It deletes the writer workspace and moves
 the authoring files away. List, status and attach recover the same IDs,
 deadline and digest without executing anything. Trusted resume must bring

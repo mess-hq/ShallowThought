@@ -63,12 +63,14 @@ impl Client {
             path: path.to_str().map(str::to_owned),
             sha256,
         };
+
         let draft = match selected {
             Some(s) => self
                 .drafts
                 .create_with(&brief, &origin, &self.local(), Some(&s))?,
             None => self.drafts.create(&brief, &origin, &self.local())?,
         };
+
         self.load(&draft.id)
     }
 
@@ -97,6 +99,7 @@ impl Client {
             project: root.or_else(|| Some(self.directory.clone())),
             home: self.home.clone(),
         };
+
         let shelf = if project {
             Shelf::Project
         } else {

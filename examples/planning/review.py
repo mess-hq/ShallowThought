@@ -42,26 +42,26 @@ def settled(lab, proposal, minimum, legacy=0):
 
 def planned(lab, flag=True, context=CONTEXT):
     offset = len(lab.calls())
-    window = lab.open(review=flag, question=QUESTION)
-    draft = window.draft_id
-    window.save_edit({"add": context})
-    prompt = window.preview()
+    client = lab.open(review=flag, question=QUESTION)
+    draft = client.draft_id
+    client.save_edit({"add": context})
+    prompt = client.preview()
     for marker in ("up to 3 calls", "methodology review", "Cost unknown", "300 seconds total"):
         assert marker in prompt
-    window.grant(prompt)
+    client.grant(prompt)
     record = lab.assessed(draft)
     lab.check_wire(record, offset)
     assert record["inputs"]["revision"] == 2
     assert [r["role"] for r in lab.calls()[offset:]] == ["select", "propose", "methodology"]
-    return window, record
+    return client, record
 
 
-def preview(window, role, message):
-    return window.discuss(role, message)
+def preview(client, role, message):
+    return client.discuss(role, message)
 
 
-def submit(window, prompt):
-    receipt = window.commit(prompt)
+def submit(client, prompt):
+    receipt = client.commit(prompt)
     assert receipt.startswith("review-"), receipt
     return receipt
 
@@ -146,16 +146,16 @@ def exercise(lab):
     proposal = record["inputs"]["id"]
     # No turn may depend on another read of the original checkout.
     shutil.rmtree(lab.project)
-    window = lab.open(lab.empty, review=True)
-    original = window.load(draft, "Plan v1 · Methodology reviewed")
+    client = lab.open(lab.empty, review=True)
+    original = client.load(draft, "Plan v1 · Methodology reviewed")
     assert "Hold tuning" in original and "Cost estimate" in original
-    window.view("plan", "Collect user and kernel stacks")
-    window.view("sources", "10 and 25 µs cap results are synthetic")
+    client.view("plan", "Collect user and kernel stacks")
+    client.view("sources", "10 and 25 µs cap results are synthetic")
     count("open_and_inspect", 0)
 
-    submit(window, preview(window, "ask", ASK))
+    submit(client, preview(client, "ask", ASK))
     history = settled(lab, proposal, 4)
-    answer = window.reload("Plan v1 is unchanged")
+    answer = client.reload("Plan v1 is unchanged")
     for marker in ("Checked quote", "s005", "s004", "tree +102.30 ms", "wide -31.55 ms"):
         assert marker in answer
     first_review = check_wire(lab, history[0], 3, record)
@@ -165,11 +165,11 @@ def exercise(lab):
     assert ask["previous"] is None and ask["message"] == ASK
     count("ask", 1)
 
-    prompt = preview(window, "change", CHANGE)
+    prompt = preview(client, "change", CHANGE)
     assert "Includes exchange 2" in prompt and "up to 2 read-only calls" in prompt
-    submit(window, prompt)
+    submit(client, prompt)
     history = settled(lab, proposal, 8)
-    changed = window.reload("Plan v2 · Methodology reviewed")
+    changed = client.reload("Plan v2 · Methodology reviewed")
     correction = check_wire(lab, history[4], 5, record)
     assert correction["methodology"]["outcome"] == "supported"
     second_review = check_wire(lab, history[6], 6, record)
@@ -190,12 +190,12 @@ def exercise(lab):
         assert observation["usage"]["output_tokens"] == 11
     assert b"PRIVATE_DIAGNOSTIC" not in lab.database.read_bytes()
     count("change", 2)
-    diff = window.view("diff", "Local diff · v1 → v2")
+    diff = client.view("diff", "Local diff · v1 → v2")
     assert "Local diff · v1 → v2" in changed
     for field in ("constraints", "permissions", "comparisons[1].predictions[3]", "resources"):
         assert f"− plan.{field}" in diff and f"+ plan.{field}" in diff
     assert "+ researcher_corrections[1]" in diff
-    window.view("plan", "Verify identity and automount checks")
+    client.view("plan", "Verify identity and automount checks")
     count("diff_and_show", 0)
 
     # Compute both plan identities independently from the observed inputs and replies.
@@ -218,13 +218,13 @@ def exercise(lab):
     assert all(event["stamp"]["plan_sha256"] == v2 for event in history[6:])
     assert completed["revision_sha256"] == v2 and v2 in changed and v2 != v1
 
-    prompt = window.decision("approve", "Approve plan v2 as written?")
+    prompt = client.decision("approve", "Approve plan v2 as written?")
     assert v2 in prompt and critique["sha256"] in prompt and "Evaluator review requested" in prompt
     assert "No experiment has run" in prompt and CHANGE in prompt
-    receipt = window.commit(prompt, "Plan v2 · approved")
+    receipt = client.commit(prompt, "Plan v2 · approved")
     assert "No evaluator has been created" in receipt
     count("approval", 0)
-    window.close()
+    client.close()
     lab.stop()
     lab.config.unlink()
     lab.executable.unlink()
@@ -253,7 +253,7 @@ def exercise(lab):
 def save(output, lab, evidence):
     output.mkdir(parents=True, exist_ok=False)
     transcript = lab.public_transcript()
-    files = {"terminal.txt": "\n".join(line.rstrip() for line in transcript.splitlines()) + "\n"}
+    files = {"inspection.txt": "\n".join(line.rstrip() for line in transcript.splitlines()) + "\n"}
     for name, data in evidence.items():
         files[f"{name}.json"] = (
             data.decode() if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False, indent=2) + "\n"

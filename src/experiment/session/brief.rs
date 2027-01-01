@@ -29,6 +29,13 @@ pub(in crate::experiment) struct Brief {
     review_required: bool,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Keep draft editing and reusable definitions independent of the CLI"
+    )
+)]
 impl Brief {
     /// Every entry path ends here, so equal answers give equal briefs.
     /// Only surrounding whitespace changes. Blank context means none.
@@ -169,7 +176,7 @@ impl Brief {
         self.export(None)
     }
 
-    /// One reusable copy. Refuse a file that `/open` would not read back.
+    /// One reusable copy. Refuse a file the question reader could not reopen.
     pub fn portable(&self, selected: Option<&Selection>) -> Result<String, Error> {
         let text = self.export(selected)?;
 
@@ -238,16 +245,13 @@ fn check(field: &str, text: &str) -> Result<(), Error> {
         return Err(invalid(format!("noncanonical {field}")));
     }
 
-    // Line editing without raw mode types an arrow key as an escape code.
     let mut chars = text.chars().peekable();
 
     while let Some(ch) = chars.next() {
         let line_ending = ch == '\r' && chars.peek() == Some(&'\n');
 
         if ch.is_control() && !matches!(ch, '\n' | '\t') && !line_ending {
-            return Err(invalid(format!(
-                "the {field} contains a control character, perhaps from an arrow key. Use Backspace to edit a line"
-            )));
+            return Err(invalid(format!("the {field} contains a control character")));
         }
     }
 

@@ -41,11 +41,11 @@ fn inspect(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
-fn review_help_distinguishes_local_assignment_from_execution() {
+fn history_help_distinguishes_reading_from_execution() {
     let tmp = tempfile::tempdir().unwrap();
-    let help = inspect(tmp.path(), &["--review", "--help"]);
-    assert!(help.contains("assign checks to bind reviewed cases locally. No grant or call"));
-    assert!(help.contains("Nothing runs the draft"));
+    let help = inspect(tmp.path(), &["history", "--help"]);
+    assert!(help.contains("Reading never grants calls or authorizes execution"));
+    assert!(help.contains("DRAFT_ID") && help.contains("PROPOSAL_ID"));
     assert!(tmp.path().read_dir().unwrap().next().is_none());
 }
 
@@ -105,26 +105,19 @@ fn a_pipe_cannot_enter_the_guard_or_approve_a_boundary() {
 }
 
 #[test]
-fn review_help_and_redirected_input_leave_no_private_state() {
+fn retired_forms_offer_migration_without_creating_state() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    assert!(inspect(root, &["--help"]).contains("--review"));
-
-    for flag in ["-h", "--help"] {
-        let help = inspect(root, &["--review", flag]);
-        assert!(help.contains("Usage: tho --review"));
-        assert!(help.contains("methodology review before approval"));
-        assert!(help.contains("up to 3 read-only calls"));
-        assert!(help.contains("Codex or Claude Code"));
-        assert!(help.contains("agents at G, ask, change or request"));
-        assert!(help.contains("Saving preferences grants no calls"));
-        assert!(help.contains("request for one missing review"));
-        assert!(help.contains("evaluator checks"));
-        assert!(help.contains("evaluator qualify to check Linux ARM64 availability"));
-        assert!(help.contains("Approval never authorizes execution"));
-    }
+    let help = inspect(root, &["--help"]);
+    assert!(help.contains("history"));
+    assert!(!help.contains("--review") && !help.contains("setup"));
 
     for args in [
+        vec!["--review", "-h"],
+        vec!["--review", "--help"],
+        vec!["--review", "draft-00000000000000000000000000000000"],
+        vec!["Why is this slower?"],
+        vec!["Why \x1b[2J this?"],
         vec!["--review"],
         vec!["--review", "Why is this slower?"],
         vec!["--review", "proposal-00000000000000000000000000000000"],
@@ -132,10 +125,17 @@ fn review_help_and_redirected_input_leave_no_private_state() {
         vec!["--review", "--qualify"],
         vec!["qualify", "proposal-00000000000000000000000000000000"],
         vec!["setup"],
+        vec!["setup", "--help"],
     ] {
         let result = offline(root, &args);
         assert_eq!(result.status.code(), Some(2), "{result:?}");
-        assert!(result.stdout.is_empty() && !result.stderr.is_empty());
+        assert!(result.stdout.is_empty());
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            diagnostic.contains("desktop") && diagnostic.contains("tho history"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains('\x1b'));
     }
 
     assert!(root.read_dir().unwrap().next().is_none());

@@ -1,6 +1,6 @@
 """Install one synthetic journal in a fresh private home or inspect a preview.
 
-The library fixture can only inspect qualification terms, never grant them.
+The release reader discards the preview. No caller can grant it.
 The assignment rehearsal needs no installed runner.
 """
 
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from assignment import ASSIGNED, activity, existing, stage, verify
 from evaluator import exercise, inert, shown_source
-from client import Client, Reader
+from client import Reader
 from fixture import HERE, Lab, sha
 
 
@@ -49,10 +49,10 @@ def seed(lab, home, *, version=1):
     proposal = record["basis"]["source"]["proposal"]
     assert record["draft"]["source_sha256"] == sha(expected["source"].encode())
     spent = activity(lab)
-    window = lab.open(lab.empty, review=True, saved=proposal)
+    client = lab.open(lab.empty, review=True, saved=proposal)
     catalog = stage(lab, version)
-    window.call("assign", ASSIGNED.replace("v1", f"v{version}"))
-    window.close()
+    client.call("assign", ASSIGNED.replace("v1", f"v{version}"))
+    client.close()
     verify(lab, catalog.read_bytes(), [record], version)
     existing(lab)
     assert activity(lab) == spent
@@ -77,7 +77,7 @@ def seed(lab, home, *, version=1):
 
 
 def cancel_preview(binary, home, proposal, *, eligible, version=1):
-    """Compare cold reads and drop the typed preview without any grant."""
+    """Compare release reads, including the installed executable identity."""
     private(home)
     assert re.fullmatch(r"proposal-[0-9a-f]{32}", proposal)
     database = home / "drafts.sqlite3"
@@ -97,22 +97,17 @@ def cancel_preview(binary, home, proposal, *, eligible, version=1):
         reader = Reader(client.binary, client.env, empty, proposal)
         reader.view("checks", ASSIGNED.replace("v1", f"v{version}"))
         assert shown_source(reader.view("source", digest)) == expected
-        window = Client(client, empty, review=True)
-        try:
-            window.load(proposal)
-            screen = window.call("qualification", "19 workload starts", error=not eligible)
-            assert window.pending is None
-            if eligible:
-                assert digest in screen and "Exact Go source" in screen
-                assert "69,632 B maximum" in screen
-                spare = "2,113" if version == 1 else "2,938"
-                assert f"{spare} B spare" in screen
-                assert purpose in screen
-                assert "expected_sha256" not in screen and "input_sha256" not in screen
-            else:
-                assert "No grant · 0 starts" in screen and "Frozen terms" not in screen
-        finally:
-            window.close()
+        screen = reader.view("qualification", "19 workload starts", error=not eligible)
+        assert "No grant · 0 starts" in screen
+        if eligible:
+            assert digest in screen and "Exact Go source" in screen
+            assert "69,632 B maximum" in screen and "Preview discarded" in screen
+            spare = "2,113" if version == 1 else "2,938"
+            assert f"{spare} B spare" in screen
+            assert purpose in screen
+            assert "expected_sha256" not in screen and "input_sha256" not in screen
+        else:
+            assert "Preview ID" not in screen and "Frozen terms" not in screen
     assert database.read_bytes() == before
     assert not (home / "daemon.sock").exists()
     return screen

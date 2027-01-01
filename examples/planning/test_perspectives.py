@@ -69,14 +69,14 @@ class Perspectives(unittest.TestCase):
 
     def settle(self):
         """A settled plan. Later counts leave its three calls out."""
-        window, record = planned(self.lab)
+        client, record = planned(self.lab)
         self.plan = record
         self.proposal = record["inputs"]["id"]
         self.offset = len(self.lab.calls())
         self.checks = len(self.lab.checks())
         self.history = events(self.lab, self.proposal)
-        window.reload("Ready for your decision")
-        return window
+        client.reload("Ready for your decision")
+        return client
 
     def spent(self):
         lab = self.lab
@@ -120,15 +120,15 @@ class Perspectives(unittest.TestCase):
 
     def test_third_agent_queues_for_the_same_input_under_the_original_deadline(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         lab.hold(SOL, ASTRA, FABLE)
-        prompt = ask(window, "all")
+        prompt = ask(client, "all")
         for marker in ("3 independent responses requested · up to 3 model calls",
                        "1 low-cost call · 2 high-cost calls · up to 2 at once · 300 seconds shared"):
             self.assertIn(marker, prompt)
-        start(window, prompt)
+        start(client, prompt)
         lab.ready(SOL, ASTRA)
-        self.assertIn("claude-fable · queued", window.reload())
+        self.assertIn("claude-fable · queued", client.reload())
         admitted = rounds(lab, self.proposal)[0][1]
         self.assertEqual(admitted["deadline_ms"], admitted["accepted_ms"] + 300_000)
         self.assertEqual(len(admitted["attempts"]), 2)
@@ -140,13 +140,13 @@ class Perspectives(unittest.TestCase):
         self.assertEqual(self.spent(), (3, 1))
         lab.release(FABLE)
         until(lambda: attempts(lab, self.proposal) == [1, 2])
-        self.assertNotIn("may dominate", window.reload("codex-sol · asked"))
+        self.assertNotIn("may dominate", client.reload("codex-sol · asked"))
         lab.release(SOL)
         record = finished(lab, self.proposal)
         for key in ("deadline_ms", "accepted_ms", "inputs", "grant", "stamp"):
             self.assertEqual(record[key], admitted[key])
         check_inputs(lab, record, self.offset)
-        shown = window.reload("3 of 3 replies · 1 answered unknown · cause unresolved")
+        shown = client.reload("3 of 3 replies · 1 answered unknown · cause unresolved")
         places = [shown.index(f"\n{name} · ") for name in MODELS]
         self.assertEqual(places, sorted(places))
         self.assertIn("codex-sol · unknown · No per-thread samples", shown)
@@ -155,14 +155,14 @@ class Perspectives(unittest.TestCase):
 
     def test_subset_unknown_rating_and_an_omitted_limit(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         self.edit('model = "gpt-6.2-sol"\ncost = "low"\n', 'model = "gpt-6.2-sol"\n')
         self.edit("max_parallel = 2\n", "")
-        prompt = ask(window, "1 3")
+        prompt = ask(client, "1 3")
         self.assertIn("1 high-cost call · 1 call with unknown cost rating · up to 1 at once", prompt)
         self.assertIn("  [ ] codex-astra", prompt)
         lab.hold(SOL, FABLE)
-        start(window, prompt)
+        start(client, prompt)
         lab.ready(SOL)
         self.assertEqual(self.spent(), (1, 0))
         lab.release(SOL)
@@ -170,34 +170,34 @@ class Perspectives(unittest.TestCase):
         lab.release(FABLE)
         finished(lab, self.proposal)
         self.assertEqual(self.asked(), [SOL, FABLE])
-        window.reload("2 of 2 replies")
-        window.view("review", "codex-sol · Codex · gpt-6.2-sol · cost rating unknown")
-        prompt = ask(window, "codex-astra")
+        client.reload("2 of 2 replies")
+        client.view("review", "codex-sol · Codex · gpt-6.2-sol · cost rating unknown")
+        prompt = ask(client, "codex-astra")
         self.assertIn("1 independent response requested · up to 1 model call\n", prompt)
         self.assertIn("Perspectives 2 on plan v1", prompt)
-        start(window, prompt)
+        start(client, prompt)
         record = finished(lab, self.proposal, 2)
         self.assertEqual(len(record["attempts"]), 1)
         self.assertEqual(self.asked(), [SOL, FABLE, ASTRA])
-        window.reload("1 of 1 reply · cause unresolved")
-        window.view("perspectives", "2 of 2 replies", number=1)
+        client.reload("1 of 1 reply · cause unresolved")
+        client.view("perspectives", "2 of 2 replies", number=1)
 
     def test_no_browsing_refusal_or_stale_grant_starts_a_process(self):
         lab = self.lab
-        window = self.settle()
-        window.call("roster")
-        window.discard()
+        client = self.settle()
+        client.call("roster")
+        client.discard()
         for refused in ("4", "0", "2 2", "2 codex-astra", "claude-opus", "all 1"):
-            window.call("roster")
-            reason = window.call("perspectives", question=QUESTION, agents=refused, error=True)
+            client.call("roster")
+            reason = client.call("perspectives", question=QUESTION, agents=refused, error=True)
             self.assertRegex(reason, "listed twice|not in this pool")
-            self.assertIsNone(window.pending)
+            self.assertIsNone(client.pending)
 
         # Inspection retires the earlier preview.
-        prompt = ask(window, "2 3")
-        inspected = window.inspect("Exact stdin for every selected agent")
+        prompt = ask(client, "2 3")
+        inspected = client.inspect("Exact stdin for every selected agent")
         self.assertNotEqual(prompt.handle, inspected.handle)
-        window.commit(prompt, "stale or consumed", error=True)
+        client.commit(prompt, "stale or consumed", error=True)
 
         for old, new in (
             ('cost = "high"', 'cost = "medium"'),
@@ -208,30 +208,30 @@ class Perspectives(unittest.TestCase):
         ):
             with self.subTest(changed=new):
                 lab.pooled()
-                prompt = ask(window, "2 3")
+                prompt = ask(client, "2 3")
                 self.edit(old, new)
-                window.commit(prompt, "Request a fresh preview", error=True)
+                client.commit(prompt, "Request a fresh preview", error=True)
         lab.pooled()
         self.edit("[agents.codex-astra]\n", "[agents.codex-astra]\n# A private remark.\n")
-        self.assertIn("medium", self.repriced(window))
+        self.assertIn("medium", self.repriced(client))
 
         # An agent that cannot start is shown, and `all` never drops it.
         (lab.bin / "claude").chmod(0o600)
-        self.assertIn("unavailable · ", window.call("roster"))
-        window.call("perspectives", "Nothing was dropped", question=QUESTION, agents="all", error=True)
-        self.assertIn("up to 2 model calls", ask(window, "1 2"))
-        window.discard()
+        self.assertIn("unavailable · ", client.call("roster"))
+        client.call("perspectives", "Nothing was dropped", question=QUESTION, agents="all", error=True)
+        self.assertIn("up to 2 model calls", ask(client, "1 2"))
+        client.discard()
         (lab.bin / "claude").chmod(0o700)
 
         self.assertEqual(rounds(lab, self.proposal), [])
         self.assertEqual(self.spent(), (0, 0))
         self.assertEqual(events(lab, self.proposal), self.history)
 
-    def repriced(self, window):
+    def repriced(self, client):
         """A fresh preview shows the rating the operator has now."""
         self.edit('cost = "high"', 'cost = "medium"')
-        prompt = ask(window, "2")
-        window.discard()
+        prompt = ask(client, "2")
+        client.discard()
         return prompt
 
     def shared(self):
@@ -251,11 +251,11 @@ class Perspectives(unittest.TestCase):
         second.load(draft, "Draft")
         return first, second
 
-    def pick(self, window):
-        self.assertIn(OPUS, window.call("roster", "Research pool"))
+    def pick(self, client):
+        self.assertIn(OPUS, client.call("roster", "Research pool"))
 
-    def restore(self, window):
-        window.commit(window.settings(restore=True))
+    def restore(self, client):
+        client.commit(client.settings(restore=True))
 
     def nothing_ran(self):
         self.assertEqual(self.spent(), (0, 0))
@@ -312,7 +312,7 @@ class Perspectives(unittest.TestCase):
         self.nothing_ran()
 
     def test_a_rating_or_limit_never_moves_under_an_answer(self):
-        window = self.settle()
+        client = self.settle()
         for old, new, change in (
             ('cost = "low"', 'cost = "high"',
              f"  codex-sol · Codex · {SOL} · cost low → Codex · {SOL} · cost high"),
@@ -321,34 +321,34 @@ class Perspectives(unittest.TestCase):
         ):
             with self.subTest(changed=new):
                 self.lab.pooled()
-                window.call("roster")
+                client.call("roster")
                 self.edit(old, new)
-                shown = window.call("perspectives", "Your answer was not used",
+                shown = client.call("perspectives", "Your answer was not used",
                                     question=QUESTION, agents="codex-sol", error=True)
                 self.assertIn(change, shown)
-                self.assertIsNone(window.pending)
-                self.assertIn("Research pool", window.call("roster"))
+                self.assertIsNone(client.pending)
+                self.assertIn("Research pool", client.call("roster"))
         self.nothing_ran()
 
     def test_a_stale_window_cannot_reuse_or_enlarge_a_round(self):
         lab = self.lab
-        window = self.settle()
-        stale = ask(window, "2")
+        client = self.settle()
+        stale = ask(client, "2")
         other = self.reopen()
         start(other, ask(other, "3"))
         finished(lab, self.proposal)
-        window.commit(stale, "another round was saved", error=True)
+        client.commit(stale, "another round was saved", error=True)
         self.assertEqual(self.asked(), [FABLE])
         self.assertEqual(len(rounds(lab, self.proposal)), 1)
-        window.reload()
+        client.reload()
         # A review call and a round share one execution slot.
         lab.hold(ASTRA)
-        start(window, ask(window, "2"))
+        start(client, ask(client, "2"))
         lab.ready(ASTRA)
-        window.reload()
+        client.reload()
         for role in ("ask", "change"):
-            self.assertIn("pending", window.discuss(role, QUESTION, error=True))
-        window.call("roster", "pending", error=True)
+            self.assertIn("pending", client.discuss(role, QUESTION, error=True))
+        client.call("roster", "pending", error=True)
         self.assertNotEqual(lab.daemon("stop").returncode, 0)
         lab.release(ASTRA)
         finished(lab, self.proposal, 2)
@@ -356,19 +356,19 @@ class Perspectives(unittest.TestCase):
 
     def test_one_failure_or_bad_reference_never_hides_or_counts_for_a_peer(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         lab.mode("fail-perspective", SOL)
         lab.mode("fabricated", ASTRA)
-        start(window, ask(window, "all"))
+        start(client, ask(client, "all"))
         record = finished(lab, self.proposal)
         done = [a["completion"] for a in record["attempts"]]
         self.assertEqual([d["validation"] for d in done], ["failed", "invalid_reply", "hypothesis"])
-        shown = window.reload("1 of 3 replies · incomplete coverage · cause unresolved")
+        shown = client.reload("1 of 3 replies · incomplete coverage · cause unresolved")
         self.assertIn("codex-sol · provider attempt failed", shown)
         self.assertIn("codex-astra · invalid reply or citation", shown)
         self.assertIn("Tree construction may dominate", shown)
         self.assertNotIn("Coordinator polling", shown)
-        details = window.view("perspectives", "Potentially billed 3", number=1)
+        details = client.view("perspectives", "Potentially billed 3", number=1)
         self.assertIn("exit 3", details)
         self.assertIn("observed model unknown", details)
         # Nothing was retried or handed to another agent.
@@ -377,63 +377,63 @@ class Perspectives(unittest.TestCase):
 
     def test_a_brief_quote_never_replaces_a_source(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         lab.mode("brief-quote", ASTRA)
         lab.mode("brief-and-source", FABLE)
-        prompt = ask(window, "2 3")
+        prompt = ask(client, "2 3")
         self.assertIn("Basis · selected excerpts. A hypothesis must quote them.", prompt)
-        start(window, prompt)
+        start(client, prompt)
         record = finished(lab, self.proposal)
         self.assertEqual([a["completion"]["validation"] for a in record["attempts"]], ["invalid_reply"] * 2)
-        window.reload("0 of 2 replies · incomplete coverage · cause unresolved")
+        client.reload("0 of 2 replies · incomplete coverage · cause unresolved")
 
-    def reported(self, scope="b", context=REPORT):
+    def reported(self, inventory=False, context=REPORT):
         """A settled plan that rests on the researcher's account alone."""
         lab = self.lab
         directory = lab.project
-        if scope == "d":
+        if inventory:
             # The inventory has one file and the planner selects none.
             directory = lab.base / "unrelated"
             directory.mkdir()
             (directory / "README.md").write_text("UNSELECTED")
-        window = lab.open(directory)
-        draft = window.create(SCAN)
+        client = lab.open(directory)
+        draft = client.create(SCAN)
         if context:
-            window.save_edit({"add": context})
-        window.grant(window.preview(inventory=scope == "d"))
+            client.save_edit({"add": context})
+        client.grant(client.preview(inventory=inventory))
         record = lab.assessed(draft)
         self.assertEqual(record["selected"], [])
-        self.assertEqual([c["role"] for c in lab.calls()][:-2], ["select"] * (scope == "d"))
+        self.assertEqual([c["role"] for c in lab.calls()][:-2], ["select"] * inventory)
         self.proposal = record["inputs"]["id"]
         self.offset, self.checks = len(lab.calls()), len(lab.checks())
         self.history = events(lab, self.proposal)
-        return window_at(window)
+        return window_at(client)
 
     def test_a_brief_without_excerpts_supports_hypotheses_and_replays_offline(self):
-        for scope, context in (("b", REPORT), ("b", None), ("d", REPORT), ("d", None)):
-            with self.subTest(scope=scope, context=context):
+        for inventory, context in ((False, REPORT), (False, None), (True, REPORT), (True, None)):
+            with self.subTest(inventory=inventory, context=context):
                 self.fresh()
                 lab = self.lab
-                window = self.reported(scope, context)
+                client = self.reported(inventory, context)
                 field = "context" if context else "question"
-                prompt = ask(window, "all", ASIDE)
+                prompt = ask(client, "all", ASIDE)
                 self.assertIn("Basis · researcher-provided brief. No excerpts were selected", prompt)
                 self.assertIn("question or context." if context else "It has no context.", prompt)
                 self.assertNotIn("selected excerpts", prompt)
                 self.assertEqual(self.spent(), (0, 0))
-                start(window, prompt)
+                start(client, prompt)
                 record = finished(lab, self.proposal)
                 request = check_inputs(lab, record, self.offset)
                 self.assertEqual((request["excerpts"], request["question"]), ([], ASIDE))
                 self.assertEqual([a["completion"]["validation"] for a in record["attempts"]],
                                  ["unknown", "hypothesis", "hypothesis"])
                 self.assertEqual(sorted(self.asked()), sorted((SOL, ASTRA, FABLE)))
-                shown = window.reload("3 of 3 replies · 1 answered unknown · cause unresolved")
+                shown = client.reload("3 of 3 replies · 1 answered unknown · cause unresolved")
                 self.assertIn("Basis · researcher-provided brief. No source or measurement was quoted.", shown)
-                details = window.view("perspectives", "It does not show that it is true.", number=1)
+                details = client.view("perspectives", "It does not show that it is true.", number=1)
                 self.assertEqual(details.count(f"Checked quote · researcher-provided {field}"), 2)
                 self.assertEqual(events(lab, self.proposal), self.history)
-                window.close()
+                client.close()
 
                 lab.stop()
                 lab.config.unlink()
@@ -442,7 +442,7 @@ class Perspectives(unittest.TestCase):
                 offline = lab.reader(self.proposal)
                 self.assertEqual(offline.view("perspectives", number=1), details)
                 self.assertEqual(self.spent(), (3, 1))
-                if (scope, context) == ("b", REPORT):
+                if not inventory and context == REPORT:
                     self.guide(HERE.parents[1] / "docs/questions.md", "Basis · researcher-provided brief. No excerpts were selected")
 
     def guide(self, path, start):
@@ -455,45 +455,45 @@ class Perspectives(unittest.TestCase):
 
     def test_an_unsupported_brief_quote_never_counts(self):
         lab = self.lab
-        window = self.reported()
+        client = self.reported()
         for number, modes, expected in (
             (1, ("wrong-field", "fabricated", "source-id"), ["invalid_reply"] * 3),
             (2, ("round-question", "ok", "unknown"), ["invalid_reply", "hypothesis", "unknown"]),
         ):
             for model, mode in zip((SOL, ASTRA, FABLE), modes):
                 lab.mode(mode, model)
-            start(window, ask(window, "all", ASIDE))
+            start(client, ask(client, "all", ASIDE))
             record = finished(lab, self.proposal, number)
             self.assertEqual([a["completion"]["validation"] for a in record["attempts"]], expected)
-            window.reload(("0 of 3 replies · incomplete coverage",
+            client.reload(("0 of 3 replies · incomplete coverage",
                                "2 of 3 replies · 1 answered unknown · incomplete coverage")[number - 1])
-        self.assertIn("codex-sol · invalid reply or citation", window.view("perspectives", "0 of 3 replies", number=1))
+        self.assertIn("codex-sol · invalid reply or citation", client.view("perspectives", "0 of 3 replies", number=1))
         # Nothing was retried, corrected or handed to another agent.
         self.assertEqual(self.spent(), (6, 2))
         self.assertEqual(events(lab, self.proposal), self.history)
 
     def test_a_refused_login_is_not_a_potentially_billed_call(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         lab.mode(f"deny-check-{self.checks + 1}", "claude")
-        start(window, ask(window, "2 3"))
+        start(client, ask(client, "2 3"))
         record = finished(lab, self.proposal)
         self.assertIsNone(record["attempts"][1]["sent_ms"])
         self.assertIsNotNone(record["attempts"][0]["sent_ms"])
         self.assertEqual(self.spent(), (1, 1))
-        window.reload("claude-fable · stopped before the prompt was sent")
-        shown = window.view("perspectives", "1 of 2 replies · incomplete coverage", number=1)
+        client.reload("claude-fable · stopped before the prompt was sent")
+        shown = client.view("perspectives", "1 of 2 replies · incomplete coverage", number=1)
         self.assertIn("claude-fable · stopped before the prompt was sent", shown)
         self.assertIn("Potentially billed 1 · stopped before sending 1 · not started 0", shown)
         self.assertNotIn("PRIVATE", shown)
 
     def test_detached_round_is_cancelled_with_an_agent_still_queued(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         lab.hold(ASTRA, FABLE)
-        start(window, ask(window, "all"))
+        start(client, ask(client, "all"))
         lab.ready(ASTRA, FABLE)
-        window.close()
+        client.close()
         # Sol answered first. The owner keeps working without a client.
         self.assertEqual(attempts(lab, self.proposal), [0])
         self.assertEqual(self.spent(), (3, 1))
@@ -519,46 +519,46 @@ class Perspectives(unittest.TestCase):
 
     def test_the_shared_deadline_stops_the_queue(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         self.edit("max_elapsed_seconds = 300", "max_elapsed_seconds = 2")
         self.edit("max_parallel = 2", "max_parallel = 1")
         lab.hold(ASTRA)
-        prompt = ask(window, "all")
+        prompt = ask(client, "all")
         self.assertIn("up to 1 at once · 2 seconds shared", prompt)
-        start(window, prompt)
+        start(client, prompt)
         record = finished(lab, self.proposal)
         self.assertEqual(record["stop"], "expired")
         self.assertEqual(record["deadline_ms"], record["accepted_ms"] + 2000)
         self.assertEqual(record["attempts"][1]["completion"]["status"], "timeout")
-        shown = window.reload("1 of 3 replies · 1 answered unknown · incomplete coverage · deadline expired")
+        shown = client.reload("1 of 3 replies · 1 answered unknown · incomplete coverage · deadline expired")
         self.assertIn("claude-fable · not started", shown)
         self.assertEqual(self.asked(), [SOL, ASTRA])
 
     def test_changed_settings_stop_a_queued_agent_before_it_starts(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         self.edit("max_parallel = 2", "max_parallel = 1")
         lab.hold(ASTRA)
-        start(window, ask(window, "2 3"))
+        start(client, ask(client, "2 3"))
         lab.ready(ASTRA)
         self.edit('model = "claude-fable-5"', 'model = "claude-opus-4-6"')
         lab.release(ASTRA)
         record = finished(lab, self.proposal)
         self.assertIsNone(record["attempts"][1]["sent_ms"])
         self.assertEqual((self.asked(), self.spent()), ([ASTRA], (1, 0)))
-        window.reload("1 of 2 replies · incomplete coverage")
-        window.view("perspectives", "Potentially billed 1 · stopped before sending 1", number=1)
+        client.reload("1 of 2 replies · incomplete coverage")
+        client.view("perspectives", "Potentially billed 1 · stopped before sending 1", number=1)
 
     def test_owner_loss_keeps_the_answer_and_never_dispatches_again(self):
         lab = self.lab
         self.edit("max_parallel = 2\n", "")
         with owner(lab):
-            window = self.settle()
+            client = self.settle()
             lab.hold(ASTRA)
-            prompt = ask(window, "codex-sol codex-astra claude-fable")
-            start(window, prompt)
+            prompt = ask(client, "codex-sol codex-astra claude-fable")
+            start(client, prompt)
             lab.ready(ASTRA)
-            window.close()
+            client.close()
         back = self.reopen()
         self.assertIn("codex-sol · unknown · No per-thread samples", back.transcript)
         shown = back.view("perspectives", "1 of 3 replies", number=1)
@@ -590,21 +590,21 @@ class Perspectives(unittest.TestCase):
 
     def test_answers_change_no_plan_assessment_approval_or_call_limit(self):
         lab = self.lab
-        window = self.settle()
-        confirm(window)
+        client = self.settle()
+        confirm(client)
         approved = events(lab, self.proposal)
-        start(window, ask(window, "all"))
+        start(client, ask(client, "all"))
         finished(lab, self.proposal)
-        shown = window.reload("Plan v1 · approved")
+        shown = client.reload("Plan v1 · approved")
         self.assertIn("plan v1 unchanged", shown)
         self.assertEqual(events(lab, self.proposal), approved)
         self.assertEqual(self.spent(), (3, 1))
-        self.assertIn("withdraw the approval", window.discuss("change", CHANGE, error=True))
-        confirm(window, "withdraw")
-        prompt = preview(window, "change", CHANGE)
+        self.assertIn("withdraw the approval", client.discuss("change", CHANGE, error=True))
+        confirm(client, "withdraw")
+        prompt = preview(client, "change", CHANGE)
         self.assertIn("up to 2 read-only calls", prompt)
         self.assertIn("codex-sol · Codex · gpt-6.2-sol · cost rating low", prompt)
-        submit(window, prompt)
+        submit(client, prompt)
         history = settled(lab, self.proposal, 8)
         assessment(history, 6, history[4]["entry"]["intent"], "supported")
         self.assertEqual(self.spent(), (5, 2))
@@ -612,26 +612,26 @@ class Perspectives(unittest.TestCase):
         for request in lab.calls()[-2:]:
             self.assertNotIn("may dominate", json.dumps(request))
             self.assertNotIn("per-thread samples were supplied", json.dumps(request))
-        shown = window.reload("Perspectives 1 on plan v1 · the plan is now v2")
+        shown = client.reload("Perspectives 1 on plan v1 · the plan is now v2")
         self.assertIn("Plan v2 · Methodology reviewed", shown)
-        start(window, ask(window, "2"))
+        start(client, ask(client, "2"))
         record = finished(lab, self.proposal, 2)
         self.assertEqual(record["stamp"]["revision"], 2)
 
     def test_an_assessment_blocker_survives_agreement(self):
         lab = self.lab
         lab.mode("causal")
-        window, record = planned(lab)
+        client, record = planned(lab)
         proposal = record["inputs"]["id"]
-        window.reload("Revision needed")
-        start(window, ask(window, "2 3"))
+        client.reload("Revision needed")
+        start(client, ask(client, "2 3"))
         finished(lab, proposal)
-        window.reload("Revision needed")
-        window.decision("approve", error=True)
+        client.reload("Revision needed")
+        client.decision("approve", error=True)
 
-    def save(self, window, name):
-        prompt = window.call("copy", project=False, name=name)
-        saved = window.commit(prompt)
+    def save(self, client, name):
+        prompt = client.call("copy", project=False, name=name)
+        saved = client.commit(prompt)
         for private in ("cost", "Routine exploration", "scheduling", "hidden assumptions"):
             self.assertNotIn(private, prompt)
         path = self.lab.home / "investigations" / f"{name}.toml"
@@ -641,9 +641,9 @@ class Perspectives(unittest.TestCase):
 
     def test_saved_pool_survives_global_edits_and_ratings_follow_matches(self):
         lab = self.lab
-        window = lab.open()
-        window.create(QUESTION)
-        path, data = self.save(window, "pooled")
+        client = lab.open()
+        client.create(QUESTION)
+        path, data = self.save(client, "pooled")
         original = path.read_bytes()
         self.assertEqual(data["roles"]["research_pool"], "research")
         self.assertEqual(data["pools"], {"research": {
@@ -655,19 +655,19 @@ class Perspectives(unittest.TestCase):
         self.edit('agents = ["codex-sol", "codex-astra", "claude-fable"]', 'agents = ["codex-sol"]')
         self.edit("max_parallel = 2", "max_parallel = 1")
         self.edit("gpt-6.3-astra", "gpt-6.2-astra")
-        window = lab.open()
-        window.import_file(path)
-        draft = window.draft_id
-        window.save_edit({"add": "Keep identity and automount checks."})
-        window.grant(window.preview())
+        client = lab.open()
+        client.import_file(path)
+        draft = client.draft_id
+        client.save_edit({"add": "Keep identity and automount checks."})
+        client.grant(client.preview())
         self.proposal = lab.assessed(draft)["inputs"]["id"]
         self.offset, self.checks = len(lab.calls()), len(lab.checks())
-        prompt = ask(window_at(window), "all")
+        prompt = ask(window_at(client), "all")
         self.assertIn("codex-astra   Codex · gpt-6.3-astra · reasoning effort high · cost unknown", prompt)
         self.assertIn(
             "1 low-cost call · 1 high-cost call · 1 call with unknown cost rating · up to 1 at once", prompt)
         self.assertNotIn("gpt-6.2-astra", prompt)
-        start(window, prompt)
+        start(client, prompt)
         finished(lab, self.proposal)
         self.assertEqual(self.asked(), [SOL, ASTRA, FABLE])
         self.assertEqual(path.read_bytes(), original)
@@ -676,19 +676,19 @@ class Perspectives(unittest.TestCase):
         lab = self.lab
         lab.pooled(lambda text: text + '\n[pools.second]\nagents = ["claude-fable", "codex-sol"]\n')
         before = lab.config.read_text()
-        window = self.settle()
-        window.call("roster", "no research pool", error=True)
-        pools = window.call("pools")
+        client = self.settle()
+        client.call("roster", "no research pool", error=True)
+        pools = client.call("pools")
         self.assertIn("claude-fable · Claude Code · claude-fable-5 · cost rating high", pools)
-        window.commit(window.settings(pool="second"))
-        self.assertIn("up to 1 at once", window.call("roster", "Research pool · second"))
+        client.commit(client.settings(pool="second"))
+        self.assertIn("up to 1 at once", client.call("roster", "Research pool · second"))
         self.assertEqual(lab.config.read_text(), before)
-        prompt = ask(window, "all")
+        prompt = ask(client, "all")
         self.assertIn("2 independent responses requested", prompt)
         self.assertLess(prompt.index("[x] claude-fable"), prompt.index("[x] codex-sol"))
-        window.commit(window.settings(pool="research", remember=True))
-        self.assertIn("up to 2 at once", window.call("roster", "Research pool · research"))
-        self.assertIsNone(window.pending)
+        client.commit(client.settings(pool="research", remember=True))
+        self.assertIn("up to 2 at once", client.call("roster", "Research pool · research"))
+        self.assertIsNone(client.pending)
         saved = tomllib.loads(lab.config.read_text())
         self.assertEqual(saved["roles"]["research_pool"], "research")
         self.assertEqual(saved["pools"], tomllib.loads(before)["pools"])
@@ -699,14 +699,14 @@ class Perspectives(unittest.TestCase):
         lab = self.lab
         lab.pooled(lambda text: re.sub(r"\[pools.research\]\n.*\n.*\n\n", "", text))
         self.assertNotIn("pools", lab.config.read_text())
-        window = self.settle()
-        window.call("roster", "no research pool", error=True)
-        self.assertEqual(window.call("pools"), "")
+        client = self.settle()
+        client.call("roster", "no research pool", error=True)
+        self.assertEqual(client.call("pools"), "")
         self.assertEqual(self.spent(), (0, 0))
 
     def test_invalid_pools_stop_before_any_choice(self):
         lab = self.lab
-        window = self.settle()
+        client = self.settle()
         good = 'agents = ["codex-sol", "codex-astra", "claude-fable"]'
         for bad, reason in (
             ("agents = []", "list at least one agent"),
@@ -716,22 +716,22 @@ class Perspectives(unittest.TestCase):
             with self.subTest(pool=bad):
                 lab.pooled()
                 self.edit(good, bad)
-                shown = window.call("roster", error=True)
+                shown = client.call("roster", error=True)
                 self.assertIn(reason, shown)
                 self.assertNotIn("private-missing-member", shown)
         lab.pooled()
         self.edit("max_parallel = 2", "max_parallel = 0")
-        window.call("roster", error=True)
+        client.call("roster", error=True)
         lab.pooled(lambda text: text.replace(good, 'agents = ["codex-sol", "alias"]')
                    + '\n[agents.alias]\nprovider = "codex"\nmodel = "gpt-6.2-sol"\ncost = "high"\n')
-        self.assertIn("alias", window.call("roster", error=True))
+        self.assertIn("alias", client.call("roster", error=True))
         self.assertEqual(self.spent(), (0, 0))
 
 
-def window_at(window):
+def window_at(client):
     """Load the settled plan for a draft."""
-    window.reload("Ready for your decision")
-    return window
+    client.reload("Ready for your decision")
+    return client
 
 
 if __name__ == "__main__":

@@ -47,6 +47,13 @@ pub(in crate::experiment) struct Preview {
     path: Vec<u8>,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     pub fn prepare(
         review: &Review,

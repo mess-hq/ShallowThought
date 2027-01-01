@@ -712,8 +712,7 @@ fn status_json(output: std::process::Output) -> Value {
 }
 
 fn cli_worker() {
-    use crate::cli::{Version, run_with_terminal};
-    use std::io::IsTerminal;
+    use crate::cli::{Version, run_with_cancel};
     let version = Version {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: env!("THO_BUILD_COMMIT").into(),
@@ -721,20 +720,12 @@ fn cli_worker() {
         rustc: env!("THO_BUILD_RUSTC").into(),
     };
     let args = std::env::var("THO_TEST_ARGS").unwrap();
-    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-
-    if terminal && std::env::var_os("THO_TEST_TERMINAL").is_some() {
-        rustix::process::setsid().unwrap();
-        rustix::process::ioctl_tiocsctty(std::io::stdin()).unwrap();
-    }
-
-    let code = run_with_terminal(
+    let code = run_with_cancel(
         args.split_whitespace(),
         &version,
         &mut std::io::stdout(),
         &mut std::io::stderr(),
         &AtomicBool::new(false),
-        args == "tho" || terminal,
     );
     std::process::exit(code);
 }

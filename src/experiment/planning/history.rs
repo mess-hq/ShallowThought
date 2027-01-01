@@ -25,6 +25,7 @@ pub(in crate::experiment) struct History {
 }
 
 impl History {
+    #[cfg(test)]
     pub fn load(home: &Path, draft: &str, number: Option<i64>) -> Result<Option<Self>, Error> {
         let mut db = open(home)?;
         let db = db.transaction()?;

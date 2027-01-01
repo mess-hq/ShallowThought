@@ -65,9 +65,9 @@ jobs:
         run: python3 -B examples/prov-7/test_transcripts.py
       - name: Release build
         run: cargo build --locked --release
-      - name: Planning from saved questions (offline PTYs and scripted Codex)
+      - name: Offline planning from saved questions
         run: python3 -B examples/planning/test_workflow.py target/release/tho
-      - name: Review and approve one design (offline PTYs and scripted Codex)
+      - name: Offline review and approval of one design
         run: python3 -B examples/planning/test_review.py target/release/tho
       - name: Offline methodology review and recovery
         run: python3 -B examples/planning/test_methodology.py target/release/tho
@@ -85,6 +85,10 @@ jobs:
         run: python3 -B examples/planning/test_generated.py target/release/tho
       - name: Offline independent review of proposed controls
         run: python3 -B examples/planning/test_validation.py target/release/tho
+      - name: Read private planning history offline
+        run: python3 -B examples/planning/test_history.py target/release/tho
+      - name: Check CLI parity across terminals and pipes
+        run: python3 -B examples/planning/test_parity.py target/release/tho
       - name: CLI smoke
         shell: bash
         run: |

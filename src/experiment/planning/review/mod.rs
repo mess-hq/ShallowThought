@@ -44,11 +44,12 @@ pub(in crate::experiment) use calls::Preview;
 pub(crate) use calls::Submission;
 pub(in crate::experiment::planning) use continuation::Continuation;
 pub(in crate::experiment) use contract::Role;
+#[cfg(test)]
 pub(in crate::experiment) use decision::Choice;
 pub(in crate::experiment) use journal::migrate;
 pub(super) use journal::{active, has_history, orphaned, reconcile, settle};
 pub(super) use method::INSTRUCTIONS;
-pub(in crate::experiment) use standing::{Receipt, Standing};
+pub(in crate::experiment) use standing::Standing;
 #[cfg(test)]
 pub(in crate::experiment) use tests::methodology::seed;
 

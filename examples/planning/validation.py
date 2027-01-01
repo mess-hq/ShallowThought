@@ -34,22 +34,22 @@ def reviewer_only(lab):
         path.chmod(0o700)
 
 
-def preview(window, recipient=None):
-    text = window.validate()
+def preview(client, recipient=None):
+    text = client.validate()
     assert "1 model call" in text and "evaluation-control-review-v1" in text
     if recipient:
-        reviewers = dict(json.loads(window.call("reviewers")))
+        reviewers = dict(json.loads(client.call("reviewers")))
         assert recipient in reviewers
-        changed = window.validate(recipient=recipient)
+        changed = client.validate(recipient=recipient)
         assert changed.handle != text.handle
         assert f"Independent control reviewer · {recipient} · " in changed
         text = changed
     return text
 
 
-def inspect(window, recipient=None):
-    first = preview(window, recipient)
-    prompt = window.inspect("Exact stdin")
+def inspect(client, recipient=None):
+    first = preview(client, recipient)
+    prompt = client.inspect("Exact stdin")
     assert first.handle != prompt.handle
     return prompt
 
@@ -105,9 +105,9 @@ def capture(lab, prompt, record, author_record, public):
     return raw, schema
 
 
-def offline(lab, window):
+def offline(lab, client):
     """Give the next reader just a copy of tho and the settled private file."""
-    window.close()
+    client.close()
     lab.stop()
     inert(lab)
     home = lab.base / "offline"
@@ -133,29 +133,29 @@ def offline(lab, window):
 def exercise(lab, mode):
     guard(lab)
     lab.pooled()
-    window, proposal = approve(lab)
+    client, proposal = approve(lab)
     offset, logins = len(lab.calls()), len(lab.checks())
     assert (offset, logins) == (4, 2)
-    design(window, proposal)
+    design(client, proposal)
     lab.mode(mode)
-    pair = author(window, proposal)
+    pair = author(client, proposal)
     assert pair["draft"] and pair["products"]["proposed"]
     assert (len(lab.calls()) - offset, len(lab.checks()) - logins) == (3, 1)
-    public = quoted(window.view("blind", BLIND), BLIND)
-    before = window.view("checks", "3 authoring calls · 0 builds · 0 trials")
+    public = quoted(client.view("blind", BLIND), BLIND)
+    before = client.view("checks", "3 authoring calls · 0 builds · 0 trials")
     assert FREE_READ in before and "Generated controls are proposals" in before
     reviewer_only(lab)
-    mark = len(window.transcript)
+    mark = len(client.transcript)
     label = {"ok": GOOD, "wrong": WRONG, "contradiction": DUPLICATE}[mode]
     proof = {}
     if mode == "contradiction":
-        window.validate(label)
-        assert window.pending is None
+        client.validate(label)
+        assert client.pending is None
         assert not lab.calls() and len(preparations(lab, proposal)) == 2
     else:
-        prompt = inspect(window)
+        prompt = inspect(client)
         assert not lab.calls() and not lab.checks()
-        grant(window, prompt)
+        grant(client, prompt)
         saved = finished(lab, proposal, 3)
         assert saved["attempt"]["completion"]["validation"] == "reviewed", saved
         assert saved["inputs"]["generated"]["previous_sha256"] == sha(canonical(pair))
@@ -165,10 +165,10 @@ def exercise(lab, mode):
                      review_sha256=sha(canonical(saved["products"]["review"])),
                      raw_reply_sha256=sha(saved["attempt"]["completion"]["message"]["Ok"].encode()),
                      authority=saved["inputs"]["generated"]["validation"])
-    transcript = window.transcript[mark:]
+    transcript = client.transcript[mark:]
     count = int(mode != "contradiction")
     assert (len(lab.calls()), len(lab.checks())) == (count, 0)
-    offline(lab, window)
+    offline(lab, client)
     original = lab.database.read_bytes()
     copies = []
     for _ in range(2):
@@ -185,7 +185,7 @@ def exercise(lab, mode):
         assert lab.database.read_bytes() == original and list(lab.home.iterdir()) == [lab.database]
 
         back = lab.open(lab.empty, review=True, saved=proposal)
-        blocked = back.call("qualification", "No grant · 0 starts", error=True)
+        blocked = back.view("qualification", "No grant · 0 starts", error=True)
         assert "Generated controls are proposals" in blocked
         assert back.validate(label).strip() == summary.strip()
         assert back.pending is None

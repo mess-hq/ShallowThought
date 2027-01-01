@@ -73,6 +73,7 @@ impl Client {
         loop {
             let mut line = String::new();
             assert_ne!(self.stream.read_line(&mut line).unwrap(), 0);
+
             if !line.starts_with('{') {
                 continue;
             }

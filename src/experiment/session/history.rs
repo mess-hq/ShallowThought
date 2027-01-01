@@ -11,7 +11,10 @@ use crate::experiment::{
     escape::{diagnostic, displayed},
     planning::{
         History,
-        review::{Review, evaluator::Part},
+        review::{
+            Review,
+            evaluator::{Part, qualification},
+        },
     },
     service,
 };
@@ -36,8 +39,54 @@ pub(crate) enum View {
     Source,
     References,
     Preparations,
+    Qualification,
     Evidence,
     Raw,
+}
+
+impl View {
+    fn read(self, review: &Review, number: Option<usize>) -> Result<String, Error> {
+        if matches!(self, Self::Plan | Self::Method | Self::Diff)
+            && number.is_some_and(|n| n > review.number())
+        {
+            return Err(invalid("no such plan revision. See the review view"));
+        }
+
+        let part = match self {
+            Self::Plan => return Ok(review.show_plan(number)),
+            Self::Method => return Ok(review.method(number)),
+            Self::Diff => return Ok(review.diff(number)),
+            Self::Sources => return Ok(review.sources()),
+            Self::Review => return Ok(review.history()),
+            Self::Perspectives => {
+                let n = number.ok_or_else(|| invalid("missing round number"))?;
+
+                if review.round_missing(n) {
+                    return Err(invalid("no such perspectives round. See the review view"));
+                }
+
+                return Ok(review.perspectives(n));
+            }
+            Self::Evaluator => Part::Summary,
+            Self::Checks => Part::Checks,
+            Self::Contract => Part::Contract,
+            Self::Controls => Part::Controls,
+            Self::Blind => Part::Blind,
+            Self::Validation => Part::Validation,
+            Self::Source => Part::Source,
+            Self::References => Part::References,
+            Self::Preparations => Part::History,
+            _ => return Err(invalid("expected a review view")),
+        };
+
+        if number.is_some_and(|n| review.preparation_missing(n)) {
+            return Err(invalid(
+                "no such evaluator preparation. See the preparations view",
+            ));
+        }
+
+        Ok(review.evaluator(number, part))
+    }
 }
 
 pub(crate) fn draft_id(text: &str) -> Result<String, &'static str> {
@@ -125,6 +174,7 @@ fn list(db: &Connection, before: Option<&str>) -> Result<String, Error> {
         }
 
         last = row.get(0)?;
+
         if drafts::draft_id(&last).is_none() {
             return Err(invalid("damaged draft ID"));
         }
@@ -226,36 +276,13 @@ fn proposal(
     };
 
     match view {
+        // Installation checks pin the caller's executable. A test worker
+        // cannot attest to a release. The offer is consumed by inspection
+        // and there is no route from this command to owner admission.
+        View::Qualification => qualification::Preview::open(home, &review)
+            .map(qualification::Preview::discard)
+            .map_err(invalid),
         View::Evidence | View::Raw => review.inspect_experiment(db, view == View::Raw, pin),
         _ => view.read(&review, number),
-    }
-}
-
-impl View {
-    fn read(self, review: &Review, number: Option<usize>) -> Result<String, Error> {
-        let part = match self {
-            Self::Plan => return Ok(review.show_plan(number)),
-            Self::Method => return Ok(review.method(number)),
-            Self::Diff => return Ok(review.diff(number)),
-            Self::Sources => return Ok(review.sources()),
-            Self::Review => return Ok(review.history()),
-            Self::Perspectives => {
-                return Ok(
-                    review.perspectives(number.ok_or_else(|| invalid("missing round number"))?)
-                );
-            }
-            Self::Evaluator => Part::Summary,
-            Self::Checks => Part::Checks,
-            Self::Contract => Part::Contract,
-            Self::Controls => Part::Controls,
-            Self::Blind => Part::Blind,
-            Self::Validation => Part::Validation,
-            Self::Source => Part::Source,
-            Self::References => Part::References,
-            Self::Preparations => Part::History,
-            _ => return Err(invalid("expected a review view")),
-        };
-
-        Ok(review.evaluator(number, part))
     }
 }

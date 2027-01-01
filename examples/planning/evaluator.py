@@ -41,9 +41,9 @@ def inert(lab, correction=None):
         assert b"func main()" not in path.read_bytes(), path.relative_to(lab.base)
 
 
-def ask(window, version=None):
+def ask(client, version=None):
     """The preview names every identity that the grant will bind."""
-    prompt = window.call("prepare")
+    prompt = client.call("prepare")
     for marker in (
         "Author        ", "Will send     ", "Not sent      ", "Maximum       1 model call · ",
         "no experiments", "Design        Plan SHA-256 ", "Assessment    review-",
@@ -60,8 +60,8 @@ def ask(window, version=None):
     return prompt
 
 
-def start(window, prompt):
-    receipt = window.commit(prompt)
+def start(client, prompt):
+    receipt = client.commit(prompt)
     assert receipt.startswith("prepare-"), receipt
     return receipt
 
@@ -104,8 +104,8 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     # Approval was free and local. Only a separate grant reaches the author.
     lab.install()
     lab.profiles(planner, reviewer)
-    window = lab.open(lab.empty, review=True, saved=proposal)
-    prompt = ask(window, 2)
+    client = lab.open(lab.empty, review=True, saved=proposal)
+    prompt = ask(client, 2)
     decision = approval["entry"]["decision"]
     for marker in (
         "Sweep #92 v1 contract and guide · 13 required checks",
@@ -114,15 +114,15 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
         decision["action"]["approve"]["assessment"]["sha256"],
     ):
         assert marker in prompt, marker
-    exact = window.inspect("Response schema · SHA-256")
+    exact = client.inspect("Response schema · SHA-256")
     assert "Duration::from_micros(50)" in exact and exact.handle != prompt.handle
     assert (len(lab.calls()), len(lab.checks())) == (planned, checks)
 
     # Disconnect the client while the author is still working.
     lab.mode("block-evaluator")
-    start(window, exact)
+    start(client, exact)
     until(lambda: (lab.login / f"{planned + 1}.process").exists())
-    window.close()
+    client.close()
     assert preparations(lab, proposal)[0][0]
     (lab.login / "release").touch()
     record = finished(lab, proposal)
@@ -154,7 +154,7 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     back = lab.open(lab.empty, review=True, saved=proposal)
     assert "An evaluator draft exists as text. Its behavior is unchecked." in back.transcript
     view = back.view("evaluator", f"Draft 1 · {UNCHECKED}")
-    assert "evaluator checks" in view
+    assert "Related views · checks, source, references and preparations" in view
     checks_view = back.view("checks", "17 synthetic cases match this plan")
     for marker in (
         "Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold",
@@ -170,8 +170,8 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     for hidden in ("256", "did not bind", "package main", "tree-failed-then-ok",
                    "last_row_wins", "plan.comparisons", answer["checks"], answer["can_answer"]):
         assert hidden not in checks_view, hidden
-    blocked = back.call("qualification", "No grant · 0 starts", error=True)
-    assert "Type assign checks" in blocked and "allow this one qualification" not in blocked
+    blocked = back.view("qualification", "No grant · 0 starts", error=True)
+    assert "A local assignment is required" in blocked and "Preview ID" not in blocked
     for marker in (
         "nobody has checked these claims", "Whether user-space samples can tell polling from construction",
         "Repeatability, kernel attribution", "Independent checks and your requested evaluator review",

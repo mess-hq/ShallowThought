@@ -255,14 +255,18 @@ fn an_unsuccessful_attempt_says_what_is_missing_and_needs_fresh_consent() {
         (
             reply(&inability()),
             "How one reader's choice is written down.",
-            "withdraw, then use change",
+            "requires withdrawal and a revised plan",
         ),
         (
             reply(&incomplete),
             "nothing accounts for plan.stop",
-            "type prepare",
+            "a new preparation requires fresh consent",
         ),
-        (failed(), "worker process failed", "type prepare"),
+        (
+            failed(),
+            "worker process failed",
+            "a new preparation requires fresh consent",
+        ),
     ] {
         let lab = approved();
         let job = granted(&lab);

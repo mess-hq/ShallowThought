@@ -39,7 +39,10 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
                 message.contains("hold") || message.contains("No grant · 0 starts"),
                 "{message}"
             );
-            assert_eq!(message.contains("X to request cancellation"), can_cancel);
+            assert_eq!(
+                message.contains("Cancellation can still be requested"),
+                can_cancel
+            );
         }
 
         assert_eq!(lab.saved(), before);
@@ -58,7 +61,10 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
         .unwrap();
 
     for message in blocked_previews(&lab.home, &competing) {
-        assert!(!message.contains(&lab.draft) && !message.contains("X to request cancellation"));
+        assert!(
+            !message.contains(&lab.draft)
+                && !message.contains("Cancellation can still be requested")
+        );
     }
 }
 
@@ -101,7 +107,7 @@ fn cancellation_stops_the_offer_while_the_worker_still_owes_disposal() {
         for message in messages {
             assert!(message.contains(&lab.draft) && message.contains("experiment evidence"));
             assert_eq!(
-                message.contains("X to request cancellation"),
+                message.contains("Cancellation can still be requested"),
                 cancellable,
                 "{message}"
             );

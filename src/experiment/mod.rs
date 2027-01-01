@@ -22,7 +22,6 @@ pub(crate) mod session;
 mod store;
 mod unique;
 mod verification;
-mod welcome;
 pub(crate) mod worker;
 
 pub use recovery::{resume, status};
@@ -79,8 +78,6 @@ pub enum Error {
         "no environment selects a provider. Configure environment.toml in ~/.tho (or THO_HOME) or use --environment FILE"
     )]
     EnvironmentRequired,
-    #[error("tho setup asks questions and needs a terminal for both input and output")]
-    TerminalRequired,
     #[error("--approve-plan requires a campaign with an investigation")]
     UnexpectedPlanApproval,
     #[error("investigation deadline expired before admission")]

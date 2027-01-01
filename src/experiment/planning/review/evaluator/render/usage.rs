@@ -217,7 +217,7 @@ impl Record {
             Ok(_) if role == Assignment::ControlAuthor => {
                 if done.validation != Validation::Controls {
                     lines.push(format!(
-                        "  Type evaluator {} controls for the private reply and problem.",
+                        "  See controls {} for the private reply and problem.",
                         self.inputs.number
                     ));
                 }

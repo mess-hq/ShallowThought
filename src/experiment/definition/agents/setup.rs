@@ -38,6 +38,13 @@ pub(in crate::experiment) struct Setup {
     after: Environment,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Keep catalogue edits and the conflict-checked Settings writer available to desktop clients"
+    )
+)]
 impl Setup {
     /// Whether there are no private settings at all, rather than bad ones.
     pub fn absent(home: &Path) -> Result<bool, Error> {

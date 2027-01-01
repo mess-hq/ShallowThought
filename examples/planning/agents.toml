@@ -1,4 +1,4 @@
-# Offline example. Only use with the disposable PATH in terminal.py.
+# Offline example. Only use with the disposable PATH in fixture.py.
 version = 1
 max_elapsed_seconds = 300
 worker = "codex-sol"

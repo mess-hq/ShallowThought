@@ -82,6 +82,7 @@ impl Selection {
         self.check_pool()
     }
 
+    #[cfg(test)]
     pub fn describe(&self, role: Role) -> String {
         let follows = role == Role::Reviewer && self.roles.methodology_reviewer.is_none();
 
@@ -125,6 +126,7 @@ impl Selection {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn describe_pool(&self) -> String {
         let target = self.pool().map_or("not selected".into(), |(name, pool)| {
             format!("{name} · {}", pool.describe())

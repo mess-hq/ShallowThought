@@ -70,40 +70,40 @@ class Setup(unittest.TestCase):
 
     def test_first_question_return_and_second_question(self):
         lab = self.lab
-        window = lab.open()
-        draft = window.create(QUESTION)
+        client = lab.open()
+        draft = client.create(QUESTION)
         self.assertEqual([p.name for p in lab.home.iterdir()], ["drafts.sqlite3"])
-        window.close()
+        client.close()
 
         changes = self.defaults()
         for count in range(len(changes) + 1):
-            window = lab.open(saved=draft)
-            self.assertIn("No planning agent yet", window.preview(inventory=False, error=True))
-            window.call("setup", changes=changes[:count])
-            window.discard()
-            window.close()
+            client = lab.open(saved=draft)
+            self.assertIn("No planning agent yet", client.preview(inventory=False, error=True))
+            client.call("setup", changes=changes[:count])
+            client.discard()
+            client.close()
             self.assertIn(QUESTION, lab.history(draft))
             self.assertFalse(lab.config.exists())
 
-        window = lab.open(saved=draft)
-        inventory = json.loads(window.call("inventory"))
+        client = lab.open(saved=draft)
+        inventory = json.loads(client.call("inventory"))
         self.assertEqual(inventory["installed"], [["codex", str(lab.bin / "codex")]])
-        self.assertEqual(window.commit(window.call("setup", changes=changes)), "true")
-        ready = window.preview(inventory=False)
+        self.assertEqual(client.commit(client.call("setup", changes=changes)), "true")
+        ready = client.preview(inventory=False)
         self.assertIn("up to 2 calls · 300 seconds total", ready)
         self.assertEqual(lab.config.stat().st_mode & 0o777, 0o600)
         self.assertEqual(lab.home.stat().st_mode & 0o777, 0o700)
         found = tomllib.loads(lab.config.read_text())
         self.assertEqual(found["providers"]["codex"]["executable"], str(lab.bin / "codex"))
         self.assertNotIn("worker", found)
-        window.discard()
-        window.close()
+        client.discard()
+        client.close()
 
         # A later question uses those defaults without changing the file.
         before = lab.config.read_bytes()
-        window = lab.open()
-        window.create("Which of two builds starts faster?")
-        shown = window.preview(inventory=False)
+        client = lab.open()
+        client.create("Which of two builds starts faster?")
+        shown = client.preview(inventory=False)
         self.assertIn("codex-sol · Codex · gpt-6.2-sol", shown)
         self.assertIn(QUESTION, lab.history(draft))
         self.assertEqual(lab.config.read_bytes(), before)
@@ -111,11 +111,11 @@ class Setup(unittest.TestCase):
 
     def test_corrections_keep_earlier_answers(self):
         lab = self.lab
-        window = lab.open()
+        client = lab.open()
         invalid = install("codex", lab.bin / "codex", "codex-cli 0.179.0")
-        window.call("setup", "number alone", changes=[invalid], error=True)
+        client.call("setup", "number alone", changes=[invalid], error=True)
         cli = self.defaults()[0]
-        window.call("setup", "not a model ID", changes=[cli, add("--model")], error=True)
+        client.call("setup", "not a model ID", changes=[cli, add("--model")], error=True)
         self.assertFalse(lab.config.exists())
         summary = self.configured(cli, add(MODEL), {"planner": "codex-sol"})
         self.assertIn(f"{VERSION} at {lab.bin / 'codex'}", summary)
@@ -163,9 +163,9 @@ class Setup(unittest.TestCase):
         self.assertIn(f"{VERSION} at codex → {VERSION} at {first}", summary)
 
         first.unlink()
-        window = lab.open()
-        window.create(QUESTION)
-        self.assertIn("configured executable unavailable", window.preview(inventory=False, error=True))
+        client = lab.open()
+        client.create(QUESTION)
+        self.assertIn("configured executable unavailable", client.preview(inventory=False, error=True))
         self.untouched()
 
     def test_two_efforts_of_one_claude_model_from_setup_to_a_copy(self):
@@ -174,10 +174,10 @@ class Setup(unittest.TestCase):
         sonnet = "claude-sonnet-4-6"
         first = [install("claude", lab.bin / "claude", "2.1.353"),
                  add(sonnet, "claude", "quick"), {"planner": "quick"}]
-        client = lab.open()
-        client.call("setup", "value unavailable",
+        invalid = lab.open()
+        invalid.call("setup", "value unavailable",
                     changes=first + [effort("quick", "xhigh")], error=True)
-        client.call("setup", "unsupported setting", changes=first + [
+        invalid.call("setup", "unsupported setting", changes=first + [
             {"option": dict(name="quick", key="reasoning_effort", value="high")}
         ], error=True)
         self.assertFalse(lab.config.exists())
@@ -194,17 +194,17 @@ class Setup(unittest.TestCase):
         self.assertEqual(lab.config.read_bytes(), before)
 
         # A draft and its copy carry the option, and the copy opens again.
-        window = lab.open()
-        window.create("Which build is slower?")
-        choose(window, "reviewer", "careful")
-        copy, data = save(window, "m", "both")
+        client = lab.open()
+        client.create("Which build is slower?")
+        choose(client, "reviewer", "careful")
+        copy, data = save(client, "personal", "both")
         self.assertEqual(data["agents"], profiles)
         self.configured(effort("careful", None))
         saved = tomllib.loads(lab.config.read_text())["agents"]
         self.assertEqual(saved, {**profiles, "careful": {"provider": "claude", "model": sonnet}})
-        window = lab.open()
-        window.import_file(copy)
-        shown = window.preview(inventory=False)
+        client = lab.open()
+        client.import_file(copy)
+        shown = client.preview(inventory=False)
         self.assertIn("requested effort low", shown)
         self.assertIn("requested effort high", shown)
         self.assertEqual(tomllib.loads(copy.read_text()), data)
@@ -253,16 +253,16 @@ class Setup(unittest.TestCase):
 
     def test_a_question_edited_during_setup_is_never_previewed_with_old_words(self):
         lab = self.lab
-        window = lab.open()
-        draft = window.create(QUESTION)
-        setup = window.call("setup", changes=self.defaults())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        setup = client.call("setup", changes=self.defaults())
         editor = lab.open(saved=draft)
         editor.save_edit({"question": "Which stacks differ on tree?"})
-        self.assertEqual(window.commit(setup), "true")
-        self.assertIn("draft revision changed", window.preview(inventory=False, error=True))
-        self.assertIsNone(window.pending)
-        window.reload("Which stacks differ on tree?")
-        self.assertIn("Which stacks differ on tree?", window.preview(inventory=False))
+        self.assertEqual(client.commit(setup), "true")
+        self.assertIn("draft revision changed", client.preview(inventory=False, error=True))
+        self.assertIsNone(client.pending)
+        client.reload("Which stacks differ on tree?")
+        self.assertIn("Which stacks differ on tree?", client.preview(inventory=False))
         self.untouched()
 
     def test_setup_works_beside_a_running_owner(self):
@@ -281,26 +281,26 @@ class Setup(unittest.TestCase):
         other = elsewhere / "codex"
         other.write_bytes((lab.bin / "codex").read_bytes())
         other.chmod(0o700)
-        window = lab.open()
-        window.create(QUESTION)
-        first = window.call("setup", changes=self.defaults())
+        client = lab.open()
+        client.create(QUESTION)
+        first = client.call("setup", changes=self.defaults())
 
         # A second executable stays on PATH while the selected one vanishes.
         lab.env["PATH"] = f"{lab.bin}:{elsewhere}"
         (lab.bin / "codex").unlink()
-        self.assertEqual(window.commit(first), "true")
-        self.assertIn("unavailable", window.preview(inventory=False, error=True))
-        window.close()
+        self.assertEqual(client.commit(first), "true")
+        self.assertIn("unavailable", client.preview(inventory=False, error=True))
+        client.close()
 
-        window = lab.open()
-        window.create("Which build is slower?")
-        self.assertIn("configured executable unavailable", window.preview(inventory=False, error=True))
-        inventory = json.loads(window.call("inventory"))
+        client = lab.open()
+        client.create("Which build is slower?")
+        self.assertIn("configured executable unavailable", client.preview(inventory=False, error=True))
+        inventory = json.loads(client.call("inventory"))
         self.assertEqual(inventory["missing"], [str(lab.bin / "codex")])
         self.assertEqual(inventory["installed"], [["codex", str(other)]])
         summary = self.configured(install("codex", other, "0.180.0"))
         self.assertIn("Also affects codex-sol (planner, reviewer)", summary)
-        self.assertIn(MODEL, window.preview(inventory=False))
+        self.assertIn(MODEL, client.preview(inventory=False))
         self.untouched()
 
     def test_unusable_files_are_explained_and_kept(self):
@@ -324,17 +324,17 @@ class Setup(unittest.TestCase):
                     lab.config.symlink_to(elsewhere)
                 else:
                     lab.config.write_text(text)
-                window = lab.open()
-                shown = window.call("setup", changes=self.defaults(), error=True)
+                client = lab.open()
+                shown = client.call("setup", changes=self.defaults(), error=True)
                 self.assertIn(reason, shown)
                 self.assertNotIn("PRIVATE", shown)
-                self.assertIsNone(window.pending)
+                self.assertIsNone(client.pending)
                 self.assertEqual(lab.config.is_symlink(), text is None)
                 self.assertEqual(lab.config.read_text(), text or "version = 1\n")
-        window = lab.open()
-        window.create(QUESTION)
-        window.preview(inventory=False, error=True)
-        self.assertIsNone(window.pending)
+        client = lab.open()
+        client.create(QUESTION)
+        client.preview(inventory=False, error=True)
+        self.assertIsNone(client.pending)
         self.untouched()
 
     def test_discard_disconnect_and_redirected_input_write_nothing(self):
@@ -357,9 +357,9 @@ class Setup(unittest.TestCase):
         lab.home.mkdir(mode=0o700)
         lab.pooled()
         before = lab.config.read_text()
-        window = lab.open()
-        window.create(QUESTION)
-        copy, data = save(window, "m", "older")
+        client = lab.open()
+        client.create(QUESTION)
+        copy, data = save(client, "personal", "older")
         original = copy.read_bytes()
         self.assertEqual(data["pools"]["research"]["max_parallel"], 2)
 
@@ -384,28 +384,30 @@ class Setup(unittest.TestCase):
         # An unchanged save after a restart keeps the spare and the bytes.
         inventory = json.loads(lab.open().call("inventory"))
         self.assertEqual(len(inventory["names"]), 4)
+        self.assertIn("research", inventory["pool"])
+        self.assertTrue(any("codex-luna" in row for row in inventory["spares"]))
         self.unchanged()
         self.assertEqual(lab.config.read_text(), text)
 
         # The older copy keeps its model, and only its own exact match a rating.
-        window = lab.open()
-        window.import_file(copy)
-        draft = window.draft_id
-        window.save_edit({"add": CONTEXT})
-        window.grant(window.preview())
+        client = lab.open()
+        client.import_file(copy)
+        draft = client.draft_id
+        client.save_edit({"add": CONTEXT})
+        client.grant(client.preview())
         proposal = lab.assessed(draft)["inputs"]["id"]
-        window.reload("Ready for your decision")
-        prompt = ask(window, "all")
+        client.reload("Ready for your decision")
+        prompt = ask(client, "all")
         self.assertIn("codex-astra   Codex · gpt-6.3-astra · reasoning effort high · cost unknown", prompt)
         self.assertIn("up to 1 at once", prompt)
         self.assertNotIn("gpt-7-astra", prompt)
-        start_round(window, prompt)
+        start_round(client, prompt)
         finished(lab, proposal)
         self.assertEqual(copy.read_bytes(), original)
 
         # Later settings change no decision that was already made.
-        window.reload()
-        confirm(window)
+        client.reload()
+        confirm(client)
         decided = events(lab, proposal)
         self.configured({"note": dict(name="codex-sol", text="Another private note.")})
         self.assertEqual(events(lab, proposal), decided)
@@ -413,9 +415,9 @@ class Setup(unittest.TestCase):
         self.assertIn("Approved", again.transcript)
 
         # `save` also refuses every private field in the copy.
-        window = lab.open()
-        window.create("Which build is slower?")
-        _, data = save(window, "p", "newer")
+        client = lab.open()
+        client.create("Which build is slower?")
+        _, data = save(client, "project", "newer")
         self.assertNotIn("codex-luna", data["agents"])
         self.assertEqual(data["agents"]["codex-astra"]["model"], "gpt-7-astra")
         for private in ("cost", "description", "Another private note", "competing explanations"):
@@ -436,9 +438,9 @@ class Setup(unittest.TestCase):
         else:
             self.configured(*self.defaults())
         lab.mode("block-propose")
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.grant(window.preview())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.grant(client.preview())
         until(lambda: (lab.login / "2.process").exists())
         return draft
 
@@ -492,24 +494,24 @@ class Setup(unittest.TestCase):
 
     # Sweep #92.
 
-    def sweep(self, scope, limit):
+    def sweep(self, *, inventory, limit):
         lab = self.lab
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.save_edit({"add": CONTEXT})
-        self.assertIn("No planning agent yet", window.preview(inventory=scope == "d", error=True))
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.save_edit({"add": CONTEXT})
+        self.assertIn("No planning agent yet", client.preview(inventory=inventory, error=True))
         self.configured(*self.defaults())
         self.untouched()
-        prompt = window.preview(inventory=scope == "d")
+        prompt = client.preview(inventory=inventory)
         self.assertIn(f"up to {limit} calls", prompt)
         self.assertIn("300 seconds total", prompt)
         self.untouched()
 
         # Only a separate grant may start the owner.
-        window.grant(prompt)
+        client.grant(prompt)
         record = lab.settled(draft)
         lab.check_wire(record)
-        window.close()
+        client.close()
         return draft, record
 
     def reopened(self, identity):
@@ -519,38 +521,38 @@ class Setup(unittest.TestCase):
         lab.config.unlink()
         (lab.bin / "codex").unlink()
         before = len(lab.calls())
-        window = lab.reader(identity)
-        window.view()
+        client = lab.reader(identity)
+        client.view()
         self.assertEqual(len(lab.calls()), before)
-        return window
+        return client
 
     def test_sweep_from_a_clean_home_with_an_inventory(self):
         lab = self.lab
-        draft, record = self.sweep("d", 3)
+        draft, record = self.sweep(inventory=True, limit=3)
         lab.assessed(draft)
         self.assertEqual([c["role"] for c in lab.calls()], ["select", "propose", "methodology"])
         self.assertEqual(lab.recipients(), [["codex", MODEL]] * 3)
-        window = self.reopened(record["inputs"]["id"])
-        self.assertIn("Hold tuning", window.transcript)
-        shown = window.view("plan", "one matched profile pair per workload as a feasibility check")
+        client = self.reopened(record["inputs"]["id"])
+        self.assertIn("Hold tuning", client.transcript)
+        shown = client.view("plan", "one matched profile pair per workload as a feasibility check")
         for open_question in (
             "Still unknown · Repeatability and the value of tuning remain open.",
             "Keep all unassigned CPU unexplained.",
             "Hold tuning. Decide whether a poll change warrants investigation.",
         ):
             self.assertIn(open_question, shown)
-        self.assertNotIn("Approved", window.transcript)
+        self.assertNotIn("Approved", client.transcript)
         self.assertEqual(len(lab.calls()), 3)
 
     def test_sweep_from_a_clean_home_with_a_brief_only(self):
         lab = self.lab
-        draft, record = self.sweep("b", 2)
+        draft, record = self.sweep(inventory=False, limit=2)
         # The brief holds no measurement, so the planner asks for one. There
         # is no plan to review, and the second call is never made.
         self.assertEqual([c["role"] for c in lab.calls()], ["propose"])
         self.assertFalse(record["selected"])
-        window = self.reopened(draft)
-        window.view("request", "Can you paste the issue text")
+        client = self.reopened(draft)
+        client.view("request", "Can you paste the issue text")
         self.assertEqual(len(lab.calls()), 1)
 
 

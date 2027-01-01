@@ -19,7 +19,7 @@ pub(in super::super) enum Obstacle {
     Replaced,
     #[error("This preparation has no timely, counted evaluator draft")]
     NoDraft,
-    #[error("Cannot verify timely delivery of the author request. Inspect evaluator history")]
+    #[error("Cannot verify timely delivery of the author request. See the preparations view")]
     Delivery,
     #[error("Generated controls are proposals, even after independent review")]
     Generated,
@@ -32,7 +32,7 @@ pub(in super::super) enum Obstacle {
     #[error("The reviewed public interface cannot be verified")]
     Invalid,
     #[error(
-        "Cannot verify the saved assignment. Preserve the private history and inspect evaluator history"
+        "Cannot verify the saved assignment. Preserve the private history and see the preparations view"
     )]
     Evidence,
     #[error("Incompatible assignment policy. Earlier decisions are historical only")]

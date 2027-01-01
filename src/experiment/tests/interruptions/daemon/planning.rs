@@ -303,7 +303,10 @@ fn an_edit_that_named_no_decision_cannot_retire_an_approval_recorded_meanwhile()
     let decision = approval(&home, &proposal).unwrap();
     client.submit();
     let refused = client.refused();
-    assert!(refused.contains("The approval changed"), "{refused}");
+    assert!(
+        refused.contains("Another client changed the approval"),
+        "{refused}"
+    );
     assert_eq!(saved(), before);
     assert_eq!(approval(&home, &proposal), Some(decision.clone()));
 

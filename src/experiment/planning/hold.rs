@@ -18,13 +18,13 @@ pub(in crate::experiment) fn kind(id: &str) -> &'static str {
 
 pub(in crate::experiment) fn experiment_busy(draft: &str, cancellable: bool) -> String {
     let next = if cancellable {
-        " or X to request cancellation"
+        " Cancellation can still be requested."
     } else {
         ""
     };
 
     format!(
-        "An experiment for {draft} holds the execution slot. Reopen that draft and type experiment evidence to inspect it{next}."
+        "An experiment for {draft} holds the execution slot. Find the proposal ID with tho history {draft}, then inspect the experiment evidence with tho history PROPOSAL_ID evidence.{next}"
     )
 }
 
@@ -50,7 +50,7 @@ impl std::fmt::Display for Hold {
 
                 write!(
                     f,
-                    "an unsettled {kind} call for {draft} holds the execution slot. Reopen that draft to inspect it and record the accounting"
+                    "an unsettled {kind} call for {draft} holds the execution slot. Inspect tho history {draft} and account for the unsettled work before continuing"
                 )
             }
             Self::Unreadable { draft, reason } => {

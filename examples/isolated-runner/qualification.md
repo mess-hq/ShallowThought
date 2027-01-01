@@ -73,7 +73,7 @@ Each phase gets a new delegated cgroup v2 leaf, swap limit 0, at most
 noexec, nodev, nosuid tmpfs with 32 inodes. One process at a time.
 A single page is 4,096 B. An 8 B write already consumes that allocation.
 Require at least 2 GiB headroom. The service charges a qualification from
-preview, including the prompt, for at most 720 s. The build and 17 trial
+preview, including confirmation, for at most 720 s. The build and 17 trial
 wall limits sum to 570 s. That leaves 150 s for consent, checks, setup and
 handoffs. Each phase receives the smaller of its wall allowance and the
 remaining time. A fixed observation uses its own 720 s clock from the
@@ -405,7 +405,7 @@ configuration switch or alternate runner is involved. A changed
 installation fails closed. Removing the pin closes new admissions.
 Keep both `THO_HOME` and its `go-boundary-v1` directory writable by
 the owner with mode 0700. An inspection-only directory, a read-only draft
-journal, a busy service or an unresolved managed run blocks the prompt.
+journal, a busy service or an unresolved managed run blocks the preview.
 Check `tho list` and preserve the existing evidence if the slot is held.
 
 Only with separate permission to reopen that guest and inspect the
@@ -416,9 +416,11 @@ private home containing only `go-boundary-v1`. The first command uses
 local scripted clients in a disposable directory. They have no provider
 credentials. It stops their owner, checks the exact walkthrough draft
 and assignment, and creates a single authoritative journal in the
-prepared home. The second command goes through the released terminal
-under a fresh delegated service. The driver sends **I** and **Enter**
-only at the qualification prompt.
+prepared home. The offline seed needs the pinned Cargo toolchain and locked
+cache for its library test client. The second command invokes
+`tho history PROPOSAL_ID qualification` on the exact release under a
+fresh delegated service. The command discards the inspected terms. It
+cannot submit them or launch a workload.
 
 Select the approved plan **once**. Use `plan=poll` for the
 [shorter-poll comparison](../sweep-92/poll/) or `plan=profile` for the
@@ -443,11 +445,11 @@ GUEST
 if test "$plan" = poll; then delegated cancel-poll; else delegated cancel; fi
 ```
 
-Require `Cancelled`, the exact source, rotated code, unchanged journal,
+Require `Cancelled`, the exact source and terms, unchanged journal,
 zero grants and zero evaluator starts. From now on use the same
 `THO_HOME` and proposal, with one delegated service owner for any later
 authorized qualification. The Mac can read a private offline copy.
 Only after a reviewed observation **and** the cancelled preview can a
 human consider one separate request to qualify this exact source.
-Leave evaluator review, correction, project execution and Sweep #92
-measurement to their own decisions.
+There is no qualification writer in the released CLI. Leave evaluator
+review, correction, project execution and Sweep #92 measurement on hold.

@@ -62,14 +62,14 @@ def prepare(lab):
     lab.install(script(plan))
     lab.mode("poll")
     guard(lab)
-    window = lab.open(review=True, question=QUESTION)
-    draft = window.draft_id
-    window.save_edit({"add": CONTEXT})
-    window.grant(window.preview())
+    client = lab.open(review=True, question=QUESTION)
+    draft = client.draft_id
+    client.save_edit({"add": CONTEXT})
+    client.grant(client.preview())
     initial = lab.assessed(draft)
     proposal = initial["inputs"]["id"]
     assert canonical(plan_from(initial)) == (ROOT / "plan.json").read_bytes()
-    window.close()
+    client.close()
     review = lab.open(lab.empty, review=True, saved=proposal)
     prompt = review.decision("approve", "Approve plan v1 as written?")
     review.commit(prompt, "Plan v1 · approved")

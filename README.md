@@ -2,18 +2,16 @@
 
 The second greatest computer of all time.
 
-Run `tho`, type a question and close the terminal. Your exact words are there
-when you [come back](#start-with-a-question). Recording a question needs no
-project, evaluator or provider. With a separate grant, Codex or Claude Code can
-select relevant project excerpts and [propose a first test](docs/questions.md#ask-for-a-proposal).
-You can [question the plan, correct it and approve one exact revision](docs/questions.md#review-a-plan).
-Try the [offline Sweep #92 methodology review](examples/planning/methodology-92/).
-The same two scans can show whether profiling works while leaving the
-cause of a repeatable CPU gap unresolved.
+Ask a standalone question in the [experimental desktop](desktop/README.md).
+Save the draft locally, inspect the planning request and decide whether to
+send it. A proposed method and its critique appear in the same window.
+Try it with the disposable offline profile or read the
+[Sweep #92 methodology example](examples/planning/methodology-92/).
 
-Try the [experimental GPUI desktop](desktop/README.md) with a disposable
-offline profile. Type one standalone question, inspect the request if you
-wish and read the proposed method and its critique in the same window.
+Use `tho` for development, tests and automation. Commands take explicit
+arguments and never read replies from stdin. Try a [local preview](#define-and-inspect-a-local-investigation)
+without Go, a provider, a display or a background service. Use
+[`tho history`](#start-with-a-question) to inspect saved questions offline.
 
 Run a bounded local experiment, close the terminal and come back to evidence
 you can check independently. The [deduplication example](examples/dedup)
@@ -59,165 +57,48 @@ rival or stop early. Review the limits once, detach and return to
 cache walkthrough compares five candidates against both the existing
 challenge policy and a fixed schedule.
 
-From a supported, approved plan you can [correct an evaluator, review
-tested bytes and supervise one separately authorized comparison](docs/questions.md#review-and-correct-an-evaluator).
-For [Sweep #92](examples/sweep-92/poll/), the owner can compare stock
-50 µs with 10 and 25 µs on a fixed warm tree. It checks each result,
-scores paired measurements and decides whether to release a second block.
-A new release needs its own Linux ARM64 installation evidence, evaluator
-qualification, human review and experiment grant. The tests inject
-observations and run no scanner or saved program.
+The [Sweep #92 poll rehearsal](examples/sweep-92/poll/) uses synthetic
+observations to exercise evaluator review, independent controls and a
+separate experiment grant. The desktop stops at methodology review.
+The rehearsal runs no scanner or saved program.
 
 ## Start with a question
 
-Put a [release build](#build-and-run-from-source) of `tho` on your PATH. In
-any directory, run `tho` and type what you want to know. A link is text and
-is never fetched. The greeting changes between sessions. On a capable
-terminal the [Ministry welcome](docs/questions.md#at-the-first-prompt)
-appears automatically. For the plain version shown here, use `THO_UI=plain tho`.
+Follow the [offline desktop walkthrough](desktop/README.md) on macOS.
+The first nonblank edit saves a private draft. **Review request** shows the
+brief and recipients. **Start investigation** grants one proposal call and,
+only for a valid plan, one fresh methodology review. Real profiles can
+incur charges. The request shares no checkout and grants no experiment.
+Reopening the window resumes the saved question or displays its journal.
 
-```text
-$ THO_UI=plain tho
-Shallow Thought
-Ministry of Extremely Serious Science
-Working in sweep
-
-What worked yesterday?
-
-Type a question to save a private draft. Enter a run or draft ID to return.
-Type /open for a saved question or q then Enter to quit.
-
-› Investigate https://github.com/ziflex/sweep/issues/92
-
-Draft saved locally · draft-728ff8f6b71286b87403da23a5ea57d5
-Question  Investigate https://github.com/ziflex/sweep/issues/92
-
-No research has started.
-[Enter] Finish   [E] Edit   [C] Add context   [R] Request review
-[G] Generate proposal   agents
-```
-
-Type **c** to add context in your own words, or **r** to ask for a review of
-the plan and evaluator before anything runs. Every accepted change is saved
-at once. Close the terminal whenever you like, then run `tho` anywhere and
-enter the draft ID to continue. You can also start with the question.
+Read existing work from any directory with a [release build](#build-and-run-from-source)
+of `tho` on your PATH. Use the same private home as the original client.
+Replace the capitalized IDs with the full values in the output.
 
 ```sh
-tho "How can I improve memory consumption in Ferret scripts?"
-tho --review "Why does Sweep use more CPU than gdu on Linux tree summaries?"
+tho history
+tho history DRAFT_ID
+tho history DRAFT_ID request 1
+tho history PROPOSAL_ID plan
+tho history PROPOSAL_ID method
+tho history PROPOSAL_ID review
 ```
 
-**G** previews a request using your [agent profiles](#set-your-operator-defaults-once).
-The first time, it offers to set one up. Your question is already saved.
-Choose **D** to inspect the original directory or **B** for the brief alone.
-Use **I** to read every eligible excerpt. Names and ordinary source may
-contain secrets. Type `agents` to [choose a planner and a methodology
-reviewer](docs/questions.md#choose-agents). Check each profile, provider,
-model, allowed material and deadline before typing the fresh code. Enter cancels.
+This also reaches drafts outside the desktop bookmark. The
+[question guide](docs/questions.md) covers pagination, earlier revisions,
+private evaluator evidence and work still awaiting a desktop action.
+The old question prompt, quoted questions, `--review` and interactive
+`setup` have retired. Bare `tho` prints usage on stderr and exits 2.
+Use `tho --help` for commands, `tho list` for runs and
+[environment.toml](#set-your-operator-defaults-once) for settings.
 
-Selection, proposal and a fresh review of a new plan share up to five
-minutes and three potentially billed calls. Without an inventory the
-maximum is two. Claude Code also checks the subscription before each
-Claude call. Saving preferences spends no calls.
-
-After `Planning started`, you can leave. Reopen the draft to see the first
-test, why it matters and what is still unknown, or a question about a
-missing fact. **V** shows the full proposal, selected sources and recorded
-usage even without the checkout or provider. **V 1** opens the first
-request. An edit makes earlier proposals historical. Nothing runs from a
-proposal.
-
-**Review a plan.** With **R** set or `--review` on the command line,
-reopening a draft leads with its current plan. Otherwise type `review`
-from the draft. You can also run `tho --review proposal-…` with the full
-ID. Opening a saved draft leaves its review preference alone.
-
-1. Read what the observations could establish and what could mislead you.
-   `method` opens the complete critique locally. Both review preferences
-   keep this check in place. A blocker or a missing researcher decision
-   prevents approval. If the review failed, `request` previews a single
-   new attempt on the same plan. Each operation needs its own code.
-2. Use `ask` for one potentially billed question. Type `change` to narrow
-   the decision or clarify the method. For example, “Make this a feasibility
-   check only. Keep all filesystem checks.” The planner gets your words
-   and the critique. Only a changed plan spends a second call on review.
-3. Press **L** or reopen. Use `diff` to see what changed and `sources` to
-   check the evidence. `show v1` and `method v1` open the original plan and
-   critique. Press **L** to return.
-4. When the review supports the stated decision, use `approve` to check
-   the whole plan, limits, permissions and both SHA-256 digests. Confirm
-   locally with the new code. Use `withdraw` before correcting approved
-   work. You can reuse the critique for the identical revision.
-
-The receipt settles the design only. Later evaluator review is required
-if the frozen question requested it or you used `--review` to approve.
-Experimental execution still needs separate permission. From an approved
-plan, `prepare` previews [one more call](docs/questions.md#prepare-an-evaluator-draft)
-that drafts an evaluator. Only the exact Sweep #92 and list reversal
-plans include a reviewed public contract and guide. Use **I** to inspect
-the request and `evaluator 1 history` to reopen it offline. Type
-[`evaluator checks`](docs/questions.md#inspect-evaluator-checks) to see which
-synthetic cases match the plan, what they would cost and what blocks use.
-With the reviewed catalog installed, [`assign checks`](docs/questions.md#assign-reviewed-checks)
-binds those cases locally to this submission. It grants no execution.
-For the exact Sweep draft, [`evaluator qualify`](docs/questions.md#preview-one-qualification)
-checks the local Linux ARM64 installation before offering a one-use grant.
-Real admission is on hold for [four runner checks](examples/isolated-runner/qualification.md)
-and fresh consent. A Mac can inspect the private journal offline.
-For a new question, [`prepare checks`](docs/questions.md#design-checks-for-a-new-question)
-previews a contract designer. Inspect the proposal before deciding whether
-to ask two fresh agents for the program and private synthetic cases.
-Then [`validate checks`](docs/questions.md#review-proposed-controls)
-checks for contradictions locally and previews a separate call to derive
-answers without seeing the proposals. The [page-order rehearsal](examples/planning/page-order/)
-shows how to inspect a disagreement offline. Nothing runs the draft.
-
-Use `back` to return to the draft, or `q` to leave. Editing that draft or
-requesting a new proposal retires the approval for good. `tho` names the
-decision first, and an edit needs its own code.
-
-**Enter** finishes and offers a reusable copy. Keeping the question private
-is the default. Choose **P** for a project copy or **M** for a personal
-copy, then give it a name. Read the file and its destination. To save a
-project copy, type the fresh code shown below the preview. For a personal
-copy, answer `y`. Press Enter alone to cancel either copy.
-
-```toml
-version = 1
-kind = "question"
-question = "Investigate https://github.com/ziflex/sweep/issues/92"
-context = "Preserve filesystem checks. Focus on Linux summary scans."
-review_required = true
-```
-
-| Kept as | Where | Who can read it |
-| --- | --- | --- |
-| Private draft, always | `drafts.sqlite3` in `$THO_HOME` if set, otherwise in `~/.tho` | Only your account |
-| Project copy, if you confirm | `research/<name>.toml` beside the nearest `tho.toml`, otherwise in the current directory | Anyone who can read the project |
-| Personal copy, if you confirm | `investigations/<name>.toml` in the same private home | Only your account |
-
-An existing file is never replaced. `/open` starts a new draft from a copy,
-leaves the file alone and shows it as the draft's source. The
-[question guide](docs/questions.md) covers the format, limits, edits from
-two terminals and recovery.
-
-**Who authorizes each step?**
-
-| | What it is | What it allows |
-| --- | --- | --- |
-| Question | Your words, context and whether you want to review the plan | Nothing. Leaving out the review request approves nothing either. |
-| Planning grant | The code for one preview of a saved draft | Share the brief, eligible filenames and selected excerpts for planning. A fresh reviewer gets the brief, selected excerpts and saved plan. |
-| Proposal | An agent suggestion with a `proposal-` ID and frozen sources | Local review. It starts unapproved. |
-| Question, correction or missing review | A code for the displayed operation, revision, context, recipients and deadline | One read-only call plus a conditional reviewer only for a correction that changes the plan. |
-| Design approval | A local human receipt for the plan and methodology assessment digests | Identifies the agreed design. It cannot authorize work or satisfy `tho run --approve-plan`. |
-| Evaluator draft | One Go program as text, written for one design approval under its own code | Reading and separate assignment. Only a reviewed Linux ARM64 installation can offer qualification for the exact Sweep plan. Withdrawal retires the draft. |
-| Independent control review | A fresh code for one reviewer and one frozen suite | Derive synthetic answers in one call. Compare locally and keep disagreements. Qualification stays unavailable. |
-| Campaign plan approval | One exact version of a campaign, identified by the plan ID that `tho plan` shows | The checks, tools and budget in that version. An investigation starts only with that ID in `--approve-plan`, and a provider needs its own grant. |
-| Run | One accepted submission of a plan, with its own `run-` ID | Its recorded steps until its deadline |
-
-For an executable investigation, write a campaign as shown next.
-`tho plan NAME` still previews that campaign deterministically. The
-[roadmap](ROADMAP.md) describes the next steps after design approval.
+| Record or permission | What it allows |
+| --- | --- |
+| Saved question, agent profile or proposal | Local inspection. None permits a call. |
+| Planning grant | The frozen request, recipients, conditional review and deadline shown before Start. |
+| Design approval in a saved review | Identifies the agreed design. It cannot satisfy `tho run --approve-plan`. |
+| Campaign plan ID from `tho plan` | Names the exact checks, tools and budget. Pass the reviewed ID to `--approve-plan` for an investigation. A provider requires its own `--allow-provider`. |
+| Accepted submission | A managed run has its own `run-` ID. Additional provider, local execution and candidate digest checks still apply. |
 
 ## Define and inspect a local investigation
 
@@ -259,45 +140,15 @@ edit and replay test. Existing JSON paths still work as shown below.
 ## Set your operator defaults once
 
 Limits, CLI settings, named profiles and role defaults live in one private
-file, `$THO_HOME/environment.toml` or `~/.tho/environment.toml`. Set up a
-planning agent there with
+file, `$THO_HOME/environment.toml` or `~/.tho/environment.toml`. Edit the
+[agent settings](docs/questions.md#choose-agents) in that file.
+Use a directory you own with mode 0700. Saving defaults grants no calls.
+The campaign `worker` and planning roles are separate choices.
 
 ```sh
-tho setup
-```
-
-Setup finds `codex` and `claude` on your PATH without running them. It asks
-for the CLI version and one exact model ID, shows what it would save and
-writes only after **Y**. The same steps are offered from **G** when nobody
-can plan yet, and end at the usual preview.
-
-```text
-Found Codex at /opt/example/bin/codex
-Run it with --version in another terminal to check. Enter the number alone, such as 0.179.0.
-CLI version › 0.179.0
-Enter one exact model ID that your account offers. In codex, /model lists them.
-Model ID › gpt-6.2-sol
-
-Planner       codex-sol · Codex · gpt-6.2-sol · cost unknown
-Reviewer      Follows planner in a fresh process
-Limit         300 seconds shared
-Save to       /home/you/.tho/environment.toml
-Not checked   CLI version, sign-in, model access and billing
-New Codex CLI · 0.179.0 at /opt/example/bin/codex
-[A] More options   [Y] Save defaults   [Enter] Cancel
-```
-
-**Saving sends nothing and permits nothing.** Every request still needs its
-own code. **A** covers other profiles, a pinned reviewer, a shorter limit,
-private ratings and notes, research pools and the choice of CLI. Setup
-leaves the campaign `worker` alone, so name one yourself if a campaign
-needs it. See [what setup checks and keeps](docs/questions.md#set-up-an-agent).
-
-You can also write the file by hand. The directory must be yours alone.
-
-```sh
-mkdir -p -m 700 ~/.tho
-$EDITOR ~/.tho/environment.toml
+home=${THO_HOME:-"$HOME/.tho"}
+mkdir -p -m 700 "$home"
+"$EDITOR" "$home/environment.toml"
 ```
 
 ```toml
@@ -346,11 +197,11 @@ options = { effort = "high" }
 ```
 
 Omit `methodology_reviewer` for a fresh process following the planner.
-Omit `planner` to use the named `worker` or resolve it at the preview.
+Omit `planner` to use the named `worker` if available.
 A saved question carries just its selected profiles and assignments.
 
-To ask several agents [the same question separately](docs/questions.md#ask-for-separate-perspectives),
-name a pool of profiles from `[agents]`. A profile can also carry a private `cost` rating of `low`,
+Saved [perspective rounds](docs/questions.md#ask-for-separate-perspectives)
+can refer to a pool of profiles from `[agents]`. A profile can also carry a private `cost` rating of `low`,
 `medium`, `high` or `unknown` and a short `description`. Every preview shows
 the rating. An omitted one reads `unknown`, and none is a spending limit.
 
@@ -450,32 +301,28 @@ Linux or macOS, `/bin/sh`, `mv` and Go 1.21 or newer. **Only run trusted
 code.** The launcher, evaluator and implementations run with your permissions,
 without a sandbox or a memory limit.
 
-**Terminal A** — From the repository root, use a fresh destination.
+From the repository root, submit once with a fresh destination.
 
 ```sh
 results=$(mktemp -d)
-tho run examples/dedup/ordered.json --out "$results/ordered"
+id=$(tho run examples/dedup/ordered.json --out "$results/ordered" --detach)
+printf '%s\n' "$id"
 ```
 
-The view shows the accepted run ID, progress and original deadline.
-Acceptance means the inputs have been saved. The result can still be pending.
-Close the terminal, or press **q then Enter** or **Ctrl-C** to detach.
-To stop the experiment itself, use `tho cancel RUN_ID`.
-
-**Terminal B** — From any directory on the same host, use the ID from
-`list`, including its `run-` prefix. No saved shell variables are needed.
+The receipt means the owner accepted the frozen inputs. You can close the
+terminal. From any directory on the same host, use the full ID from the
+receipt or `tho list`, including its `run-` prefix.
 
 ```sh
 tho list
-tho attach RUN_ID
 tho status RUN_ID --json
+tho attach RUN_ID
 ```
 
+Ctrl-C stops observation. Use `tho cancel RUN_ID` to stop work.
 A finished run shows the result and bundle location immediately. Open
-`report.txt` in that directory. The ordered example should pass all six
-cases and record two timings. Bare `tho` in a terminal also shows the five
-newest experiments above your drafts. Enter a run ID to attach or
-**q then Enter** to quit. Enter alone refreshes the list.
+`report.txt` there. Ordered should pass all six cases and record two
+timings.
 
 To try a counterexample, return to the repository root and submit the
 sorted implementation. Its receipt includes the ID and deadline. It should
@@ -490,23 +337,17 @@ tho run examples/dedup/sorted.json --out "$results/sorted" --detach --json
 
 | Invocation | Behavior |
 | --- | --- |
-| `tho run` with terminal input and output | Submit once and watch. Closing the view leaves the run going. |
-| `tho run` with redirected input or output | Run in the foreground and wait for the result. Interrupting requests cancellation. |
-| `tho run --foreground` | Select foreground behavior even in a terminal. |
-| `tho run --detach` | Return the durable run ID immediately after acceptance. Add `--json` for a machine-readable receipt. |
-| Bare `tho` with terminal input and output | Ask for a question and show recent drafts and runs. Nothing starts. |
-| `tho "SEVERAL WORDS"` with terminal input and output | Save that question as a draft and continue from there. A single word is read as a command. |
-| `tho --review` with terminal input and output | Open the prompt, optionally with a quoted question, draft ID or proposal ID. New drafts request evaluator review. |
-| Any of these three draft invocations with a stream redirected | Print an error or usage on stderr and exit 2. Nothing is saved. |
+| `tho run … --out DIR` | Wait for the result. Interrupting the foreground client requests cancellation. |
+| `tho run … --out DIR --foreground` | The same foreground behavior. |
+| `tho run … --out DIR --detach` | Return the durable ID on acceptance. Add `--json` for the receipt with its deadline. |
+| `tho attach RUN_ID` | Observe until the run stops or the observer disconnects. Ctrl-C, hangup and a broken output pipe leave the run alone. |
+| `tho status RUN_ID --json` | Read one snapshot. |
 
-The question prompt uses the available space and falls back to plain text
-on unknown or dumb terminals, or when it cannot fit. Set `NO_COLOR` to a
-nonempty value for monochrome. `THO_UI=plain` only changes the welcome.
-It has no effect on whether `tho run` watches a run.
-
-When interactive `tho run` displays a final verdict, it exits 0 for a pass
-or rejection and 1 for an unresolved result. Detaching after acceptance
-exits 0. A successful `tho attach` also exits 0 for any verdict.
+Terminal, pipe and CI invocations follow the same rules. A successful
+command exits 0, a runtime failure exits 1 and a usage error exits 2.
+A verified rejection is a valid result. A foreground unresolved result
+exits 1. A successful observation exits 0 for any verdict.
+Help and results go to stdout. Diagnostics go to stderr.
 
 `--foreground` conflicts with `--detach` and `--json`. For `run`, JSON requires
 `--detach`. Ordinary foreground runs with supplied candidates are inspected
@@ -885,11 +726,12 @@ cargo test --locked --release --lib recover_go -- --ignored --nocapture
 
 ### Repeat the service checks
 
-The ordinary suite uses isolated service directories, real pseudo-terminals,
-controlled shell builtins and independent invocation logs. It covers lost
+The ordinary suite uses isolated service directories, controlled shell
+builtins, named pipes and independent invocation logs. It covers lost
 clients and replies, races, durable controls, daemon death during execution
-and the gap between bundle rename and acknowledgement. The existing
-`rustix` dependency supplies polling and the test-only pseudo-terminal APIs.
+and the gap between bundle rename and acknowledgement. The
+[parity check](examples/planning/test_parity.py) compares the release CLI
+on pseudo-terminals, redirected streams and closed or silent stdin.
 
 ```sh
 cargo test --locked --test managed -- --nocapture
@@ -897,7 +739,7 @@ cargo test --locked --lib interruptions::daemon -- --nocapture
 ```
 
 The opt-in checks cover the five-minute deadline across downtime, trusted
-Go resumption and the full two-terminal Go walkthrough. The last check
+Go resumption and the detached Go walkthrough. The last check
 waits for the production ten-minute idle interval. The Go wrapper counts
 calls separately from the journal. Ordered needs five, sorted needs three.
 The tests remove the source and private state before replaying each

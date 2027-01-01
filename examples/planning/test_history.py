@@ -35,7 +35,7 @@ class History(unittest.TestCase):
         for args in [
             ("draft-x",), ("draft-" + "A" * 32,), ("proposal-",), (ABSENT, "method"),
             (MISSING, "perspectives"), (MISSING, "request", "1"), (ABSENT, "request", "0"),
-            (MISSING, "raw", "1"), (MISSING, "plan", "--sha256", "0" * 64),
+            (MISSING, "qualification", "1"), (MISSING, "raw", "1"), (MISSING, "plan", "--sha256", "0" * 64),
             (MISSING, "evidence", "--sha256", "old"), ("--before", MISSING),
             (MISSING, "--before", ABSENT), ("--before", ABSENT, ABSENT),
         ]:
@@ -102,6 +102,31 @@ class History(unittest.TestCase):
         for text in ["Overwritten?", "Never accepted", "\x1b"]:
             self.assertNotIn(text, saved)
         self.assertEqual(self.snapshot(), before)
+
+    def test_a_changed_review_preference_requires_a_new_copy_preview_on_both_shelves(self):
+        lab = self.lab
+        project = lab.base / "tho.toml"
+        definition = "version = 1\nname = 'dedup'\nsource = '.'\n[campaigns]\n[evaluators]\n"
+        project.write_text(definition)
+        for shared, folder in [(True, lab.base / "research"), (False, lab.home / "investigations")]:
+            first = lab.open(question=QUESTION)
+            other = lab.open(saved=first.draft_id)
+            stale = first.call("copy", project=shared, name="old")
+            other.save_edit("toggle_review")
+            first.commit(stale, "revision changed", error=True)
+            self.assertFalse(folder.exists())
+            first.reload()
+            fresh = first.call("copy", project=shared, name="new")
+            self.assertIn("review_required = true", fresh)
+            self.assertEqual(Path(first.commit(fresh)), folder / "new.toml")
+            self.assertFalse((folder / "old.toml").exists())
+            self.assertEqual((folder / "new.toml").read_text(), fresh)
+            self.assertIn("Evaluator review requested", lab.history(first.draft_id))
+        self.assertEqual(project.read_text(), definition)
+        project.write_text("damaged")
+        fallback = first.call("copy", project=True, name="local")
+        self.assertEqual(Path(first.commit(fallback)), lab.project / "research" / "local.toml")
+        self.assertFalse((lab.base / "research" / "local.toml").exists())
 
     def test_first_draft_format_is_read_without_migration_or_repair(self):
         lab = self.lab

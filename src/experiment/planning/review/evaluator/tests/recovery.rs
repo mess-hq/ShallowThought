@@ -38,7 +38,7 @@ fn a_lost_owner_owes_an_account_and_its_late_reply_changes_nothing() {
     assert_eq!(review.unsettled(), Some(id.as_str()));
     let view = review.evaluator(None, Part::Summary);
     assert!(view.contains("Its result and cost are unknown"), "{view}");
-    assert!(view.contains("type A to account"), "{view}");
+    assert!(view.contains("account for the lost call"), "{view}");
     assert!(review.check_prepare().is_err());
 
     let timing = Timing {

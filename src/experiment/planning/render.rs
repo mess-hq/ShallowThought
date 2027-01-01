@@ -17,6 +17,13 @@ pub(super) use detail::proposal;
 
 const BOUNDARY: &str = "No experiment has run. Nothing has been approved.";
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     pub fn summary(&self) -> String {
         let input = &self.inputs;
@@ -57,15 +64,7 @@ impl Preview {
             lines.push(format!("Inventory SHA-256 {}", input.snapshot_sha256));
         }
 
-        lines.push("Type agents to change assignments before confirming.".into());
-
-        if !self.excerpts.is_empty() {
-            lines.push("[I] Inspect exact eligible files and text   [Enter] Cancel".into());
-        } else {
-            lines.push("[Enter] Cancel".into());
-        }
-
-        // The planning code is the only confirmation, so name it here.
+        // The grant retires any existing approval even on failure.
         if let Standing::Approved(receipt) = &self.standing {
             lines.push(format!(
                 "Granting this request retires {receipt}, even if the request fails."
@@ -111,14 +110,14 @@ impl History {
         }
 
         if draft.revision != i.revision {
-            lines.push(format!("Draft on screen · revision {}", draft.revision));
+            lines.push(format!("Saved draft · revision {}", draft.revision));
         }
 
         match self.record.answer() {
             Some(Answer::Proposal(_)) => {
                 if let Some(review) = &self.review {
                     lines.push(review.summary());
-                    lines.push(format!("Type review to open the plan · {}", i.id));
+                    lines.push(format!("Plan · tho history {}", i.id));
                 }
             }
             Some(Answer::Clarification { question, why }) => {
@@ -133,14 +132,17 @@ impl History {
         }
 
         lines.push(self.boundary().into());
-        lines.push("[V] View proposal and sources   [V N] View request N".into());
+        lines.push(format!(
+            "Request · tho history {} request {}",
+            i.draft_id, i.number
+        ));
 
         if self.cancellable().is_some() {
-            lines.push("[X] Cancel this request   [L] Reload".into());
+            lines.push("Cancellation is still possible. The owner continues independently.".into());
         }
 
         if self.unsettled().is_some() {
-            lines.push("[A] Record that you accounted for this call".into());
+            lines.push("An uncertain call requires accounting before more work.".into());
         }
 
         lines.join("\n")

@@ -856,26 +856,6 @@ fn idle_observer_grace_ends_after_the_last_watch_request() {
 }
 
 #[test]
-fn idle_observer_disappears_without_sending_a_goodbye() {
-    let f = fixture();
-    let mut daemon = f.configured("", &[SHORT_IDLE]);
-    let mut observer = f.client("tho").stdout(Stdio::piped()).spawn().unwrap();
-    let mut lines = BufReader::new(observer.stdout.take().unwrap()).lines();
-    assert!(lines.any(|line| line.unwrap().contains("to quit")));
-    beyond_idle(&mut daemon);
-    beyond_idle(&mut daemon);
-    assert!(observer.try_wait().unwrap().is_none());
-    kill(observer);
-    let start = Instant::now();
-    daemon.exited();
-    assert!(start.elapsed() >= Duration::from_millis(1800));
-    println!(
-        "idle after last observer SIGKILL {:?} including polling grace",
-        start.elapsed()
-    );
-}
-
-#[test]
 fn a_sleeping_pause_still_holds_the_slot_until_expiry() {
     let f = fixture();
     let mut daemon = f.configured("candidate", &[SHORT_IDLE]);

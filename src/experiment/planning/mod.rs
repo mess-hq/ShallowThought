@@ -216,11 +216,6 @@ impl Preview {
         })
     }
 
-    /// The approval that this request would retire on admission.
-    pub fn standing(&self) -> &Standing {
-        &self.standing
-    }
-
     pub fn grant(self) -> Result<Submission, Error> {
         Ok(Submission {
             grant: Grant {

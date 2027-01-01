@@ -141,7 +141,7 @@ fn proposed(initial: &Value, required: bool, earlier: Option<Lab>) -> Lab {
     lab
 }
 
-/// Same four selected excerpts as the release double in planning/terminal.py.
+/// Same four selected excerpts as the planning double in examples/planning/double.py.
 fn excerpts() -> tempfile::TempDir {
     let project = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
@@ -183,7 +183,7 @@ fn sweep_uses_the_saved_public_request_and_separate_private_assignment() {
         view.contains("Assigned     17 synthetic cases · reviewed catalog v1 · this submission")
     );
     assert!(view.contains("Requires a reviewed Linux ARM64 installation and fresh consent"));
-    assert!(view.contains("Type evaluator qualify"));
+    assert!(view.contains("Qualification requires a separate Linux ARM64 availability check"));
     assert!(!view.contains("256"));
     assert_eq!(view, saved.evaluator(Some(1), Part::Checks));
     assert!(saved.qualification(Some(&home.trust)).is_ok());

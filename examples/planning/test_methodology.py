@@ -26,17 +26,17 @@ def owner(lab):
         assert process.wait(timeout=10) == -signal.SIGKILL
 
 
-def request(window):
-    prompt = window.discuss("methodology")
+def request(client):
+    prompt = client.discuss("methodology")
     for marker in ("one read-only call", "without regenerating", "Cost unknown", "seconds maximum"):
         assert marker in prompt
     return prompt
 
 
-def confirm(window, verb="approve"):
-    window.reload()
-    prompt = window.decision(verb)
-    return window.commit(prompt)
+def confirm(client, verb="approve"):
+    client.reload()
+    prompt = client.decision(verb)
+    return client.commit(prompt)
 
 
 class Methodology(unittest.TestCase):
@@ -55,27 +55,27 @@ class Methodology(unittest.TestCase):
     def pending(self):
         lab = self.lab
         lab.mode("block-methodology")
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.grant(window.preview())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.grant(client.preview())
         record = lab.settled(draft)
         until(lambda: (lab.login / "3.process").exists())
-        window.close()
+        client.close()
         return record["inputs"]["id"], draft
 
-    def recover(self, window, proposal):
+    def recover(self, client, proposal):
         lab = self.lab
         starting = len(lab.calls())
         prior = events(lab, proposal)
         lab.mode("ok")
-        submit(window, request(window))
+        submit(client, request(client))
         history = settled(lab, proposal, len(prior) + 2)
         self.assertEqual(len(lab.calls()), starting + 1)
         self.assertEqual(lab.calls()[-1]["role"], "methodology")
         self.assertEqual(history[:-2], prior)
         ref = assessment(history, len(prior), None, "supported")
-        window.reload("Ready for your decision")
-        window.view("method", ref["sha256"])
+        client.reload("Ready for your decision")
+        client.view("method", ref["sha256"])
         return ref
 
     def test_sweep_cause_then_feasibility(self):
@@ -93,27 +93,27 @@ class Methodology(unittest.TestCase):
 
     def test_without_files_a_counterexample_and_a_passing_input_differ(self):
         lab = self.lab
-        window = lab.open()
-        draft = window.create("Does reversing a list always preserve its first item?")
-        grant = window.preview(inventory=False)
+        client = lab.open()
+        draft = client.create("Does reversing a list always preserve its first item?")
+        grant = client.preview(inventory=False)
         self.assertIn("up to 2 calls", grant)
-        window.grant(grant)
+        client.grant(grant)
         record = lab.assessed(draft)
         proposal = record["inputs"]["id"]
         self.assertFalse(record["selected"])
         self.assertFalse(events(lab, proposal)[0]["stamp"]["source"]["review_required"])
-        window.reload("Proposal ")
-        window.reload("One passing input cannot establish")
-        window.view("method", "Blocker · plan.stop")
-        window.decision("approve", error=True)
+        client.reload("Proposal ")
+        client.reload("One passing input cannot establish")
+        client.view("method", "Blocker · plan.stop")
+        client.decision("approve", error=True)
         self.assertEqual(len(lab.calls()), 2)
         words = "Apply the suggested correction."
-        submit(window, preview(window, "change", words))
+        submit(client, preview(client, "change", words))
         history = settled(lab, proposal, 6)
         ref = assessment(history, 4, history[2]["entry"]["intent"], "supported")
-        window.reload("Ready for your decision")
-        window.view("method", "single verified counterexample")
-        confirm(window)
+        client.reload("Ready for your decision")
+        client.view("method", "single verified counterexample")
+        confirm(client)
         action = events(lab, proposal)[-1]["entry"]["decision"]["action"]["approve"]
         self.assertEqual(action, {
             "assessment": ref, "review_flag": False, "evaluator_review_required": False,
@@ -130,26 +130,26 @@ class Methodology(unittest.TestCase):
     def test_clarification_is_a_valid_verdict_and_cannot_be_resampled(self):
         lab = self.lab
         lab.mode("method-missing")
-        window, record = planned(lab)
+        client, record = planned(lab)
         proposal = record["inputs"]["id"]
         history = events(lab, proposal)
         assessment(history, 0, record, "clarification")
-        window.reload("Which sampling modes are permitted?")
-        window.decision("approve", "researcher decision is missing", error=True)
-        window.discuss("methodology", error=True)
+        client.reload("Which sampling modes are permitted?")
+        client.decision("approve", "researcher decision is missing", error=True)
+        client.discuss("methodology", error=True)
         lab.mode("no-op")
-        submit(window, preview(window, "change", CHANGE))
+        submit(client, preview(client, "change", CHANGE))
         unchanged = settled(lab, proposal, 4)
         self.assertEqual(unchanged[:2], history)
         self.assertNotIn("assessment_sha256", unchanged[-1]["entry"]["completion"])
-        window.reload("no change")
-        window.discuss("methodology", error=True)
+        client.reload("no change")
+        client.discuss("methodology", error=True)
         self.assertEqual(len(lab.calls()), 4)
         lab.mode("ok")
-        submit(window, preview(window, "change", CHANGE))
+        submit(client, preview(client, "change", CHANGE))
         history = settled(lab, proposal, 8)
         assessment(history, 6, history[4]["entry"]["intent"], "supported")
-        window.reload("Plan v2 · Methodology reviewed")
+        client.reload("Plan v2 · Methodology reviewed")
         self.assertEqual(lab.calls()[-2]["methodology"]["outcome"], "clarification")
         self.assertEqual(lab.calls()[-1]["corrections"], [CHANGE])
         self.assertEqual(len(lab.calls()), 6)
@@ -157,7 +157,7 @@ class Methodology(unittest.TestCase):
     def test_invalid_verdicts_require_separate_review_only_grants(self):
         lab = self.lab
         lab.mode("method-target")
-        window, record = planned(lab)
+        client, record = planned(lab)
         proposal = record["inputs"]["id"]
         for i, mode in enumerate((
             "method-target", "method-constraint", "method-bad-quote", "method-contradiction",
@@ -165,7 +165,7 @@ class Methodology(unittest.TestCase):
         ), 1):
             if i > 1:
                 lab.mode(mode)
-                submit(window, request(window))
+                submit(client, request(client))
             history = settled(lab, proposal, 2 * i)
             done = history[-1]["entry"]["completion"]
             oversized = mode == "method-oversize"
@@ -173,19 +173,19 @@ class Methodology(unittest.TestCase):
             self.assertNotIn("assessment_sha256", done)
             self.assertEqual(len(lab.calls()), 2 + i)
             self.assertEqual(lab.calls()[2], lab.calls()[-1])
-            window.reload("reply too large" if oversized else "invalid reply")
-            window.decision("approve", "Methodology review incomplete", error=True)
-            window.view("plan", "Collect user and kernel stacks")
+            client.reload("reply too large" if oversized else "invalid reply")
+            client.decision("approve", "Methodology review incomplete", error=True)
+            client.view("plan", "Collect user and kernel stacks")
         lab.mode("method-source")
-        submit(window, request(window))
+        submit(client, request(client))
         history = settled(lab, proposal, 14)
         ref = assessment(history, 12, None, "supported")
-        window.reload("Ready for your decision")
-        window.view("method", "Duration::from_micros(50)")
-        confirm(window)
-        confirm(window, "withdraw")
-        window.discuss("methodology", error=True)
-        confirm(window)
+        client.reload("Ready for your decision")
+        client.view("method", "Duration::from_micros(50)")
+        confirm(client)
+        confirm(client, "withdraw")
+        client.discuss("methodology", error=True)
+        confirm(client)
         for e in events(lab, proposal)[14::2]:
             self.assertEqual(e["entry"]["decision"]["action"]["approve"]["assessment"], ref)
         self.assertEqual(len(lab.calls()), 9)
@@ -194,28 +194,28 @@ class Methodology(unittest.TestCase):
     def test_pending_detach_cancel_and_stale_review_only_grants(self):
         lab = self.lab
         proposal, _ = self.pending()
-        window = self.open(proposal)
-        self.assertIn("pending", window.transcript)
-        self.assertNotIn("   approve", window.transcript)
+        client = self.open(proposal)
+        self.assertIn("pending", client.transcript)
+        self.assertNotIn("   approve", client.transcript)
         self.assertNotEqual(lab.daemon("stop").returncode, 0)
-        window.decision("approve", "Methodology review incomplete", error=True)
-        window.discuss("methodology", error=True)
-        window.cancel()
+        client.decision("approve", "Methodology review incomplete", error=True)
+        client.discuss("methodology", error=True)
+        client.cancel()
         history = settled(lab, proposal, 3)
         self.assertEqual(history[2]["entry"]["completion"]["result"]["status"], "cancelled")
-        window.reload("cancelled")
-        prompt = request(window)
-        inspect = window.inspect("Exact Codex stdin")
+        client.reload("cancelled")
+        prompt = request(client)
+        inspect = client.inspect("Exact Codex stdin")
         self.assertNotEqual(prompt.handle, inspect.handle)
-        window.commit(prompt, error=True)
-        settings = request(window)
+        client.commit(prompt, error=True)
+        settings = request(client)
         lab.configure(30)
-        window.commit(settings, "settings or preview changed", error=True)
+        client.commit(settings, "settings or preview changed", error=True)
         self.assertEqual(len(lab.calls()), 3)
-        stale = request(window)
+        stale = request(client)
         other = self.open(proposal)
         self.recover(other, proposal)
-        window.commit(stale, "changed. Reload", error=True)
+        client.commit(stale, "changed. Reload", error=True)
         self.assertEqual(len(lab.calls()), 4)
         self.assertEqual(lab.calls()[2], lab.calls()[3])
 
@@ -223,9 +223,9 @@ class Methodology(unittest.TestCase):
         lab = self.lab
         lab.configure(2)
         lab.mode("block-methodology")
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.grant(window.preview())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.grant(client.preview())
         record = lab.assessed(draft)
         proposal = record["inputs"]["id"]
         intent, completion = events(lab, proposal)
@@ -240,9 +240,9 @@ class Methodology(unittest.TestCase):
     def test_changed_settings_between_phases_do_not_expand_the_grant(self):
         lab = self.lab
         lab.mode("block-propose")
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.grant(window.preview())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.grant(client.preview())
         until(lambda: (lab.login / "2.process").exists())
         lab.configure(60)
         (lab.login / "release").touch()
@@ -275,9 +275,9 @@ class Methodology(unittest.TestCase):
 
     def test_restart_between_saving_the_replacement_and_reviewer_intent(self):
         lab = self.lab
-        window, record = planned(lab)
+        client, record = planned(lab)
         proposal = record["inputs"]["id"]
-        window.reload("Ready for your decision")
+        client.reload("Ready for your decision")
         lab.stop()
         # Stop just the next intent from committing in this disposable DB.
         # The owner can still save the complete replacement and its digest.
@@ -288,7 +288,7 @@ class Methodology(unittest.TestCase):
                 BEGIN SELECT RAISE(ABORT, 'offline checkpoint'); END
             """)
         with owner(lab):
-            submit(window, preview(window, "change", CHANGE))
+            submit(client, preview(client, "change", CHANGE))
             before = settled(lab, proposal, 4)
             v2 = before[3]["entry"]["completion"]["revision_sha256"]
             self.assertTrue(v2)
@@ -331,12 +331,12 @@ class Methodology(unittest.TestCase):
         lab.profiles()
         lab.mode("block-check-1")
         with owner(lab):
-            window = lab.open()
-            draft = window.create(QUESTION)
-            window.grant(window.preview())
+            client = lab.open()
+            draft = client.create(QUESTION)
+            client.grant(client.preview())
             proposal = lab.settled(draft)["inputs"]["id"]
             until(lambda: (lab.login / "1.auth").exists())
-            window.close()
+            client.close()
         back = self.open(proposal)
         self.assertIn("Do not retry", back.transcript)
         back.discuss("methodology", error=True)
@@ -369,24 +369,24 @@ class Methodology(unittest.TestCase):
             db.execute("INSERT INTO review_events VALUES(?,1,?,?,NULL)", (proposal, sha(receipt), receipt))
             db.execute("INSERT INTO review_heads VALUES(?,?,1,?,NULL)", (proposal, draft, sha(receipt)))
             db.execute("PRAGMA user_version=4")
-        window = self.open(proposal)
-        self.assertIn("legacy approval without methodology review", window.transcript)
-        window.view("review", sha(receipt))
-        window.discuss("methodology", error=True)
-        self.assertIn("withdraw the approval", window.discuss("change", CHANGE, error=True))
-        self.assertIn("no methodology review", window.call("prepare", error=True))
-        window.decision("approve", error=True)
+        client = self.open(proposal)
+        self.assertIn("legacy approval without methodology review", client.transcript)
+        client.view("review", sha(receipt))
+        client.discuss("methodology", error=True)
+        self.assertIn("withdraw the approval", client.discuss("change", CHANGE, error=True))
+        self.assertIn("no methodology review", client.call("prepare", error=True))
+        client.decision("approve", error=True)
         with lab.connection() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (4,))
         self.assertEqual(lab.calls(), [])
         self.assertFalse((lab.home / "daemon.sock").exists())
-        confirm(window, "withdraw")
-        window.decision("approve", "Methodology review incomplete", error=True)
-        submit(window, request(window))
+        confirm(client, "withdraw")
+        client.decision("approve", "Methodology review incomplete", error=True)
+        submit(client, request(client))
         history = settled(lab, proposal, 4, legacy=1)
         ref = assessment(history, 2, None, "supported")
-        window.reload("approval withdrawn")
-        confirm(window)
+        client.reload("approval withdrawn")
+        confirm(client)
         result = events(lab, proposal, legacy=1)
         self.assertEqual(canonical(result[0]), receipt)
         self.assertEqual(result[-1]["stamp"]["plan_sha256"], result[0]["stamp"]["plan_sha256"])
@@ -397,10 +397,10 @@ class Methodology(unittest.TestCase):
 
     def test_swapped_assessment_cannot_back_a_pending_approval(self):
         lab = self.lab
-        window, first = planned(lab)
+        client, first = planned(lab)
         proposal = first["inputs"]["id"]
-        window.reload("Ready for your decision")
-        previewed = window.decision("approve")
+        client.reload("Ready for your decision")
+        previewed = client.decision("approve")
         _, second = planned(lab)
         older = events(lab, proposal)[1]
         newer = events(lab, second["inputs"]["id"])[1]
@@ -412,7 +412,7 @@ class Methodology(unittest.TestCase):
             db.execute("UPDATE review_events SET body=?,sha256=? WHERE proposal=? AND number=2",
                        (altered, sha(altered), proposal))
             db.execute("UPDATE review_heads SET sha256=? WHERE proposal=?", (sha(altered), proposal))
-        window.commit(previewed, error=True)
+        client.commit(previewed, error=True)
         damaged = self.open(proposal)
         self.assertIn("damaged review history", damaged.transcript)
         damaged.decision("approve", error=True)

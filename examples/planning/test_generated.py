@@ -22,13 +22,13 @@ def reply(attempt):
     return json.loads(attempt["completion"]["message"]["Ok"])["answer"]
 
 
-def blind(window):
+def blind(client):
     label = "Private blind input · local projection only"
-    return quoted(window.view("blind", label), label)
+    return quoted(client.view("blind", label), label)
 
 
-def pair_prompt(window):
-    return window.checks("2 model calls")
+def pair_prompt(client):
+    return client.checks("2 model calls")
 
 
 class Case(unittest.TestCase):
@@ -43,10 +43,10 @@ class Case(unittest.TestCase):
                                     'methodology_reviewer = "codex-sol"')
             return text.replace("max_parallel = 2", f"max_parallel = {parallel}")
         lab.pooled(settings)
-        window, self.proposal = approve(lab)
+        client, self.proposal = approve(lab)
         self.offset = len(lab.calls())
         self.logins = len(lab.checks())
-        return window
+        return client
 
     def intact(self, lab):
         (lab.login / "release").touch()
@@ -56,10 +56,10 @@ class Case(unittest.TestCase):
         inert(lab)
 
     def designed(self, parallel=2, shared=False):
-        window = self.fresh(parallel, shared)
-        self.designer = design(window, self.proposal)
+        client = self.fresh(parallel, shared)
+        self.designer = design(client, self.proposal)
         self.assertEqual(self.spent(), (1, 0))
-        return window
+        return client
 
     def spent(self):
         return len(self.lab.calls()) - self.offset, len(self.lab.checks()) - self.logins
@@ -76,10 +76,10 @@ class Case(unittest.TestCase):
     def controls(self, pair):
         return json.loads(reply(pair["products"]["second"])["suite"])["cases"]
 
-    def retry(self, window, number=3):
-        prompt = window.checks("Fresh consent for the missing role only")
+    def retry(self, client, number=3):
+        prompt = client.checks("Fresh consent for the missing role only")
         self.assertIn("1 model call", prompt)
-        grant(window, prompt)
+        grant(client, prompt)
         return self.saved(number)
 
 
@@ -102,19 +102,19 @@ class Separation(Case):
                 self.assertIn(line, lines)
 
     def run_variant(self, mode):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.mode(mode)
-        pair = author(window, self.proposal)
+        pair = author(client, self.proposal)
         self.assertTrue(pair["draft"] and pair["products"]["proposed"])
         self.assertEqual(self.spent(), (3, 1))
         self.assertIsNone(pair["stop"])
-        self.assertIn("proposed answers as received", window.view("controls"))
-        result = window.checks("4 proposed · independent validation pending")
+        self.assertIn("proposed answers as received", client.view("controls"))
+        result = client.checks("4 proposed · independent validation pending")
         self.assertIn("Qualification unavailable", result)
         self.assertNotIn("verdict", result)
         private = pair["products"]["proposed"]
-        public = blind(window)
+        public = blind(client)
         self.assertEqual(set(public), {"version", "requirements", "public_contract", "records"})
         self.assertEqual(len(public["requirements"]), 4)
         self.assertEqual(set(public["records"]), {f"record-{n:02}" for n in range(1, 5)})
@@ -131,7 +131,7 @@ class Separation(Case):
         for raw, schema in wire.values():
             for marker in (b"CONTROL_ONLY", b"SOURCE_ONLY", b"OTHER_PRIVATE", b"7,7,9"):
                 self.assertNotIn(marker, raw + schema)
-        window.close()
+        client.close()
         lab.stop()
         return wire, cases, pair["draft"]["source_sha256"], canonical(public)
 
@@ -163,10 +163,10 @@ class Separation(Case):
 
     def test_designer_renames_reach_both_assignments_without_a_rebuild(self):
         for mode, field, check in (("ok", "ids", "sequence"), ("rename", "private_ids_marker", "preserved")):
-            window = self.fresh()
+            client = self.fresh()
             self.lab.mode(mode)
-            frozen = design(window, self.proposal)["products"]["contract"]["files"]
-            pair = author(window, self.proposal)
+            frozen = design(client, self.proposal)["products"]["contract"]["files"]
+            pair = author(client, self.proposal)
             wire = captures(self.lab, self.offset)
             for role in ROLES[1:]:
                 self.assertEqual(json.loads(wire[role][0])["public_contract"], frozen)
@@ -183,28 +183,28 @@ class Separation(Case):
                 for role in ROLES[1:]:
                     self.assertNotEqual(first[role][0], wire[role][0])
                     self.assertEqual(first[role][1], wire[role][1])
-            window.close()
+            client.close()
             self.lab.stop()
 
     def test_same_profile_distinct_sessions_and_no_material_in_export(self):
-        window = self.designed(shared=True)
-        prompt = pair_prompt(window)
+        client = self.designed(shared=True)
+        prompt = pair_prompt(client)
         self.assertIn("Shared model", prompt)
         self.assertIn("correlated mistakes", prompt)
-        grant(window, prompt)
+        grant(client, prompt)
         self.saved()
         self.assertEqual(self.spent(), (3, 0))
         captures(self.lab, self.offset)
         self.assertEqual(self.lab.recipients()[-3:], [["codex", SOL]] * 3)
-        window.view("source", "SOURCE_ONLY")
-        window.view("controls", "CONTROL_ONLY")
-        for view in (window.reload(), window.view("plan"), window.view("review"),
-                     window.view("preparations"), window.view("preparations", number=2),
-                     window.view("checks"), window.checks()):
+        client.view("source", "SOURCE_ONLY")
+        client.view("controls", "CONTROL_ONLY")
+        for view in (client.reload(), client.view("plan"), client.view("review"),
+                     client.view("preparations"), client.view("preparations", number=2),
+                     client.view("checks"), client.checks()):
             self.assertNotIn("CONTROL_ONLY", view)
             self.assertNotIn("SOURCE_ONLY", view)
-        window.reload()
-        path, saved = save(window, "m", "page-order")
+        client.reload()
+        path, saved = save(client, "personal", "page-order")
         self.assertEqual(saved["question"], QUESTION)
         for marker in ("CONTROL_ONLY", "SOURCE_ONLY", "7,7,9", "public_contract",
                        "contract_designer", "record-01", "preserves every original ID"):
@@ -213,11 +213,11 @@ class Separation(Case):
 
     def test_both_completion_orders_and_serial_delivery_have_identical_inputs(self):
         for parallel, first in ((2, SOL), (2, FABLE), (1, SOL)):
-            window = self.designed(parallel)
+            client = self.designed(parallel)
             lab = self.lab
             lab.mode("block-evaluator", SOL)
             lab.mode("block-control_author", FABLE)
-            grant(window, pair_prompt(window))
+            grant(client, pair_prompt(client))
             lab.ready(SOL)
             if parallel == 2:
                 lab.ready(FABLE)
@@ -239,47 +239,47 @@ class Separation(Case):
             self.assertEqual(pair["inputs"]["generated"]["parallel"], parallel)
             self.assertEqual(pair["deadline_ms"] - pair["accepted_ms"], 300000)
             self.assertEqual(self.spent(), (3, 1))
-            sample = captures(lab, self.offset), canonical(blind(window)), pair["draft"]["source_sha256"]
+            sample = captures(lab, self.offset), canonical(blind(client)), pair["draft"]["source_sha256"]
             if parallel == 2 and first == SOL:
                 baseline = sample
             else:
                 self.assertEqual(baseline, sample)
-            window.close()
+            client.close()
             lab.stop()
 
 
 class Consent(Case):
     def test_cancel_eof_and_inspection_use_no_calls_at_either_gate(self):
-        window = self.fresh()
+        client = self.fresh()
         for expected in (0, 1):
             if expected:
-                design(window, self.proposal)
-            prompt = window.checks("Prepare checks ·")
-            after = window.inspect("Exact stdin")
+                design(client, self.proposal)
+            prompt = client.checks("Prepare checks ·")
+            after = client.inspect("Exact stdin")
             self.assertNotEqual(after.handle, prompt.handle)
-            window.commit(prompt, error=True)
-            window.checks("Prepare checks ·")
-            window.discard()
-            window.checks("Prepare checks ·")
-            window.close()
+            client.commit(prompt, error=True)
+            client.checks("Prepare checks ·")
+            client.discard()
+            client.checks("Prepare checks ·")
+            client.close()
             self.assertEqual(len(self.rows()), expected)
             self.assertEqual(self.spent(), (expected, 0))
-            window = self.reopen()
+            client = self.reopen()
         before = self.rows()
-        window.view("contract", "Generated public contract")
-        prompt = pair_prompt(window)
-        choose(window, "reviewer", "codex-astra")
-        changed = window.checks("2 model calls")
+        client.view("contract", "Generated public contract")
+        prompt = pair_prompt(client)
+        choose(client, "reviewer", "codex-astra")
+        changed = client.checks("2 model calls")
         self.assertNotEqual(prompt.handle, changed.handle)
         self.assertIn("codex-astra", changed)
-        window.commit(prompt, error=True)
+        client.commit(prompt, error=True)
         self.assertEqual(before, self.rows())
         self.assertEqual(self.spent(), (1, 0))
 
     def test_changed_contract_and_replaced_approval_invalidate_pending_previews(self):
-        window = self.designed()
+        client = self.designed()
         other = self.reopen()
-        first = pair_prompt(window)
+        first = pair_prompt(client)
         other.checks("Contract designer", redesign=True)
         other.discard()
         self.assertEqual(len(self.rows()), 1)
@@ -288,35 +288,35 @@ class Consent(Case):
         changed = self.saved()
         self.assertNotEqual(self.designer["products"]["contract"]["files"],
                             changed["products"]["contract"]["files"])
-        window.commit(first, "another evaluator preparation was saved", error=True)
-        window.view("contract", "sequence", number=1)
-        window.view("contract", "preserved")
-        later = pair_prompt(window)
+        client.commit(first, "another evaluator preparation was saved", error=True)
+        client.view("contract", "sequence", number=1)
+        client.view("contract", "preserved")
+        later = pair_prompt(client)
         confirm(other, "withdraw")
         confirm(other)
-        window.commit(later, error=True)
-        window.view("checks", "Historical")
-        window.checks("Prepare checks · Contract designer")
-        window.discard()
+        client.commit(later, error=True)
+        client.view("checks", "Historical")
+        client.checks("Prepare checks · Contract designer")
+        client.discard()
         self.assertEqual(len(self.rows()), 2)
         self.assertEqual(self.spent(), (2, 0))
 
     def test_invalid_and_unsupported_design_leave_authors_unspent(self):
-        window = self.fresh()
+        client = self.fresh()
         for n, (mode, reason) in enumerate([
             ("unable-contract_designer", "Which snapshot is authoritative?"),
             ("gap", "has no check or collector duty"),
             ("cycle", "cyclic check dependency"),
         ], 1):
             self.lab.mode(mode)
-            grant(window, window.checks("Prepare checks · Contract designer"))
+            grant(client, client.checks("Prepare checks · Contract designer"))
             refused = self.saved(n)
             self.assertIsNone(refused["products"]["contract"])
             self.assertIsNone(refused["products"]["second"])
             self.assertTrue(refused["products"]["receipts"][0])
             self.assertIsNone(refused["products"]["receipts"][1])
-            summary = window.view("checks", "unable to complete" if n == 1 else reason)
-            private = window.view("contract", "Designer reply as received")
+            summary = client.view("checks", "unable to complete" if n == 1 else reason)
+            private = client.view("contract", "Designer reply as received")
             if n == 1:
                 self.assertNotIn(reason, summary)
                 self.assertIn(reason, private)
@@ -324,29 +324,29 @@ class Consent(Case):
             self.assertEqual([r["role"] for r in self.lab.calls()[self.offset:]], [ROLES[0]] * n)
 
     def test_two_author_grants_compete_for_one_reservation_and_share_the_slot(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         rival, plan = planned(lab)
         rival.reload("Ready for your decision")
         self.offset, self.logins = len(lab.calls()), len(lab.checks())
-        first = pair_prompt(window)
+        first = pair_prompt(client)
         lab.hold(ASTRA)
         prompt = round_preview(rival, "codex-astra")
         rival.commit(prompt)
         lab.ready(ASTRA)
-        window.commit(first, "holds the execution slot", error=True)
+        client.commit(first, "holds the execution slot", error=True)
         self.assertEqual(len(self.rows()), 1)
         lab.release(ASTRA)
         round_finished(lab, plan["inputs"]["id"])
         rival.reload("1 of 1 reply")
         self.assertEqual(self.spent(), (1, 0))
         other = self.reopen()
-        prompts = [pair_prompt(w) for w in (window, other)]
+        prompts = [pair_prompt(w) for w in (client, other)]
         lab.mode("block-evaluator", SOL)
         lab.mode("block-control_author", FABLE)
-        for w, prompt in zip((window, other), prompts, strict=True):
+        for w, prompt in zip((client, other), prompts, strict=True):
             w.submit(prompt)
-        self.assertEqual(sum(w.receive(error=None).startswith("prepare-") for w in (window, other)), 1)
+        self.assertEqual(sum(w.receive(error=None).startswith("prepare-") for w in (client, other)), 1)
         lab.ready(SOL, FABLE)
         self.assertEqual(len(self.rows()), 2)
         blocked = round_preview(rival, "codex-astra")
@@ -364,22 +364,22 @@ class Retry(Case):
             ("evaluator", "fail-evaluator", SOL, "planner", "claude-fable", 2),
         ):
             with self.subTest(role=role):
-                window = self.designed()
+                client = self.designed()
                 lab = self.lab
                 lab.mode(mode, failed)
-                pair = author(window, self.proposal)
+                pair = author(client, self.proposal)
                 wire = captures(lab, self.offset)
-                original = window.checks("Fresh consent for the missing role only")
+                original = client.checks("Fresh consent for the missing role only")
                 self.assertNotIn("Shared model", original)
-                choose(window, seat, replacement)
-                updated = window.checks("Fresh consent for the missing role only")
+                choose(client, seat, replacement)
+                updated = client.checks("Fresh consent for the missing role only")
                 self.assertNotEqual(original.handle, updated.handle)
                 self.assertIn("Shared model", updated)
                 self.assertIn("1 model call", updated)
-                inspected = window.inspect("correlated mistakes")
+                inspected = client.inspect("correlated mistakes")
                 self.assertNotEqual(updated.handle, inspected.handle)
                 self.assertEqual(self.spent(), (3, 1))
-                grant(window, inspected)
+                grant(client, inspected)
                 result = self.saved(3)
                 self.assertTrue(result["draft"] or result["products"]["proposed"])
                 self.assertEqual(self.spent(), (4, checks))
@@ -387,37 +387,37 @@ class Retry(Case):
                 self.assertEqual(wire[role], tuple(
                     (lab.login / f"{self.offset+4}.{s}").read_bytes()
                     for s in ("stdin", "schema-bytes")))
-                window.view("checks", "4 proposed")
-                window.view("preparations", "Shared model", number=3)
-                window.close()
+                client.view("checks", "4 proposed")
+                client.view("preparations", "Shared model", number=3)
+                client.close()
                 lab.stop()
 
     def test_refused_controls_keep_the_draft_and_retry_only_the_missing_role(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.mode("bad-type", FABLE)
-        pair = author(window, self.proposal)
+        pair = author(client, self.proposal)
         wire = captures(lab, self.offset)
         self.assertTrue(pair["draft"])
         self.assertIsNone(pair["products"]["proposed"])
         self.assertEqual(len(self.controls(pair)), 4)
-        window.view("checks", "only the missing control author")
-        window.view("controls", "mistyped observation field")
-        window.call("prepare", "already has an evaluator draft", error=True)
-        window.checks("no counted author work", redesign=True, error=True)
+        client.view("checks", "Only the missing control author")
+        client.view("controls", "mistyped observation field")
+        client.call("prepare", "already has an evaluator draft", error=True)
+        client.checks("no counted author work", redesign=True, error=True)
         lab.mode("oversize-cases", FABLE)
-        oversized = self.retry(window)
+        oversized = self.retry(client)
         self.assertEqual(oversized["attempt"]["completion"]["validation"], "oversized")
         self.assertGreater(len(oversized["attempt"]["completion"]["message"]["Ok"]), 32768)
         self.assertIsNone(oversized["products"]["proposed"])
-        prompt = window.checks("Control author only")
-        choose(window, "reviewer", "codex-astra")
-        changed = window.checks("Fresh consent for the missing role only")
+        prompt = client.checks("Control author only")
+        choose(client, "reviewer", "codex-astra")
+        changed = client.checks("Fresh consent for the missing role only")
         self.assertNotEqual(prompt.handle, changed.handle)
         self.assertIn("codex-astra", changed)
-        window.commit(prompt, error=True)
+        client.commit(prompt, error=True)
         self.assertEqual(self.spent(), (4, 2))
-        result = self.retry(window, 4)
+        result = self.retry(client, 4)
         self.assertTrue(result["products"]["proposed"])
         self.assertEqual(lab.recipients()[-1], ["codex", ASTRA])
         self.assertEqual(self.spent(), (5, 2))
@@ -427,49 +427,49 @@ class Retry(Case):
                                    for s in ("stdin", "schema-bytes")))
         self.assertEqual(pair, self.rows()[1][1])
         self.assertEqual(sum(r["draft"] is not None for _, r in self.rows()), 1)
-        window.checks("4 proposed")
-        window.view("controls", "mistyped observation field", number=2)
-        source = shown_source(window.view("source", "SOURCE_ONLY"))
+        client.checks("4 proposed")
+        client.view("controls", "mistyped observation field", number=2)
+        source = shown_source(client.view("source", "SOURCE_ONLY"))
         self.assertEqual(pair["draft"]["source_sha256"], sha(source.encode()))
         self.assertEqual(self.spent(), (5, 2))
 
     def test_failed_evaluator_retains_controls_and_needs_no_control_runtime_on_retry(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.mode("fail-evaluator", SOL)
-        pair = author(window, self.proposal)
+        pair = author(client, self.proposal)
         self.assertIsNone(pair["draft"])
         self.assertTrue(pair["products"]["proposed"])
-        before = blind(window)
-        window.checks("no counted author work", redesign=True, error=True)
-        window.call("prepare", "only the missing author", error=True)
-        window.view("checks", "only the missing evaluator author")
+        before = blind(client)
+        client.checks("no counted author work", redesign=True, error=True)
+        client.call("prepare", "only the missing author", error=True)
+        client.view("checks", "Only the missing evaluator author")
         lab.mode("ok", SOL)
         (lab.bin / "claude").unlink()
-        result = self.retry(window)
+        result = self.retry(client)
         self.assertTrue(result["draft"])
         self.assertEqual(result["inputs"]["stdin_sha256"], pair["inputs"]["stdin_sha256"])
         self.assertEqual(self.spent(), (4, 1))
-        self.assertEqual(before, blind(window))
+        self.assertEqual(before, blind(client))
         self.assertEqual(pair, self.rows()[1][1])
-        window.checks("independent validation pending")
+        client.checks("independent validation pending")
         self.assertEqual(self.spent(), (4, 1))
 
     def test_failed_login_and_refusal_each_need_one_fresh_grant(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.mode(f"deny-check-{self.logins+1}")
         lab.mode("unable-evaluator", SOL)
-        pair = author(window, self.proposal)
+        pair = author(client, self.proposal)
         self.assertIsNone(pair["products"]["second"]["sent_ms"])
         self.assertIsNone(pair["draft"])
         self.assertEqual(self.spent(), (2, 1))
-        status = window.view("checks", "no prompt sent")
+        status = client.view("checks", "no prompt sent")
         self.assertIn("2 authoring calls · 0 builds · 0 trials", status)
         lab.mode("ok", SOL)
-        self.assertTrue(self.retry(window)["draft"])
+        self.assertTrue(self.retry(client)["draft"])
         self.assertEqual(self.spent(), (3, 1))
-        self.assertTrue(self.retry(window, 4)["products"]["proposed"])
+        self.assertTrue(self.retry(client, 4)["products"]["proposed"])
         self.assertEqual(self.spent(), (4, 2))
         self.assertEqual([r["role"] for r in lab.calls()[self.offset:]],
                          ["contract_designer", "evaluator", "evaluator", "control_author"])
@@ -477,22 +477,22 @@ class Retry(Case):
 
 class Recovery(Case):
     def test_failed_cancel_checkpoint_closes_the_queue_but_keeps_the_receipt(self):
-        window = self.designed(1)
+        client = self.designed(1)
         lab = self.lab
         owner_before = lab.daemon("status").stdout
         lab.mode("block-evaluator", SOL)
-        grant(window, pair_prompt(window))
+        grant(client, pair_prompt(client))
         lab.ready(SOL)
-        window.reload("Evaluator · pending")
+        client.reload("Evaluator · pending")
         with lab.connection() as db:
             db.execute("""
                 CREATE TRIGGER reject_cancel BEFORE UPDATE ON preparations
                 WHEN json_extract(CAST(NEW.body AS TEXT), '$.stop') = 'cancelled'
                 BEGIN SELECT RAISE(ABORT, 'offline cancellation checkpoint'); END
             """)
-        request = window.call("outstanding", lost=False)
+        request = client.call("outstanding", lost=False)
         self.assertTrue(request)
-        window.call("cancel", "offline cancellation checkpoint", request=request, error=True)
+        client.call("cancel", "offline cancellation checkpoint", request=request, error=True)
         with lab.connection() as db:
             db.execute("DROP TRIGGER reject_cancel")
         lab.release(SOL)
@@ -500,19 +500,19 @@ class Recovery(Case):
         self.assertEqual(interrupted["stop"], "interrupted")
         self.assertIsNotNone(interrupted["draft"])
         self.assertIsNone(interrupted["products"]["second"])
-        window.checks("Control author only")
-        window.discard()
+        client.checks("Control author only")
+        client.discard()
         self.assertEqual(self.spent(), (2, 0))
         self.assertEqual(lab.daemon("status").stdout, owner_before)
 
     def test_failed_send_checkpoint_releases_the_serial_slot_without_restart(self):
-        window = self.designed(1)
+        client = self.designed(1)
         lab = self.lab
         owner_before = lab.daemon("status").stdout
         self.assertIn("daemon ready", owner_before)
-        pair_prompt(window)
-        choose(window, "planner", "claude-fable")
-        preview = window.checks("2 model calls")
+        pair_prompt(client)
+        choose(client, "planner", "claude-fable")
+        preview = client.checks("2 model calls")
         # A successful prompt-free check is followed by a failed send
         # transaction. Recording the unsent launch failure still works.
         with lab.connection() as db:
@@ -522,7 +522,7 @@ class Recovery(Case):
                  AND json_type(CAST(NEW.body AS TEXT), '$.attempt.sent_ms') = 'integer'
                 BEGIN SELECT RAISE(ABORT, 'offline send checkpoint'); END
             """)
-        grant(window, preview)
+        grant(client, preview)
         until(lambda: (self.rows()[1][1]["attempt"] or {}).get("completion"))
         with lab.connection() as db:
             db.execute("DROP TRIGGER reject_send")
@@ -534,9 +534,9 @@ class Recovery(Case):
         self.assertEqual(completion["message"], {"Err": "launch"})
         self.assertIsNone(interrupted["products"]["second"])
         self.assertEqual(self.spent(), (1, 1))
-        window.view("checks", "only the missing evaluator author")
-        window.checks("Evaluator author only")
-        window.discard()
+        client.view("checks", "Only the missing evaluator author")
+        client.checks("Evaluator author only")
+        client.discard()
         self.assertEqual(self.spent(), (1, 1))
         self.assertEqual(lab.daemon("status").stdout, owner_before)
 
@@ -551,11 +551,11 @@ class Recovery(Case):
             """)
 
     def test_failed_settlement_closes_an_unfinished_login_and_blocks_new_work(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.mode("block-evaluator", SOL)
         lab.mode(f"block-check-{self.logins+1}")
-        grant(window, pair_prompt(window))
+        grant(client, pair_prompt(client))
         lab.ready(SOL, "claude")
         self.reject_evaluator_receipt()
         lab.release(SOL)
@@ -570,21 +570,21 @@ class Recovery(Case):
         self.assertIsNone(failed["products"]["second"]["sent_ms"])
         self.assertTrue(failed["products"]["receipts"][1])
         self.assertEqual(self.spent(), (2, 1))
-        window.checks(error=True)
+        client.checks(error=True)
         with lab.connection() as db:
             db.execute("DROP TRIGGER reject_receipt")
-        window.account(window.lost())
+        client.account(client.lost())
         self.assertEqual(self.saved()["stop"], "accounted")
-        window.checks("Evaluator author only")
-        window.discard()
+        client.checks("Evaluator author only")
+        client.discard()
         self.assertEqual(self.spent(), (2, 1))
 
     def test_failed_settlement_preserves_an_already_delivered_sibling(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.mode("block-evaluator", SOL)
         lab.mode("block-control_author", FABLE)
-        grant(window, pair_prompt(window))
+        grant(client, pair_prompt(client))
         lab.ready(SOL, FABLE)
         self.reject_evaluator_receipt()
         sent = lab.calls()
@@ -600,25 +600,25 @@ class Recovery(Case):
         self.assertTrue(failed["products"]["proposed"])
         self.assertFalse(failed["products"]["second"]["late"])
         self.assertEqual(self.spent(), (3, 1))
-        window.reload("4 proposed")
-        window.checks(error=True)
+        client.reload("4 proposed")
+        client.checks(error=True)
         with lab.connection() as db:
             db.execute("DROP TRIGGER reject_receipt")
-        window.account(window.lost())
+        client.account(client.lost())
         self.assertEqual(self.saved()["stop"], "accounted")
         lab.mode("ok", SOL)
-        self.assertTrue(self.retry(window)["draft"])
+        self.assertTrue(self.retry(client)["draft"])
         self.assertEqual(self.spent(), (4, 1))
-        window.view("checks", "4 proposed")
+        client.view("checks", "4 proposed")
 
     def test_expiry_while_waiting_to_settle_retains_only_timely_results(self):
         for parallel in (1, 2):
             with self.subTest(parallel=parallel):
-                window = self.designed(parallel)
+                client = self.designed(parallel)
                 lab = self.lab
                 lab.config.write_text(lab.config.read_text().replace("seconds = 300", "seconds = 3"))
                 lab.mode("block-evaluator", SOL)
-                grant(window, pair_prompt(window))
+                grant(client, pair_prompt(client))
                 lab.ready(SOL)
                 if parallel == 2:
                     until(lambda: self.rows()[1][1]["products"]["proposed"])
@@ -638,11 +638,11 @@ class Recovery(Case):
                 self.assertTrue(pair["attempt"]["late"])
                 self.assertTrue(pair["products"]["receipts"][0])
                 self.assertEqual(self.spent(), (1 + parallel, parallel - 1))
-                status = window.view("checks", "No counted draft")
-                self.assertIn("only the missing evaluator author", status)
+                status = client.view("checks", "No counted draft")
+                self.assertIn("Only the missing evaluator author", status)
                 self.assertIn("Evaluator · draft received · historical only, not counted", status)
                 self.assertNotIn("Historical ·", status)
-                window.view("source", "Historical · it arrived after its call was stopped", number=2)
+                client.view("source", "Historical · it arrived after its call was stopped", number=2)
                 if parallel == 1:
                     self.assertIsNone(pair["products"]["second"])
                 else:
@@ -651,22 +651,22 @@ class Recovery(Case):
                     views = [("contract", None), ("controls", None), ("blind", None),
                              ("preparations", None), ("preparations", 2)]
                     for part, number in views:
-                        view = window.view(part, "For approved plan", number=number)
+                        view = client.view(part, "For approved plan", number=number)
                         self.assertNotIn("Historical ·", view)
-                    confirm(window, "withdraw")
+                    confirm(client, "withdraw")
                     for part, number in views:
-                        window.view(part, "Historical ·", number=number)
+                        client.view(part, "Historical ·", number=number)
                     self.assertEqual(self.spent(), (3, 1))
-                window.close()
+                client.close()
                 lab.stop()
 
     def test_detach_after_either_grant_and_reopen_twice(self):
-        window = self.fresh()
+        client = self.fresh()
         lab = self.lab
         lab.mode("block-contract_designer", SOL)
-        grant(window, window.checks("Prepare checks · Contract designer"))
+        grant(client, client.checks("Prepare checks · Contract designer"))
         lab.ready(SOL)
-        window.close()
+        client.close()
         back = self.reopen()
         back.view("checks", "Designer · pending")
         lab.release(SOL)
@@ -690,58 +690,58 @@ class Recovery(Case):
         self.assertEqual(self.spent(), (3, 1))
 
     def test_withdrawal_before_intent_and_restart_suppress_both_launches(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.stop()
         with owner(lab):
-            prompt = pair_prompt(window)
+            prompt = pair_prompt(client)
             with lab.connection() as db:
                 db.execute("""
                     CREATE TRIGGER pause_dispatch BEFORE UPDATE ON preparations
                     BEGIN SELECT RAISE(ABORT, 'offline barrier'); END
                 """)
-            grant(window, prompt)
+            grant(client, prompt)
             held, record = self.rows()[1]
             self.assertTrue(held)
             self.assertIsNone(record["attempt"])
             self.assertIsNone(record["products"]["second"])
-            confirm(window, "withdraw")
+            confirm(client, "withdraw")
         with lab.connection() as db:
             db.execute("DROP TRIGGER pause_dispatch")
         self.assertEqual(lab.daemon("start").returncode, 0)
         stopped = self.saved()
         self.assertEqual(stopped["stop"], "interrupted")
         self.assertEqual(stopped["products"]["receipts"], [None, None])
-        window.view("checks", "Historical")
-        confirm(window)
-        window.checks("Prepare checks · Contract designer")
-        window.discard()
+        client.view("checks", "Historical")
+        confirm(client)
+        client.checks("Prepare checks · Contract designer")
+        client.discard()
         self.assertEqual(self.spent(), (1, 0))
 
     def test_withdrawal_during_designer_login_spends_no_model_call(self):
-        window = self.fresh()
+        client = self.fresh()
         lab = self.lab
         lab.mode(f"block-check-{self.logins+1}")
-        window.checks("Prepare checks · Contract designer")
-        choose(window, "planner", "claude-fable")
-        grant(window, window.checks("Prepare checks · Contract designer"))
+        client.checks("Prepare checks · Contract designer")
+        choose(client, "planner", "claude-fable")
+        grant(client, client.checks("Prepare checks · Contract designer"))
         lab.ready("claude")
         self.assertEqual(lab.logins()[-1]["stdin"], 0)
-        confirm(window, "withdraw")
+        confirm(client, "withdraw")
         lab.release("claude")
         lost = self.saved(1)
         self.assertEqual(lost["retired"]["reason"], "withdrawn")
         self.assertIsNone(lost["attempt"]["sent_ms"])
         self.assertIsNone(lost["products"]["contract"])
         self.assertEqual(self.spent(), (0, 1))
-        window.view("checks", "Historical")
-        window.checks(error=True)
+        client.view("checks", "Historical")
+        client.checks(error=True)
 
     def test_changed_settings_close_the_login_gate_and_preserve_a_settled_sibling(self):
-        window = self.designed(1)
+        client = self.designed(1)
         lab = self.lab
         lab.mode(f"block-check-{self.logins+1}")
-        grant(window, pair_prompt(window))
+        grant(client, pair_prompt(client))
         lab.ready("claude")
         original = lab.config.read_text()
         lab.config.write_text(original.replace("seconds = 300", "seconds = 120"))
@@ -752,20 +752,20 @@ class Recovery(Case):
         self.assertTrue(stopped["draft"])
         self.assertIsNone(stopped["products"]["second"]["sent_ms"])
         self.assertEqual(self.spent(), (2, 1))
-        window.view("checks", "settings could no longer be verified")
-        self.assertTrue(self.retry(window)["products"]["proposed"])
+        client.view("checks", "settings could no longer be verified")
+        self.assertTrue(self.retry(client)["products"]["proposed"])
         self.assertEqual(self.spent(), (3, 2))
 
     def test_withdrawal_after_one_delivery_stops_the_queued_sibling(self):
         for mode, who in (("block-evaluator", SOL), ("block-check", "claude")):
-            window = self.designed(1)
+            client = self.designed(1)
             lab = self.lab
             login = who == "claude"
             lab.mode(f"block-check-{self.logins+1}" if login else mode)
-            grant(window, pair_prompt(window))
+            grant(client, pair_prompt(client))
             lab.ready(who)
             self.assertEqual(self.spent(), (2, int(login)))
-            confirm(window, "withdraw")
+            confirm(client, "withdraw")
             lab.release(who)
             lost = self.saved()
             self.assertEqual(lost["retired"]["reason"], "withdrawn")
@@ -777,24 +777,24 @@ class Recovery(Case):
                 self.assertIsNone(lost["products"]["second"])
             self.assertIsNone(lost["products"]["proposed"])
             self.assertEqual(self.spent(), (2, int(login)))
-            window.view("checks", "Historical")
-            confirm(window)
-            window.view("checks", "a later decision replaced it")
-            window.checks("Prepare checks · Contract designer")
-            window.discard()
+            client.view("checks", "Historical")
+            confirm(client)
+            client.view("checks", "a later decision replaced it")
+            client.checks("Prepare checks · Contract designer")
+            client.discard()
             self.assertEqual(self.spent(), (2, int(login)))
-            window.close()
+            client.close()
             lab.stop()
 
     def test_lost_owner_never_dispatches_the_queue_or_invents_a_receipt(self):
-        window = self.designed(1)
+        client = self.designed(1)
         lab = self.lab
         lab.stop()
         lab.mode("block-evaluator", SOL)
         with owner(lab):
-            grant(window, pair_prompt(window))
+            grant(client, pair_prompt(client))
             lab.ready(SOL)
-            window.close()
+            client.close()
             self.assertEqual(self.spent(), (2, 0))
         for _ in range(2):
             back = self.reopen()
@@ -822,13 +822,13 @@ class Recovery(Case):
         self.assertEqual(sum(r["draft"] is not None for _, r in self.rows()), 1)
 
     def test_loss_with_both_authors_in_flight_accounts_for_each_uncertain_delivery(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.stop()
         lab.mode("block-evaluator", SOL)
         lab.mode("block-control_author", FABLE)
         with owner(lab):
-            grant(window, pair_prompt(window))
+            grant(client, pair_prompt(client))
             lab.ready(SOL, FABLE)
         self.assertEqual(self.spent(), (3, 1))
         for model in (SOL, FABLE):
@@ -837,50 +837,50 @@ class Recovery(Case):
             until(lambda: orphan.exists() and "BrokenPipeError" in orphan.read_text())
             orphan.unlink()
         for _ in range(2):
-            status = window.view("checks", "owner lost")
+            status = client.view("checks", "owner lost")
             self.assertEqual(status.count("owner lost or cleanup uncertain"), 2)
-            window.checks(error=True)
-        window.view("preparations", "Potentially billed 2", number=2)
-        request = window.lost()
-        window.discard()
-        window.checks(error=True)
-        self.assertEqual(window.lost(), request)
-        window.account(request)
+            client.checks(error=True)
+        client.view("preparations", "Potentially billed 2", number=2)
+        request = client.lost()
+        client.discard()
+        client.checks(error=True)
+        self.assertEqual(client.lost(), request)
+        client.account(request)
         record = self.saved()
         self.assertEqual(record["stop"], "accounted")
         self.assertEqual(record["products"]["receipts"], [None, None])
         self.assertIsNone(record["attempt"]["completion"])
         self.assertIsNone(record["products"]["second"]["completion"])
-        window.checks("Evaluator author only")
-        window.discard()
+        client.checks("Evaluator author only")
+        client.discard()
         self.assertEqual(self.spent(), (3, 1))
 
     def test_cancellation_and_expiry_end_the_serial_assignment(self):
         for outcome in ("cancelled", "expired"):
-            window = self.designed(1)
+            client = self.designed(1)
             lab = self.lab
             if outcome == "expired":
                 lab.config.write_text(lab.config.read_text().replace("seconds = 300", "seconds = 2"))
             lab.mode("block-evaluator", SOL)
-            grant(window, pair_prompt(window))
+            grant(client, pair_prompt(client))
             lab.ready(SOL)
             if outcome == "cancelled":
-                window.reload("Evaluator · pending")
-                window.cancel()
+                client.reload("Evaluator · pending")
+                client.cancel()
             pair = self.saved()
             self.assertEqual(pair["stop"], outcome)
             self.assertTrue(pair["attempt"]["late"])
             self.assertIsNone(pair["products"]["second"])
             self.assertEqual(self.spent(), (2, 0))
-            window.view("checks", "only the missing evaluator author")
-            window.close()
+            client.view("checks", "Only the missing evaluator author")
+            client.close()
             lab.stop()
 
 
 class Replay(Case):
-    def copy(self, window, pair_number=2):
+    def copy(self, client, pair_number=2):
         lab = self.lab
-        window.close()
+        client.close()
         lab.stop()
         lab.config.write_text("unreadable settings")
         back = self.reopen()
@@ -907,10 +907,10 @@ class Replay(Case):
         self.assertEqual(list(home.iterdir()), [lab.database])
 
     def test_generic_inability_counts_toward_the_same_approval(self):
-        window = self.fresh()
+        client = self.fresh()
         lab = self.lab
         lab.mode("evaluator-inability")
-        start(window, ask(window, version=1))
+        start(client, ask(client, version=1))
         generic = self.saved(1)
         self.assertIsNotNone(generic["attempt"]["sent_ms"])
         self.assertEqual(generic["attempt"]["completion"]["validation"], "inability")
@@ -918,20 +918,20 @@ class Replay(Case):
         self.assertEqual(self.spent(), (1, 0))
 
         lab.mode("ok")
-        grant(window, window.checks("Prepare checks · Contract designer"))
+        grant(client, client.checks("Prepare checks · Contract designer"))
         designer = self.saved(2)
         self.assertTrue(designer["products"]["contract"])
-        grant(window, pair_prompt(window))
+        grant(client, pair_prompt(client))
         pair = self.saved(3)
         self.assertTrue(pair["draft"] and pair["products"]["proposed"])
         self.assertEqual(generic["basis"], designer["basis"])
         self.assertEqual(designer["basis"], pair["basis"])
         self.assertEqual(self.spent(), (4, 1))
-        status = window.view("checks", "4 proposed")
+        status = client.view("checks", "4 proposed")
         self.assertIn("4 authoring calls · 0 builds · 0 trials", status)
         self.assertIn("Billed amount unknown", status)
 
-        self.copy(window, pair_number=3)
+        self.copy(client, pair_number=3)
         before = lab.database.read_bytes()
         for _ in range(2):
             back = self.reopen()
@@ -945,12 +945,12 @@ class Replay(Case):
             self.assertEqual(self.spent(), (4, 1))
 
     def test_binary_and_private_database_are_sufficient_for_exact_replay(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
-        pair = author(window, self.proposal)
+        pair = author(client, self.proposal)
         wire = captures(lab, self.offset)
-        original = blind(window)
-        self.copy(window)
+        original = blind(client)
+        self.copy(client)
         before = lab.database.read_bytes()
         for _ in range(2):
             verify_preparations(lab, self.proposal, wire)
@@ -979,14 +979,14 @@ class Replay(Case):
             self.assertEqual(self.spent(), (3, 1))
 
     def test_damage_never_promotes_a_verified_prefix(self):
-        window = self.designed()
+        client = self.designed()
         lab = self.lab
         lab.mode("bad-target", FABLE)
-        pair = author(window, self.proposal)
+        pair = author(client, self.proposal)
         self.assertTrue(pair["draft"])
         lab.mode("ok", FABLE)
-        self.retry(window)
-        self.copy(window)
+        self.retry(client)
+        self.copy(client)
         before = lab.database.read_bytes()
         for fault in ("link", "missing", "mapping", "receipt", "newest"):
             lab.database.write_bytes(before)

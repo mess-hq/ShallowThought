@@ -32,6 +32,7 @@ use tested::Tested;
 
 pub(in crate::experiment::planning) use job::Job;
 pub(crate) use preview::Confirmation;
+#[cfg(test)]
 pub(in crate::experiment) use preview::{Inspection, Preview};
 
 impl Review {
@@ -67,7 +68,7 @@ impl Review {
             };
 
             let line = format!(
-                "{standing} · draft {} · {status} · {sha} · Type experiment evidence",
+                "{standing} · draft {} · {status} · {sha} · See the evidence view",
                 tested.number
             );
             self.preparations.experiment_summary = Some(line.clone());
@@ -84,10 +85,12 @@ impl Review {
         evidence::inspect(db, self.id(), raw, pin).map_err(|e| invalid(&refusal(e)))
     }
 
+    #[cfg(test)]
     pub fn experiment_evidence(&self, home: &Path, raw: bool) -> String {
         evidence::read(home, self.id(), raw, None).unwrap_or_else(refusal)
     }
 
+    #[cfg(test)]
     pub fn verify_experiment(&self, home: &Path, pin: &str) -> String {
         evidence::read(home, self.id(), false, Some(pin)).unwrap_or_else(refusal)
     }

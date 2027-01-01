@@ -162,6 +162,8 @@ impl Client {
             "installed": installed,
             "usable": setup.usable(&path),
             "names":setup.names(),
+            "pool":setup.describe_pool(),
+            "spares":setup.spares(),
             "planner":setup.planner(),
             "reviewer":setup.reviewer(),
             "blocker":setup.blocker(&path),
@@ -183,11 +185,13 @@ impl Client {
         let db = self.drafts.history()?.unwrap();
         let path = process::search_path();
         let id = &self.draft().id;
+
         let need = match (&changes.planner, &changes.reviewer) {
             (Some(_), None) => Need::Planner,
             (None, Some(_)) => Need::Reviewer,
             _ => Need::Both,
         };
+
         let mut draft = DraftSettings::preview(&self.home, &db, id, need, &path)?;
         let p = &mut draft.preferences;
 

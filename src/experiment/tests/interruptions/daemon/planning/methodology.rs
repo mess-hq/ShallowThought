@@ -199,7 +199,7 @@ fn no_automatic_review_after_owner_loss_on_either_side_of_intent() {
             account(&f, &draft, true);
         }
 
-        assert!(history(&f).contains("Use request"));
+        assert!(history(&f).contains(&format!("tho history {draft} request 1")));
         successor.stop(&f);
         f.calls(&["called"]);
     }

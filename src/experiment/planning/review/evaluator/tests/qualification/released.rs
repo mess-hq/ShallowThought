@@ -353,6 +353,23 @@ fn cold(home: &Home, id: &str, replace: bool) {
 }
 
 #[test]
+fn release_inspection_discards_the_preview_without_a_grant() {
+    let home = walkthrough();
+    let before = home.lab.saved();
+    let report = disclosed(&home).discard();
+    assert!(report.contains("Preview discarded · No grant · 0 starts"));
+    assert!(report.contains("Frozen terms · SHA-256"));
+    assert!(report.contains("Exact Go source") && report.contains(SOURCE));
+    assert!(!report.contains("expected_sha256") && !report.contains("input_sha256"));
+    assert_eq!(home.lab.saved(), before);
+    // Only admission can create the grant, attempt and slot tables.
+    assert!(before.iter().all(|(name, _)| !matches!(
+        name.as_str(),
+        "simulations" | "reservations" | "simulation_slot"
+    )));
+}
+
+#[test]
 fn no_preview_or_stale_confirmation_can_spend_a_grant() {
     let home = walkthrough();
     let lab = &home.lab;

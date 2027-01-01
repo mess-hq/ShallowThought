@@ -6232,7 +6232,6 @@ dependencies = [
 name = "shallowthought"
 version = "0.1.0"
 dependencies = [
- "base64",
  "clap",
  "libc",
  "rusqlite",
@@ -6245,7 +6244,6 @@ dependencies = [
  "thiserror 2.0.27",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.22+spec-1.1.0",
- "unicode-width",
 ]
 
 [[package]]

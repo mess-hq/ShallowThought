@@ -1,4 +1,4 @@
-# Offline example. Only use with the disposable PATH in terminal.py.
+# Offline example. Only use with the disposable PATH in fixture.py.
 # Model IDs and ratings are illustrative. They say nothing about real prices.
 version = 1
 max_elapsed_seconds = 300

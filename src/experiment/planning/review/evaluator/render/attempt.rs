@@ -25,7 +25,7 @@ impl Record {
 
         match self.reply(review) {
             Some(Ok(Reply::Inability { .. })) if !details => lines.push(format!(
-                "Type evaluator {} to read the author's reason and missing fact.",
+                "See evaluator {} for the author's reason and missing fact.",
                 self.inputs.number
             )),
             Some(Ok(Reply::Inability { reason, missing })) => lines.extend([
@@ -41,7 +41,7 @@ impl Record {
                 };
 
                 lines.push(format!(
-                    "Missing · {reason}. Type evaluator {} for details.",
+                    "Missing · {reason}. See evaluator {} for details.",
                     self.inputs.number
                 ));
             }
@@ -60,45 +60,45 @@ impl Record {
     pub(super) fn advice(&self, review: &Review) -> String {
         if self.blocks(review.offline) {
             return if review.offline || self.stop == Some(Stop::Uncertain) {
-                "type A to account for the lost call. Nothing is retried.".into()
+                "account for the lost call before further work. Nothing is retried.".into()
             } else {
-                "type L to check again. You can close this terminal meanwhile.".into()
+                "the owner continues independently. Read again to check progress.".into()
             };
         }
 
         // An earlier refusal can share the approval of a later usable draft.
         let Some(latest) = review.preparation(None) else {
             return format!(
-                "type evaluator {} history to inspect this verified record.",
+                "see preparations {} for this verified record.",
                 self.inputs.number
             );
         };
 
         if latest.inputs.id != self.inputs.id {
-            return "type evaluator checks to read the latest preparation.".into();
+            return "see the checks view for the latest preparation.".into();
         }
 
         if self.basis.loss(review).is_some() {
-            return "type history to inspect the proposal and its decisions.".into();
+            return "see the review view for the proposal and its decisions.".into();
         }
 
         if let Some(parent) = review.failed_correction_parent() {
             return format!(
-                "type evaluator {parent} source to read the parent or evaluator correct to preview a new call. A fresh code is required."
+                "see source {parent} for the parent. An evaluator correction requires fresh consent for a new call."
             );
         }
 
         if let Err(error) = review.check_prepare() {
             return format!(
-                "type L to reload. Preparation unavailable · {}.",
+                "reload the plan. Preparation unavailable · {}.",
                 diagnostic(&error.to_string(), 512)
             );
         }
 
         let next = if matches!(self.reply(review), Some(Ok(Reply::Inability { .. }))) {
-            "withdraw, then use change to add the missing fact to the plan."
+            "adding the missing fact requires withdrawal and a revised plan."
         } else {
-            "type prepare to preview a new request. It needs a fresh code and may be billed."
+            "a new preparation requires fresh consent and may be billed."
         };
 
         format!("{next}\n{CURRENT_PLAN}")

@@ -34,8 +34,8 @@ impl Preview {
 
         let refused = |why: Obstacle| {
             let next = match why {
-                Obstacle::Unassigned => "Type assign checks to bind this draft locally.",
-                _ => "Type evaluator checks to inspect the saved decision.",
+                Obstacle::Unassigned => "A local assignment is required to bind this draft.",
+                _ => "The checks view shows the saved decision.",
             };
 
             format!("Blocked · {why}. {next}\nNo grant · 0 starts")
@@ -86,7 +86,7 @@ impl Preview {
             match err {
                 Failure::Blocked(why) => refused(why),
                 Failure::ReadOnlyJournal => blocked(&err.to_string()),
-                _ => blocked("Cannot confirm current authority, free slot or earlier settlement. Reopen evaluator checks"),
+                _ => blocked("Cannot confirm current authority, free slot or earlier settlement. See the checks view"),
             }
         })
     }
@@ -117,6 +117,22 @@ impl Preview {
         })
     }
 
+    /// Inspection by the scripted client can never issue a grant.
+    pub fn discard(self) -> String {
+        drop(self.confirmed);
+        format!(
+            "{}\n{}\nPreview discarded · No grant · 0 starts",
+            self.summary, self.inspection
+        )
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Only a consenting client can submit a qualification"
+        )
+    )]
     pub fn confirm(self) -> Confirmation {
         self.confirmed
     }
@@ -183,8 +199,8 @@ fn describe(terms: &Terms, checks: usize, review: &Review) -> Result<String> {
         Build       {}\nEach trial  {}\n\
         Isolation   1 process at a time · up to 32 tasks including threads · no network or project files\n\
         Stdout      {} B maximum across trials · {} B spare per trial · no borrowing\n\
-        Deadline    {} Unix ms · 12 minutes from preview, including this prompt\n\
-        Single use  {} · [I] Inspect source and frozen terms · [Enter] Cancel",
+        Deadline    {} Unix ms · 12 minutes from preview, including confirmation\n\
+        Preview ID  {}",
         terms.preparation,
         terms.draft.submission_sha256,
         terms.draft.source_sha256,

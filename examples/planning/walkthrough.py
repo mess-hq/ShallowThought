@@ -58,7 +58,7 @@ def exercise(lab):
     offline = lab.open(lab.empty)
     summary = offline.load(draft, "historical · awaiting review")
     assert "What profiling access is available?" in summary
-    assert "Draft on screen · revision 4" in summary
+    assert "Saved draft · revision 4" in summary
     assert "First test" in summary and "review requested before experiments" in summary
     details = offline.request("verified locally")
     for marker in [
@@ -100,13 +100,13 @@ def projection(record):
 def save(output, lab, record):
     output.mkdir(parents=True, exist_ok=False)
     transcript = lab.public_transcript()
-    (output / "terminal.txt").write_text(transcript, encoding="utf-8")
+    (output / "inspection.txt").write_text(transcript, encoding="utf-8")
     proposal = json.dumps(projection(record), ensure_ascii=False, indent=2) + "\n"
     assert str(lab.base) not in proposal and "UNSELECTED" not in proposal
     (output / "proposal.json").write_text(proposal, encoding="utf-8")
     (output / "SHA256SUMS").write_text("".join(
         f"{sha((output / name).read_bytes())}  {name}\n"
-        for name in ("terminal.txt", "proposal.json")
+        for name in ("inspection.txt", "proposal.json")
     ))
 
 
@@ -121,7 +121,7 @@ def main():
         save(args.output, lab, record)
         print("Two scripted calls, zero on reopen. Draft edited, revision 2 recovered.")
         print("tree +102.30 ms, wide -31.55 ms. Hold tuning. Nothing approved or run.")
-        print("See terminal.txt, proposal.json and SHA256SUMS in", args.output)
+        print("See inspection.txt, proposal.json and SHA256SUMS in", args.output)
     finally:
         lab.close()
 

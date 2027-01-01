@@ -42,7 +42,8 @@ def choose(client, role, profile, **scope):
 def save(client, shelf, name):
     """Compare the export preview byte for byte with the destination."""
     lab = client.lab
-    project = shelf == "p"
+    assert shelf in ("project", "personal")
+    project = shelf == "project"
     root = lab.project / "research" if project else lab.home / "investigations"
     preview = client.call("copy", project=project, name=name)
     path = root / f"{name}.toml"
@@ -103,9 +104,9 @@ class Profiles(unittest.TestCase):
                 self.fresh()
                 lab = self.lab
                 lab.profiles(planner, reviewer)
-                window = lab.open()
-                window.create(REVERSAL)
-                self.assertEqual(window.preview(inventory=False).count(notice), shown)
+                client = lab.open()
+                client.create(REVERSAL)
+                self.assertEqual(client.preview(inventory=False).count(notice), shown)
                 self.assertEqual((lab.calls(), lab.checks()), ([], []))
 
     def test_remember_defaults_without_authorizing_and_keep_local_choices(self):
@@ -133,7 +134,7 @@ class Profiles(unittest.TestCase):
         self.assertIn(OPUS, request)
         self.assertIn(ASTRA, request)
         returning.discard()
-        saved, data = save(returning, "p", "paired")
+        saved, data = save(returning, "project", "paired")
         self.assertTrue(saved.is_file())
         self.assertEqual(data["roles"], dict(planner=OPUS, methodology_reviewer=ASTRA))
         self.assertEqual(data["agents"], {n: self.catalog[n] for n in [OPUS, ASTRA]})
@@ -151,7 +152,7 @@ class Profiles(unittest.TestCase):
         lab = self.lab
         first = lab.open()
         first.create(QUESTION)
-        path, data = save(first, "m", "paired")
+        path, data = save(first, "personal", "paired")
         original = path.read_bytes()
         self.assertEqual(data["agents"], {n: self.catalog[n] for n in [SOL, FABLE]})
         lab.profiles(ASTRA, OPUS)
@@ -195,21 +196,21 @@ class Profiles(unittest.TestCase):
     def test_saved_following_survives_restart_and_can_be_explicitly_published(self):
         lab = self.lab
         lab.profiles(ASTRA, "same")
-        window = lab.open()
-        window.create(QUESTION)
-        path, data = save(window, "m", "follow")
+        client = lab.open()
+        client.create(QUESTION)
+        path, data = save(client, "personal", "follow")
         self.assertEqual(data["roles"], dict(planner=ASTRA))
         self.assertEqual(data["agents"], {ASTRA: self.catalog[ASTRA]})
         original = path.read_bytes()
         lab.profiles()
         lab.config.write_text(lab.config.read_text().replace("gpt-6.3-astra", "other-model"))
-        window = lab.open()
-        window.import_file(path)
-        self.assertIn("same as planner", window.settings())
-        conflict = window.settings(reviewer=FABLE, remember=True)
+        client = lab.open()
+        client.import_file(path)
+        self.assertIn("same as planner", client.settings())
+        conflict = client.settings(reviewer=FABLE, remember=True)
         self.assertIn("other-model", conflict)
-        window.commit(conflict, "conflicting profile", error=True)
-        choose(window, "reviewer", FABLE, remember=True, replace=True)
+        client.commit(conflict, "conflicting profile", error=True)
+        choose(client, "reviewer", FABLE, remember=True, replace=True)
         new = tomllib.loads(lab.config.read_text())
         self.assertEqual(new["agents"], self.catalog)
         self.assertEqual(new["roles"], dict(planner=ASTRA, methodology_reviewer=FABLE))
@@ -220,15 +221,15 @@ class Profiles(unittest.TestCase):
         lab = self.lab
         header = lab.config.read_text().split("[roles]")[0].replace('worker = "codex-sol"', '')
         lab.config.write_text(header)
-        window = lab.open()
-        window.create(QUESTION)
-        options = window.preview(inventory=False, error=True)
+        client = lab.open()
+        client.create(QUESTION)
+        options = client.preview(inventory=False, error=True)
         self.assertIn("planner", options.lower())
-        self.assertIsNone(window.pending)
-        choose(window, "planner", SOL)
-        shown = window.preview(inventory=False)
+        self.assertIsNone(client.pending)
+        choose(client, "planner", SOL)
+        shown = client.preview(inventory=False)
         self.assertEqual(shown.count("gpt-6.2-sol"), 2)
-        window.discard()
+        client.discard()
         self.assertEqual(lab.config.read_text(), header)
         lab.config.write_text(header + '[roles]\nplanner = "missing"\n')
         missing = lab.open()
@@ -254,7 +255,7 @@ class Profiles(unittest.TestCase):
         first.create(QUESTION)
         self.assertEqual(first.preview(inventory=False).count("gpt-6.2-sol"), 2)
         first.discard()
-        _, copy = save(first, "m", "one")
+        _, copy = save(first, "personal", "one")
         self.assertEqual(copy["roles"], dict(planner=SOL))
         self.assertEqual(copy["agents"], {SOL: self.catalog[SOL]})
 
@@ -282,7 +283,7 @@ class Profiles(unittest.TestCase):
         lab.config.write_text(text.replace('planner = "codex-sol"', ''))
         first = lab.open()
         first.create(REVERSAL)
-        path, copy = save(first, "p", "reviewer")
+        path, copy = save(first, "project", "reviewer")
         self.assertEqual(copy["roles"], dict(methodology_reviewer=FABLE))
         self.assertEqual(copy["agents"], {FABLE: self.catalog[FABLE]})
         return path
@@ -294,7 +295,7 @@ class Profiles(unittest.TestCase):
         source.write_text(crowded(CROWD))
         first = lab.open()
         first.import_file("./crowded.toml")
-        whole, before = save(first, "m", "whole")
+        whole, before = save(first, "personal", "whole")
         room = LIMIT - len(whole.read_bytes()) - len('context = ""\n')
         self.assertLess(len(source.read_bytes()), LIMIT)
         self.assertTrue(200 < room < 900, room)
@@ -305,30 +306,30 @@ class Profiles(unittest.TestCase):
                     for path in root.rglob("*") if path.is_file()}
 
         kept = files()
-        window = lab.open()
-        window.import_file(whole)
-        draft = window.draft_id
-        window.save_edit({"add": context + "y"})
+        client = lab.open()
+        client.import_file(whole)
+        draft = client.draft_id
+        client.save_edit({"add": context + "y"})
         for project in (False, True):
-            shown = window.call("copy", project=project, name="too-big", error=True)
+            shown = client.call("copy", project=project, name="too-big", error=True)
             self.assertIn(f"this copy would be {LIMIT + 1} bytes and a saved question can hold {LIMIT}", shown)
-            self.assertIsNone(window.pending)
+            self.assertIsNone(client.pending)
         # No file, folder or staged copy was left behind.
         self.assertEqual(files(), kept)
         self.assertFalse((lab.project / "research").exists())
-        window.close()
+        client.close()
 
         # One byte less fits, saves to both places and opens again unchanged.
-        for shelf in ("p", "m"):
-            window = lab.open()
-            window.import_file(whole)
-            window.save_edit({"add": context})
-            path, data = save(window, shelf, "full")
+        for shelf in ("project", "personal"):
+            client = lab.open()
+            client.import_file(whole)
+            client.save_edit({"add": context})
+            path, data = save(client, shelf, "full")
             self.assertEqual(len(path.read_bytes()), LIMIT)
             self.assertEqual(data, {**before, "context": context})
             again = lab.open()
             again.import_file(path)
-            _, copied = save(again, "m", f"again-{shelf}")
+            _, copied = save(again, "personal", f"again-{shelf}")
             self.assertEqual(copied, data)
         self.assertEqual(data["pools"]["many"]["agents"], [f"a{n:04}" for n in reversed(range(CROWD))])
         self.assertEqual(data["pools"]["many"]["max_parallel"], 3)
@@ -344,26 +345,26 @@ class Profiles(unittest.TestCase):
         original = path.read_bytes()
         lab.profiles(SOL, OPUS)
         lab.config.write_text(lab.config.read_text().replace('planner = "codex-sol"', ''))
-        window = lab.open()
-        window.import_file(path)
-        draft = window.draft_id
-        prompt = window.preview(inventory=False)
+        client = lab.open()
+        client.import_file(path)
+        draft = client.draft_id
+        prompt = client.preview(inventory=False)
         self.assertIn(SOL, prompt)
         self.assertIn(FABLE, prompt)
         self.assertNotIn(OPUS, prompt)
-        window.discard()
+        client.discard()
         self.assertEqual(self.preferences(draft)[1]["roles"],
                          dict(planner=None, methodology_reviewer=FABLE))
-        window.grant(window.preview(inventory=False))
+        client.grant(client.preview(inventory=False))
         lab.assessed(draft)
         self.assertEqual(self.preferences(draft)[1]["roles"],
                          dict(planner=SOL, methodology_reviewer=FABLE))
         self.assertEqual(lab.recipients(), [["codex", "gpt-6.2-sol"], ["claude", "claude-fable-5"]])
         lab.profiles(ASTRA, OPUS)
-        window.close()
+        client.close()
         back = lab.open()
         back.load(draft)
-        _, copy = save(back, "m", "resolved")
+        _, copy = save(back, "personal", "resolved")
         self.assertEqual(copy["agents"], {n: self.catalog[n] for n in (SOL, FABLE)})
         self.assertEqual(path.read_bytes(), original)
 
@@ -372,14 +373,14 @@ class Profiles(unittest.TestCase):
         path = self.reviewer_only()
         lab.profiles(FABLE, OPUS)
         lab.config.write_text(lab.config.read_text().replace("claude-fable-5", "claude-fable-6"))
-        window = lab.open()
-        window.import_file(path)
-        draft = window.draft_id
-        options = window.preview(inventory=False, error=True)
+        client = lab.open()
+        client.import_file(path)
+        draft = client.draft_id
+        options = client.preview(inventory=False, error=True)
         self.assertIn("conflicts with the saved reviewer", options)
-        self.assertIsNone(window.pending)
-        choose(window, "planner", SOL)
-        grant = window.preview(inventory=False)
+        self.assertIsNone(client.pending)
+        choose(client, "planner", SOL)
+        grant = client.preview(inventory=False)
         self.assertIn(SOL, grant)
         self.assertIn("claude-fable-5", grant)
         self.assertNotIn("claude-fable-6", grant)
@@ -390,31 +391,31 @@ class Profiles(unittest.TestCase):
         lab = self.lab
         first = lab.open()
         first.create(REVERSAL)
-        path, data = save(first, "p", "independent")
+        path, data = save(first, "project", "independent")
         original = path.read_bytes()
         providers = lab.config.read_text().split("[agents]")[0]
         lab.config.write_text(providers.replace('worker = "codex-sol"', ""))
-        window = lab.open()
-        window.import_file(path)
-        draft = window.draft_id
-        grant = window.preview(inventory=False)
+        client = lab.open()
+        client.import_file(path)
+        draft = client.draft_id
+        grant = client.preview(inventory=False)
         self.assertIn("up to 2 calls", grant)
         self.assertIn(SOL, grant)
         self.assertIn(FABLE, grant)
         self.assertEqual((lab.calls(), lab.checks()), ([], []))
-        window.grant(grant)
+        client.grant(grant)
         record = lab.assessed(draft)
         self.assertEqual([c["role"] for c in lab.calls()], ["propose", "methodology"])
         self.assertEqual(lab.recipients(), [["codex", "gpt-6.2-sol"], ["claude", "claude-fable-5"]])
         self.assertEqual(len(lab.checks()), 1)
         self.assertEqual(record["inputs"]["profile"], SOL)
         self.assertEqual(record["inputs"]["reviewer"]["profile"], FABLE)
-        window.close()
+        client.close()
         lab.stop()
         lab.config.unlink()
         back = lab.open()
         back.load(draft)
-        _, retained = save(back, "m", "copied")
+        _, retained = save(back, "personal", "copied")
         self.assertEqual(retained, data)
         self.assertEqual(original, path.read_bytes())
         self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
@@ -424,24 +425,24 @@ class Profiles(unittest.TestCase):
         lab.config.unlink()
         start = lab.open()
         start.create(QUESTION)
-        path, contents = save(start, "m", "bare")
+        path, contents = save(start, "personal", "bare")
         self.assertNotIn("agents", contents)
         self.assertNotIn("roles", contents)
         before = path.read_bytes()
-        window = lab.open()
-        window.import_file(path)
-        draft = window.draft_id
+        client = lab.open()
+        client.import_file(path)
+        draft = client.draft_id
         lab.profiles()
-        window.preview()
-        window.discard()
+        client.preview()
+        client.discard()
         self.assertEqual((lab.calls(), lab.checks()), ([], []))
         lab.profiles(ASTRA, FABLE)
-        prompt = window.preview()
+        prompt = client.preview()
         self.assertIn(ASTRA, prompt)
-        window.grant(prompt)
+        client.grant(prompt)
         lab.assessed(draft)
         lab.profiles(SOL, OPUS)
-        window.close()
+        client.close()
         back = lab.open()
         back.load(draft)
         current = back.preview(inventory=False)
@@ -458,7 +459,7 @@ class Profiles(unittest.TestCase):
         second.load(draft)
         frozen = first.preview()
         choose(second, "planner", ASTRA)
-        inspected = first.inspect("Inspect exact eligible")
+        inspected = first.inspect("Eligible material · the agent may select a subset")
         self.assertIn(SOL, inspected)
         self.assertNotIn(ASTRA, inspected)
         self.assertNotEqual(frozen.handle, inspected.handle)
@@ -506,9 +507,9 @@ class Dispatch(unittest.TestCase):
     def test_one_model_in_two_roles_requests_each_profiles_own_effort(self):
         lab = self.lab
         lab.efforted()
-        window = lab.open()
-        draft = window.create(REVERSAL)
-        grant = window.preview(inventory=False)
+        client = lab.open()
+        draft = client.create(REVERSAL)
+        grant = client.preview(inventory=False)
         for shown in (
             "quick · Claude Code · claude-sonnet-4-6 · requested effort low",
             "careful · Claude Code · claude-sonnet-4-6 · requested effort high",
@@ -516,7 +517,7 @@ class Dispatch(unittest.TestCase):
         ):
             self.assertIn(shown, grant)
         self.assertEqual((lab.calls(), lab.checks()), ([], []))
-        window.grant(grant)
+        client.grant(grant)
         record = lab.assessed(draft)
         lab.check_wire(record)
         self.assertEqual([c["role"] for c in lab.calls()], ["propose", "methodology"])
@@ -534,7 +535,7 @@ class Dispatch(unittest.TestCase):
         self.assertFalse(any(b"effort" in p.read_bytes() for p in lab.login.glob("*.stdin")))
 
         # History needs neither the settings nor a CLI, and starts neither.
-        window.close()
+        client.close()
         lab.stop()
         lab.config.unlink()
         for cli in ("codex", "claude"):
@@ -549,29 +550,29 @@ class Dispatch(unittest.TestCase):
     def test_changing_only_the_effort_voids_the_preview(self):
         lab = self.lab
         lab.efforted()
-        window = lab.open()
-        draft = window.create(REVERSAL)
+        client = lab.open()
+        draft = client.create(REVERSAL)
         for change in (dict(quick="max"), dict(careful="medium"), dict(quick=None)):
-            old = window.preview(inventory=False)
+            old = client.preview(inventory=False)
             lab.efforted(**change)
-            window.commit(old, "settings or preview changed", error=True)
+            client.commit(old, "settings or preview changed", error=True)
             # The draft kept its own copy, so the file alone moves nothing.
-            self.assertIn("requested effort low", window.preview(inventory=False))
-            window.discard()
+            self.assertIn("requested effort low", client.preview(inventory=False))
+            client.discard()
             lab.efforted()
 
         # The same model at another effort is another assignment, even when
         # the settings file has not moved.
-        old = window.preview(inventory=False)
+        old = client.preview(inventory=False)
         other = lab.open()
         other.load(draft)
         choose(other, "planner", "careful")
-        window.commit(old, "settings or preview changed", error=True)
+        client.commit(old, "settings or preview changed", error=True)
         self.assertEqual((lab.calls(), lab.checks()), ([], []))
-        new = window.preview(inventory=False)
+        new = client.preview(inventory=False)
         self.assertEqual(new.count("requested effort high"), 2)
         self.assertNotIn("requested effort low", new)
-        window.grant(new)
+        client.grant(new)
         lab.assessed(draft)
         self.assertEqual(lab.efforts(), [["high"], ["high"]])
 
@@ -689,9 +690,9 @@ class Dispatch(unittest.TestCase):
     def test_changed_assignment_after_selection_stops_before_proposal(self):
         lab = self.lab
         lab.mode("block-select")
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.grant(window.preview())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.grant(client.preview())
         until(lambda: (lab.login / "1.process").exists())
         other = lab.open()
         other.load(draft)
@@ -706,9 +707,9 @@ class Dispatch(unittest.TestCase):
     def test_changed_settings_during_login_never_release_the_prompt(self):
         lab = self.lab
         lab.mode("block-check-1")
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.grant(window.preview())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.grant(client.preview())
         until(lambda: (lab.login / "1.auth").exists())
         lab.profiles(ASTRA, OPUS)
         (lab.login / "release").touch()
@@ -725,12 +726,12 @@ class Dispatch(unittest.TestCase):
     def test_cancel_during_subscription_check_after_client_detach(self):
         lab = self.lab
         lab.mode("block-check-1")
-        window = lab.open()
-        draft = window.create(QUESTION)
-        window.grant(window.preview())
+        client = lab.open()
+        draft = client.create(QUESTION)
+        client.grant(client.preview())
         proposal = lab.settled(draft)["inputs"]["id"]
         until(lambda: (lab.login / "1.auth").exists())
-        window.close()
+        client.close()
         back = lab.open(lab.empty, review=True, saved=proposal)
         back.cancel()
         history = settled(lab, proposal, 3)
@@ -747,21 +748,21 @@ class Dispatch(unittest.TestCase):
         other.mkdir()
         shutil.copy2(lab.bin / "claude", other / "claude")
         lab.env["PATH"] += os.pathsep + str(other)
-        window = lab.open()
-        window.create(REVERSAL)
-        grant = window.preview(inventory=False)
+        client = lab.open()
+        client.create(REVERSAL)
+        grant = client.preview(inventory=False)
         (lab.bin / "claude").unlink()
-        window.commit(grant, "settings or preview changed", error=True)
+        client.commit(grant, "settings or preview changed", error=True)
         self.assertEqual((lab.calls(), lab.checks()), ([], []))
-        self.assertIn(FABLE, window.preview(inventory=False))
+        self.assertIn(FABLE, client.preview(inventory=False))
         self.assertEqual((lab.calls(), lab.checks()), ([], []))
 
     def test_replacing_the_checked_executable_stops_before_disclosure(self):
         lab = self.lab
         lab.mode("block-check-1")
-        window = lab.open()
-        draft = window.create(REVERSAL)
-        window.grant(window.preview(inventory=False))
+        client = lab.open()
+        draft = client.create(REVERSAL)
+        client.grant(client.preview(inventory=False))
         until(lambda: (lab.login / "1.auth").exists())
         executable = lab.bin / "claude"
         replacement = lab.bin / "replacement"

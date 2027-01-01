@@ -9,11 +9,12 @@ process CPU differences of +102.30 ms on `tree` and −31.55 ms on `wide`
 (Sweep minus gdu). The 10 and 25 µs cap comparisons are synthetic. Every
 reply below is scripted and adds no measurement.
 
-## Short terminal transcript
+## Preview and recorded replies
 
-These excerpts follow the release binary in a disposable home, after a
-plan and its methodology review have settled. The driver enters a fresh
-code and omits it here, along with identifiers and plan details.
+The [typed test client](../client.py) inspects and confirms the selected
+roster after a plan and its methodology review have settled. The release
+CLI reads the saved round with `tho history PROPOSAL_ID perspectives 1`.
+The excerpts omit identifiers and plan details.
 
 ```text
 Research pool · research · up to 2 at once
@@ -43,7 +44,7 @@ codex-astra · Coordinator polling may dominate. The loop polls for up to 50 µs
 claude-fable · Tree construction may dominate. Sweep builds a browsable tree while gdu keeps totals.
   Would weaken it · One matched tree profile with little time in allocation and build frames.
 2 of 2 replies · cause unresolved · plan v1 unchanged
-Agents answered separately. Agreement is not an independent measurement. Use change to request a correction in your own words.
+Agents answered separately. Agreement is not an independent measurement. Corrections require a separate request.
 Potentially billed 2 · stopped before sending 0 · not started 0 · billed amount unknown
 ```
 
@@ -84,7 +85,7 @@ python3 -B examples/planning/test_perspectives.py target/release/tho
 `request.json` holds the one payload both agents read. `round.json` lists
 each requested and observed model, frozen rating, status, elapsed time and
 usage. `comparison.json` holds the structured replies in the order asked.
-`terminal.txt` contains the full redacted session. The [example settings](agents.toml)
+`inspection.txt` contains the full redacted session. The [example settings](agents.toml)
 name illustrative models and ratings.
 
 The [acceptance suite](../test_perspectives.py) also queues a third agent

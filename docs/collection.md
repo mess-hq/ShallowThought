@@ -1,7 +1,7 @@
 # Supervised evidence for one comparison
 
-The [review menu](questions.md#supervise-one-comparison) offers two
-Sweep #92 comparisons. The assignment, evaluator, reviewed installation,
+The [evidence reader](questions.md#supervise-one-comparison) supports two
+Sweep #92 comparisons. Starting a new comparison awaits a desktop path. The assignment, evaluator, reviewed installation,
 collector and grant must all match the same plan.
 
 * **Does a shorter poll help?** The [paired workflow](../examples/sweep-92/poll/)
@@ -181,12 +181,12 @@ and cannot support a completed finding.
 Missing delivery, uncertain cleanup or an unconfirmed guard exit holds
 the slot through restart. Recovery dispatches nothing. If another draft
 holds the slot, a blocked preview names the draft when the journal verifies
-it. Reopen that draft and use `experiment evidence` to inspect it. After
+it. Find the proposal ID with `tho history DRAFT_ID` and read its evidence. After
 cancellation the owner can still owe receipts and cleanup. A recovered
 hold has no worker to cancel. Preserve the private evidence and never
 delete records to free the slot.
 
-`experiment evidence` checks the ordered journal and independently
+`tho history PROPOSAL_ID evidence` checks the ordered journal and independently
 replays qualification, scan order, inputs, statuses, artifact handoff,
 limits, citations, units and amounts. Sweep minus gdu is reported for
 user CPU, system CPU and wall time. The entire CPU difference remains

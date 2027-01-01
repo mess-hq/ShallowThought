@@ -7,7 +7,6 @@ use crate::experiment::worker::provider::Setting;
 
 pub(in crate::experiment::worker) const SETTING: Setting = Setting {
     key: "effort",
-    letter: "e",
     label: "Effort",
     phrase: "requested effort",
     reported: true,

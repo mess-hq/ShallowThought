@@ -5,8 +5,6 @@
 mod grants;
 mod local;
 mod settings;
-#[cfg(test)]
-mod tests;
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -49,7 +47,6 @@ enum Operation {
     Checks { redesign: bool },
     Validate { recipient: Option<String> },
     Assign,
-    Qualification,
     InspectTested,
     Experiment,
     Reviewers,
@@ -108,6 +105,7 @@ impl Client {
         } else {
             (self.drafts.load(id)?, History::load(&self.home, id, None)?)
         };
+
         let mut text = history::describe(&draft);
 
         if let Some(record) = &history {
@@ -180,7 +178,6 @@ impl Client {
             Checks { redesign } => self.checks(redesign),
             Validate { recipient } => self.validate(recipient.as_deref()),
             Assign => self.assign(),
-            Qualification => self.qualification(),
             InspectTested | Experiment => self.experiment(matches!(operation, InspectTested)),
             Reviewers => match pending {
                 Some(Offer::Prepare(preview)) => Ok(json!(preview.reviewers()).to_string()),
@@ -210,6 +207,7 @@ impl Client {
 
     fn respond(&mut self, operation: Operation) -> String {
         let result = self.apply(operation);
+
         let (text, error) = match result {
             Ok(text) => (text, None),
             Err(error) => (String::new(), Some(displayed(&error.to_string()))),
@@ -242,3 +240,6 @@ pub(in crate::experiment) fn drive() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

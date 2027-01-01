@@ -136,8 +136,8 @@ def cold(lab, proposal, displayed, record, identity, emit, cases=17):
         try:
             back.load(proposal)
             assert screen(back.call("assign", f"Assigned     {cases} synthetic cases")) == displayed
-            blocked = back.call("qualification", "No grant · 0 starts", error=True)
-            assert "allow this one qualification" not in blocked and "Frozen terms" not in blocked
+            blocked = back.view("qualification", "No grant · 0 starts", error=True)
+            assert "Preview ID" not in blocked and "Frozen terms" not in blocked
             if cases == 17:
                 assert "No reviewed boundary report in this private home" in blocked
                 if sys.platform != "linux" or platform.machine() != "aarch64":
@@ -156,7 +156,7 @@ def cold(lab, proposal, displayed, record, identity, emit, cases=17):
         emit(f"Cold read {number} · 1 assignment · {cases} cases · database unchanged · no new work")
 
 
-def refusals(lab, window, catalog, original):
+def refusals(lab, client, catalog, original):
     """A co-located substitute checksum has no authority, even for a valid answer."""
     altered = json.loads(original)
     first = altered["entries"][0]
@@ -173,8 +173,8 @@ def refusals(lab, window, catalog, original):
     for data in (altered, swapped, guide):
         catalog.write_bytes(canonical(data))
         checksum.write_text(sha(canonical(data)))
-        refusal = window.call("assign", error=True)
-        view = refusal + "\n" + window.view("checks")
+        refusal = client.call("assign", error=True)
+        view = refusal + "\n" + client.view("checks")
         assert "private-marker" not in view and str(lab.base) not in view
         assert UNASSIGNED in view and "Reply size" not in view and lab.database.read_bytes() == before
         diagnostics.append(view)
@@ -189,29 +189,29 @@ def demonstrate(lab, emit=lambda _: None):
     proposal = first["basis"]["source"]["proposal"]
     roster = json.loads((CONTROLS / "sweep/programs.json").read_bytes())["programs"]
     assert first["draft"]["source_sha256"] not in {program["sha256"] for program in roster}
-    window = lab.open(lab.empty, review=True, saved=proposal)
-    before = screen(window.view("checks", UNASSIGNED))
-    assert "Type assign checks" in before and FREE_READ in before
+    client = lab.open(lab.empty, review=True, saved=proposal)
+    before = screen(client.view("checks", UNASSIGNED))
+    assert "A local assignment is required" in before and FREE_READ in before
     assert "Reply size" not in before
     emit("Before assignment\n\n" + before)
     initial = lab.database.read_bytes()
     spent, tables = activity(lab), existing(lab)
-    window.call("assign", error=True)
+    client.call("assign", error=True)
     assert lab.database.read_bytes() == initial
     catalog = stage(lab)
     data = catalog.read_bytes()
     emit(f"One-time setup · {len(data):,} bytes · 2 reviewed suites")
-    diagnostics = refusals(lab, window, catalog, data)
-    after = screen(window.call("assign", ASSIGNED))
+    diagnostics = refusals(lab, client, catalog, data)
+    after = screen(client.call("assign", ASSIGNED))
     assert UNASSIGNED not in after and FREE_READ in after
     assert after.count("Reply size") == 1 and REPLY in after
-    assert "Type evaluator qualify to check Linux ARM64 availability" in after and "1 possible authoring call" in after
+    assert "Qualification requires a separate Linux ARM64 availability check" in after and "1 possible authoring call" in after
     assert "your requested evaluator review" in after and "matched sampling conditions" in after
     emit("After assignment\n\n" + after)
     assert existing(lab) == tables and activity(lab) == spent
     (one,) = verify(lab, data, [first])
     catalog.unlink()
-    window.close()
+    client.close()
     cold(lab, proposal, after, first, one, emit)
     assert activity(lab) == spent
     assert not (lab.home / "daemon.sock").exists()

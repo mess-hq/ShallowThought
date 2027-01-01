@@ -201,7 +201,7 @@ impl Review {
 
             if self.assessment(self.number()).is_some() {
                 return Err(invalid(
-                    "this revision already has a methodology review. Use method to read it or change to revise the design",
+                    "this revision already has a methodology review. See the method view for the recorded critique",
                 ));
             }
         }

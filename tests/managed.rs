@@ -390,6 +390,38 @@ fn stalled_and_disconnected_observers_do_not_delay_completion() {
     f.stop();
 }
 
+#[test]
+fn an_interrupted_observer_can_leave_even_when_the_reader_stops_draining() {
+    let f = Fixture::new();
+    let id = f.begin();
+    let before = f.status(&id);
+    let path = f.dir.join("output");
+    let mut reader = fifo(&path, true);
+    // A separate open keeps the child's descriptor blocking, like a shell pipe.
+    let writer = File::options().write(true).open(path).unwrap();
+    let mut child = f.cmd(&["attach", &id]).stdout(writer).spawn().unwrap();
+    assert!(read_frame(&mut reader).contains(&id));
+
+    for chunk in [&[0; libc::PIPE_BUF][..], &[0][..]] {
+        loop {
+            if let Err(e) = reader.write_all(chunk) {
+                assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+                break;
+            }
+        }
+    }
+
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    wait(&mut child);
+    success(child.wait_with_output().unwrap());
+    assert_eq!(before["outstanding"], f.status(&id)["outstanding"]);
+    f.calls(3);
+    f.release();
+    let after = f.state(&id, "finished");
+    f.same("full observer pipe", &before, &after, 5);
+    f.stop();
+}
+
 fn pause(f: &Fixture, id: &str) -> Value {
     let before = f.status(id);
     f.ok(&["pause", id]);
@@ -1696,6 +1728,7 @@ fn cross_version() {
     let busy = command(&f, &other, &["daemon", "start"]).output().unwrap();
     assert_eq!(busy.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&busy.stderr).contains("busy"));
+
     // Reading another compatible build's live work must leave its owner in place.
     let select = |active: bool| {
         let list = success(command(&f, &other, &["list"]).output().unwrap());

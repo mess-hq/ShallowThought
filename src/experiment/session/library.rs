@@ -33,13 +33,6 @@ impl Shelf {
             Self::Personal => "investigations",
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Project => "project",
-            Self::Personal => "personal",
-        }
-    }
 }
 
 pub(super) enum Export {
@@ -53,12 +46,6 @@ pub(super) struct Entry {
     pub shelf: Shelf,
     pub path: PathBuf,
     pub brief: Brief,
-}
-
-/// The two directories that can hold reusable questions.
-pub(super) struct Library {
-    pub project: Option<PathBuf>,
-    pub home: PathBuf,
 }
 
 /// One export of the exact draft and agent selection under review.
@@ -87,6 +74,12 @@ impl Preview {
             Export::Taken => Err(invalid("destination already exists")),
         }
     }
+}
+
+/// The two directories that can hold reusable questions.
+pub(super) struct Library {
+    pub project: Option<PathBuf>,
+    pub home: PathBuf,
 }
 
 impl Library {
@@ -439,6 +432,34 @@ mod tests {
     }
 
     #[test]
+    fn an_exact_name_finds_both_copies_beyond_the_browse_limit() {
+        let lab = Lab::new();
+        let library = &lab.library;
+        let mut wanted = Vec::new();
+
+        for shelf in [Shelf::Project, Shelf::Personal] {
+            let text = definition(shelf.folder());
+            let path = library.destination(shelf, "same").unwrap();
+            assert!(matches!(
+                library.export(shelf, "same", &text),
+                Ok(Export::Saved)
+            ));
+
+            for i in 0..LISTED {
+                let other = path.with_file_name(format!("earlier-{i}.toml"));
+                fs::write(other, &text).unwrap();
+            }
+
+            wanted.push((shelf, path));
+        }
+
+        let (entries, skipped) = library.entries();
+        assert_eq!((entries.len(), skipped), (LISTED * 2, 0));
+        assert!(entries.iter().all(|entry| entry.name != "same"));
+        assert_eq!(library.named("same"), wanted);
+    }
+
+    #[test]
     fn listing_finds_questions_beside_other_definitions() {
         let lab = Lab::new();
         let library = &lab.library;
@@ -460,6 +481,15 @@ mod tests {
         fs::create_dir(research.join("nested")).unwrap();
         fs::write(research.join("nested/deep.toml"), definition("deep")).unwrap();
         let (entries, others) = library.entries();
+
+        for entry in &entries {
+            assert_eq!(entry.brief.question(), entry.name);
+            assert_eq!(
+                entry.path,
+                library.destination(entry.shelf, &entry.name).unwrap()
+            );
+        }
+
         let names: Vec<_> = entries.iter().map(|e| (&*e.name, e.shelf)).collect();
         assert_eq!(
             names,
