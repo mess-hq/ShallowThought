@@ -133,9 +133,7 @@ impl Review {
 
         // The round's own record can establish attempts independently
         // of the plan. Do not show its answers as evidence for this plan.
-        if let Some(round) = &self.rounds.unverified
-            && round.outstanding()
-        {
+        for round in &self.rounds.accounting_only {
             lines.push("Round cannot be verified against this plan. Call accounting only.".into());
             lines.extend(round.accounting(self.offline));
         }

@@ -407,7 +407,27 @@ fn a_gap_before_the_active_row_still_exposes_the_cost_and_accounting() {
     assert_eq!(review.unsettled(), Some(id.as_str()));
     let history = review.evaluator(None, Part::History);
     assert!(history.contains(id) && history.contains("Potentially billed 1"));
+    assert!(history.contains(&journal.record.inputs.stdin_sha256));
+    assert!(history.contains("Elapsed time, observed model and usage unknown"));
     planning::settle(&owner, id).unwrap();
     assert!(idle(&lab.db()).unwrap());
-    assert!(lab.read().check_prepare().is_err());
+
+    let path = lab.home.join("drafts.sqlite3");
+    let saved = fs::read(&path).unwrap();
+    let reopened = lab.read();
+    let history = reopened.evaluator(None, Part::History);
+    assert!(history.contains("damaged evaluator record"));
+    assert!(history.contains(id) && history.contains("accounted for"));
+    assert!(
+        history.contains("Potentially billed 1")
+            && history.contains("result and cost stay unknown")
+    );
+    assert!(reopened.unsettled().is_none());
+    assert!(reopened.check_prepare().is_err());
+    assert_eq!(fs::read(path).unwrap(), saved);
+
+    lab.db()
+        .execute("UPDATE preparations SET sha256='damaged'", [])
+        .unwrap();
+    assert!(!lab.read().evaluator(None, Part::History).contains(id));
 }

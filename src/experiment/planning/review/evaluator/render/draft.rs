@@ -196,12 +196,15 @@ impl Review {
             ));
 
             lines.extend(
-                (last.held() || last.outstanding()).then(|| last.pending_cost(self, details)),
+                (last.held() || last.outstanding()).then(|| last.call_accounting(self, details)),
             );
         }
 
-        if let Some(active) = saved.unlisted() {
-            lines.push(active.pending_cost(self, details));
+        for record in saved.unlisted() {
+            lines.push(
+                "Preparation cannot be verified against this plan. Call accounting only.".into(),
+            );
+            lines.push(record.call_accounting(self, details));
         }
 
         lines

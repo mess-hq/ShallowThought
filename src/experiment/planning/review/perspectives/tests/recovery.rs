@@ -67,6 +67,55 @@ fn a_lost_owner_keeps_valid_answers_and_never_starts_the_queue() {
 }
 
 #[test]
+fn a_gap_before_the_active_round_preserves_only_its_call_accounting() {
+    let (lab, mut first, request) = asked("1");
+    begin(&mut first, 0);
+    settle(&mut first, &request, 0, failed());
+    let job = preview(&lab, "all").unwrap().grant().unwrap();
+    let (mut second, request) = admit(&lab, &job).unwrap();
+    begin(&mut second, 0);
+    begin(&mut second, 1);
+    settle(&mut second, &request, 1, reply(hypothesis("Withheld.")));
+    let id = &second.record.inputs.id;
+    let owner = HomeLock::held(&lab.home);
+    lab.db()
+        .execute("DELETE FROM rounds WHERE number=1", [])
+        .unwrap();
+    assert!(matches!(
+        planning::reconcile(&owner),
+        Some(Hold::Unsettled { .. })
+    ));
+
+    for accounted in [false, true] {
+        if accounted {
+            planning::settle(&owner, id).unwrap();
+        }
+
+        let path = lab.home.join("drafts.sqlite3");
+        let before = fs::read(&path).unwrap();
+        let review = lab.read();
+        let history = review.history();
+        assert_eq!(review.unsettled(), (!accounted).then_some(id.as_str()));
+        assert!(history.contains("damaged perspectives record"));
+        assert!(history.contains("Call accounting only") && history.contains(id));
+        assert!(history.contains("Potentially billed 2") && history.contains("not started 1"));
+        assert!(history.contains("Elapsed time, observed model and usage unknown"));
+        assert_eq!(
+            history.contains("accounted for. Its result and cost stay unknown"),
+            accounted
+        );
+        assert!(!history.contains("Withheld."));
+        assert!(review.check_round().is_err());
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    lab.db()
+        .execute("UPDATE rounds SET sha256='damaged'", [])
+        .unwrap();
+    assert!(!lab.read().history().contains(id));
+}
+
+#[test]
 fn an_owner_lost_before_any_intent_owes_nothing() {
     let (lab, journal, _) = asked("1 2");
     assert!(!idle(&lab.db()).unwrap());

@@ -260,9 +260,8 @@ pub(in crate::experiment::planning::review) struct Preparations {
     pub(in crate::experiment::planning::review) experiment_summary: Option<String>,
     pub(super) assignments: super::assignment::Assignments,
     pub(super) problem: Option<String>,
-    /// An intact record this plan cannot verify. It may still hold the slot
-    /// and owe a person an account of its call.
-    unverified: Option<Record>,
+    /// Only the slot and independently checked receipts survive a replay gap.
+    accounting_only: Vec<Record>,
 }
 
 impl Preparations {
@@ -271,18 +270,41 @@ impl Preparations {
 
         if let Err(error) = saved.fill(db, review) {
             saved.problem = Some(error.to_string());
-            saved.unverified = Self::recover(db, review);
+            saved.accounting_only = saved.recover(db, review).unwrap_or_default();
         }
 
         saved.assignments = super::assignment::Assignments::read(db, review, &saved.list);
         saved
     }
 
-    // Recovery may identify a call for accounting but cannot make it current.
-    fn recover(db: &Connection, review: &Review) -> Option<Record> {
-        let (record, _) = slot::active(db).ok()??;
-        let source = &record.basis.source;
-        (source.proposal == review.id() && source.draft == review.draft()).then_some(record)
+    // Settlement releases the slot. A lost receipt must still be checkable
+    // without treating the preparation or its products as verified history.
+    fn recover(&self, db: &Connection, review: &Review) -> Result<Vec<Record>, Error> {
+        let current = slot::active(db)?;
+        let mut query = db.prepare(&format!(
+            "SELECT {COLUMNS} FROM preparations
+             WHERE proposal=? AND draft=? AND number>? AND held=0 ORDER BY number"
+        ))?;
+        let mut rows = query.query((review.id(), review.draft(), self.list.len() as i64))?;
+        let mut calls = Vec::new();
+
+        while let Some(row) = rows.next()? {
+            if let Ok((record, sha)) = decode(row)
+                && record.stop == Some(Stop::Accounted)
+                && (record.version < 3 || outcome::verify(db, &record, &sha).is_ok())
+            {
+                calls.push(record);
+            }
+        }
+
+        if let Some((record, _)) = current
+            && record.basis.source.proposal == review.id()
+            && record.basis.source.draft == review.draft()
+        {
+            calls.push(record);
+        }
+
+        Ok(calls)
     }
 
     fn fill(&mut self, db: &Connection, review: &Review) -> Result<(), Error> {
@@ -339,10 +361,9 @@ impl Preparations {
         self.pending().is_some_and(|r| r.blocks(offline))
     }
 
-    // Only show the independently verified call here if the history ended
-    // before it. A missing head alone already leaves it in the list.
-    pub(super) fn unlisted(&self) -> Option<&Record> {
-        self.unverified.as_ref().filter(|r| {
+    // A missing head alone already leaves the active call in the list.
+    pub(super) fn unlisted(&self) -> impl Iterator<Item = &Record> {
+        self.accounting_only.iter().filter(|r| {
             self.list
                 .last()
                 .is_none_or(|last| last.inputs.id != r.inputs.id)
@@ -350,10 +371,11 @@ impl Preparations {
     }
 
     fn pending(&self) -> Option<&Record> {
-        self.unverified
-            .as_ref()
-            .or_else(|| self.list.last().filter(|_| self.problem.is_none()))
-            .filter(|r| r.held())
+        if self.problem.is_some() {
+            return self.accounting_only.iter().find(|r| r.held());
+        }
+
+        self.list.last().filter(|r| r.held())
     }
 
     pub fn cancellable(&self, offline: bool) -> Option<&str> {

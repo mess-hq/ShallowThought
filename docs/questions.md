@@ -567,11 +567,17 @@ Both reads work offline and leave the record unchanged.
 | Perspectives | `round-…` | `tho history PROPOSAL_ID review` |
 | Evaluator preparation | `prepare-…` | `tho history PROPOSAL_ID preparations` |
 
-Match the ID to the affected record. Check **every** outstanding attempt,
+Match the ID to the affected record. If an earlier round or preparation is
+missing, the reader can still show an intact call under **Call accounting
+only**. That view cannot restore missing history or make the answers usable.
+If the affected call itself is unreadable, preserve the journal and keep
+the slot blocked.
+
+Check **every** outstanding attempt,
 including parallel recipients. Independently verify that each process has
 stopped. An absent owner, a released lock, a PID or a deadline cannot
 establish that. Never signal a remembered PID. If you cannot verify this
-or the record is unreadable, keep the slot blocked and preserve the journal.
+independently, keep the slot blocked.
 
 Only a person who has completed those checks and accepts the uncertainty
 about disclosure, usage and possible billing should issue the following

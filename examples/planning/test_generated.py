@@ -855,6 +855,23 @@ class Recovery(Case):
         client.discard()
         self.assertEqual(self.spent(), (3, 1))
 
+        # A lost receipt must still be checkable after an earlier
+        # preparation disappears. Neither author gained a result.
+        lab.stop()
+        with lab.connection() as db:
+            self.assertEqual(db.execute("DELETE FROM preparations WHERE number=1").rowcount, 1)
+        before = lab.database.read_bytes()
+        history = lab.history(self.proposal, "preparations")
+        self.assertIn("damaged evaluator record", history)
+        self.assertIn(request, history)
+        self.assertEqual(history.count("accounted for · result and cost unknown"), 2)
+        self.assertEqual(lab.database.read_bytes(), before)
+        with lab.connection() as db:
+            changed = db.execute("UPDATE preparation_outcomes SET sha256='damaged' WHERE id=?", (request,))
+            self.assertEqual(changed.rowcount, 1)
+        self.assertNotIn(request, lab.history(self.proposal, "preparations"))
+        self.assertEqual(self.spent(), (3, 1))
+
     def test_cancellation_and_expiry_end_the_serial_assignment(self):
         for outcome in ("cancelled", "expired"):
             client = self.designed(1)

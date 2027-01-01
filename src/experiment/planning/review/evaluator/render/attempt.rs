@@ -154,8 +154,8 @@ impl Record {
     }
 
     /// A gap prevents replay against the plan. Restrict this to the facts
-    /// the active record can establish on its own.
-    pub(super) fn pending_cost(&self, review: &Review, details: bool) -> String {
+    /// the individual call can establish on its own.
+    pub(super) fn call_accounting(&self, review: &Review, details: bool) -> String {
         if let Some(terms) = &self.inputs.generated {
             if !details {
                 return self.assignments(review, false).join("\n");
@@ -165,11 +165,21 @@ impl Record {
         }
 
         let billed = usize::from(self.exposure() == Exposure::Possible);
-        format!(
+        let mut summary = format!(
             "{} · {} · Potentially billed {billed} · billed amount unknown",
             self.inputs.id,
             self.state(review.offline)
-        )
+        );
+
+        if details && self.outstanding() {
+            summary.push_str(&format!(
+                "\nAuthor {} · stdin SHA-256 {}\nElapsed time, observed model and usage unknown.",
+                author(&self.inputs.settings),
+                self.inputs.stdin_sha256
+            ));
+        }
+
+        summary
     }
 
     pub(super) fn accounting(&self, review: &Review) -> Vec<String> {
