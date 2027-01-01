@@ -70,9 +70,9 @@ impl Form {
             .filter_map(|(cli, fields)| {
                 let active = cli.provider == self.cli().provider;
 
-                // A probe of an unconfigured alternative is exploratory.
-                // Repairs to installed tools must be committed together.
-                if !active && cli.saved.is_none() {
+                // An existing profile may need a CLI that was never declared.
+                // Only an unused, unconfigured alternative is exploratory.
+                if !active && cli.saved.is_none() && cli.affected.is_empty() {
                     return None;
                 }
 

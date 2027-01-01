@@ -88,25 +88,28 @@ def pending_reviewer():
 
 
 def repair_installations():
-    for pinned in (False, True):
+    for declared, order in (
+        (True, ("codex",)),
+        (True, ("claude", "codex")),
+        (False, ("codex", "claude")),
+        (False, ("claude", "codex")),
+    ):
         with offline(first_run=True) as lab:
-            missing = lab.tools.parent / "removed"
-            text = f"""version = 1
-[providers.codex]
-executable = "{missing}/codex"
-cli_version = "0.179.0"
-sandbox = "read-only"
+            repair_assignments(lab, order, declared)
+    print("Restored moved or undeclared CLIs in one save, keeping automatic and pinned roles.")
 
+
+def repair_assignments(lab, order, declared):
+    missing = lab.tools.parent / "removed"
+    versions = {"codex": "0.179.0", "claude": "2.1.353"}
+    pinned = "claude" in order
+    text = f"""version = 1
 [agents.solver]
 provider = "codex"
 model = "{SOL}"
 """
-            if pinned:
-                text += f"""
-[providers.claude]
-executable = "{missing}/claude"
-cli_version = "2.1.353"
-
+    if pinned:
+        text += """
 [agents.assessor]
 provider = "claude"
 model = "claude-fable-5"
@@ -115,31 +118,58 @@ model = "claude-fable-5"
 planner = "solver"
 methodology_reviewer = "assessor" # independent
 """
-            lab.config.write_text(text)
-            with Window(lab) as w:
-                w.type(QUESTION)
-                w.ready()
-                before = draft(lab)
-                select(w)
-                w.settings("click id:start")
-                if pinned:
-                    repair(w, "claude", "2.1.353")
-                    until(lambda: w.element("defaults-error"))
-                    assert not w.enabled("save-settings")
-                repair(w, "codex", "0.179.0")
-                until(lambda: w.enabled("save-settings"))
-                if pinned:
-                    changes = w.element("pending-changes")["label"]
-                    for value in ("solver", "assessor", str(lab.tools / "codex"), str(lab.tools / "claude")):
-                        assert value in changes
-                    w.send("click id:claude")
-                w.leave()
-                assert lab.config.read_text() == text.replace(str(missing), str(lab.tools))
-                assert "solver" in w.element("Planner")["label"]
-                assert ("assessor" if pinned else "solver") in w.element("Reviewer")["label"]
-                returned(w, before)
-                assert not lab.launches()
-    print("One automatic planner or two pinned providers repaired with one save and no role edits.")
+    if declared:
+        for name in order:
+            text += f"""
+[providers.{name}]
+executable = "{missing}/{name}"
+cli_version = "{versions[name]}"
+"""
+            if name == "codex":
+                text += 'sandbox = "read-only"\n'
+    lab.config.write_text(text)
+    original = file_state(lab)
+    with Window(lab) as w:
+        w.type(QUESTION)
+        w.ready()
+        before = draft(lab)
+        select(w)
+        w.settings("click id:start")
+        for name in order:
+            repair(w, name, versions[name])
+            if name != order[-1]:
+                until(lambda: w.element("defaults-error"))
+                assert not w.enabled("save-settings")
+        until(lambda: w.enabled("save-settings"))
+        if pinned:
+            changes = w.element("pending-changes")["label"]
+            for value in ("solver", "assessor", str(lab.tools / "codex"), str(lab.tools / "claude")):
+                assert value in changes
+            w.send("click id:" + order[0])
+        assert file_state(lab) == original and not lab.launches()
+        w.leave()
+        saved = file_state(lab)
+        if declared:
+            assert lab.config.read_text() == text.replace(str(missing), str(lab.tools))
+        else:
+            assert text in lab.config.read_text()
+            assert settings(lab)["providers"] == {
+                "codex": {
+                    "cli_version": "0.179.0", "executable": str(lab.tools / "codex"),
+                    "sandbox": "read-only",
+                },
+                "claude": {"cli_version": "2.1.353", "executable": str(lab.tools / "claude")},
+            }
+        assert "solver" in w.element("Planner")["label"]
+        assert ("assessor" if pinned else "solver") in w.element("Reviewer")["label"]
+        w.settings()
+        for name in order:
+            w.send("click id:" + name)
+            assert w.field("Executable")["value"] == str(lab.tools / name)
+            assert w.field("CLI version")["value"] == versions[name]
+        w.leave()
+        assert file_state(lab) == saved and not lab.launches()
+        returned(w, before)
 
 
 def repair(w, name, version):

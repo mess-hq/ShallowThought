@@ -81,10 +81,11 @@ that editor. Autosaves finish in order before Start becomes available.
   adding a model pins the displayed path, even if the previous setting was
   a command name. If that file disappears, pick a replacement explicitly.
   Opening Settings alone leaves command names unchanged.
-- You can repair both installed tools in one save. Check the affected
-  profiles and assignments before saving. A new model uses the selected
-  provider. Looking at an unconfigured alternative or reading its version
-  does not add it when you switch back.
+- You can repair both tools in one save, even when existing profiles have
+  no installations yet. Check the affected profiles and assignments before
+  saving. A new model uses the selected provider. Looking at an unused,
+  unconfigured alternative or reading its version does not add it when
+  you switch back.
 - Discovery inspects local files. The model list uses saved IDs and local
   examples. Neither confirms login, model access or price. Enter the CLI
   version yourself or use **Read version** for an executable you trust.
@@ -155,7 +156,8 @@ count, scroll positions, saved file bytes, process launches and grant
 records across setup, cancellation, explicit probes and conflicts.
 They also replace the executable between reading its version, editing the
 model and saving, including while publication waits for a lock. They repair
-one automatic planner, two pinned installations and a missing reviewer.
+one automatic planner, two moved or undeclared installations for pinned
+roles and a missing reviewer.
 The Claude fixture checks login with empty input only after Start.
 
 The native exercise compares the expanded disclosure with both providers'
