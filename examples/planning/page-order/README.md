@@ -162,7 +162,7 @@ same transaction rules.
 
 | Exercise | What to check |
 | --- | --- |
-| Disclosure | Compare the actual stdin and schemas with each inspection and the approved material. Cancel, send EOF or use a superseded preview at either gate. |
+| Disclosure | Compare the actual stdin and schemas with each inspection and the approved material. Discard a preview, close the client or use a superseded preview at either gate. |
 | Independence | Reverse completion order, serialize delivery and use one profile twice. Changing only source or a private answer leaves the opposite input byte-identical. A renamed field reaches both authors in stdin and stays out of command arguments and schemas. |
 | Blind review | Changing only an answer, ID, reason, target, case order or evaluator source preserves the reviewer input. Changing the pages within the same handle changes the independent derivation. Test both clients and renamed fields and checks. |
 | Shared mistake | Pair the wrong author with a reviewer that compares only ID multiplicities. Both miss the reorder. Reopening shows corroboration for these cases, a shared-error warning and no qualification. |

@@ -1,5 +1,5 @@
-//! Exercise the same preview, terminal and owner as the release. Only the
-//! capability, clock and Linux measurements are synthetic. No Go is run.
+//! Exercise the release preview and the owner's admission path with
+//! synthetic capability, clock and Linux measurements. No Go is run.
 
 mod failures;
 mod migration;
@@ -382,7 +382,7 @@ fn no_preview_or_stale_confirmation_can_spend_a_grant() {
     for unavailable in [unsupported, missing] {
         let why = unavailable(&lab.home).unwrap_err();
         let Err(text) = Preview::check(&lab.home, &review, unavailable) else {
-            panic!("unexpected prompt")
+            panic!("unexpected qualification preview")
         };
         assert!(text.contains(why) && text.contains("0 starts"));
     }

@@ -1,8 +1,9 @@
 # Supervised evidence for one comparison
 
 The [evidence reader](questions.md#supervise-one-comparison) supports two
-Sweep #92 comparisons. Starting a new comparison awaits a desktop path. The assignment, evaluator, reviewed installation,
-collector and grant must all match the same plan.
+Sweep #92 comparisons. Starting a new comparison awaits a desktop path.
+The assignment, evaluator, reviewed installation, collector and grant
+must all match the same plan.
 
 * **Does a shorter poll help?** The [paired workflow](../examples/sweep-92/poll/)
   uses the built-in collector, private setup version 2, three pinned Linux
@@ -26,7 +27,7 @@ inject observations into the grant, service job, journal and reader.
 | Program | One counted public-contract draft with the maintainer assignment, complete isolated qualification and any required human review. |
 | Execution boundary | The administrator-reviewed report pins this host installation, release, compiler, linker, import map and policy. A changed identity needs a new decision. |
 | Project measurements | The operator pins the private setup and builds. Only the profiling plan takes an external collector. |
-| Start permission | A fresh code for this experiment only. It covers one comparison on the displayed terms. |
+| Start permission | A separate grant covers one comparison on the exact terms reviewed for this experiment. |
 
 ## Profiling with collector protocol v1
 

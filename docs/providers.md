@@ -642,7 +642,7 @@ stays in the history and cannot authorize another attempt.
 
 **One disclosure.** `evaluation-control-review-v1` grants one independent
 reviewer call, in a fresh read-only workspace and session, with the same
-delivery guards as the authors. The code expires after five minutes.
+delivery guards as the authors. The preview expires after five minutes.
 The budget runs from admission for at most 300 seconds or the shorter
 operator ceiling. A Claude Code subscription check receives no prompt.
 The owner rechecks settings, authority, history and deadline before
@@ -837,7 +837,7 @@ authorizes an experiment.
 **SIMULATION ONLY · stdout boundaries.** The [preflight](../src/experiment/planning/review/evaluator/tests/qualification/stdout.rs)
 refuses Sweep at 256, 433, 434, 1,490 and 1,982 B, and reversal at 256
 and 292 B. Each refusal reports the requirement, effective cap and shortfall.
-There are zero prompts, grants, reservations, intents or dispatches. The
+There are zero offers, grants, reservations, intents or dispatches. The
 database and slot stay unchanged. The effective cap is the smaller of run
 stdout and the [65,536-byte stream ceiling](../src/experiment/execution/record.rs).
 The 4,096 B simulation allows at most 69,632 B across 17 Sweep trials
@@ -860,11 +860,12 @@ two cold reads with no new work.
    requirement, whole-phase limits, sizing rule, required and effective
    bytes per trial and maximum work. Inspection shows
    all [terms](../src/experiment/planning/review/evaluator/qualification/terms.rs)
-   and rotates the code. A blank, EOF, cancellation or an old code spends
-   nothing. One fresh code confirms one `simulated-qualification-v3`
-   preview including its assignment ID. Its original digest stays separate from the saved record.
+   without spending a grant. The test client can discard the preview or
+   confirm it once. Confirmation binds the `simulated-qualification-v3`
+   terms including the assignment ID. The original preview digest stays
+   separate from the saved record.
    The 10,000 ms simulation deadline includes waiting for consent. No
-   transaction spans a prompt or dispatch.
+   transaction spans a decision or dispatch.
 2. **Admit.** In one immediate transaction on the disposable
    `drafts.sqlite3`, the [owner](../src/experiment/planning/review/evaluator/qualification/owner.rs)
    reloads the journal and rederives `handoff()`. It compares proposal,
@@ -938,7 +939,7 @@ including deliberate errors. No evaluator was built or started.
 | Shared build limit | Linker starts with the compiler charge and crosses the same ceiling | Needs a witnessed live cumulative CPU stop with neither accepted artifact nor trials. |
 | Owner loss | An active Go program loses its owner | Needs independent adoption, wait, charge, cleanup and two cold guest reads. |
 | Live overflow | Stop requested while the writer is alive, signal, EOFs, bounded truncation, cleanup | The earlier final drain alone cannot establish this. |
-| Fresh consent | Check all four results and the actual installation, inspect the draft and cancel, then make a separate decision | Closed pending review. A report alone, a preflight or an operator code cannot open it. |
+| Fresh consent | Check all four results and the actual installation, inspect the draft and discard the preview, then make a separate decision | Closed pending review. A report or a preflight cannot open it. |
 
 ### From preview to historical evidence
 
@@ -964,7 +965,7 @@ including deliberate errors. No evaluator was built or started.
    checks for managed work. An idle home permits a read-only snapshot.
    A live owner must confirm the same reviewed boundary and a free slot.
    Discovery never starts an owner or repairs an interrupted run.
-   The host recomputes `compact-json-lf-v1` before the prompt and at admission.
+   The host recomputes `compact-json-lf-v1` before offering consent and at admission.
    The largest profiling reply needs 1,983 of 4,096 B, leaving 2,113 B.
    The paired poll reply needs at most 1,158 B, leaving 2,938 B per trial.
    For either contract, retained trial stdout
@@ -983,8 +984,8 @@ including deliberate errors. No evaluator was built or started.
    terms. The first isolated grant moves format 8 to 9 in this transaction.
    A declined preview or refused admission cannot upgrade the journal.
    If a later owner cannot verify all three tables, earlier settlements or
-   guard disposal, the shared slot stays blocked. No transaction survives
-   a prompt or workload. Each logical
+   guard disposal, the shared slot stays blocked. No transaction spans
+   a decision or workload. Each logical
    intent commits before dispatch. Authority is checked at the next
    intent, receipt and publication. A disconnected client cannot
    repeat the grant.
@@ -1061,10 +1062,10 @@ stay as they were, and an outstanding call can still be accounted for.
 question, both digests, the ordered [recipients](../src/experiment/planning/review/perspectives/terms.rs)
 with their models, options and displayed ratings, the call count, the
 concurrency, the deadline and the operator file digest. The
-[pool on screen](../src/experiment/planning/review/perspectives/roster.rs)
+[pool preview](../src/experiment/planning/review/perspectives/roster.rs)
 keeps the draft settings revision and file digest it was read from. The rows,
-inspection, totals and grant all come from that one reading. An answer to a
-pool that has moved is discarded before any code appears. No lock or
+inspection, totals and grant all come from that one reading. A changed
+pool invalidates the selection before confirmation. No lock or
 transaction is held while a person decides. The owner derives all of it
 again inside the admission transaction and before each launch. The roster is
 the hard limit on model calls started by `tho`.

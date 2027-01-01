@@ -89,7 +89,7 @@ usage. `comparison.json` holds the structured replies in the order asked.
 name illustrative models and ratings.
 
 The [acceptance suite](../test_perspectives.py) also queues a third agent
-under the original deadline, omits and changes ratings, tries stale codes,
+under the original deadline, omits and changes ratings, tries stale previews,
 fails one agent, cancels with an agent queued, detaches and loses the owner
 after intent. No live provider, benchmark or evaluator ran. Live answer
 quality, real cost and the actual source of Sweep's CPU usage remain unknown.

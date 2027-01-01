@@ -355,7 +355,7 @@ impl Setup {
         self.adopt(next)
     }
 
-    /// What G would still stop at with these defaults.
+    /// What would prevent planning with these defaults.
     pub fn blocker(&self, path: &OsStr) -> Option<String> {
         let mut preview = self.preferences();
         preview
@@ -399,10 +399,10 @@ fn refused(profile: &Profile) -> Error {
         return invalid("check the exact model ID and the options its CLI supports");
     };
     invalid(format!(
-        "{} is not confirmed for {} {value}. First choose {} and type default to clear it, then change the model",
+        "{} is not confirmed for {} {value}. Clear the {} option before changing the model",
         profile.model,
         setting.label.to_ascii_lowercase(),
-        setting.label
+        setting.key
     ))
 }
 

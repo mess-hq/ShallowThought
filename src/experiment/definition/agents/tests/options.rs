@@ -350,7 +350,7 @@ fn an_option_that_blocks_a_model_explains_how_to_clear_it() {
     for (model, reason) in [
         (
             "claude-opus-4-6",
-            "claude-opus-4-6 is not confirmed for effort xhigh. First choose Effort and type default to clear it, then change the model",
+            "claude-opus-4-6 is not confirmed for effort xhigh. Clear the effort option before changing the model",
         ),
         ("claude-opus-4-7", "not confirmed for effort xhigh"),
         ("claude-fable-5-20260101", "not confirmed for effort xhigh"),
