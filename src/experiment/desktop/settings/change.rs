@@ -3,12 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fmt;
+use std::time::Duration;
+use std::{fmt, io};
 
 use super::{
     Cli, Defaults, Edit, Error, Field, InstallationEdit, Problem, Provider, Setup, profiles,
 };
 use crate::experiment::escape::diagnostic;
+
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub struct Difference {
@@ -19,6 +22,8 @@ pub struct Difference {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
+    #[error("Settings are busy. Your edits are still here. Try saving again.")]
+    Busy,
     #[error("Settings changed on disk.")]
     Conflict(Vec<Difference>),
     #[error("Settings were not saved. {0}")]
@@ -83,7 +88,7 @@ impl Change {
             .or_else(|| self.candidate.blocker(&self.path));
         let ready = blocked.map_or_else(check, |reason| Err(Error::Invalid(reason)));
         ready
-            .and_then(|()| self.candidate.save_checked(check))
+            .and_then(|()| self.candidate.save_checked(Some(LOCK_WAIT), check))
             .map_err(|reason| refusal(&self.candidate, reason))
     }
 
@@ -131,6 +136,14 @@ fn verify_program(
 }
 
 fn refusal(candidate: &Setup, reason: Error) -> SaveError {
+    // A contending writer may still be editing. Compare with disk on the
+    // next explicit Save, once this attempt has given the form back.
+    if let Error::Io(error) = &reason
+        && error.kind() == io::ErrorKind::WouldBlock
+    {
+        return SaveError::Busy;
+    }
+
     let Some(home) = candidate.file().parent() else {
         return reason.into();
     };

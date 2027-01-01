@@ -93,15 +93,23 @@ that editor. Autosaves finish in order before Start becomes available.
   working directory and home, bounded output and a three-second timeout.
   If the file changes after a version check, read or enter the version again.
   This is still a local program running with your permissions.
-- Entering a model ID chooses a matching profile or creates one. Under
-  **Defaults**, choose the planner and methodology reviewer. **Follow
-  planner** uses the planner in a fresh session. Choosing its name instead
-  pins that reviewer even when the planner changes. Draft-specific choices
-  take precedence over the defaults.
+- Entering a model ID chooses a matching profile or creates one. Clearing
+  it restores the last saved profile you chose as planner during this
+  visit, or the original default if you made no choice. That choice is
+  shared across providers. Choosing a planner under **Defaults** takes
+  precedence over a model already entered.
+- Under **Defaults**, set the methodology reviewer to **Follow planner**
+  to use the planner in a fresh session. Choosing its name instead pins
+  that reviewer even when the planner changes. Draft-specific choices take
+  precedence over the defaults.
 - Saving uses the same private `environment.toml` as the CLI. An unchanged
   save leaves the file alone. If another writer changes it, **Go back**
   keeps your values for comparison. **Discard edits and reload** reads
   the latest file. A malformed file must be repaired before saving.
+- If another writer holds the file lock, the desktop waits up to one
+  second to acquire it. A busy message means the attempt has ended.
+  Your edits are still available. Save again to retry or Cancel to leave.
+  Releasing the lock alone cannot publish the edit.
 
 The first nonblank edit creates a typed question in the private drafts
 database. The desktop bookmark there preserves the editor text separately
@@ -160,10 +168,12 @@ replacing the selected text and restoring it. They compare the window
 count, scroll positions, saved file bytes, process launches and grant
 records across setup, cancellation, explicit probes and conflicts.
 They also replace the executable between reading its version, editing the
-model and saving, including while publication waits for a lock. They repair
-one automatic planner, two moved or undeclared installations for pinned
-roles and a missing reviewer. The Claude fixture checks login with empty
-input only after Start.
+model and saving, including while publication waits for a lock. They check
+the planner on both provider tabs after clearing a model, and verify that
+a timed-out save leaves no staged file or delayed write after Cancel,
+retry or a concurrent edit. They repair one automatic planner, two moved
+or undeclared installations for pinned roles and a missing reviewer.
+The Claude fixture checks login with empty input only after Start.
 
 The native exercise compares the expanded disclosure with both providers'
 observed inputs and schema digests. It counts the grant, proposal, review,

@@ -17,6 +17,7 @@ use super::{Menu, Settings};
 
 pub(super) struct Form {
     pub source: Arc<AgentSettings>,
+    planner: Option<String>,
     fields: [Inputs; 2],
     pub selected: usize,
     pub menu: Option<Menu>,
@@ -36,10 +37,11 @@ impl Form {
         let fields = source
             .providers
             .each_ref()
-            .map(|cli| Inputs::new(cli, source.defaults.clone(), window, cx));
+            .map(|cli| Inputs::new(cli, source.defaults.reviewer.clone(), window, cx));
         Self {
             selected,
             fields,
+            planner: source.defaults.planner.clone(),
             source: Arc::new(source),
             menu: None,
             checked: None,
@@ -56,12 +58,6 @@ impl Form {
 
     pub fn edit(&self, cx: &App) -> Edit {
         let model = self.fields().model.read(cx).value().to_string();
-        let mut defaults = self.fields().defaults.clone();
-
-        if model.is_empty() && defaults.planner.is_none() {
-            defaults.planner.clone_from(&self.source.defaults.planner);
-        }
-
         let installations = self
             .source
             .providers
@@ -88,7 +84,7 @@ impl Form {
             provider: self.cli().provider,
             installations,
             model,
-            defaults,
+            defaults: self.defaults(),
         }
     }
 
@@ -105,9 +101,23 @@ impl Form {
             .map_or(&self.source.profiles, |c| &c.profiles)
     }
 
-    pub fn assignments(&self) -> &Defaults {
+    pub fn assignments(&self) -> Defaults {
         self.preview()
-            .map_or(&self.fields().defaults, |c| &c.defaults)
+            .map_or_else(|| self.defaults(), |c| c.defaults.clone())
+    }
+
+    fn defaults(&self) -> Defaults {
+        let fields = self.fields();
+        // A model asks Setup to resolve a planner for this provider only.
+        // Clearing it reveals the last choice made across the whole visit.
+        Defaults {
+            planner: if fields.planner_from_model {
+                None
+            } else {
+                self.planner.clone()
+            },
+            reviewer: fields.reviewer.clone(),
+        }
     }
 
     pub fn problem(&self, field: Field) -> Option<String> {
@@ -170,14 +180,17 @@ impl Form {
         // Saved profiles are available on both tabs. A pending name belongs
         // only to the provider that will create it.
         let shared = value.is_empty() || self.source.profiles.iter().any(|(n, _)| n == value);
+        let name = (!value.is_empty()).then(|| value.to_owned());
+
+        if menu == Menu::Planner && shared {
+            self.planner = name.clone();
+        }
 
         for (index, fields) in self.fields.iter_mut().enumerate() {
             if shared || index == self.selected {
-                let name = (!value.is_empty()).then(|| value.to_owned());
-
                 match menu {
-                    Menu::Planner => fields.defaults.planner = name,
-                    Menu::Reviewer => fields.defaults.reviewer = name,
+                    Menu::Planner => fields.planner_from_model = !shared,
+                    Menu::Reviewer => fields.reviewer.clone_from(&name),
                     _ => {}
                 }
             }
@@ -192,16 +205,13 @@ impl Form {
             return;
         }
 
+        fields.planner_from_model = !model.is_empty();
         fields.last_model = model;
-        fields.defaults.planner = None;
 
-        if let Some(name) = &fields.defaults.reviewer
+        if let Some(name) = &fields.reviewer
             && !self.source.profiles.iter().any(|(saved, _)| saved == name)
         {
-            fields
-                .defaults
-                .reviewer
-                .clone_from(&self.source.defaults.reviewer);
+            fields.reviewer.clone_from(&self.source.defaults.reviewer);
         }
     }
 }
@@ -212,12 +222,18 @@ pub(super) struct Inputs {
     probe: Option<VersionRead>,
     pub model: Entity<InputState>,
     chosen: bool,
-    defaults: Defaults,
+    planner_from_model: bool,
+    reviewer: Option<String>,
     last_model: String,
 }
 
 impl Inputs {
-    fn new(cli: &Cli, defaults: Defaults, window: &mut Window, cx: &mut Context<Settings>) -> Self {
+    fn new(
+        cli: &Cli,
+        reviewer: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Settings>,
+    ) -> Self {
         let mut program = cli.initial();
 
         // A single-line editor would strip separators from a saved path,
@@ -276,7 +292,8 @@ impl Inputs {
             ),
             chosen: false,
             probe: None,
-            defaults,
+            planner_from_model: false,
+            reviewer,
             last_model: String::new(),
         }
     }

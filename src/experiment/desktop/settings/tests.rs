@@ -3,6 +3,9 @@ use std::{
     env, fs,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     process::Command,
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 use super::*;
@@ -101,6 +104,7 @@ fn settings_and_requests_share_the_private_catalogue() {
     first_save_and_draft_override(&dir.join("first"), &bin, &file);
     preserved_settings(&dir.join("pool"), &bin);
     concurrent_writers(&dir.join("conflict"), &bin, &file);
+    busy_writer(&dir.join("busy"), &bin);
     automatic_planner(&dir.join("automatic"), &bin);
     repair_programs(&dir.join("moved"), &bin);
     repair_reviewer(&dir.join("reviewer"), &bin, &file);
@@ -215,6 +219,34 @@ fn concurrent_writers(home: &Path, bin: &Path, file: &str) {
     symlink("absent", &path).unwrap();
     assert!(matches!(unchanged.save(), Err(SaveError::Unavailable(_))));
     assert!(path.is_symlink());
+}
+
+fn busy_writer(home: &Path, bin: &Path) {
+    let source = catalogue(home, bin, CATALOGUE);
+    let mut edit = edit(&source);
+    let unchanged = source.prepare(&edit).unwrap();
+    edit.defaults.reviewer = None;
+    let change = source.prepare(&edit).unwrap();
+    let file = home.join("environment.toml");
+
+    thread::scope(|scope| {
+        // Drop the fixture lock before joining even if a blocking save
+        // regresses and the bounded receive fails.
+        let lock = fs::File::open(&file).unwrap();
+        lock.try_lock().unwrap();
+        let (send, receive) = mpsc::channel();
+        let pending = &change;
+        scope.spawn(move || send.send((unchanged.save(), pending.save())).unwrap());
+        let (noop, result) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!noop.unwrap());
+        assert!(matches!(result, Err(SaveError::Busy)), "{result:?}");
+        assert_eq!(fs::read_dir(home).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&file).unwrap(), CATALOGUE);
+    });
+
+    assert_eq!(fs::read_to_string(&file).unwrap(), CATALOGUE);
+    assert!(change.save().unwrap());
+    assert_eq!(Setup::open(home).unwrap().reviewer(), None);
 }
 
 fn automatic_planner(home: &Path, bin: &Path) {

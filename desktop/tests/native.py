@@ -12,7 +12,8 @@ from pathlib import Path
 from first_run import configure_first, keyboard_setup, write_first
 from ledger import bookmark, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
-from repairs import pending_reviewer, pin_bare_command, repair_installations, replacement_during_save
+from repairs import (busy_settings, pending_reviewer, pin_bare_command, planner_after_clear,
+                     planner_precedence, repair_installations, replacement_during_save)
 from settings import (admitted_call, conflict, installations, newer_edit, repair_reviewer,
                       replaced_after_probe, save_failure, scroll_and_focus)
 from window import BINARY, Window
@@ -487,8 +488,11 @@ if __name__ == "__main__":
     save_failure()
     pin_bare_command()
     pending_reviewer()
+    planner_after_clear(folder, options.show)
+    planner_precedence()
     repair_installations()
     replacement_during_save()
+    busy_settings(folder, options.show)
     admitted_call()
     newer_edit()
     scroll_and_focus()

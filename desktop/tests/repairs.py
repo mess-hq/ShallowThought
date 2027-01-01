@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+from contextlib import contextmanager
 
 from first_run import SOL, configure, draft, file_state, returned, select, settings
 from ledger import no_start
@@ -85,6 +86,95 @@ def pending_reviewer():
         assert not lab.db.exists() and not lab.launches()
         no_start(lab)
     print("Pending reviewer pin survived model reselection, a provider round trip and a new planner.")
+
+
+def temporary_planner(w):
+    w.replace("Model ID", "gpt-6.3-astra")
+    until(lambda: "codex-astra" in w.element("assignments")["label"])
+
+
+def planner_after_clear(captures=None, show=False):
+    with offline() as lab, Window(lab, foreground=show) as w:
+        w.type(QUESTION)
+        w.ready()
+        before = draft(lab)
+        original = settings(lab)
+        w.settings()
+        w.send("click id:defaults")
+        assert w.element("planner")["label"] == "offline-planner"
+        w.send("click id:planner")
+        w.send("click id:plan-option-1")
+        assert w.element("planner")["label"] == "offline-reviewer"
+        assert w.element("reviewer")["label"] == "offline-reviewer"
+        w.send("click id:providers")
+        temporary_planner(w)
+        w.send("key secondary-a backspace")
+
+        for provider in (None, "claude", "codex"):
+            if provider:
+                w.send("click id:" + provider)
+            assert w.field("Model ID")["value"] == ""
+            until(lambda: w.enabled("save-settings"))
+            summary = w.element("assignments")["label"]
+            assert summary.count("offline-reviewer") == 2, summary
+            if provider == "codex":
+                w.capture(captures, "cleared-model")
+            w.send("click id:defaults")
+            assert w.element("planner")["label"] == "offline-reviewer"
+            assert w.element("reviewer")["label"] == "offline-reviewer"
+            w.send("click id:providers")
+
+        w.leave()
+        w.ready()
+        original["roles"]["planner"] = "offline-reviewer"
+        assert settings(lab) == original
+        assert original["worker"] == "offline-planner"
+        assert w.editor()["focused"] and w.editor()["value"] == QUESTION
+        w.send("click id:inspect")
+        assert QUESTION in w.field("Exact brief")["value"]
+        for role in ("Planner", "Reviewer"):
+            label = w.element(role)["label"]
+            assert label.startswith("offline-reviewer ") and SOL in label, label
+        w.settings()
+        w.send("click id:defaults")
+        assert w.element("planner")["label"] == "offline-reviewer"
+        assert w.element("reviewer")["label"] == "offline-reviewer"
+        w.leave("click id:cancel")
+        assert draft(lab) == before and not lab.launches()
+        no_start(lab)
+    print("Clearing a model kept the planner and pinned reviewer across providers, Save and reopen.")
+
+
+def planner_precedence():
+    with offline() as lab, Window(lab) as w:
+        w.type(QUESTION)
+        w.ready()
+        original = file_state(lab)
+        w.settings()
+        temporary_planner(w)
+        w.send("key secondary-a backspace")
+        until(lambda: w.enabled("save-settings"))
+        assert "offline-planner" in w.element("assignments")["label"]
+        w.leave()
+        assert file_state(lab) == original
+
+        # A later existing-profile choice wins even with a model still entered.
+        w.settings()
+        temporary_planner(w)
+        w.send("click id:defaults")
+        w.send("click id:planner")
+        assert w.element("plan-option-2")["label"] == "offline-reviewer"
+        w.send("click id:plan-option-2")
+        w.send("click id:providers")
+        w.send("click id:claude")
+        w.send("click id:codex")
+        assert w.field("Model ID")["value"] == "gpt-6.3-astra"
+        w.leave()
+        assert settings(lab)["roles"]["planner"] == "offline-reviewer"
+        assert settings(lab)["agents"]["codex-astra"]["model"] == "gpt-6.3-astra"
+        assert not lab.launches()
+        no_start(lab)
+    print("Clearing without a choice left disk untouched. Choosing after a model overrode its planner.")
 
 
 def repair_installations():
@@ -179,30 +269,42 @@ def repair(w, name, version):
     w.replace("CLI version", version)
 
 
+@contextmanager
+def staged_save(w):
+    lab = w.lab
+    until(lambda: w.enabled("save-settings"))
+    names = set(lab.home.iterdir())
+    with lab.config.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        w.send("click id:save-settings")
+        # The staged file proves that validation finished before we intervene.
+        until(lambda: set(lab.home.iterdir()) - names, timeout=5)
+        yield names
+
+
+def follow_planner(w):
+    w.send("click id:defaults")
+    w.send("click id:reviewer")
+    w.send("click id:review-option-0")
+    until(lambda: w.enabled("save-settings"))
+    assert w.element("reviewer")["label"] == "Follow planner"
+
+
 def replacement_during_save():
     with offline() as lab, Window(lab) as w:
         w.settings()
         reaped(probe(w, "ok"))
         until(lambda: w.enabled("save-settings"))
-        w.send("click id:defaults")
-        w.send("click id:reviewer")
-        w.send("click id:review-option-0")
-        until(lambda: w.enabled("save-settings"))
+        follow_planner(w)
         before = file_state(lab)
-        names = set(lab.home.iterdir())
-
-        # The staged file proves that the initial validation finished. Hold
-        # publication until the named file has been replaced.
-        with lab.config.open("rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            w.send("click id:save-settings")
-            until(lambda: set(lab.home.iterdir()) - names)
+        with staged_save(w) as names:
             cli = lab.tools / "codex"
             cli.rename(lab.tools / "old")
             lab.install(cli)
             assert file_state(lab) == before
 
-        until(lambda: w.element("settings-error"))
+        error = until(lambda: w.element("settings-error"))
+        assert "installation changed" in error["label"], error
         assert file_state(lab) == before and set(lab.home.iterdir()) == names
         w.send("click id:providers")
         reaped(probe(w, "ok"))
@@ -211,3 +313,58 @@ def replacement_during_save():
         assert len(lab.probes()) == 2 and not lab.db.exists()
         no_start(lab)
     print("Replaced after staging. The old file survived until a fresh read and another Save.")
+
+
+def retry_busy(w, outcome, original):
+    lab = w.lab
+    assert w.element("reviewer")["label"] == "Follow planner"
+    assert w.enabled("save-settings") and file_state(lab) == original
+    if outcome == "retry":
+        expected = settings(lab)
+        del expected["roles"]["methodology_reviewer"]
+        w.leave()
+        assert file_state(lab) != original and settings(lab) == expected
+    else:
+        w.send("click id:save-settings")
+        until(lambda: w.element("conflict"))
+        assert file_state(lab) == original
+        w.send("click id:back")
+        assert w.element("reviewer")["label"] == "Follow planner"
+        w.leave("click id:cancel")
+
+
+def busy_settings(captures=None, show=False):
+    for outcome in ("cancel", "retry", "conflict"):
+        with offline() as lab, Window(lab, foreground=show) as w:
+            w.type(QUESTION)
+            w.ready()
+            before = draft(lab)
+            select(w)
+            original = file_state(lab)
+            w.settings()
+            follow_planner(w)
+
+            with staged_save(w) as names:
+                error = until(lambda: w.element("settings-error"), timeout=5)
+                assert error["visible"] and "Settings are busy" in error["label"], error
+                assert w.enabled("cancel") and w.enabled("save-settings")
+                assert w.element("reviewer")["label"] == "Follow planner"
+                assert file_state(lab) == original and set(lab.home.iterdir()) == names
+                if outcome == "cancel":
+                    w.capture(captures, "busy-settings")
+                    w.leave("click id:cancel")
+                    w.ready()
+                    assert w.editor()["focused"] and draft(lab) == before
+                elif outcome == "conflict":
+                    lab.configure(seconds=180)
+                    original = file_state(lab)
+
+            if outcome != "cancel":
+                retry_busy(w, outcome, original)
+            returned(w, before)
+            w.close()
+            if outcome != "retry":
+                assert file_state(lab) == original
+            assert not lab.launches()
+            no_start(lab)
+            print(f"Busy settings ({outcome}) retained edits with clean staging, no late write or launch.")

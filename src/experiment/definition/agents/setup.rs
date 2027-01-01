@@ -9,6 +9,7 @@ mod changes;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::time::Duration;
 
 use clap::ValueEnum;
 
@@ -388,18 +389,24 @@ impl Setup {
 
     /// Returns whether the file changed. An unchanged one is not touched.
     pub fn save(&self) -> Result<bool, Error> {
-        self.save_checked(|| Ok(()))
+        self.save_checked(None, || Ok(()))
     }
 
     /// Run the caller's last installation check under the same publication
-    /// lock as the original-file comparison. An unchanged save publishes nothing.
-    pub fn save_checked(&self, check: impl FnOnce() -> Result<(), Error>) -> Result<bool, Error> {
+    /// lock as the original-file comparison. Only acquisition is timed.
+    /// An unchanged save publishes nothing and needs no lock.
+    pub fn save_checked(
+        &self,
+        lock_wait: Option<Duration>,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         if self.before == self.after {
             self.original.text()?;
             return Ok(false);
         }
 
-        self.original.publish_checked(&self.text()?, check)
+        self.original
+            .publish_checked(&self.text()?, lock_wait, check)
     }
 }
 
