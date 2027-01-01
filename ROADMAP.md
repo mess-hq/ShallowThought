@@ -791,6 +791,36 @@ and charges, with no extra grant or provider call on reconnect. After
 completion and idle exit, read the evidence without starting `thod`.
 Start it again and verify that both clients see the same result.
 
+## Later · Choose another research agent
+
+[AGENT.2](https://github.com/mess-hq/ShallowThought/issues/144) lets me
+assign work to another installed agent after the desktop investigation
+works end to end. In [AGENT.1](https://github.com/mess-hq/ShallowThought/issues/140)
+an agent submits a question through `tho`. Here Shallow Thought chooses
+the worker, discloses the approved inputs and checks the result.
+
+Compare OpenCode, Pi and Gemini CLI on one bounded assignment. Evaluate
+Agent Client Protocol (ACP) alongside native CLI support and compatible
+wrappers. Qualify one additional worker for one role first. Preserve the
+[existing holds and entry criteria](docs/provider-architecture.md#prov6--entry-and-exit-criteria).
+An unknown required capability stops dispatch. Keep approval, budgets,
+recovery and replay in Shallow Thought.
+
+**Exit test.** Show the selected route before launch. With offline doubles,
+cancel an attempt, restart the owner and verify the recorded outcome
+without another start. Report live compatibility separately.
+
+### Liaison · Department of Inter-Agent Affairs
+
+Keep the first integrations in each product. Once AGENT.2 and
+[Second Look’s review workflow](https://github.com/mess-hq/SecondLook/issues/39)
+both work, use the [Liaison investigation](https://github.com/mess-hq/SecondLook/issues/8)
+to compare sanitized fixtures and repeated fixes. Extract only proven
+common agent communication into a shared Rust library. Try one adapter
+in both products and verify independent upgrades and rollback. Leave
+authentication and agent execution to the installed tools. Neither
+product needs the library to ship.
+
 ## Later · Forge
 
 Qualify native execution and containment separately. Demonstrate that work
