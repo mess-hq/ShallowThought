@@ -1,0 +1,18 @@
+version = 2
+kind = "question"
+question = "Can a shorter polling interval save CPU without slowing scans?"
+
+[[attachments]]
+path = "notes/method.md"
+purpose = "planning"
+description = "How to interpret the paired measurements"
+
+[[attachments]]
+path = "data/baseline.csv"
+purpose = "experiment"
+description = "Baseline series B17"
+
+[[attachments]]
+path = "checks/expected.json"
+purpose = "evaluation"
+description = "Local comparison C23"

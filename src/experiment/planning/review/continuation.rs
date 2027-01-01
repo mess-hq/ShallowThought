@@ -30,7 +30,7 @@ pub(super) struct Permit {
 
 impl Permit {
     pub fn proposal(record: &Record, sha256: &str) -> Option<Self> {
-        if record.version != 2 {
+        if !matches!(record.version, 2 | 3) {
             return None;
         }
 
@@ -114,7 +114,8 @@ pub(in crate::experiment::planning) struct Continuation {
 
 impl Continuation {
     pub fn proposal(home: &Path, record: &Record, sha256: &str) -> Option<Self> {
-        if record.version != 2 || !matches!(record.answer(), Some(Answer::Proposal(_))) {
+        if !matches!(record.version, 2 | 3) || !matches!(record.answer(), Some(Answer::Proposal(_)))
+        {
             return None;
         }
 
