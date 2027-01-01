@@ -94,16 +94,13 @@ fn transcript(
     let lab = &home.lab;
     let before = lab.saved();
     let terms = home.preview().unwrap();
-    let (consent, screen) = terms
-        .clone()
-        .confirm(&home, &["i", "4824822"], || writable(lab));
-    let consent = consent.unwrap();
+    let screen = terms.inspect();
+    writable(lab);
+    assert_eq!(lab.saved(), before);
+    let consent = terms.clone().confirm();
     assert_eq!(lab.saved(), before);
     assert_scope(&screen, &consent.record, cases);
-    println!(
-        "{}4824822",
-        screen.replace("› Exact simulation terms", "› i\nExact simulation terms")
-    );
+    println!("{screen}");
 
     let owner = home.owner();
     let ticket = owner.admit(&consent).unwrap();
@@ -111,7 +108,7 @@ fn transcript(
     assert!(!idle(&lab.db()).unwrap());
     let assigned = terms.assignment.attempts().collect::<Vec<_>>();
     assert_eq!(assigned.len(), cases + 1);
-    println!("Confirmed once · {} · terminal detached", ticket.id);
+    println!("Confirmed once · {} · client detached", ticket.id);
 
     owner
         .drive(&ticket, &mut double, |point| {
@@ -201,8 +198,7 @@ fn assert_scope(screen: &str, consent: &Consent, cases: usize) {
     for marker in [
         "SIMULATION ONLY",
         "Author request v2 · assignment-",
-        "Type 4824821",
-        "Type 4824822",
+        "Exact simulation terms",
         "single use",
         &format!("1 build · up to {cases} synthetic trials · 0 model calls · 0 project operations"),
         "10000 ms on the simulation clock · 0 retries",

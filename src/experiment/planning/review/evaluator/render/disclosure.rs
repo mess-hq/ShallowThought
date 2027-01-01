@@ -24,13 +24,25 @@ impl Preview {
             ];
             lines.extend(recipients(&self.inputs, terms));
             lines.extend([
-                format!("Maximum       1 model call · {} s total from admission · no retries", self.inputs.settings.seconds),
-                format!("Confirmation expires at {} Unix ms (five minutes from preview).", authority.expires_ms()),
-                "Per call      192 KiB input · 64 KiB per output stream · 32 KiB accepted reply".into(),
-                "Usage may be billed. Ratings do not cap cost. CLI isolation is not guaranteed.".into(),
-                "No tools or experiments authorized. Source stays text. Qualification unavailable.".into(),
-                requirement(self.basis.evaluator_review_required, self.inputs.bound_plan()).into(),
-                "[I] Inspect exact stdin and schema   agents · change this recipient   [Enter] Cancel".into(),
+                format!(
+                    "Maximum       1 model call · {} s total from admission · no retries",
+                    self.inputs.settings.seconds
+                ),
+                format!(
+                    "Confirmation expires at {} Unix ms (five minutes from preview).",
+                    authority.expires_ms()
+                ),
+                "Per call      192 KiB input · 64 KiB per output stream · 32 KiB accepted reply"
+                    .into(),
+                "Usage may be billed. Ratings do not cap cost. CLI isolation is not guaranteed."
+                    .into(),
+                "No tools or experiments authorized. Source stays text. Qualification unavailable."
+                    .into(),
+                requirement(
+                    self.basis.evaluator_review_required,
+                    self.inputs.bound_plan(),
+                )
+                .into(),
             ]);
             return lines.join("\n");
         }
@@ -69,7 +81,7 @@ impl Preview {
                 "Separate sessions and workspaces. Neither author receives peer work or the designer's exchange.".into(),
                 "Evaluator     One Go draft. Withheld inputs and proposed answers stay private.".into(),
                 "Controls      Private synthetic records and proposed answers. No evaluator draft or results.".into(),
-                "To decline, press Enter. Type prepare checks redesign for a separate design preview.".into(),
+                "A redesign requires a separate design preview.".into(),
             ]),
             _ => lines.push("Fresh consent for the missing role only. Earlier replies stay private and are never resent.".into()),
         }
@@ -89,7 +101,6 @@ impl Preview {
             "Usage may be billed. Cost ratings do not set a money limit. CLI isolation is not guaranteed.".into(),
             "No tools or experiments authorized. Source stays text. Answers stay provisional.".into(),
             requirement(self.basis.evaluator_review_required, self.inputs.bound_plan()).into(),
-            "[I] Inspect exact inputs and schemas   agents · change assignments   [Enter] Cancel".into(),
         ]);
         lines.join("\n")
     }

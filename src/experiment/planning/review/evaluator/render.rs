@@ -24,8 +24,15 @@ use crate::experiment::{
 
 pub(in crate::experiment) use draft::Part;
 
-const CURRENT_PLAN: &str = "If viewing an earlier revision, type L first.";
+const CURRENT_PLAN: &str = "Only the current revision is eligible.";
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     /// Every line comes from the terms the grant binds.
     pub fn summary(&self) -> String {
@@ -53,7 +60,7 @@ impl Preview {
                 format!("Correction    Send the full source of draft {} and this instruction", change.number),
                 format!("Submission    SHA-256 {}", change.submission_sha256),
                 format!("              {}", quote(&change.instruction)),
-                "This replaces eligibility immediately, even on failure. New assignment, checks and any required review must start over. For a design change cancel, withdraw and use change.".into(),
+                "This replaces eligibility immediately, even on failure. New assignment, checks and any required review must start over. A design change requires withdrawal and a revised plan.".into(),
             ]);
         }
 
@@ -102,7 +109,6 @@ impl Preview {
             requirement(basis.evaluator_review_required, self.inputs.bound_plan()).into(),
             format!("{} · input SHA-256 {}", self.inputs.grant_name(), self.inputs.stdin_sha256),
             "Usage may be billed. Billed amount unknown. No tools authorized. CLI isolation is not guaranteed.".into(),
-            "[I] Inspect exact inputs   agents · change assignments   [Enter] Cancel".into(),
         ]);
         lines.join("\n")
     }
@@ -115,6 +121,13 @@ impl Preview {
 impl Review {
     /// What retiring this decision also retires. Admission needs a standing
     /// approval, so after the withdrawal commits this list is final.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Withdrawal discloses the work that loses eligibility"
+        )
+    )]
     pub fn retired_work(&self, decision: &str) -> Option<String> {
         let mut lines: Vec<_> = self
             .preparations

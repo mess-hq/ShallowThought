@@ -176,7 +176,7 @@ impl Active {
     }
 
     /// The worker may still owe cleanup after a committed cancellation.
-    /// Only offer X while this exact reservation can still be cancelled.
+    /// Only report cancellation while this exact reservation can still be cancelled.
     pub fn experiment_hint(&self, home: &std::path::Path) -> Option<String> {
         if !matches!(self.operation, Operation::Experiment(_)) {
             return None;
@@ -214,8 +214,8 @@ impl Active {
 
         let mut work = job.lock()?;
 
-        // A reopened terminal sees the review turn ID. A terminal that
-        // never detached may still be cancelling the whole operation.
+        // A new client sees the review turn ID. The original client
+        // may still be cancelling the whole operation.
         if self.id != id && !matches!(&*work, Work::Review(turn) if turn.id == id) {
             return Err(inactive());
         }

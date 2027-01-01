@@ -55,7 +55,7 @@ fn simulated_reversal_stdout_requires_more_than_all_five_matching_examples() {
 }
 
 fn preflight(mut home: Home, mut double: Double, required: u64, insufficient: &[u64]) {
-    let mut prompts = 0;
+    let mut confirmations = 0;
     let path = home.lab.home.join("drafts.sqlite3");
     let before = fs::read(&path).unwrap();
     let preview = home.preview().unwrap();
@@ -64,9 +64,10 @@ fn preflight(mut home: Home, mut double: Double, required: u64, insufficient: &[
     for &effective in insufficient {
         cap(&mut home, effective);
         let attempt = home.preview().and_then(|terms| {
-            let (answer, _) = terms.confirm(&home, &["4824821"], || prompts += 1);
+            confirmations += 1;
+            let answer = terms.confirm();
             let owner = home.owner();
-            let ticket = owner.admit(&answer.unwrap())?;
+            let ticket = owner.admit(&answer)?;
             owner.drive(&ticket, &mut double, |_| Ok(()))
         });
         let error = attempt.unwrap_err();
@@ -79,13 +80,13 @@ fn preflight(mut home: Home, mut double: Double, required: u64, insufficient: &[
             "effective cap {effective} bytes · shortfall {shortfall} B"
         )));
         assert!(message.contains("Qualification remains on hold"));
-        assert_eq!(prompts, 0);
+        assert_eq!(confirmations, 0);
         assert!(double.calls.is_empty());
         assert_eq!(home.counts(), (0, 0, 0));
         assert!(idle(&home.lab.db()).unwrap());
         assert_eq!(fs::read(&path).unwrap(), before);
         println!(
-            "SIMULATION ONLY · {error} · 0 prompts, grants, reservations, intents or dispatches"
+            "SIMULATION ONLY · {error} · 0 confirmations, grants, reservations, intents or dispatches"
         );
     }
 

@@ -26,9 +26,7 @@ fn inspection_only_directories_do_not_offer_or_consume_consent() {
     let before = lab.saved();
     let preview = || Preview::check(&root, &review, installed);
     let screen = preview().unwrap();
-    let consent = session::scripted_qualification(&root, screen, &["4824821"])
-        .0
-        .unwrap();
+    let consent = screen.confirm();
     let b = consent.record.terms.boundary.as_ref().unwrap();
 
     for path in [&directory, &root] {
@@ -90,6 +88,24 @@ fn an_unresolved_managed_run_blocks_preview_without_repair_or_spend() {
     assert_eq!(lab.saved(), before);
     assert!(!storage::held(&lab.db()).unwrap());
     assert_eq!(lab.version(), 8);
+}
+
+#[test]
+fn qualification_rechecks_the_assignment_without_recovering_a_hot_journal() {
+    use crate::experiment::session::Drafts;
+
+    let home = walkthrough();
+    let lab = &home.lab;
+    let review = lab.read();
+    let [database, journal] = crate::experiment::tests::interrupt_draft_write(&lab.home);
+    // A writer can also die just before the capability check.
+    assert!(Drafts::new(lab.home.clone()).can_update().unwrap());
+    let Err(reason) = Preview::check(&lab.home, &review, |_| Ok(selection())) else {
+        panic!("offered a grant from an interrupted write");
+    };
+    assert!(reason.contains("No grant · 0 starts"), "{reason}");
+    assert!(fs::read(lab.home.join("drafts.sqlite3")).unwrap() == database);
+    assert!(fs::read(lab.home.join("drafts.sqlite3-journal")).unwrap() == journal);
 }
 
 #[test]

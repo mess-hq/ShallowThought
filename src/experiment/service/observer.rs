@@ -1,7 +1,5 @@
-//! Canonical input throughout. A killed observer cannot strand a terminal
-//! in raw mode. Only a foreground wait translates interruption to cancellation.
-
-pub(in crate::experiment) mod input;
+//! A foreground wait owns cancellation. Observers can disconnect at
+//! any point without changing the submission, reservation or verdict.
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -9,11 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::{
-    Error, MENU_LIST_LIMIT, MENU_TIMEOUT, Reply, Request, Source as Submission, client, invalid,
-    view,
-};
-use input::{Event, Input, Source};
+use super::{Error, Reply, Request, Source as Submission, client, invalid, view};
 
 const REFRESH: Duration = Duration::from_millis(500);
 
@@ -57,13 +51,11 @@ pub(in crate::experiment) fn foreground(
     }
 }
 
-pub(crate) fn run(
+pub(crate) fn detach(
     submission: Submission,
     destination: PathBuf,
-    detach: bool,
     json: bool,
     out: &mut impl Write,
-    cancel: &AtomicBool,
 ) -> Result<(), Error> {
     let request = Request::submission(submission, destination).map_err(|e| {
         if matches!(
@@ -85,38 +77,44 @@ pub(crate) fn run(
         return Err(invalid("acceptance unconfirmed. Check tho list"));
     };
 
-    if detach {
-        let id = run_id.clone();
-        writeln!(out, "{}", view::render(reply, json, false)?).map_err(|e| {
+    let id = run_id.clone();
+    let receipt = view::render(reply, json, false)?;
+    writeln!(out, "{receipt}")
+        .and_then(|()| out.flush())
+        .map_err(|e| {
             invalid(format!(
                 "{id} accepted, receipt output failed ({e}). Check tho status {id}"
             ))
-        })?;
-        return Ok(());
-    }
-
-    if display(out, &format!("Accepted {run_id}"))?
-        && let Some(snapshot) = watch(run_id, &mut Input::stdin(), out, cancel)?
-        && snapshot.unresolved()
-    {
-        return Err(Error::Unresolved(format!(
-            "{run_id}. Inspect with tho status {run_id}"
-        )));
-    }
-
-    Ok(())
+        })
 }
 
-fn display(out: &mut impl Write, text: &str) -> Result<bool, Error> {
-    emit(out, &format!("{text}\n"))
-}
+/// Only for passive output after the owner request has returned.
+/// Return false when the observer disconnects.
+pub(crate) fn write_observation(
+    out: &mut impl Write,
+    text: &str,
+    cancel: &AtomicBool,
+    observing: &AtomicBool,
+) -> Result<bool, Error> {
+    let text = format!("{text}\n");
+    // Arm shutdown after the RPC. A signal before this store sets cancel,
+    // and a later signal can interrupt a blocked write. Even one final
+    // byte could otherwise wait forever for a reader that has left.
+    observing.store(true, Ordering::SeqCst);
 
-/// Writes text as one piece. Returns false once nobody can read it.
-pub(in crate::experiment) fn emit(out: &mut impl Write, text: &str) -> Result<bool, Error> {
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+    if cancel.load(Ordering::SeqCst) {
+        observing.store(false, Ordering::SeqCst);
+        return Ok(false);
+    }
+
+    let result = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    observing.store(false, Ordering::SeqCst);
+
+    match result {
         Ok(()) => Ok(true),
         Err(e)
             if e.kind() == io::ErrorKind::BrokenPipe
+                || (e.kind() == io::ErrorKind::WouldBlock && cancel.load(Ordering::Relaxed))
                 || e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) =>
         {
             Ok(false)
@@ -125,50 +123,20 @@ pub(in crate::experiment) fn emit(out: &mut impl Write, text: &str) -> Result<bo
     }
 }
 
-/// The menu of recent runs, or `None` before the first one. Asking counts as
-/// watching, so a live owner stays available while the menu is open.
-pub(in crate::experiment) fn recent() -> Result<Option<String>, Error> {
-    let request = Request::List {
-        limit: MENU_LIST_LIMIT,
-        before: None,
-        watch: true,
-    };
-    view::menu(client::inspect_within(&request, MENU_TIMEOUT)?)
-}
-
-/// Finds a run without starting anything or changing who owns it.
-pub(in crate::experiment) fn check(id: &str) -> Result<(), Error> {
-    client::inspect(&Request::Status(id.to_owned())).map(|_| ())
-}
-
-pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Error> {
-    observe(&id, &mut Input::stdin(), out, cancel)
-}
-
-/// Attaches using the caller's input, which may already hold typed text.
-pub(in crate::experiment) fn observe(
-    id: &str,
-    input: &mut Input<impl Source>,
+/// The first contact may reconcile an interrupted run or finish publication.
+/// Later reads must not replace a lost owner with a new one.
+pub(crate) fn attach(
+    id: String,
     out: &mut impl Write,
     cancel: &AtomicBool,
+    observing: &AtomicBool,
 ) -> Result<(), Error> {
-    watch(id, input, out, cancel).map(|_| ())
-}
-
-// Only the submitting command interprets the verdict. A detached observer
-// has no final snapshot and must not infer one from an earlier frame.
-fn watch(
-    id: &str,
-    input: &mut Input<impl Source>,
-    out: &mut impl Write,
-    cancel: &AtomicBool,
-) -> Result<Option<Box<view::Snapshot>>, Error> {
-    let request = Request::Attach(id.to_owned());
+    let request = Request::Attach(id.clone());
     let mut first = true;
 
     loop {
         if cancel.load(Ordering::Relaxed) {
-            break;
+            return Ok(());
         }
 
         let result = if first {
@@ -176,6 +144,11 @@ fn watch(
         } else {
             client::inspect(&request)
         };
+
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+
         let reply = result
             .map_err(|e| invalid(format!("{id}: view is stale ({e}). Check tho status {id}")))?;
         let Reply::Status(snapshot) = reply else {
@@ -193,28 +166,32 @@ fn watch(
 
         if snapshot.watching() {
             text.push_str(&format!(
-                "\nDetach with q then Enter or Ctrl-C. To cancel, use tho cancel {id}."
+                "\nDetach with Ctrl-C. Reattach with tho attach {id}. To cancel, use tho cancel {id}."
             ));
         }
 
-        if !display(out, &text)? {
-            return Ok(None);
+        if !write_observation(out, &text, cancel, observing)? || !snapshot.watching() {
+            return Ok(());
         }
 
-        if !snapshot.watching() {
-            return Ok(Some(snapshot));
-        }
-
-        match input.next(REFRESH, cancel)? {
-            Event::Closed => break,
-            Event::Line(line) if line.trim() == "q" => break,
-            _ => {}
-        }
+        thread::sleep(REFRESH);
     }
+}
 
-    display(
-        out,
-        &format!("Detached from {id}. Reattach with tho attach {id}"),
-    )?;
-    Ok(None)
+#[test]
+fn an_interrupted_observer_does_not_start_another_write() {
+    let cancel = AtomicBool::new(true);
+    let observing = AtomicBool::new(false);
+    let mut out = Vec::new();
+    attach(
+        String::from("run-interrupted"),
+        &mut out,
+        &cancel,
+        &observing,
+    )
+    .unwrap();
+    assert!(out.is_empty());
+    assert!(!write_observation(&mut out, "next frame", &cancel, &observing).unwrap());
+    assert!(out.is_empty());
+    assert!(!observing.load(Ordering::SeqCst));
 }

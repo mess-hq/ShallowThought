@@ -2,11 +2,10 @@
 
 import argparse
 import json
-import re
 import shutil
 from pathlib import Path
 
-from terminal import CONTEXT, QUESTION, Lab, code, draft_id, sha, until
+from fixture import CONTEXT, QUESTION, Lab, sha, until
 
 ASK = "Why not just try the 25 µs poll first?"
 CHANGE = "I can only collect user-space profiles. Keep all filesystem checks."
@@ -43,28 +42,28 @@ def settled(lab, proposal, minimum, legacy=0):
 
 def planned(lab, flag=True, context=CONTEXT):
     offset = len(lab.calls())
-    window = lab.open(args=("--review", QUESTION) if flag else (QUESTION,))
-    draft = draft_id(window.transcript)
-    window.enter("c", "Add context")
-    window.enter(context, "Draft saved locally")
-    prompt = window.preview()
+    client = lab.open(review=flag, question=QUESTION)
+    draft = client.draft_id
+    client.save_edit({"add": context})
+    prompt = client.preview()
     for marker in ("up to 3 calls", "methodology review", "Cost unknown", "300 seconds total"):
         assert marker in prompt
-    window.grant(prompt)
+    client.grant(prompt)
     record = lab.assessed(draft)
     lab.check_wire(record, offset)
     assert record["inputs"]["revision"] == 2
     assert [r["role"] for r in lab.calls()[offset:]] == ["select", "propose", "methodology"]
-    return window, record
+    return client, record
 
 
-def preview(window, role, message):
-    window.enter(role, "Enter alone cancels")
-    return window.enter(message, "to allow this request")
+def preview(client, role, message):
+    return client.discuss(role, message)
 
 
-def submit(window, prompt):
-    return window.enter(code(prompt), "Review call started")
+def submit(client, prompt):
+    receipt = client.commit(prompt)
+    assert receipt.startswith("review-"), receipt
+    return receipt
 
 
 def canonical(value):
@@ -147,16 +146,16 @@ def exercise(lab):
     proposal = record["inputs"]["id"]
     # No turn may depend on another read of the original checkout.
     shutil.rmtree(lab.project)
-    window = lab.open(lab.empty, ("--review",))
-    original = window.enter(draft, "Plan v1 · Methodology reviewed")
+    client = lab.open(lab.empty, review=True)
+    original = client.load(draft, "Plan v1 · Methodology reviewed")
     assert "Hold tuning" in original and "Cost estimate" in original
-    window.enter("show", "Collect user and kernel stacks")
-    window.enter("sources", "10 and 25 µs cap results are synthetic")
+    client.view("plan", "Collect user and kernel stacks")
+    client.view("sources", "10 and 25 µs cap results are synthetic")
     count("open_and_inspect", 0)
 
-    submit(window, preview(window, "ask", ASK))
+    submit(client, preview(client, "ask", ASK))
     history = settled(lab, proposal, 4)
-    answer = window.enter("l", "Plan v1 is unchanged")
+    answer = client.reload("Plan v1 is unchanged")
     for marker in ("Checked quote", "s005", "s004", "tree +102.30 ms", "wide -31.55 ms"):
         assert marker in answer
     first_review = check_wire(lab, history[0], 3, record)
@@ -166,11 +165,11 @@ def exercise(lab):
     assert ask["previous"] is None and ask["message"] == ASK
     count("ask", 1)
 
-    prompt = preview(window, "change", CHANGE)
+    prompt = preview(client, "change", CHANGE)
     assert "Includes exchange 2" in prompt and "up to 2 read-only calls" in prompt
-    submit(window, prompt)
+    submit(client, prompt)
     history = settled(lab, proposal, 8)
-    changed = window.enter("l", "Plan v2 · Methodology reviewed")
+    changed = client.reload("Plan v2 · Methodology reviewed")
     correction = check_wire(lab, history[4], 5, record)
     assert correction["methodology"]["outcome"] == "supported"
     second_review = check_wire(lab, history[6], 6, record)
@@ -191,12 +190,12 @@ def exercise(lab):
         assert observation["usage"]["output_tokens"] == 11
     assert b"PRIVATE_DIAGNOSTIC" not in lab.database.read_bytes()
     count("change", 2)
-    diff = window.enter("diff", "Local diff · v1 → v2")
+    diff = client.view("diff", "Local diff · v1 → v2")
     assert "Local diff · v1 → v2" in changed
     for field in ("constraints", "permissions", "comparisons[1].predictions[3]", "resources"):
         assert f"− plan.{field}" in diff and f"+ plan.{field}" in diff
     assert "+ researcher_corrections[1]" in diff
-    window.enter("show", "Verify identity and automount checks")
+    client.view("plan", "Verify identity and automount checks")
     count("diff_and_show", 0)
 
     # Compute both plan identities independently from the observed inputs and replies.
@@ -219,17 +218,17 @@ def exercise(lab):
     assert all(event["stamp"]["plan_sha256"] == v2 for event in history[6:])
     assert completed["revision_sha256"] == v2 and v2 in changed and v2 != v1
 
-    prompt = window.enter("approve", "Approve plan v2 as written?")
+    prompt = client.decision("approve", "Approve plan v2 as written?")
     assert v2 in prompt and critique["sha256"] in prompt and "Evaluator review requested" in prompt
     assert "No experiment has run" in prompt and CHANGE in prompt
-    receipt = window.enter(code(prompt, "confirm"), "Plan v2 · approved")
+    receipt = client.commit(prompt, "Plan v2 · approved")
     assert "No evaluator has been created" in receipt
     count("approval", 0)
-    window.close()
+    client.close()
     lab.stop()
     lab.config.unlink()
     lab.executable.unlink()
-    offline = lab.open(lab.empty, ("--review", proposal))
+    offline = lab.open(lab.empty, review=True, saved=proposal)
     assert "Plan v2 · approved" in offline.transcript
     assert "Nothing has been approved" not in offline.transcript
     assert v2 in offline.transcript
@@ -254,11 +253,7 @@ def exercise(lab):
 def save(output, lab, evidence):
     output.mkdir(parents=True, exist_ok=False)
     transcript = lab.public_transcript()
-    # A public transcript never needs confirmation codes, even expired ones.
-    for value in re.findall(r"Type (\d+) to ", transcript):
-        transcript = transcript.replace(f"Type {value} to ", "Type <code> to ")
-        transcript = transcript.replace(f"› {value}\n", "› <code>\n")
-    files = {"terminal.txt": "\n".join(line.rstrip() for line in transcript.splitlines()) + "\n"}
+    files = {"inspection.txt": "\n".join(line.rstrip() for line in transcript.splitlines()) + "\n"}
     for name, data in evidence.items():
         files[f"{name}.json"] = (
             data.decode() if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False, indent=2) + "\n"

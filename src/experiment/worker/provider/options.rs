@@ -28,8 +28,6 @@ impl Options {
 pub(in crate::experiment) struct Setting {
     /// The key under `options`, in the private file and in every export.
     pub key: &'static str,
-    /// What opens it in setup, beside the N, M, C and T of every profile.
-    pub letter: &'static str,
     pub label: &'static str,
     /// How a preview introduces the value. The CLI or a managed policy can
     /// still apply another one, so it must not promise an effect. A saved

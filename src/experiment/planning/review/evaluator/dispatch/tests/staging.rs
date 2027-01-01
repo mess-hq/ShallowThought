@@ -180,7 +180,7 @@ fn recover(lab: &Lab, job: Job, owner: HomeLock) {
         assert!(review.checks_action(true).is_err());
         assert!(review.check_prepare().is_err());
         let status = review.evaluator(None, Part::Checks);
-        assert!(status.contains("accounting for all outstanding processes and costs"));
+        assert!(status.contains("Outstanding processes and costs must be accounted for"));
         assert!(status.contains("Billed amount unknown"));
         assert!(captures(lab) == captured);
     }

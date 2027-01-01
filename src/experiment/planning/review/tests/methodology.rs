@@ -17,7 +17,7 @@ pub(super) fn supported(view: &Review) -> Value {
     })
 }
 
-/// Install a checked assessment for terminal tests without changing the
+/// Install a checked assessment for client tests without changing the
 /// fixture's operator file or relying on a provider executable.
 pub(in crate::experiment) fn seed(home: &Path, proposal: &str) {
     let original: Record = serde_json::from_str(ORIGINAL).unwrap();

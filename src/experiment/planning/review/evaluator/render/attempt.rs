@@ -1,21 +1,44 @@
 //! Say how an attempt ended, what it may have cost and what to do next.
 
+use rusqlite::Connection;
+
 use super::{
     super::{
         contract::{Reply, Validation},
+        journal::Preparations,
         record::Record,
     },
     CURRENT_PLAN, author, interface,
 };
 use crate::experiment::{
+    Error,
     escape::diagnostic,
     planning::{
         record::Stop,
-        render::{field, short},
+        render::{call_label, field, short},
         review::{Review, attempt::Exposure},
     },
     worker::Usage,
 };
+
+impl Preparations {
+    pub(in crate::experiment::planning::review) fn calls_without_plan(
+        db: &Connection,
+        draft: &str,
+        proposal: Option<&str>,
+        offline: bool,
+    ) -> Result<Vec<String>, Error> {
+        let mut lines = Vec::new();
+        let calls = Self::recover(db, draft, proposal, 0)?;
+
+        for record in calls.iter().filter(|r| r.outstanding()) {
+            lines.push(call_label(&record.inputs.id, record.stop, offline));
+            lines.extend(record.author_calls(offline));
+        }
+
+        Ok(lines)
+    }
+}
 
 impl Record {
     /// Without a draft, say what is missing and name one next step.
@@ -25,7 +48,7 @@ impl Record {
 
         match self.reply(review) {
             Some(Ok(Reply::Inability { .. })) if !details => lines.push(format!(
-                "Type evaluator {} to read the author's reason and missing fact.",
+                "See evaluator {} for the author's reason and missing fact.",
                 self.inputs.number
             )),
             Some(Ok(Reply::Inability { reason, missing })) => lines.extend([
@@ -41,7 +64,7 @@ impl Record {
                 };
 
                 lines.push(format!(
-                    "Missing · {reason}. Type evaluator {} for details.",
+                    "Missing · {reason}. See evaluator {} for details.",
                     self.inputs.number
                 ));
             }
@@ -60,45 +83,45 @@ impl Record {
     pub(super) fn advice(&self, review: &Review) -> String {
         if self.blocks(review.offline) {
             return if review.offline || self.stop == Some(Stop::Uncertain) {
-                "type A to account for the lost call. Nothing is retried.".into()
+                "account for the lost call before further work. Nothing is retried.".into()
             } else {
-                "type L to check again. You can close this terminal meanwhile.".into()
+                "the owner continues independently. Read again to check progress.".into()
             };
         }
 
         // An earlier refusal can share the approval of a later usable draft.
         let Some(latest) = review.preparation(None) else {
             return format!(
-                "type evaluator {} history to inspect this verified record.",
+                "see preparations {} for this verified record.",
                 self.inputs.number
             );
         };
 
         if latest.inputs.id != self.inputs.id {
-            return "type evaluator checks to read the latest preparation.".into();
+            return "see the checks view for the latest preparation.".into();
         }
 
         if self.basis.loss(review).is_some() {
-            return "type history to inspect the proposal and its decisions.".into();
+            return "see the review view for the proposal and its decisions.".into();
         }
 
         if let Some(parent) = review.failed_correction_parent() {
             return format!(
-                "type evaluator {parent} source to read the parent or evaluator correct to preview a new call. A fresh code is required."
+                "see source {parent} for the parent. An evaluator correction requires fresh consent for a new call."
             );
         }
 
         if let Err(error) = review.check_prepare() {
             return format!(
-                "type L to reload. Preparation unavailable · {}.",
+                "reload the plan. Preparation unavailable · {}.",
                 diagnostic(&error.to_string(), 512)
             );
         }
 
         let next = if matches!(self.reply(review), Some(Ok(Reply::Inability { .. }))) {
-            "withdraw, then use change to add the missing fact to the plan."
+            "adding the missing fact requires withdrawal and a revised plan."
         } else {
-            "type prepare to preview a new request. It needs a fresh code and may be billed."
+            "a new preparation requires fresh consent and may be billed."
         };
 
         format!("{next}\n{CURRENT_PLAN}")
@@ -154,8 +177,8 @@ impl Record {
     }
 
     /// A gap prevents replay against the plan. Restrict this to the facts
-    /// the active record can establish on its own.
-    pub(super) fn pending_cost(&self, review: &Review, details: bool) -> String {
+    /// the individual call can establish on its own.
+    pub(super) fn call_accounting(&self, review: &Review, details: bool) -> String {
         if let Some(terms) = &self.inputs.generated {
             if !details {
                 return self.assignments(review, false).join("\n");
@@ -164,12 +187,26 @@ impl Record {
             return self.checks_accounting(review, terms).join("\n");
         }
 
+        self.single_call(review.offline, details)
+    }
+
+    pub(super) fn single_call(&self, offline: bool, details: bool) -> String {
         let billed = usize::from(self.exposure() == Exposure::Possible);
-        format!(
+        let mut summary = format!(
             "{} · {} · Potentially billed {billed} · billed amount unknown",
             self.inputs.id,
-            self.state(review.offline)
-        )
+            self.state(offline)
+        );
+
+        if details && self.outstanding() {
+            summary.push_str(&format!(
+                "\nAuthor {} · stdin SHA-256 {}\nElapsed time, observed model and usage unknown.",
+                author(&self.inputs.settings),
+                self.inputs.stdin_sha256
+            ));
+        }
+
+        summary
     }
 
     pub(super) fn accounting(&self, review: &Review) -> Vec<String> {

@@ -29,7 +29,7 @@ and proposal run here, preserving the original two-call evidence.
 
 ## Reproduce the session
 
-Use Linux or macOS with a terminal, Python 3.11+ and the pinned Rust
+Use Linux or macOS with Python 3.11+ and the pinned Rust
 toolchain. From the Shallow Thought root with the locked dependencies
 cached, choose an output directory that does not exist.
 
@@ -39,11 +39,13 @@ python3 -B examples/planning/walkthrough.py target/release/tho target/planning-9
 cmp examples/planning/proposal.json target/planning-92/proposal.json
 python3 -B examples/planning/test_workflow.py target/release/tho
 python3 -B examples/planning/test_profiles.py target/release/tho
+python3 -B examples/planning/test_history.py target/release/tho
+python3 -B examples/planning/test_parity.py target/release/tho
 ```
 
-Read `target/planning-92/terminal.txt` for the actual terminal conversation.
-The walkthrough replaces the disposable root with `<fixture>`. Greetings,
-IDs, confirmation codes, record digests, timing and build metadata can vary.
+Read `target/planning-92/inspection.txt` for the observed previews and
+history. The walkthrough replaces the disposable root with `<fixture>`.
+IDs, record digests, timing and build metadata can vary.
 `SHA256SUMS` covers that transcript and the [saved proposal with sources](proposal.json).
 The JSON contains an explicit subset of the verified private record. It
 includes the exact request objects, stdin and schema digests, decoded
@@ -55,32 +57,41 @@ python3 -c 'import json, sys; print(json.dumps(json.loads(json.load(sys.stdin)["
 ```
 
 This public example omits the private database, local paths, operator
-settings and volatile identifiers. Use **V** on the draft for local
-verification. The public JSON cannot be supplied to `tho run` or `tho verify`.
+settings and volatile identifiers. Use `tho history DRAFT_ID request` for
+local inspection. The public JSON cannot be supplied to `tho run` or `tho verify`.
 
 ## Follow the two calls
 
-[The terminal driver](terminal.py) gives the release binary a controlling
-pseudo-terminal, a private home, a disposable login directory and a PATH
-containing only the scripted [Codex](double.py) and [Claude Code](claude_double.py) clients. It checks actual stdin bytes and
-schema files against the owner's recorded digests. The double checks the
-Codex invocation and working directory. It returns native JSONL events
-through the production supervisor and decoder.
+The [test client](client.py) uses Cargo offline to find the library test
+executable. It holds actual Rust previews across edits, confirmations and
+disconnects. The worker hands requests to the production owner in another
+process. The release binary reads the saved evidence through `tho history`.
+The [crash tests](test_workflow.py) also use the release binary to record
+an [accounting decision](../../docs/questions.md#account-for-a-lost-call)
+in a disposable home. A scripted worker outlives its owner. The fixture
+checks the worker has exited before accounting, then verifies the original
+attempt still has no result or usage. There is no fixture mode in the release CLI.
 
-1. Type the question and add the constraint with **C**. Close the terminal.
-   Reopen the saved draft from an empty directory. Choose **G** and **D**
-   to inspect the original project. Inspect with **I**. Capture and preview
-   spend **zero calls**. Only the new code permits this request.
+Each [lab](fixture.py) has a private home, a disposable login directory and
+a PATH containing only scripted [Codex](double.py) and [Claude Code](claude_double.py)
+clients. It compares actual stdin and schema files with the recorded
+digests. The double checks the Codex invocation and working directory and
+returns native JSONL events through the production supervisor and decoder.
+
+1. Save a question and add the constraint. Close the client. Reopen from
+   an empty directory and inspect the original project. Capture and
+   preview spend **zero calls**. Only the newly confirmed preview permits
+   this request.
 2. **Select** receives the revision 2 brief and five relative names with
    IDs and ranges. The double selects four by basename. The injected
    instructions in `README.md` are visible in the local preview only.
 3. **Propose** receives the same brief and just those four frozen excerpts.
-   Close the first terminal with this call blocked. Another terminal changes
+   Close the first client with this call blocked. Another client changes
    only the review preference, making the proposal historical, then edits
    the question. Release the worker. The two calls each report 23 input and
    11 output tokens, all scripted. Actual cost is unknown.
 4. Stop the service and remove the checkout, settings and executable.
-   Reopen in another directory and press **V**. The new question and
+   Read the request by ID in another directory. The new question and
    review preference coexist with the original revision 2 brief, answer,
    sources and usage. **Zero additional calls** occur on reopen.
 
@@ -110,20 +121,14 @@ Keep syscall cost separate and report the unexplained remainder.
 ## From an empty home
 
 The [setup suite](test_setup.py) starts without a private home and with one
-scripted CLI on PATH. It counts what a person types between a saved question
-and the normal planning preview.
+scripted CLI on PATH. It saves a validated profile through the shared
+settings writer, reopens the draft and previews planning with zero calls.
+Invalid, discarded, changed and abandoned previews spend nothing.
 
-| Path | Typed after **G** and **B** | Provider processes |
-| --- | --- | --- |
-| First question | **1**, CLI version, model ID, **Y** | 0 |
-| One rejected answer | The rejected answer again, nothing else | 0 |
-| Leave at any prompt, then return | The four answers above. The question is not retyped. | 0 |
-| Second question | Nothing | 0 |
-
-From there only a separate scripted code sends anything. With an inventory
-the Sweep question uses all three calls and holds tuning. From the brief
-alone the planner may use two calls. It uses one to ask for the issue text,
-since a URL holds no measurements.
+A separate planning grant starts work. With an inventory the Sweep
+question uses all three calls and holds tuning. From the brief alone it
+uses one proposal call to ask for the issue text. A URL holds no
+measurements, so there is no review.
 
 The suite also races two first saves and a save against remembered
 defaults, edits the question during setup and cancels a profile after
@@ -136,9 +141,6 @@ Changing a private note stops it and keeps the plan.
 python3 -B examples/planning/test_setup.py target/release/tho
 ```
 
-These are counts of prompts, not of time. No live CLI, login or model is
-involved.
-
 ## What else the checks cover
 
 - Move the coordinator source, remove the archive and add an unrelated
@@ -146,14 +148,14 @@ involved.
   and replacing the file after preview cannot change the bytes sent.
   A library-hours question selects a different file. A URL alone in an
   empty directory produces one clarification asking for issue text.
-- Missing configuration, cancellation at the prompt, stale consent and
+- Missing configuration, discarded previews, stale consent and
   competing grants cannot add calls. The tests check omitted links, paths
   outside the project, private markers, FIFO entries and a replaced root.
   An explicitly selected README with instructions remains data. The
   owner's validator rejects an attempted tool request in the reply.
 - Exercise cancellation, the shared deadline, invalid IDs, false citations,
-  malformed and oversized output, model drift, damaged history and **V 1**
-  recovery.
+  malformed and oversized output, model drift, damaged history and recovery
+  by request number.
   To test owner loss between calls, a fixture-only SQLite trigger prevents
   later checkpoints after selection. The driver terminates its own
   `tho daemon serve` child, removes the trigger and verifies recovery with

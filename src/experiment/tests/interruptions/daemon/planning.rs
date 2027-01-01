@@ -1,6 +1,7 @@
 //! Stop the real service path at deterministic boundaries. The pause points
-//! only exist in the test executable. The client talks through a PTY.
+//! only exist in the test executable. A separate client holds typed previews.
 
+mod client;
 mod evaluator;
 mod methodology;
 mod perspectives;
@@ -13,6 +14,8 @@ use crate::experiment::{
     },
     session::Drafts,
 };
+use client::Client;
+use serde_json::json;
 
 const OPERATOR: &str = r#"
 version = 1
@@ -68,97 +71,25 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":11,"output_token
     f
 }
 
-fn prompt(master: &mut File) -> String {
-    read_to(master, "› ")
-}
+fn submit(f: &Fixture, refusal: Option<&str>) {
+    let mut client = Client::open(f);
+    client.call(json!({"op":"create", "question":"What is known?", "review":false}));
+    client.call(json!({"op":"propose", "inventory":true}));
+    client.submit();
 
-fn read_to(master: &mut File, end: &str) -> String {
-    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    fcntl_setfl(&*master, fcntl_getfl(&*master).unwrap() | OFlags::NONBLOCK).unwrap();
-    let mut bytes = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(20);
-
-    while !bytes.ends_with(end.as_bytes()) {
-        let mut buf = [0; 4096];
-
-        match master.read(&mut buf) {
-            Ok(0) => panic!("terminal closed"),
-            Ok(n) => bytes.extend_from_slice(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => panic!("terminal read: {e}"),
-        }
-
-        assert!(
-            Instant::now() < deadline,
-            "{}",
-            String::from_utf8_lossy(&bytes)
-        );
+    if let Some(reason) = refusal {
+        let error = client.refused();
+        assert!(error.contains(reason), "{error}");
+    } else {
+        client.accepted("proposal-");
     }
-
-    String::from_utf8(bytes).unwrap()
 }
 
-fn session(f: &Fixture) -> (File, std::process::Child) {
-    session_pausing(f, "")
-}
-
-fn session_pausing(f: &Fixture, point: &str) -> (File, std::process::Child) {
-    let (master, slave) = generated::terminal_pair();
-    let client = f
-        .client("tho")
-        .current_dir(f.root.path().join("project"))
-        .env("THO_TEST_TERMINAL", "1")
-        .env("THO_TEST_POINT", point)
-        .stdin(slave.try_clone().unwrap())
-        .stdout(slave.try_clone().unwrap())
-        .stderr(slave)
-        .spawn()
-        .unwrap();
-    (master, client)
-}
-
-// Each consent names its own fresh code on the last line shown.
-fn code(shown: &str) -> &str {
-    let code = shown
-        .split("Type ")
-        .last()
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap();
-    assert!(code.bytes().all(|c| c.is_ascii_digit()), "{shown}");
-    code
-}
-
-fn submit(f: &Fixture, message: &str) {
-    let (mut master, mut client) = session(f);
-
-    for line in ["What is known?", "g", "d"] {
-        prompt(&mut master);
-        writeln!(master, "{line}").unwrap();
-    }
-
-    let preview = prompt(&mut master);
-    writeln!(master, "{}", code(&preview)).unwrap();
-    let receipt = prompt(&mut master);
-    assert!(receipt.contains(message), "{receipt}");
-    writeln!(master, "q").unwrap();
-    assert!(client.wait().unwrap().success());
-}
-
-// Reopen a draft and stop at the consent for its next brief-only request.
-fn reopen(f: &Fixture, draft: &str) -> (File, std::process::Child, String) {
-    let (mut master, client) = session(f);
-
-    for line in [draft, "g", "b"] {
-        prompt(&mut master);
-        writeln!(master, "{line}").unwrap();
-    }
-
-    let preview = prompt(&mut master);
-    (master, client, preview)
+fn reopen(f: &Fixture, draft: &str) -> (Client, String) {
+    let mut client = Client::open(f);
+    client.load(draft);
+    let preview = client.call(json!({"op":"propose", "inventory":false}));
+    (client, preview)
 }
 
 fn decide(home: &Path, proposal: &str, choice: Choice) {
@@ -175,22 +106,22 @@ fn approval(home: &Path, proposal: &str) -> Option<String> {
     review.handoff().ok().map(|a| a.decision.id.clone())
 }
 
-// Reopen the draft and answer the accounting prompt. Enter declines.
-fn account(f: &Fixture, draft: &str, accept: bool, message: &str) {
-    let (mut master, mut client) = session(f);
-    prompt(&mut master);
-    writeln!(master, "{draft}").unwrap();
-    let view = prompt(&mut master);
-    assert!(view.contains("[A] Record that you accounted"), "{view}");
-    writeln!(master, "a").unwrap();
-    let ask = prompt(&mut master);
-    assert!(ask.contains("Nothing is retried"), "{ask}");
-    let answer = if accept { code(&ask) } else { "" };
-    writeln!(master, "{answer}").unwrap();
-    let receipt = prompt(&mut master);
-    assert!(receipt.contains(message), "{receipt}");
-    writeln!(master, "q").unwrap();
-    assert!(client.wait().unwrap().success());
+// Read the actual outstanding ID twice. Declining must leave the same
+// request in place. Accounting must clear it without starting more work.
+fn account(f: &Fixture, draft: &str, accept: bool) {
+    let mut client = Client::open(f);
+    client.load(draft);
+    let query = json!({"op":"outstanding", "lost":true});
+    let id = client.call(query.clone());
+    assert!(!id.is_empty());
+
+    if accept {
+        assert_eq!(client.call(json!({"op":"account", "request":id})), id);
+        assert!(client.call(query).is_empty());
+    } else {
+        client.call(json!({"op":"discard"}));
+        assert_eq!(client.call(query), id);
+    }
 }
 
 fn latest(f: &Fixture) -> String {
@@ -218,10 +149,71 @@ fn settle(f: &Fixture) {
 }
 
 #[test]
+fn saving_a_review_preference_beside_a_live_run_preserves_the_attempt() {
+    let f = super::fixture();
+    fs::create_dir(f.root.path().join("project")).unwrap();
+    let mut owner = f.serve("intent");
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    let run = receipt["run_id"].as_str().unwrap();
+    let status = || f.json(&format!("tho status {run} --json"));
+
+    // Hold the candidate intent open while the other client edits the draft.
+    for _ in &ALL[..2] {
+        owner.checkpoint("intent");
+        owner.release();
+    }
+
+    owner.checkpoint("intent");
+    let before = status();
+    assert_eq!(before["outstanding"]["step"], "candidate");
+    assert!(before["attempt_id"].is_string());
+    f.calls(&ALL[..2]);
+
+    let mut client = Client::open(&f);
+    client.call(json!({"op":"create", "question":"Why is this slow?", "review":false}));
+    let draft = latest(&f);
+    client.call(json!({"op":"edit", "change":"toggle_review"}));
+    client.submit();
+    client.accepted(&draft);
+    drop(client);
+
+    let read = f.client(&format!("tho history {draft}")).output().unwrap();
+    assert!(read.status.success(), "{read:?}");
+    let text = String::from_utf8(read.stdout).unwrap();
+    assert!(
+        text.contains("Why is this slow?") && text.contains("revision 2"),
+        "{text}"
+    );
+    assert!(text.contains("Evaluator review requested"), "{text}");
+    assert!(text.contains("No planning request recorded"), "{text}");
+
+    let after = status();
+
+    for key in ["run_id", "attempt_id", "outstanding", "deadline_unix_ms"] {
+        assert_eq!(after[key], before[key], "{key}");
+    }
+
+    assert_eq!(f.json("tho list --json").as_array().unwrap().len(), 1);
+    f.calls(&ALL[..2]);
+    owner.release();
+
+    for _ in &ALL[3..] {
+        owner.checkpoint("intent");
+        owner.release();
+    }
+
+    let end = f.wait_state(run, "finished");
+    assert_eq!(end["publication"], "published");
+    assert_eq!(end["cleanup"], "confirmed");
+    f.calls(&ALL);
+    owner.stop(&f);
+}
+
+#[test]
 fn lost_acknowledgement_and_owner_loss_after_selection_never_launch_a_second_call() {
     let f = setup();
     let mut owner = f.configured("planning-selected", &[("THO_TEST_LOSE_REPLY", "1")]);
-    submit(&f, "receipt unconfirmed");
+    submit(&f, Some("receipt unconfirmed"));
     owner.checkpoint("planning-selected");
     f.calls(&["called"]);
     owner.crash();
@@ -250,7 +242,7 @@ fn lost_acknowledgement_and_owner_loss_after_selection_never_launch_a_second_cal
 fn an_unreadable_pending_planning_attempt_blocks_dispatch_but_not_inspection() {
     let f = setup();
     let mut owner = f.serve("planning-intent");
-    submit(&f, "Planning started");
+    submit(&f, None);
     owner.checkpoint("planning-intent");
     owner.crash();
     let path = f.root.path().join(".tho/drafts.sqlite3");
@@ -275,7 +267,7 @@ fn an_unreadable_pending_planning_attempt_blocks_dispatch_but_not_inspection() {
 fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
     let f = setup();
     let mut owner = f.serve("planning-intent");
-    submit(&f, "Planning started");
+    submit(&f, None);
     owner.checkpoint("planning-intent");
     owner.crash();
     assert!(history(&f).contains("Do not retry"));
@@ -283,15 +275,15 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
     assert!(history(&f).contains("Do not retry"));
     let draft = latest(&f);
     let refusal = format!("planning call for {draft} holds the execution slot");
-    submit(&f, &refusal);
+    submit(&f, Some(&refusal));
     finish(&mut f.client(SUBMIT), &refusal);
-    account(&f, &draft, false, "Nothing recorded");
+    account(&f, &draft, false);
     finish(&mut f.client(SUBMIT), &refusal);
     f.calls(&[]);
 
-    // Only the typed code records it. The lost call stays without a result
+    // Only explicit accounting releases it. The lost call stays without a result
     // and nothing launches until a separate request is granted.
-    account(&f, &draft, true, "unsettled call accounted for");
+    account(&f, &draft, true);
     let home = f.root.path().join(".tho");
     let saved = Drafts::new(home.clone()).load(&draft).unwrap();
     let view = History::load(&home, &draft, None)
@@ -308,11 +300,56 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
     );
     assert!(reason.contains("no executable go on PATH"), "{reason}");
     f.calls(&[]);
-    submit(&f, "Planning started");
+    submit(&f, None);
     settle(&f);
 
     next.stop(&f);
     f.calls(&["called", "called"]);
+}
+
+#[test]
+fn a_lost_accounting_reply_is_reconciled_by_history_without_resending() {
+    let f = setup();
+    let mut owner = f.serve("planning-intent");
+    submit(&f, None);
+    owner.checkpoint("planning-intent");
+    let draft = latest(&f);
+    let home = f.root.path().join(".tho");
+    let live = History::load(&home, &draft, None).unwrap().unwrap();
+    let id = live.cancellable().unwrap();
+    let command = format!("tho account {id} --acknowledge-uncertainty");
+    // The matching executable gets past handoff, but the owner still
+    // refuses the exact ID while its planning job is active.
+    finish(&mut f.client(&command), "no verified unsettled");
+    owner.crash();
+    let held = History::load(&home, &draft, None).unwrap().unwrap();
+    let request = held.unsettled().unwrap();
+    assert_eq!(request, id);
+    let mut next = f.configured("", &[("THO_TEST_LOSE_REPLY", "1")]);
+    let output = f.client(&command).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        message.contains("accounting receipt unconfirmed"),
+        "{message}"
+    );
+    assert!(message.contains(request) && message.contains("tho history"));
+    assert!(message.contains("Do not repeat"));
+    next.stop(&f);
+
+    let path = home.join("drafts.sqlite3");
+    let saved = fs::read(&path).unwrap();
+    let reopened = f
+        .client(&format!("tho history {draft} request"))
+        .output()
+        .unwrap();
+    assert!(reopened.status.success(), "{reopened:?}");
+    let view = String::from_utf8(reopened.stdout).unwrap();
+    assert!(view.contains(request) && view.contains("unsettled call accounted for"));
+    assert!(view.contains("Settlement, usage and observed model unknown"));
+    assert_eq!(fs::read(path).unwrap(), saved);
+    assert!(owner_absent(&home).unwrap());
+    f.calls(&[]);
 }
 
 #[test]
@@ -323,19 +360,20 @@ fn losing_the_owner_before_the_admission_commit_keeps_the_previous_approval() {
     decide(&home, &proposal, Choice::Approve);
     let decision = approval(&home, &proposal).unwrap();
     let mut owner = f.serve("planning-admission");
-    let (mut master, mut client, preview) = reopen(&f, &draft);
+    let (mut client, preview) = reopen(&f, &draft);
     assert!(preview.contains(&format!("retires approval {decision}")));
-    writeln!(master, "{}", code(&preview)).unwrap();
+    client.submit();
     owner.checkpoint("planning-admission");
     // Both writes are in the file by now. Only the rollback journal can
     // tell the next reader that neither was committed.
     let journal = home.join("drafts.sqlite3-journal");
     assert!(journal.metadata().unwrap().len() > 0);
     owner.crash();
-    let refused = prompt(&mut master);
-    assert!(refused.contains("Plan v1 · approved"), "{refused}");
-    writeln!(master, "q").unwrap();
-    assert!(client.wait().unwrap().success());
+    let refused = client.refused();
+    assert!(refused.contains("receipt unconfirmed"), "{refused}");
+    let restored = client.load(&draft);
+    assert!(restored.contains("Plan v1 · approved"), "{restored}");
+    drop(client);
 
     assert_eq!(approval(&home, &proposal), Some(decision));
     assert!(History::load(&home, &draft, Some(2)).unwrap().is_none());
@@ -343,13 +381,11 @@ fn losing_the_owner_before_the_admission_commit_keeps_the_previous_approval() {
 
     // The number was never taken, so a deliberate retry uses it.
     let mut next = f.serve("");
-    let (mut master, mut client, preview) = reopen(&f, &draft);
+    let (mut client, preview) = reopen(&f, &draft);
     assert!(preview.contains("request 2"), "{preview}");
-    writeln!(master, "{}", code(&preview)).unwrap();
-    let receipt = prompt(&mut master);
-    assert!(receipt.contains("Planning started"), "{receipt}");
-    writeln!(master, "q").unwrap();
-    assert!(client.wait().unwrap().success());
+    client.submit();
+    client.accepted("proposal-");
+    drop(client);
     assert_eq!(approval(&home, &proposal), None);
     settle(&f);
     next.stop(&f);
@@ -357,49 +393,34 @@ fn losing_the_owner_before_the_admission_commit_keeps_the_previous_approval() {
 }
 
 #[test]
-fn an_edit_that_needed_no_code_cannot_retire_an_approval_recorded_meanwhile() {
+fn an_edit_that_named_no_decision_cannot_retire_an_approval_recorded_meanwhile() {
     let f = setup();
     let home = f.root.path().join(".tho");
     let (draft, proposal) = fixture::reviewed(&home);
     let saved = || Drafts::new(home.clone()).load(&draft).unwrap();
     let before = saved();
-    let (mut master, mut client) = session_pausing(&f, "edit-verified");
-    prompt(&mut master);
-    writeln!(master, "{draft}").unwrap();
-    prompt(&mut master);
-    writeln!(master, "r").unwrap();
+    let mut client = Client::open(&f);
+    client.load(&draft);
+    let edit = json!({"op":"edit", "change":"toggle_review"});
+    assert!(client.call(edit.clone()).is_empty());
 
-    // The session has verified that nothing is approved and is about to
-    // save. Another terminal gets its approval in first.
-    let waiting = read_to(&mut master, "ready edit-verified\r\n");
-    assert!(!waiting.contains("Type "), "{waiting}");
+    // The client observed no approval. Another writer now saves one.
     decide(&home, &proposal, Choice::Approve);
     let decision = approval(&home, &proposal).unwrap();
-    writeln!(master).unwrap();
-    let refused = prompt(&mut master).replace("\r\n", "\n");
+    client.submit();
+    let refused = client.refused();
     assert!(
-        refused.contains(
-            "The approval changed in another terminal.\n\
-            Nothing was saved or started. Press L to reload and try again."
-        ),
+        refused.contains("Another client changed the approval"),
         "{refused}"
     );
-    assert!(refused.contains("[L]"), "{refused}");
     assert_eq!(saved(), before);
     assert_eq!(approval(&home, &proposal), Some(decision.clone()));
 
-    // After a reload the same key names that approval and needs its code.
-    writeln!(master, "l").unwrap();
-    prompt(&mut master);
-    writeln!(master, "r").unwrap();
-    let guard = prompt(&mut master);
-    assert!(guard.contains(&format!("retires approval {decision}")));
-    writeln!(master, "{}", code(&guard)).unwrap();
-    read_to(&mut master, "ready edit-verified\r\n");
-    writeln!(master).unwrap();
-    assert!(prompt(&mut master).contains("Draft saved locally"));
-    writeln!(master, "q").unwrap();
-    assert!(client.wait().unwrap().success());
+    client.load(&draft);
+    let guard = client.call(edit);
+    assert!(guard.contains(&format!("approval {decision}")));
+    client.submit();
+    client.accepted(&draft);
     assert_eq!(saved().revision, before.revision + 1);
     assert_eq!(approval(&home, &proposal), None);
     f.calls(&[]);

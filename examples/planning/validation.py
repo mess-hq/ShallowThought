@@ -9,7 +9,7 @@ from pathlib import Path
 from evaluator import FREE_READ, finished, guard, inert, preparations
 from generated import approve, author, design, grant, quoted
 from review import canonical
-from terminal import HERE, Lab, code, sha
+from fixture import HERE, Lab, sha
 
 BLIND = "Private blind input · local projection only"
 SCHEMA = (HERE.parents[1] / "src/experiment/planning/review/evaluator/generated"
@@ -34,22 +34,23 @@ def reviewer_only(lab):
         path.chmod(0o700)
 
 
-def preview(window, recipient=None):
-    text = window.enter("validate checks", "allow one independent review call")
+def preview(client, recipient=None):
+    text = client.validate()
     assert "1 model call" in text and "evaluation-control-review-v1" in text
     if recipient:
-        window.enter("agents", "Choose one independent reviewer")
-        changed = window.enter(recipient, "allow one independent review call")
-        assert code(changed) != code(text)
+        reviewers = dict(json.loads(client.call("reviewers")))
+        assert recipient in reviewers
+        changed = client.validate(recipient=recipient)
+        assert changed.handle != text.handle
         assert f"Independent control reviewer · {recipient} · " in changed
         text = changed
     return text
 
 
-def inspect(window, recipient=None):
-    first = preview(window, recipient)
-    prompt = window.enter("i", "Exact stdin")
-    assert code(first) != code(prompt)
+def inspect(client, recipient=None):
+    first = preview(client, recipient)
+    prompt = client.inspect("Exact stdin")
+    assert first.handle != prompt.handle
     return prompt
 
 
@@ -104,9 +105,9 @@ def capture(lab, prompt, record, author_record, public):
     return raw, schema
 
 
-def offline(lab, window):
-    """Give the next terminal just a copy of tho and the settled private file."""
-    window.close()
+def offline(lab, client):
+    """Give the next reader just a copy of tho and the settled private file."""
+    client.close()
     lab.stop()
     inert(lab)
     home = lab.base / "offline"
@@ -132,28 +133,29 @@ def offline(lab, window):
 def exercise(lab, mode):
     guard(lab)
     lab.pooled()
-    window, proposal = approve(lab)
+    client, proposal = approve(lab)
     offset, logins = len(lab.calls()), len(lab.checks())
     assert (offset, logins) == (4, 2)
-    design(window, proposal)
+    design(client, proposal)
     lab.mode(mode)
-    pair = author(window, proposal)
+    pair = author(client, proposal)
     assert pair["draft"] and pair["products"]["proposed"]
     assert (len(lab.calls()) - offset, len(lab.checks()) - logins) == (3, 1)
-    public = quoted(window.enter("evaluator blind", BLIND), BLIND)
-    before = window.enter("evaluator checks", "3 authoring calls · 0 builds · 0 trials")
+    public = quoted(client.view("blind", BLIND), BLIND)
+    before = client.view("checks", "3 authoring calls · 0 builds · 0 trials")
     assert FREE_READ in before and "Generated controls are proposals" in before
     reviewer_only(lab)
-    mark = len(window.transcript)
+    mark = len(client.transcript)
     label = {"ok": GOOD, "wrong": WRONG, "contradiction": DUPLICATE}[mode]
     proof = {}
     if mode == "contradiction":
-        window.enter("validate checks", label)
+        client.validate(label)
+        assert client.pending is None
         assert not lab.calls() and len(preparations(lab, proposal)) == 2
     else:
-        prompt = inspect(window)
+        prompt = inspect(client)
         assert not lab.calls() and not lab.checks()
-        grant(window, prompt)
+        grant(client, prompt)
         saved = finished(lab, proposal, 3)
         assert saved["attempt"]["completion"]["validation"] == "reviewed", saved
         assert saved["inputs"]["generated"]["previous_sha256"] == sha(canonical(pair))
@@ -163,27 +165,30 @@ def exercise(lab, mode):
                      review_sha256=sha(canonical(saved["products"]["review"])),
                      raw_reply_sha256=sha(saved["attempt"]["completion"]["message"]["Ok"].encode()),
                      authority=saved["inputs"]["generated"]["validation"])
-    transcript = window.transcript[mark:]
+    transcript = client.transcript[mark:]
     count = int(mode != "contradiction")
     assert (len(lab.calls()), len(lab.checks())) == (count, 0)
-    offline(lab, window)
+    offline(lab, client)
     original = lab.database.read_bytes()
     copies = []
     for _ in range(2):
-        back = lab.open(lab.empty, ("--review", proposal))
-        summary = back.enter("evaluator checks", label)
+        reader = lab.reader(proposal)
+        summary = reader.view("checks", label)
         assert FREE_READ in summary and "Generated controls are proposals" in summary
-        back.enter("qualify", "Use a verb from the menu")
-        blocked = back.enter("evaluator qualify", "No grant · 0 starts")
-        assert "Generated controls are proposals" in blocked and "allow this one qualification" not in blocked
-        private = back.enter("evaluator validation", "Private · Synthetic")
+        private = reader.view("validation", "Private · Synthetic")
         copies.append((summary, private))
-        back.enter("validate checks", label)
-        earlier = back.enter("evaluator 2 checks")
+        earlier = reader.view("checks", number=2)
         assert FREE_READ in earlier and "1 review call" not in earlier
         if count:
             assert "independent validation pending" in earlier and label not in earlier
-        assert quoted(back.enter("evaluator blind", BLIND), BLIND) == public
+        assert quoted(reader.view("blind", BLIND), BLIND) == public
+        assert lab.database.read_bytes() == original and list(lab.home.iterdir()) == [lab.database]
+
+        back = lab.open(lab.empty, review=True, saved=proposal)
+        blocked = back.view("qualification", "No grant · 0 starts", error=True)
+        assert "Generated controls are proposals" in blocked
+        assert back.validate(label).strip() == summary.strip()
+        assert back.pending is None
         back.close()
         assert lab.database.read_bytes() == original and list(lab.home.iterdir()) == [lab.database]
         assert len(lab.calls()) == count and not lab.checks()

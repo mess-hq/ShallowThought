@@ -8,7 +8,7 @@ impl Review {
     pub fn method(&self, number: Option<usize>) -> String {
         let n = number.unwrap_or(self.number());
         let Some(revision) = self.revision(n) else {
-            return "No such plan revision. Use history to see saved revisions.".into();
+            return "No such plan revision. See the review view for saved revisions.".into();
         };
         let mut lines = vec![
             format!("Methodology review · plan v{n} · {}", self.id()),
@@ -59,7 +59,7 @@ impl Review {
         lines.push(short("Still unknown", &a.limits));
 
         if a.outcome == Outcome::Clarification {
-            lines.push("Use change to clarify the design. Edit the draft for a different objective or sources.".into());
+            lines.push("The design needs clarification. Different objectives or sources require a new proposal.".into());
         }
 
         for finding in &a.findings {
@@ -85,7 +85,7 @@ impl Review {
         };
 
         if n == self.number() && self.check_turn(Role::Methodology).is_ok() {
-            result.push_str("\nUse request to preview one review of this plan. Nothing is retried automatically.");
+            result.push_str("\nA new review of this plan requires separate consent. Nothing is retried automatically.");
         }
 
         result

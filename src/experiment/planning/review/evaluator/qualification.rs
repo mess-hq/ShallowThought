@@ -295,7 +295,7 @@ pub(in crate::experiment::planning) fn reconcile(
 
     if storage::held(db)? {
         return Err(super::invalid(
-            "unsettled qualification. Preserve the private evidence and inspect evaluator checks",
+            "unsettled qualification. Preserve the private evidence and see the checks view",
         ));
     }
 

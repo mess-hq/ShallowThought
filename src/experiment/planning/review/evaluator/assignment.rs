@@ -24,8 +24,8 @@ pub(super) use storage::Assignments;
 
 const POLICY_V1: u32 = 1;
 const CURRENT_POLICY: u32 = POLICY_V1;
-const CHANGED: &str = "The assignment target changed. Reload and inspect evaluator checks";
-const MISSING: &str = "Reviewed catalog v1 missing or unusable. Install the reviewed checks-v1.json in the private home and retry assign checks";
+const CHANGED: &str = "The assignment target changed. Reload the checks view";
+const MISSING: &str = "Reviewed catalog v1 missing or unusable. Install the reviewed checks-v1.json in the private home before assignment";
 
 /// This is also the historical identity. A revision digest includes its
 /// ancestry. The interface separately names the exact plan content.
@@ -129,11 +129,19 @@ pub(super) struct Verified {
 }
 
 impl Review {
+    #[cfg(test)]
     pub fn assignable_draft(&self) -> Option<usize> {
         let view = self.applicability(None);
         matches!(view.assigned(), Err(Obstacle::Unassigned)).then_some(self.preparations.list.len())
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Local assignment needs its own explicit client action"
+        )
+    )]
     pub fn assign_checks(&self, home: &Path) -> Result<usize, Error> {
         let request = self.assignment_request(home)?;
         let mut db = planning::open(home)?;
@@ -202,7 +210,7 @@ impl Request<'_> {
         let absent = if self.intended.is_some() {
             CHANGED
         } else if target.interface.catalog_version() == 2 {
-            "Reviewed catalog v2 missing or unusable. Install the reviewed checks-v2.json in the private home and retry assign checks"
+            "Reviewed catalog v2 missing or unusable. Install the reviewed checks-v2.json in the private home before assignment"
         } else {
             MISSING
         };

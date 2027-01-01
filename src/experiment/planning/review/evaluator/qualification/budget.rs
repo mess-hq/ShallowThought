@@ -52,7 +52,7 @@ pub(in super::super) struct Budget {
     pub stdout: Option<Stdout>,
     pub model_calls: usize,
     pub project_operations: usize,
-    /// Absolute on the injected clock. Waiting at the prompt costs time.
+    /// Absolute on the injected clock. The time spent on consent counts.
     pub deadline_ms: u64,
     pub retries: usize,
 }

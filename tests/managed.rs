@@ -1,8 +1,8 @@
-//! Real CLI, daemon, terminal and evaluator processes. The fixture only uses
-//! builtins of the runner's fixed /bin/sh and the test's private pseudo-terminals.
+//! Real CLI, daemon and evaluator processes. Two named pipes let the
+//! fixture hold one candidate and detect its exit independently of tho.
 
-#[path = "support/console.rs"]
-mod console;
+#[path = "support/observe.rs"]
+mod observe;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -13,11 +13,11 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
-use console::{prompt, pty, read_until, terminal_pair, until, wait};
+use observe::{fifo, fill, read_until, until, wait};
 
 const BIN: &str = env!("CARGO_BIN_EXE_tho");
 const RUN: [&str; 5] = ["run", "proposal.json", "--out", "result", "--detach"];
@@ -38,10 +38,10 @@ if [ "$1" != version ]; then
 fi
 printf '%s\n' "$step" >> "$PATH/calls"
 if [ "$step" = candidate ]; then
-    exec 3<>"$PATH/gate"
+    exec 3>"$PATH/ready"
     printf '%s\n' "$$" > "$PATH/candidate.pid"
     printf x >&3
-    read -r release <&3
+    read -r release < "$PATH/gate"
     if [ "$release" = orphan ]; then exit 0; fi
 fi
 case "$1" in
@@ -63,13 +63,14 @@ fn success(output: Output) -> String {
 }
 
 fn read_frame(stream: &mut (impl Read + std::os::fd::AsFd)) -> String {
-    read_until(stream, "Detach with")
+    read_until(stream, "To cancel, use tho cancel")
 }
 
 struct Fixture {
     _temp: tempfile::TempDir,
     dir: PathBuf,
     gate: File,
+    ready: File,
 }
 
 impl Fixture {
@@ -98,13 +99,13 @@ impl Fixture {
             fs::set_permissions(dir.join(tool), fs::Permissions::from_mode(0o700)).unwrap();
         }
 
-        let (gate, slave) = pty();
-        std::os::unix::fs::symlink(slave, dir.join("gate")).unwrap();
-        fcntl_setfl(&gate, fcntl_getfl(&gate).unwrap() | OFlags::NONBLOCK).unwrap();
+        let ready = fifo(&dir.join("ready"), false);
+        let gate = fifo(&dir.join("gate"), true);
         Self {
             _temp: temp,
             dir,
             gate,
+            ready,
         }
     }
 
@@ -172,9 +173,8 @@ impl Fixture {
     }
 
     fn wait_for_candidate(&self) {
-        // A reused PTY may still echo the previous release line.
         let mut byte = [0];
-        until(|| matches!((&self.gate).read(&mut byte), Ok(1)) && byte[0] == b'x');
+        until(|| matches!((&self.ready).read(&mut byte), Ok(1)) && byte[0] == b'x');
     }
 
     fn active(&self) {
@@ -187,10 +187,7 @@ impl Fixture {
     }
 
     fn settled(&self) {
-        until(|| match (&self.gate).read(&mut [0; 64]) {
-            Ok(n) => n == 0,
-            Err(e) => e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()),
-        });
+        until(|| matches!((&self.ready).read(&mut [0]), Ok(0)));
     }
 
     fn state(&self, id: &str, state: &str) -> Value {
@@ -199,9 +196,14 @@ impl Fixture {
     }
 
     fn attach(&self, id: &str) -> Child {
-        let mut child = self.cmd(&["attach", id]).spawn().unwrap();
+        self.attach_with_stderr(id, Stdio::piped())
+    }
+
+    fn attach_with_stderr(&self, id: &str, err: Stdio) -> Child {
+        let mut child = self.cmd(&["attach", id]).stderr(err).spawn().unwrap();
         let view = read_frame(child.stdout.as_mut().unwrap());
         assert!(view.contains(id) && view.contains("candidate"), "{view}");
+        assert!(view.contains(&format!("tho attach {id}")), "{view}");
         child
     }
 
@@ -250,22 +252,8 @@ impl Drop for Fixture {
     }
 }
 
-fn terminal(f: &Fixture, args: &str) -> (File, Child) {
-    terminal_with_path(f, args, f.dir.as_os_str())
-}
-
-fn terminal_with_path(f: &Fixture, args: &str, search: &std::ffi::OsStr) -> (File, Child) {
-    let args: Vec<_> = args.split_whitespace().collect();
-    console::session(Path::new(BIN), &args, |cmd| {
-        cmd.current_dir(&f.dir)
-            .env_clear()
-            .env("HOME", &f.dir)
-            .env("PATH", search);
-    })
-}
-
 #[test]
-fn closing_a_named_terminal_keeps_the_accepted_plan_and_attempt() {
+fn a_named_submission_keeps_the_accepted_plan_and_attempt() {
     let f = Fixture::new();
 
     for (file, text) in [
@@ -297,13 +285,18 @@ shared="shared.toml""#,
         "--json",
     ]))
     .unwrap();
-    let (mut terminal, mut client) =
-        terminal(&f, "run ordered --environment operator.toml --out ordered");
-    let frame = read_frame(&mut terminal);
-    assert!(
-        frame.contains(preview["plan_id"].as_str().unwrap()),
-        "{frame}"
-    );
+    let receipt: Value = serde_json::from_str(&f.ok(&[
+        "run",
+        "ordered",
+        "--environment",
+        "operator.toml",
+        "--out",
+        "ordered",
+        "--detach",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(receipt["plan_id"], preview["plan_id"]);
     f.active();
     let before = f.list().pop().unwrap();
     let id = before["run_id"].as_str().unwrap();
@@ -312,8 +305,7 @@ shared="shared.toml""#,
         before["elapsed_ms"].as_u64().unwrap() + before["remaining_ms"].as_u64().unwrap(),
         120_000
     );
-    drop(terminal);
-    wait(&mut client);
+    assert_eq!(receipt["run_id"], id);
     assert_eq!(f.status(id)["outstanding"], before["outstanding"]);
     f.release();
     let after = f.state(id, "finished");
@@ -333,27 +325,28 @@ shared="shared.toml""#,
         ]),
         id
     );
-    f.same("named terminal hangup", &before, &after, 5);
+    f.same("named submission", &before, &after, 5);
     f.stop();
 }
 
 #[test]
-fn terminal_loss_and_killed_view_leave_the_same_attempt_running() {
+fn losing_a_detached_receipt_and_killing_a_view_preserve_the_same_attempt() {
     let f = Fixture::new();
-    let (mut terminal, mut session) = terminal(&f, "run proposal.json --out result");
-    let first = read_frame(&mut terminal);
-    assert!(
-        first.contains("Accepted run-")
-            && first.contains("tho cancel run-")
-            && !first.contains("daemon"),
-        "{first}"
-    );
+    // Nobody can read the receipt even if acceptance is immediate.
+    let (reader, writer) = io::pipe().unwrap();
+    drop(reader);
+    let output = f.cmd(&RUN).stdout(writer).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
     f.active();
     let before = f.list().pop().unwrap();
     let id = before["run_id"].as_str().unwrap();
-    assert!(first.contains(id));
-    drop(terminal);
-    wait(&mut session);
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        diagnostic.contains(&format!("{id} accepted, receipt output failed")),
+        "{diagnostic}"
+    );
+    assert_eq!(f.ok(&RUN), id);
+    assert_eq!(f.list().len(), 1);
     let mut view = f.attach(id);
     view.kill().unwrap();
     assert!(!view.wait().unwrap().success());
@@ -369,7 +362,7 @@ fn terminal_loss_and_killed_view_leave_the_same_attempt_running() {
     f.settled();
     let after = f.state(id, "finished");
     assert_eq!(after["result"], "passed");
-    f.same("PTY hangup + SIGKILL", &before, &after, 5);
+    f.same("lost receipt + SIGKILL", &before, &after, 5);
     f.stop();
 }
 
@@ -387,6 +380,7 @@ fn stalled_and_disconnected_observers_do_not_delay_completion() {
     let mut broken = f.attach(&id);
     drop(broken.stdout.take());
     wait(&mut broken);
+    assert!(broken.wait().unwrap().success());
     let mut partial = UnixStream::connect(f.dir.join(".tho/daemon.sock")).unwrap();
     partial.write_all(b"{").unwrap();
     f.fail(&["daemon", "stop"], "busy");
@@ -398,6 +392,29 @@ fn stalled_and_disconnected_observers_do_not_delay_completion() {
     assert!(second.wait().unwrap().success());
     f.same("two observers", &before, &after, 5);
     assert_eq!(after["result"], "passed");
+    f.stop();
+}
+
+#[test]
+fn an_interrupted_observer_can_leave_even_when_the_reader_stops_draining() {
+    let f = Fixture::new();
+    let id = f.begin();
+    let before = f.status(&id);
+    let path = f.dir.join("output");
+    let mut reader = fifo(&path, true);
+    // A separate open keeps the child's descriptor blocking, like a shell pipe.
+    let writer = File::options().write(true).open(path).unwrap();
+    let mut child = f.cmd(&["attach", &id]).stdout(writer).spawn().unwrap();
+    assert!(read_frame(&mut reader).contains(&id));
+    fill(&mut reader);
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    wait(&mut child);
+    success(child.wait_with_output().unwrap());
+    assert_eq!(before["outstanding"], f.status(&id)["outstanding"]);
+    f.calls(3);
+    f.release();
+    let after = f.state(&id, "finished");
+    f.same("full observer pipe", &before, &after, 5);
     f.stop();
 }
 
@@ -651,6 +668,13 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     let id = f.ok(&RUN);
     f.active();
     let before = f.status(&id);
+    // Both observers lose the same owner. Only one can deliver the
+    // diagnostic. Hangup must release the other without a reader.
+    let path = f.dir.join("diagnostics");
+    let mut reader = fifo(&path, true);
+    let writer = File::options().write(true).open(path).unwrap();
+    fill(&mut reader);
+    let mut stalled = f.attach_with_stderr(&id, writer.into());
     let mut view = f.attach(&id);
     owner.kill().unwrap();
     assert!(!owner.wait().unwrap().success());
@@ -658,6 +682,9 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     let stale = view.wait_with_output().unwrap();
     assert_eq!(stale.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&stale.stderr).contains("stale"));
+    kill_process(Pid::from_child(&stalled), Signal::HUP).unwrap();
+    wait(&mut stalled);
+    success(stalled.wait_with_output().unwrap());
     let scratch = fs::read_dir(f.dir.join(".result.tho"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -666,6 +693,7 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     let offline = f.list().pop().unwrap();
     assert_eq!(offline["service_health"], "offline");
     assert_eq!(offline["outstanding"], before["outstanding"]);
+    assert_eq!(offline["cancel_requested"], false);
     assert!(f.ok(&["attach", &id]).contains("completion unknown"));
     let entry = f.list().pop().unwrap();
     assert_eq!(entry["service_health"], "ready");
@@ -675,7 +703,7 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     assert_eq!(entry["cleanup"], "unconfirmed");
     assert_eq!(entry["state"], "blocked");
     assert!(
-        (&f.gate)
+        (&f.ready)
             .read(&mut [0])
             .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
     );
@@ -1012,9 +1040,9 @@ if [ "$1" = run ]; then
 fi
 printf '%s\n' "$step" >> "$root/calls"
 if [ "$step" = candidate ]; then
-    exec 3<>"$root/gate"
+    exec 3>"$root/ready"
     printf x >&3
-    read -r release <&3
+    read -r release < "$root/gate"
     exec 3>&-
 fi
 PATH=${PATH#*:}
@@ -1042,7 +1070,7 @@ fn managed_go() {
         ]);
         let limit = Instant::now() + Duration::from_secs(300);
 
-        while !matches!((&f.gate).read(&mut [0]), Ok(1)) {
+        while !matches!((&f.ready).read(&mut [0]), Ok(1)) {
             let snapshot = f.status(&id);
             assert!(
                 Instant::now() < limit && snapshot["result"].is_null(),
@@ -1082,25 +1110,15 @@ fn managed_go() {
 }
 
 #[test]
-fn terminal_quit_and_racing_controls_never_reopen_cancellation() {
+fn observer_hangup_and_racing_controls_never_reopen_cancellation() {
     let f = Fixture::new();
     let id = f.begin();
     let before = f.status(&id);
-    let (mut master, path) = pty();
-    let input = File::from(
-        open(
-            path,
-            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .unwrap(),
-    );
-    let mut view = f.cmd(&["attach", &id]).stdin(input).spawn().unwrap();
+    let mut view = f.cmd(&["attach", &id]).spawn().unwrap();
     let text = read_frame(view.stdout.as_mut().unwrap());
-    assert!(text.contains("q then Enter"));
     assert!(text.contains(before["attempt_id"].as_str().unwrap()));
     assert!(text.contains(&before["deadline_unix_ms"].to_string()));
-    master.write_all(b"q\n").unwrap();
+    kill_process(Pid::from_child(&view), Signal::HUP).unwrap();
     wait(&mut view);
     assert!(view.wait().unwrap().success());
     assert_eq!(f.status(&id)["outstanding"], before["outstanding"]);
@@ -1126,45 +1144,25 @@ fn terminal_quit_and_racing_controls_never_reopen_cancellation() {
     f.start();
     f.fail(&["resume", "--trust-local", &id], "cancelled");
     assert_eq!(end, f.status(&id));
-    f.same("quit and competing controls", &before, &end, 3);
+    f.same("hangup and competing controls", &before, &end, 3);
     f.stop();
 }
 
 #[test]
-fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
+fn explicit_list_selection_and_deliberate_detach() {
     let f = Fixture::new();
-    let (mut master, mut empty) = terminal(&f, "");
-    let hint = prompt(&mut master, "to quit");
-    assert!(
-        hint.contains("Type a question") && !hint.contains("daemon"),
-        "{hint}"
-    );
-    master.write_all(b"q\n").unwrap();
-    wait(&mut empty);
-    assert!(empty.wait().unwrap().success());
+    assert!(f.list().is_empty());
     assert!(!f.dir.join(".tho").exists());
-    let (mut master, mut run) = terminal(&f, "run proposal.json --out result");
-    let first = read_frame(&mut master);
-    f.active();
-    let id = f.list()[0]["run_id"].as_str().unwrap().to_owned();
-    assert!(first.contains(&id));
-    master.write_all(b"q\n").unwrap();
-    let again = format!("tho attach {id}");
-    read_until(&mut master, &again);
-    wait(&mut run);
-    assert!(run.wait().unwrap().success());
-    let (mut master, mut list) = terminal(&f, "");
-    let choices = prompt(&mut master, "to quit");
-    assert!(choices.contains(&id));
-    // A missing ID keeps the prompt. A complete one follows the attach path.
-    writeln!(master, "run-{}", "0".repeat(32)).unwrap();
-    prompt(&mut master, "unknown managed run ID");
-    writeln!(master, "{id}").unwrap();
-    assert!(read_frame(&mut master).contains("candidate"));
-    kill_process(Pid::from_child(&list), Signal::INT).unwrap();
-    read_until(&mut master, &again);
-    wait(&mut list);
-    assert!(list.wait().unwrap().success());
+    let id = f.begin();
+    assert_eq!(f.list()[0]["run_id"], id);
+    f.fail(
+        &["attach", &format!("run-{}", "0".repeat(32))],
+        "unknown managed run ID",
+    );
+    let mut view = f.attach(&id);
+    kill_process(Pid::from_child(&view), Signal::INT).unwrap();
+    wait(&mut view);
+    success(view.wait_with_output().unwrap());
     f.calls(3);
     f.release();
     f.state(&id, "finished");
@@ -1179,31 +1177,12 @@ fn empty_terminal_list_quit_and_selection_and_deliberate_detach() {
 }
 
 #[test]
-fn drafting_beside_a_live_run_neither_disturbs_nor_repeats_it() {
+fn reading_history_beside_a_live_run_neither_disturbs_nor_repeats_it() {
     let f = Fixture::new();
     let id = f.begin();
     let before = f.status(&id);
-    let (mut master, mut menu) = terminal(&f, "");
-    assert!(prompt(&mut master, "to quit").contains(&id));
-    master.write_all(b"Why is this slow?\n").unwrap();
-    prompt(&mut master, "No research has started.");
-    master.write_all(b"r\n").unwrap();
-    prompt(&mut master, "Nothing has been approved.");
-    master.write_all(b"q\n").unwrap();
-    read_until(&mut master, "Draft kept private");
-    wait(&mut menu);
-    assert!(menu.wait().unwrap().success());
-
-    let (mut master, mut menu) = terminal(&f, "");
-    let choices = prompt(&mut master, "to quit");
-    assert!(choices.contains(&id) && choices.contains("Why is this slow?"));
-    writeln!(master, "{id}").unwrap();
-    assert!(read_frame(&mut master).contains("candidate"));
-    master.write_all(b"unfinished\x04").unwrap();
-    read_until(&mut master, &format!("tho attach {id}"));
-    wait(&mut menu);
-    assert!(menu.wait().unwrap().success());
-
+    assert!(f.ok(&["history"]).is_empty());
+    assert!(!f.dir.join(".tho/drafts.sqlite3").exists());
     let after = f.status(&id);
     assert_eq!(after["attempt_id"], before["attempt_id"]);
     assert_eq!(after["outstanding"], before["outstanding"]);
@@ -1217,8 +1196,8 @@ fn drafting_beside_a_live_run_neither_disturbs_nor_repeats_it() {
 }
 
 #[test]
-fn interactive_run_reports_its_verdict_but_attach_only_inspects() {
-    for (verdict, exit, calls) in [("Passed", 0, 5), ("Rejected", 0, 3), ("Unresolved", 1, 1)] {
+fn attach_only_inspects_for_every_verdict() {
+    for (verdict, calls) in [("Passed", 5), ("Rejected", 3), ("Unresolved", 1)] {
         let f = Fixture::new();
 
         if verdict == "Rejected" {
@@ -1233,34 +1212,16 @@ exit 7
             .unwrap();
         }
 
-        // Keep stderr separate from the PTY so diagnostics cannot pass as a view.
-        let (mut master, slave) = terminal_pair();
-        let mut run = f
-            .cmd(&RUN[..4])
-            .stdin(slave.try_clone().unwrap())
-            .stdout(slave)
-            .spawn()
-            .unwrap();
+        let id = f.ok(&RUN);
 
         if calls > 1 {
             f.active();
             f.release();
         }
 
-        let view = read_until(&mut master, "inspect the published bundle");
-        assert!(view.contains(verdict), "{view}");
-        wait(&mut run);
-        let output = run.wait_with_output().unwrap();
-        assert_eq!(output.status.code(), Some(exit), "{output:?}");
-        let id = f.list()[0]["run_id"].as_str().unwrap().to_owned();
-
-        if exit == 1 {
-            let diagnostic = String::from_utf8(output.stderr).unwrap();
-            assert!(diagnostic.contains("UNRESOLVED") && diagnostic.contains(&id));
-        } else {
-            assert!(output.stderr.is_empty());
-        }
-
+        let view = f.ok(&["attach", &id]);
+        assert!(view.contains(&id) && view.contains(verdict), "{view}");
+        assert!(view.contains("inspect the published bundle"), "{view}");
         assert_eq!(f.status(&id)["publication"], "published");
         assert_eq!(f.ok(&RUN), id);
         assert!(f.ok(&["attach", &id]).contains(verdict));
@@ -1296,22 +1257,18 @@ fn scripts_and_foreground_never_create_an_owner() {
         f.ok(&["--help"]);
         f.ok(&["version"]);
         f.fail(&["status", "result"], "missing");
-        let (mut terminal, mut child) = if explicit {
-            let (m, c) = terminal(&f, "run proposal.json --out result --foreground");
-            (Some(m), c)
-        } else {
-            (None, f.cmd(&RUN[..4]).stdin(Stdio::null()).spawn().unwrap())
-        };
+        let mut command = f.cmd(&RUN[..4]);
+
+        if explicit {
+            command.arg("--foreground");
+        }
+
+        let mut child = command.spawn().unwrap();
         f.active();
         assert!(!f.dir.join(".tho").exists());
         f.release();
-
-        if let Some(master) = terminal.as_mut() {
-            read_until(master, "PASSED");
-        }
-
         wait(&mut child);
-        assert!(child.wait().unwrap().success());
+        assert!(success(child.wait_with_output().unwrap()).contains("PASSED"));
         assert_eq!(f.status("result")["result"], "passed");
         f.ok(&["resume", "--trust-local", "result"]);
         f.calls(5);
@@ -1328,26 +1285,35 @@ fn scripts_and_foreground_never_create_an_owner() {
 }
 
 #[test]
-fn redirecting_either_stream_keeps_the_run_in_the_foreground() {
-    for terminal_input in [true, false] {
+fn local_foreground_interruption_is_recoverable_by_destination_only() {
+    for signal in [Signal::INT, Signal::HUP] {
         let f = Fixture::new();
-        let (_master, tty) = terminal_pair();
         let mut command = f.cmd(&RUN[..4]);
 
-        if terminal_input {
-            command.stdin(tty);
-        } else {
-            command.stdin(Stdio::null()).stdout(tty);
+        if signal == Signal::HUP {
+            command.arg("--foreground");
         }
 
         let mut run = command.spawn().unwrap();
         f.active();
-        assert!(!f.dir.join(".tho").exists());
-        f.release();
+        kill_process(Pid::from_child(&run), signal).unwrap();
         wait(&mut run);
-        assert!(run.wait().unwrap().success());
-        assert_eq!(f.status("result")["result"], "passed");
-        f.calls(5);
+        let output = run.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("cancelled"),
+            "{output:?}"
+        );
+        f.settled();
+        let saved = f.status("result");
+        assert_eq!(saved["result"], "unresolved");
+        assert_eq!(saved["completed"][2]["status"], "cancelled");
+        assert_eq!(saved["publication"], "published");
+        assert_eq!(saved["owner_active"], false);
+        assert!(saved["outstanding"].is_null());
+        f.fail(&["resume", "--trust-local", "result"], "cancelled");
+        assert_eq!(saved, f.status("result"));
+        f.calls(3);
         assert!(!f.dir.join(".tho").exists());
     }
 }
@@ -1472,7 +1438,7 @@ fn replay_copy(portable: &Path, name: &str, verdict: &str) {
 // Observe the independent gate and filesystem only during the unattended
 // interval. Even a successful status request would shift the idle boundary.
 #[test]
-#[ignore = "real Go, controlling terminal loss and the production ten-minute idle interval"]
+#[ignore = "real Go, observer loss and the production ten-minute idle interval"]
 fn transparent_go() {
     use std::os::unix::fs::MetadataExt;
     let (f, path) = go_fixture();
@@ -1480,14 +1446,17 @@ fn transparent_go() {
     fs::copy(BIN, portable.path().join("tho")).unwrap();
     let socket = f.dir.join(".tho/daemon.sock");
     let start = Instant::now();
-    let (mut master, mut first) =
-        terminal_with_path(&f, "run ordered.json --out ordered", path.as_ref());
-    let frame = read_frame(&mut master);
+    let receipt = success(
+        f.cmd(&["run", "ordered.json", "--out", "ordered", "--detach"])
+            .env("PATH", &path)
+            .output()
+            .unwrap(),
+    );
     let latency = start.elapsed();
     let wait_gate = || {
         let end = Instant::now() + Duration::from_secs(300);
         let mut byte = [0];
-        while !matches!((&f.gate).read(&mut byte), Ok(1) if byte[0]==b'x') {
+        while !matches!((&f.ready).read(&mut byte), Ok(1) if byte[0]==b'x') {
             assert!(Instant::now() < end, "no candidate before deadline");
             thread::sleep(Duration::from_millis(100));
         }
@@ -1495,10 +1464,8 @@ fn transparent_go() {
     wait_gate();
     let before = f.list().remove(0);
     let id = before["run_id"].as_str().unwrap();
-    assert!(frame.contains(id) && frame.contains("Accepted"));
+    assert_eq!(receipt, id);
     assert_eq!(before["outstanding"]["step"], "candidate");
-    drop(master);
-    wait(&mut first);
     let mut observer = f
         .cmd(&["attach", id])
         .current_dir(f.dir.join("fresh"))
@@ -1512,7 +1479,7 @@ fn transparent_go() {
     assert_eq!(fresh["outstanding"], before["outstanding"]);
     assert_eq!(fresh["deadline_unix_ms"], before["deadline_unix_ms"]);
     f.calls(3);
-    println!("release PTY cold acceptance and first view {latency:?}, {id}");
+    println!("release cold acceptance {latency:?}, {id}");
     f.release();
     let bundle = f.dir.join("ordered");
     let limit = Instant::now() + Duration::from_secs(300);
@@ -1537,7 +1504,7 @@ fn transparent_go() {
     assert_eq!(after["service_health"], "offline");
     assert_eq!(after["result"], "passed");
     assert_eq!(after["publication"], "published");
-    f.same("real Go terminal loss and idle", &before, &after, 5);
+    f.same("real Go observer loss and idle", &before, &after, 5);
     assert!(f.ok(&["attach", id]).contains("ordered"));
     assert_eq!(f.status(id), after);
     assert!(!socket.exists());
@@ -1610,20 +1577,13 @@ fn unknown_socket_and_unresponsive_owner_are_preserved_with_bounded_waits() {
         .collect();
     let elapsed = start.elapsed();
 
-    // The menu says what is missing and still takes a question.
+    // An unresponsive owner cannot delay offline history inspection.
     let start = Instant::now();
-    let (mut master, mut menu) = terminal(&f, "");
-    let front = prompt(&mut master, "to quit");
-    assert!(front.contains("Recent experiments unavailable"), "{front}");
-    master.write_all(b"Why is this slow?\n").unwrap();
-    prompt(&mut master, "No research has started.");
-    let drafting = start.elapsed();
-    master.write_all(b"q\n").unwrap();
-    wait(&mut menu);
-    assert!(menu.wait().unwrap().success());
+    let history = f.cmd(&["history"]).output().unwrap();
+    let elapsed_read = start.elapsed();
     kill_process(pid, Signal::CONT).unwrap();
-    println!("question saved beside an unresponsive owner in {drafting:?}");
-    assert!(drafting < Duration::from_secs(8));
+    assert!(success(history).is_empty());
+    assert!(elapsed_read < Duration::from_secs(8));
 
     for reply in replies {
         assert_eq!(reply.status.code(), Some(1), "{reply:?}");
@@ -1775,27 +1735,25 @@ fn cross_version() {
     let busy = command(&f, &other, &["daemon", "start"]).output().unwrap();
     assert_eq!(busy.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&busy.stderr).contains("busy"));
-    // Selecting an ID immediately after a menu refresh must not require
-    // retiring the very owner the menu is observing.
+
+    // Reading another compatible build's live work must leave its owner in place.
     let select = |active: bool| {
-        let (mut master, slave) = terminal_pair();
-        let mut menu = command(&f, &other, &[])
-            .stdin(slave.try_clone().unwrap())
-            .stdout(slave)
-            .spawn()
-            .unwrap();
-        assert!(prompt(&mut master, "to quit").contains(&id));
-        writeln!(master, "{id}").unwrap();
+        let list = success(command(&f, &other, &["list"]).output().unwrap());
+        assert!(list.contains(&id));
+        let mut view = command(&f, &other, &["attach", &id]).spawn().unwrap();
 
         if active {
-            assert!(read_frame(&mut master).contains("candidate"));
-            master.write_all(b"q\n").unwrap();
-        } else {
-            assert!(read_until(&mut master, "Passed").contains(&id));
+            assert!(read_frame(view.stdout.as_mut().unwrap()).contains("candidate"));
+            kill_process(Pid::from_child(&view), Signal::INT).unwrap();
         }
 
-        wait(&mut menu);
-        success(menu.wait_with_output().unwrap());
+        wait(&mut view);
+        let result = success(view.wait_with_output().unwrap());
+
+        if !active {
+            assert!(result.contains("Passed") && result.contains(&id));
+        }
+
         assert_eq!(second, f.ok(&["daemon", "status"]));
     };
     select(true);

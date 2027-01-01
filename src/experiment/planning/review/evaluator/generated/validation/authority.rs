@@ -52,7 +52,7 @@ impl Authority {
 
         if !eligible {
             return Err(invalid(
-                "no new control review is available. Type evaluator checks",
+                "no new control review is available. See the checks view",
             ));
         }
 
@@ -86,7 +86,7 @@ impl Authority {
 impl History<'_> {
     pub fn proposal(&self, review: &Review) -> Result<Proposed, Error> {
         let record = self.controls.ok_or_else(|| {
-            invalid("no successful control proposal for this approval. Type evaluator checks")
+            invalid("no successful control proposal for this approval. See the checks view")
         })?;
         let original = Request::new(review, record.basis.revision).ok_or_else(damaged)?;
         let request = self.request(original, Stage::Controls)?;

@@ -1,9 +1,8 @@
-"""Release-binary acceptance for evaluator drafts, with no live fallback."""
+"""Typed author submissions and release-binary reads. No live fallback."""
 
 import json
 import shutil
 import sys
-import termios
 import unittest
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from evaluator_evidence import (
 )
 from qualification import cancel_preview, seed
 from review import canonical, events, planned, preview, settled, submit
-from terminal import HERE, Lab, code, sha, until
+from fixture import HERE, Lab, sha, until
 from test_methodology import confirm, owner
 from test_profiles import choose
 
@@ -43,39 +42,38 @@ class Case(unittest.TestCase):
 
     def approved(self, flag=True):
         """A settled and approved plan. Later counts leave its calls out."""
-        window, record = planned(self.lab, flag)
+        client, record = planned(self.lab, flag)
         self.draft = record["inputs"]["draft_id"]
         self.proposal = record["inputs"]["id"]
-        if flag:
-            window.enter("l", "Ready for your decision")
-        else:
-            window.enter("l", "Type review to open")
-            window.enter("review", "Ready for your decision")
-        confirm(window)
+        client.reload("Ready for your decision")
+        confirm(client)
         self.baseline()
-        return window
+        return client
 
     def reversal(self, mode="ok"):
         lab = self.lab
-        window = lab.open()
-        draft = window.draft(REVERSAL)
-        window.grant(window.preview("b"))
+        client = lab.open()
+        draft = client.create(REVERSAL)
+        client.grant(client.preview(inventory=False))
         self.proposal = lab.assessed(draft)["inputs"]["id"]
-        window.enter("l", "Type review to open")
-        window.enter("review", "One passing input cannot establish")
-        window.enter("prepare", "Evaluator preparation unavailable")
+        client.reload("One passing input cannot establish")
+        client.call("prepare", error=True)
         lab.mode(mode)
-        submit(window, preview(window, "change", "Apply the suggested correction."))
+        submit(client, preview(client, "change", "Apply the suggested correction."))
         settled(lab, self.proposal, 6)
-        window.enter("l", "Ready for your decision")
-        window.enter("prepare", "Evaluator preparation unavailable")
-        confirm(window)
+        client.reload("Ready for your decision")
+        client.call("prepare", error=True)
+        confirm(client)
         self.baseline()
-        missing = window.enter("evaluator checks", "No evaluator has been prepared")
-        self.assertIn("Type prepare to preview", missing)
+        missing = client.view("checks", "No evaluator has been prepared")
+        if mode == "different-permission":
+            self.assertIn("One contract designer can be previewed", missing)
+            self.assertIn("A generic author call requires separate consent", missing)
+        else:
+            self.assertIn("One author call can be previewed", missing)
         self.assertIn("separate confirmation", missing)
-        self.assertNotIn("Approve a supported plan", missing)
-        return window
+        self.assertNotIn("Preparation requires an approved, supported plan", missing)
+        return client
 
     def baseline(self):
         self.calls = len(self.lab.calls())
@@ -86,18 +84,19 @@ class Case(unittest.TestCase):
         return len(lab.calls()) - self.calls, len(lab.checks()) - self.checks
 
     def reopen(self):
-        return self.lab.open(self.lab.empty, ("--review", self.proposal))
+        return self.lab.open(self.lab.empty, review=True, saved=self.proposal)
 
     def approval(self):
         return next(e for e in reversed(events(self.lab, self.proposal))
                     if "approve" in e["entry"].get("decision", {}).get("action", {}))
 
-    def drafted(self, window, number=1):
+    def drafted(self, client, number=1):
         """One successful draft. Return its record."""
-        start(window, ask(window))
+        start(client, ask(client))
         record = finished(self.lab, self.proposal, number)
         self.assertTrue(record["draft"])
-        window.enter("evaluator", f"Draft {number} · {UNCHECKED}")
+        client.reload()
+        client.view("evaluator", f"Draft {number} · {UNCHECKED}")
         return record
 
     def orphaned(self):
@@ -106,8 +105,8 @@ class Case(unittest.TestCase):
         until(lambda: orphan.exists() and "BrokenPipeError" in orphan.read_text())
         orphan.unlink()
 
-    def assert_historical(self, window, reason, number=1):
-        view = window.enter(f"evaluator {number}", reason)
+    def assert_historical(self, client, reason, number=1):
+        view = client.view("evaluator", reason, number=number)
         self.assertIn("Historical · ", view)
         self.assertIn(RETIRED, view)
 
@@ -127,7 +126,7 @@ class Examples(Case):
         screens = demonstrate(self.lab)
         guide = (HERE.parents[1] / "docs/questions.md").read_text()
         checks = guide.split("### Assign reviewed checks\n")[1].split("```text\n")[1]
-        self.assertEqual(checks.split("\n```")[0], "› assign checks\n\n" + screens[1])
+        self.assertEqual(checks.split("\n```")[0], screens[1])
         authors = [call for call in self.lab.calls() if call["role"] == "evaluator"]
         self.assertEqual(len(authors), 2)
         self.assertEqual(authors[0], authors[1])
@@ -135,18 +134,17 @@ class Examples(Case):
             self.assert_withheld(domain, authors[0], "\n".join(screens).encode())
 
     def test_unchecked_reversal_assignment_and_damaged_copy(self):
-        window = self.reversal()
+        client = self.reversal()
         lab = self.lab
         catalog = stage(lab)
         lab.mode("evaluator-always-pass")
-        record = self.drafted(window)
-        window.enter("show v1", "Inspecting an earlier revision")
+        record = self.drafted(client)
         before = lab.database.read_bytes()
-        window.enter("assign checks", "Inspecting an earlier revision")
-        window.enter("l", "Plan v2 · approved")
-        window.enter("assign checks 1", "Use show, method or diff")
+        client.view("plan", "historical revision", number=1)
+        client.view("checks", "No trusted private assignment", number=1)
+        client.reload("Plan v2 · approved")
         self.assertEqual(lab.database.read_bytes(), before)
-        read = window.enter("assign checks", "Assigned     5 synthetic cases")
+        read = client.call("assign", "Assigned     5 synthetic cases")
         reply = "Reply size   Allow 293 bytes of stdout per trial for compact JSON with a final newline."
         self.assertIn(reply, read)
         self.assertEqual(read.count("Reply size"), 1)
@@ -155,7 +153,7 @@ class Examples(Case):
             self.assertIn(marker, read)
         self.assertNotIn("Every check passed", read)
         self.assertEqual(self.spent(), (1, 0))
-        window.close()
+        client.close()
         lab.stop()
         catalog.unlink()
         lab.config.unlink()
@@ -168,40 +166,41 @@ class Examples(Case):
         before = lab.database.read_bytes()
         for _ in range(2):
             back = self.reopen()
-            for command in ("assign checks", "evaluator checks", "evaluator checks 1"):
-                view = back.enter(command, "Cannot verify the saved assignment")
+            back.call("assign", error=True)
+            for number in (None, 1):
+                view = back.view("checks", "Cannot verify the saved assignment", number=number)
                 self.assertNotIn("Assigned     ", view)
                 self.assertNotIn("Reply size", view)
                 self.assertIn("Preserve the private history", view)
-            back.enter("evaluator 1 history", "Potentially billed 1")
+            back.view("preparations", "Potentially billed 1", number=1)
             back.close()
             self.assertEqual(preparations(lab, self.proposal), [(False, record)])
             self.assertEqual(lab.database.read_bytes(), before)
             self.assertEqual(self.spent(), (1, 0))
 
     def test_program_correction_and_experiment_gates_are_separate(self):
-        window = self.reversal()
+        client = self.reversal()
         lab = self.lab
         stage(lab)
-        parent = self.drafted(window)
-        window.enter("assign checks", "Assigned     5 synthetic cases")
+        parent = self.drafted(client)
+        client.call("assign", "Assigned     5 synthetic cases")
         before = lab.database.read_bytes()
-        window.enter("evaluator review", "only the reviewed Sweep")
-        window.enter("experiment run", "No grant · 0 starts")
-        window.enter("experiment evidence", "No evaluator review or experiment recorded")
+        client.call("inspect_tested", "only the reviewed Sweep", error=True)
+        client.call("experiment", error=True)
+        self.assertIsNone(client.pending)
+        client.view("evidence", "No evaluator review or experiment recorded")
         self.assertEqual(lab.database.read_bytes(), before)
         lab.mode("evaluator-correction")
         change = "Check the whole list, including its middle positions."
-        window.enter("evaluator correct", "Correction for evaluator 1")
-        prompt = window.enter(change, "to allow this one call")
+        prompt = client.call("prepare", correction=change)
         self.assertIn("evaluator-correction-v1", prompt)
         self.assertIn(parent["draft"]["submission_sha256"], prompt)
-        inspected = window.enter("i", "Response schema · SHA-256")
+        inspected = client.inspect("Response schema · SHA-256")
         self.assertIn("amendment", inspected)
         self.assertIn(change, inspected)
-        self.assertNotEqual(code(prompt), code(inspected))
+        self.assertNotEqual(prompt.handle, inspected.handle)
         self.assertEqual(self.spent(), (1, 0))
-        start(window, inspected)
+        start(client, inspected)
         second = finished(lab, self.proposal, 2)
         self.assertEqual(parent["basis"], second["basis"])
         self.assertEqual(parent["draft"]["source_sha256"], second["draft"]["source_sha256"])
@@ -217,30 +216,33 @@ class Examples(Case):
             "number": 1, "instruction": change,
             "submission_sha256": parent["draft"]["submission_sha256"],
         })
-        window.enter("evaluator checks", "No trusted private assignment")
-        window.enter("evaluator 1 checks", "A newer preparation replaced this one")
-        window.enter("assign checks", "Assigned     5 synthetic cases")
-        window.enter("experiment run", "No grant · 0 starts")
+        client.view("checks", "No trusted private assignment")
+        client.view("checks", "A newer preparation replaced this one", number=1)
+        client.reload()
+        client.call("assign", "Assigned     5 synthetic cases")
+        client.call("experiment", error=True)
+        self.assertIsNone(client.pending)
         self.assertEqual(self.spent(), (2, 0))
-        window.close()
+        client.close()
         lab.stop()
         back = self.reopen()
-        back.enter("evaluator 2 history", change)
-        back.enter("evaluator 1 source", "package main")
+        back.view("preparations", change, number=2)
+        back.view("source", "package main", number=1)
         self.assertEqual(self.spent(), (2, 0))
 
     def test_prepare_checks_keeps_the_reviewed_one_call_path(self):
-        window = self.reversal()
-        prompt = window.enter("prepare checks", "to allow this one call")
+        client = self.reversal()
+        prompt = client.call("checks", redesign=False)
         self.assertIn("evaluator-author-v2", prompt)
         self.assertIn("List reversal v1 contract and guide", prompt)
         self.assertNotIn("Contract designer", prompt)
-        start(window, prompt)
+        start(client, prompt)
         record = finished(self.lab, self.proposal)
         self.assertEqual(record["version"], 2)
         self.assertNotIn("generated", record["inputs"])
         self.assertTrue(record["draft"])
-        window.enter("prepare checks", "5 synthetic cases match")
+        client.call("checks", "5 synthetic cases match", redesign=False)
+        self.assertIsNone(client.pending)
         self.assertEqual(self.spent(), (1, 0))
 
     def check_control_plan(self, domain, request):
@@ -284,7 +286,7 @@ class Examples(Case):
         checks = guide.split("### Inspect evaluator checks\n")[1].split("```text\n")[1]
         excerpt = checks.split("\n```")[0]
         self.assertIn(excerpt, self.lab.public_transcript())
-        self.check_sweep_copy(evidence, excerpt.split("\n\n", 1)[1])
+        self.check_sweep_copy(evidence, excerpt)
 
     def check_sweep_copy(self, evidence, excerpt):
         """Reopen with only the release binary and an immutable private copy."""
@@ -302,14 +304,14 @@ class Examples(Case):
         calls = lab.calls(), lab.checks()
         proposal = evidence["approval"]["stamp"]["source"]["proposal"]
         for _ in range(2):
-            back = lab.open(lab.empty, ("--review", proposal))
-            for command in ("evaluator checks", "evaluator checks 1", "evaluator 1 checks"):
-                shown = back.enter(command, FREE_READ)
-                self.assertIn(excerpt, shown)
-            back.enter("qualify", "Use a verb from the menu")
-            blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+            reader = lab.reader(proposal)
+            for number in (None, 1):
+                self.assertIn(excerpt, reader.view("checks", FREE_READ, number=number))
+            self.assertEqual(database.read_bytes(), original)
+            back = lab.open(lab.empty, review=True, saved=proposal)
+            blocked = back.view("qualification", "No grant · 0 starts", error=True)
             self.assertIn("No trusted private assignment", blocked)
-            self.assertNotIn("allow this one qualification", blocked)
+            self.assertNotIn("Preview ID", blocked)
             back.close()
             self.assertEqual(list(private.iterdir()), [database])
             self.assertEqual(database.read_bytes(), original)
@@ -330,9 +332,9 @@ class Examples(Case):
         record = evidence["preparation"]
         proposal = record["basis"]["source"]["proposal"]
         stage(lab)
-        window = lab.open(lab.empty, ("--review", proposal))
-        window.enter("evaluator checks", "Type assign checks")
-        window.close()
+        client = lab.open(lab.empty, review=True, saved=proposal)
+        client.view("checks", "A local assignment is required")
+        client.close()
         record["attempt"]["sent_ms"] = record["deadline_ms"] + 1
         record["draft"]["submission_sha256"] = sha(canonical(
             [2, record["basis"], record["inputs"], record["grant"], record["attempt"]]
@@ -342,47 +344,48 @@ class Examples(Case):
             self.assertEqual(db.execute("UPDATE preparations SET body=?,sha256=? WHERE number=1",
                                         (body, sha(body))).rowcount, 1)
         before = lab.database.read_bytes()
-        window = lab.open(lab.empty, ("--review", proposal))
-        for command in ("evaluator checks", "assign checks"):
-            refused = window.enter(command, "Cannot verify timely delivery")
-            self.assertNotIn("Assigned     ", refused)
-        window.close()
+        client = lab.open(lab.empty, review=True, saved=proposal)
+        refused = client.view("checks", "Cannot verify timely delivery")
+        self.assertNotIn("Assigned     ", refused)
+        client.call("assign", error=True)
+        self.assertEqual(client.view("checks"), refused)
+        client.close()
         self.assertEqual(lab.database.read_bytes(), before)
 
     def test_checks_before_preparing_from_an_earlier_revision(self):
-        window = self.reversal()
+        client = self.reversal()
         decisions = events(self.lab, self.proposal)
-        window.enter("show v1", "Inspecting an earlier revision")
-        earlier = window.enter("evaluator checks", "No evaluator has been prepared")
-        self.assertIn("type L first", earlier.split("Local ·")[0])
-        window.enter("l", "Plan v2 · approved")
-        window.enter("evaluator checks", "Type prepare to preview")
+        client.view("plan", "historical revision", number=1)
+        earlier = client.view("checks", "No evaluator has been prepared")
+        self.assertEqual(earlier, client.view("checks"))
+        client.reload("Plan v2 · approved")
+        client.view("checks", "One author call can be previewed")
         self.assertEqual(events(self.lab, self.proposal), decisions)
         self.assertEqual(preparations(self.lab, self.proposal), [])
         self.assertEqual(self.spent(), (0, 0))
 
-    def check_earlier_refusals(self, window, calls):
+    def check_earlier_refusals(self, client, calls):
         decisions = events(self.lab, self.proposal)
-        for number, key, public, reason in (
-            (1, "evaluator 1 checks", "the author could not prepare", "How one trial is written down."),
-            (2, "evaluator checks 2", "a reference is outside", "plan.comparisons[7].measure is not"),
+        for number, public, reason in (
+            (1, "the author could not prepare", "How one trial is written down."),
+            (2, "a reference is outside", "plan.comparisons[7].measure is not"),
         ):
-            earlier = window.enter(key, public)
+            earlier = client.view("checks", public, number=number)
             self.assertNotIn(reason, earlier)
             self.assertIn(FREE_READ, earlier)
             possible = "call" if number == 1 else "calls"
             self.assertIn(f"{number} possible authoring {possible} under this approval", earlier)
-            window.enter(f"evaluator {number}", reason)
-            self.assertIn("type evaluator checks", earlier)
-            self.assertNotIn("withdraw, then", earlier)
-            self.assertNotIn("preview a new request", earlier)
+            client.view("evaluator", reason, number=number)
+            self.assertIn("see the checks view", earlier)
+            self.assertNotIn("adding the missing fact requires withdrawal", earlier)
+            self.assertNotIn("a new preparation requires fresh consent", earlier)
             self.assertNotIn("approve a supported", earlier)
         self.assertEqual(events(self.lab, self.proposal), decisions)
         self.assertEqual(self.spent(), (calls, 0))
 
     def test_list_reversal_needs_no_files_and_refuses_what_does_not_match(self):
         lab = self.lab
-        window = self.reversal()
+        client = self.reversal()
 
         for number, (mode, validation, missing) in enumerate((
             ("evaluator-inability", "inability", "How one trial is written down."),
@@ -397,11 +400,11 @@ class Examples(Case):
         ), 1):
             with self.subTest(mode=mode):
                 lab.mode(mode)
-                start(window, ask(window))
+                start(client, ask(client))
                 record = finished(lab, self.proposal, number)
                 self.assertIsNone(record["draft"])
                 self.assertEqual(record["attempt"]["completion"]["validation"], validation)
-                shown = window.enter("evaluator", f"Preparation {number} · No evaluator draft")
+                shown = client.view("evaluator", f"Preparation {number} · No evaluator draft")
                 self.assertIn(missing, shown)
                 public = {
                     "inability": "the author could not prepare",
@@ -409,25 +412,25 @@ class Examples(Case):
                     "missing_reference": "an approved reference has no mapping",
                     "invalid_lines": "a mapping names invalid source lines",
                 }.get(validation, missing)
-                checks = window.enter("evaluator checks", public)
+                checks = client.view("checks", public)
                 if public != missing:
                     self.assertNotIn(missing, checks)
                 self.assertIn(FREE_READ, checks)
                 self.assertNotIn("synthetic cases match", checks)
                 self.assertEqual(shown.count("Next · "), 1)
-                self.assertIn("No evaluator has been created", window.enter("l"))
+                self.assertIn("No evaluator has been created", client.reload())
                 self.assertEqual(self.spent(), (number, 0))
 
         # A program that always says pass has the right shape and stays unchecked.
         lab.mode("evaluator-always-pass")
-        start(window, ask(window))
+        start(client, ask(client))
         record = finished(lab, self.proposal, 10)
         request, answer = check_draft(lab, record, self.calls + 10, self.approval())
         self.assertEqual((request["excerpts"], request["plan"]["observations"]), ([], []))
         self.assertIn("counterexample", request["plan"]["decision"])
         self.assertNotIn("Sweep", json.dumps(request))
-        view = window.enter("evaluator", f"Draft 10 · {UNCHECKED}")
-        checks = window.enter("evaluator checks 10", "5 synthetic cases match this plan")
+        view = client.view("evaluator", f"Draft 10 · {UNCHECKED}")
+        checks = client.view("checks", "5 synthetic cases match this plan", number=10)
         self.assertIn("Included the List reversal v1 contract and guide · 3 required checks", checks)
         self.assertIn("10 possible authoring calls under this approval", checks)
         self.assertIn(FREE_READ, checks)
@@ -436,42 +439,42 @@ class Examples(Case):
         claims = view.index("nobody has checked these claims")
         self.assertLess(claims, view.index("Verified. Every check passed."))
         self.assertIn("Evaluator review is optional because you did not request it", view)
-        self.assertEqual(shown_source(window.enter("evaluator 10 source")), answer["source"])
-        self.check_earlier_refusals(window, 10)
-        window.enter("prepare", "already has a draft. No request sent")
+        self.assertEqual(shown_source(client.view("source", number=10)), answer["source"])
+        self.check_earlier_refusals(client, 10)
+        client.call("prepare", "already has an evaluator draft", error=True)
 
         # A fresh decision needs its own draft. The honest one maps each text.
-        confirm(window, "withdraw")
-        confirm(window)
+        confirm(client, "withdraw")
+        confirm(client)
         lab.mode("ok")
-        start(window, ask(window))
+        start(client, ask(client))
         record = finished(lab, self.proposal, 11)
         request, _ = check_draft(lab, record, self.calls + 11, self.approval())
         self.check_control_plan("reversal", request)
-        current = window.enter("evaluator 11 checks", "1 build and up to 5 trials")
+        current = client.view("checks", "1 build and up to 5 trials", number=11)
         self.assertIn("1 possible authoring call under this approval", current)
-        old = window.enter("evaluator 10 checks", "a later decision replaced it")
+        old = client.view("checks", "a later decision replaced it", number=10)
         self.assertLess(old.index("Historical"), old.index("Draft 10"))
-        self.check_earlier_refusals(window, 11)
-        view = window.enter("evaluator refs", "Record both lists from one reversal.")
+        self.check_earlier_refusals(client, 11)
+        view = client.view("references", "Record both lists from one reversal.")
         self.assertIn("in.Before[i] != in.After[len(in.After)-1-i]", view)
         self.assertEqual(self.spent(), (11, 0))
 
     def test_an_authors_own_digest_or_compatibility_claim_is_never_a_binding(self):
         for mode in ("ok", "different-permission"):
             self.fresh()
-            window = self.reversal(mode)
+            client = self.reversal(mode)
             version = 2 if mode == "ok" else 1
             for number, claim in enumerate(("contract", "digest"), 1):
                 with self.subTest(version=version, claim=claim):
                     self.lab.mode("evaluator-claims-" + claim)
-                    start(window, ask(window, version))
+                    start(client, ask(client, version))
                     record = finished(self.lab, self.proposal, number)
                     self.assertEqual(record["version"], version)
                     self.assertEqual(record["attempt"]["completion"]["validation"], "invalid_reply")
                     self.assertIsNone(record["draft"])
                     self.assertEqual(self.spent(), (number, 0))
-                    shown = window.enter("evaluator checks", "does not match the version 1 schema")
+                    shown = client.view("checks", "does not match the version 1 schema")
                     self.assertIn("Reply received · no draft", shown)
                     self.assertNotIn("synthetic cases", shown)
 
@@ -480,12 +483,12 @@ class Examples(Case):
             with self.subTest(mode=mode):
                 self.fresh()
                 lab = self.lab
-                window = self.reversal(mode)
-                prompt = ask(window, 2 if mode == "ok" else 1)
-                exact = window.enter("i", "Response schema · SHA-256")
-                self.assertNotEqual(code(exact), code(prompt))
+                client = self.reversal(mode)
+                prompt = ask(client, 2 if mode == "ok" else 1)
+                exact = client.inspect("Response schema · SHA-256")
+                self.assertNotEqual(exact.handle, prompt.handle)
                 self.assertEqual(self.spent(), (0, 0))
-                start(window, exact)
+                start(client, exact)
                 record = finished(lab, self.proposal)
                 request, _ = check_draft(lab, record, self.calls + 1, self.approval(), exact)
                 self.assertEqual(record["version"], 2 if mode == "ok" else 1)
@@ -494,9 +497,8 @@ class Examples(Case):
                 plan = json.loads(pinned.read_bytes())
                 changed = {k for k in plan if plan[k] != request["plan"][k]}
                 self.assertEqual(changed, set() if mode == "ok" else {"permissions"})
-                window.enter("help", "evaluator checks")
                 before = lab.database.read_bytes()
-                live = window.enter("evaluator checks 1", "Behavior unchecked")
+                live = client.view("checks", "Behavior unchecked", number=1)
                 self.assertNotIn("Reply size", live)
                 self.assertIn(FREE_READ, live)
                 self.assertIn("Qualification on hold", live)
@@ -513,10 +515,10 @@ class Examples(Case):
                     self.assertIn("both lists from the same reversal", live)
                     self.assertIn("3 required checks", live)
                     self.assertNotIn("did not bind", live)
-                    self.assertIn("evaluator 1 history for the recorded request and schema", live)
+                    self.assertIn("preparations 1 for the recorded request and schema", live)
                 self.assertIn("Evaluator review is optional", live)
-                confirm(window, "withdraw")
-                window.close()
+                confirm(client, "withdraw")
+                client.close()
                 lab.stop()
                 lab.config.unlink()
                 shutil.rmtree(lab.project)
@@ -531,19 +533,17 @@ class Examples(Case):
                 database = Path(shutil.copy2(lab.database, isolated))
                 before = database.read_bytes()
                 back = self.reopen()
-                restored = back.enter("evaluator 1 history", "Response schema · SHA-256")
+                restored = back.view("preparations", "Response schema · SHA-256", number=1)
                 check_inspection(restored, canonical(request), SCHEMA.read_bytes())
-                for key in ("evaluator 1 checks", "evaluator checks 1", "evaluator checks"):
-                    old = back.enter(key, "its approval was withdrawn")
+                for number in (1, None):
+                    old = back.view("checks", "its approval was withdrawn", number=number)
                     self.assertLess(old.index("Historical"), old.index("Draft 1"))
                     self.assertIn("No grant issued · 0 builds · 0 trials · 0 model calls", old)
                     self.assertEqual("5 synthetic cases" in old, not changed)
-                blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+                blocked = back.view("qualification", "No grant · 0 starts", error=True)
                 self.assertIn("approval was withdrawn", blocked)
-                self.assertNotIn("allow this one qualification", blocked)
-                for key in ("evaluator 0 checks", "evaluator checks source"):
-                    back.enter(key, "Use evaluator, optionally")
-                back.enter("qualify", "Use a verb from the menu")
+                self.assertNotIn("Preview ID", blocked)
+                self.assertIsNone(back.pending)
                 back.close()
                 self.assertEqual(list(isolated.iterdir()), [database])
                 self.assertEqual(database.read_bytes(), before)
@@ -591,34 +591,35 @@ class Examples(Case):
                 self.assertFalse(marker in data, marker)
 
 
-class Terminals(Case):
-    """Two terminals, with one stopped at its confirmation."""
+class Clients(Case):
+    """Two clients, one holding a frozen preview."""
 
     def test_checks_after_a_refusal_follow_the_current_decision(self):
         lab = self.lab
-        window = self.approved()
+        client = self.approved()
         lab.mode("evaluator-unknown-reference")
-        start(window, ask(window))
+        start(client, ask(client))
         refused = finished(lab, self.proposal)
-        window.enter("evaluator checks", "preview a new request")
+        client.view("checks", "a new preparation requires fresh consent")
         count = len(events(lab, self.proposal))
         lab.mode("block-ask")
-        submit(window, preview(window, "ask", "Why not tune first?"))
+        submit(client, preview(client, "ask", "Why not tune first?"))
         until(lambda: self.spent() == (2, 0))
         try:
-            pending = window.enter("evaluator checks", "reply refused")
+            pending = client.view("checks", "reply refused")
             self.assertIn("a review call is pending", pending)
-            self.assertNotIn("preview a new request", pending)
+            self.assertNotIn("a new preparation requires fresh consent", pending)
         finally:
             (lab.login / "release").touch()
         settled(lab, self.proposal, count + 2)
-        window.enter("evaluator checks", "preview a new request")
-        confirm(window, "withdraw")
-        confirm(window)
+        client.view("checks", "a new preparation requires fresh consent")
+        client.reload()
+        confirm(client, "withdraw")
+        confirm(client)
         decisions = events(lab, self.proposal)
-        old = window.enter("evaluator checks", "a later decision replaced it")
+        old = client.view("checks", "a later decision replaced it")
         self.assertIn("reply refused", old)
-        self.assertIn("type history", old)
+        self.assertIn("see the review view", old)
         self.assertNotIn("approve a supported", old)
         self.assertEqual(events(lab, self.proposal), decisions)
         self.assertEqual(preparations(lab, self.proposal), [(False, refused)])
@@ -626,40 +627,48 @@ class Terminals(Case):
         lab.stop()
         with lab.connection() as db:
             self.assertEqual(db.execute("DELETE FROM preparation_heads").rowcount, 1)
-        damaged = window.enter("evaluator 1 checks", "Preserve the private")
+        damaged = client.view("checks", "Preserve the private", number=1)
         self.assertIn("reply refused", damaged)
-        self.assertIn("type evaluator 1 history", damaged)
-        window.enter("evaluator 1 history", "Response schema · SHA-256")
-        self.assertNotIn("preview a new request", damaged)
+        self.assertIn("see preparations 1", damaged)
+        client.view("preparations", "Response schema · SHA-256", number=1)
+        self.assertNotIn("a new preparation requires fresh consent", damaged)
         self.assertEqual(self.spent(), (2, 0))
+
+    def test_numbered_reads_refuse_absent_revisions_rounds_and_preparations(self):
+        client = self.approved()
+        before = self.lab.database.read_bytes()
+        for view in ("plan", "method", "diff", "perspectives", "checks", "preparations", "source"):
+            with self.subTest(view=view):
+                client.view(view, "no such", number=99, error=True)
+        self.assertEqual(self.lab.database.read_bytes(), before)
+        self.assertEqual(self.spent(), (0, 0))
 
     def test_checks_show_what_blocks_the_first_preparation(self):
         lab = self.lab
-        window = self.approved()
+        client = self.approved()
         count = len(events(lab, self.proposal))
         lab.mode("block-ask")
-        submit(window, preview(window, "ask", "Why not tune first?"))
+        submit(client, preview(client, "ask", "Why not tune first?"))
         until(lambda: self.spent() == (1, 0))
         try:
-            pending = window.enter("evaluator checks", "No evaluator has been prepared")
+            pending = client.view("checks", "No evaluator has been prepared")
             self.assertIn("a review call is pending", pending)
             self.assertIn("Reload", pending)
-            self.assertNotIn("Approve a supported plan", pending)
+            self.assertNotIn("Preparation requires an approved, supported plan", pending)
         finally:
             (lab.login / "release").touch()
         settled(lab, self.proposal, count + 2)
-        window.enter("evaluator checks", "Type prepare to preview")
-        window.enter("back", "Back to draft")
-        guard = window.enter("r", "to save the edit and retire this approval")
-        window.enter(code(guard, "save"), "Draft saved locally")
-        old = self.reopen().enter("evaluator checks", "historical proposal")
-        self.assertNotIn("Approve a supported plan", old)
+        client.view("checks", "One contract designer can be previewed")
+        client.reload()
+        guard = client.edit("toggle_review")
+        client.commit(guard)
+        old = self.reopen().view("checks", "historical proposal")
+        self.assertNotIn("Preparation requires an approved, supported plan", old)
         self.assertEqual(self.spent(), (1, 0))
         self.assertEqual(preparations(lab, self.proposal), [])
 
-    def refused(self, window, prompt):
-        answer = window.enter(code(prompt))
-        self.assertNotIn("Evaluator requested", answer)
+    def refused(self, client, prompt):
+        client.commit(prompt, error=True)
         self.assertEqual(self.spent()[0], 0)
         self.assertEqual(preparations(self.lab, self.proposal), [])
 
@@ -667,11 +676,11 @@ class Terminals(Case):
         def replace(mode):
             def request(other):
                 editor = self.lab.open()
-                editor.enter(self.draft, "Plan v1 · approved")
-                editor.enter("back", "Back to draft")
+                editor.load(self.draft, "Plan v1 · approved")
+                editor.reload()
                 self.lab.mode(mode)
                 prompt = editor.preview()
-                editor.enter(code(prompt), "Planning started")
+                editor.commit(prompt)
                 self.lab.settled(self.draft, 2)
                 # Planning calls belong to the newer request, not the author.
                 roles = [c["role"] for c in self.lab.calls()[self.calls:]]
@@ -680,9 +689,9 @@ class Terminals(Case):
             return request
 
         def edit(other):
-            other.enter("back", "Back to draft")
-            guard = other.enter("r", "to save the edit and retire this approval")
-            other.enter(code(guard, "save"), "Draft saved locally")
+            other.reload()
+            guard = other.edit("toggle_review")
+            other.commit(guard)
 
         def reapprove(other):
             confirm(other, "withdraw")
@@ -708,33 +717,33 @@ class Terminals(Case):
                 change(other)
                 self.refused(first, prompt)
 
-    def test_an_inspected_request_replaces_the_earlier_code(self):
-        window = self.reversal()
-        prompt = ask(window)
-        exact = window.enter("i", "Response schema · SHA-256")
-        self.assertNotEqual(code(prompt), code(exact))
-        self.refused(window, prompt)
-        window.enter("prepare", "to allow this one call")
-        window.enter("", "Cancelled. No request sent.")
+    def test_an_inspected_request_replaces_the_earlier_preview(self):
+        client = self.reversal()
+        prompt = ask(client)
+        exact = client.inspect("Response schema · SHA-256")
+        self.assertNotEqual(prompt.handle, exact.handle)
+        self.refused(client, prompt)
+        ask(client)
+        client.discard()
         self.assertEqual(self.spent(), (0, 0))
 
     def test_agents_requires_a_fresh_preview_before_a_claude_author_can_receive_v2(self):
         self.lab.profiles()
-        window = self.reversal()
-        first = ask(window, 2)
+        client = self.reversal()
+        first = ask(client, 2)
         self.assertIn("codex-sol", first)
-        choose(window, "planner", "claude-opus")
-        replacement = window.enter("2", "to allow this one call")
+        choose(client, "planner", "claude-opus")
+        replacement = ask(client, 2)
         self.assertIn("claude-opus", replacement)
         self.assertIn("List reversal v1 contract and guide", replacement)
-        self.assertNotEqual(code(first), code(replacement))
-        self.refused(window, first)
+        self.assertNotEqual(first.handle, replacement.handle)
+        self.refused(client, first)
         self.assertEqual(self.spent(), (0, 0))
-        prompt = ask(window, 2)
-        inspected = window.enter("i", "Response schema · SHA-256")
-        self.assertNotEqual(code(prompt), code(inspected))
+        prompt = ask(client, 2)
+        inspected = client.inspect("Response schema · SHA-256")
+        self.assertNotEqual(prompt.handle, inspected.handle)
         self.assertEqual(self.spent(), (0, 0))
-        start(window, inspected)
+        start(client, inspected)
         record = finished(self.lab, self.proposal)
         check_draft(self.lab, record, self.calls + 1, self.approval(), inspected)
         self.assertEqual(record["inputs"]["settings"]["profile"], "claude-opus")
@@ -744,20 +753,21 @@ class Terminals(Case):
     def test_duplicate_confirmations_admit_one_call(self):
         first = self.reversal()
         second = self.reopen()
-        prompts = [ask(window, 2) for window in (first, second)]
+        prompts = [ask(client, 2) for client in (first, second)]
         self.lab.mode("block-evaluator")
-        for window, prompt in zip((first, second), prompts):
-            window.send(code(prompt))
-        answers = [window.read() for window in (first, second)]
-        self.assertEqual(sum("Evaluator requested" in a for a in answers), 1)
+        for client, prompt in zip((first, second), prompts):
+            client.submit(prompt)
+        answers = [client.receive(error=None) for client in (first, second)]
+        self.assertEqual(sum(a.startswith("prepare-") for a in answers), 1)
         until(lambda: self.spent() == (1, 0))
-        # Neither terminal can ask again while the first call is open.
-        for window in (first, second):
-            self.assertNotIn("to allow", window.enter("prepare", "Evaluator preparation unavailable"))
+        # Neither client can ask again while the first call is open.
+        for client in (first, second):
+            client.call("prepare", error=True)
+            self.assertIsNone(client.pending)
         (self.lab.login / "release").touch()
         finished(self.lab, self.proposal)
-        for window in (first, second):
-            window.enter("prepare", "already has a draft. No request sent")
+        for client in (first, second):
+            client.call("prepare", "already has an evaluator draft", error=True)
         self.assertEqual(len(preparations(self.lab, self.proposal)), 1)
         self.assertEqual(self.spent(), (1, 0))
 
@@ -765,12 +775,12 @@ class Terminals(Case):
         lab = self.lab
         first = self.approved()
         rival = lab.open()
-        rival_draft = rival.draft("Another question?")
+        rival_draft = rival.create("Another question?")
         prompt = ask(first)
         lab.mode("block-propose")
-        rival.grant(rival.preview("b"))
+        rival.grant(rival.preview(inventory=False))
         until(lambda: self.spent() == (1, 0))
-        self.assertNotIn("Evaluator requested", first.enter(code(prompt)))
+        first.commit(prompt, "holds the execution slot", error=True)
         self.assertEqual(preparations(lab, self.proposal), [])
         (lab.login / "release").touch()
         lab.settled(rival_draft)
@@ -778,10 +788,10 @@ class Terminals(Case):
         self.baseline()
 
         lab.mode("block-evaluator")
-        first.enter("l", "Plan v1 · approved")
+        first.reload("Plan v1 · approved")
         start(first, ask(first))
         until(lambda: self.spent() == (1, 0))
-        rival.enter(code(rival.preview("b")), "holds the execution slot")
+        rival.commit(rival.preview(inventory=False), "holds the execution slot", error=True)
         (lab.login / "release").touch()
         self.assertTrue(finished(lab, self.proposal)["draft"])
         self.assertEqual(self.spent(), (1, 0))
@@ -791,94 +801,94 @@ class DispatchChecks(Case):
     def test_head_lost_during_login_stops_before_sending(self):
         lab = self.lab
         lab.profiles("claude-opus", "codex-sol")
-        window = self.reversal()
+        client = self.reversal()
         lab.mode(f"block-check-{self.checks + 1}")
-        start(window, ask(window))
+        start(client, ask(client))
         until(lambda: self.spent() == (0, 1))
         with lab.connection() as db:
             self.assertEqual(db.execute("DELETE FROM preparation_heads").rowcount, 1)
-        window.enter("evaluator", "damaged evaluator record")
+        client.view("evaluator", "damaged evaluator record")
         (lab.login / "release").touch()
         record = finished(lab, self.proposal)
         self.assertEqual(self.spent(), (0, 1), "Prompt sent despite unreadable preparation history")
         self.assertIsNone(record["attempt"]["sent_ms"])
 
     def test_withdrawal_cancels_even_when_retirement_write_fails(self):
-        window = self.approved()
+        client = self.approved()
         lab = self.lab
         lab.mode("block-evaluator")
-        start(window, ask(window))
+        start(client, ask(client))
         until(lambda: self.spent() == (1, 0))
         # Refuse a retirement checkpoint but allow the final settlement.
         with lab.connection() as db:
             db.execute("""CREATE TRIGGER hold_watch BEFORE UPDATE ON preparations
                 WHEN instr(CAST(NEW.body AS TEXT), '"completion":null') > 0
                 BEGIN SELECT RAISE(ABORT, 'offline checkpoint'); END""")
-        confirm(window, "withdraw")
+        confirm(client, "withdraw")
         # Wait for cancellation without ever unblocking the scripted author.
         record = finished(lab, self.proposal)
         self.assertTrue(record["attempt"]["late"])
         self.assertEqual(record["attempt"]["completion"]["status"], "cancelled")
         self.assertEqual(record["retired"]["reason"], "withdrawn")
-        window.enter("evaluator history", "Potentially billed 1")
+        client.view("preparations", "Potentially billed 1")
         self.assertEqual(self.spent(), (1, 0))
 
     def test_numbered_source_reconstructs_the_recorded_bytes(self):
-        window = self.approved()
+        client = self.approved()
         self.lab.mode("evaluator-unicode")
-        record = self.drafted(window)
+        record = self.drafted(client)
         _, answer = check_draft(self.lab, record, self.calls + 1, self.approval())
         comment = "//\tcafe\u0301 and cafe\\u{301}"
         self.assertTrue(answer["source"].endswith(comment))
-        view = window.enter("evaluator source", "[no final newline]")
+        view = client.view("source", "[no final newline]")
         visible = shown_source(view).encode()
         self.assertEqual(visible, answer["source"].encode())
         self.assertEqual(sha(visible), record["draft"]["source_sha256"])
-        window.enter("evaluator refs", comment)
+        client.view("references", comment)
 
 
 class Retirement(Case):
     def test_a_draft_stays_readable_and_never_returns_after_reapproval(self):
-        window = self.approved()
-        first = self.drafted(window)
-        source = window.enter("evaluator source")
+        client = self.approved()
+        first = self.drafted(client)
+        source = client.view("source")
         old = self.approval()
-        prompt = window.enter("withdraw", "Retire future use. Keep the record.")
+        prompt = client.decision("withdraw", "Retire future use. Keep the record.")
         self.assertIn(f"Draft 1 · {first['inputs']['id']}", prompt)
         self.assertIn(old["entry"]["decision"]["id"], prompt)
-        receipt = window.enter(code(prompt, "confirm"), "Approval withdrawn")
+        receipt = client.commit(prompt)
         self.assertIn(first["inputs"]["id"], receipt)
-        self.assert_historical(window, "its approval was withdrawn")
-        window.enter("prepare", "Evaluator preparation unavailable")
+        self.assert_historical(client, "its approval was withdrawn")
+        client.call("prepare", error=True)
 
-        confirm(window)
+        confirm(client)
         self.assertEqual(old["stamp"]["plan_sha256"], self.approval()["stamp"]["plan_sha256"])
-        self.assert_historical(window, "a later decision replaced it")
-        second = self.drafted(window, 2)
-        self.assert_historical(window, "a later decision replaced it")
+        self.assert_historical(client, "a later decision replaced it")
+        second = self.drafted(client, 2)
+        self.assert_historical(client, "a later decision replaced it")
         self.assertEqual(first["draft"]["source_sha256"], second["draft"]["source_sha256"])
         self.assertNotEqual(first["draft"]["submission_sha256"], second["draft"]["submission_sha256"])
-        self.assertEqual(shown_source(window.enter("evaluator 1 source")), shown_source(source))
+        self.assertEqual(shown_source(client.view("source", number=1)), shown_source(source))
         self.assertEqual(preparations(self.lab, self.proposal)[0][1], first)
         self.assertEqual(self.spent(), (2, 0))
 
     def test_an_edit_or_a_failed_newer_request_names_and_retires_the_draft(self):
-        for key in ("r", "g"):
-            with self.subTest(key=key):
+        for action in ("edit", "new proposal"):
+            with self.subTest(action=action):
                 self.fresh()
-                window = self.approved()
-                record = self.drafted(window)
-                window.enter("back", "Back to draft")
-                if key == "r":
-                    prompt = window.enter("r", "to save the edit and retire this approval")
-                    accepted = window.enter(code(prompt, "save"), "Draft saved locally")
+                client = self.approved()
+                record = self.drafted(client)
+                client.reload()
+                if action == "edit":
+                    prompt = client.edit("toggle_review")
+                    accepted = client.commit(prompt)
                     self.assertNotIn("Plan v1 · approved", accepted)
                     # Undoing the edit does not bring the approval back.
-                    window.enter("r", "Draft saved locally")
+                    client.save_edit("toggle_review")
                 else:
                     self.lab.mode("fail-select")
-                    prompt = window.preview()
-                    window.enter(code(prompt), "Planning started")
+                    prompt = client.preview()
+                    client.commit(prompt)
                     self.lab.settled(self.draft, 2)
                 self.assertIn(record["inputs"]["id"], prompt)
                 self.assert_historical(self.reopen(), "Historical")
@@ -888,76 +898,79 @@ class Retirement(Case):
         from perspectives import ask as ask_round, finished as round_finished, start as start_round
         lab = self.lab
         lab.pooled()
-        window = self.approved()
-        record = self.drafted(window)
+        client = self.approved()
+        record = self.drafted(client)
         lab.mode("unknown")
         count = len(events(lab, self.proposal))
-        submit(window, preview(window, "ask", "Why not tune first?"))
+        submit(client, preview(client, "ask", "Why not tune first?"))
         settled(lab, self.proposal, count + 2)
         lab.mode("ok")
-        window.enter("l", "Plan v1 · approved")
-        start_round(window, ask_round(window, "2"))
+        client.reload("Plan v1 · approved")
+        start_round(client, ask_round(client, "2"))
         round_finished(lab, self.proposal)
         lab.config.write_text(lab.config.read_text().replace("gpt-6.2-sol", "gpt-6.3-astra"))
-        view = window.enter("evaluator", f"Draft 1 · {UNCHECKED}")
+        view = client.view("evaluator", f"Draft 1 · {UNCHECKED}")
         self.assertNotIn("Historical", view)
         self.assertIn("gpt-6.2-sol", view)
-        window.enter("prepare", "already has a draft. No request sent")
+        client.call("prepare", "already has an evaluator draft", error=True)
         self.assertEqual(preparations(lab, self.proposal), [(False, record)])
 
     def test_withdrawal_during_a_login_check_sends_no_prompt(self):
         lab = self.lab
         lab.profiles("claude-opus", "codex-sol")
-        window = self.reversal()
+        client = self.reversal()
         lab.mode(f"block-check-{self.checks + 1}")
-        start(window, ask(window))
+        start(client, ask(client))
         until(lambda: self.spent() == (0, 1))
-        prompt = window.enter("withdraw", "unsettled")
-        window.enter(code(prompt, "confirm"), "Approval withdrawn")
+        client.reload()
+        prompt = client.decision("withdraw", "unsettled")
+        client.commit(prompt)
         record = finished(lab, self.proposal)
         self.assertEqual(record["retired"]["reason"], "withdrawn")
         self.assertIsNone(record["attempt"]["sent_ms"])
-        history = window.enter("evaluator history", "Potentially billed 0")
+        history = client.view("preparations", "Potentially billed 0")
         self.assertIn("stopped before the prompt was sent", history)
         self.assertIn("Author request v2 · Unsent", history)
-        self.assertNotIn("Included the", window.enter("evaluator checks", "Unsent"))
+        self.assertNotIn("Included the", client.view("checks", "Unsent"))
         self.assertEqual(self.spent(), (0, 1))
         # The next approval starts over with its own login check and call.
         lab.mode("ok")
-        confirm(window)
-        self.drafted(window, 2)
+        confirm(client)
+        self.drafted(client, 2)
         self.assertEqual(self.spent(), (1, 2))
 
     def test_withdrawal_after_dispatch_cancels_and_keeps_the_possible_charge(self):
-        window = self.reversal()
+        client = self.reversal()
         self.lab.mode("block-evaluator")
-        start(window, ask(window))
+        start(client, ask(client))
         until(lambda: self.spent() == (1, 0))
-        prompt = window.enter("withdraw", "cannot be recalled and may be billed")
-        window.enter(code(prompt, "confirm"), "Approval withdrawn")
+        client.reload()
+        prompt = client.decision("withdraw", "cannot be recalled and may be billed")
+        client.commit(prompt)
         record = finished(self.lab, self.proposal)
         self.assertEqual(record["attempt"]["completion"]["status"], "cancelled")
         self.assertEqual(record["retired"]["reason"], "withdrawn")
         self.assertIsNotNone(record["attempt"]["sent_ms"])
-        history = window.enter("evaluator history", "Potentially billed 1")
+        history = client.view("preparations", "Potentially billed 1")
         self.assertIn("Author request v2 · Delivery possible", history)
-        self.assertNotIn("Included the", window.enter("evaluator checks", "Delivery possible"))
+        self.assertNotIn("Included the", client.view("checks", "Delivery possible"))
         self.assertEqual(self.spent(), (1, 0))
 
     def test_a_late_reply_after_reapproval_is_history_only(self):
         lab = self.lab
-        window = self.reversal()
+        client = self.reversal()
         lab.mode("block-evaluator")
-        start(window, ask(window))
+        start(client, ask(client))
         until(lambda: self.spent() == (1, 0))
-        confirm(window, "withdraw")
-        confirm(window)
+        client.reload()
+        confirm(client, "withdraw")
+        confirm(client)
         (lab.login / "release").touch()
         record = finished(lab, self.proposal)
         self.assertTrue(record["attempt"]["late"])
         # The watcher can win the race with the reply. The Rust retirement
         # test separately delivers a valid reply after reapproval.
-        history = window.enter("evaluator history", "Potentially billed 1")
+        history = client.view("preparations", "Potentially billed 1")
         if record["attempt"]["completion"]["status"] == "cancelled":
             self.assertIn(record["retired"]["reason"], ("withdrawn", "reapproved"))
             self.assertIsNone(record["draft"])
@@ -965,32 +978,33 @@ class Retirement(Case):
             self.assertEqual(record["retired"]["reason"], "reapproved")
             self.assertTrue(record["draft"])
             self.assertIn("Not counted", history)
-        self.assert_historical(window, "a later decision replaced it")
-        ask(window)
-        window.enter("", "Cancelled. No request sent.")
+        self.assert_historical(client, "a later decision replaced it")
+        ask(client)
+        client.discard()
         self.assertEqual(self.spent(), (1, 0))
 
 
 class Recovery(Case):
     def test_an_owner_lost_before_dispatch_starts_nothing_and_owes_nothing(self):
         lab = self.lab
-        window = self.approved()
+        client = self.approved()
         lab.stop()
         with owner(lab):
-            prompt = ask(window)
+            prompt = ask(client)
             # The intent cannot commit, so nothing may start.
             self.block_intent()
-            start(window, prompt)
+            start(client, prompt)
             self.assertTrue(preparations(lab, self.proposal)[0][0])
-            confirm(window, "withdraw")
+            client.reload()
+            confirm(client, "withdraw")
         with lab.connection() as db:
             db.execute("DROP TRIGGER hold_intent")
         self.assertEqual(lab.daemon("start").returncode, 0)
         record = finished(lab, self.proposal)
         self.assertIsNone(record["attempt"])
-        window.enter("evaluator history", "Potentially billed 0")
-        confirm(window)
-        self.drafted(window, 2)
+        client.view("preparations", "Potentially billed 0")
+        confirm(client)
+        self.drafted(client, 2)
         self.assertEqual(self.spent(), (1, 0))
 
     def block_intent(self):
@@ -1000,60 +1014,59 @@ class Recovery(Case):
                 BEGIN SELECT RAISE(ABORT, 'offline checkpoint'); END
             """)
 
-    def test_a_lost_owner_needs_an_account_while_a_closed_terminal_does_not(self):
+    def test_a_lost_owner_needs_an_account_while_a_closed_client_does_not(self):
         lab = self.lab
-        window = self.approved()
+        client = self.approved()
         lab.stop()
         lab.mode("block-evaluator")
         with owner(lab):
-            start(window, ask(window))
+            start(client, ask(client))
             until(lambda: self.spent() == (1, 0))
-            # Closing the terminal leaves the call with its owner.
-            window.close()
+            # Closing the client leaves the call with its owner.
+            client.close()
             back = self.reopen()
             self.assertIn("delivery possible. Waiting for the reply", back.transcript)
-        back.enter("l", "Do not retry")
-        back.enter("evaluator", "Its result and cost are unknown")
-        lost = back.enter("evaluator checks", "owner lost")
-        self.assertIn("type A to account", lost)
-        back.enter("prepare", "Evaluator preparation unavailable")
+        back.reload("Do not retry")
+        back.view("evaluator", "Its result and cost are unknown")
+        lost = back.view("checks", "owner lost")
+        self.assertIn("account for the lost call", lost)
+        back.call("prepare", error=True)
         self.assertEqual(lab.daemon("start").returncode, 0)
         (lab.login / "release").touch()
         self.orphaned()
-        prompt = back.enter("a", "Nothing is retried")
-        back.enter(code(prompt, "record"), "Accounting recorded")
-        back.enter("evaluator history", "Potentially billed 1")
+        back.account(back.lost())
+        back.view("preparations", "Potentially billed 1")
         self.assertEqual(self.spent(), (1, 0))
         self.drafted(back, 2)
         self.assertEqual(self.spent(), (2, 0))
 
     def test_a_cancelled_or_expired_call_settles_once(self):
         lab = self.lab
-        window = self.approved()
+        client = self.approved()
         lab.mode("block-evaluator")
-        start(window, ask(window))
+        start(client, ask(client))
         until(lambda: self.spent() == (1, 0))
-        window.enter("l", "delivery possible. Waiting for the reply")
-        window.enter("x", "Cancellation recorded")
+        client.reload("delivery possible. Waiting for the reply")
+        client.cancel()
         self.assertEqual(finished(lab, self.proposal)["stop"], "cancelled")
         lab.configure(2)
-        start(window, ask(window))
+        start(client, ask(client))
         record = finished(lab, self.proposal, 2)
         self.assertEqual((record["stop"], record["attempt"]["completion"]["status"]), ("expired", "timeout"))
-        self.assertIn("Plan v1 · approved", window.enter("l"))
+        self.assertIn("Plan v1 · approved", client.reload())
         self.assertEqual(self.spent(), (2, 0))
 
     def lose_owner(self):
-        window = self.approved()
+        client = self.approved()
         lab = self.lab
         lab.stop()
         lab.mode("block-evaluator")
         with owner(lab):
-            start(window, ask(window))
+            start(client, ask(client))
             until(lambda: (lab.login / "ready-offline-planner").exists())
             held, record = preparations(lab, self.proposal)[0]
             self.assertTrue(held and record["attempt"]["sent_ms"] is not None)
-        return window
+        return client
 
     def release_orphan(self):
         (self.lab.login / "release").touch()
@@ -1067,10 +1080,8 @@ class Recovery(Case):
             self.assertEqual(db.execute(statement).rowcount, 1)
         self.assertEqual(lab.daemon("start").returncode, 0)
         other = lab.open()
-        other.draft("A different question?")
-        answer = other.enter(code(other.preview("b")))
-        if "Planning started" in answer:
-            until(lambda: self.spent()[0] > 1)
+        other.create("A different question?")
+        answer = other.commit(other.preview(inventory=False), error=True)
         roles = [req["role"] for req in lab.calls()[self.calls:]]
         self.assertEqual(roles, ["evaluator"], "Second request started before accounting")
         self.assertIn("execution slot stays blocked", answer)
@@ -1083,44 +1094,43 @@ class Recovery(Case):
         self.check_slot("DELETE FROM preparations WHERE held=1")
 
     def test_intact_lost_call_can_be_accounted_for_without_a_head(self):
-        window = self.lose_owner()
+        client = self.lose_owner()
         lab = self.lab
         with lab.connection() as db:
             self.assertEqual(db.execute("DELETE FROM preparation_heads").rowcount, 1)
         self.assertEqual(lab.daemon("start").returncode, 0)
         try:
-            window.enter("evaluator history", "owner lost")
+            client.view("preparations", "owner lost")
         finally:
             self.release_orphan()
-        prompt = window.enter("a", "to record it")
-        window.enter(code(prompt, "record"), "Accounting recorded")
-        window.enter("evaluator history", "Potentially billed 1")
-        window.enter("prepare", "Evaluator preparation unavailable")
+        client.account(client.lost())
+        client.view("preparations", "Potentially billed 1")
+        client.call("prepare", error=True)
         self.assertEqual(self.spent(), (1, 0))
         with lab.connection() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM preparation_heads").fetchone(), (0,))
         other = lab.open()
-        rival = other.draft("A different question?")
-        other.grant(other.preview("b"))
+        rival = other.create("A different question?")
+        other.grant(other.preview(inventory=False))
         lab.settled(rival)
 
     def test_pre_intent_loss_offers_a_usable_next_step(self):
-        window = self.approved()
+        client = self.approved()
         lab = self.lab
         lab.stop()
         with owner(lab):
-            prompt = ask(window)
+            prompt = ask(client)
             self.block_intent()
-            start(window, prompt)
+            start(client, prompt)
             self.assertIsNone(preparations(lab, self.proposal)[0][1]["attempt"])
         with lab.connection() as db:
             db.execute("DROP TRIGGER hold_intent")
-        view = window.enter("evaluator", "stopped before an agent started")
-        self.assertNotIn("type A to account", view)
-        self.assertIn("type prepare", view)
+        view = client.view("evaluator", "stopped before an agent started")
+        self.assertNotIn("account for the lost call", view)
+        self.assertIn("a new preparation requires fresh consent", view)
         self.assertEqual(self.spent(), (0, 0))
         # Confirming a fresh preview starts the successor and closes the old intent.
-        self.drafted(window, 2)
+        self.drafted(client, 2)
         first = finished(lab, self.proposal)
         self.assertEqual(first["stop"], "interrupted")
         self.assertIsNone(first["attempt"])
@@ -1131,8 +1141,8 @@ class Offline(Case):
     def isolate(self):
         """Leave only the binary and the private database."""
         lab = self.lab
-        for window in lab.windows:
-            window.close()
+        for client in lab.clients:
+            client.close()
         lab.stop()
         lab.config.unlink()
         shutil.rmtree(lab.project)
@@ -1149,7 +1159,7 @@ class Offline(Case):
         lab = self.lab
         lab.profiles(reviewer="same")
         question = lab.open()
-        bootstrap = question.draft("Create an empty database.")
+        bootstrap = question.create("Create an empty database.")
         question.close()
         rows = fixture["rows"]
         with lab.connection() as db:
@@ -1177,20 +1187,20 @@ class Offline(Case):
         lab = self.lab
         first, original = self.restore_baseline()
         before = lab.database.read_bytes()
-        window = self.reopen()
-        window.enter("evaluator checks", "did not bind this draft")
-        window.enter("assign checks", "The v1 author request did not bind this draft")
-        window.enter("prepare", "already has a draft. No request sent")
+        client = self.reopen()
+        client.view("checks", "did not bind this draft")
+        client.call("assign", "did not bind this draft", error=True)
+        client.call("prepare", "already has an evaluator draft", error=True)
         self.assertEqual(self.spent(), (0, 0))
         self.assertEqual(lab.database.read_bytes(), before)
-        confirm(window, "withdraw")
-        confirm(window)
+        confirm(client, "withdraw")
+        confirm(client)
         lab.mode("evaluator-original")
-        prompt = ask(window, 2)
-        inspected = window.enter("i", "Response schema · SHA-256")
-        self.assertNotEqual(code(inspected), code(prompt))
+        prompt = ask(client, 2)
+        inspected = client.inspect("Response schema · SHA-256")
+        self.assertNotEqual(inspected.handle, prompt.handle)
         self.assertEqual(self.spent(), (0, 0))
-        start(window, inspected)
+        start(client, inspected)
         second = finished(lab, self.proposal, 2)
         request, _ = check_draft(lab, second, 1, self.approval(), inspected)
         self.assertEqual(generic(request), original)
@@ -1215,30 +1225,29 @@ class Offline(Case):
         db = Path(shutil.copy2(lab.database, isolated))
         before = db.read_bytes()
         for _ in range(2):
-            back = self.reopen()
-            # Check the PTY itself before comparing the two byte streams.
-            self.assertFalse(termios.tcgetattr(back.master)[1] & termios.ONLCR,
-                             "The terminal must preserve the CLI's newlines")
-            history = back.enter("evaluator history", "evaluator-author-v1")
+            back = lab.reader(self.proposal)
+            history = back.view("preparations", "evaluator-author-v1")
             for record in (first, second):
                 check_history(history, record)
-            old = back.enter("evaluator 1 history", "evaluator-author-v1")
+            old = back.view("preparations", "evaluator-author-v1", number=1)
             self.assertNotIn("evaluator-author-v2", old)
             check_inspection(old, canonical(baseline()["stdin"]), SCHEMA.read_bytes())
-            new = back.enter("evaluator 2 history", "evaluator-author-v2")
+            new = back.view("preparations", "evaluator-author-v2", number=2)
             self.assertNotIn("evaluator-author-v1", new)
             check_inspection(new, (lab.login / "1.stdin").read_bytes(), SCHEMA.read_bytes())
-            self.assertIn("Historical", back.enter("evaluator 1 checks", "did not bind this draft"))
-            current = back.enter("evaluator checks", "Included the List reversal v1 contract and guide")
+            self.assertIn("Historical", back.view("checks", "did not bind this draft", number=1))
+            current = back.view("checks", "Included the List reversal v1 contract and guide")
             self.assertNotIn("Historical", current)
             self.assertIn("Behavior unchecked", current)
             self.assertIn("3 required checks", current)
             self.assertIn("5 synthetic cases", current)
             self.assertNotIn("SHA-256", current)
-            self.assertEqual(shown_source(back.enter("evaluator 1 source")),
-                             shown_source(back.enter("evaluator 2 source")))
-            back.enter("evaluator refs", "Record both lists from one reversal.")
-            back.enter("prepare", "already has a draft. No request sent")
+            self.assertEqual(shown_source(back.view("source", number=1)),
+                             shown_source(back.view("source", number=2)))
+            back.view("references", "Record both lists from one reversal.")
+            self.assertEqual(db.read_bytes(), before)
+            back = self.reopen()
+            back.call("prepare", "already has an evaluator draft", error=True)
             back.close()
             self.assertEqual(db.read_bytes(), before)
             self.assertEqual(list(isolated.iterdir()), [db])
@@ -1268,13 +1277,14 @@ class Offline(Case):
                     self.assertEqual(db.execute(statement, args).rowcount, 1)
             before = lab.database.read_bytes()
             back = self.reopen()
-            for verb in ("evaluator checks", "evaluator source", "evaluator history", "evaluator 2 history"):
-                broken = back.enter(verb, "Only numbered reads through preparation 1")
+            for part, number in (("checks", None), ("source", None),
+                                 ("preparations", None), ("preparations", 2)):
+                broken = back.view(part, "Only numbered reads through preparation 1", number=number)
                 self.assertNotIn(first["draft"]["submission_sha256"], broken)
                 self.assertNotIn(second["draft"]["submission_sha256"], broken)
-            back.enter("evaluator 1 history", first["draft"]["submission_sha256"])
-            back.enter("evaluator 1 checks", "did not bind this draft")
-            back.enter("prepare", "Evaluator preparation unavailable")
+            back.view("preparations", first["draft"]["submission_sha256"], number=1)
+            back.view("checks", "did not bind this draft", number=1)
+            back.call("prepare", error=True)
             back.close()
             self.assertEqual(lab.database.read_bytes(), before)
             self.assert_quiet()
@@ -1297,27 +1307,27 @@ class Offline(Case):
                 self.isolate()
                 before = self.lab.database.read_bytes()
                 back = self.reopen()
-                view = back.enter("evaluator", requirement)
+                view = back.view("evaluator", requirement)
                 for marker in (UNCHECKED, "codex · Codex · offline-planner", record["inputs"]["id"],
                                record["draft"]["source_sha256"]):
                     self.assertIn(marker, view)
-                source = back.enter("evaluator source")
+                source = back.view("source")
                 self.assertEqual(shown_source(source), answer["source"])
                 self.assertEqual(sha(shown_source(source).encode()), record["draft"]["source_sha256"])
-                back.enter("evaluator refs", "Author leaves this to the experiment owner")
-                back.enter("evaluator history", record["draft"]["submission_sha256"])
-                back.enter("history", "evaluator-author-v1")
-                back.enter("prepare", "already has a draft. No request sent")
+                back.view("references", "Author leaves this to the experiment owner")
+                back.view("preparations", record["draft"]["submission_sha256"])
+                back.view("review", "evaluator-author-v1")
+                back.call("prepare", "already has an evaluator draft", error=True)
                 self.assertEqual(self.lab.database.read_bytes(), before)
                 self.assert_quiet()
 
     def test_damage_is_reported_and_an_older_draft_never_stands_in(self):
         lab = self.lab
-        window = self.approved()
-        self.drafted(window)
-        confirm(window, "withdraw")
-        confirm(window)
-        record = self.drafted(window, 2)
+        client = self.approved()
+        self.drafted(client)
+        confirm(client, "withdraw")
+        confirm(client)
+        record = self.drafted(client, 2)
         self.calls += 1
         self.isolate()
         good = lab.database.read_bytes()
@@ -1337,12 +1347,12 @@ class Offline(Case):
                     self.assertGreater(db.execute(statement, values).rowcount, 0)
                 back = self.reopen()
                 self.assertIn("Plan v1 · approved", back.transcript)
-                view = back.enter("evaluator", "Preserve the private")
+                view = back.view("evaluator", "Preserve the private")
                 self.assertNotIn(UNCHECKED, view)
-                checks = back.enter("evaluator checks", "Preserve the private")
+                checks = back.view("checks", "Preserve the private")
                 self.assertNotIn("Draft 1 ·", checks)
-                back.enter("evaluator checks 1", "Draft 1 · Approved plan")
-                back.enter("prepare", "Evaluator preparation unavailable")
+                back.view("checks", "Draft 1 · Approved plan", number=1)
+                back.call("prepare", error=True)
                 back.close()
                 lab.database.write_bytes(good)
 
@@ -1351,7 +1361,7 @@ class Offline(Case):
             db.execute("UPDATE proposal_heads SET number=2,proposal=?", ("proposal-" + "0" * 32,))
         back = self.reopen()
         self.assert_historical(back, "Historical", 2)
-        back.enter("prepare", "Evaluator preparation unavailable")
+        back.call("prepare", error=True)
         self.assert_quiet()
 
 

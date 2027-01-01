@@ -1,17 +1,52 @@
 //! Show provenance even for failed and interrupted calls. An invalid reply
 //! stays private and never becomes terminal instructions or model context.
 
+use std::path::Path;
+
+use rusqlite::Connection;
+
 use super::{Review, diagnostic, field};
 use crate::experiment::{
     planning::review::{
-        Mark, Role, Turn,
+        Mark, Preparations, Role, Rounds, Turn,
         contract::{Reply, Validation},
         decision::Action,
     },
+    service,
     worker::Usage,
 };
 
 impl Review {
+    // Both journals can verify attempts independently of a missing plan.
+    // Damage in one must neither hide the other nor imply an approval.
+    pub fn calls_without_plan(
+        db: &Connection,
+        home: &Path,
+        draft: &str,
+        proposal: Option<&str>,
+    ) -> Vec<String> {
+        let Ok(offline) = service::owner_absent(home) else {
+            return vec!["Cannot verify owner status. Preserve the private home.".into()];
+        };
+        let mut calls =
+            Rounds::calls_without_plan(db, draft, proposal, offline).unwrap_or_default();
+        calls.extend(
+            Preparations::calls_without_plan(db, draft, proposal, offline).unwrap_or_default(),
+        );
+
+        if !calls.is_empty() {
+            calls.insert(
+                0,
+                "Call accounting only. These attempts cannot verify a plan or approval. \
+                 Check each outstanding process, disclosure and possible charges independently. \
+                 See tho account --help."
+                    .into(),
+            );
+        }
+
+        calls
+    }
+
     pub fn history(&self) -> String {
         let mut lines = vec![self.heading()];
 
@@ -29,7 +64,7 @@ impl Review {
                     review_flag,
                     assessment,
                 } => format!(
-                    "approved · --review used {review_flag} · {} · {}",
+                    "approved · additional review requested {review_flag} · {} · {}",
                     self.approval_requirement(decision.revision, *evaluator_review_required),
                     assessment.as_ref().map_or_else(
                         || "legacy approval without methodology review".into(),
@@ -133,7 +168,7 @@ impl Review {
             Some(Reply::Clarification { question, why }) => {
                 lines.push(field("Agent clarification", question));
                 lines.push(field("Why", why));
-                lines.push("Use change to clarify. For a new objective or sources, edit the draft and request a fresh proposal.".into());
+                lines.push("The design needs clarification. A new objective or sources require a fresh proposal.".into());
             }
             Some(Reply::Assessment(_)) | None => {}
         }

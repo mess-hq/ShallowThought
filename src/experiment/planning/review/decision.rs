@@ -14,6 +14,13 @@ use super::{
 use crate::experiment::{planning::hex, store};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Approval and withdrawal require different confirmations"
+    )
+)]
 pub(in crate::experiment) enum Choice {
     Approve,
     Withdraw,
@@ -56,6 +63,13 @@ pub(in crate::experiment) struct Confirmation {
     pub(super) action: Action,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "A local decision still consumes its frozen confirmation"
+    )
+)]
 impl Confirmation {
     pub fn commit(self, home: &Path) -> Result<String, Error> {
         journal::append(home, &self.stamp.source.proposal, |review, db| {
@@ -174,6 +188,10 @@ impl Review {
         Ok((decision, link))
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Design approval remains separate from execution")
+    )]
     pub fn confirm(&self, choice: Choice, review_flag: bool) -> Result<Confirmation, Error> {
         self.writable()?;
 
@@ -239,10 +257,10 @@ impl Review {
     fn blocked(&self) -> Error {
         match self.assessment(self.number()).map(|a| a.assessment.outcome) {
             Some(Outcome::RevisionNeeded) => invalid(
-                "Methodology review blocks approval. Use method to inspect or change to correct the plan",
+                "Methodology review blocks approval. See the method view for the required corrections",
             ),
             Some(Outcome::Clarification) => {
-                invalid("A researcher decision is missing. Use change to clarify the design")
+                invalid("A researcher decision is missing. The design needs clarification")
             }
             _ => invalid("Methodology review incomplete. Check method before approval"),
         }

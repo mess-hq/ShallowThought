@@ -1,24 +1,20 @@
-"""Run only the supplied tho binary and disposable CLI doubles."""
+"""Disposable projects, isolated provider doubles and independent journal reads."""
 
-import fcntl
 import hashlib
 import json
 import os
-import pty
-import re
-import select
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import termios
 import time
 import tomllib
 from contextlib import closing
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+from client import HERE, Client, Reader, owner, read
+
 ARCHIVE = HERE.parent / "sweep-92" / "archive"
 QUESTION = "Why does Sweep use more CPU than gdu on Linux tree summaries?"
 CONTEXT = "Keep identity and automount checks. Explain the gap before tuning anything."
@@ -37,110 +33,6 @@ def until(check, timeout=20):
             return result
         time.sleep(0.02)
     raise AssertionError("checkpoint timed out")
-
-
-def controlling_terminal():
-    os.setsid()
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-
-
-class Window:
-    def __init__(self, lab, cwd, args, prompts=True, *, stderr=None):
-        self.lab = lab
-        self.master, slave = pty.openpty()
-        self.transcript = ""
-        try:
-            # macOS can insert an extra CR when a long schema fills the PTY.
-            # Capture the CLI's original newlines for byte-exact comparisons.
-            modes = termios.tcgetattr(slave)
-            modes[1] &= ~termios.ONLCR
-            termios.tcsetattr(slave, termios.TCSANOW, modes)
-            self.child = subprocess.Popen(
-                [lab.binary, *args],
-                cwd=cwd,
-                env=lab.env,
-                stdin=slave,
-                stdout=slave,
-                stderr=slave if stderr is None else stderr,
-                preexec_fn=controlling_terminal,
-            )
-        finally:
-            os.close(slave)
-        if prompts:
-            self.read()
-
-    def read(self, marker=""):
-        data = bytearray()
-        end = time.monotonic() + 25
-        while time.monotonic() < end:
-            if not select.select([self.master], [], [], 0.25)[0]:
-                continue
-            try:
-                chunk = os.read(self.master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            data.extend(chunk)
-            if not data.endswith("› ".encode()):
-                continue
-            text = data.decode()
-            self.transcript += text
-            assert marker in text, (marker, text)
-            return text
-        raise AssertionError(("prompt missing", marker, data[-4096:]))
-
-    def send(self, line):
-        os.write(self.master, (line + "\n").encode())
-
-    def finish(self, line=None):
-        """Read to the end of a program that exits without another prompt."""
-        if line is not None:
-            self.send(line)
-        data = bytearray()
-        end = time.monotonic() + 25
-        while time.monotonic() < end:
-            if not select.select([self.master], [], [], 0.25)[0]:
-                continue
-            try:
-                chunk = os.read(self.master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            data.extend(chunk)
-        text = data.decode()
-        self.transcript += text
-        return text, self.child.wait(timeout=10)
-
-    def enter(self, line, marker=""):
-        self.send(line)
-        return self.read(marker)
-
-    def draft(self, question=QUESTION):
-        text = self.enter(question, "Draft saved locally")
-        return draft_id(text)
-
-    def preview(self, scope="d"):
-        self.enter("g", "Original directory")
-        return self.enter(scope, "to allow this planning request")
-
-    def grant(self, preview):
-        return self.enter(code(preview), "Planning started")
-
-    def close(self):
-        if self.master is not None:
-            os.close(self.master)
-            self.master = None
-            self.child.wait(timeout=10)
-
-
-def code(text, purpose="allow"):
-    return re.search(rf"Type (\d+) to {purpose}", text).group(1)
-
-
-def draft_id(text):
-    return re.search(r"draft-[a-f0-9]{32}", text).group()
 
 
 def fixture(directory):
@@ -179,7 +71,7 @@ class Lab:
         self.provider = provider
         self.config = self.home / "environment.toml"
         self.database = self.home / "drafts.sqlite3"
-        self.windows = []
+        self.clients = []
         self.configure()
         self.mode("ok")
 
@@ -277,10 +169,23 @@ class Lab:
     def release(self, model):
         (self.login / f"release-{model}").touch()
 
-    def open(self, cwd=None, args=()):
-        window = Window(self, cwd or self.project, args)
-        self.windows.append(window)
-        return window
+    def open(self, cwd=None, *, review=False, saved=None, question=None):
+        client = Client(self, cwd or self.project, review)
+        self.clients.append(client)
+        if saved is not None:
+            client.load(saved)
+        if question is not None:
+            client.create(question)
+        return client
+
+    def reader(self, proposal):
+        return Reader(self.binary, self.env, self.empty, proposal)
+
+    def history(self, *args, error=False):
+        return read(self.binary, self.env, self.empty, *args, error=error)
+
+    def serve(self, **options):
+        return owner(self, **options)
 
     def daemon(self, action):
         return subprocess.run(
@@ -297,8 +202,8 @@ class Lab:
         until(stopped)
 
     def close(self):
-        for window in self.windows:
-            window.close()
+        for client in self.clients:
+            client.close()
         (self.login / "release").touch()
         if (self.home / "daemon.sock").exists():
             self.stop()
@@ -351,7 +256,7 @@ class Lab:
         assert b"PRIVATE_DIAGNOSTIC" not in self.database.read_bytes()
 
     def public_transcript(self):
-        text = "\n\n".join(w.transcript for w in self.windows)
+        text = "\n\n".join(w.transcript for w in self.clients)
         text = text.replace(str(self.base), "<fixture>")
         assert str(self.base) not in text and "/Users/" not in text
         return text

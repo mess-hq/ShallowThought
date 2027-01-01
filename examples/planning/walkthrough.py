@@ -5,23 +5,22 @@ import json
 import shutil
 from pathlib import Path
 
-from terminal import CONTEXT, QUESTION, Lab, code, sha, until
+from fixture import CONTEXT, QUESTION, Lab, sha, until
 
 
 def exercise(lab):
     capture = lab.open()
-    draft = capture.draft()
-    capture.enter("c", "Add context")
-    capture.enter(CONTEXT, "Draft saved locally")
+    draft = capture.create(QUESTION)
+    capture.save_edit({"add": CONTEXT})
     capture.close()
     assert not lab.calls() and not (lab.home / "daemon.sock").exists()
 
     first = lab.open(lab.empty)
-    first.enter(draft, "Draft reopened")
+    first.load(draft)
     preview = first.preview()
     assert "up to 3" in preview and "300 seconds total" in preview
-    inspect = first.enter("i", "UNSELECTED_README_BODY")
-    assert code(inspect) != code(preview)
+    inspect = first.inspect("UNSELECTED_README_BODY")
+    assert inspect.handle != preview.handle
     assert not lab.calls()
     lab.mode("block-propose")
     first.grant(inspect)
@@ -29,10 +28,9 @@ def exercise(lab):
     first.close()
 
     second = lab.open()
-    second.enter(draft, "planning in progress")
-    second.enter("r", "historical")
-    second.enter("e", "Type the new question")
-    second.enter("What profiling access is available?", "Draft saved locally")
+    second.load(draft, "planning in progress")
+    second.save_edit("toggle_review", "historical")
+    second.save_edit({"question": "What profiling access is available?"})
     second.close()
     (lab.login / "release").touch()
     record = lab.settled(draft)
@@ -58,13 +56,13 @@ def exercise(lab):
     lab.config.unlink()
     shutil.rmtree(lab.project)
     offline = lab.open(lab.empty)
-    summary = offline.enter(draft, "historical · awaiting review")
+    summary = offline.load(draft, "historical · awaiting review")
     assert "What profiling access is available?" in summary
-    assert "Draft on screen · revision 4" in summary
-    assert "First test" in summary
-    details = offline.enter("v", "verified locally")
+    assert "Saved draft · revision 4" in summary
+    assert "First test" in summary and "review requested before experiments" in summary
+    details = offline.request("verified locally")
     for marker in [
-        QUESTION, "review_required = false", "Requested before experiments",
+        QUESTION, "review_required = false",
         "tree +102.30 ms and wide -31.55 ms", "10 and 25 µs cap results are synthetic",
         "Keep identity and automount checks", "Hold tuning", "unexplained",
         "Coordinator polling", "Constructing the browsable tree", "filesystem calls",
@@ -102,13 +100,13 @@ def projection(record):
 def save(output, lab, record):
     output.mkdir(parents=True, exist_ok=False)
     transcript = lab.public_transcript()
-    (output / "terminal.txt").write_text(transcript, encoding="utf-8")
+    (output / "inspection.txt").write_text(transcript, encoding="utf-8")
     proposal = json.dumps(projection(record), ensure_ascii=False, indent=2) + "\n"
     assert str(lab.base) not in proposal and "UNSELECTED" not in proposal
     (output / "proposal.json").write_text(proposal, encoding="utf-8")
     (output / "SHA256SUMS").write_text("".join(
         f"{sha((output / name).read_bytes())}  {name}\n"
-        for name in ("terminal.txt", "proposal.json")
+        for name in ("inspection.txt", "proposal.json")
     ))
 
 
@@ -123,7 +121,7 @@ def main():
         save(args.output, lab, record)
         print("Two scripted calls, zero on reopen. Draft edited, revision 2 recovered.")
         print("tree +102.30 ms, wide -31.55 ms. Hold tuning. Nothing approved or run.")
-        print("See terminal.txt, proposal.json and SHA256SUMS in", args.output)
+        print("See inspection.txt, proposal.json and SHA256SUMS in", args.output)
     finally:
         lab.close()
 

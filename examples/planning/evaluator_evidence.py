@@ -3,7 +3,7 @@
 import json
 
 from review import canonical, events, identity, plan_from
-from terminal import HERE, sha
+from fixture import HERE, sha
 
 CONTROLS = HERE.parent / "evaluator-controls"
 SCHEMA = HERE.parents[1] / "src/experiment/planning/review/evaluator/evaluator.schema.json"

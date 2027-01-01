@@ -38,7 +38,7 @@ fn a_lost_owner_owes_an_account_and_its_late_reply_changes_nothing() {
     assert_eq!(review.unsettled(), Some(id.as_str()));
     let view = review.evaluator(None, Part::Summary);
     assert!(view.contains("Its result and cost are unknown"), "{view}");
-    assert!(view.contains("type A to account"), "{view}");
+    assert!(view.contains("account for the lost call"), "{view}");
     assert!(review.check_prepare().is_err());
 
     let timing = Timing {
@@ -61,6 +61,39 @@ fn a_lost_owner_owes_an_account_and_its_late_reply_changes_nothing() {
     assert!(review.history().contains("Potentially billed 1"));
     run(&lab, reply(&draft()));
     assert!(lab.read().prepared());
+}
+
+#[test]
+fn a_missing_proposal_leaves_only_accounting_for_the_single_author() {
+    let (lab, journal, _) = started();
+    let owner = HomeLock::held(&lab.home);
+    let db = lab.db();
+    let id = journal.record.inputs.id;
+    db.execute("DELETE FROM proposals WHERE id=?", [&lab.proposal])
+        .unwrap();
+    let calls = || Review::calls_without_plan(&db, &lab.home, &lab.draft, None).join("\n");
+    let before = lab.saved();
+    let pending = calls();
+    assert!(pending.contains(&format!("Pending evaluator request {id}")));
+    assert!(!pending.contains("Unsettled"));
+    assert!(Review::calls_without_plan(&db, &lab.home, "other", None).is_empty());
+    drop(owner);
+    let lost = calls();
+    assert!(lost.contains(&format!("Unsettled evaluator request {id}")));
+    assert!(lost.contains("Potentially billed 1"));
+    assert!(lost.contains("Author ") && lost.contains("usage unknown"));
+    assert_eq!(lab.saved(), before);
+
+    let owner = HomeLock::held(&lab.home);
+    assert!(matches!(
+        planning::reconcile(&owner),
+        Some(Hold::Unsettled { .. })
+    ));
+    planning::settle(&owner, &id).unwrap();
+    let saved = calls();
+    assert!(saved.contains(&format!("Accounted evaluator request {id}")));
+    assert!(saved.contains("result and cost stay unknown"));
+    assert!(!saved.contains("Unsettled"));
 }
 
 #[test]
@@ -407,7 +440,27 @@ fn a_gap_before_the_active_row_still_exposes_the_cost_and_accounting() {
     assert_eq!(review.unsettled(), Some(id.as_str()));
     let history = review.evaluator(None, Part::History);
     assert!(history.contains(id) && history.contains("Potentially billed 1"));
+    assert!(history.contains(&journal.record.inputs.stdin_sha256));
+    assert!(history.contains("Elapsed time, observed model and usage unknown"));
     planning::settle(&owner, id).unwrap();
     assert!(idle(&lab.db()).unwrap());
-    assert!(lab.read().check_prepare().is_err());
+
+    let path = lab.home.join("drafts.sqlite3");
+    let saved = fs::read(&path).unwrap();
+    let reopened = lab.read();
+    let history = reopened.evaluator(None, Part::History);
+    assert!(history.contains("damaged evaluator record"));
+    assert!(history.contains(id) && history.contains("accounted for"));
+    assert!(
+        history.contains("Potentially billed 1")
+            && history.contains("result and cost stay unknown")
+    );
+    assert!(reopened.unsettled().is_none());
+    assert!(reopened.check_prepare().is_err());
+    assert_eq!(fs::read(path).unwrap(), saved);
+
+    lab.db()
+        .execute("UPDATE preparations SET sha256='damaged'", [])
+        .unwrap();
+    assert!(!lab.read().evaluator(None, Part::History).contains(id));
 }

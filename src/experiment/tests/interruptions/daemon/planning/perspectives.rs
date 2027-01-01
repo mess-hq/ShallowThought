@@ -64,29 +64,14 @@ printf '%s' '{answer}'
         }
     }
 
-    /// Authorize both agents, then close the terminal that asked.
+    /// Authorize both agents, then close the client that asked.
     fn ask(&self) {
-        let (mut master, mut client) = session(&self.f);
-
-        for line in [
-            &self.draft,
-            "review",
-            "perspectives",
-            "Which order is clearer?",
-            "all",
-        ] {
-            prompt(&mut master);
-            writeln!(master, "{line}").unwrap();
-        }
-
-        let preview = prompt(&mut master);
+        let mut client = Client::open(&self.f);
+        let preview = client.round(&self.draft);
         let check = "a private subscription check runs without the prompt";
         assert_eq!(preview.matches(check).count(), 1, "{preview}");
-        writeln!(master, "{}", code(&preview)).unwrap();
-        let receipt = prompt(&mut master);
-        assert!(receipt.contains("Perspectives started"), "{receipt}");
-        writeln!(master, "q").unwrap();
-        assert!(client.wait().unwrap().success());
+        client.submit();
+        client.accepted("round-");
     }
 
     fn view(&self) -> String {
@@ -176,7 +161,7 @@ fn an_owner_lost_around_the_send_starts_no_second_call_and_no_sibling() {
         r.assert_shows(&lost);
         let refusal = format!("perspectives call for {} holds the execution slot", r.draft);
         finish(&mut r.f.client(SUBMIT), &refusal);
-        account(&r.f, &r.draft, true, "Accounting recorded");
+        account(&r.f, &r.draft, true);
         r.assert_shows(&["claude · accounted for", "third · not started", exposure]);
         assert!(approval(&r.home, &r.proposal).is_some());
         next.stop(&r.f);
@@ -200,30 +185,16 @@ agents = ["codex", "second"]
     let home = f.root.path().join(".tho");
     let (draft, proposal) = fixture::reviewed(&home);
     let mut owner = f.serve("perspective-intent");
-    let (mut master, mut client) = session(&f);
-
-    for line in [
-        &draft,
-        "review",
-        "perspectives",
-        "Which order is clearer?",
-        "all",
-    ] {
-        prompt(&mut master);
-        writeln!(master, "{line}").unwrap();
-    }
-
-    let preview = prompt(&mut master);
+    let mut client = Client::open(&f);
+    let preview = client.round(&draft);
     assert!(
         preview.contains("2 calls with unknown cost rating · up to 1 at once"),
         "{preview}"
     );
-    writeln!(master, "{}", code(&preview)).unwrap();
-    let receipt = prompt(&mut master);
-    assert!(receipt.contains("Perspectives started"), "{receipt}");
+    client.submit();
+    client.accepted("round-");
     owner.checkpoint("perspective-intent");
-    writeln!(master, "q").unwrap();
-    assert!(client.wait().unwrap().success());
+    drop(client);
     owner.crash();
 
     let view = || Review::load(&home, &proposal).unwrap().perspectives(1);
@@ -243,7 +214,7 @@ agents = ["codex", "second"]
 
     let refusal = format!("perspectives call for {draft} holds the execution slot");
     finish(&mut f.client(SUBMIT), &refusal);
-    account(&f, &draft, true, "Accounting recorded");
+    account(&f, &draft, true);
     assert!(view().contains("codex · accounted for"), "{}", view());
     let review = Review::load(&home, &proposal).unwrap();
     assert!(review.confirm(Choice::Approve, false).is_ok());

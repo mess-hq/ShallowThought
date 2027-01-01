@@ -207,7 +207,7 @@ pub(super) fn load(db: &Connection, id: &str) -> Result<Review, Error> {
 }
 
 /// Re-read the exact chain in the write transaction. No provider work or
-/// terminal input happens while the database is locked.
+/// user interaction happens while the database is locked.
 pub(super) fn append<T>(
     home: &Path,
     proposal: &str,

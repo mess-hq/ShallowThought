@@ -36,7 +36,6 @@ use crate::experiment::{
     planning::{digest, hash, idle, review::slot_free},
     reviewed_controls::catalog,
     service::HomeLock,
-    session,
 };
 use double::Double;
 use owner::{Owner, Point};
@@ -154,11 +153,7 @@ impl Home {
     }
 
     fn consent(&self) -> Confirmation {
-        self.preview()
-            .unwrap()
-            .confirm(self, &["4824821"], || {})
-            .0
-            .unwrap()
+        self.preview().unwrap().confirm()
     }
 
     fn owner(&self) -> Owner<'_> {

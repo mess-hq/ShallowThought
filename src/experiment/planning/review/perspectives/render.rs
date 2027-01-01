@@ -13,6 +13,13 @@ use crate::experiment::{
     planning::render::{field, quote},
 };
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The disclosure must identify the recipients and changes to the pool"
+    )
+)]
 impl Roster {
     pub fn prompt(&self) -> String {
         let mut lines = vec![format!(
@@ -34,8 +41,7 @@ impl Roster {
             lines.push(line);
         }
 
-        lines.push("Type numbers or names, or all. Each choice may bill one model call.".into());
-        lines.push("[Enter] Cancel".into());
+        lines.push("Each selection may bill one model call.".into());
         lines.join("\n")
     }
 
@@ -126,6 +132,13 @@ impl Candidate {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The offline client still exercises the complete disclosure and grant path"
+    )
+)]
 impl Preview {
     /// Every selected row comes from the assignments the grant binds.
     pub fn summary(&self) -> String {
@@ -202,7 +215,6 @@ impl Preview {
                 "{GRANT} · plan SHA-256 {}\nInput SHA-256 {}",
                 self.stamp.plan_sha256, self.inputs.stdin_sha256
             ),
-            "[I] Inspect material   agents · change the pool   [Enter] Cancel".into(),
         ]);
         lines.join("\n")
     }

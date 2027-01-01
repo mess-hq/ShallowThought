@@ -244,7 +244,7 @@ fn review_upgrades_only_on_write_and_approval_and_replay_need_no_provider() {
     assert!(
         saved
             .open_plan()
-            .contains("Frozen review preference false · --review used true")
+            .contains("Frozen review preference false · additional review requested true")
     );
     assert_eq!(ready.source.proposal, lab.proposal);
     assert_eq!(ready.revision.sha256, view.latest().sha256);

@@ -3,10 +3,10 @@
 
 mod client;
 mod lock;
+mod observer;
 mod owner;
 mod registry;
 mod server;
-mod terminal;
 mod transport;
 mod view;
 
@@ -25,12 +25,11 @@ use view::{Listing, Snapshot};
 pub(crate) use client::admin;
 pub(super) use client::qualification_ready;
 pub(super) use lock::{HomeLock, owner_absent};
+pub(super) use observer::foreground;
+pub(crate) use observer::{attach, detach, write_observation};
 #[cfg(test)]
 pub(super) use owner::cancellation_hints;
 pub(crate) use server::serve;
-pub(crate) use terminal::{attach, run};
-pub(super) use terminal::{check, emit, foreground, input, observe, recent};
-
 const SOCKET: &str = "daemon.sock";
 const MAX_REQUEST: usize = 64 * 1024;
 // Planning carries the escaped preview in memory over the private socket.
@@ -38,12 +37,8 @@ const MAX_REQUEST: usize = 64 * 1024;
 pub(super) const MAX_FRAME: usize = 256 * 1024;
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
-// Few enough to leave room for drafts and the prompt on a small terminal.
-const MENU_LIST_LIMIT: u16 = 5;
 pub(crate) const MAX_LIST_LIMIT: u16 = 100;
 const TIMEOUT: Duration = Duration::from_secs(10);
-// A menu can open without its list, so it does not wait as long for an owner.
-const MENU_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Only managed work creates the home. A read-only history can still be
 /// inspected, but cannot supply defaults for new work.
@@ -312,6 +307,13 @@ pub(super) fn plan(
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Preserve the separate owner controls for planning clients"
+    )
+)]
 pub(super) fn cancel_planning(id: &str) -> Result<(), Error> {
     match client::managed(&Request::CancelPlanning(id.into()))? {
         Reply::Planning(saved) if saved == id => Ok(()),
@@ -319,10 +321,12 @@ pub(super) fn cancel_planning(id: &str) -> Result<(), Error> {
     }
 }
 
-pub(super) fn settle_planning(id: &str) -> Result<(), Error> {
+pub(crate) fn settle_planning(id: &str) -> Result<(), Error> {
     match client::managed(&Request::SettlePlanning(id.into()))? {
         Reply::Planning(saved) if saved == id => Ok(()),
-        _ => Err(invalid("record unconfirmed. Reopen the draft")),
+        _ => Err(Error::PlanningReceiptUnconfirmed(
+            "accounting receipt unconfirmed. Check the saved request before taking action",
+        )),
     }
 }
 

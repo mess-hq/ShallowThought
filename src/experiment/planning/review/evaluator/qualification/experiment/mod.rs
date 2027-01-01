@@ -32,6 +32,7 @@ use tested::Tested;
 
 pub(in crate::experiment::planning) use job::Job;
 pub(crate) use preview::Confirmation;
+#[cfg(test)]
 pub(in crate::experiment) use preview::{Inspection, Preview};
 
 impl Review {
@@ -67,7 +68,7 @@ impl Review {
             };
 
             let line = format!(
-                "{standing} · draft {} · {status} · {sha} · Type experiment evidence",
+                "{standing} · draft {} · {status} · {sha} · See the evidence view",
                 tested.number
             );
             self.preparations.experiment_summary = Some(line.clone());
@@ -75,10 +76,21 @@ impl Review {
         }
     }
 
+    pub fn inspect_experiment(
+        &self,
+        db: &Connection,
+        raw: bool,
+        pin: Option<&str>,
+    ) -> std::result::Result<String, Error> {
+        evidence::inspect(db, self.id(), raw, pin).map_err(|e| invalid(&refusal(e)))
+    }
+
+    #[cfg(test)]
     pub fn experiment_evidence(&self, home: &Path, raw: bool) -> String {
         evidence::read(home, self.id(), raw, None).unwrap_or_else(refusal)
     }
 
+    #[cfg(test)]
     pub fn verify_experiment(&self, home: &Path, pin: &str) -> String {
         evidence::read(home, self.id(), false, Some(pin)).unwrap_or_else(refusal)
     }
@@ -112,9 +124,13 @@ pub(in crate::experiment::planning) fn active_hint(
     home: &Path,
     expected: Option<(&str, &str)>,
 ) -> Option<String> {
-    use crate::experiment::{planning::experiment_busy, service, session::drafts};
+    use crate::experiment::{
+        planning::experiment_busy,
+        service,
+        session::{Drafts, drafts},
+    };
 
-    let mut db = planning::open(home).ok()?;
+    let mut db = Drafts::new(home.into()).inspection().ok()??;
     let tx = db.transaction().ok()?;
     let history = History::read(&tx).ok()?;
     let run = history.active()?;

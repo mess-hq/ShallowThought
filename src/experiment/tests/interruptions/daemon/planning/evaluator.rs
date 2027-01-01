@@ -25,22 +25,14 @@ impl Approved {
         }
     }
 
-    /// Authorize one call, then close the terminal that asked for it.
+    /// Authorize one call, then close the client that asked for it.
     fn prepare(&self) {
-        let (mut master, mut client) = session(&self.f);
-
-        for line in [&self.draft, "review", "prepare"] {
-            prompt(&mut master);
-            writeln!(master, "{line}").unwrap();
-        }
-
-        let preview = prompt(&mut master);
+        let mut client = Client::open(&self.f);
+        client.load(&self.draft);
+        let preview = client.call(json!({"op":"prepare"}));
         assert!(preview.contains("Maximum       1 model call"), "{preview}");
-        writeln!(master, "{}", code(&preview)).unwrap();
-        let receipt = prompt(&mut master);
-        assert!(receipt.contains("Evaluator requested"), "{receipt}");
-        writeln!(master, "q").unwrap();
-        assert!(client.wait().unwrap().success());
+        client.submit();
+        client.accepted("prepare-");
     }
 
     fn view(&self) -> String {
@@ -68,6 +60,48 @@ impl Approved {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+#[test]
+fn qualification_discovery_does_not_block_a_journal_commit() {
+    let a = Approved::new();
+    let command = format!("tho history {} qualification", a.proposal);
+    let mut reader = a.f.observer(&command, "qualification-discovery");
+    reader.checkpoint("qualification-discovery");
+
+    // An owner committing another job cannot also answer the slot probe.
+    // A reserved write lock alone would miss a lingering shared reader.
+    let mut writer = Connection::open(a.home.join("drafts.sqlite3")).unwrap();
+    writer.busy_timeout(Duration::ZERO).unwrap();
+    let tx = writer.transaction().unwrap();
+    assert_eq!(
+        tx.execute("UPDATE session SET greeting='new'", []).unwrap(),
+        1
+    );
+    tx.commit().unwrap();
+    reader.release();
+    assert_eq!(reader.exit_status().code(), Some(1));
+    let reason = std::io::read_to_string(reader.0.stderr.as_mut().unwrap()).unwrap();
+    assert!(reason.contains("No grant · 0 starts"), "{reason}");
+    assert!(approval(&a.home, &a.proposal).is_some());
+    a.f.calls(&[]);
+}
+
+#[test]
+fn a_qualification_refusal_preserves_a_hot_draft_journal() {
+    let a = Approved::new();
+    let command = format!("tho history {} qualification", a.proposal);
+    let mut reader = a.f.observer(&command, "qualification-discovery");
+    reader.checkpoint("qualification-discovery");
+    let [database, journal] = interrupt_draft_write(&a.home);
+    reader.release();
+    assert_eq!(reader.exit_status().code(), Some(1));
+    let reason = std::io::read_to_string(reader.0.stderr.as_mut().unwrap()).unwrap();
+    assert!(reason.contains("No grant · 0 starts"), "{reason}");
+    assert!(fs::read(a.home.join("drafts.sqlite3")).unwrap() == database);
+    assert!(fs::read(a.home.join("drafts.sqlite3-journal")).unwrap() == journal);
+    assert!(!a.home.join("daemon.sock").exists());
+    a.f.calls(&[]);
 }
 
 #[test]
@@ -111,7 +145,7 @@ fn an_owner_lost_after_the_intent_or_the_reply_needs_an_account() {
         ]);
         let refusal = format!("evaluator call for {} holds the execution slot", a.draft);
         finish(&mut a.f.client(SUBMIT), &refusal);
-        account(&a.f, &a.draft, true, "Accounting recorded");
+        account(&a.f, &a.draft, true);
         a.assert_shows(&["accounted for", "Potentially billed 1"]);
         assert!(approval(&a.home, &a.proposal).is_some());
         next.stop(&a.f);
@@ -216,7 +250,7 @@ fn an_owner_lost_around_the_send_is_accounted_for_and_never_repeated() {
         a.assert_shows(&lost);
         let refusal = format!("evaluator call for {} holds the execution slot", a.draft);
         finish(&mut a.f.client(SUBMIT), &refusal);
-        account(&a.f, &a.draft, true, "Accounting recorded");
+        account(&a.f, &a.draft, true);
         a.assert_shows(&[accounted, lost[1]]);
         assert!(approval(&a.home, &a.proposal).is_some());
         next.stop(&a.f);

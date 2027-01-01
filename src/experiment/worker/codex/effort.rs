@@ -6,7 +6,6 @@ use crate::experiment::worker::provider::Setting;
 
 pub(in crate::experiment::worker) const SETTING: Setting = Setting {
     key: "reasoning_effort",
-    letter: "r",
     label: "Reasoning effort",
     phrase: "reasoning effort",
     // Published v4 and v7 to v9 reports never named it.

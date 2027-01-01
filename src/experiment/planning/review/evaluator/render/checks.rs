@@ -37,7 +37,9 @@ impl Review {
         match &self.preparations.problem {
             Some(problem) => self.damaged_history(problem, false).join("\n"),
             None if self.preparations.list.is_empty() => self.missing_checks(),
-            None => "No such evaluator preparation. Type evaluator history to list them.".into(),
+            None => {
+                "No such evaluator preparation. The preparations view lists saved records.".into()
+            }
         }
     }
 
@@ -124,19 +126,19 @@ impl Review {
 
         let next = if matches!(current, Err(Obstacle::Unassigned)) {
             format!(
-                "Type assign checks to bind the reviewed cases locally. Type evaluator {n} history for the recorded request and schema."
+                "A local assignment is required to bind the reviewed cases. See preparations {n} for the recorded request and schema."
             )
         } else if current.is_ok_and(|saved| saved.entry.identity.executable()) && result.is_none() {
             format!(
-                "Type evaluator qualify to check Linux ARM64 availability. Type evaluator {n} history for the assignment, approval and author request."
+                "Qualification requires a separate Linux ARM64 availability check. See preparations {n} for the assignment, approval and author request."
             )
         } else if assignment.is_some() {
-            format!("Type evaluator {n} history for the assignment, approval and author request.")
+            format!("See preparations {n} for the assignment, approval and author request.")
         } else if record.inputs.binding.is_some() {
-            format!("Type evaluator {n} history for the recorded request and schema.")
+            format!("See preparations {n} for the recorded request and schema.")
         } else {
             format!(
-                "Type evaluator {n} refs for the author’s mapping or evaluator {n} for constraints and open permissions."
+                "See references {n} for the author’s mapping and evaluator {n} for constraints and open permissions."
             )
         };
 
@@ -193,13 +195,13 @@ impl Review {
     fn missing_checks(&self) -> String {
         let next = match self.checks_action(false) {
             Ok(Action::Preview(_)) => format!(
-                "{CURRENT_PLAN}\nType prepare checks to preview one contract designer. Sending the two author requests needs separate confirmation after design.\nType prepare to preview one generic author call instead."
+                "{CURRENT_PLAN}\nOne contract designer can be previewed. Sending the two author requests needs separate confirmation after design.\nA generic author call requires separate consent."
             ),
             Ok(_) => format!(
-                "{CURRENT_PLAN}\nType prepare to preview one author call. Sending it needs separate confirmation."
+                "{CURRENT_PLAN}\nOne author call can be previewed. Sending it needs separate confirmation."
             ),
             Err(error) => format!(
-                "Preparation unavailable · {}. Type history to inspect the proposal and its decisions.",
+                "Preparation unavailable · {}. The review view lists the proposal and its decisions.",
                 diagnostic(&error.to_string(), 512)
             ),
         };

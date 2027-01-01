@@ -56,7 +56,7 @@ impl Review {
         match part {
             Part::Contract => lines.extend(contract(&history)),
             Part::Validation => lines.push(
-                "No verified proposed controls at this preparation. Type evaluator checks.".into(),
+                "No verified proposed controls at this preparation. See the checks view.".into(),
             ),
             Part::Controls | Part::Blind => {
                 let last = prefix.iter().rev().find(|r| {
@@ -147,7 +147,7 @@ impl Review {
         {
             let duty = if duties.len() == 1 { "duty" } else { "duties" };
             lines.push(format!(
-                "Collector         {} open {duty} · type evaluator contract for details",
+                "Collector         {} open {duty} · details in the contract view",
                 duties.len()
             ));
         }
@@ -178,22 +178,22 @@ impl Review {
             .preparation(None)
             .is_none_or(|r| r.inputs.id != record.inputs.id)
         {
-            return "Type evaluator history to inspect the saved preparations.";
+            return "See the preparations view for saved records.";
         }
 
         if self.preparations.unsettled(self.offline) == Some(&record.inputs.id) {
-            return "Type A after accounting for all outstanding processes and costs.";
+            return "Outstanding processes and costs must be accounted for before further work.";
         }
 
         if record.blocks(self.offline) {
-            return "Type L to check again. Closing this terminal leaves the owner in charge.";
+            return "The owner continues independently. Read again to check progress.";
         }
 
         if record.basis.loss(self).is_some() {
             return if self.handoff().is_ok() {
-                "Type prepare checks for the current approval."
+                "A new preparation requires the current approval."
             } else {
-                "Type history to inspect the plan and its decisions."
+                "The review view lists the plan and its decisions."
             };
         }
 
@@ -204,22 +204,22 @@ impl Review {
                 .and_then(|a| a.completion.as_ref())
                 .is_some_and(|d| d.validation == Validation::Inability)
         {
-            return "Type withdraw, then change to clarify the missing decision.";
+            return "Clarifying the missing decision requires withdrawal and a revised plan.";
         }
 
         match self.checks_action(false) {
-            Ok(Action::Preview(Stage::Design)) => "Type prepare checks for a fresh design preview.",
+            Ok(Action::Preview(Stage::Design)) => "A fresh design preview is required.",
             Ok(Action::Preview(Stage::Both)) => {
-                "Type prepare checks to inspect both assignments before accepting this interface."
+                "Both assignments require inspection before accepting this interface."
             }
             Ok(Action::Preview(Stage::Controls)) => {
-                "Type prepare checks to preview only the missing control author."
+                "Only the missing control author needs a new preview."
             }
             Ok(Action::Preview(Stage::Evaluator)) => {
-                "Type prepare checks to preview only the missing evaluator author."
+                "Only the missing evaluator author needs a new preview."
             }
-            Ok(Action::Read) => "Type evaluator contract to inspect the interface.",
-            _ => "Type L to reload the plan.",
+            Ok(Action::Read) => "The contract view shows the interface.",
+            _ => "Reload the plan.",
         }
     }
 
@@ -271,7 +271,7 @@ impl Review {
 
 fn contract(history: &History<'_>) -> Vec<String> {
     let Some(frozen) = history.contract() else {
-        let mut lines = vec!["No generated contract accepted. Type evaluator checks.".into()];
+        let mut lines = vec!["No generated contract accepted. See the checks view.".into()];
 
         if let Some(Ok(text)) = history.design.and_then(Record::message) {
             lines.push(field("Designer reply as received · not counted", text));

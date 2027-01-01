@@ -14,7 +14,8 @@ use rustix::io::Errno;
 use super::super::plan::valid_name;
 use super::super::service::{self, HomeAccess};
 use super::super::store;
-use super::{Brief, Error, invalid};
+use super::{Brief, Draft, Drafts, Error, invalid};
+use crate::experiment::definition::agents::{Selection, Stored};
 
 // Bound the work of listing a directory that holds other definitions.
 const LISTED: usize = 100;
@@ -32,13 +33,6 @@ impl Shelf {
             Self::Personal => "investigations",
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Project => "project",
-            Self::Personal => "personal",
-        }
-    }
 }
 
 pub(super) enum Export {
@@ -54,6 +48,34 @@ pub(super) struct Entry {
     pub brief: Brief,
 }
 
+/// One export of the exact draft and agent selection under review.
+/// Dropping it leaves both shelves untouched. Reopening the files also
+/// detects edits that restored the same text at a different revision.
+pub(super) struct Preview {
+    pub definition: String,
+    draft: Draft,
+    library: Library,
+    shelf: Shelf,
+    name: String,
+    settings: Stored,
+}
+
+impl Preview {
+    pub fn save(self) -> Result<PathBuf, Error> {
+        if self.library.settings(&self.draft)? != self.settings {
+            return Err(invalid("agent settings changed"));
+        }
+
+        match self
+            .library
+            .export(self.shelf, &self.name, &self.definition)?
+        {
+            Export::Saved => self.library.destination(self.shelf, &self.name),
+            Export::Taken => Err(invalid("destination already exists")),
+        }
+    }
+}
+
 /// The two directories that can hold reusable questions.
 pub(super) struct Library {
     pub project: Option<PathBuf>,
@@ -61,6 +83,38 @@ pub(super) struct Library {
 }
 
 impl Library {
+    pub fn preview(self, draft: &Draft, shelf: Shelf, name: String) -> Result<Preview, Error> {
+        let settings = self.settings(draft)?;
+        let definition = draft.brief.portable(settings.selection.as_ref())?;
+
+        if self.destination(shelf, &name)?.symlink_metadata().is_ok() {
+            return Err(invalid("destination already exists"));
+        }
+
+        Ok(Preview {
+            draft: draft.clone(),
+            library: self,
+            shelf,
+            name,
+            settings,
+            definition,
+        })
+    }
+
+    fn settings(&self, draft: &Draft) -> Result<Stored, Error> {
+        let drafts = Drafts::new(self.home.clone());
+        let mut db = drafts.history()?.ok_or_else(|| invalid("missing drafts"))?;
+        let tx = db.transaction()?;
+
+        if super::drafts::read(&tx, &draft.id)?.as_ref() != Some(draft) {
+            return Err(invalid("draft revision changed"));
+        }
+
+        let mut stored = Stored::read(&tx, &draft.id)?;
+        stored.selection = Selection::initial(&self.home, stored.selection.as_ref());
+        Ok(stored)
+    }
+
     /// Where a copy would go. Fails if there is no directory to put it in.
     pub fn destination(&self, shelf: Shelf, name: &str) -> Result<PathBuf, Error> {
         if !valid_name(name) {
@@ -378,6 +432,34 @@ mod tests {
     }
 
     #[test]
+    fn an_exact_name_finds_both_copies_beyond_the_browse_limit() {
+        let lab = Lab::new();
+        let library = &lab.library;
+        let mut wanted = Vec::new();
+
+        for shelf in [Shelf::Project, Shelf::Personal] {
+            let text = definition(shelf.folder());
+            let path = library.destination(shelf, "same").unwrap();
+            assert!(matches!(
+                library.export(shelf, "same", &text),
+                Ok(Export::Saved)
+            ));
+
+            for i in 0..LISTED {
+                let other = path.with_file_name(format!("earlier-{i}.toml"));
+                fs::write(other, &text).unwrap();
+            }
+
+            wanted.push((shelf, path));
+        }
+
+        let (entries, skipped) = library.entries();
+        assert_eq!((entries.len(), skipped), (LISTED * 2, 0));
+        assert!(entries.iter().all(|entry| entry.name != "same"));
+        assert_eq!(library.named("same"), wanted);
+    }
+
+    #[test]
     fn listing_finds_questions_beside_other_definitions() {
         let lab = Lab::new();
         let library = &lab.library;
@@ -399,6 +481,15 @@ mod tests {
         fs::create_dir(research.join("nested")).unwrap();
         fs::write(research.join("nested/deep.toml"), definition("deep")).unwrap();
         let (entries, others) = library.entries();
+
+        for entry in &entries {
+            assert_eq!(entry.brief.question(), entry.name);
+            assert_eq!(
+                entry.path,
+                library.destination(entry.shelf, &entry.name).unwrap()
+            );
+        }
+
         let names: Vec<_> = entries.iter().map(|e| (&*e.name, e.shelf)).collect();
         assert_eq!(
             names,

@@ -1,31 +1,21 @@
-//! The terminal is a scripted participant, separate from the owner.
+//! A simulation can inspect terms without authorizing them. Only an explicit
+//! confirmation moves the exact terms into the owner request.
 
 use super::super::super::render::grouped;
 use super::*;
 
 impl Terms {
-    pub(super) fn confirm(
-        self,
-        home: &Home,
-        lines: &[&str],
-        waiting: impl FnOnce(),
-    ) -> (Option<Confirmation>, String) {
+    pub(super) fn inspect(&self) -> String {
+        let summary = self.summary(&hash(self).unwrap());
+        format!(
+            "{summary}\nExact simulation terms\n{}",
+            serde_json::to_string_pretty(self).unwrap()
+        )
+    }
+
+    pub(super) fn confirm(self) -> Confirmation {
         let sha256 = hash(&self).unwrap();
-        let summary = self.summary(&sha256);
-        let details = format!(
-            "Exact simulation terms\n{}\n",
-            serde_json::to_string_pretty(&self).unwrap()
-        );
-        let (confirmed, screen) = session::scripted_consent(
-            &home.lab.home,
-            &summary,
-            &details,
-            lines,
-            &home.signals.cancelled,
-            waiting,
-        );
-        let confirmation = confirmed.then(|| Confirmation::confirmed(self, sha256));
-        (confirmation, screen)
+        Confirmation::confirmed(self, sha256)
     }
 
     fn summary(&self, sha256: &str) -> String {
@@ -84,7 +74,7 @@ impl Terms {
                 "Separate design and author grants · evaluator review required = {}",
                 basis.evaluator_review_required
             ),
-            format!("Preview SHA-256 {sha256} · I to inspect the exact terms and ordered attempts"),
+            format!("Preview SHA-256 {sha256}"),
             "No saved source will run. Only simulated records can be produced.".into(),
         ];
         lines.join("\n")

@@ -187,6 +187,6 @@ impl Association {
 
 fn refused(_: Failure) -> Error {
     invalid(
-        "Qualification stopped. Reopen evaluator checks for the saved decision and possible charges. Do not retry a lost receipt",
+        "Qualification stopped. See the checks view for the saved decision and possible charges. Do not retry a lost receipt",
     )
 }

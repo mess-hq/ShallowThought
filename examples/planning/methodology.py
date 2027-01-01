@@ -10,7 +10,7 @@ from review import (
     assessment, canonical, check_wire, events, identity, plan_from, planned,
     preview, save, settled, submit,
 )
-from terminal import CONTEXT, HERE, Lab, code, sha
+from fixture import CONTEXT, HERE, Lab, sha
 
 CORRECTION = "Make this a feasibility check only. Keep all filesystem checks."
 
@@ -95,13 +95,12 @@ def exercise(lab):
     v1 = sha(canonical(before))
     assert v1 == history[0]["stamp"]["plan_sha256"]
     check_review(check_wire(lab, history[0], 3, record), 1, before["plan"], [])
-    blocked = first.enter("l", "Methodology review · Revision needed")
+    blocked = first.reload("Methodology review · Revision needed")
     assert blocked.index("One pair per workload") < blocked.index("First test")
-    assert "   approve" not in blocked
-    refused = first.enter("approve", "Methodology review blocks approval")
-    assert "to confirm" not in refused
-    first.enter("request", "already has a methodology review")
-    method = first.enter("method", rejected["sha256"])
+    refused = first.decision("approve", error=True)
+    assert "Methodology review blocks approval" in refused
+    first.discuss("methodology", error=True)
+    method = first.view("method", rejected["sha256"])
     assert "plan.comparisons[1].measure" in method and "checked quote" in method
     assert events(lab, proposal) == history and len(lab.calls()) == 3
     shutil.rmtree(lab.project)
@@ -141,22 +140,22 @@ def exercise(lab):
     lab.config.unlink()
     for cli in ("codex", "claude"):
         (lab.bin / cli).unlink()
-    back = lab.open(lab.empty, ("--review", proposal))
+    back = lab.open(lab.empty, review=True, saved=proposal)
     assert "Plan v2 · Methodology reviewed · Ready for your decision" in back.transcript
     assert "Repeatability, kernel attribution" in back.transcript
-    back.enter("method v1", "Revision needed")
-    assert "to confirm" not in back.enter("approve")
-    back.enter("show v1", "historical revision")
-    back.enter("l", v2)
-    back.enter("method", supported["sha256"])
-    diff = back.enter("diff", "Local diff · v1 → v2")
+    back.view("method", "Revision needed", number=1)
+    assert "historical revision" in back.view("plan", number=1)
+    assert events(lab, proposal) == history
+    back.reload(v2)
+    back.view("method", supported["sha256"])
+    diff = back.view("diff", "Local diff · v1 → v2")
     assert "+ plan.stop" in diff and "+ plan.decision" in diff and "+ plan.comparisons" not in diff
-    saved = back.enter("history", rejected["sha256"])
+    saved = back.view("review", rejected["sha256"])
     assert supported["sha256"] in saved
-    prompt = back.enter("approve", "Approve plan v2 as written?")
+    prompt = back.decision("approve", "Approve plan v2 as written?")
     for marker in (v2, supported["sha256"], supported["review"], CORRECTION, "No experiment has run"):
         assert marker in prompt
-    approved = back.enter(code(prompt, "confirm"), "Plan v2 · approved")
+    approved = back.commit(prompt, "Plan v2 · approved")
     all_events = events(lab, proposal)
     assert all_events[:-1] == history
     receipt = all_events[-1]
@@ -165,7 +164,7 @@ def exercise(lab):
     assert decision["plan_sha256"] == v2 and decision["actor"] == "local_human"
     assert sha(canonical(receipt)) in approved
     back.close()
-    offline = lab.open(lab.empty, ("--review", proposal))
+    offline = lab.open(lab.empty, review=True, saved=proposal)
     for marker in (decision["id"], v2, supported["sha256"], "No evaluator has been created"):
         assert marker in offline.transcript
     assert not (lab.home / "daemon.sock").exists() and len(lab.calls()) == 5
