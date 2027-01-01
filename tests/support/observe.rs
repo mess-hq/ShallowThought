@@ -2,7 +2,7 @@
 
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Child;
@@ -24,6 +24,18 @@ pub fn fifo(path: &Path, release: bool) -> File {
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
         .unwrap()
+}
+
+/// Leave no room for even a short diagnostic on the blocking writer.
+pub fn fill(pipe: &mut File) {
+    for chunk in [&[0; libc::PIPE_BUF][..], &[0][..]] {
+        loop {
+            if let Err(e) = pipe.write_all(chunk) {
+                assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+                break;
+            }
+        }
+    }
 }
 
 pub fn until(mut condition: impl FnMut() -> bool) {

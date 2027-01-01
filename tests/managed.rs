@@ -17,7 +17,7 @@ use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
-use observe::{fifo, read_until, until, wait};
+use observe::{fifo, fill, read_until, until, wait};
 
 const BIN: &str = env!("CARGO_BIN_EXE_tho");
 const RUN: [&str; 5] = ["run", "proposal.json", "--out", "result", "--detach"];
@@ -196,7 +196,11 @@ impl Fixture {
     }
 
     fn attach(&self, id: &str) -> Child {
-        let mut child = self.cmd(&["attach", id]).spawn().unwrap();
+        self.attach_with_stderr(id, Stdio::piped())
+    }
+
+    fn attach_with_stderr(&self, id: &str, err: Stdio) -> Child {
+        let mut child = self.cmd(&["attach", id]).stderr(err).spawn().unwrap();
         let view = read_frame(child.stdout.as_mut().unwrap());
         assert!(view.contains(id) && view.contains("candidate"), "{view}");
         assert!(view.contains(&format!("tho attach {id}")), "{view}");
@@ -402,16 +406,7 @@ fn an_interrupted_observer_can_leave_even_when_the_reader_stops_draining() {
     let writer = File::options().write(true).open(path).unwrap();
     let mut child = f.cmd(&["attach", &id]).stdout(writer).spawn().unwrap();
     assert!(read_frame(&mut reader).contains(&id));
-
-    for chunk in [&[0; libc::PIPE_BUF][..], &[0][..]] {
-        loop {
-            if let Err(e) = reader.write_all(chunk) {
-                assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
-                break;
-            }
-        }
-    }
-
+    fill(&mut reader);
     kill_process(Pid::from_child(&child), Signal::INT).unwrap();
     wait(&mut child);
     success(child.wait_with_output().unwrap());
@@ -673,6 +668,13 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     let id = f.ok(&RUN);
     f.active();
     let before = f.status(&id);
+    // Both observers lose the same owner. Only one can deliver the
+    // diagnostic. Hangup must release the other without a reader.
+    let path = f.dir.join("diagnostics");
+    let mut reader = fifo(&path, true);
+    let writer = File::options().write(true).open(path).unwrap();
+    fill(&mut reader);
+    let mut stalled = f.attach_with_stderr(&id, writer.into());
     let mut view = f.attach(&id);
     owner.kill().unwrap();
     assert!(!owner.wait().unwrap().success());
@@ -680,6 +682,9 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     let stale = view.wait_with_output().unwrap();
     assert_eq!(stale.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&stale.stderr).contains("stale"));
+    kill_process(Pid::from_child(&stalled), Signal::HUP).unwrap();
+    wait(&mut stalled);
+    success(stalled.wait_with_output().unwrap());
     let scratch = fs::read_dir(f.dir.join(".result.tho"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -688,6 +693,7 @@ fn live_attempt_outlives_the_daemon_and_blocks_the_slot() {
     let offline = f.list().pop().unwrap();
     assert_eq!(offline["service_health"], "offline");
     assert_eq!(offline["outstanding"], before["outstanding"]);
+    assert_eq!(offline["cancel_requested"], false);
     assert!(f.ok(&["attach", &id]).contains("completion unknown"));
     let entry = f.list().pop().unwrap();
     assert_eq!(entry["service_health"], "ready");

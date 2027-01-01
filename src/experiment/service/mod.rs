@@ -26,7 +26,7 @@ pub(crate) use client::admin;
 pub(super) use client::qualification_ready;
 pub(super) use lock::{HomeLock, owner_absent};
 pub(super) use observer::foreground;
-pub(crate) use observer::{attach, detach};
+pub(crate) use observer::{attach, detach, write_observation};
 #[cfg(test)]
 pub(super) use owner::cancellation_hints;
 pub(crate) use server::serve;

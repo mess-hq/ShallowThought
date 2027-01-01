@@ -88,8 +88,9 @@ pub(crate) fn detach(
         })
 }
 
-/// Return false once nobody can read the next snapshot.
-fn display(
+/// Only for passive output after the owner request has returned.
+/// Return false when the observer disconnects.
+pub(crate) fn write_observation(
     out: &mut impl Write,
     text: &str,
     cancel: &AtomicBool,
@@ -169,7 +170,7 @@ pub(crate) fn attach(
             ));
         }
 
-        if !display(out, &text, cancel, observing)? || !snapshot.watching() {
+        if !write_observation(out, &text, cancel, observing)? || !snapshot.watching() {
             return Ok(());
         }
 
@@ -190,7 +191,7 @@ fn an_interrupted_observer_does_not_start_another_write() {
     )
     .unwrap();
     assert!(out.is_empty());
-    assert!(!display(&mut out, "next frame", &cancel, &observing).unwrap());
+    assert!(!write_observation(&mut out, "next frame", &cancel, &observing).unwrap());
     assert!(out.is_empty());
     assert!(!observing.load(Ordering::SeqCst));
 }

@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
@@ -414,11 +414,25 @@ where
         Err(error) => return usage(&error, out, err),
     };
 
+    let attaching = matches!(cli.command, Command::Attach { .. });
+
     match execute(cli.command, version, out, cancel, observing) {
         Ok(()) => EXIT_OK,
         Err(error) => {
             // An error can quote a damaged file, a path or a tool's output.
-            let _ = writeln!(err, "tho: {}", displayed(&error.to_string()));
+            let diagnostic = format!("tho: {}", displayed(&error.to_string()));
+
+            if attaching {
+                // The stale-view diagnostic may share a stalled pipe with stdout.
+                let _ = service::write_observation(err, &diagnostic, cancel, observing);
+
+                if cancel.load(Ordering::SeqCst) {
+                    return EXIT_OK;
+                }
+            } else {
+                let _ = writeln!(err, "{diagnostic}");
+            }
+
             // Resolved by changing the arguments rather than the inputs.
             match error {
                 Error::HistoryUsage => EXIT_USAGE,
