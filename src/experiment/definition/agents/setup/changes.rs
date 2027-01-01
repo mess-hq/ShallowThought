@@ -146,7 +146,7 @@ impl Setup {
         .collect()
     }
 
-    fn reach(&self, name: &str) -> String {
+    pub fn reach(&self, name: &str) -> String {
         let users = self.users(name);
 
         if users.is_empty() {

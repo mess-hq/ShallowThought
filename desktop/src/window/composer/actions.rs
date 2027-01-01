@@ -2,17 +2,37 @@
 //! it never replaces the editor or supplies a planning grant.
 
 use gpui_kit::{
-    ClickEvent, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    Role, TestSupportExt, Window, base::A11yDisabledExt, prelude::*, px, rgb,
+    App, ClickEvent, Context, Div, Focusable, FontWeight, KeyDownEvent, MouseButton,
+    MouseDownEvent, Role, TestSupportExt, Window, base::A11yDisabledExt, prelude::*, px, rgb,
 };
 
 use super::{ACTIONS, Investigation};
-use crate::{model::Work, theme::row};
+use crate::{
+    model::{Action, Work},
+    theme::{lock, row},
+};
 
 impl Investigation {
-    pub(super) fn actions(&self, drawn: Option<&str>, width: f32, cx: &Context<Self>) -> Div {
+    pub(in crate::window) fn action(&self, cx: &App) -> Option<Action> {
+        if self.settings.is_some()
+            || self.starting
+            || self.closing
+            || self.client.is_none()
+            || self.refresh_needed
+            || self.editor.read(cx).is_composing()
+            || self.editor.read(cx).value().as_ref() != self.page.text
+        {
+            return None;
+        }
+
+        self.page.action()
+    }
+
+    pub(super) fn actions(&self, drawn: Option<Action>, width: f32, cx: &Context<Self>) -> Div {
         let c = self.color;
         let ready = drawn.is_some();
+
+        let review = self.offer(cx).is_some();
 
         let toggle = if self.expanded {
             "Hide request"
@@ -25,10 +45,18 @@ impl Investigation {
             .w_full()
             .mt(px(26.))
             .justify_between()
-            .when(!ready && !self.expanded, |bar| bar.justify_end())
+            .when(!review && !self.expanded && !stacked, |bar| {
+                bar.child(
+                    row()
+                        .gap(px(12.))
+                        .text_color(rgb(c.muted))
+                        .child(lock(c.muted))
+                        .child("Only on this device"),
+                )
+            })
             .gap(px(12.))
             .when(stacked, |b| b.flex_col().items_start())
-            .when(ready || self.expanded, |b| {
+            .when(review || self.expanded, |b| {
                 b.child(
                     row()
                         .id("inspect")
@@ -65,12 +93,12 @@ impl Investigation {
             .w(px(if stacked { width } else { 227. }))
             .rounded(px(8.))
             .font_weight(FontWeight::SEMIBOLD)
-            .bg(rgb(c.primary))
-            .text_color(rgb(c.on_primary))
+            .bg(rgb(if ready { c.primary } else { c.disabled }))
+            .text_color(rgb(if ready { c.on_primary } else { c.muted }))
             .when_some(drawn, |b, id| {
                 // Input can hit this frame after the model has changed.
                 // Each listener must carry the terms its button displayed.
-                let mouse = id.to_owned();
+                let mouse = id;
                 let keyboard = mouse.clone();
                 b.track_focus(&self.start_button)
                     .cursor_pointer()
@@ -85,7 +113,6 @@ impl Investigation {
                     )
                     .on_click(cx.listener(Self::release_start))
             })
-            .when(!ready, |b| b.opacity(0.55))
             .child("→")
             .child(if self.starting {
                 "Submitting…"
@@ -120,8 +147,8 @@ impl Investigation {
         }
     }
 
-    fn press_start(&mut self, drawn: &str, event: &MouseDownEvent, cx: &Context<Self>) {
-        let current = self.offer(cx).is_some_and(|o| o.id == drawn);
+    fn press_start(&mut self, drawn: &Action, event: &MouseDownEvent, cx: &Context<Self>) {
+        let current = self.action(cx).as_ref() == Some(drawn);
         self.press.press(
             current.then_some(drawn),
             false,
@@ -129,8 +156,8 @@ impl Investigation {
         );
     }
 
-    fn key_start(&mut self, drawn: &str, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.keyboard_offer.as_deref() != Some(drawn) {
+    fn key_start(&mut self, drawn: &Action, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.keyboard_offer.as_ref() != Some(drawn) {
             // An intervening offer needs a fresh press on its own terms.
             self.press.clear();
             self.keyboard_offer = Some(drawn.to_owned());
@@ -147,19 +174,22 @@ impl Investigation {
         let stroke = &event.keystroke;
         let clean =
             matches!(stroke.key.as_str(), "enter" | "space") && !stroke.modifiers.modified();
-        let current = self.offer(cx).is_some_and(|o| o.id == drawn);
+        let current = self.action(cx).as_ref() == Some(drawn);
         self.press
             .press(current.then_some(drawn), true, event.is_held || !clean);
     }
 
     fn release_start(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.offer(cx).map(|offer| offer.id.clone());
-        if let Some(id) = self.press.release(current.as_deref(), event.is_keyboard())
+        let current = self.action(cx);
+        if let Some(action) = self.press.release(current.as_ref(), event.is_keyboard())
             && event.standard_click()
             && event.click_count() == 1
             && !event.first_focus()
         {
-            self.dispatch(Work::Start(id), window, cx);
+            match action {
+                Action::Settings => self.open_settings(window, cx),
+                Action::Start(id) => self.dispatch(Work::Start(id), window, cx),
+            }
         }
     }
 }

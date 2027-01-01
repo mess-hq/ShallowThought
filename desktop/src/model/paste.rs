@@ -5,7 +5,7 @@ use std::{env, process::Command};
 
 use gpui_kit::{AppContext, ClipboardItem, TestAppContext, base::Root, test::TestWindowExt};
 
-use super::{Client, Page};
+use super::{Action, Client, Page};
 use crate::{theme::Art, window::Investigation};
 
 const TEXT: &str = "Sweep · 10 µs\n調査 🧪\nStart investigation";
@@ -20,6 +20,7 @@ fn paste_survives_a_reopen(cx: &mut TestAppContext) {
             .env_clear()
             .current_dir(lab.path())
             .env("HOME", lab.path())
+            .env("PATH", lab.path())
             .env("THO_HOME", &home)
             .env("THO_TEST_PASTE", "1")
             .status()
@@ -33,18 +34,24 @@ fn paste_survives_a_reopen(cx: &mut TestAppContext) {
     let home = env::current_dir().unwrap().join("state");
     assert_eq!(env::var_os("THO_HOME").unwrap(), home);
     assert!(!home.exists());
-    check_paste(cx, Client::open(), "✓  Saved locally");
+    check_paste(cx, Client::open(), "✓  Saved locally", None);
     let (_, page) = Client::open();
     assert_eq!(page.text, TEXT);
+    assert_eq!(page.action(), Some(Action::Settings));
     assert!(page.reading.is_none());
 }
 
 #[gpui_kit::test]
 fn paste_is_an_edit_even_when_storage_is_unavailable(cx: &mut TestAppContext) {
-    check_paste(cx, (Client(None), Page::default()), "Not saved");
+    check_paste(cx, (Client(None), Page::default()), "Not saved", Some(true));
 }
 
-fn check_paste(cx: &mut TestAppContext, (client, page): (Client, Page), status: &str) {
+fn check_paste(
+    cx: &mut TestAppContext,
+    (client, page): (Client, Page),
+    status: &str,
+    disabled: Option<bool>,
+) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(|window, cx| {
         let view = cx.new(|cx| Investigation::new(client, page, Art::load(), window, cx));
@@ -61,7 +68,7 @@ fn check_paste(cx: &mut TestAppContext, (client, page): (Client, Page), status: 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("input-state").value(), Some(TEXT));
-        assert_eq!(window.find("start").disabled(), Some(true));
+        assert_eq!(window.find("start").disabled(), disabled);
         assert_eq!(window.find("save-status").label(), Some(status));
     })
     .unwrap();

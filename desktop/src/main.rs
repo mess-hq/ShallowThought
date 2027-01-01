@@ -2,6 +2,7 @@
 //! initialize AppKit, Wayland or X11, even when no display is available.
 
 mod model;
+mod settings;
 mod theme;
 mod window;
 
@@ -56,7 +57,7 @@ fn open(cx: &mut App) {
     cx.spawn(async move |cx| {
         let ((client, page), art) = load.await;
         let opened = cx.update(|cx| {
-            gpui_kit::open_window(options(cx), cx, move |window, cx| {
+            gpui_kit::open_window(options(cx, false), cx, move |window, cx| {
                 cx.new(|cx| Investigation::new(client, page, art, window, cx))
             })
         });
@@ -76,13 +77,26 @@ fn require_window<T>(result: Result<T, impl Display>) {
     }
 }
 
-fn options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1280.), px(832.)), cx);
+fn options(cx: &App, settings: bool) -> WindowOptions {
+    let dimensions = if settings {
+        size(px(1060.), px(742.))
+    } else {
+        size(px(1280.), px(832.))
+    };
+
+    let bounds = Bounds::centered(None, dimensions, cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(360.), px(440.))),
         titlebar: Some(TitlebarOptions {
-            title: Some("Shallow Thought".into()),
+            title: Some(
+                if settings {
+                    "Settings"
+                } else {
+                    "Shallow Thought"
+                }
+                .into(),
+            ),
             appears_transparent: cfg!(target_os = "macos"),
             traffic_light_position: Some(point(px(19.), px(23.))),
         }),

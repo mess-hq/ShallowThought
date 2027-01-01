@@ -9,8 +9,11 @@ import subprocess
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
+from first_run import configure_first, keyboard_setup, write_first
 from ledger import bookmark, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
+from settings import (conflict, installations, newer_edit, repair_reviewer, replaced_after_probe,
+                      save_failure, scroll_and_focus, unchanged_program)
 from window import BINARY, Window
 
 
@@ -94,8 +97,6 @@ def journey(captures, show):
         lab.hold("propose")
         lab.hold("methodology")
         with Window(lab, foreground=show) as w:
-            if show:
-                until(lambda: w.send("windows")["windows"][0]["visible"])
             shown = inspect(w, captures, narrow=True)
             w.send("click id:start count=2")
             w.phase("Planning in progress")
@@ -104,6 +105,10 @@ def journey(captures, show):
             marker = lab.home / "daemon.identity"
             owner = marker.read_bytes()
             assert request and lab.launched() == 1
+            w.settings()
+            w.leave("key escape")
+            assert bookmark(lab) == request and lab.launched() == 1
+            assert not w.element("start")
             lab.release("propose")
             w.phase("Review in progress")
             lab.ready("methodology")
@@ -120,6 +125,13 @@ def journey(captures, show):
             lab.release("methodology")
             w.phase("Method reviewed")
             w.capture(captures, "04-plan")
+            w.settings()
+            w.send("click id:defaults")
+            w.send("click id:reviewer")
+            w.send("click id:review-option-0")
+            w.leave()
+            w.phase("Method reviewed")
+            assert bookmark(lab) == request and lab.launched() == 2
         lab.stop()
         lab.config.unlink()
         (lab.home.parent / "bin" / "codex").unlink()
@@ -147,12 +159,19 @@ def unavailable():
         with Window(lab) as w:
             w.type(QUESTION)
             w.saved()
-            assert "profile" in w.element("notice")["label"]
-            assert w.editor()["value"] == QUESTION and w.element("start")["disabled"]
+            assert w.element("notice")["label"] == "No AI agents configured"
+            assert w.editor()["value"] == QUESTION and w.enabled("start")
+            w.settings("click id:start")
+            w.leave("click id:cancel")
+            assert not lab.config.exists()
         lab.config.write_text("version = false")
         with Window(lab) as w:
             assert w.editor()["value"] == QUESTION
             assert w.element("notice") and w.element("start")["disabled"]
+            w.settings()
+            assert w.element("settings-error") and not w.element("save-settings")
+            w.leave("key escape")
+            assert lab.config.read_text() == "version = false"
         no_start(lab)
     print("Missing and unusable profiles retained the edit without starting.")
 
@@ -170,6 +189,10 @@ def changed_scope():
             with Window(lab) as w:
                 assert w.element("save-status")["label"] == "Read only"
                 assert "another client" in w.element("notice")["label"]
+                assert w.element("start")["disabled"]
+                w.settings()
+                w.leave()
+                assert w.element("save-status")["label"] == "Read only"
                 assert w.element("start")["disabled"]
                 w.send("key backspace")
                 assert w.editor()["value"] == QUESTION
@@ -231,6 +254,9 @@ def stale():
         w.send("click id:start")
         until(lambda: w.element("start")["disabled"])
         until(lambda: "elsewhere" in w.element("notice").get("label", ""))
+        w.settings()
+        w.leave()
+        assert w.element("start")["disabled"]
         assert w.editor()["value"] == QUESTION
         assert rows(lab.db, "SELECT question FROM drafts") == [(QUESTION + " More?",)]
         no_start(lab)
@@ -297,6 +323,10 @@ def write_failure():
             assert w.editor()["value"] == "First edit"
             assert w.element("notice") and w.element("start")["disabled"]
             assert rows(lab.db, "SELECT question FROM drafts") == [("First",)]
+            w.settings()
+            w.leave()
+            assert w.element("start")["disabled"]
+            assert w.element("save-status")["label"] == "Not saved"
             w.send("key secondary-w")
             assert w.editor()["value"] == "First edit"
             bounds = w.element("start")["bounds"]
@@ -420,12 +450,24 @@ def owner_loss():
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--captures", type=Path, help="New directory for nine GPUI-rendered PNGs")
-    args.add_argument("--show", action="store_true", help="Bring the primary walkthrough window forward")
+    args.add_argument("--captures", type=Path, help="New directory for GPUI-rendered PNGs")
+    args.add_argument("--show", action="store_true", help="Require visible walkthrough windows")
     options = args.parse_args()
     folder = options.captures.resolve() if options.captures else None
     if folder:
         folder.mkdir(parents=True)
+    for theme in ("light", "dark"):
+        write_first(folder, theme, options.show)
+        conflict(folder, theme, options.show)
+    configure_first(folder, options.show)
+    keyboard_setup(folder, options.show)
+    installations()
+    replaced_after_probe()
+    repair_reviewer()
+    save_failure()
+    unchanged_program()
+    newer_edit()
+    scroll_and_focus()
     journey(folder, options.show)
     keyboard_scroll()
     unavailable()

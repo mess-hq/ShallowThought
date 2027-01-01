@@ -19,9 +19,13 @@ def rows(path, sql, *parameters):
 
 
 def no_start(lab):
+    assert lab.launches() == lab.probes(), lab.launches()
     assert lab.launched() == 0 and not lab.socket.exists()
+    if (lab.home / "runs.sqlite3").exists():
+        assert not rows(lab.home / "runs.sqlite3", "SELECT * FROM runs")
     if lab.db.exists():
         assert not rows(lab.db, "SELECT id FROM proposals")
+        assert not rows(lab.db, "SELECT * FROM review_events")
         assert not rows(lab.db, "SELECT request FROM desktop_session WHERE request IS NOT NULL")
 
 
@@ -42,8 +46,11 @@ def verify_disclosure(lab, shown):
         assert digest == (lab.login / f"{slot}.schema").read_text()
 
 
-def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol"):
+def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol",
+           planner="offline-planner", profiles=("offline-planner", "offline-reviewer"),
+           provider="codex"):
     assert lab.launched() == count
+    assert len([item for item in lab.launches() if item.startswith("call ")]) == count
     assert not (lab.login / "double-error").exists()
     assert not rows(lab.home / "runs.sqlite3", "SELECT * FROM runs")
     [(identity, body, checksum)] = rows(lab.db, "SELECT id,body,sha256 FROM proposals")
@@ -56,12 +63,12 @@ def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol"
     assert inputs["directory"] is None and inputs["directory_id"] is None
     assert not inputs["inventory"]["inspected"] and not inputs["inventory"]["entries"]
     assert record["selected"] == [] and record["grant"]["name"] == "planning-v2"
-    assert inputs["profile"] == "offline-planner" and inputs["reviewer"]["profile"] == "offline-reviewer"
+    assert (inputs["profile"], inputs["reviewer"]["profile"]) == profiles
     assert tomllib.loads(inputs["brief"]) == {
         "question": question, "kind": "question", "version": 1, "review_required": False,
     }
     [attempt] = record["attempts"]
-    prompt = sent(lab, 1, attempt, "offline-planner")
+    prompt = sent(lab, 1, attempt, planner, provider)
     assert prompt == attempt["request"] and prompt["brief"] == inputs["brief"]
     assert prompt["role"] == "propose" and "inventory" not in prompt and "excerpts" not in prompt
     events = rows(lab.db, "SELECT proposal,body,sha256 FROM review_events ORDER BY number")
@@ -79,18 +86,18 @@ def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol"
     assert intent["owner"] == record["owner"]
     assert last["stamp"]["previous"] == {"number": 1, "sha256": events[0][2]}
     assert last["entry"]["completion"]["id"] == intent["inputs"]["id"]
-    review = sent(lab, 2, intent["inputs"], reviewer)
+    review = sent(lab, 2, intent["inputs"], reviewer, provider)
     assert review["role"] == "methodology" and review["brief"] == inputs["brief"]
     assert review == json.loads(intent["reviewer_stdin"])
     assert not review["excerpts"] and not review["corrections"]
     return identity
 
 
-def sent(lab, index, attempt, model):
+def sent(lab, index, attempt, model, provider):
     raw = (lab.login / f"{index}.stdin").read_bytes()
     assert sha(raw) == attempt["stdin_sha256"]
     assert (lab.login / f"{index}.schema").read_text() == attempt["schema_sha256"]
-    assert json.loads((lab.login / f"{index}.recipient").read_bytes()) == ["codex", model]
+    assert json.loads((lab.login / f"{index}.recipient").read_bytes()) == [provider, model]
     for marker in (SENTINEL, str(lab.checkout), str(lab.login), str(lab.home)):
         assert marker.encode() not in raw
     return json.loads(raw)

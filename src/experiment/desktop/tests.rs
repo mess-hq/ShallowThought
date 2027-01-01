@@ -1,7 +1,7 @@
 use std::fs;
 use std::sync::atomic::AtomicBool;
 
-use super::{Desktop, Error, Phase};
+use super::{Desktop, Error, Phase, Request, SetupNeed};
 use crate::experiment::{
     planning::review::Standing,
     session::{Brief, Origin, drafts::Local},
@@ -16,6 +16,10 @@ fn opening_is_read_only_and_an_unconfigured_draft_round_trips_exactly() {
     let root = tempfile::tempdir().unwrap();
     let mut d = open(&root);
     assert_eq!(d.text(), "");
+    assert!(matches!(
+        d.request(),
+        Ok(Request::Setup(SetupNeed::FirstAgent))
+    ));
     assert!(matches!(d.preview(), Err(Error::EnvironmentRequired)));
     d.edit("").unwrap();
     assert!(!d.home.exists());
@@ -62,10 +66,12 @@ fn neither_an_existing_cli_draft_nor_a_competing_window_is_an_autosave_target() 
     assert!(b.text().is_empty());
     a.edit("First").unwrap();
     assert!(matches!(b.edit("Second"), Err(Error::DraftConflict)));
+    assert!(matches!(b.request(), Err(Error::Invalid(_))));
     assert!(b.preview().is_err());
 
     let mut b = open(&root);
     a.edit("Newer").unwrap();
+    assert!(matches!(b.request(), Err(Error::DraftConflict)));
     assert!(matches!(b.edit("Stale"), Err(Error::DraftConflict)));
     assert_eq!(open(&root).text(), "Newer");
     let draft = &a.cursor.as_ref().unwrap().draft;
@@ -90,6 +96,7 @@ fn a_write_failure_or_invalid_edit_withdraws_the_offer_until_saved() {
     let mut d = open(&root);
     fs::write(&d.home, "occupied").unwrap();
     assert!(d.edit("Keep this").is_err());
+    assert!(matches!(d.request(), Err(Error::Invalid(_))));
     assert!(d.preview().is_err());
     assert_eq!(fs::read(&d.home).unwrap(), b"occupied");
     fs::remove_file(&d.home).unwrap();

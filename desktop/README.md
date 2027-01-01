@@ -13,12 +13,32 @@ toolchain. The first build needs access to the locked crates.
 ```sh
 cargo build --locked --release
 cargo build --locked --release --manifest-path desktop/Cargo.toml
-python3 -B desktop/tests/offline.py --reopen
+python3 -B desktop/tests/offline.py --first-run --reopen
 ```
 
-Type this question exactly, including the micro signs.
+Each invocation starts with a fresh, empty private home. For the sample
+proposal use this exact question, including the micro signs.
 
 > Can Sweep poll every 10 or 25 µs instead of 50 µs and use less CPU without slowing down scans?
+
+1. **Write first.** Type the question and select “10 or 25 µs”. Wait for
+   **Saved locally**. With no agent, **Start investigation** opens a separate
+   Settings window. Nothing is queued. Try Cancel, Escape or closing that
+   window. The selection stays in place. Open Settings again.
+2. **Configure one agent.** Choose **Codex CLI**, keep the supplied temporary
+   executable and click **Read version** or type `0.179.0`. Choose
+   `gpt-6.2-sol` under **Models**. You can also use the **Claude Code**
+   double with `2.1.353` and `claude-fable-5`. Use only these temporary
+   executables in the tryout. Keep **Follow planner** and save.
+3. Check that the editor still has focus, the same text and selection, and
+   that you can see both recipients and the shared limit. Saving never
+   sends the question. Only a **new Start investigation** on the current
+   request can grant permission to plan.
+
+**Configure first.** Run the same command again and choose **Open Settings**
+before typing. Follow step 2. The editor returns empty and focused. Close
+the composer to reopen the same home once. The provider is ready and there
+is still no investigation. Type the question when you are ready.
 
 **Review request** replaces the illustration. Scroll through the frozen
 brief, recipients, instructions, actual planner input and response schemas.
@@ -34,19 +54,48 @@ The replies are synthetic and no scan takes place.
 
 Close the window and the helper opens the same home once more. You can
 also close it before starting and come back to the saved draft. Omit
-`--reopen` for a single window. The helper creates a temporary private home,
-a separate working directory and an isolated search path containing only the
-[planning double](../examples/planning/double.py) with [these answers](tests/double.py).
-It prints the observed call count, stops the temporary owner and removes the
-fixture after the last window closes.
+`--reopen` for a single launch. Omit `--first-run` to use the original
+preconfigured fixture. The helper supplies a separate working directory,
+private login directories and a search path containing only the
+[Codex](../examples/planning/double.py) and
+[Claude Code](../examples/planning/claude_double.py) doubles with
+[these answers](tests/double.py). It counts explicit version checks
+separately from planning calls, stops the temporary owner and removes the
+fixture after the final window closes.
 
-## Use an existing profile
+## Use your own agent
 
 The ordinary executable is `desktop/target/release/shallowthought-desktop`.
 It uses `THO_HOME` or `~/.tho` and the existing
 [agent settings](../docs/questions.md#choose-agents). With real settings, **Start can
 incur charges**. The app does not configure accounts or check logins on open.
 A missing or unusable profile leaves the editor available.
+
+Use **Settings** in the title bar or press Command-comma on macOS. Reopening
+it brings the same window and unsaved edits forward. You can continue
+editing the question in the original window. Closing Settings returns to
+that editor. Autosaves finish in order before Start becomes available.
+
+- **Providers** edits one provider per save. Choose an installation found on
+  the local search path, use **Choose…**, or enter an absolute path. If a
+  saved executable is missing, pick its replacement explicitly. Check the
+  list of profiles and assignments sharing the installation before saving.
+- Discovery inspects local files. The model list uses saved IDs and local
+  examples. Neither confirms login, model access or price. Enter the CLI
+  version yourself or use **Read version** for an executable you trust.
+  This runs that file directly with `--version`, closed input, a temporary
+  working directory and home, bounded output and a three-second timeout.
+  If the file changes after a version check, read or enter the version again.
+  This is still a local program running with your permissions.
+- Entering a model ID chooses a matching profile or creates one. Under
+  **Defaults**, choose the planner and methodology reviewer. **Follow
+  planner** uses the planner in a fresh session. Choosing its name instead
+  pins that reviewer even when the planner changes. Draft-specific choices
+  take precedence over the defaults.
+- Saving uses the same private `environment.toml` as the CLI. An unchanged
+  save leaves the file alone. If another writer changes it, **Go back**
+  keeps your values for comparison. **Discard edits and reload** reads
+  the latest file. A malformed file must be repaired before saving.
 
 The first nonblank edit creates a typed question in the private drafts
 database. The desktop bookmark there preserves the editor text separately
@@ -70,8 +119,8 @@ afterward. Checking for that record never extends the deadline or authorizes
 another call.
 
 There is one desktop bookmark per home in this version. Plan decisions,
-corrections, profile editing, attachments and execution are outside this
-window.
+corrections, advanced profile and pool management, attachments and
+execution are outside this window.
 
 ## Verify the desktop
 
@@ -86,14 +135,22 @@ cargo clippy --locked --manifest-path desktop/Cargo.toml --all-targets --all-fea
 cargo test --locked --manifest-path desktop/Cargo.toml --all-targets
 cargo test --locked --manifest-path desktop/Cargo.toml --all-targets --all-features
 cargo build --locked --manifest-path desktop/Cargo.toml --features native-test
-python3 -B desktop/tests/native.py --captures target/gpui-screens
+python3 -B desktop/tests/native.py --show --captures target/gpui-screens
 ```
 
 Choose a new capture directory or omit `--captures`. The last command drives
-a native window through the opt-in debug driver. Use `--show` for the primary
-walkthrough in an unlocked, visible session. The ordinary run can exercise
-the window in the background. A GPUI test separately exercises Paste with an
-in-memory clipboard and checks the saved text after reopening.
+native windows through the opt-in debug driver. With `--show` it requires
+the walkthrough windows to be visible in an unlocked session. Omit
+`--show` for a background exercise. A GPUI test separately exercises Paste
+with an in-memory clipboard and checks the saved text after reopening.
+
+The first-run cases check the saved draft identity and revision before
+replacing the selected text and restoring it. They compare the window
+count, scroll positions, saved file bytes, process launches and grant
+records across setup, cancellation, explicit probes and conflicts.
+They also replace the executable between reading its version, editing the
+model and saving, and repair a missing reviewer with a new profile.
+The Claude fixture checks login with empty input only after Start.
 
 The native exercise compares the expanded disclosure with both providers'
 observed inputs and schema digests. It counts the grant, proposal, review,
@@ -145,11 +202,28 @@ maintainer before merge.
 Running the desktop command without target filters adds one Windows-only
 dependency, `dwrote` (MPL-2.0). The headless policy check passes separately.
 
+The same filtered desktop check also reports three advisory errors on the
+GPUI.1 baseline and GPUI.2. RUSTSEC-2026-0751 applies to `zgvariant 2.0.0`
+and RUSTSEC-2026-0752 appears for `zbus 5.19.2` and `zbus 6.11.0`. The
+desktop lockfile and repository policy are unchanged.
+
 ## Native captures
 
 These are GPUI-rendered window contents from the scripted macOS exercise
 with the offline profiles. The debug build selects each palette locally.
 Window-server controls are outside these frames.
+
+| First visit | Light | Dark |
+| --- | --- | --- |
+| Empty home | [First launch](screens/light-first-launch.png) | [First launch](screens/dark-first-launch.png) |
+| Configure an agent | [Settings](screens/light-settings.png) | [Settings](screens/dark-settings.png) |
+| Return to the question | [Saved](screens/light-return.png) | [Saved](screens/dark-return.png) |
+| Concurrent change | [Compare](screens/light-conflict.png) | [Compare](screens/dark-conflict.png) |
+
+Also see [configure before typing](screens/light-ready-to-write.png)
+and [narrow Settings](screens/dark-narrow-settings.png).
+
+The original GPUI.1 walkthrough shows the rest of the investigation.
 
 | Stage | Light | Dark |
 | --- | --- | --- |

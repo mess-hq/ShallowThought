@@ -3,12 +3,12 @@
 
 mod actions;
 mod request;
+mod summary;
 
 use gpui_kit::{
     App, Context, Div, Focusable, FontWeight, Role, TestSupportExt, Window, base::input::Textarea,
     div, img, prelude::*, px, rgb,
 };
-use shallowthought::experiment::desktop::{Agent, Disclosure};
 
 use super::Investigation;
 use crate::theme::{Palette, SERIF, column, heading, label, row, stripe};
@@ -16,6 +16,7 @@ use crate::theme::{Palette, SERIF, column, heading, label, row, stripe};
 // Immediate children of the scrollable column below. GPUI reveals just
 // enough of a child to keep its controls on screen during keyboard use.
 const EDITOR: usize = 1;
+const NOTICE: usize = 2;
 const ACTIONS: usize = 3;
 const REQUEST: usize = 4;
 
@@ -60,11 +61,8 @@ impl Investigation {
             .pb(px(40.))
             .child(title(self.color, left, self.page.read_only).flex_none())
             .child(self.field(window, cx).flex_none())
-            .child(self.summary(offer).flex_none())
-            .child(
-                self.actions(offer.map(|o| o.id.as_str()), left, cx)
-                    .flex_none(),
-            )
+            .child(self.summary(offer, left, cx).flex_none())
+            .child(self.actions(self.action(cx), left, cx).flex_none())
             .when(!wide && self.expanded, |d| {
                 d.child(self.request(offer, right, request_height, cx).mt(px(gap)))
             });
@@ -96,14 +94,12 @@ impl Investigation {
         let start = self.start_button.is_focused(window);
         // GPUI may redraw a dirty window inside key dispatch. Remember the
         // offer that received keyboard focus before that redraw.
-        self.keyboard_offer = if start {
-            self.offer(cx).map(|o| o.id.clone())
-        } else {
-            None
-        };
+        self.keyboard_offer = if start { self.action(cx) } else { None };
 
         if start || self.inspect_button.is_focused(window) {
             self.document.scroll_to_item(ACTIONS);
+        } else if self.open_button.is_focused(window) {
+            self.document.scroll_to_item(NOTICE);
         } else if !self.expanded && self.editor.focus_handle(cx).is_focused(window) {
             self.reveal_editor();
         }
@@ -204,43 +200,6 @@ impl Investigation {
             )
     }
 
-    fn summary(&self, offer: Option<&Disclosure>) -> Div {
-        let c = self.color;
-        let mut lines = column().mt(px(22.)).gap(px(6.)).w_full();
-
-        lines = match offer {
-            Some(request) => lines.child(summary(c, request)),
-            None if self.starting => {
-                lines.child("Checking the saved revision and waiting for the owner…")
-            }
-            None if self.client.is_none() => lines.child("Preparing a local preview…"),
-            None if self.page.notice.is_none() => lines
-                .child("Type a question to see who will receive it and the limits on planning."),
-            None => lines,
-        };
-
-        if let Some(note) = &self.page.notice
-            && self.client.is_some()
-        {
-            lines = lines.child(
-                div()
-                    .id("notice")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(note.clone())
-                    .text_color(rgb(c.primary))
-                    .child(note.clone()),
-            );
-        }
-
-        if self.discard_warning {
-            lines = lines
-                .child("Copy your edit before leaving. Close again to discard the unsaved text.");
-        }
-
-        lines
-    }
-
     fn hero(&self, width: f32) -> Div {
         column()
             .w(px(width))
@@ -283,67 +242,4 @@ fn title(c: Palette, width: f32, read_only: bool) -> Div {
                 .child(label(c.muted).child("MINISTRY OF EXTREMELY SERIOUS SCIENCE")),
         )
         .child(heading(font).child(text))
-}
-
-fn summary(c: Palette, req: &Disclosure) -> Div {
-    let budget = format!(
-        "Up to {} calls  ·  {} s shared deadline  ·  Charges may apply",
-        req.calls, req.seconds
-    );
-    let mut block = column().gap(px(5.)).w_full()
-        .child(recipient("Planner", &req.planner, c))
-        .child(recipient("Reviewer", &req.reviewer, c))
-        .child(div().id("budget").test_support().aria_label(budget.clone())
-            .mt(px(4.)).font_weight(FontWeight::SEMIBOLD).child(budget))
-        .child("The planner gets your question. A fresh reviewer also gets the plan if one is saved.")
-        .child(div().text_color(rgb(c.muted)).child("Cost unknown. No files, tools or experiments authorized. Read-only controls cannot guarantee isolation."));
-
-    if req.escaped_question.is_some() {
-        block = block.child(div().text_color(rgb(c.primary)).child(
-            "The question contains special formatting. Review request shows those characters as escapes.",
-        ));
-    }
-
-    for warning in [
-        req.planner.warning,
-        req.reviewer
-            .warning
-            .filter(|w| Some(*w) != req.planner.warning),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        block = block.child(div().text_color(rgb(c.primary)).child(warning));
-    }
-
-    block
-}
-
-fn recipient(role: &'static str, agent: &Agent, c: Palette) -> Div {
-    let mut text = format!("{}  ·  {}", agent.profile, agent.assignment);
-
-    if agent.cost_rating != "unknown" {
-        text.push_str(&format!("  ·  {} cost", agent.cost_rating));
-    }
-
-    row()
-        .items_start()
-        .gap(px(10.))
-        .child(
-            div()
-                .w(px(85.))
-                .flex_none()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(c.accent))
-                .child(role),
-        )
-        .child(
-            div()
-                .id(role)
-                .test_support()
-                .aria_label(text.clone())
-                .flex_1()
-                .min_w_0()
-                .child(text),
-        )
 }

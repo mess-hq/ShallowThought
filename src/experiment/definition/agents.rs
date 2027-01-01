@@ -251,6 +251,10 @@ impl Preferences {
         choices
     }
 
+    pub fn has_profiles(&self) -> bool {
+        !self.env.agents.is_empty() || !self.selected.agents.is_empty()
+    }
+
     fn resolve(&self, profile: &Profile, path: &OsStr) -> Result<(Operator, String), &'static str> {
         let (cli, identity) = self
             .env

@@ -1,0 +1,233 @@
+//! Commit exactly the catalogue the person inspected. A second snapshot
+//! explains a refusal but never becomes the basis for an automatic retry.
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+
+use super::{Cli, Defaults, Edit, Error, Field, Problem, Provider, Setup, profiles};
+use crate::experiment::escape::diagnostic;
+
+#[derive(Debug)]
+pub struct Difference {
+    pub setting: String,
+    pub edit: String,
+    pub disk: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("Settings changed on disk.")]
+    Conflict(Vec<Difference>),
+    #[error("Settings were not saved. {0}")]
+    Unavailable(#[from] Error),
+}
+
+pub struct Change {
+    candidate: Setup,
+    path: OsString,
+    programs: [Option<(String, String)>; 2],
+    blocker: Option<String>,
+    pub defaults: Defaults,
+    pub profiles: Vec<(String, String)>,
+    pub changes: Vec<String>,
+}
+
+impl fmt::Debug for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Change").finish_non_exhaustive()
+    }
+}
+
+impl Change {
+    pub(super) fn check(
+        candidate: Setup,
+        path: &OsStr,
+        edit: &Edit,
+        providers: &[Cli; 2],
+    ) -> Result<Self, Problem> {
+        let programs = resolved(&candidate, path);
+
+        for (cli, found) in providers.iter().zip(&programs) {
+            verify_program(cli, edit, found.as_ref())?;
+        }
+
+        Ok(Self {
+            blocker: candidate.blocker(path),
+            defaults: Defaults::effective(&candidate, path)
+                .map_err(|e| Problem::new(Field::Defaults, e))?,
+            profiles: profiles(&candidate),
+            changes: candidate.changes(),
+            programs,
+            path: path.into(),
+            candidate,
+        })
+    }
+
+    /// A new profile can repair either assignment, even if the other
+    /// assignment still prevents saving this preview.
+    pub fn blocker(&self) -> Option<&str> {
+        self.blocker.as_deref()
+    }
+
+    /// Setup still owns the write-time comparison, lock and atomic publish.
+    pub fn save(&self) -> Result<bool, SaveError> {
+        let result = if let Some(reason) = &self.blocker {
+            Err(Error::Invalid(reason.clone()))
+        } else if self.programs != resolved(&self.candidate, &self.path) {
+            Err(Error::Invalid(
+                "An installation changed. Check the executable again.".into(),
+            ))
+        } else if let Some(reason) = self.candidate.blocker(&self.path) {
+            Err(Error::Invalid(reason))
+        } else {
+            self.candidate.save()
+        };
+
+        result.map_err(|reason| refusal(&self.candidate, reason))
+    }
+}
+
+// Removing the first PATH hit cannot silently select a different file for
+// a bare command. Only a deliberate change can replace the displayed path.
+fn verify_program(cli: &Cli, edit: &Edit, found: Option<&(String, String)>) -> Result<(), Problem> {
+    let replacement = edit
+        .program
+        .as_ref()
+        .filter(|_| edit.provider == cli.provider);
+    let expected = replacement.or(cli.saved.as_ref().filter(|_| !cli.missing));
+
+    if expected.map(|p| &p.executable) != found.map(|(path, _)| path) {
+        return Err(Problem::new(
+            Field::Executable,
+            format!(
+                "{} installation changed. Reopen Settings or select it again.",
+                cli.provider.label()
+            ),
+        ));
+    }
+
+    if cli.provider == edit.provider
+        && let Some(probe) = &edit.probe
+        && found != Some(&probe.program)
+    {
+        return Err(Problem::new(
+            Field::Version,
+            "The executable changed. Read or enter its version again.",
+        ));
+    }
+
+    Ok(())
+}
+
+fn refusal(candidate: &Setup, reason: Error) -> SaveError {
+    let Some(home) = candidate.file().parent() else {
+        return reason.into();
+    };
+
+    match Setup::open(home) {
+        Ok(current) if !candidate.same_source(&current) => {
+            SaveError::Conflict(differences(candidate, &current))
+        }
+        Ok(_) => reason.into(),
+        Err(unreadable) => unreadable.into(),
+    }
+}
+
+fn resolved(setup: &Setup, path: &OsStr) -> [Option<(String, String)>; 2] {
+    Provider::ALL.map(|provider| {
+        let (program, identity) = setup.declared(provider.adapter())?.resolve(path)?;
+        Some((program.executable, identity))
+    })
+}
+
+fn differences(edit: &Setup, disk: &Setup) -> Vec<Difference> {
+    let mut rows = Vec::new();
+
+    let mut compare = |setting: &str, a: &str, b: &str| {
+        if a != b {
+            rows.push(Difference {
+                setting: setting.into(),
+                edit: a.into(),
+                disk: b.into(),
+            });
+        }
+    };
+
+    compare(
+        "Planner",
+        edit.planner().unwrap_or("Automatic"),
+        disk.planner().unwrap_or("Automatic"),
+    );
+    compare(
+        "Methodology reviewer",
+        edit.reviewer().unwrap_or("Follow planner"),
+        disk.reviewer().unwrap_or("Follow planner"),
+    );
+    compare(
+        "Time limit",
+        &format!("{} s", edit.seconds()),
+        &format!("{} s", disk.seconds()),
+    );
+    compare(
+        "Campaign worker",
+        edit.worker().unwrap_or("None"),
+        disk.worker().unwrap_or("None"),
+    );
+    compare(
+        "Active pool",
+        edit.active_pool().unwrap_or("None"),
+        disk.active_pool().unwrap_or("None"),
+    );
+
+    let local = catalogue(edit);
+    let current = catalogue(disk);
+
+    for key in local
+        .keys()
+        .chain(current.keys().filter(|key| !local.contains_key(*key)))
+    {
+        compare(
+            key,
+            local.get(key).map_or("None", String::as_str),
+            current.get(key).map_or("None", String::as_str),
+        );
+    }
+
+    if rows.is_empty() {
+        rows.push(Difference {
+            setting: "File contents".into(),
+            edit: "Based on the earlier file".into(),
+            disk: "Other settings, comments or formatting changed".into(),
+        });
+    }
+
+    rows
+}
+
+fn catalogue(setup: &Setup) -> BTreeMap<String, String> {
+    let mut entries = BTreeMap::new();
+
+    for provider in Provider::ALL {
+        if let Some(cli) = setup.declared(provider.adapter()) {
+            entries.insert(
+                format!("{} executable", provider.label()),
+                diagnostic(&cli.executable, 4096),
+            );
+            entries.insert(
+                format!("{} version", provider.label()),
+                cli.cli_version.clone(),
+            );
+        }
+    }
+
+    for name in setup.names() {
+        entries.insert(format!("Agent {name}"), setup.describe(&name));
+    }
+
+    for (name, pool) in setup.pools() {
+        entries.insert(format!("Pool {name}"), pool.describe());
+    }
+
+    entries
+}

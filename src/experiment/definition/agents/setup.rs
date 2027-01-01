@@ -61,6 +61,18 @@ impl Setup {
         self.original.exists()
     }
 
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.original.digest() == other.original.digest()
+    }
+
+    pub fn declared(&self, provider: Provider) -> Option<&Installation> {
+        self.after.providers.get(&provider)
+    }
+
+    pub fn worker(&self) -> Option<&str> {
+        self.after.campaign_worker()
+    }
+
     /// Every registered CLI on PATH, grouped by provider in search order.
     pub fn discover(path: &OsStr) -> Result<Vec<(Provider, String)>, Error> {
         process::search_dirs(path)?;
@@ -360,7 +372,7 @@ impl Setup {
             .map(|e| e.to_string())
     }
 
-    fn preferences(&self) -> Preferences {
+    pub fn preferences(&self) -> Preferences {
         Preferences::over(self.original.clone(), self.after.clone())
     }
 

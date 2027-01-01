@@ -3,9 +3,49 @@
 QUESTION = "Can Sweep poll every 10 or 25 µs instead of 50 µs and use less CPU without slowing down scans?"
 
 
+def observe_launch():
+    """Count even a bad command before parsing any planning input."""
+    import os
+    import sys
+    import time
+    from pathlib import Path
+
+    program = Path(__file__).resolve()
+    home = program.parents[1] / "double"
+    version = sys.argv[1:] == ["--version"]
+    with (home / "launches").open("a") as log:
+        login = sys.argv[-3:] == ["auth", "status", "--json"]
+        kind = "version" if version else "login" if login else "call"
+        print(kind, program.parent.name, program.name, os.getpid(), file=log)
+    if not version:
+        return
+
+    assert sys.stdin.buffer.read() == b""
+    assert not {"THO_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"} & os.environ.keys()
+    assert Path.cwd().samefile(os.environ["HOME"])
+    mode = home / "probe"
+    behavior = mode.read_text().strip() if mode.exists() else "ok"
+    if behavior == "slow":
+        time.sleep(10)
+    if behavior == "fail":
+        print("PRIVATE_DIAGNOSTIC", file=sys.stderr)
+        sys.exit(1)
+    if behavior == "large":
+        print("x" * 70000)
+    elif program.name == "claude":
+        print("2.1.353 (Claude Code)")
+    else:
+        print("codex-cli 0.179.0")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    observe_launch()
+
+
 def poll_answer(request):
     # The shared double supplies the isolated home, CLI checks and call ledger.
-    home = Path(os.environ["CODEX_HOME"])
+    home = Path(os.environ.get("CODEX_HOME") or os.environ["CLAUDE_CONFIG_DIR"])
     role = request["role"]
     assert role in ("propose", "methodology") and not request.get("excerpts")
     assert "inventory" not in request
