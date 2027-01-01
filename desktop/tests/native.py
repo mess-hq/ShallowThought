@@ -13,8 +13,8 @@ from first_run import configure_first, keyboard_setup, write_first
 from ledger import bookmark, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
 from repairs import pending_reviewer, pin_bare_command, repair_installations, replacement_during_save
-from settings import (conflict, installations, newer_edit, repair_reviewer, replaced_after_probe,
-                      save_failure, scroll_and_focus)
+from settings import (admitted_call, conflict, installations, newer_edit, repair_reviewer,
+                      replaced_after_probe, save_failure, scroll_and_focus)
 from window import BINARY, Window
 
 
@@ -489,6 +489,7 @@ if __name__ == "__main__":
     pending_reviewer()
     repair_installations()
     replacement_during_save()
+    admitted_call()
     newer_edit()
     scroll_and_focus()
     journey(folder, options.show)

@@ -48,7 +48,7 @@ def verify_disclosure(lab, shown):
 
 def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol",
            planner="offline-planner", profiles=("offline-planner", "offline-reviewer"),
-           provider="codex"):
+           provider="codex", skipped=None):
     assert lab.launched() == count
     assert len([item for item in lab.launches() if item.startswith("call ")]) == count
     assert not (lab.login / "double-error").exists()
@@ -72,13 +72,17 @@ def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol"
     assert prompt == attempt["request"] and prompt["brief"] == inputs["brief"]
     assert prompt["role"] == "propose" and "inventory" not in prompt and "excerpts" not in prompt
     events = rows(lab.db, "SELECT proposal,body,sha256 FROM review_events ORDER BY number")
-    if count == 1:
+    if count == 1 and skipped is None:
         assert not events
         return identity
     assert attempt["completion"]["validation"] == "proposal"
     for parent, raw, digest in events:
         assert parent == identity and sha(raw) == digest
         assert json.loads(raw)["stamp"]["source"]["record_sha256"] == checksum
+    if skipped is not None:
+        assert count == 1 and len(events) == 1
+        assert json.loads(events[0][1])["entry"] == {"skipped": skipped}
+        return identity
     first, last = [json.loads(raw) for _, raw, _ in events]
     intent = first["entry"]["intent"]
     assert intent["parent"] == identity and intent["grant"] == record["grant"]

@@ -119,6 +119,11 @@ Closing the window after admission leaves the owner running. Reopening reads
 the same journal even without the profile or provider executable. An
 unconfirmed delivery never triggers a retry.
 
+Saving settings cannot redirect a call already in progress. The owner
+checks the settings again before admitting the conditional review. If they
+have changed, the plan stays readable and **Review unavailable** explains
+the skipped call. A review already under way keeps its original recipient.
+
 The window may still be waiting for the owner's decision when the deadline
 passes. A review accepted just before expiry can appear in the journal
 afterward. Checking for that record never extends the deadline or authorizes
@@ -157,16 +162,18 @@ records across setup, cancellation, explicit probes and conflicts.
 They also replace the executable between reading its version, editing the
 model and saving, including while publication waits for a lock. They repair
 one automatic planner, two moved or undeclared installations for pinned
-roles and a missing reviewer.
-The Claude fixture checks login with empty input only after Start.
+roles and a missing reviewer. The Claude fixture checks login with empty
+input only after Start.
 
 The native exercise compares the expanded disclosure with both providers'
 observed inputs and schema digests. It counts the grant, proposal, review,
 calls and experiment rows. It checks focus, selection, scrolling, blocked
 saves, stale settings, concurrent edits, owner handoff, reconnect, a blocking
-critique, a failed review and owner loss. It also opens a second window
-during submission and verifies that it recognizes a definitive refusal
-without starting anything. All provider processes are doubles.
+critique, a failed review and owner loss. It changes the reviewer while
+each call is in progress and reopens the resulting history offline.
+It also opens a second window during submission and verifies that it
+recognizes a definitive refusal without starting anything. All provider
+processes are doubles.
 Only test setup and teardown use administrative commands from `tho`.
 
 On Linux, build from the root with the platform development libraries

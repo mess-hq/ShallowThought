@@ -6,7 +6,7 @@ import time
 from contextlib import closing
 
 from first_run import SOL, configure, draft, file_state, returned, select, settings
-from ledger import no_start, rows
+from ledger import no_start, rows, verify, verify_disclosure
 from offline import QUESTION, offline, until
 from window import Window
 
@@ -225,6 +225,54 @@ def repair_reviewer():
             assert "# pinned" in lab.config.read_text() and not lab.launches()
             returned(w, before)
     print("The new profile could repair a missing pinned reviewer before the first save.")
+
+
+def admitted_call():
+    # The two calls share one grant but have distinct admission points.
+    for held, phase, outcome, count in (
+        ("propose", "Planning in progress", "Review unavailable", 1),
+        ("methodology", "Review in progress", "Method reviewed", 2),
+    ):
+        with offline() as lab:
+            lab.hold(held)
+            with Window(lab) as w:
+                w.type(QUESTION)
+                w.ready()
+                w.send("click id:inspect")
+                shown = w.disclosure()
+                w.send("click id:start")
+                w.phase(phase)
+                lab.ready(held)
+                marker = lab.home / "daemon.identity"
+                owner = marker.read_bytes()
+                w.settings()
+                w.send("click id:defaults")
+                w.send("click id:reviewer")
+                w.send("click id:review-option-0")
+                w.leave()
+                assert "methodology_reviewer" not in settings(lab)["roles"]
+                assert len(lab.launches()) == count and not w.element("start")
+                w.close()
+            with Window(lab) as w:
+                w.phase(phase)
+                assert marker.read_bytes() == owner
+                lab.release(held)
+                w.phase(outcome)
+                w.close()
+            lab.stop()
+            with Window(lab) as w:
+                w.phase(outcome)
+                assert w.find('label:"First test"')["visible"] and not w.element("start")
+                if held == "propose":
+                    assert "previewed operator settings" in w.element("explanation")["label"]
+                    assert verify(lab, 1, skipped="settings") == shown["Request ID"]
+                    sent = (lab.login / "1.stdin").read_bytes()
+                    assert sent == shown["Exact planner input"].encode()
+                else:
+                    verify(lab, 2)
+                    verify_disclosure(lab, shown)
+                assert len(lab.launches()) == count and not lab.socket.exists()
+    print("Changing defaults preserved the plan and skipped only the review not yet admitted.")
 
 
 def newer_edit():
