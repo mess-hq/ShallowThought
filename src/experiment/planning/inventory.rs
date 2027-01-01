@@ -1,7 +1,10 @@
-//! The only project reader. A user chooses the original directory or the
-//! brief alone. A model can name an ID, never a path or a new byte range.
+//! Project files enter planning through discovery or explicit selection.
+//! A model can name an ID, never a path or a new byte range.
 
+mod root;
 mod walk;
+
+pub(super) use root::Root;
 
 use std::path::Path;
 
@@ -16,8 +19,8 @@ const MAX_FILE: usize = 64 * 1024;
 const MAX_READ: usize = 2 * 1024 * 1024;
 const MAX_TOTAL: usize = 96 * 1024;
 const MAX_PATH: usize = 240;
-const MAX_LINES: usize = 160;
-const MAX_EXCERPT: usize = 6 * 1024;
+pub(super) const MAX_LINES: usize = 160;
+pub(super) const MAX_EXCERPT: usize = 6 * 1024;
 pub(super) const MAX_SELECTED: usize = 8;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,11 +46,7 @@ impl Source {
 
     // What may be disclosed today. Checked when a request is admitted.
     fn admissible(&self) -> bool {
-        self.last <= MAX_LINES
-            && self.path.len() <= MAX_PATH
-            && self.path.split('/').count() <= MAX_DEPTH + 1
-            && self.path.split('/').all(allowed_name)
-            && text_file(&self.path)
+        self.last <= MAX_LINES && admissible_path(&self.path)
     }
 }
 
@@ -85,7 +84,7 @@ impl Eligible {
 
 /// The private manifest survives selection. The first call sees only the
 /// source labels. Neither call receives a hash of unselected content.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Inventory {
     pub inspected: bool,
@@ -188,25 +187,29 @@ impl Frozen {
             return false;
         }
 
-        let text = &text[..end];
+        self.inventory.shortened += usize::from(end != raw.len());
+        self.push(path, &text[..end]);
+        true
+    }
+
+    /// Assign labels only after the caller has selected the entire range.
+    pub(super) fn push(&mut self, path: String, text: &str) {
         let source = Source {
             id: identifier(self.excerpts.len()),
             path,
             first: 1,
             last: text.lines().count(),
         };
-        self.inventory.shortened += usize::from(end != raw.len());
         self.inventory.entries.push(Eligible {
             source: source.clone(),
-            bytes: end,
+            bytes: text.len(),
             sha256: digest(text.as_bytes()),
         });
         self.excerpts.push(Excerpt {
             source,
             text: text.to_owned(),
         });
-        self.bytes += end;
-        true
+        self.bytes += text.len();
     }
 }
 
@@ -214,7 +217,7 @@ fn identifier(index: usize) -> String {
     format!("s{:03}", index + 1)
 }
 
-fn plain(text: &str) -> bool {
+pub(super) fn plain(text: &str) -> bool {
     !text.is_empty()
         && text
             .chars()
@@ -247,6 +250,13 @@ fn sensitive_directory(name: &std::ffi::OsStr) -> bool {
             | "node_modules"
             | "__pycache__"
     )
+}
+
+pub(super) fn admissible_path(path: &str) -> bool {
+    path.len() <= MAX_PATH
+        && path.split('/').count() <= MAX_DEPTH + 1
+        && path.split('/').all(allowed_name)
+        && text_file(path)
 }
 
 fn allowed_name(name: &str) -> bool {

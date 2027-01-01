@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Error, GRANT, Grant, Inputs, ORIGINAL_GRANT, Submission, author_calls,
+    ATTACHED_GRANT, Error, GRANT, Grant, Inputs, ORIGINAL_GRANT, Submission, author_calls,
     contract::{self, Answer, Request, Role, Validation},
     digest, hash, invalid,
     inventory::Excerpt,
@@ -45,7 +45,7 @@ pub(super) struct Record {
 impl Record {
     pub fn new(job: &Submission, owner: &str, build: &str, now: u64) -> Self {
         Self {
-            version: 2,
+            version: job.inputs.record_version(),
             inputs: job.inputs.clone(),
             grant: job.grant.clone(),
             owner: owner.into(),
@@ -193,8 +193,9 @@ impl Record {
     pub fn verify(&self) -> Result<(), Error> {
         let grant = match self.version {
             1 => ORIGINAL_GRANT,
-            2 if self.inputs.profile.is_empty() => return Err(super::settings::unbound()),
+            2 | 3 if self.inputs.profile.is_empty() => return Err(super::settings::unbound()),
             2 => GRANT,
+            3 => ATTACHED_GRANT,
             _ => return Err(unsupported()),
         };
 

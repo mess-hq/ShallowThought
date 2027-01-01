@@ -1025,7 +1025,7 @@ methodology_reviewer = "fable"
 
 | Field | Rule |
 | --- | --- |
-| `version` | Required. Use `1`. |
+| `version` | Use `1` for terminal copies. The Rust library also reads [version 2](#explicit-attachments-in-version-2). |
 | `kind` | Required. Use `"question"`. |
 | `question` | Required. At most 4,096 bytes after trimming spaces at each end. |
 | `context` | Optional. The same limit. Blank means none. |
@@ -1036,6 +1036,91 @@ methodology_reviewer = "fable"
 
 Unknown or repeated fields are errors. The file can be at most 64 KiB. It is
 not a campaign, so `tho plan` and `tho run` do not accept it yet.
+
+### Explicit attachments in version 2
+
+The [portable example](../examples/question-attachments/question.toml)
+uses the same question, context, review preference and agent rules as v1.
+Set `version = 2` and add one `[[attachments]]` table per file. Each table
+requires a relative `path` and a `purpose` from the table below. An optional
+`description` is local, printable, nonblank text of at most 256 UTF-8 bytes.
+Unknown fields, repeated keys and recipient overrides fail. Version 1
+rejects even an empty attachment list. Both versions allow a file-free
+question.
+
+Only the shared [Rust library](../src/experiment/planning/questions/mod.rs)
+supports v2 today. The terminal's `/open` and exports still use v1. Desktop
+Start still accepts only standalone questions. This format adds no command,
+project browser, access permission, evaluator or experiment.
+
+| Purpose | During this planning request |
+| --- | --- |
+| `planning` | The planner first sees the brief and just the eligible IDs, names and line ranges. It can select any subset, including none. A fresh planner call receives the brief and the full text of exactly those files. A valid proposal permits one methodology review of the brief, plan and same selection. |
+| `experiment` | The private journal retains the file for a future, separately authorized use. No agent receives its name, description, digest or bytes. |
+| `evaluation` | Trusted local inspection only. No agent receives even a label. Nothing installs or runs the check. |
+
+With no planning files, the selector is skipped. None of the files are
+placed in provider workspaces. These rules govern what Shallow Thought
+supplies. A trusted local CLI and account are still required. Inspect the
+brief and notes for information you do not want the named providers to see.
+
+**Limits.** Select up to eight nonempty, regular UTF-8 text files, each at
+most 6 KiB and together at most 16 KiB. Planning text must fit in 160 lines.
+Tabs, CR and LF are preserved. Other control characters and private key
+headers are refused. No excerpt is shortened. Use slash-separated paths
+of at most 240 bytes and six subdirectories with ASCII letters, digits,
+`_`, `-` and `.` in each component. No leading or trailing dots, empty
+components, traversal, case-insensitive duplicates, patterns, URLs,
+symbolic links or hard links. The existing [name and text format
+filters](../src/experiment/planning/inventory.rs) and private directory
+checks apply. The document cannot attach itself. Nothing walks the tree.
+The preview budgets 128 KiB for the serialized submission including JSON
+escaping, profiles and search path, within the 256 KiB service frame.
+The owner checks the submission and the 1 MiB journal limit before committing.
+
+**For GPUI.4 and CLI.2.** Use `shallowthought::experiment::questions`.
+`Question::open(path)` pins the document's parent. For an editor use
+`Question::new(directory, question, context, review_required, attachments)`
+with typed `Attachment` values. Both use `preview()` to save a new editable
+brief in the private home, resolve the configured agents and freeze only
+the declared files. A cancelled or failed preview can leave that draft.
+It creates no accepted proposal and grants no call.
+
+Show `offer.disclosure()` locally, including the canonical v1 brief, agents,
+call and time limits, `snapshot.manifest()` and `eligible()` ranges and text.
+The manifest sorts by path and binds each purpose, description, size,
+SHA-256 and recipient profile. Relocation and declaration order do not
+change its digest. The separate `planning-v3` grant covers the entire
+snapshot, proposal ID, draft revision, source inventory, operator settings
+and both launches. Discard an edited offer and preview again. Only after
+consent call `offer.submit(reviewed_id, cancel)` from a client that hosts
+the existing owner. A file replaced after preview cannot change those
+frozen bytes. Never retry an unconfirmed submission automatically.
+
+**Offline verification.** The accepted v3 proposal in `drafts.sqlite3`
+contains every attachment, including notes the selector omitted.
+`questions::verify(proposal_id)` checks the record, grant binding, manifest,
+digests and planning selection locally. Use `snapshot.text(path)` to inspect
+the retained bytes. A file-free record yields `None`. Missing or damaged
+evidence fails without reopening a source. Checksums detect damage but
+cannot authenticate a rewritten database.
+
+Run the synthetic demonstration from the repository root with the pinned
+toolchain and cached locked crates.
+
+```sh
+cargo test --offline --locked --lib planning::questions::tests::offline_attachments -- --nocapture
+cargo test --offline --locked --lib planning::questions
+```
+
+The first command uses disposable homes and a scripted executable. It
+compares the portable and typed previews, replaces the note, rejects stale
+submissions, checks each captured request and workspace, and repeats with
+an empty selection. After stopping the owner and removing the project,
+operator settings and executable, a fresh process verifies all three files
+and rejects damaged database copies. Each run uses three synthetic calls
+and starts zero experiments. The second command also checks parsing, file
+types, names, links and byte limits.
 
 ## Open a copy
 

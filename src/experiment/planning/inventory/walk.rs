@@ -4,43 +4,24 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path};
+use std::path::Path;
 
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, openat, statat};
 
 use super::{
     Frozen, MAX_DEPTH, MAX_FILE, MAX_FILES, MAX_PATH, MAX_READ, MAX_VISITS, allowed_name, text_file,
 };
 
-const READ: OFlags = OFlags::RDONLY
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::NONBLOCK)
-    .union(OFlags::CLOEXEC);
+use super::root::{READ, Root};
 
 struct Walk<'a> {
-    private: Vec<(u64, u64)>,
+    root: &'a Root,
     visited: usize,
     read: usize,
     frozen: &'a mut Frozen,
 }
 
 impl Walk<'_> {
-    fn directory(&self, parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
-        let dir = File::from(openat(
-            parent,
-            name,
-            READ | OFlags::DIRECTORY,
-            Mode::empty(),
-        )?);
-        let meta = dir.metadata()?;
-
-        if self.private.contains(&(meta.dev(), meta.ino())) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-
-        Ok(dir)
-    }
-
     fn visit(&mut self, dir: &File, prefix: &str, depth: usize) -> io::Result<()> {
         let mut names = Vec::new();
 
@@ -89,7 +70,7 @@ impl Walk<'_> {
 
         match FileType::from_raw_mode(info.st_mode) {
             FileType::Directory if depth < MAX_DEPTH => {
-                let child = self.directory(dir, name.as_ref())?;
+                let child = self.root.directory(dir, name.as_ref())?;
                 self.visit(&child, &format!("{path}/"), depth + 1)?;
                 Ok(true)
             }
@@ -119,44 +100,12 @@ pub(super) fn scan(
     private: &[&Path],
     frozen: &mut Frozen,
 ) -> io::Result<()> {
-    let mut walk = Walk {
-        private: Vec::new(),
+    let root = Root::open(root, expected, private)?;
+    Walk {
+        root: &root,
         visited: 0,
         read: 0,
         frozen,
-    };
-
-    for path in private {
-        match path.metadata() {
-            Ok(m) => walk.private.push((m.dev(), m.ino())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
     }
-
-    if !root.is_absolute() || root.parent().is_none() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-
-    let mut dir = File::from(open("/", READ | OFlags::DIRECTORY, Mode::empty())?);
-
-    for component in root.components().skip(1) {
-        let Component::Normal(name) = component else {
-            return Err(io::ErrorKind::InvalidInput.into());
-        };
-
-        if super::sensitive_directory(name) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-
-        dir = walk.directory(&dir, name)?;
-    }
-
-    let identity = crate::experiment::session::drafts::directory_id(&dir.metadata()?);
-
-    if expected.is_some_and(|original| original != identity) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-
-    walk.visit(&dir, "", 0)
+    .visit(&root.dir, "", 0)
 }
