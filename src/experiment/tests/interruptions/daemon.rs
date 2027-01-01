@@ -823,6 +823,39 @@ fn idle_waits_for_dispatch_evaluation_and_cleanup_but_not_health_or_partial_requ
 }
 
 #[test]
+fn idle_observer_grace_ends_after_the_last_watch_request() {
+    use serde_json::json;
+
+    let f = fixture();
+    let mut daemon = f.configured("", &[SHORT_IDLE]);
+    let ready = exchange(&f, json!({"instance": "", "request": "hello"}));
+
+    // A protocol 22 watch renews a lease without a persistent connection.
+    let refresh = || {
+        let response = exchange(
+            &f,
+            json!({
+                "instance": ready["Ready"]["instance"],
+                "request": {"list": {"limit": 5, "before": null, "watch": true}}
+            }),
+        );
+        assert_eq!(response["List"]["entries"], json!([]));
+    };
+
+    for _ in 0..2 {
+        refresh();
+        beyond_idle(&mut daemon);
+    }
+
+    let start = Instant::now();
+    refresh();
+    daemon.exited();
+    // The final grace period (1500 ms) precedes the configured idle timeout.
+    assert!(start.elapsed() >= Duration::from_millis(3300));
+    f.calls(&[]);
+}
+
+#[test]
 fn idle_observer_disappears_without_sending_a_goodbye() {
     let f = fixture();
     let mut daemon = f.configured("", &[SHORT_IDLE]);
@@ -937,18 +970,20 @@ fn idle_retirement_and_admission_converge_on_one_successor() {
 }
 
 fn advertised_protocol(f: &Fixture) -> u64 {
+    let reply = exchange(f, serde_json::json!({"instance": "", "request": "hello"}));
+    reply["Ready"]["protocol"].as_u64().unwrap()
+}
+
+fn exchange(f: &Fixture, message: serde_json::Value) -> serde_json::Value {
     let mut socket =
         std::os::unix::net::UnixStream::connect(f.root.path().join(".tho/daemon.sock")).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    socket
-        .write_all(b"{\"instance\":\"\",\"request\":\"hello\"}\n")
-        .unwrap();
+    writeln!(socket, "{message}").unwrap();
     let mut line = String::new();
     BufReader::new(socket).read_line(&mut line).unwrap();
-    let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
-    reply["Ready"]["protocol"].as_u64().unwrap()
+    serde_json::from_str(&line).unwrap()
 }
 
 #[test]
