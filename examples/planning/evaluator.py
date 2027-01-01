@@ -9,7 +9,7 @@ from pathlib import Path
 import methodology
 from evaluator_evidence import check_draft, check_history, check_inspection, generic
 from review import canonical, events, save
-from terminal import Lab, code, sha, until
+from fixture import Lab, sha, until
 
 # None of these may start because of a draft. Each stand-in records its use.
 FORBIDDEN = ("go", "gofmt", "goimports", "sh", "bash", "zsh")
@@ -43,7 +43,7 @@ def inert(lab, correction=None):
 
 def ask(window, version=None):
     """The preview names every identity that the grant will bind."""
-    prompt = window.enter("prepare", "to allow this one call")
+    prompt = window.call("prepare")
     for marker in (
         "Author        ", "Will send     ", "Not sent      ", "Maximum       1 model call · ",
         "no experiments", "Design        Plan SHA-256 ", "Assessment    review-",
@@ -61,7 +61,9 @@ def ask(window, version=None):
 
 
 def start(window, prompt):
-    return window.enter(code(prompt), "Evaluator requested")
+    receipt = window.commit(prompt)
+    assert receipt.startswith("prepare-"), receipt
+    return receipt
 
 
 def preparations(lab, proposal):
@@ -102,7 +104,7 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     # Approval was free and local. Only a separate grant reaches the author.
     lab.install()
     lab.profiles(planner, reviewer)
-    window = lab.open(lab.empty, ("--review", proposal))
+    window = lab.open(lab.empty, review=True, saved=proposal)
     prompt = ask(window, 2)
     decision = approval["entry"]["decision"]
     for marker in (
@@ -112,11 +114,11 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
         decision["action"]["approve"]["assessment"]["sha256"],
     ):
         assert marker in prompt, marker
-    exact = window.enter("i", "Response schema · SHA-256")
-    assert "Duration::from_micros(50)" in exact and code(exact) != code(prompt)
+    exact = window.inspect("Response schema · SHA-256")
+    assert "Duration::from_micros(50)" in exact and exact.handle != prompt.handle
     assert (len(lab.calls()), len(lab.checks())) == (planned, checks)
 
-    # Close the terminal while the author is still working.
+    # Disconnect the client while the author is still working.
     lab.mode("block-evaluator")
     start(window, exact)
     until(lambda: (lab.login / f"{planned + 1}.process").exists())
@@ -149,11 +151,11 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     for cli in ("codex", "claude"):
         (lab.bin / cli).unlink()
     before = lab.database.read_bytes()
-    back = lab.open(lab.empty, ("--review", proposal))
+    back = lab.open(lab.empty, review=True, saved=proposal)
     assert "An evaluator draft exists as text. Its behavior is unchecked." in back.transcript
-    view = back.enter("evaluator", f"Draft 1 · {UNCHECKED}")
+    view = back.view("evaluator", f"Draft 1 · {UNCHECKED}")
     assert "evaluator checks" in view
-    checks_view = back.enter("evaluator checks", "17 synthetic cases match this plan")
+    checks_view = back.view("checks", "17 synthetic cases match this plan")
     for marker in (
         "Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold",
         "1 build and up to 17 trials · fresh processes · separate grant",
@@ -168,8 +170,7 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
     for hidden in ("256", "did not bind", "package main", "tree-failed-then-ok",
                    "last_row_wins", "plan.comparisons", answer["checks"], answer["can_answer"]):
         assert hidden not in checks_view, hidden
-    back.enter("qualify", "Use a verb from the menu")
-    blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+    blocked = back.call("qualification", "No grant · 0 starts", error=True)
     assert "Type assign checks" in blocked and "allow this one qualification" not in blocked
     for marker in (
         "nobody has checked these claims", "Whether user-space samples can tell polling from construction",
@@ -177,16 +178,17 @@ def exercise(lab, planner="codex-sol", reviewer="claude-fable"):
         "A separate grant, a budget and these permissions", "Obtain separate approval and a budget",
     ):
         assert marker in view, marker
-    source = back.enter("evaluator source", record["draft"]["source_sha256"])
+    source = back.view("source", record["draft"]["source_sha256"])
     assert shown_source(source) == answer["source"]
-    references = back.enter("evaluator refs", "Author points to source lines")
+    references = back.view("references", "Author points to source lines")
     assert "It does not show that the lines do so." in references
-    history = back.enter("evaluator history", record["draft"]["submission_sha256"])
+    history = back.view("preparations", record["draft"]["submission_sha256"])
     assert "Potentially billed 1" in history
     check_history(history, record)
-    details = back.enter("evaluator 1 history", "Response schema · SHA-256")
+    details = back.view("preparations", "Response schema · SHA-256", number=1)
     check_inspection(details, (lab.login / "6.stdin").read_bytes(), (lab.login / "6.schema-bytes").read_bytes())
-    assert "No request sent" in back.enter("prepare", "already has a draft")
+    back.call("prepare", "already has an evaluator draft", error=True)
+    assert back.pending is None
     back.close()
     assert lab.database.read_bytes() == before
     assert not (lab.home / "daemon.sock").exists()

@@ -196,6 +196,7 @@ fn worker() {
             panic!("owner should have died");
         }
         "supervisor" => return supervise_orphan(),
+        "planning" => return crate::experiment::session::fixture::drive(),
         "desktop" => return daemon::desktop::client(),
         "cli" => return cli_worker(),
         _ => {}

@@ -32,7 +32,6 @@ researcher, planner, reviewer and author are scripted. Fresh codes,
 identifiers and digests are left out here.
 
 ```text
-› prepare
 Evaluator preparation 1 for approved plan v2
 Decision · Check only whether user-space samples distinguish polling from construction.
 Author        codex-sol · Codex · gpt-6.2-sol · cost rating unknown
@@ -41,9 +40,6 @@ Interface     Sweep #92 v1 contract and guide · 13 required checks · quantitie
 Not sent      Private notes, discussion, other agents' answers, the rest of the critique, unselected files, the checkout, control cases or answers
 Maximum       1 model call · 300 s · no experiments
 Returns       One Go source file as text. Nothing compiles or runs it.
-[I] Inspect exact inputs   agents · change assignments   [Enter] Cancel
-› i
-Evaluator requested. You can close this terminal. Type L or evaluator to check.
 ```
 
 Inspection shows the exact stdin and response schema. The researcher
@@ -52,7 +48,6 @@ reply, then stops. The driver removes the settings and both executables.
 The checkout was already gone. Reopening by proposal ID needs none of them.
 
 ```text
-› evaluator
 Draft 1 · Behavior unchecked · Nothing has run against the project
 Proposed by the author · nobody has checked these claims
 Checks
@@ -71,7 +66,6 @@ Still open · unknowns
 Before use    Independent checks and your requested evaluator review
 Before run    A separate grant, a budget and these permissions
   │ Obtain separate approval and a budget before collecting user-space profiles.
-› evaluator checks
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
 Controls     17 synthetic cases match this plan.
@@ -95,15 +89,12 @@ SHA-256. `evaluator refs` puts each approved text beside the lines or the
 duty that the author assigns to it.
 
 ```text
-› evaluator refs
 plan.comparisons[1].correctness · approved text
   │ Require equal allocated bytes and successful scans. Verify identity and automount checks remain enabled.
   Author points to source lines 63–64
 A reference shows where the author claims to handle a text. It does not show that the lines do so.
-› evaluator history
 Author request v2 · Reply received · counted draft
 Recorded interface · Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
-› evaluator 1 history
 ```
 
 ## Assign the cases
@@ -135,7 +126,6 @@ second approval. The [full screen](../../../docs/questions.md#assign-reviewed-ch
 also shows the earlier possible author charge and requested review.
 
 ```console
-› assign checks
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Assigned     17 synthetic cases · reviewed catalog v1 · this submission
 Reply size   Allow 1,983 bytes of stdout per trial for compact JSON with a final newline.

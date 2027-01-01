@@ -26,9 +26,7 @@ fn inspection_only_directories_do_not_offer_or_consume_consent() {
     let before = lab.saved();
     let preview = || Preview::check(&root, &review, installed);
     let screen = preview().unwrap();
-    let consent = session::scripted_qualification(&root, screen, &["4824821"])
-        .0
-        .unwrap();
+    let consent = screen.confirm();
     let b = consent.record.terms.boundary.as_ref().unwrap();
 
     for path in [&directory, &root] {

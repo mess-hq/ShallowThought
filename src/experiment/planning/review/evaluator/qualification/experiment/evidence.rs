@@ -4,7 +4,7 @@
 mod display;
 mod replay;
 
-pub(super) use display::read;
+pub(super) use display::{inspect, read};
 
 use super::*;
 use crate::experiment::{execution::Record, process::Capture};

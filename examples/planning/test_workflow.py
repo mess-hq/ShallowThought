@@ -1,4 +1,4 @@
-"""Offline acceptance checks using real terminal sessions and private sockets."""
+"""Offline acceptance checks using typed library operations and private sockets."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from terminal import CONTEXT, HERE, QUESTION, URL, Lab, code, draft_id, sha, until
+from fixture import CONTEXT, HERE, QUESTION, URL, Lab, sha, until
 from walkthrough import exercise, projection
 
 BINARY = Path("target/debug/tho")
@@ -32,31 +32,28 @@ class Workflow(unittest.TestCase):
         lab = self.lab
         lab.config.unlink()
         window = lab.open()
-        draft = window.draft()
-        window.enter("g", "Original directory")
-        window.enter("d", "No planning agent yet")
-        window.enter("", "Planning cancelled")
+        draft = window.create(QUESTION)
+        self.assertIn("No planning agent yet", window.preview(error=True))
         self.assertFalse(lab.config.exists())
         lab.config.write_text('version=1\nworker="scripted-ordered"\n')
-        window.enter("g")
-        window.enter("b", "No planning agent can start here")
-        window.enter("", "Planning cancelled")
+        self.assertIn("No planning agent can start here", window.preview(inventory=False, error=True))
         lab.configure()
-        for answer in ("", "y", "wrong"):
-            window.preview()
-            window.enter(answer, "Planning cancelled")
+        discarded = window.preview()
+        window.discard()
+        window.commit(discarded, "stale or consumed", error=True)
         old = window.preview()
-        new = window.enter("i", "Inspect exact eligible")
-        self.assertNotEqual(code(old), code(new))
-        window.enter(code(old), "Planning cancelled")
+        new = window.inspect("Eligible material")
+        self.assertNotEqual(old.handle, new.handle)
+        window.commit(old, "stale or consumed", error=True)
         self.assertFalse((lab.home / "daemon.sock").exists())
         exposed = window.preview()
         lab.configure(15)
-        window.enter(code(exposed), "settings or preview changed")
+        window.commit(exposed, "settings or preview changed", error=True)
         window.close()
         back = lab.open()
-        back.enter(draft, "No research has started")
-        back.preview("b")
+        back.load(draft)
+        self.assertIn("No planning request recorded", lab.history(draft))
+        back.preview(inventory=False)
         os.kill(back.child.pid, signal.SIGINT)
         back.child.wait(timeout=10)
         self.assertEqual(lab.calls(), [])
@@ -64,19 +61,19 @@ class Workflow(unittest.TestCase):
     def test_stale_revision_and_duplicate_authorization(self):
         lab = self.lab
         a = lab.open()
-        draft = a.draft()
+        draft = a.create(QUESTION)
         b = lab.open()
-        b.enter(draft)
+        b.load(draft)
         old = a.preview()
-        b.enter("r")
-        a.enter(code(old), "[L] Load newer version")
+        b.save_edit("toggle_review")
+        a.commit(old, "changed", error=True)
         self.assertEqual(lab.calls(), [])
-        a.enter("l", "Requested before experiments")
+        a.reload("requested before experiments")
         first, second = a.preview(), b.preview()
         lab.mode("block-select")
         a.grant(first)
         until(lambda: (lab.login / "1.schema").exists())
-        b.enter(code(second), "holds the execution slot")
+        b.commit(second, "holds the execution slot", error=True)
         self.assertNotEqual(lab.daemon("stop").returncode, 0)
         self.assertEqual(len(lab.calls()), 1)
         (lab.login / "release").touch()
@@ -99,11 +96,10 @@ class Workflow(unittest.TestCase):
         source = root / "moved" / "coordinator.rs"
         (root / "src" / "coordinator.rs").rename(source)
         window = lab.open()
-        draft = window.draft()
-        window.enter("c")
-        window.enter(CONTEXT)
+        draft = window.create(QUESTION)
+        window.save_edit({"add": CONTEXT})
         window.preview()
-        inspect = window.enter("i", "UNSELECTED_UNRELATED")
+        inspect = window.inspect("UNSELECTED_UNRELATED")
         self.assertNotIn("OUTSIDE_DO_NOT_SHARE", inspect)
         self.assertIn("UNSELECTED_README_BODY", inspect)
         self.assertIn("moved/coordinator.rs", inspect)
@@ -126,7 +122,7 @@ class Workflow(unittest.TestCase):
         selected = {s["source"]["path"]: s["text"] for s in second["excerpts"]}
         self.assertEqual(selected["moved/coordinator.rs"], original)
         self.assertNotIn("unrelated.txt", selected)
-        text = window.enter("v", "Paired CPU medians are unknown")
+        text = window.request("Paired CPU medians are unknown")
         for absent in ("+102.30", "-31.55", "OUTSIDE_DO_NOT_SHARE", "UNSELECTED_UNRELATED"):
             self.assertNotIn(absent, text)
         self.assertNotIn(b"UNSELECTED_UNRELATED", lab.database.read_bytes())
@@ -138,7 +134,7 @@ class Workflow(unittest.TestCase):
         (lab.project / "README.md").write_text(note)
         (lab.base / "outside.txt").write_text("OUTSIDE_DO_NOT_SHARE")
         window = lab.open()
-        draft = window.draft()
+        draft = window.create(QUESTION)
         window.grant(window.preview())
         record = lab.settled(draft)
         lab.check_wire(record)
@@ -149,25 +145,24 @@ class Workflow(unittest.TestCase):
         done = record["attempts"][-1]["completion"]
         self.assertIn("../outside.txt", done["message"]["Ok"])
         self.assertEqual(done["validation"], "invalid_reply")
-        self.assertNotIn("awaiting review", window.enter("v", "invalid reply"))
+        self.assertNotIn("awaiting review", window.request("invalid reply"))
         self.assertEqual(len(lab.calls()), 2)
 
     def test_replacement_directory_and_reopen_elsewhere_never_supply_a_checkout(self):
         lab = self.lab
         first = lab.open()
-        draft = first.draft(URL)
+        draft = first.create(URL)
         first.close()
         lab.project.rename(lab.base / "moved")
         lab.project.mkdir()
         (lab.project / "replacement.txt").write_text("REPLACEMENT_CHECKOUT")
         (lab.empty / "wrong.txt").write_text("OTHER_CHECKOUT")
         later = lab.open(lab.empty)
-        later.enter(draft, "Asked in")
-        prompt = later.enter("g", "Original directory")
+        prompt = later.load(draft, "Asked in")
         self.assertIn(str(lab.project), prompt)
-        later.enter("d", "cannot inspect the original directory")
+        self.assertIn("cannot inspect the original directory", later.preview(error=True))
         self.assertFalse(lab.calls())
-        later.grant(later.preview("b"))
+        later.grant(later.preview(inventory=False))
         record = lab.settled(draft)
         self.assertEqual(len(lab.calls()), 1)
         self.assertFalse(record["inputs"]["inventory"]["inspected"])
@@ -177,12 +172,12 @@ class Workflow(unittest.TestCase):
         lab = self.lab
         (lab.project / "handbook.md").write_text("Schedule lists winter hours.\n")
         window = lab.open()
-        draft = window.draft("Where should the library publish winter hours?")
+        draft = window.create("Where should the library publish winter hours?")
         window.grant(window.preview())
         record = lab.assessed(draft)
         lab.check_wire(record)
         self.assertEqual([s["source"]["path"] for s in record["selected"]], ["handbook.md"])
-        text = window.enter("v", "Observe one lookup on each route")
+        text = window.request("Observe one lookup on each route")
         self.assertNotIn("Polling", text)
         self.assertNotIn("Sweep", text)
 
@@ -190,7 +185,7 @@ class Workflow(unittest.TestCase):
         lab = self.lab
         (lab.empty / "README.md").write_text("UNSELECTED_UNRELATED")
         window = lab.open(lab.empty)
-        draft = window.draft(f"Investigate {URL}")
+        draft = window.create(f"Investigate {URL}")
         window.grant(window.preview())
         record = lab.settled(draft)
         lab.check_wire(record)
@@ -201,23 +196,23 @@ class Workflow(unittest.TestCase):
         self.assertEqual(second["brief"], first["brief"])
         self.assertNotIn("inventory", second)
         self.assertNotIn("excerpts", second)
-        window.enter("v", "Can you paste the issue text")
+        window.request("Can you paste the issue text")
 
     def test_url_alone_and_explicit_brief_only_skip_selection(self):
         lab = self.lab
-        window = lab.open(lab.empty, args=[f"Investigate {URL}"])
-        draft = draft_id(window.transcript)
+        window = lab.open(lab.empty, question=f"Investigate {URL}")
+        draft = window.draft_id
         window.grant(window.preview())
         first = lab.settled(draft)
-        window.enter("v", "Can you paste the issue text")
+        window.request("Can you paste the issue text")
         self.assertEqual(len(lab.calls()), 1)
         self.assertEqual(first["attempts"][0]["completion"]["validation"], "clarification")
         other = lab.open()
         imported = lab.project / "import.toml"
         imported.write_text(f'version=1\nkind="question"\nquestion="Investigate {URL}"\n')
-        saved = other.enter("/open ./import.toml", "New draft saved")
-        copy = draft_id(saved)
-        other.grant(other.preview("b"))
+        other.import_file("./import.toml")
+        copy = other.draft_id
+        other.grant(other.preview(inventory=False))
         second = lab.settled(copy)
         self.assertEqual(first["inputs"]["brief_sha256"], second["inputs"]["brief_sha256"])
         self.assertEqual(second["inputs"]["origin"]["file"]["sha256"], sha(imported.read_bytes()))
@@ -234,27 +229,24 @@ class Workflow(unittest.TestCase):
         lab = self.lab
         lab.mode("block-select")
         window = lab.open()
-        draft = window.draft()
+        draft = window.create(QUESTION)
         window.grant(window.preview())
         until(lambda: (lab.login / "1.schema").exists())
-        window.enter("x", "Cancellation recorded")
+        window.cancel()
         record = lab.settled(draft)
         self.assertEqual(record["stop"], "cancelled")
         self.assertEqual(record["attempts"][0]["completion"]["status"], "cancelled")
         self.assertEqual(len(lab.calls()), 1)
-        self.assertNotIn("awaiting review", window.enter("v", "cancelled"))
+        self.assertNotIn("awaiting review", window.request("cancelled"))
 
     def test_owner_loss_between_calls_never_resumes_selection(self):
         lab = self.lab
         lab.mode("block-select")
-        owner = subprocess.Popen(
-            [lab.binary, "daemon", "serve"], cwd=lab.empty, env=lab.env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        )
+        owner = lab.serve(stderr=subprocess.PIPE)
         try:
             until(lambda: (lab.home / "daemon.identity").exists())
             window = lab.open()
-            draft = window.draft()
+            draft = window.create(QUESTION)
             window.grant(window.preview())
             until(lambda: (lab.login / "1.schema").exists())
 
@@ -287,8 +279,8 @@ class Workflow(unittest.TestCase):
         lab.config.unlink()
         lab.executable.unlink()
         offline = lab.open(lab.empty)
-        offline.enter(draft, "interrupted before dispatch")
-        offline.enter("v", "Selected [s002, s003, s004, s005]")
+        offline.load(draft, "interrupted before dispatch")
+        offline.request("Selected [s002, s003, s004, s005]")
         started = lab.daemon("start")
         self.assertEqual(started.returncode, 0, started.stderr)
         recovered = lab.settled(draft)
@@ -301,28 +293,25 @@ class Workflow(unittest.TestCase):
     def test_a_lost_call_holds_the_slot_until_a_person_accounts_for_it(self):
         lab = self.lab
         lab.mode("block-select")
-        owner = subprocess.Popen(
-            [lab.binary, "daemon", "serve"], cwd=lab.empty, env=lab.env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        owner = lab.serve(stderr=subprocess.DEVNULL)
         try:
             until(lambda: (lab.home / "daemon.identity").exists())
             window = lab.open()
-            draft = window.draft()
+            draft = window.create(QUESTION)
             window.grant(window.preview())
             until(lambda: (lab.login / "1.schema").exists())
         finally:
             owner.kill()
             owner.wait(timeout=10)
-        self.assertIn("[A] Record that you accounted", window.enter("l", "Do not retry"))
+        window.reload("Do not retry")
+        pending = window.lost()
 
         # A successor cannot tell whether the worker stopped. It names the
         # draft, launches nothing and leaves the decision to a person.
         refusal = f"planning call for {draft} holds the execution slot"
-        window.enter(code(window.preview()), refusal)
-        window.enter("a", "Nothing is retried")
-        window.enter("", "Nothing recorded")
-        window.enter(code(window.preview()), refusal)
+        window.commit(window.preview(), refusal, error=True)
+        self.assertEqual(window.lost(), pending)
+        window.commit(window.preview(), refusal, error=True)
         self.assertEqual(len(lab.calls()), 1)
 
         # The worker did outlive its owner. Let it finish with nobody to
@@ -331,13 +320,13 @@ class Workflow(unittest.TestCase):
         orphan = until(lambda: (lab.login / "double-error").exists() and lab.login / "double-error")
         self.assertIn("BrokenPipeError", orphan.read_text())
         orphan.unlink()
-        asked = window.enter("a", "Nothing is retried")
-        window.enter(code(asked, "record"), "Accounting recorded")
+        self.assertEqual(window.lost(), pending)
+        window.account(pending)
         record = lab.settled(draft)
         self.assertEqual(record["stop"], "accounted")
         self.assertIsNone(record["attempts"][0]["completion"])
         self.assertEqual(record["selected"], [])
-        viewed = window.enter("v", "unsettled call accounted for")
+        viewed = window.request("unsettled call accounted for")
         self.assertIn("Settlement, usage and observed model unknown", viewed)
         self.assertEqual(len(lab.calls()), 1)
 
@@ -355,7 +344,7 @@ class Workflow(unittest.TestCase):
         lab.configure(2)
         lab.mode("block-propose")
         window = lab.open()
-        draft = window.draft()
+        draft = window.create(QUESTION)
         preview = window.preview()
         self.assertIn("2 seconds total", preview)
         window.grant(preview)
@@ -364,12 +353,12 @@ class Workflow(unittest.TestCase):
         self.assertEqual(record["deadline_ms"] - record["accepted_ms"], 2000)
         self.assertEqual(record["stop"], "expired")
         self.assertEqual(record["attempts"][-1]["completion"]["status"], "timeout")
-        window.enter("v", "deadline expired")
+        window.request("deadline expired")
 
     def test_bad_replies_tamper_and_previous_good_proposal(self):
         lab = self.lab
         window = lab.open()
-        draft = window.draft()
+        draft = window.create(QUESTION)
         window.grant(window.preview())
         first = lab.assessed(draft)
         count = 3
@@ -395,17 +384,17 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(done["status"], "output_limit")
             if mode == "different-model":
                 self.assertEqual(done["observation"]["observed_model"], "other-model")
-                self.assertIn("worker reported a different model", window.enter("v"))
+                self.assertIn("worker reported a different model", window.request())
             if mode == "malformed":
                 self.assertEqual(done["observation"]["usage"]["output_tokens"], 11)
-            failure = window.enter("v", "Inspect this attempt")
+            failure = window.request("Inspect this attempt")
             self.assertNotIn("awaiting review", failure)
             self.assertNotIn("PRIVATE_", failure)
         lab.stop()
         with lab.connection() as db:
             db.execute("UPDATE proposals SET body=x'00' WHERE number=?", (number,))
-        window.enter("v", "damaged planning record")
-        details = window.enter("v 1", "verified locally")
+        window.request("damaged planning record", error=True)
+        details = window.request("verified locally", number=1)
         self.assertIn("tree +102.30 ms", details)
         self.assertIn(QUESTION, details)
         self.assertEqual(lab.settled(draft), first)

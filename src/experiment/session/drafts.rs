@@ -184,6 +184,16 @@ impl Drafts {
 
     // Reading creates neither the home nor the database.
     pub(in crate::experiment) fn history(&self) -> Result<Option<Connection>, Error> {
+        // Existing clients can finish rolling back an interrupted commit.
+        self.existing(OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+
+    /// Offline inspection cannot recover or upgrade a database.
+    pub(super) fn inspection(&self) -> Result<Option<Connection>, Error> {
+        self.existing(OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+
+    fn existing(&self, access: OpenFlags) -> Result<Option<Connection>, Error> {
         let Some(home) = service::home_at(&self.home, HomeAccess::Inspect)? else {
             return Ok(None);
         };
@@ -192,9 +202,7 @@ impl Drafts {
             return Ok(None);
         }
 
-        // SQLite may need to finish rolling back an interrupted commit, so
-        // ask for write access. A read-only file still opens for reading.
-        let db = connect(&home, OpenFlags::empty())?;
+        let db = connect(&home, access)?;
         Ok((format(&db)? != 0).then_some(db))
     }
 
@@ -202,7 +210,10 @@ impl Drafts {
         let home = service::home_at(&self.home, HomeAccess::Manage)?
             .ok_or_else(|| invalid("cannot create the private home"))?;
         present(&home)?;
-        connect(&home, OpenFlags::SQLITE_OPEN_CREATE)
+        connect(
+            &home,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )
     }
 }
 
@@ -227,10 +238,10 @@ fn present(home: &Path) -> Result<bool, Error> {
     }
 }
 
-fn connect(home: &Path, extra: OpenFlags) -> Result<Connection, Error> {
+fn connect(home: &Path, flags: OpenFlags) -> Result<Connection, Error> {
     Ok(Connection::open_with_flags(
         home.join(DATABASE),
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW | extra,
+        OpenFlags::SQLITE_OPEN_NOFOLLOW | flags,
     )?)
 }
 

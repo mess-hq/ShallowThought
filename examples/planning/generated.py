@@ -1,4 +1,4 @@
-"""Rehearse generated checks through the release CLI with offline clients."""
+"""Rehearse generated checks with typed grants and release-binary reads."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 from evaluator import finished, guard, inert, preparations, shown_source
 from evaluator_evidence import SCHEMA
 from review import canonical, events, preview, settled, submit
-from terminal import Lab, code, draft_id, sha
+from fixture import Lab, sha
 from test_methodology import confirm
 
 QUESTION = ("When a complete export is split across pages, does joining those pages "
@@ -21,27 +21,28 @@ FIELDS = {"version", "role", "instructions", "brief", "revision", "plan", "corre
 
 def approve(lab):
     """The decision comes from the real planner, review and approval journal."""
-    window = lab.open(lab.empty, ("--review", QUESTION))
-    draft = draft_id(window.transcript)
-    window.grant(window.preview("b"))
+    window = lab.open(lab.empty, review=True, question=QUESTION)
+    draft = window.draft_id
+    window.grant(window.preview(inventory=False))
     original = lab.assessed(draft)
     proposal = original["inputs"]["id"]
-    window.enter("l", "Ready for your decision")
+    window.reload("Ready for your decision")
     submit(window, preview(window, "change", CORRECTION))
     settled(lab, proposal, 6)
-    window.enter("l", "Ready for your decision")
-    assert "prepare checks" in confirm(window)
+    window.reload("Ready for your decision")
+    assert "Plan v2 · approved" in confirm(window)
     assert not preparations(lab, proposal)
     return window, proposal
 
 
 def grant(window, prompt):
-    return window.enter(code(prompt, "accept" if "these two calls" in prompt else "allow"),
-                        "Checks requested")
+    receipt = window.commit(prompt)
+    assert receipt.startswith("prepare-"), receipt
+    return receipt
 
 
 def design(window, proposal):
-    prompt = window.enter("prepare checks", "one contract design call")
+    prompt = window.checks("Prepare checks · Contract designer")
     assert "1 model call" in prompt
     grant(window, prompt)
     result = finished(window.lab, proposal)
@@ -50,7 +51,7 @@ def design(window, proposal):
 
 
 def author(window, proposal):
-    prompt = window.enter("prepare checks", "allow these two calls")
+    prompt = window.checks("2 model calls")
     assert "2 model calls" in prompt
     grant(window, prompt)
     return finished(window.lab, proposal, 2)
@@ -176,21 +177,21 @@ def exercise(lab):
     window, proposal = approve(lab)
     offset, logins = len(lab.calls()), len(lab.checks())
     mark = len(window.transcript)
-    window.enter("prepare checks", "one contract design call")
-    prompt = window.enter("i", "Exact stdin")
+    window.checks("Prepare checks · Contract designer")
+    prompt = window.inspect("Exact stdin")
     assert len(lab.calls()) == offset
     grant(window, prompt)
     designer = finished(lab, proposal)
-    contract = window.enter("evaluator contract", "Generated public contract")
+    contract = window.view("contract", "Generated public contract")
     assert "Confirm both captures came from the same snapshot" in contract
-    window.enter("prepare checks", "allow these two calls")
-    prompt = window.enter("i", "control_author")
+    window.checks("2 model calls")
+    prompt = window.inspect("control_author")
     assert len(lab.calls()) == offset + 1
     grant(window, prompt)
     pair = finished(lab, proposal, 2)
     assert pair["draft"] and pair["products"]["proposed"], pair
     assert len(lab.calls()) == offset + 3 and len(lab.checks()) == logins + 1
-    verify = window.enter("evaluator checks", "4 proposed · independent validation pending")
+    verify = window.view("checks", "4 proposed · independent validation pending")
     assert "3 authoring calls · 0 builds · 0 trials" in verify
     assert "Draft 1 · Behavior unchecked" in verify
     assert "Qualification unavailable" in verify
@@ -198,21 +199,20 @@ def exercise(lab):
     # The shared transcript contains no private answer or generated source.
     transcript = window.transcript[mark:].replace(str(lab.base), "<fixture>")
     assert all(marker not in transcript for marker in ("CONTROL_ONLY", "SOURCE_ONLY", "/Users/"))
-    draft = window.enter("evaluator source", "SOURCE_ONLY")
+    draft = window.view("source", "SOURCE_ONLY")
     assert sha(shown_source(draft).encode()) == pair["draft"]["source_sha256"]
-    window.enter("evaluator controls", "CONTROL_ONLY")
-    window.enter("evaluator blind", "local projection only")
+    window.view("controls", "CONTROL_ONLY")
+    window.view("blind", "local projection only")
     window.close()
     lab.stop()
     before = lab.database.read_bytes()
-    back = lab.open(lab.empty, ("--review", proposal))
-    back.enter("prepare checks", "4 proposed")
+    back = lab.open(lab.empty, review=True, saved=proposal)
+    back.checks("4 proposed")
     assert lab.database.read_bytes() == before and len(lab.calls()) == offset + 3
     inert(lab)
     return transcript, {
         "release_binary_sha256": sha(lab.binary.read_bytes()),
-        "manual_input_after_approval": ["prepare checks", "i", "<code>", "evaluator contract",
-                                        "prepare checks", "i", "<code>", "evaluator checks"],
+        "grants_after_approval": ["contract_designer", "evaluator_and_control_author"],
         "before_approval": {"calls": offset, "login_checks": logins},
         "after_approval": {"confirmations": 2, "calls": 3, "login_checks": 1,
                            "generated_builds": 0, "trials": 0, "replay_calls": 0},

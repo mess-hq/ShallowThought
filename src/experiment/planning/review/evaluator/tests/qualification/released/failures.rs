@@ -3,7 +3,7 @@
 use super::*;
 
 fn confirm(home: &Home) -> Confirmation {
-    ask(home, &["4824821"]).0.unwrap()
+    disclosed(home).confirm()
 }
 
 pub(super) fn ready(home: &Home) -> (Arc<HomeLock>, Confirmation, Job) {

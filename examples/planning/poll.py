@@ -8,7 +8,7 @@ import json
 
 from evaluator import ask, finished, guard, start
 from review import canonical, events, plan_from
-from terminal import HERE, code, draft_id, sha
+from fixture import HERE, sha
 
 ROOT = HERE.parent / "evaluator-controls/poll"
 QUESTION = "Should we independently confirm a shorter Sweep listing poll or keep 50 µs for now?"
@@ -62,24 +62,23 @@ def prepare(lab):
     lab.install(script(plan))
     lab.mode("poll")
     guard(lab)
-    window = lab.open(args=("--review", QUESTION))
-    draft = draft_id(window.transcript)
-    window.enter("c", "Add context")
-    window.enter(CONTEXT, "Draft saved locally")
+    window = lab.open(review=True, question=QUESTION)
+    draft = window.draft_id
+    window.save_edit({"add": CONTEXT})
     window.grant(window.preview())
     initial = lab.assessed(draft)
     proposal = initial["inputs"]["id"]
     assert canonical(plan_from(initial)) == (ROOT / "plan.json").read_bytes()
     window.close()
-    review = lab.open(lab.empty, ("--review", proposal))
-    prompt = review.enter("approve", "Approve plan v1 as written?")
-    review.enter(code(prompt, "confirm"), "Plan v1 · approved")
+    review = lab.open(lab.empty, review=True, saved=proposal)
+    prompt = review.decision("approve", "Approve plan v1 as written?")
+    review.commit(prompt, "Plan v1 · approved")
     decision = events(lab, proposal)[-1]["entry"]["decision"]
     assert decision["action"]["approve"]["evaluator_review_required"]
     prompt = ask(review, 2)
     assert "5 required checks" in prompt
-    inspected = review.enter("i", "Response schema · SHA-256")
-    assert code(inspected) != code(prompt)
+    inspected = review.inspect("Response schema · SHA-256")
+    assert inspected.handle != prompt.handle
     start(review, inspected)
     record = finished(lab, proposal)
     review.close()

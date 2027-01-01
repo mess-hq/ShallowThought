@@ -16,8 +16,6 @@ plan and its methodology review have settled. The driver enters a fresh
 code and omits it here, along with identifiers and plan details.
 
 ```text
-› perspectives
-› What could explain the CPU gap on tree, and what would disprove it?
 Research pool · research · up to 2 at once
 [1] codex-sol     Codex · gpt-6.2-sol · cost low
     Routine exploration and quick checks.
@@ -25,7 +23,6 @@ Research pool · research · up to 2 at once
     Reason through concurrency and scheduling.
 [3] claude-fable  Claude Code · claude-fable-5 · cost high
     Look for competing explanations and hidden assumptions.
-› codex-astra claude-fable
   [ ] codex-sol     Codex · gpt-6.2-sol · cost low
   [x] codex-astra   Codex · gpt-6.3-astra · reasoning effort high · cost high
   [x] claude-fable  Claude Code · claude-fable-5 · cost high
@@ -39,7 +36,6 @@ shows no answer until the round settles. It keeps the order asked, even
 when Fable finishes first.
 
 ```text
-› l
 Plan v1 · Methodology reviewed · Ready for your decision
 Decision · Hold tuning. Decide whether a poll change warrants investigation.
 codex-astra · Coordinator polling may dominate. The loop polls for up to 50 µs while listings are pending.
@@ -47,7 +43,6 @@ codex-astra · Coordinator polling may dominate. The loop polls for up to 50 µs
 claude-fable · Tree construction may dominate. Sweep builds a browsable tree while gdu keeps totals.
   Would weaken it · One matched tree profile with little time in allocation and build frames.
 2 of 2 replies · cause unresolved · plan v1 unchanged
-› perspectives 1
 Agents answered separately. Agreement is not an independent measurement. Use change to request a correction in your own words.
 Potentially billed 2 · stopped before sending 0 · not started 0 · billed amount unknown
 ```

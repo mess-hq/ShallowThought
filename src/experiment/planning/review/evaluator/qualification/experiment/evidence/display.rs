@@ -272,7 +272,16 @@ pub(in super::super) fn read(
 ) -> Result<String> {
     let mut db = planning::open(home)?;
     let tx = db.transaction()?;
-    let history = History::read(&tx)?;
+    inspect(&tx, proposal, raw, pin)
+}
+
+pub(in super::super) fn inspect(
+    db: &Connection,
+    proposal: &str,
+    raw: bool,
+    pin: Option<&str>,
+) -> Result<String> {
+    let history = History::read(db)?;
     let mut lines = Vec::new();
 
     for (link, sha) in &history.links {

@@ -155,11 +155,10 @@ fn waiting_at_confirmation_spends_the_same_deadline_as_dispatch() {
     let home = Home::new(CORRECTED);
     let preview = home.preview().unwrap();
     let deadline = preview.budget.deadline_ms;
-    let (consent, _) = preview.confirm(&home, &["4824821"], || {
-        home.signals.ms.store(deadline - 5, Ordering::SeqCst);
-    });
+    home.signals.ms.store(deadline - 5, Ordering::SeqCst);
+    let consent = preview.confirm();
     let owner = home.owner();
-    let ticket = owner.admit(&consent.unwrap()).unwrap();
+    let ticket = owner.admit(&consent).unwrap();
     let mut double = simulated_runner();
     assert!(owner.drive(&ticket, &mut double, |_| Ok(())).is_err());
     assert_eq!(double.calls.len(), 1);

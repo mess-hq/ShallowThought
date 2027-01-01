@@ -13,7 +13,8 @@ from types import SimpleNamespace
 from evaluator import FREE_READ, ask, exercise, finished, inert, start
 from evaluator_evidence import CONTROLS, check_draft, check_history
 from review import canonical, events
-from terminal import Lab, Window, sha
+from client import Client, Reader
+from fixture import Lab, sha
 from test_methodology import confirm
 
 ASSIGNED = "Assigned     17 synthetic cases · reviewed catalog v1 · this submission"
@@ -106,7 +107,7 @@ def verify(lab, catalog, records, version=1):
 
 
 def screen(text):
-    return text.split("\n\nLocal ·", 1)[0].split("\n", 1)[1].strip()
+    return text.strip()
 
 
 def cold(lab, proposal, displayed, record, identity, emit, cases=17):
@@ -124,14 +125,18 @@ def cold(lab, proposal, displayed, record, identity, emit, cases=17):
     assert not lab.project.exists() and not lab.config.exists()
     assert not (lab.home / "checks-v1.json").exists()
     for number in (1, 2):
-        back = Window(offline, lab.empty, ("--review", proposal))
+        reader = Reader(binary, offline.env, lab.empty, proposal)
+        for index in (None, 1):
+            assert screen(reader.view("checks", number=index)) == displayed
+        check_history(reader.view("preparations", identity, number=1), record)
+        assert list(home.iterdir()) == [database] and database.read_bytes() == before
+
+        # Separately check idempotent assignment and the local qualification gate.
+        back = Client(offline, lab.empty, review=True)
         try:
-            for command in ("evaluator checks", "evaluator 1 checks", "evaluator checks 1",
-                            "assign checks"):
-                assert screen(back.enter(command, f"Assigned     {cases} synthetic cases")) == displayed
-            check_history(back.enter("evaluator 1 history", identity), record)
-            back.enter("qualify", "Use a verb from the menu")
-            blocked = back.enter("evaluator qualify", "No grant · 0 starts")
+            back.load(proposal)
+            assert screen(back.call("assign", f"Assigned     {cases} synthetic cases")) == displayed
+            blocked = back.call("qualification", "No grant · 0 starts", error=True)
             assert "allow this one qualification" not in blocked and "Frozen terms" not in blocked
             if cases == 17:
                 assert "No reviewed boundary report in this private home" in blocked
@@ -142,7 +147,7 @@ def cold(lab, proposal, displayed, record, identity, emit, cases=17):
                 assert "up to 19 workload starts" in blocked
                 assert "0 model calls · 0 project operations · 0 retries" in blocked
                 if number == 1:
-                    emit("› evaluator qualify\n\n" + screen(blocked))
+                    emit("Qualification preview\n\n" + screen(blocked))
             else:
                 assert "Only the reviewed Sweep #92 plan" in blocked
         finally:
@@ -168,7 +173,8 @@ def refusals(lab, window, catalog, original):
     for data in (altered, swapped, guide):
         catalog.write_bytes(canonical(data))
         checksum.write_text(sha(canonical(data)))
-        view = window.enter("assign checks", "Reviewed catalog v1 missing or unusable")
+        refusal = window.call("assign", error=True)
+        view = refusal + "\n" + window.view("checks")
         assert "private-marker" not in view and str(lab.base) not in view
         assert UNASSIGNED in view and "Reply size" not in view and lab.database.read_bytes() == before
         diagnostics.append(view)
@@ -183,25 +189,25 @@ def demonstrate(lab, emit=lambda _: None):
     proposal = first["basis"]["source"]["proposal"]
     roster = json.loads((CONTROLS / "sweep/programs.json").read_bytes())["programs"]
     assert first["draft"]["source_sha256"] not in {program["sha256"] for program in roster}
-    window = lab.open(lab.empty, ("--review", proposal))
-    before = screen(window.enter("evaluator checks", UNASSIGNED))
+    window = lab.open(lab.empty, review=True, saved=proposal)
+    before = screen(window.view("checks", UNASSIGNED))
     assert "Type assign checks" in before and FREE_READ in before
     assert "Reply size" not in before
-    emit("› evaluator checks\n\n" + before)
+    emit("Before assignment\n\n" + before)
     initial = lab.database.read_bytes()
     spent, tables = activity(lab), existing(lab)
-    window.enter("assign checks", "Install the reviewed checks-v1.json")
+    window.call("assign", error=True)
     assert lab.database.read_bytes() == initial
     catalog = stage(lab)
     data = catalog.read_bytes()
     emit(f"One-time setup · {len(data):,} bytes · 2 reviewed suites")
     diagnostics = refusals(lab, window, catalog, data)
-    after = screen(window.enter("assign checks", ASSIGNED))
+    after = screen(window.call("assign", ASSIGNED))
     assert UNASSIGNED not in after and FREE_READ in after
     assert after.count("Reply size") == 1 and REPLY in after
     assert "Type evaluator qualify to check Linux ARM64 availability" in after and "1 possible authoring call" in after
     assert "your requested evaluator review" in after and "matched sampling conditions" in after
-    emit("› assign checks\n\n" + after)
+    emit("After assignment\n\n" + after)
     assert existing(lab) == tables and activity(lab) == spent
     (one,) = verify(lab, data, [first])
     catalog.unlink()
@@ -214,18 +220,18 @@ def demonstrate(lab, emit=lambda _: None):
     lab.install()
     lab.profiles()
     lab.mode("ok")
-    stale = lab.open(lab.empty, ("--review", proposal))
-    stale.enter("evaluator checks", ASSIGNED)
-    interactive = lab.open(lab.empty)
-    interactive.enter(proposal, "Plan v2 · approved")
-    confirm(interactive, "withdraw")
-    withdrawn = interactive.enter("evaluator 1 checks", HISTORICAL)
+    stale = lab.open(lab.empty, review=True, saved=proposal)
+    stale.view("checks", ASSIGNED)
+    current = lab.open(lab.empty)
+    current.load(proposal, "Plan v2 · approved")
+    confirm(current, "withdraw")
+    withdrawn = current.view("checks", HISTORICAL, number=1)
     assert "its approval was withdrawn" in withdrawn and "Reply size" not in withdrawn
-    interactive.enter("assign checks", "Assignment unavailable")
-    confirm(interactive)
+    current.call("assign", error=True)
+    confirm(current)
     assert activity(lab) == spent
     approval = events(lab, proposal)[-1]
-    start(interactive, ask(interactive, 2))
+    start(current, ask(current, 2))
     second = finished(lab, proposal, 2)
     check_draft(lab, second, 7, approval)
     assert len(lab.calls()) == 7 and lab.checks() == spent[1]
@@ -234,34 +240,35 @@ def demonstrate(lab, emit=lambda _: None):
     assert first["draft"]["source_sha256"] == second["draft"]["source_sha256"]
     assert first["draft"]["submission_sha256"] != second["draft"]["submission_sha256"]
     assert first["inputs"]["stdin_sha256"] == second["inputs"]["stdin_sha256"]
-    new = interactive.enter("evaluator checks", UNASSIGNED)
+    new = current.view("checks", UNASSIGNED)
     assert "Draft 2" in new and ASSIGNED not in new and "Reply size" not in new
     spent, tables = activity(lab), existing(lab)
     catalog.write_bytes(data)
-    stale.enter("assign checks", "assignment target changed")
+    stale.call("assign", error=True)
     stale.close()
     assert verify(lab, data, [first]) == [one]
-    assigned = screen(interactive.enter("assign checks", ASSIGNED))
+    current.reload()
+    assigned = screen(current.call("assign", ASSIGNED))
     assert REPLY in assigned
-    for command in ("evaluator checks", "evaluator 2 checks", "evaluator checks 2"):
-        assert screen(interactive.enter(command, ASSIGNED)) == assigned
+    for index in (None, 2):
+        assert screen(current.view("checks", ASSIGNED, number=index)) == assigned
     assert existing(lab) == tables and activity(lab) == spent
     ids = verify(lab, data, [first, second])
     assert ids[0] == one
     checks = [before, after, withdrawn, new, *diagnostics]
     for n, record, identity in zip((1, 2), (first, second), ids, strict=True):
         standing = "Historical" if n == 1 else "Current"
-        details = interactive.enter(f"evaluator {n} history", identity)
+        details = current.view("preparations", identity, number=n)
         assert f"policy v1 · {standing}" in details and record["basis"]["decision"] in details
         assert sha(data) in details and "Maintainer-reviewed catalog v1" in details
         check_history(details, record)
-        view = interactive.enter(f"evaluator checks {n}", HISTORICAL if n == 1 else ASSIGNED)
+        view = current.view("checks", HISTORICAL if n == 1 else ASSIGNED, number=n)
         assert FREE_READ in view and ("a later decision replaced it" in view) == (n == 1)
         assert view.count("Reply size") == int(n == 2)
         checks.extend([view, details])
         emit(f"Draft {n} · {standing} · {identity[:23]}… · {record['basis']['decision'][:21]}…")
     assert activity(lab) == spent
-    interactive.close()
+    current.close()
     inert(lab)
     emit("Same plan, request and source · stale request refused · 2 distinct assignments")
     emit("Each assignment · 0 grants · 0 reservations · 0 builds · 0 trials · 0 model calls")

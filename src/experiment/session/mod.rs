@@ -11,7 +11,10 @@ mod brief;
 pub(super) mod drafts;
 mod entry;
 mod evaluator;
+#[cfg(test)]
+pub(super) mod fixture;
 mod greeting;
+pub(crate) mod history;
 mod library;
 mod perspectives;
 mod proposals;

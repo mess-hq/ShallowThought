@@ -61,9 +61,7 @@ fn reviewed() -> (Home, Arc<HomeLock>) {
     assert!(screen.summary.contains("2,938 B spare"));
     assert!(screen.inspection.contains(SOURCE));
     assert!(!screen.inspection.contains("inclusive"));
-    let consent = session::scripted_qualification(&lab.home, screen, &["4824821"])
-        .0
-        .unwrap();
+    let consent = screen.confirm();
     let job = claim(&home, &lock, &consent).unwrap();
     let mut guard = Synthetic {
         poll: true,

@@ -16,7 +16,7 @@ use crate::experiment::{
     definition::{self, Selected, Source},
     escape::displayed,
     service::{self, Control, Request},
-    session,
+    session::{self, history},
     worker::Provider,
 };
 
@@ -63,6 +63,11 @@ impl Version {
 /// Errors a command can fail with at runtime.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// No record was opened.
+    #[error(
+        "use tho history DRAFT_ID [request [N]] or tho history PROPOSAL_ID [VIEW [N]]. See tho history --help"
+    )]
+    HistoryUsage,
     /// The experiment could not be completed or verified.
     #[error(transparent)]
     Experiment(#[from] crate::experiment::Error),
@@ -232,6 +237,26 @@ enum Command {
     Daemon {
         #[command(subcommand)]
         action: Daemon,
+    },
+    /// Read private drafts and proposals offline. Without an ID, list recent drafts.
+    ///
+    /// Use DRAFT_ID request [N] for a planning request. Use PROPOSAL_ID to read
+    /// its current status. Plan, method and diff take an optional revision.
+    /// Perspectives needs a round number. Evaluator views take an optional
+    /// preparation number. Controls, validation and raw evidence are private.
+    History {
+        #[arg(value_parser=history::id)]
+        id: Option<String>,
+        #[arg(value_enum, requires = "id")]
+        view: Option<history::View>,
+        #[arg(requires="view", value_parser=clap::value_parser!(u32).range(1..))]
+        number: Option<u32>,
+        /// List older drafts, excluding this draft.
+        #[arg(long,conflicts_with="id",value_name="DRAFT_ID",value_parser=history::draft_id)]
+        before: Option<String>,
+        /// Check the evidence view against a separately saved digest.
+        #[arg(long,requires="view", value_parser=parse_digest)]
+        sha256: Option<String>,
     },
     /// List managed runs, newest submissions first.
     List {
@@ -416,6 +441,7 @@ where
             let _ = writeln!(err, "tho: {}", displayed(&error.to_string()));
             // Resolved by changing the arguments rather than the inputs.
             match error {
+                Error::HistoryUsage => EXIT_USAGE,
                 Error::Experiment(
                     crate::experiment::Error::CampaignOptionsOnFile
                     | crate::experiment::Error::PlanApproval
@@ -531,6 +557,40 @@ fn execute(
             Daemon::Status => service::admin(Request::Hello)?,
             Daemon::Serve => return Ok(service::serve(&version.render(), cancel)?),
         },
+        Command::History {
+            id,
+            view,
+            number,
+            before,
+            sha256,
+        } => {
+            use history::View::*;
+            let draft = id.as_deref().is_some_and(|id| id.starts_with("draft-"));
+
+            if (draft && !matches!(view, None | Some(Request)))
+                || (number.is_some()
+                    && (matches!(view, Some(Sources | Review | Raw | Evidence))
+                        || (!draft && view == Some(Request))))
+                || (view == Some(Perspectives) && number.is_none())
+                || (sha256.is_some() && view != Some(Evidence))
+            {
+                return Err(Error::HistoryUsage);
+            }
+
+            let text = history::inspect(
+                id.as_deref(),
+                before.as_deref(),
+                view,
+                number,
+                sha256.as_deref(),
+            )?;
+
+            if text.is_empty() {
+                return Ok(());
+            }
+
+            text
+        }
         Command::List {
             json,
             limit,

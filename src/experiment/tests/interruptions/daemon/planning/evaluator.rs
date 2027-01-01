@@ -25,22 +25,14 @@ impl Approved {
         }
     }
 
-    /// Authorize one call, then close the terminal that asked for it.
+    /// Authorize one call, then close the client that asked for it.
     fn prepare(&self) {
-        let (mut master, mut client) = session(&self.f);
-
-        for line in [&self.draft, "review", "prepare"] {
-            prompt(&mut master);
-            writeln!(master, "{line}").unwrap();
-        }
-
-        let preview = prompt(&mut master);
+        let mut client = Client::open(&self.f);
+        client.load(&self.draft);
+        let preview = client.call(json!({"op":"prepare"}));
         assert!(preview.contains("Maximum       1 model call"), "{preview}");
-        writeln!(master, "{}", code(&preview)).unwrap();
-        let receipt = prompt(&mut master);
-        assert!(receipt.contains("Evaluator requested"), "{receipt}");
-        writeln!(master, "q").unwrap();
-        assert!(client.wait().unwrap().success());
+        client.submit();
+        client.accepted("prepare-");
     }
 
     fn view(&self) -> String {
@@ -111,7 +103,7 @@ fn an_owner_lost_after_the_intent_or_the_reply_needs_an_account() {
         ]);
         let refusal = format!("evaluator call for {} holds the execution slot", a.draft);
         finish(&mut a.f.client(SUBMIT), &refusal);
-        account(&a.f, &a.draft, true, "Accounting recorded");
+        account(&a.f, &a.draft, true);
         a.assert_shows(&["accounted for", "Potentially billed 1"]);
         assert!(approval(&a.home, &a.proposal).is_some());
         next.stop(&a.f);
@@ -216,7 +208,7 @@ fn an_owner_lost_around_the_send_is_accounted_for_and_never_repeated() {
         a.assert_shows(&lost);
         let refusal = format!("evaluator call for {} holds the execution slot", a.draft);
         finish(&mut a.f.client(SUBMIT), &refusal);
-        account(&a.f, &a.draft, true, "Accounting recorded");
+        account(&a.f, &a.draft, true);
         a.assert_shows(&[accounted, lost[1]]);
         assert!(approval(&a.home, &a.proposal).is_some());
         next.stop(&a.f);

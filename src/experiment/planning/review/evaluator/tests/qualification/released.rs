@@ -68,7 +68,7 @@ fn policy(home: &Home) -> Policy {
     policy
 }
 
-fn ask(home: &Home, lines: &[&str]) -> (Option<Confirmation>, String) {
+fn disclosed(home: &Home) -> Preview {
     let lab = &home.lab;
     let preview = Preview::prepare(&lab.home, &lab.read(), policy(home), &home.signals).unwrap();
     assert!(
@@ -85,7 +85,7 @@ fn ask(home: &Home, lines: &[&str]) -> (Option<Confirmation>, String) {
         assert!(!preview.inspection.contains(secret));
     }
 
-    session::scripted_qualification(&lab.home, preview, lines)
+    preview
 }
 
 fn through_service(consent: &Confirmation) -> Box<Confirmation> {
@@ -245,15 +245,15 @@ fn walkthrough_qualifies_only_in_the_offline_double() {
     for replace in [false, true] {
         let home = walkthrough();
         let stale = home.lab.read();
-        let (consent, text) = ask(&home, &["i", "4824822"]);
-        let consent = consent.unwrap();
-        assert!(text.contains("Exact Go source"));
+        let preview = disclosed(&home);
+        assert!(preview.inspection.contains("Exact Go source"));
+        let consent = preview.confirm();
         let lock = Arc::new(HomeLock::held(&home.lab.home));
         let job = claim(&home, &lock, &consent).unwrap();
         assert!(claim(&home, &lock, &consent).is_err());
         let id = consent.id().to_owned();
         let identifier = id.clone();
-        // No terminal, preview or connection survives into this worker.
+        // No client, preview or connection survives into this worker.
         let worker = std::thread::spawn(move || {
             let mut driver = Synthetic {
                 claim: identifier,
@@ -376,17 +376,10 @@ fn no_preview_or_stale_confirmation_can_spend_a_grant() {
     assert!(shown.summary.contains(SOURCE));
     assert!(shown.inspection.contains("isolated-sweep-qualification-v2"));
     assert!(!shown.inspection.contains("synthetic-sweep-qualification"));
-    assert!(
-        session::scripted_qualification(&lab.home, shown, &["i", ""])
-            .0
-            .is_none()
-    );
-
-    for input in [&[][..], &[""], &["no"], &["i", "4824821"]] {
-        assert!(ask(&home, input).0.is_none());
-    }
-
-    let receipt = ask(&home, &["4824821"]).0.unwrap();
+    drop(shown);
+    drop(disclosed(&home));
+    assert_eq!(lab.saved(), before);
+    let receipt = disclosed(&home).confirm();
     let changed = policy(&home);
     changed.revoke();
     let lock = Arc::new(HomeLock::held(&lab.home));

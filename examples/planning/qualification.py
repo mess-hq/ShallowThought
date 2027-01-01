@@ -1,7 +1,7 @@
-"""Install one synthetic journal in a fresh private home or inspect and cancel.
+"""Install one synthetic journal in a fresh private home or inspect a preview.
 
-The only inputs this driver ever sends at a qualification prompt are I and
-an empty line. The normal assignment rehearsal needs no installed runner.
+The library fixture can only inspect qualification terms, never grant them.
+The assignment rehearsal needs no installed runner.
 """
 
 import argparse
@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 from assignment import ASSIGNED, activity, existing, stage, verify
 from evaluator import exercise, inert, shown_source
-from terminal import HERE, Lab, Window, code, sha
+from client import Client, Reader
+from fixture import HERE, Lab, sha
 
 
 def draft():
@@ -48,9 +49,9 @@ def seed(lab, home, *, version=1):
     proposal = record["basis"]["source"]["proposal"]
     assert record["draft"]["source_sha256"] == sha(expected["source"].encode())
     spent = activity(lab)
-    window = lab.open(lab.empty, ("--review", proposal))
+    window = lab.open(lab.empty, review=True, saved=proposal)
     catalog = stage(lab, version)
-    window.enter("assign checks", ASSIGNED.replace("v1", f"v{version}"))
+    window.call("assign", ASSIGNED.replace("v1", f"v{version}"))
     window.close()
     verify(lab, catalog.read_bytes(), [record], version)
     existing(lab)
@@ -76,7 +77,7 @@ def seed(lab, home, *, version=1):
 
 
 def cancel_preview(binary, home, proposal, *, eligible, version=1):
-    """No terminal, PATH entry or source of commands can supply a grant code."""
+    """Compare cold reads and drop the typed preview without any grant."""
     private(home)
     assert re.fullmatch(r"proposal-[0-9a-f]{32}", proposal)
     database = home / "drafts.sqlite3"
@@ -93,23 +94,23 @@ def cancel_preview(binary, home, proposal, *, eligible, version=1):
     with tempfile.TemporaryDirectory() as empty:
         client = SimpleNamespace(binary=binary.resolve(strict=True),
                                  env={"HOME": empty, "THO_HOME": str(home), "PATH": ""})
-        window = Window(client, empty, ("--review", proposal))
+        reader = Reader(client.binary, client.env, empty, proposal)
+        reader.view("checks", ASSIGNED.replace("v1", f"v{version}"))
+        assert shown_source(reader.view("source", digest)) == expected
+        window = Client(client, empty, review=True)
         try:
-            window.enter("evaluator checks", ASSIGNED.replace("v1", f"v{version}"))
-            assert shown_source(window.enter("evaluator source", digest)) == expected
-            screen = window.enter("evaluator qualify", "19 workload starts")
+            window.load(proposal)
+            screen = window.call("qualification", "19 workload starts", error=not eligible)
+            assert window.pending is None
             if eligible:
-                assert digest in screen and "allow this one qualification" in screen
+                assert digest in screen and "Exact Go source" in screen
                 assert "69,632 B maximum" in screen
                 spare = "2,113" if version == 1 else "2,938"
                 assert f"{spare} B spare" in screen
-                inspected = window.enter("i", "Exact Go source")
-                assert code(inspected) != code(screen)
-                assert purpose in inspected
-                assert "expected_sha256" not in inspected and "input_sha256" not in inspected
-                window.enter("", "Cancelled. No grant or starts.")
+                assert purpose in screen
+                assert "expected_sha256" not in screen and "input_sha256" not in screen
             else:
-                assert "No grant · 0 starts" in screen and "allow this one qualification" not in screen
+                assert "No grant · 0 starts" in screen and "Frozen terms" not in screen
         finally:
             window.close()
     assert database.read_bytes() == before
@@ -135,7 +136,7 @@ def main():
     elif args.operation != "seed" and args.proposal:
         eligible = args.operation == "cancel"
         screen = cancel_preview(args.binary, home, args.proposal, eligible=eligible, version=2 if args.poll else 1)
-        print(screen.split("Type ", 1)[0].strip())
+        print(screen.split("Exact Go source", 1)[0].strip())
         print("Cancelled" if eligible else "Blocked", "· journal unchanged · 0 grants · 0 starts")
     else:
         parser.error("blocked and cancel require the proposal ID from seed")

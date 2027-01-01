@@ -75,6 +75,15 @@ impl Review {
         }
     }
 
+    pub fn inspect_experiment(
+        &self,
+        db: &Connection,
+        raw: bool,
+        pin: Option<&str>,
+    ) -> std::result::Result<String, Error> {
+        evidence::inspect(db, self.id(), raw, pin).map_err(|e| invalid(&refusal(e)))
+    }
+
     pub fn experiment_evidence(&self, home: &Path, raw: bool) -> String {
         evidence::read(home, self.id(), raw, None).unwrap_or_else(refusal)
     }

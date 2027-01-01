@@ -14,7 +14,8 @@ use rustix::io::Errno;
 use super::super::plan::valid_name;
 use super::super::service::{self, HomeAccess};
 use super::super::store;
-use super::{Brief, Error, invalid};
+use super::{Brief, Draft, Drafts, Error, invalid};
+use crate::experiment::definition::agents::{Selection, Stored};
 
 // Bound the work of listing a directory that holds other definitions.
 const LISTED: usize = 100;
@@ -60,7 +61,67 @@ pub(super) struct Library {
     pub home: PathBuf,
 }
 
+/// One export of the exact draft and agent selection under review.
+/// Dropping it leaves both shelves untouched. Reopening the files also
+/// detects edits that restored the same text at a different revision.
+pub(super) struct Preview {
+    pub definition: String,
+    draft: Draft,
+    library: Library,
+    shelf: Shelf,
+    name: String,
+    settings: Stored,
+}
+
+impl Preview {
+    pub fn save(self) -> Result<PathBuf, Error> {
+        if self.library.settings(&self.draft)? != self.settings {
+            return Err(invalid("agent settings changed"));
+        }
+
+        match self
+            .library
+            .export(self.shelf, &self.name, &self.definition)?
+        {
+            Export::Saved => self.library.destination(self.shelf, &self.name),
+            Export::Taken => Err(invalid("destination already exists")),
+        }
+    }
+}
+
 impl Library {
+    pub fn preview(self, draft: &Draft, shelf: Shelf, name: String) -> Result<Preview, Error> {
+        let settings = self.settings(draft)?;
+        let definition = draft.brief.portable(settings.selection.as_ref())?;
+
+        if self.destination(shelf, &name)?.symlink_metadata().is_ok() {
+            return Err(invalid("destination already exists"));
+        }
+
+        Ok(Preview {
+            draft: draft.clone(),
+            library: self,
+            shelf,
+            name,
+            settings,
+            definition,
+        })
+    }
+
+    fn settings(&self, draft: &Draft) -> Result<Stored, Error> {
+        let drafts = Drafts::new(self.home.clone());
+        let mut db = drafts.history()?.ok_or_else(|| invalid("missing drafts"))?;
+        let tx = db.transaction()?;
+
+        if super::drafts::read(&tx, &draft.id)?.as_ref() != Some(draft) {
+            return Err(invalid("draft revision changed"));
+        }
+
+        let mut stored = Stored::read(&tx, &draft.id)?;
+        stored.selection = Selection::initial(&self.home, stored.selection.as_ref());
+        Ok(stored)
+    }
+
     /// Where a copy would go. Fails if there is no directory to put it in.
     pub fn destination(&self, shelf: Shelf, name: &str) -> Result<PathBuf, Error> {
         if !valid_name(name) {

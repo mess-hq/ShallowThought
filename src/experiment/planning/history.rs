@@ -28,24 +28,36 @@ impl History {
     pub fn load(home: &Path, draft: &str, number: Option<i64>) -> Result<Option<Self>, Error> {
         let mut db = open(home)?;
         let db = db.transaction()?;
+        Self::for_draft(&db, home, draft, number)
+    }
 
-        if !exists(&db)? {
+    pub fn for_draft(
+        db: &Connection,
+        home: &Path,
+        draft: &str,
+        number: Option<i64>,
+    ) -> Result<Option<Self>, Error> {
+        if !exists(db)? {
             return Ok(None);
         }
 
-        let Some((record, sha256)) = fetch(&db, Some(draft), number)? else {
+        let Some((record, sha256)) = fetch(db, Some(draft), number)? else {
             // Say that a request was lost rather than that none was made.
-            Head::read(&db, draft)?;
+            Head::read(db, draft)?;
             return Ok(None);
         };
-        Self::read(&db, home, record, sha256).map(Some)
+        Self::read(db, home, record, sha256).map(Some)
     }
 
     pub fn by_id(home: &Path, id: &str) -> Result<Self, Error> {
         let mut db = open(home)?;
         let db = db.transaction()?;
-        let (record, sha256) = find(&db, id)?;
-        Self::read(&db, home, record, sha256)
+        Self::for_proposal(&db, home, id)
+    }
+
+    pub fn for_proposal(db: &Connection, home: &Path, id: &str) -> Result<Self, Error> {
+        let (record, sha256) = find(db, id)?;
+        Self::read(db, home, record, sha256)
     }
 
     pub fn draft(&self) -> &str {

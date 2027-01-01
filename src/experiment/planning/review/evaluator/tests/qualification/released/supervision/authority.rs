@@ -2,6 +2,17 @@
 
 use super::*;
 
+fn blocked_previews(home: &std::path::Path, review: &Review) -> [String; 2] {
+    [
+        experiment::Preview::open(home, review)
+            .err()
+            .expect("experiment blocked"),
+        Preview::open(home, review)
+            .err()
+            .expect("qualification blocked"),
+    ]
+}
+
 #[test]
 fn a_competing_draft_can_identify_the_holder_without_a_grant() {
     let (earlier, first) = reviewed();
@@ -21,10 +32,13 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
     let blocked = |can_cancel| {
         let before = lab.saved();
 
-        for message in session::scripted_blocked(&lab.home, &competing) {
+        for message in blocked_previews(&lab.home, &competing) {
             assert!(message.contains(&lab.draft), "{message}");
             assert!(message.contains("experiment evidence"));
-            assert!(message.contains("No grant · 0 starts"));
+            assert!(
+                message.contains("hold") || message.contains("No grant · 0 starts"),
+                "{message}"
+            );
             assert_eq!(message.contains("X to request cancellation"), can_cancel);
         }
 
@@ -43,7 +57,7 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
         .execute("UPDATE experiment_head SET sha256='damaged'", [])
         .unwrap();
 
-    for message in session::scripted_blocked(&lab.home, &competing) {
+    for message in blocked_previews(&lab.home, &competing) {
         assert!(!message.contains(&lab.draft) && !message.contains("X to request cancellation"));
     }
 }
@@ -128,31 +142,22 @@ fn an_incomplete_or_failed_suite_has_no_route_to_a_human_acceptance() {
 }
 
 #[test]
-fn inspection_rotates_the_code_and_declining_writes_nothing() {
+fn inspecting_an_experiment_does_not_record_or_submit_it() {
     let (home, _lock) = reviewed();
     let lab = &home.lab;
     let saved = lab.saved();
-    let screen =
+    let preview =
         experiment::Preview::freeze(&lab.home, &lab.read(), setup(), &home.signals).unwrap();
+    assert!(preview.summary.contains("4 collector calls at most"));
+    assert!(!preview.summary.contains("user-space-pairs-v2"));
+    assert!(preview.details.contains("user-space-pairs-v2"));
+    drop(preview);
+    assert_eq!(lab.saved(), saved);
 
-    for (lines, accepted) in [
-        (vec![""], false),
-        (vec!["i", "4824821"], false),
-        (vec!["i", "4824822"], true),
-    ] {
-        let (confirmed, text) = session::scripted_consent(
-            &lab.home,
-            &screen.summary,
-            &screen.details,
-            &lines,
-            &AtomicBool::new(false),
-            || {},
-        );
-        assert_eq!(confirmed, accepted);
-        assert!(text.contains("4 collector calls at most"));
-        assert_eq!(text.contains("user-space-pairs-v2"), lines.len() == 2);
-        assert_eq!(lab.saved(), saved);
-    }
+    // Even a fresh, explicit grant requires a separate owner handoff.
+    let consent = grant(&home).unwrap();
+    assert!(!consent.id().is_empty());
+    assert_eq!(lab.saved(), saved);
 }
 
 #[test]

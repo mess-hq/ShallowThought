@@ -275,24 +275,6 @@ fn observe(reader: impl Read, needle: &str) {
     }
 }
 
-pub(super) fn terminal_pair() -> (File, File) {
-    use rustix::fs::{Mode, OFlags, open};
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    use std::os::unix::ffi::OsStrExt;
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let path = ptsname(&master, vec![]).unwrap();
-    let slave = open(
-        std::ffi::OsStr::from_bytes(path.as_bytes()),
-        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .unwrap();
-    (master.into(), slave.into())
-}
-
 fn redeliver(f: &Fixture, index: usize) {
     let before = fs::read(f.database()).unwrap();
     let mut saved = Store::open(&f.out, false).unwrap();
@@ -332,15 +314,9 @@ fn exercise(go: bool) {
     fs::create_dir(&away).unwrap();
     let mut owner = f.serve("worker-accepted");
     mode(&f, "hold");
-    let (mut master, slave) = terminal_pair();
-    let mut terminal = f
-        .client(&SUBMIT.replace(" --detach --json", ""))
-        .env("THO_TEST_TERMINAL", "1")
-        .env("PATH", &path)
-        .stdin(slave.try_clone().unwrap())
-        .stdout(slave)
-        .spawn()
-        .unwrap();
+    let submitted = f.client(SUBMIT).env("PATH", &path).output().unwrap();
+    assert!(submitted.status.success(), "{submitted:?}");
+    let receipt = status_json(submitted);
     wait_for(&f, "writer.ready");
     let live = f.json("tho list --json")[0].clone();
     let id = live["run_id"].as_str().unwrap();
@@ -353,13 +329,17 @@ fn exercise(go: bool) {
     );
     assert_eq!(live["cleanup"], "owned");
     assert!(live["worker"]["candidate_sha256"].is_null());
-    observe(&mut master, attempt);
-    drop(master);
-    let exit = terminal.wait().unwrap();
-    assert!(
-        exit.success() || exit.signal() == Some(libc::SIGHUP),
-        "{exit:?}"
-    );
+    for key in ["run_id", "plan_id", "deadline_unix_ms"] {
+        assert_eq!(receipt[key], live[key]);
+    }
+
+    let mut local = f
+        .client(&format!("tho attach {id}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    observe(local.stdout.as_mut().unwrap(), attempt);
     let mut watch = f
         .client(&format!("tho attach {id}"))
         .current_dir(&away)
@@ -367,7 +347,18 @@ fn exercise(go: bool) {
         .spawn()
         .unwrap();
     observe(watch.stdout.as_mut().unwrap(), attempt);
+    drop(local.stdout.take());
     kill(watch);
+    let limit = Instant::now() + Duration::from_secs(10);
+    while local.try_wait().unwrap().is_none() {
+        if Instant::now() >= limit {
+            kill(local);
+            panic!("broken output did not detach the observer");
+        }
+
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(local.wait().unwrap().success());
     let worker_log = read_log(&f, "workers");
     assert_eq!(
         worker_log,

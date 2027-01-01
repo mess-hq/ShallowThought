@@ -9,27 +9,20 @@ process CPU differences of +102.30 ms on `tree` and −31.55 ms on `wide`
 (Sweep minus gdu). The 10 and 25 µs cap comparisons are synthetic.
 The scripted reviewer draws no causal conclusion from either.
 
-## Short terminal transcript
+## Excerpts from the offline checks
 
-These excerpts follow the release binary in a disposable home. The
-researcher, Codex planner and Claude Code reviewer are scripted. The driver enters fresh
-codes and omits them here, along with identifiers and plan details.
+The typed client supplies the correction and explicitly accepts each
+preview. The owner runs the scripted Codex planner and Claude Code reviewer.
 
 ```text
-› g
-› d
 Planner               codex-sol · Codex · gpt-6.2-sol · cost rating unknown
 Methodology reviewer  claude-fable · Claude Code · claude-fable-5 · cost rating unknown
 up to 3 calls · 300 seconds total
-› l
 Plan v1 · Methodology review · Revision needed
 Claim at risk · Decide whether polling explains the repeatable CPU gap.
 Why · One pair per workload leaves run variation unresolved. User-space samples cannot identify kernel costs.
 Smallest change · Check whether profiles separate polling from construction. Keep tuning on hold.
-› approve
-Decision unavailable. Methodology review blocks approval. Use method to inspect or change to correct the plan.
-› change
-› Make this a feasibility check only. Keep all filesystem checks.
+Methodology review blocks approval. Use method to inspect or change to correct the plan
 Planner               codex-sol · Codex · gpt-6.2-sol · cost rating unknown
 Methodology reviewer  claude-fable · Claude Code · claude-fable-5 · cost rating unknown
 one correction to v1 · up to 2 read-only calls · 300 seconds maximum in total
@@ -45,9 +38,6 @@ Can establish · Whether samples distinguish polling from construction.
 Still unknown · Repeatability, kernel attribution and the value of tuning.
 Limitation · A single host limits generalization.
 Before running · Obtain separate approval and a budget before collecting user-space profiles.
-› method
-› diff
-› approve
 Approve plan v2 as written? Approval spends nothing.
 Plan v2 · approved
 Design only. No evaluator has been created. No experiment has run.

@@ -139,5 +139,5 @@ fn historical_boundary_without_owner_intervals_replays_but_cannot_supply_review(
     }
 
     // The historical prefix can precede a new, separately confirmed proposal.
-    assert!(ask(&home, &["4824821"]).0.is_some());
+    assert_ne!(disclosed(&home).confirm().id(), id);
 }

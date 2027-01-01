@@ -1,4 +1,4 @@
-"""Release-binary acceptance for the methodology gate, with no live fallback."""
+"""Offline acceptance for the methodology gate, with no live fallback."""
 
 import json
 import signal
@@ -10,16 +10,13 @@ from pathlib import Path
 
 from methodology import exercise
 from review import CHANGE, assessment, canonical, events, planned, preview, settled, submit
-from terminal import HERE, Lab, code, sha, until
+from fixture import QUESTION, HERE, Lab, sha, until
 
 
 @contextmanager
 def owner(lab):
     """Only the service started here may be killed at a fixture checkpoint."""
-    process = subprocess.Popen(
-        [lab.binary, "daemon", "serve"], cwd=lab.empty, env=lab.env,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
+    process = lab.serve(stderr=subprocess.DEVNULL)
     try:
         until(lambda: (lab.home / "daemon.identity").exists())
         yield
@@ -30,16 +27,16 @@ def owner(lab):
 
 
 def request(window):
-    prompt = window.enter("request", "to allow this request")
+    prompt = window.discuss("methodology")
     for marker in ("one read-only call", "without regenerating", "Cost unknown", "seconds maximum"):
         assert marker in prompt
     return prompt
 
 
 def confirm(window, verb="approve"):
-    prompt = window.enter(verb, "to confirm")
-    return window.enter(code(prompt, "confirm"),
-                        "Approval recorded" if verb == "approve" else "Approval withdrawn")
+    window.reload()
+    prompt = window.decision(verb)
+    return window.commit(prompt)
 
 
 class Methodology(unittest.TestCase):
@@ -53,13 +50,13 @@ class Methodology(unittest.TestCase):
             self.fail(error.read_text())
 
     def open(self, proposal):
-        return self.lab.open(self.lab.empty, ("--review", proposal))
+        return self.lab.open(self.lab.empty, review=True, saved=proposal)
 
     def pending(self):
         lab = self.lab
         lab.mode("block-methodology")
         window = lab.open()
-        draft = window.draft()
+        draft = window.create(QUESTION)
         window.grant(window.preview())
         record = lab.settled(draft)
         until(lambda: (lab.login / "3.process").exists())
@@ -77,15 +74,15 @@ class Methodology(unittest.TestCase):
         self.assertEqual(lab.calls()[-1]["role"], "methodology")
         self.assertEqual(history[:-2], prior)
         ref = assessment(history, len(prior), None, "supported")
-        window.enter("l", "Ready for your decision")
-        window.enter("method", ref["sha256"])
+        window.reload("Ready for your decision")
+        window.view("method", ref["sha256"])
         return ref
 
     def test_sweep_cause_then_feasibility(self):
         self.lab.profiles()
         exercise(self.lab)
         # Keep the published excerpts in order and verbatim even when
-        # timestamps, confirmation codes and private identities vary.
+        # timestamps and private identities vary.
         lines = iter(self.lab.public_transcript().splitlines())
         guide = (HERE / "methodology-92/README.md").read_text()
         excerpts = guide.split("```text\n")[1:]
@@ -97,25 +94,25 @@ class Methodology(unittest.TestCase):
     def test_without_files_a_counterexample_and_a_passing_input_differ(self):
         lab = self.lab
         window = lab.open()
-        draft = window.draft("Does reversing a list always preserve its first item?")
-        grant = window.preview("b")
+        draft = window.create("Does reversing a list always preserve its first item?")
+        grant = window.preview(inventory=False)
         self.assertIn("up to 2 calls", grant)
         window.grant(grant)
         record = lab.assessed(draft)
         proposal = record["inputs"]["id"]
         self.assertFalse(record["selected"])
         self.assertFalse(events(lab, proposal)[0]["stamp"]["source"]["review_required"])
-        window.enter("l", "Type review to open")
-        window.enter("review", "One passing input cannot establish")
-        window.enter("method", "Blocker · plan.stop")
-        window.enter("approve", "Methodology review blocks approval")
+        window.reload("Proposal ")
+        window.reload("One passing input cannot establish")
+        window.view("method", "Blocker · plan.stop")
+        window.decision("approve", error=True)
         self.assertEqual(len(lab.calls()), 2)
         words = "Apply the suggested correction."
         submit(window, preview(window, "change", words))
         history = settled(lab, proposal, 6)
         ref = assessment(history, 4, history[2]["entry"]["intent"], "supported")
-        window.enter("l", "Ready for your decision")
-        window.enter("method", "single verified counterexample")
+        window.reload("Ready for your decision")
+        window.view("method", "single verified counterexample")
         confirm(window)
         action = events(lab, proposal)[-1]["entry"]["decision"]["action"]["approve"]
         self.assertEqual(action, {
@@ -137,22 +134,22 @@ class Methodology(unittest.TestCase):
         proposal = record["inputs"]["id"]
         history = events(lab, proposal)
         assessment(history, 0, record, "clarification")
-        window.enter("l", "Which sampling modes are permitted?")
-        window.enter("approve", "researcher decision is missing")
-        window.enter("request", "already has a methodology review")
+        window.reload("Which sampling modes are permitted?")
+        window.decision("approve", "researcher decision is missing", error=True)
+        window.discuss("methodology", error=True)
         lab.mode("no-op")
         submit(window, preview(window, "change", CHANGE))
         unchanged = settled(lab, proposal, 4)
         self.assertEqual(unchanged[:2], history)
         self.assertNotIn("assessment_sha256", unchanged[-1]["entry"]["completion"])
-        window.enter("l", "no change")
-        window.enter("request", "already has a methodology review")
+        window.reload("no change")
+        window.discuss("methodology", error=True)
         self.assertEqual(len(lab.calls()), 4)
         lab.mode("ok")
         submit(window, preview(window, "change", CHANGE))
         history = settled(lab, proposal, 8)
         assessment(history, 6, history[4]["entry"]["intent"], "supported")
-        window.enter("l", "Plan v2 · Methodology reviewed")
+        window.reload("Plan v2 · Methodology reviewed")
         self.assertEqual(lab.calls()[-2]["methodology"]["outcome"], "clarification")
         self.assertEqual(lab.calls()[-1]["corrections"], [CHANGE])
         self.assertEqual(len(lab.calls()), 6)
@@ -176,18 +173,18 @@ class Methodology(unittest.TestCase):
             self.assertNotIn("assessment_sha256", done)
             self.assertEqual(len(lab.calls()), 2 + i)
             self.assertEqual(lab.calls()[2], lab.calls()[-1])
-            window.enter("l", "reply too large" if oversized else "invalid reply")
-            window.enter("approve", "Methodology review incomplete")
-            window.enter("show", "Collect user and kernel stacks")
+            window.reload("reply too large" if oversized else "invalid reply")
+            window.decision("approve", "Methodology review incomplete", error=True)
+            window.view("plan", "Collect user and kernel stacks")
         lab.mode("method-source")
         submit(window, request(window))
         history = settled(lab, proposal, 14)
         ref = assessment(history, 12, None, "supported")
-        window.enter("l", "Ready for your decision")
-        window.enter("method", "Duration::from_micros(50)")
+        window.reload("Ready for your decision")
+        window.view("method", "Duration::from_micros(50)")
         confirm(window)
         confirm(window, "withdraw")
-        window.enter("request", "already has a methodology review")
+        window.discuss("methodology", error=True)
         confirm(window)
         for e in events(lab, proposal)[14::2]:
             self.assertEqual(e["entry"]["decision"]["action"]["approve"]["assessment"], ref)
@@ -201,24 +198,24 @@ class Methodology(unittest.TestCase):
         self.assertIn("pending", window.transcript)
         self.assertNotIn("   approve", window.transcript)
         self.assertNotEqual(lab.daemon("stop").returncode, 0)
-        window.enter("approve", "Methodology review incomplete")
-        window.enter("request", "pending")
-        window.enter("x", "Cancellation recorded")
+        window.decision("approve", "Methodology review incomplete", error=True)
+        window.discuss("methodology", error=True)
+        window.cancel()
         history = settled(lab, proposal, 3)
         self.assertEqual(history[2]["entry"]["completion"]["result"]["status"], "cancelled")
-        window.enter("l", "cancelled")
+        window.reload("cancelled")
         prompt = request(window)
-        inspect = window.enter("i", "Exact Codex stdin")
-        self.assertNotEqual(code(prompt), code(inspect))
-        window.enter(code(prompt), "Cancelled")
+        inspect = window.inspect("Exact Codex stdin")
+        self.assertNotEqual(prompt.handle, inspect.handle)
+        window.commit(prompt, error=True)
         settings = request(window)
         lab.configure(30)
-        window.enter(code(settings), "settings or preview changed")
+        window.commit(settings, "settings or preview changed", error=True)
         self.assertEqual(len(lab.calls()), 3)
         stale = request(window)
         other = self.open(proposal)
         self.recover(other, proposal)
-        window.enter(code(stale), "changed. Reload")
+        window.commit(stale, "changed. Reload", error=True)
         self.assertEqual(len(lab.calls()), 4)
         self.assertEqual(lab.calls()[2], lab.calls()[3])
 
@@ -227,7 +224,7 @@ class Methodology(unittest.TestCase):
         lab.configure(2)
         lab.mode("block-methodology")
         window = lab.open()
-        draft = window.draft()
+        draft = window.create(QUESTION)
         window.grant(window.preview())
         record = lab.assessed(draft)
         proposal = record["inputs"]["id"]
@@ -237,14 +234,14 @@ class Methodology(unittest.TestCase):
         self.assertEqual(len(lab.calls()), 3)
         back = self.open(proposal)
         self.assertIn("deadline expired", back.transcript)
-        back.enter("approve", "Methodology review incomplete")
+        back.decision("approve", "Methodology review incomplete", error=True)
         self.recover(back, proposal)
 
     def test_changed_settings_between_phases_do_not_expand_the_grant(self):
         lab = self.lab
         lab.mode("block-propose")
         window = lab.open()
-        draft = window.draft()
+        draft = window.create(QUESTION)
         window.grant(window.preview())
         until(lambda: (lab.login / "2.process").exists())
         lab.configure(60)
@@ -262,8 +259,8 @@ class Methodology(unittest.TestCase):
         lab = self.lab
         proposal, draft = self.pending()
         editor = lab.open()
-        editor.enter(draft)
-        editor.enter("r", "historical")
+        editor.load(draft)
+        editor.save_edit("toggle_review", "historical")
         (lab.login / "release").touch()
         history = settled(lab, proposal, 2)
         reply = history[1]["entry"]["completion"]
@@ -271,16 +268,16 @@ class Methodology(unittest.TestCase):
         self.assertEqual(reply["result"]["validation"], {"assessment": "supported"})
         self.assertNotIn("assessment_sha256", reply)
         view = self.open(proposal)
-        view.enter("method", "superseded while pending")
-        view.enter("approve", "Decision unavailable")
-        view.enter("request", "Review request unavailable")
+        view.view("method", "superseded while pending")
+        view.decision("approve", error=True)
+        view.discuss("methodology", error=True)
         self.assertEqual(len(lab.calls()), 3)
 
     def test_restart_between_saving_the_replacement_and_reviewer_intent(self):
         lab = self.lab
         window, record = planned(lab)
         proposal = record["inputs"]["id"]
-        window.enter("l", "Ready for your decision")
+        window.reload("Ready for your decision")
         lab.stop()
         # Stop just the next intent from committing in this disposable DB.
         # The owner can still save the complete replacement and its digest.
@@ -300,9 +297,9 @@ class Methodology(unittest.TestCase):
         self.assertEqual(lab.daemon("start").returncode, 0)
         view = self.open(proposal)
         self.assertIn(v2, view.transcript)
-        view.enter("show", "Sample user-space stacks only")
-        view.enter("method", "no assessment saved")
-        view.enter("approve", "Methodology review incomplete")
+        view.view("plan", "Sample user-space stacks only")
+        view.view("method", "no assessment saved")
+        view.decision("approve", "Methodology review incomplete", error=True)
         self.assertEqual(events(lab, proposal), before)
         self.assertEqual(len(lab.calls()), 4)
         self.recover(view, proposal)
@@ -315,18 +312,17 @@ class Methodology(unittest.TestCase):
             proposal, _ = self.pending()
         back = self.open(proposal)
         self.assertIn("Do not retry", back.transcript)
-        back.enter("request", "pending")
-        back.enter("approve", "Methodology review incomplete")
+        back.discuss("methodology", error=True)
+        back.decision("approve", "Methodology review incomplete", error=True)
         other = lab.open(lab.empty)
-        other.draft("Another question?")
-        other.enter(code(other.preview("b")), "holds the execution slot")
+        other.create("Another question?")
+        other.commit(other.preview(inventory=False), "holds the execution slot", error=True)
         (lab.login / "release").touch()
         orphan = lab.login / "double-error"
         until(lambda: orphan.exists() and "BrokenPipeError" in orphan.read_text())
         orphan.unlink()
-        prompt = back.enter("a", "Nothing is retried")
-        back.enter(code(prompt, "record"), "Accounting recorded")
-        back.enter("history", "Settlement, usage and cost unknown")
+        back.account(back.lost())
+        back.view("review", "Settlement, usage and cost unknown")
         self.assertEqual(len(lab.calls()), 3)
         self.recover(back, proposal)
 
@@ -336,21 +332,20 @@ class Methodology(unittest.TestCase):
         lab.mode("block-check-1")
         with owner(lab):
             window = lab.open()
-            draft = window.draft()
+            draft = window.create(QUESTION)
             window.grant(window.preview())
             proposal = lab.settled(draft)["inputs"]["id"]
             until(lambda: (lab.login / "1.auth").exists())
             window.close()
         back = self.open(proposal)
         self.assertIn("Do not retry", back.transcript)
-        back.enter("request", "pending")
-        back.enter("approve", "Methodology review incomplete")
+        back.discuss("methodology", error=True)
+        back.decision("approve", "Methodology review incomplete", error=True)
         (lab.login / "release").touch()
         orphan = lab.login / "double-error"
         until(lambda: orphan.exists() and "BrokenPipeError" in orphan.read_text())
         orphan.unlink()
-        prompt = back.enter("a", "Nothing is retried")
-        back.enter(code(prompt, "record"), "Accounting recorded")
+        back.account(back.lost())
         self.assertEqual((len(lab.calls()), len(lab.checks())), (2, 1))
         self.recover(back, proposal)
         self.assertEqual((len(lab.calls()), len(lab.checks())), (3, 2))
@@ -359,7 +354,7 @@ class Methodology(unittest.TestCase):
     def test_format_four_receipt_needs_withdrawal_review_and_a_fresh_decision(self):
         lab = self.lab
         old = lab.open()
-        old.draft("Why?")
+        old.create("Why?")
         old.close()
         fixtures = HERE.parents[1] / "src/experiment/planning"
         raw = (fixtures / "tests/v1/proposal.json").read_bytes().strip()
@@ -376,21 +371,21 @@ class Methodology(unittest.TestCase):
             db.execute("PRAGMA user_version=4")
         window = self.open(proposal)
         self.assertIn("legacy approval without methodology review", window.transcript)
-        window.enter("history", sha(receipt))
-        window.enter("request", "withdraw the approval")
-        window.enter("change", "withdraw the approval")
-        window.enter("prepare", "Withdraw it, use request to review the method, then approve again")
-        window.enter("approve", "already approved")
+        window.view("review", sha(receipt))
+        window.discuss("methodology", error=True)
+        self.assertIn("withdraw the approval", window.discuss("change", CHANGE, error=True))
+        self.assertIn("no methodology review", window.call("prepare", error=True))
+        window.decision("approve", error=True)
         with lab.connection() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (4,))
         self.assertEqual(lab.calls(), [])
         self.assertFalse((lab.home / "daemon.sock").exists())
         confirm(window, "withdraw")
-        window.enter("approve", "Methodology review incomplete")
+        window.decision("approve", "Methodology review incomplete", error=True)
         submit(window, request(window))
         history = settled(lab, proposal, 4, legacy=1)
         ref = assessment(history, 2, None, "supported")
-        window.enter("l", "approval withdrawn")
+        window.reload("approval withdrawn")
         confirm(window)
         result = events(lab, proposal, legacy=1)
         self.assertEqual(canonical(result[0]), receipt)
@@ -404,8 +399,8 @@ class Methodology(unittest.TestCase):
         lab = self.lab
         window, first = planned(lab)
         proposal = first["inputs"]["id"]
-        window.enter("l", "Ready for your decision")
-        previewed = window.enter("approve", "to confirm")
+        window.reload("Ready for your decision")
+        previewed = window.decision("approve")
         _, second = planned(lab)
         older = events(lab, proposal)[1]
         newer = events(lab, second["inputs"]["id"])[1]
@@ -417,10 +412,10 @@ class Methodology(unittest.TestCase):
             db.execute("UPDATE review_events SET body=?,sha256=? WHERE proposal=? AND number=2",
                        (altered, sha(altered), proposal))
             db.execute("UPDATE review_heads SET sha256=? WHERE proposal=?", (sha(altered), proposal))
-        window.enter(code(previewed, "confirm"), "Decision not confirmed")
+        window.commit(previewed, error=True)
         damaged = self.open(proposal)
         self.assertIn("damaged review history", damaged.transcript)
-        damaged.enter("approve", "Decision unavailable")
+        damaged.decision("approve", error=True)
         self.assertEqual(len(events(lab, proposal)), 2)
         self.assertEqual(len(lab.calls()), 6)
 

@@ -466,12 +466,10 @@ you wrote. It does not show that it is true. With one or more excerpts, only
 checked source quotes count and a quote from the brief is refused.
 
 ```text
-› What could explain the difference?
 3 independent responses requested · up to 3 model calls
 Each agent gets the same question and saved brief in its own workspace.
 Basis · researcher-provided brief. No excerpts were selected, so a hypothesis must quote your original question or context.
 A checked quote shows what you wrote. It does not show that it is true.
-› perspectives 1
 codex-sol · unknown
   │ The brief gives no timing for a second scan.
 codex-astra · proposed explanation
@@ -753,8 +751,6 @@ binary and the private database suffice. For example, the
 why the author’s references alone cannot settle the question.
 
 ```text
-› evaluator checks
-
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
 Controls     17 synthetic cases match this plan.
@@ -786,8 +782,6 @@ The release selects the matching catalog and records exactly which suite
 applies. You choose no cases and enter no confirmation code.
 
 ```text
-› assign checks
-
 Draft 1 · Approved plan v2 · Behavior unchecked · Qualification on hold
 Author       Included the Sweep #92 v1 contract and guide · 13 required checks · quantities_v1
 Assigned     17 synthetic cases · reviewed catalog v1 · this submission

@@ -1,7 +1,6 @@
-"""Drive the real interactive review and recovery paths with isolated offline clients."""
+"""Drive the real review and recovery paths with isolated offline clients."""
 
 import json
-import os
 import sys
 import unittest
 from copy import deepcopy
@@ -11,7 +10,7 @@ from evaluator import ask, finished, guard, inert, preparations, start
 from generated import approve, author, design, grant, quoted
 from perspectives import ASTRA, FABLE, SOL
 from review import canonical
-from terminal import HERE, Lab, code, sha, until
+from fixture import HERE, Lab, sha, until
 from test_methodology import confirm, owner
 from test_profiles import choose, save
 from validation import (
@@ -51,11 +50,11 @@ class Case(unittest.TestCase):
         return window
 
     def separate(self, window):
-        self.public = quoted(window.enter("evaluator blind", BLIND), BLIND)
+        self.public = quoted(window.view("blind", BLIND), BLIND)
         reviewer_only(self.lab)
 
     def reopen(self):
-        return self.lab.open(self.lab.empty, ("--review", self.proposal))
+        return self.lab.open(self.lab.empty, review=True, saved=self.proposal)
 
     def spent(self):
         return len(self.lab.calls()), len(self.lab.checks())
@@ -75,7 +74,7 @@ class Case(unittest.TestCase):
         return record, wire
 
     def private(self, window):
-        return window.enter("evaluator validation", "Private · Synthetic")
+        return window.view("validation", "Private · Synthetic")
 
 
 class Separation(Case):
@@ -144,7 +143,7 @@ class Separation(Case):
             self.assertIn(b"private_ids_marker", wire[0])
             self.assertIn(b"preserved", wire[0])
             self.assertIn("p1.private_ids_marker[2] = 9", self.private(window))
-        window.enter("evaluator checks", WRONG if mode in ("wrong", "change-pages") else GOOD)
+        window.view("checks", WRONG if mode in ("wrong", "change-pages") else GOOD)
         window.close()
         lab.stop()
         return wire, derivations(saved), suite(self.pair), self.pair["draft"]
@@ -202,16 +201,17 @@ class Separation(Case):
         before = lab.database.read_bytes()
         for _ in range(2):
             back = self.reopen()
-            view = back.enter("validate checks", GOOD)
+            view = back.validate(GOOD)
             for text in ("Shared mistakes remain possible", "Qualification unavailable",
                          "3 authoring calls · 1 review call · 0 builds · 0 trials"):
                 self.assertIn(text, view)
             self.assertNotIn("to allow", view)
-            refused = back.enter("assign checks", "Generated controls are proposals")
+            back.call("assign", "Generated controls are proposals", error=True)
+            refused = back.view("checks")
             self.assertIn(GOOD, refused)
             self.assertNotIn("Assigned     ", refused)
             self.assertNotIn("Reply size", refused)
-            self.assertNotIn("Reply size", back.enter("evaluator checks", GOOD))
+            self.assertNotIn("Reply size", back.view("checks", GOOD))
             case = self.private(back).split("record-01 · author case reordered\n")[1]
             first = case.split("record-02 · author case")[0]
             for text in ("sequence · author holds · 3 IDs", "sequence · reviewer holds · 3 IDs",
@@ -239,11 +239,12 @@ class Separation(Case):
                     first = private.split("Saved synthetic input")[0]
                     self.assertIn("Author cites      original\n", first)
                     self.assertIn("Reviewer cites    original, p1, p2", first)
-                for action in ("evaluator checks", "validate checks", "prepare checks"):
-                    view = window.enter(action, result)
-                    self.assertNotIn("to allow", view)
+                for view in (window.view("checks", result), window.validate(result), window.checks(result)):
+                    self.assertNotIn("1 model call", view)
+                    self.assertIsNone(window.pending)
                 before = self.lab.database.read_bytes()
-                refused = window.enter("assign checks", "Generated controls are proposals")
+                window.call("assign", "Generated controls are proposals", error=True)
+                refused = window.view("checks")
                 self.assertIn(result, refused)
                 self.assertNotIn("Assigned     ", refused)
                 self.assertEqual(self.lab.database.read_bytes(), before)
@@ -286,8 +287,8 @@ class Consent(Case):
         inputs = "1 distinct input" if distinct == 1 else "2 distinct inputs"
         label = (DUPLICATE if mode == "two-conflict"
                  else f"Controls on hold · {inputs} across 3 proposed cases")
-        for action in ("validate checks", "prepare checks", "evaluator checks"):
-            summary = window.enter(action, label)
+        for summary in (window.validate(label), window.checks(label), window.view("checks", label)):
+            self.assertIsNone(window.pending)
             for hidden in ("to allow", "validate checks to preview", "validation pending",
                            " · validate checks", "1 model call", "Independent control reviewer",
                            "cases agree", "Coverage gap", "record-0", "CONTROL_ONLY",
@@ -309,8 +310,8 @@ class Consent(Case):
             self.assertIn("second author claim", private)
             self.assertIn("sequence · author holds · 3 IDs", private)
             self.assertIn("sequence · author fails · 3 IDs", private)
-        self.assertEqual(quoted(window.enter("evaluator blind", BLIND), BLIND), self.public)
-        self.assertNotIn("author case", window.enter("evaluator 1 validation", "No verified"))
+        self.assertEqual(quoted(window.view("blind", BLIND), BLIND), self.public)
+        self.assertNotIn("author case", window.view("validation", "No verified", number=1))
         return summary, private
 
     def test_complete_answer_cannot_fit_and_no_call_is_offered(self):
@@ -322,9 +323,9 @@ class Consent(Case):
                 self.assertEqual(len(self.public["records"]), 16)
                 if mode == "limit-fits":
                     preview(window)
-                    window.enter("", "Cancelled")
+                    window.discard()
                 else:
-                    view = window.enter("validate checks")
+                    view = window.validate(error=True)
                     self.assertNotIn("allow one independent review", view)
                     self.assertIn("even a minimal complete review would exceed 32 KiB", view)
                 self.assertEqual(len(self.rows()), 2)
@@ -338,28 +339,27 @@ class Consent(Case):
         for phrase in ("codex-astra", ASTRA, "reasoning effort high", "cost rating high",
                        "300 s", "192 KiB", "64 KiB", "32 KiB", "expires"):
             self.assertIn(phrase, first)
-        changed = window.enter("i", "Exact stdin")
-        self.assertNotEqual(code(first), code(changed))
-        window.enter(code(first), "Cancelled. No request sent.")
+        changed = window.inspect("Exact stdin")
+        self.assertNotEqual(first.handle, changed.handle)
+        window.commit(first, error=True)
         first = preview(window)
-        window.enter("agents", "Choose one independent reviewer")
-        changed = window.enter("claude-fable", "Control author · preparation 2")
+        choices = dict(json.loads(window.call("reviewers")))
+        self.assertIn("claude-fable", choices)
+        changed = window.validate("Control author · preparation 2", recipient="claude-fable")
         self.assertIn("Shared model", changed)
         self.assertIn("private subscription check runs without the prompt", changed)
-        self.assertNotEqual(code(first), code(changed))
-        window.enter(code(first), "Cancelled. No request sent.")
+        self.assertNotEqual(first.handle, changed.handle)
+        window.commit(first, error=True)
         preview(window)
-        window.enter("", "Cancelled. No request sent.")
+        window.discard()
         preview(window)
-        os.write(window.master, b"\x04")
-        self.assertEqual(window.child.wait(timeout=10), 0)
         window.close()
         window = self.reopen()
         stale = preview(window)
         self.lower_ceiling()
-        self.assertNotIn("Checks requested", window.enter(code(stale)))
+        window.commit(stale, error=True)
         self.assertIn("120 s", preview(window))
-        window.enter("", "Cancelled")
+        window.discard()
         self.assertEqual(len(self.rows()), 2)
         self.assertEqual(self.spent(), (0, 0))
 
@@ -372,11 +372,11 @@ class Consent(Case):
         rival = self.reopen()
         prompt = preview(window)
         confirm(rival, "withdraw")
-        rival.enter("validate checks", "withdrawn")
+        rival.validate("withdrawn", error=True)
         confirm(rival)
-        rival.enter("validate checks", "no successful control proposal")
-        self.assertNotIn("Checks requested", window.enter(code(prompt)))
-        window.enter("evaluator 2 checks", "Historical")
+        rival.validate("no successful control proposal", error=True)
+        window.commit(prompt, error=True)
+        window.view("checks", "Historical", number=2)
         self.assertEqual(len(self.rows()), 2)
         self.assertEqual(self.spent(), (0, 0))
 
@@ -388,16 +388,17 @@ class Consent(Case):
             self.assertIn(phrase, prompt)
         grant(window, prompt)
         capture(self.lab, prompt, self.saved(), self.pair, self.public)
-        self.assertIn("Shared model", window.enter("evaluator checks", GOOD))
+        self.assertIn("Shared model", window.view("checks", GOOD))
         self.assertIn("multiplicities", self.private(window))
         hidden = ("CONTROL_ONLY", "SOURCE_ONLY", "record-01", "7,7,9", "p1.ids", "multiplicities",
                   "The delivery prerequisite", "The source confirms", "author case")
-        for action in ("l", "show", "history", "evaluator history", "evaluator 3 history",
-                       "evaluator checks", "prepare checks", "validate checks", "prepare"):
-            view = window.enter(action)
+        for view in (window.reload(), window.view("plan"), window.view("review"),
+                     window.view("preparations"), window.view("preparations", number=3),
+                     window.view("checks"), window.checks(), window.validate(),
+                     window.call("prepare", error=True)):
             for term in hidden:
                 self.assertNotIn(term, view)
-        window.enter("back", "Back to draft")
+        window.reload()
         path, _ = save(window, "m", "page-order")
         for term in hidden:
             self.assertNotIn(term, path.read_text())
@@ -407,26 +408,26 @@ class Consent(Case):
         window = self.ready("wrong")
         lab = self.lab
         (lab.login / "hold-delivery").touch()
-        # One confirmation from --review and one from the ordinary interactive prompt.
-        interactive = lab.open(lab.empty)
-        interactive.enter(self.proposal, "Plan v2 · approved")
-        peers = (window, interactive)
+        # Independent clients with different local preferences race for the same request.
+        other = lab.open(lab.empty)
+        other.load(self.proposal, "Plan v2 · approved")
+        peers = (window, other)
         prompts = [preview(w) for w in peers]
         for w, prompt in zip(peers, prompts, strict=True):
-            w.send(code(prompt))
-        self.assertEqual(sum("Checks requested" in w.read() for w in peers), 1)
+            w.submit(prompt)
+        self.assertEqual(sum(w.receive(error=None).startswith("prepare-") for w in peers), 1)
         until((lab.login / "waiting-delivery").exists)
         for w in peers:
             w.close()
         back = self.reopen()
-        live = back.enter("evaluator checks", "Independent control review in progress")
+        live = back.view("checks", "Independent control review in progress")
         self.assertNotIn("Incomplete", live)
-        back.enter("validate checks", "Control review unavailable")
+        back.validate(error=True)
         self.assertTrue(self.rows()[2][0])
         self.assertEqual(len(self.rows()), 3)
         (lab.login / "release").touch()
         self.saved()
-        back.enter("validate checks", WRONG)
+        back.validate(WRONG)
         self.assertEqual(self.spent(), (1, 0))
 
     def test_loss_of_approval_or_settings_during_login_or_delivery(self):
@@ -450,11 +451,11 @@ class Consent(Case):
                     self.assertTrue(record["products"]["receipts"][0])
                     if reason == "withdraw":
                         self.assertEqual(record["retired"]["reason"], "withdrawn")
-                        window.enter("validate checks", "withdrawn")
+                        window.validate("withdrawn", error=True)
                     else:
                         self.assertTrue(record["products"]["settings_changed"])
                         self.assertEqual(record["stop"], "cancelled")
-                    view = window.enter("evaluator checks", "Incomplete")
+                    view = window.view("checks", "Incomplete")
                     self.assertIn("no review calls" if login else "1 review call", view)
                     self.assertNotIn("Corroborated", view)
                     self.assertIn("historical only", self.private(window))
@@ -473,16 +474,16 @@ class History(Case):
         self.pair = author(window, self.proposal)
         self.assertIsNone(self.pair["draft"])
         self.separate(window)
-        view = window.enter("validate checks", "2 distinct inputs across 3 proposed cases")
+        view = window.validate("2 distinct inputs across 3 proposed cases")
         self.assertIn("missing evaluator author", view)
         self.assertEqual(self.spent(), (0, 0))
         lab.install()
         lab.mode("ok")
-        grant(window, window.enter("prepare checks", "allow only this one replacement call"))
+        grant(window, window.checks("Fresh consent for the missing role only"))
         self.assertTrue(self.saved()["draft"])
         self.assertEqual([call["role"] for call in lab.calls()], ["evaluator"])
         self.assertEqual(self.rows()[1][1], self.pair)
-        view = window.enter("validate checks", "4 authoring calls · 0 review calls")
+        view = window.validate("4 authoring calls · 0 review calls")
         self.assertNotIn("to allow", view)
         self.assertEqual(self.spent(), (1, 0))
 
@@ -491,24 +492,24 @@ class History(Case):
         self.assertTrue(self.pair["draft"])
         self.assertIsNone(self.pair["products"]["proposed"])
         lab = self.lab
-        window.enter("validate checks", "no successful control proposal")
+        window.validate("no successful control proposal", error=True)
         lab.mode("ok")
-        window.enter("prepare checks", "allow only this one replacement call")
+        window.checks("Fresh consent for the missing role only")
         choose(window, "reviewer", "codex-astra")
-        grant(window, window.enter("2", "allow only this one replacement call"))
+        grant(window, window.checks("Fresh consent for the missing role only"))
         self.pair = self.saved()
         self.separate(window)
         suggested = preview(window)
         self.assertIn("Independent control reviewer · claude-fable", suggested)
         self.assertIn("Control author · preparation 2", suggested)
-        window.enter("", "Cancelled")
+        window.discard()
         self.assertIn("Control author · preparation 3", preview(window, "codex-astra"))
-        window.enter("", "Cancelled")
+        window.discard()
         saved, _ = self.review(window, "codex-sol", number=4)
         link = saved["inputs"]["generated"]["validation"]
         self.assertEqual(link["attempt"], 0)
         self.assertEqual(lab.recipients(), [["codex", SOL]])
-        summary = window.enter("evaluator checks", GOOD)
+        summary = window.view("checks", GOOD)
         self.assertIn("4 authoring calls · 1 review call", summary)
         for text in ("Shared model", "Contract designer", "Evaluator author"):
             self.assertIn(text, summary)
@@ -518,11 +519,11 @@ class History(Case):
         window = self.ready("fail-evaluator")
         self.assertIsNone(self.pair["draft"])
         reviewed, _ = self.review(window)
-        self.assertIn("missing evaluator author", window.enter("evaluator checks", GOOD))
+        self.assertIn("missing evaluator author", window.view("checks", GOOD))
         lab = self.lab
         lab.install()
         lab.mode("ok")
-        grant(window, window.enter("prepare checks", "allow only this one replacement call"))
+        grant(window, window.checks("Fresh consent for the missing role only"))
         self.assertTrue(self.saved(4)["draft"])
         self.assertEqual(self.rows()[2][1], reviewed)
         self.assertEqual(self.rows()[1][1], self.pair)
@@ -531,10 +532,10 @@ class History(Case):
         self.assertEqual(request["role"], "evaluator")
         for term in (b"CONTROL_ONLY", b"multiplicities", b"record-01", b"7,7,9", b"p1.ids"):
             self.assertNotIn(term, canonical(request))
-        self.assertIn("4 authoring calls · 1 review call", window.enter("validate checks", GOOD))
-        self.assertIn("3 authoring calls · 1 review call", window.enter("evaluator 3 checks", GOOD))
-        self.assertIn("review preparation 3", window.enter("evaluator 4 validation", GOOD))
-        self.assertNotIn("review call", window.enter("evaluator 2 checks").split("Next ")[0])
+        self.assertIn("4 authoring calls · 1 review call", window.validate(GOOD))
+        self.assertIn("3 authoring calls · 1 review call", window.view("checks", GOOD, number=3))
+        self.assertIn("review preparation 3", window.view("validation", GOOD, number=4))
+        self.assertNotIn("review call", window.view("checks", number=2).split("Next ")[0])
 
     def test_generic_inability_counts_but_never_authorizes_a_review(self):
         window = self.fresh()
@@ -542,11 +543,11 @@ class History(Case):
         lab.mode("evaluator-inability")
         start(window, ask(window, version=1))
         self.assertEqual(self.saved(1)["attempt"]["completion"]["validation"], "inability")
-        window.enter("validate checks", "no successful control proposal")
+        window.validate("no successful control proposal", error=True)
         lab.mode("ok")
-        grant(window, window.enter("prepare checks", "one contract design call"))
+        grant(window, window.checks("Prepare checks · Contract designer"))
         self.saved(2)
-        grant(window, window.enter("prepare checks", "allow these two calls"))
+        grant(window, window.checks("2 model calls"))
         self.pair = self.saved(3)
         # Wire bytes captured from the merged v1/v3 implementation. Runtime,
         # decision and author receipt IDs vary between homes.
@@ -557,12 +558,12 @@ class History(Case):
         ])
         self.separate(window)
         self.review(window, number=4)
-        for command, expected in (
-            ("evaluator 2 checks", "2 authoring calls · 0 builds"),
-            ("evaluator 3 checks", "4 authoring calls · 0 builds"),
-            ("evaluator checks", "4 authoring calls · 1 review call · 0 builds"),
+        for number, expected in (
+            (2, "2 authoring calls · 0 builds"),
+            (3, "4 authoring calls · 0 builds"),
+            (None, "4 authoring calls · 1 review call · 0 builds"),
         ):
-            window.enter(command, expected)
+            window.view("checks", expected, number=number)
         self.assertEqual(self.spent(), (1, 0))
 
 
@@ -575,8 +576,8 @@ class Recovery(Case):
                 (self.lab.login / kind).touch()
                 grant(window, preview(window))
                 self.assertEqual(self.saved()["products"]["review"]["issue"]["kind"], kind)
-                for command in ("evaluator checks", "validate checks"):
-                    view = window.enter(command, state)
+                for view in (window.view("checks", state), window.validate(state)):
+                    self.assertIsNone(window.pending)
                     self.assertNotIn("REVIEW_PRIVATE", view)
                     self.assertNotIn("to allow", view)
                 private = self.private(window)
@@ -601,8 +602,8 @@ class Recovery(Case):
                 self.assertNotIn("answers", products["review"])
                 if fault == "overflow":
                     self.assertEqual(len(first["attempt"]["completion"]["message"]["Ok"]), 33000)
-                for action in ("evaluator checks", "prepare checks"):
-                    view = window.enter(action, "Incomplete")
+                for view in (window.view("checks", "Incomplete"), window.checks("Incomplete")):
+                    self.assertIsNone(window.pending)
                     self.assertNotIn("REVIEW_PRIVATE", view)
                     self.assertIn("1 review call", view)
                 self.assertIn(detail, self.private(window))
@@ -610,8 +611,8 @@ class Recovery(Case):
                 (lab.login / fault).unlink()
                 grant(window, preview(window))
                 self.assertTrue(derivations(self.saved(4)))
-                self.assertIn("2 review calls", window.enter("evaluator checks", GOOD))
-                self.assertIn("1 review call", window.enter("evaluator 3 checks", "Incomplete"))
+                self.assertIn("2 review calls", window.view("checks", GOOD))
+                self.assertIn("1 review call", window.view("checks", "Incomplete", number=3))
                 self.assertEqual(self.rows()[2][1], first)
                 self.assertEqual(self.spent(), (2, 0))
                 self.assertEqual(lab.calls()[0], lab.calls()[1])
@@ -635,17 +636,16 @@ class Recovery(Case):
         before = lab.database.read_bytes()
         for _ in range(2):
             back = self.reopen()
-            view = back.enter("evaluator checks", "owner lost")
+            view = back.view("checks", "owner lost")
             self.assertIn("1 review call", view)
             self.assertIn("delivery possible", view)
-            back.enter("validate checks", "Control review unavailable")
+            back.validate(error=True)
             back.close()
             self.assertEqual(before, lab.database.read_bytes())
         self.assertEqual(lab.daemon("start").returncode, 0)
         back = self.reopen()
-        back.enter("validate checks", "Control review unavailable")
-        prompt = back.enter("a", "Nothing is retried")
-        back.enter(code(prompt, "record"), "Accounting recorded")
+        back.validate(error=True)
+        back.account(back.lost())
         lost = self.saved()
         self.assertEqual(lost["stop"], "accounted")
         self.assertIsNone(lost["attempt"]["completion"])
@@ -656,7 +656,7 @@ class Recovery(Case):
         self.assertTrue(derivations(self.saved(4)))
         self.assertEqual(self.rows()[2][1], lost)
         self.assertEqual(self.spent(), (2, 0))
-        self.assertIn("2 review calls", back.enter("evaluator checks", GOOD))
+        self.assertIn("2 review calls", back.view("checks", GOOD))
 
     def test_loss_after_receipt_before_any_inspection_needs_only_local_comparison(self):
         window = self.ready("wrong")
@@ -676,7 +676,7 @@ class Recovery(Case):
         before = lab.database.read_bytes()
         for _ in range(2):
             back = self.reopen()
-            self.assertIn("1 review call", back.enter("validate checks", WRONG))
+            self.assertIn("1 review call", back.validate(WRONG))
             self.assertIn("p1.ids[2] = 9", self.private(back))
             back.close()
             self.assertEqual(self.spent(), (1, 0))
@@ -689,9 +689,9 @@ class Recovery(Case):
         reviewed, _ = self.review(window)
         lab.install()
         lab.mode("ok")
-        grant(window, window.enter("prepare checks", "allow only this one replacement call"))
+        grant(window, window.checks("Fresh consent for the missing role only"))
         newest = self.saved(4)
-        window.enter("evaluator checks", GOOD)
+        window.view("checks", GOOD)
         offline(lab, window)
         initial = lab.database.read_bytes()
         for fault in ("link", "mapping", "receipt", "normalized", "newest", "missing"):
@@ -720,19 +720,17 @@ class Recovery(Case):
                                    (sha(body), record["inputs"]["id"]))
                 damaged = lab.database.read_bytes()
                 back = self.reopen()
-                for action in ("evaluator checks", "evaluator validation", "validate checks"):
-                    view = back.enter(action)
+                for view in (back.view("checks"), back.view("validation")):
                     self.assertNotIn(GOOD, view)
-                    self.assertNotIn("allow one independent review", view)
-                    if action == "validate checks":
-                        self.assertIn("Control review unavailable", view)
-                        self.assertIn("missing or replaced" if fault == "missing"
-                                      else "damaged evaluator record", view)
-                    else:
-                        self.assertIn("Only numbered reads", view)
-                back.enter("evaluator 1 contract", "sequence")
+                    self.assertIn("Only numbered reads", view)
+                failure = back.validate(error=True)
+                self.assertNotIn(GOOD, failure)
+                self.assertIsNone(back.pending)
+                self.assertIn("missing or replaced" if fault == "missing"
+                              else "damaged evaluator record", failure)
+                back.view("contract", "sequence", number=1)
                 if number == 4:
-                    back.enter("evaluator 3 validation", GOOD)
+                    back.view("validation", GOOD, number=3)
                 back.close()
                 self.assertEqual(self.spent(), (2, 0))
                 self.assertEqual(lab.database.read_bytes(), damaged)
