@@ -71,12 +71,12 @@ fn a_missing_proposal_leaves_only_accounting_for_the_single_author() {
     let id = journal.record.inputs.id;
     db.execute("DELETE FROM proposals WHERE id=?", [&lab.proposal])
         .unwrap();
-    let calls = || Review::calls_without_plan(&db, &lab.home, &lab.draft).join("\n");
+    let calls = || Review::calls_without_plan(&db, &lab.home, &lab.draft, None).join("\n");
     let before = lab.saved();
     let pending = calls();
     assert!(pending.contains(&format!("Pending evaluator request {id}")));
     assert!(!pending.contains("Unsettled"));
-    assert!(Review::calls_without_plan(&db, &lab.home, "other").is_empty());
+    assert!(Review::calls_without_plan(&db, &lab.home, "other", None).is_empty());
     drop(owner);
     let lost = calls();
     assert!(lost.contains(&format!("Unsettled evaluator request {id}")));

@@ -19,12 +19,20 @@ use crate::experiment::{
 impl Review {
     // Both journals can verify attempts independently of a missing plan.
     // Damage in one must neither hide the other nor imply an approval.
-    pub fn calls_without_plan(db: &Connection, home: &Path, draft: &str) -> Vec<String> {
+    pub fn calls_without_plan(
+        db: &Connection,
+        home: &Path,
+        draft: &str,
+        proposal: Option<&str>,
+    ) -> Vec<String> {
         let Ok(offline) = service::owner_absent(home) else {
             return vec!["Cannot verify owner status. Preserve the private home.".into()];
         };
-        let mut calls = Rounds::calls_without_plan(db, draft, offline).unwrap_or_default();
-        calls.extend(Preparations::calls_without_plan(db, draft, offline).unwrap_or_default());
+        let mut calls =
+            Rounds::calls_without_plan(db, draft, proposal, offline).unwrap_or_default();
+        calls.extend(
+            Preparations::calls_without_plan(db, draft, proposal, offline).unwrap_or_default(),
+        );
 
         if !calls.is_empty() {
             calls.insert(

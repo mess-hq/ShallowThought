@@ -8,7 +8,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from accounting import check_without_parent
+from accounting import check_older_receipt, check_without_parent
+from client import account
 from perspectives import (
     ASTRA, FABLE, MODELS, QUESTION, SOL, ask, attempts, check_inputs, comparison,
     exercise, finished, rounds, start,
@@ -580,6 +581,7 @@ class Perspectives(unittest.TestCase):
         record = finished(lab, self.proposal)
         self.assertEqual((record["stop"], len(record["attempts"])), ("accounted", 2))
         self.assertIsNone(record["attempts"][1]["completion"])
+        check_older_receipt(lab, back.draft_id, self.proposal, record["inputs"]["id"])
         shown = back.view("perspectives", "codex-astra · accounted for", number=1)
         self.assertIn("codex-sol · unknown", shown)
         self.assertIn("Elapsed time, observed model and usage unknown", shown)
@@ -589,6 +591,43 @@ class Perspectives(unittest.TestCase):
         start(back, ask(back, "2"))
         finished(lab, self.proposal, 2)
         self.assertEqual(self.asked(), [SOL, ASTRA, ASTRA])
+        self.check_interrupted_replacement(back.draft_id, record["inputs"]["id"])
+
+    def check_interrupted_replacement(self, draft, receipt):
+        # An interrupted successor can open without the review index.
+        # The intact predecessor then has no readable review view.
+        lab = self.lab
+        lab.stop()
+        lab.mode("block-select", SOL)
+        with owner(lab):
+            client = lab.open(saved=draft)
+            replacement = client.grant(client.preview())
+            lab.ready(SOL)
+        lab.release(SOL)
+        self.orphaned()
+        calls = lab.calls()
+        self.assertIn(receipt, lab.history(self.proposal, "review"))
+        with lab.connection() as db:
+            db.execute("ALTER TABLE review_heads RENAME TO missing_heads")
+
+        for accounted in (False, True):
+            if accounted:
+                result = account(lab.binary, lab.env, lab.empty, replacement)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                lab.stop()
+            before = lab.database.read_bytes()
+            shown = lab.history(draft)
+            self.assertIn(replacement, shown)
+            self.assertEqual("unsettled call accounted for" in shown, accounted)
+            self.assertIn("Approval status is unknown", shown)
+            self.assertEqual(shown.count(f"Accounted perspectives request {receipt}"), 1)
+            self.assertNotIn("No per-thread samples", shown)
+            self.assertEqual(lab.database.read_bytes(), before)
+
+        with lab.connection() as db:
+            self.assertEqual(db.execute("UPDATE rounds SET sha256='damaged' WHERE id=?", (receipt,)).rowcount, 1)
+        self.assertNotIn(receipt, lab.history(draft))
+        self.assertEqual(lab.calls(), calls)
 
     def test_answers_change_no_plan_assessment_approval_or_call_limit(self):
         lab = self.lab

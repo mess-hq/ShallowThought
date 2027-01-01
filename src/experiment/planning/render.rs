@@ -99,7 +99,7 @@ pub(super) fn call_label(request: &str, stop: Option<Stop>, offline: bool) -> St
 }
 
 impl History {
-    pub fn summary(&self, draft: &Draft) -> String {
+    pub fn summary<'a>(&self, draft: impl Into<Option<&'a Draft>>) -> String {
         let r = &self.record;
         let i = &r.inputs;
 
@@ -122,8 +122,15 @@ impl History {
             lines.push(diagnostic(reason, 512));
         }
 
-        if draft.revision != i.revision {
-            lines.push(format!("Saved draft · revision {}", draft.revision));
+        match draft.into() {
+            Some(draft) if draft.revision != i.revision => {
+                lines.push(format!("Saved draft · revision {}", draft.revision));
+            }
+            None => lines.push(
+                "Cannot verify the editable draft. This request cannot establish current approval."
+                    .into(),
+            ),
+            _ => {}
         }
 
         match self.record.answer() {
@@ -178,7 +185,7 @@ impl History {
         lines.join("\n")
     }
 
-    pub fn details(&self, draft: &Draft) -> String {
+    pub fn details<'a>(&self, draft: impl Into<Option<&'a Draft>>) -> String {
         let r = &self.record;
         let i = &r.inputs;
         let mut lines = vec![
@@ -266,10 +273,12 @@ impl History {
     }
 
     fn boundary(&self) -> &'static str {
-        if self.has_reviews {
-            "Review grants no authority to generate code or run experiments."
-        } else {
-            BOUNDARY
+        match self.has_reviews {
+            Some(true) => "Review grants no authority to generate code or run experiments.",
+            Some(false) => BOUNDARY,
+            None => {
+                "Cannot verify review history. Preserve the journal. Approval status is unknown."
+            }
         }
     }
 
@@ -300,7 +309,7 @@ impl History {
             .and_then(|a| a.completion.as_ref())
             .map(|c| &c.validation)
         {
-            Some(Validation::Proposal) if self.has_reviews => "see plan status below",
+            Some(Validation::Proposal) if self.has_reviews == Some(true) => "see plan status below",
             Some(Validation::Proposal) => "awaiting review",
             Some(Validation::Clarification) => "clarification requested",
             Some(Validation::InvalidSelection) => "invalid selection",

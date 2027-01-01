@@ -373,6 +373,60 @@ class Workflow(unittest.TestCase):
         lab.check_wire(second, 1)
         self.assertEqual(len(lab.calls()), 4)
 
+    def test_planning_accounting_survives_a_lost_or_malformed_editable_draft(self):
+        for damage in ("DELETE FROM drafts", "UPDATE drafts SET question=''"):
+            with self.subTest(damage=damage):
+                lab = Lab(BINARY)
+                self.addCleanup(lab.close)
+                self.check_independent_attempt(lab, damage, lost_draft=True)
+
+    def test_lost_review_index_does_not_hide_an_independent_planning_attempt(self):
+        self.check_independent_attempt(
+            self.lab, "ALTER TABLE review_heads RENAME TO missing_heads", lost_draft=False
+        )
+
+    def check_independent_attempt(self, lab, damage, *, lost_draft):
+        warning = "Cannot verify the editable draft" if lost_draft else "Cannot verify review history"
+        with selecting(lab) as (_, draft, request):
+            pass
+        finish_orphan(lab)
+        with lab.connection() as db:
+            db.execute(damage)
+
+        for accounted in (False, True):
+            if accounted:
+                result = account(lab.binary, lab.env, lab.empty, request)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                lab.stop()
+
+            before = lab.database.read_bytes()
+            summary = lab.history(draft)
+            details = lab.history(request, "request")
+            self.assertEqual(details, lab.history(request))
+            self.assertEqual(details, lab.history(draft, "request", 1))
+            self.assertIn("Settlement, usage and observed model unknown", details)
+            for text in (summary, details):
+                self.assertIn(warning, text)
+                self.assertIn(request, text)
+                if not lost_draft:
+                    self.assertNotIn("Nothing has been approved", text)
+                else:
+                    self.assertNotIn("· current ·", text)
+                self.assertEqual("unsettled call accounted for" in text, accounted)
+                if not accounted:
+                    self.assertEqual(unsettled(text), (request, request, "request"))
+            self.assertEqual(lab.database.read_bytes(), before)
+            self.assertEqual(len(lab.calls()), 1)
+
+        with lab.connection() as db:
+            db.execute("UPDATE proposals SET sha256='damaged' WHERE id=?", (request,))
+        if not lost_draft:
+            self.assertNotIn(request, lab.history(draft))
+        else:
+            self.assertTrue(lab.history(draft, error=True))
+        for args in [(request,), (draft, "request", 1), (request, "request")]:
+            self.assertTrue(lab.history(*args, error=True))
+
     def test_a_closed_receipt_pipe_directs_the_operator_to_saved_history(self):
         lab = self.lab
         with selecting(lab) as (_, draft, _):

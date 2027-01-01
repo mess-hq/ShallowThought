@@ -657,7 +657,13 @@ missing, the reader can still show an intact call under **Call accounting
 only**. That view cannot restore missing history or make the answers usable.
 If the parent proposal is missing or damaged, use `tho history DRAFT_ID`
 itself to inspect the round or preparation attempts and to confirm the
-saved accounting decision. Only independently verified calls appear.
+saved accounting decision. This also works when a newer proposal is
+current. Only independently verified calls appear.
+If the review index is unreadable, draft history also shows these calls
+for earlier proposals whose review views cannot open. Use the draft or
+proposal ID to inspect an incomplete planning attempt and its accounting
+decision even if the editable draft is missing or damaged. These checks
+cannot establish current approval.
 If the affected call itself is unreadable, preserve the journal and keep
 the slot blocked.
 

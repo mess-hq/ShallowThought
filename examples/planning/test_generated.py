@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from accounting import check_without_parent
+from accounting import check_older_receipt, check_without_parent
 from evaluator import ask, finished, guard, inert, preparations, shown_source, start
 from generated import (
     QUESTION, ROLES, approve, author, captures, design, exercise, grant, quoted, verify_preparations,
@@ -853,6 +853,7 @@ class Recovery(Case):
         self.assertEqual(record["products"]["receipts"], [None, None])
         self.assertIsNone(record["attempt"]["completion"])
         self.assertIsNone(record["products"]["second"]["completion"])
+        check_older_receipt(lab, client.draft_id, self.proposal, request)
         client.checks("Evaluator author only")
         client.discard()
         self.assertEqual(self.spent(), (3, 1))
@@ -868,6 +869,16 @@ class Recovery(Case):
         self.assertIn(request, history)
         self.assertEqual(history.count("accounted for · result and cost unknown"), 2)
         self.assertEqual(lab.database.read_bytes(), before)
+        # A different draft's unverifiable hold cannot invalidate these
+        # settled authors or substitute for either author's receipt.
+        with lab.connection() as db:
+            db.execute("INSERT INTO preparation_hold(singleton,id,draft,sha256) VALUES(1,?,?,?)",
+                       ("prepare-" + "a" * 32, "draft-" + "b" * 32, "damaged"))
+        before = lab.database.read_bytes()
+        self.assertEqual(lab.history(self.proposal, "preparations"), history)
+        self.assertEqual(lab.database.read_bytes(), before)
+        with lab.connection() as db:
+            db.execute("DELETE FROM preparation_hold")
         with lab.connection() as db:
             changed = db.execute("UPDATE preparation_outcomes SET sha256='damaged' WHERE id=?", (request,))
             self.assertEqual(changed.rowcount, 1)

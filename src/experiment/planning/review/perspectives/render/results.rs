@@ -26,10 +26,11 @@ impl Rounds {
     pub(in crate::experiment::planning::review) fn calls_without_plan(
         db: &Connection,
         draft: &str,
+        proposal: Option<&str>,
         offline: bool,
     ) -> Result<Vec<String>, Error> {
         let mut lines = Vec::new();
-        let calls = Self::recover(db, draft, None, 0)?;
+        let calls = Self::recover(db, draft, proposal, 0)?;
 
         for round in calls.iter().filter(|r| r.outstanding()) {
             lines.push(call_label(&round.inputs.id, round.stop, offline));

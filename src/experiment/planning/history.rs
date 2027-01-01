@@ -1,6 +1,7 @@
 //! Read the original proposal and its separate review from a single
 //! snapshot, independent of any service process or checkout.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -18,7 +19,7 @@ use crate::experiment::service;
 /// A reader keeps working without the service, operator or checkout.
 pub(in crate::experiment) struct History {
     pub review: Option<review::Review>,
-    pub(super) has_reviews: bool,
+    pub(super) has_reviews: Option<bool>,
     pub(super) record: Record,
     pub(super) sha256: String,
     pub(super) offline: bool,
@@ -72,16 +73,51 @@ impl History {
         &self.record.inputs.draft_id
     }
 
-    // A missing latest proposal can leave a readable older one. Its
-    // summary will not contain the lost proposal's outstanding calls.
-    pub fn calls_may_be_missing(&self) -> bool {
-        matches!(self.position, Position::Unknown(_))
-            && self.unsettled().is_none()
-            && self.cancellable().is_none()
+    // A valid head says nothing about the survival of earlier proposals.
+    // Check each other parent once, without replaying its reviews or using
+    // its children to infer which proposal is current.
+    pub fn missing_parent_calls(&self, db: &Connection, home: &Path) -> Vec<String> {
+        let input = &self.record.inputs;
+
+        // Without the review index, even intact older proposals cannot
+        // open their own history. The current planning attempt has no plan.
+        if self.has_reviews.is_none() {
+            return review::Review::calls_without_plan(db, home, self.draft(), None);
+        }
+
+        if input.number == 1 && !matches!(self.position, Position::Unknown(_)) {
+            return Vec::new();
+        }
+
+        let mut parents = BTreeSet::new();
+
+        // The two journals were introduced separately. Loss of either
+        // must not suppress receipts from the other.
+        for query in [
+            "SELECT DISTINCT proposal FROM rounds WHERE draft=? AND proposal<>?",
+            "SELECT DISTINCT proposal FROM preparations WHERE draft=? AND proposal<>?",
+        ] {
+            if let Ok(mut statement) = db.prepare(query)
+                && let Ok(rows) =
+                    statement.query_map((&input.draft_id, &input.id), |r| r.get::<_, String>(0))
+            {
+                parents.extend(rows.flatten());
+            }
+        }
+
+        parents
+            .iter()
+            .filter(|id| find(db, id).is_err())
+            .flat_map(|id| review::Review::calls_without_plan(db, home, self.draft(), Some(id)))
+            .collect()
     }
 
     fn read(db: &Connection, home: &Path, record: Record, sha256: String) -> Result<Self, Error> {
-        let position = position(db, &record)?;
+        // The editable draft is separate from the verified request. Its
+        // loss precludes current status, but cannot erase the frozen calls.
+        let position = position(db, &record).unwrap_or_else(|_| {
+            Position::Unknown("Cannot establish the latest request for this draft.".into())
+        });
         let mut review = review::Review::read(db, &record, &sha256, position.clone())?;
 
         if let Some(review) = &mut review {
@@ -90,9 +126,18 @@ impl History {
             review.check_owner(home)?;
         }
 
+        // An incomplete attempt and its accounting decision are verified
+        // by the planning record alone. An unreadable review index cannot
+        // establish that no earlier approval exists.
+        let has_reviews = match review::has_history(db, &record.inputs.draft_id) {
+            Ok(present) => Some(present),
+            Err(_) if record.outstanding() => None,
+            Err(error) => return Err(error),
+        };
+
         let offline = record.held() && service::owner_absent(home)?;
         Ok(Self {
-            has_reviews: review::has_history(db, &record.inputs.draft_id)?,
+            has_reviews,
             record,
             review,
             sha256,

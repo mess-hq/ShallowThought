@@ -287,7 +287,6 @@ impl Preparations {
         proposal: Option<&str>,
         after: usize,
     ) -> Result<Vec<Record>, Error> {
-        let current = slot::active(db)?;
         let mut query = db.prepare(&format!(
             "SELECT {COLUMNS} FROM preparations
              WHERE draft=?1 AND (?2 IS NULL OR proposal=?2) AND number>?3 AND held=0
@@ -305,7 +304,9 @@ impl Preparations {
             }
         }
 
-        if let Some((record, _)) = current
+        // The slot may belong to another draft. Its verification gates
+        // only the active call, independently of the settled receipts.
+        if let Ok(Some((record, _))) = slot::active(db)
             && record.basis.source.draft == draft
             && proposal.is_none_or(|id| record.basis.source.proposal == id)
         {

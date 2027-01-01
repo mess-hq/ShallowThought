@@ -198,37 +198,55 @@ fn draft(
     number: Option<u32>,
     request: bool,
 ) -> Result<String, Error> {
-    let saved =
-        drafts::read(db, id)?.ok_or_else(|| invalid("no such draft in this private home"))?;
+    let saved = drafts::read(db, id)
+        .and_then(|d| d.ok_or_else(|| invalid("no such draft in this private home")));
     let history = History::for_draft(db, home, id, number.map(i64::from));
 
     if request {
         return history?
-            .map(|h| h.details(&saved))
+            .map(|h| h.details(saved.as_ref().ok()))
             .ok_or_else(|| invalid("no such request for this draft"));
     }
 
     // The editable draft has its own record. A damaged latest request
     // cannot erase it or make an older request current.
-    let (status, check_calls) = match history {
-        Ok(Some(history)) => (history.summary(&saved), history.calls_may_be_missing()),
-        Ok(None) => ("No planning request recorded.".into(), false),
+    let verified = matches!(history, Ok(Some(_)));
+
+    let (status, calls) = match history {
+        Ok(Some(history)) => (
+            history.summary(saved.as_ref().ok()),
+            history.missing_parent_calls(db, home),
+        ),
+        Ok(None) => {
+            let calls = Review::calls_without_plan(db, home, id, None);
+
+            let status = if calls.is_empty() {
+                "No planning request recorded."
+            } else {
+                "Cannot verify planning history. Preserve the journal."
+            };
+
+            (status.into(), calls)
+        }
         Err(error) => (
             format!(
                 "Cannot verify planning history ({}).\n\
                  Inspect an earlier request with tho history {id} request N",
                 diagnostic(&error.to_string(), 512)
             ),
-            true,
+            Review::calls_without_plan(db, home, id, None),
         ),
     };
 
-    let mut lines = vec![describe(&saved), status];
+    let heading = match saved {
+        Ok(draft) => describe(&draft),
+        Err(_) if verified => id.to_owned(),
+        Err(_) if !calls.is_empty() => format!("{id} · Cannot verify the editable draft."),
+        Err(error) => return Err(error),
+    };
 
-    if check_calls {
-        lines.extend(Review::calls_without_plan(db, home, id));
-    }
-
+    let mut lines = vec![heading, status];
+    lines.extend(calls);
     Ok(lines.join("\n"))
 }
 
@@ -278,8 +296,8 @@ fn proposal(
     let history = History::for_proposal(&tx, home, id)?;
 
     if view == Some(View::Request) || (view.is_none() && history.review.is_none()) {
-        let saved = drafts::read(&tx, history.draft())?.ok_or_else(|| invalid("missing draft"))?;
-        return Ok(history.details(&saved));
+        let saved = drafts::read(&tx, history.draft()).ok().flatten();
+        return Ok(history.details(saved.as_ref()));
     }
 
     let review = history
