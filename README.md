@@ -546,9 +546,13 @@ preserving the evidence should you retire that environment and authorize
 a new experiment in a fresh one.
 
 For a [lost planning or review call](docs/questions.md#account-for-a-lost-call),
-keep the home and inspect the recorded request. The slot stays on hold
-until a compatible client records your accounting decision. This build
-can read that decision but cannot record it.
+run `tho history DRAFT_ID` in the same private home. Follow the printed
+command to inspect every attempt. Keep the slot on hold until you have
+independently verified that every outstanding process stopped and accept
+the uncertainty about disclosure, usage and possible charges. Only then
+use `tho account REQUEST_ID --acknowledge-uncertainty` with the exact
+unsettled ID. Reopen history to check the decision, especially if the
+receipt was lost. Accounting retries nothing and grants no new work.
 
 For normal cleanup, check every mapped run and copy any bundles you want
 to keep. Once all work is accounted for, stop the daemon. Copy

@@ -71,6 +71,16 @@ pub enum Error {
     /// The experiment could not be completed or verified.
     #[error(transparent)]
     Experiment(#[from] crate::experiment::Error),
+    /// The owner may already have recorded this decision.
+    #[error(
+        "accounting receipt unconfirmed for {0}. Check tho history DRAFT_ID and the saved attempt details. Do not repeat the command"
+    )]
+    AccountingUnconfirmed(String),
+    /// The owner confirmed the decision before the output stream failed.
+    #[error(
+        "accounting decision recorded for {request}, but receipt output failed ({source}). Check tho history DRAFT_ID and the saved attempt details. Do not repeat the command"
+    )]
+    AccountingOutput { request: String, source: io::Error },
     /// Writing to the output stream failed.
     #[error("cannot write output: {0}")]
     Output(#[from] io::Error),
@@ -242,6 +252,8 @@ enum Command {
     /// Perspectives needs a round number. Evaluator views take an optional
     /// preparation number. Controls, validation and raw evidence are private.
     /// Qualification checks this installation and discards the preview.
+    /// For a lost call, inspect DRAFT_ID and the attempts it names before
+    /// considering tho account. A live call cannot be accounted for.
     /// Reading never grants calls or authorizes execution.
     History {
         /// A complete draft or proposal ID.
@@ -259,6 +271,22 @@ enum Command {
         /// Check the evidence view against a separately saved digest.
         #[arg(long,requires="view", value_parser=parse_digest)]
         sha256: Option<String>,
+    },
+    /// Record a human accounting decision for one unsettled planning request.
+    ///
+    /// Read tho history DRAFT_ID and inspect every attempt first. Use the
+    /// exact proposal-, review-, round- or prepare- ID shown as unsettled.
+    /// An absent owner, a PID or a deadline cannot prove a process stopped.
+    /// Never delegate this decision to an agent or automate it.
+    /// This cannot stop a process, retry a call, approve a plan or start work.
+    Account {
+        /// Full unsettled request ID, including its prefix.
+        #[arg(value_name = "REQUEST_ID", value_parser = history::accounting_id)]
+        request: String,
+        /// I independently checked that every outstanding process has stopped
+        /// and accept the uncertainty about disclosure, usage and possible billing.
+        #[arg(long, required = true)]
+        acknowledge_uncertainty: bool,
     },
     /// List managed runs, newest submissions first.
     List {
@@ -559,6 +587,7 @@ fn execute(
 
             text
         }
+        Command::Account { request, .. } => return account(request, out),
         Command::List {
             json,
             limit,
@@ -622,6 +651,24 @@ fn execute(
     };
     writeln!(out, "{message}")?;
     Ok(())
+}
+
+fn account(request: String, out: &mut impl Write) -> Result<(), Error> {
+    match service::settle_planning(&request) {
+        Ok(()) => {}
+        Err(crate::experiment::Error::PlanningReceiptUnconfirmed(_)) => {
+            return Err(Error::AccountingUnconfirmed(request));
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    // A broken pipe after confirmation must not invite a second write.
+    writeln!(
+        out,
+        "Accounting decision recorded for {request}. Missing results and usage remain unknown. Nothing was retried or authorized."
+    )
+    .and_then(|()| out.flush())
+    .map_err(|source| Error::AccountingOutput { request, source })
 }
 
 /// Chooses the authority a managed resume carries. Only a fresh provider
@@ -751,6 +798,23 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert!(out.is_empty());
         assert!(err.contains("Usage: tho "), "{err}");
+    }
+
+    #[test]
+    fn each_accounting_id_needs_its_own_acknowledgment() {
+        for kind in ["proposal", "review", "round", "prepare"] {
+            let id = format!("{kind}-{}", "1234abcd".repeat(4));
+            let (code, out, err) = call(&["account", &id]);
+            assert_eq!(code, EXIT_USAGE);
+            assert!(out.is_empty() && err.contains("--acknowledge-uncertainty"));
+
+            let cli =
+                Cli::try_parse_from(["tho", "account", &id, "--acknowledge-uncertainty"]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Command::Account { request, acknowledge_uncertainty: true } if request == id
+            ));
+        }
     }
 
     #[test]

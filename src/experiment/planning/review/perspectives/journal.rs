@@ -197,7 +197,7 @@ pub(in crate::experiment::planning::review) struct Rounds {
     pub(super) problem: Option<String>,
     /// An intact record this plan cannot verify. It may still hold the slot
     /// and owe a person an account of its call.
-    unverified: Option<Record>,
+    pub(super) unverified: Option<Record>,
 }
 
 impl Rounds {

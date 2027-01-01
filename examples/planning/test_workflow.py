@@ -8,6 +8,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from accounting import finish_orphan, held_call, selecting
+from client import account, unsettled
 from fixture import CONTEXT, HERE, QUESTION, URL, Lab, sha, until
 from walkthrough import exercise, projection
 
@@ -300,43 +302,62 @@ class Workflow(unittest.TestCase):
 
     def test_a_lost_call_holds_the_slot_until_a_person_accounts_for_it(self):
         lab = self.lab
-        lab.mode("block-select")
-        owner = lab.serve(stderr=subprocess.DEVNULL)
-        try:
-            until(lambda: (lab.home / "daemon.identity").exists())
-            client = lab.open()
-            draft = client.create(QUESTION)
-            client.grant(client.preview())
-            until(lambda: (lab.login / "1.schema").exists())
-        finally:
-            owner.kill()
-            owner.wait(timeout=10)
+        args = lab.binary, lab.env, lab.empty
+        with selecting(lab) as (client, draft, original):
+            live = lab.history(draft)
+            self.assertIn(f"Pending planning request {original}", live)
+            self.assertNotIn("Unsettled planning request", live)
+            busy = account(*args, original)
+            self.assertEqual((busy.returncode, busy.stdout), (1, ""))
+            self.assertIn("busy planning", busy.stderr)
+            self.assertEqual(lab.history(draft), live)
+        before = lab.database.read_bytes()
         client.reload("Do not retry")
-        self.assertNotIn("compatible client", lab.history(draft))
-        pending = client.lost()
+        summary = lab.history(draft)
+        self.assertNotIn("compatible client", summary)
+        pending, proposal, view = unsettled(summary)
+        self.assertEqual((pending, proposal, view), (original, original, "request"))
+        self.assertIn("Settlement, usage and observed model unknown", lab.history(proposal, view))
+        self.assertEqual(lab.database.read_bytes(), before)
 
         # A successor cannot tell whether the worker stopped. It names the
         # draft, launches nothing and leaves the decision to a person.
         refusal = f"planning call for {draft} holds the execution slot"
-        client.commit(client.preview(), refusal, error=True)
+        rejected = client.commit(client.preview(), refusal, error=True)
+        self.assertIn(f"tho history {draft}", rejected)
+        self.assertIn(pending, rejected)
         self.assertEqual(client.lost(), pending)
         client.commit(client.preview(), refusal, error=True)
+        lost = held_call(lab, draft)
+        lab.check_wire(lost)
         self.assertEqual(len(lab.calls()), 1)
 
-        # The worker did outlive its owner. Let it finish with nobody to
-        # answer, as the person accounting for it would have to find out.
-        (lab.login / "release").touch()
-        orphan = until(lambda: (lab.login / "double-error").exists() and lab.login / "double-error")
-        self.assertIn("BrokenPipeError", orphan.read_text())
-        orphan.unlink()
+        finish_orphan(lab)
         self.assertEqual(client.lost(), pending)
-        client.account(pending)
+        request, _, _ = unsettled(lab.history(draft))
+        self.assertEqual(request, pending)
+        result = account(*args, request)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result)
+        self.assertIn(f"Accounting decision recorded for {request}", result.stdout)
+        self.assertIn("usage remain unknown", result.stdout)
+        self.assertIn("Nothing was retried", result.stdout)
         record = lab.settled(draft)
-        self.assertEqual(record["stop"], "accounted")
+        self.assertEqual(record, dict(lost, stop="accounted"))
         self.assertIsNone(record["attempts"][0]["completion"])
         self.assertEqual(record["selected"], [])
+        with lab.connection() as db:
+            self.assertEqual(db.execute("SELECT id,held FROM proposals").fetchall(), [(request, 0)])
+        saved = lab.database.read_bytes()
+        repeated = account(*args, request)
+        self.assertEqual((repeated.returncode, repeated.stdout), (1, ""))
+        self.assertIn("no verified unsettled", repeated.stderr)
+        lab.stop()
+        self.assertEqual(lab.daemon("start").returncode, 0)
+        self.assertIn(request, lab.history(draft))
+        self.assertNotIn("Unsettled planning request", lab.history(draft))
         viewed = client.request("unsettled call accounted for")
         self.assertIn("Settlement, usage and observed model unknown", viewed)
+        self.assertEqual(lab.database.read_bytes(), saved)
         self.assertEqual(len(lab.calls()), 1)
 
         # Only a separate grant starts new work. The lost call stays as it was.
@@ -345,8 +366,83 @@ class Workflow(unittest.TestCase):
         second = lab.assessed(draft, 2)
         self.assertEqual(second["attempts"][-1]["completion"]["validation"], "proposal")
         self.assertEqual(lab.settled(draft), record)
+        earlier = lab.history(draft, "request", 1)
+        self.assertIn(request, earlier)
+        self.assertIn("unsettled call accounted for", earlier)
+        self.assertIn("Settlement, usage and observed model unknown", earlier)
         lab.check_wire(second, 1)
         self.assertEqual(len(lab.calls()), 4)
+
+    def test_a_closed_receipt_pipe_directs_the_operator_to_saved_history(self):
+        lab = self.lab
+        with selecting(lab) as (_, draft, _):
+            pass
+        finish_orphan(lab)
+        self.assertEqual(lab.daemon("start").returncode, 0)
+        lost = held_call(lab, draft)
+        request, proposal, view = unsettled(lab.history(draft))
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as broken:
+            result = subprocess.run(
+                [lab.binary, "account", request, "--acknowledge-uncertainty"],
+                cwd=lab.empty, env=lab.env, stdin=subprocess.DEVNULL,
+                stdout=broken, stderr=subprocess.PIPE, text=True, timeout=20,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"decision recorded for {request}", result.stderr)
+        self.assertIn("tho history", result.stderr)
+        self.assertIn("Do not repeat", result.stderr)
+        lab.stop()
+        self.assertIn("unsettled call accounted for", lab.history(proposal, view))
+        self.assertEqual(lab.settled(draft), dict(lost, stop="accounted"))
+        self.assertEqual(len(lab.calls()), 1)
+
+    def test_a_stale_id_and_unreadable_record_leave_the_new_hold_intact(self):
+        lab = self.lab
+        args = lab.binary, lab.env, lab.empty
+        with selecting(lab) as (_, first, _):
+            pass
+        finish_orphan(lab)
+        old, _, _ = unsettled(lab.history(first))
+        self.assertEqual(account(*args, old).returncode, 0)
+        prior = lab.settled(first)
+        lab.stop()
+
+        with selecting(lab) as (client, draft, _):
+            pass
+        finish_orphan(lab)
+        self.assertEqual(lab.daemon("start").returncode, 0)
+        current, _, _ = unsettled(lab.history(draft))
+        self.assertNotEqual(old, current)
+        held = held_call(lab, draft)
+        stale = account(*args, old)
+        self.assertEqual((stale.returncode, stale.stdout), (1, ""))
+        self.assertIn("no verified unsettled", stale.stderr)
+        self.assertEqual(held_call(lab, draft), held)
+
+        # Damage after discovery exercises the owner's fresh read, then
+        # repeat the refusal on a new owner that has never seen intact bytes.
+        with lab.connection() as db:
+            changed = db.execute("UPDATE proposals SET sha256=? WHERE id=?", ("0" * 64, current))
+            self.assertEqual(changed.rowcount, 1)
+        damaged = lab.database.read_bytes()
+        for restart in (False, True):
+            if restart:
+                lab.stop()
+            self.assertIn("damaged planning record", lab.history(draft, "request", error=True))
+            denied = account(*args, current)
+            self.assertEqual((denied.returncode, denied.stdout), (1, ""))
+            self.assertIn("damaged planning record", denied.stderr)
+            if restart:
+                self.assertIn("slot stays blocked", denied.stderr)
+            self.assertEqual(lab.database.read_bytes(), damaged)
+        self.assertIn("damaged planning record", client.preview(error=True))
+        other = lab.open(lab.empty)
+        other.create("Which unrelated investigation can start?")
+        other.commit(other.preview(inventory=False), "slot stays blocked", error=True)
+        self.assertEqual(lab.settled(first), prior)
+        self.assertEqual(len(lab.calls()), 2)
 
     def test_timeout_respects_the_operator_ceiling(self):
         lab = self.lab

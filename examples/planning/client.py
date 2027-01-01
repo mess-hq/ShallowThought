@@ -1,12 +1,14 @@
 """Exercise typed library operations in an isolated test worker.
 
-The release binary handles cold reads. The test worker holds Rust values
-across races, so a stale commit really does use the earlier preview. It
-re-enters itself as the production owner, with the usual executable check.
+The release binary reads history and records human accounting decisions.
+The test worker holds Rust values across races, so a stale commit really
+does use the earlier preview. It re-enters itself as the production owner,
+with the usual executable check.
 """
 
 import functools
 import json
+import re
 import socket
 import subprocess
 from pathlib import Path
@@ -45,6 +47,27 @@ def read(binary, env, cwd, *args, error=False):
         return result.stderr
     assert result.returncode == 0 and not result.stderr, result
     return result.stdout
+
+
+def unsettled(summary):
+    """Follow the release reader's exact ID and attempt view, including child requests."""
+    [(kind, request)] = re.findall(r"^Unsettled (\w+) request ([a-z]+-[0-9a-f]{32})$", summary, re.M)
+    [(proposal, view)] = re.findall(
+        r"^Inspect every attempt · tho history (proposal-[0-9a-f]{32}) (\w+)$", summary, re.M
+    )
+    assert (kind, view) == {
+        "proposal": ("planning", "request"), "review": ("review", "review"),
+        "round": ("perspectives", "review"), "prepare": ("evaluator", "preparations"),
+    }[request.split("-")[0]]
+    assert (request == proposal) == (kind == "planning")
+    return request, proposal, view
+
+
+def account(binary, env, cwd, request):
+    return subprocess.run(
+        [binary, "account", request, "--acknowledge-uncertainty"], env=env, cwd=cwd,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+    )
 
 
 class Reader:
@@ -215,8 +238,22 @@ class Client(Reader):
         assert request
         return request
 
-    def account(self, request):
-        assert self.call("account", request=request) == request
+    def account(self, expected):
+        # The typed worker is only an independent witness. Discover and
+        # acknowledge the request through two separate release processes.
+        args = self.binary, self.env, self.cwd
+        summary = read(*args, self.draft_id)
+        request, proposal, view = unsettled(summary)
+        assert request == expected
+        assert request in read(*args, proposal, view)
+        if request != proposal:
+            wrong = account(*args, proposal)
+            assert wrong.returncode == 1 and not wrong.stdout and wrong.stderr, wrong
+            assert unsettled(read(*args, self.draft_id))[0] == request
+        saved = account(*args, request)
+        assert saved.returncode == 0 and not saved.stderr and request in saved.stdout, saved
+        details = read(*args, proposal, view)
+        assert request in details and "accounted for" in details
         self.reload()
 
     def settings(self, **changes):

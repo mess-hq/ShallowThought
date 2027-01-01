@@ -321,17 +321,12 @@ pub(super) fn cancel_planning(id: &str) -> Result<(), Error> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Preserve the separate owner controls for planning clients"
-    )
-)]
-pub(super) fn settle_planning(id: &str) -> Result<(), Error> {
+pub(crate) fn settle_planning(id: &str) -> Result<(), Error> {
     match client::managed(&Request::SettlePlanning(id.into()))? {
         Reply::Planning(saved) if saved == id => Ok(()),
-        _ => Err(invalid("record unconfirmed. Reopen the draft")),
+        _ => Err(Error::PlanningReceiptUnconfirmed(
+            "accounting receipt unconfirmed. Check the saved request before taking action",
+        )),
     }
 }
 

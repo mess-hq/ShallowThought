@@ -10,7 +10,7 @@ use super::{Draft, Drafts, Error, Origin, drafts, invalid};
 use crate::experiment::{
     escape::{diagnostic, displayed},
     planning::{
-        History,
+        self, History,
         review::{
             Review,
             evaluator::{Part, qualification},
@@ -97,17 +97,18 @@ pub(crate) fn draft_id(text: &str) -> Result<String, &'static str> {
 
 pub(crate) fn id(text: &str) -> Result<String, &'static str> {
     if drafts::draft_id(text).is_some()
-        || text.strip_prefix("proposal-").is_some_and(|suffix| {
-            suffix.len() == 32
-                && suffix
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        })
+        || (text.starts_with("proposal-") && planning::request_id(text))
     {
         return Ok(text.to_owned());
     }
 
     Err("expected a complete draft or proposal ID from tho history")
+}
+
+pub(crate) fn accounting_id(text: &str) -> Result<String, &'static str> {
+    planning::request_id(text)
+        .then(|| text.to_owned())
+        .ok_or("expected the full unsettled proposal-, review-, round- or prepare- ID from tho history DRAFT_ID")
 }
 
 pub(crate) fn inspect(

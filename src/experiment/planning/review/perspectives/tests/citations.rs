@@ -209,6 +209,10 @@ fn an_earlier_brief_round_is_refused_but_its_lost_call_can_settle() {
     review.rounds = saved;
     let shown = review.open_plan();
     assert!(shown.contains("Its call is unsettled."), "{shown}");
+    let history = review.history();
+    assert!(history.contains(&id));
+    assert!(history.contains("Call accounting only"));
+    assert!(history.contains("Elapsed time, observed model and usage unknown"));
     assert!(review.check_round().is_err());
 
     planning::settle(&owner, &id).unwrap();

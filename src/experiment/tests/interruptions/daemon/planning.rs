@@ -308,6 +308,51 @@ fn an_unsettled_planning_intent_holds_the_slot_after_restart() {
 }
 
 #[test]
+fn a_lost_accounting_reply_is_reconciled_by_history_without_resending() {
+    let f = setup();
+    let mut owner = f.serve("planning-intent");
+    submit(&f, None);
+    owner.checkpoint("planning-intent");
+    let draft = latest(&f);
+    let home = f.root.path().join(".tho");
+    let live = History::load(&home, &draft, None).unwrap().unwrap();
+    let id = live.cancellable().unwrap();
+    let command = format!("tho account {id} --acknowledge-uncertainty");
+    // The matching executable gets past handoff, but the owner still
+    // refuses the exact ID while its planning job is active.
+    finish(&mut f.client(&command), "no verified unsettled");
+    owner.crash();
+    let held = History::load(&home, &draft, None).unwrap().unwrap();
+    let request = held.unsettled().unwrap();
+    assert_eq!(request, id);
+    let mut next = f.configured("", &[("THO_TEST_LOSE_REPLY", "1")]);
+    let output = f.client(&command).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        message.contains("accounting receipt unconfirmed"),
+        "{message}"
+    );
+    assert!(message.contains(request) && message.contains("tho history"));
+    assert!(message.contains("Do not repeat"));
+    next.stop(&f);
+
+    let path = home.join("drafts.sqlite3");
+    let saved = fs::read(&path).unwrap();
+    let reopened = f
+        .client(&format!("tho history {draft} request"))
+        .output()
+        .unwrap();
+    assert!(reopened.status.success(), "{reopened:?}");
+    let view = String::from_utf8(reopened.stdout).unwrap();
+    assert!(view.contains(request) && view.contains("unsettled call accounted for"));
+    assert!(view.contains("Settlement, usage and observed model unknown"));
+    assert_eq!(fs::read(path).unwrap(), saved);
+    assert!(owner_absent(&home).unwrap());
+    f.calls(&[]);
+}
+
+#[test]
 fn losing_the_owner_before_the_admission_commit_keeps_the_previous_approval() {
     let f = setup();
     let home = f.root.path().join(".tho");

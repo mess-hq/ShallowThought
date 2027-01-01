@@ -66,7 +66,11 @@ The [test client](client.py) uses Cargo offline to find the library test
 executable. It holds actual Rust previews across edits, confirmations and
 disconnects. The worker hands requests to the production owner in another
 process. The release binary reads the saved evidence through `tho history`.
-There is no fixture mode in the release CLI.
+The [crash tests](test_workflow.py) also use the release binary to record
+an [accounting decision](../../docs/questions.md#account-for-a-lost-call)
+in a disposable home. A scripted worker outlives its owner. The fixture
+checks the worker has exited before accounting, then verifies the original
+attempt still has no result or usage. There is no fixture mode in the release CLI.
 
 Each [lab](fixture.py) has a private home, a disposable login directory and
 a PATH containing only scripted [Codex](double.py) and [Claude Code](claude_double.py)

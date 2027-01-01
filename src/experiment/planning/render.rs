@@ -7,6 +7,7 @@ use super::{
     Draft, GRANT, History, Need, Preview,
     contract::{Answer, Validation},
     head::Position,
+    hold::{PREPARATION, REVIEW, ROUND, kind},
     inventory::{Excerpt, MAX_SELECTED},
     record::Stop,
     review::Standing,
@@ -118,6 +119,7 @@ impl History {
                 if let Some(review) = &self.review {
                     lines.push(review.summary());
                     lines.push(format!("Plan · tho history {}", i.id));
+                    lines.push(format!("Calls and decisions · tho history {} review", i.id));
                 }
             }
             Some(Answer::Clarification { question, why }) => {
@@ -133,18 +135,32 @@ impl History {
 
         lines.push(self.boundary().into());
         lines.push(format!(
-            "Request · tho history {} request {}",
-            i.draft_id, i.number
+            "Request {} · tho history {} request {}",
+            i.id, i.draft_id, i.number
         ));
 
-        if self.cancellable().is_some() {
-            lines.push(
-                "The owner continues independently. Cancellation requires a compatible client. History is read-only.".into(),
-            );
-        }
+        if let Some(request) = self.unsettled() {
+            let kind = kind(request);
 
-        if self.unsettled().is_some() {
-            lines.push("An uncertain call requires accounting before more work.".into());
+            // The review log includes all participants, even when the round
+            // cannot be replayed against this plan. Never name its parent as
+            // the request to account for.
+            let view = match kind {
+                REVIEW | ROUND => "review",
+                PREPARATION => "preparations",
+                _ => "request",
+            };
+
+            lines.extend([
+                format!("Unsettled {kind} request {request}"),
+                format!("Inspect every attempt · tho history {} {view}", i.id),
+                "A process may still be running. Check each one independently and review possible disclosure and billing. See tho account --help.".into(),
+            ]);
+        } else if let Some(request) = self.cancellable() {
+            lines.push(format!(
+                "Pending {} request {request}. The owner continues independently. Cancellation requires a compatible client. History is read-only.",
+                kind(request)
+            ));
         }
 
         lines.join("\n")

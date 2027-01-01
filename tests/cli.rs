@@ -50,6 +50,50 @@ fn history_help_distinguishes_reading_from_execution() {
 }
 
 #[test]
+fn accounting_requires_an_exact_planning_id_and_a_separate_human_acknowledgment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = inspect(tmp.path(), &["account", "--help"]);
+    let flag = "--acknowledge-uncertainty";
+
+    for phrase in [
+        flag,
+        "tho history DRAFT_ID",
+        "every outstanding process",
+        "disclosure",
+        "billing",
+        "cannot stop a process",
+    ] {
+        assert!(help.contains(phrase), "{help}");
+    }
+
+    let key = "0123456789abcdef".repeat(2);
+    let id = format!("proposal-{key}");
+
+    for args in [
+        vec!["account"],
+        vec!["account", flag],
+        vec!["account", &id],
+        vec!["account", &id, "--acknowledge-uncertainty=false"],
+        vec!["account", &id, flag, flag],
+        vec!["account", &id, flag, &id],
+        vec!["account", "latest", flag],
+        vec!["account", &format!("draft-{key}"), flag],
+        vec!["account", &format!("run-{key}"), flag],
+        vec!["account", &format!("qualification-{key}"), flag],
+        vec!["account", &format!("experiment-{key}"), flag],
+        vec!["account", &format!("review-{}", key.to_uppercase()), flag],
+        vec!["account", &format!("round-{key}0"), flag],
+        vec!["account", &format!("prepare-{}", &key[1..]), flag],
+        vec!["account", &format!("proposal-{}g", &key[1..]), flag],
+    ] {
+        let result = offline(tmp.path(), &args);
+        assert_eq!(result.status.code(), Some(2), "{args:?} {result:?}");
+        assert!(result.stdout.is_empty() && !result.stderr.is_empty());
+        assert!(tmp.path().read_dir().unwrap().next().is_none());
+    }
+}
+
+#[test]
 fn terminal_hints_cannot_decorate_pipes_or_start_a_session() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

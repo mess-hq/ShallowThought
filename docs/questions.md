@@ -55,7 +55,8 @@ relying on it. A successful read confers no approval.
 | Copy, import, extra context, checkout selection and the evaluator review preference | Existing files and drafts are preserved. These editing actions await a desktop path. |
 | Ask, correct, request missing reviews, approve, withdraw and seek perspectives | Read the [versioned plan and decisions](#review-a-plan). New actions await a desktop path. |
 | Author, assign or validate checks, qualify, review an evaluator or supervise a comparison | Read the [preparations](#inspect-evaluator-checks) and [experiment evidence](#supervise-one-comparison). New actions await a desktop path. |
-| Cancel planning or account for a lost call | Preserve the journal and [check the outstanding call](#account-for-a-lost-call). There is no release command for either action. |
+| Cancel live planning | Wait for completion or use a compatible client. The CLI cannot cancel planning. |
+| Account for a lost call | [Inspect every attempt](#account-for-a-lost-call) and record a human decision with `tho account REQUEST_ID --acknowledge-uncertainty`. |
 | Run watch and keys | [Submit explicitly](../README.md#terminals-and-scripts) with `--detach`, then use `tho attach RUN_ID` or `tho status RUN_ID --json`. Run controls require a run ID. |
 
 The [offline rehearsals](../examples/planning/) use typed library tests
@@ -526,7 +527,7 @@ storage through version 8 in a transaction. Qualification and comparison
 records use later formats through version 11. Upgrades preserve the
 original planning and review bytes. While an earlier owner still has
 a call in the slot, you can save drafts. The upgrade waits until that
-call settles or a compatible client records your
+call settles or the owner records your
 [accounting decision](#account-for-a-lost-call). New review grants and
 decisions wait for that upgrade. Reading alone requires no upgrade.
 
@@ -553,23 +554,47 @@ retry**. A worker may still be running and the provider may have billed
 the attempt. New planning, review, preparation and run admission can
 remain blocked. Preserve the private home and all receipts.
 
-1. Inspect the request by draft ID. Inspect `review`, `perspectives N`
-   or `preparations` by proposal ID as appropriate. Missing settlement,
-   usage or observed model leaves work uncertain.
-2. Check independently for surviving work, possible disclosure and cost.
-   A PID, released lock or elapsed deadline cannot prove termination.
-   Never signal a remembered PID.
-3. Human accounting requires a separate explicit action. This build has
-   no desktop or CLI writer for that decision. Leave the slot on hold
-   until a compatible client can record it. Preserve the journal and
-   contact the maintainer if blocked. The offline fixture cannot settle
-   personal work.
+Run `tho history DRAFT_ID` with the draft ID from the refusal. A
+**Pending** request still has an owner. Wait for it. For an **Unsettled**
+request, save its full ID and the printed command for inspecting attempts.
+The second command uses the parent proposal ID even for a child call.
+Both reads work offline and leave the record unchanged.
 
-An existing accounting decision records that someone accepted
-responsibility for the uncertainty. It supplies no missing result or
-usage and retries nothing. A run with an
+| Unsettled request | ID to account for | Inspect before and after |
+| --- | --- | --- |
+| Planning | `proposal-…` | `tho history PROPOSAL_ID request` |
+| Review, including methodology | `review-…` | `tho history PROPOSAL_ID review` |
+| Perspectives | `round-…` | `tho history PROPOSAL_ID review` |
+| Evaluator preparation | `prepare-…` | `tho history PROPOSAL_ID preparations` |
+
+Match the ID to the affected record. Check **every** outstanding attempt,
+including parallel recipients. Independently verify that each process has
+stopped. An absent owner, a released lock, a PID or a deadline cannot
+establish that. Never signal a remembered PID. If you cannot verify this
+or the record is unreadable, keep the slot blocked and preserve the journal.
+
+Only a person who has completed those checks and accepts the uncertainty
+about disclosure, usage and possible billing should issue the following
+command once. Never automate that decision or delegate it to an agent.
+
+```sh
+tho account REQUEST_ID --acknowledge-uncertainty
+```
+
+Use the exact unsettled ID printed by history, including its prefix and all
+32 lowercase hexadecimal digits. The owner checks the current hold again.
+Exit 0 confirms the decision. Exit 2 means invalid arguments or a missing
+acknowledgment. Exit 1 can mean refusal or a lost receipt. **Do not repeat
+the write to find out.** Reopen `tho history DRAFT_ID` and the saved
+attempt view. Check the same ID for the recorded decision. If the evidence
+is unclear, keep it intact and contact the maintainer.
+
+Accounting leaves each missing result and its usage unknown. It cannot
+stop a process, grant a provider call, approve a plan, retry work or start
+an experiment. New work requires separate authorization. Qualification,
+comparisons and runs with an
 [unconfirmed launch](../README.md#troubleshooting-managed-experiments)
-has separate recovery rules.
+have separate recovery rules.
 
 ## If something goes wrong
 

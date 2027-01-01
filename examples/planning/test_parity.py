@@ -14,6 +14,10 @@ import termios
 import time
 import unittest
 
+from accounting import finish_orphan, held_call, selecting
+from client import unsettled
+from fixture import Lab
+
 BINARY = Path(sys.argv.pop(1)).resolve(strict=True)
 ANSWERS = b"q\nyes\n4821\napprove\n"
 # NAME, stdin, stdout, preloaded
@@ -227,6 +231,7 @@ class Parity(unittest.TestCase):
         project, env = self.workspace()
         draft, proposal = "draft-" + "0" * 32, "proposal-" + "0" * 32
         for args in [[], ["unknown"], ["plan"], ["status"], ["run"], ["attach"], ["daemon"],
+                     ["account", proposal], ["account", draft, "--acknowledge-uncertainty"],
                      ["run", "ordered", "--out", "result", "--json"],
                      ["run", "ordered", "--out", "result", "--detach", "--foreground"]]:
             self.compared(args, 2, project, env)
@@ -236,13 +241,82 @@ class Parity(unittest.TestCase):
             _, err = self.compared(args, 2, project, env)
             self.assertIn(b"desktop", err.lower(), args)
         for args in [["--help"], ["version"], ["help"], ["run", "--help"],
-                     ["attach", "--help"], ["history", "--help"], ["plan", "--help"]]:
+                     ["attach", "--help"], ["history", "--help"], ["account", "--help"],
+                     ["plan", "--help"]]:
             out, _ = self.compared(args, 0, project, env)
             self.assertTrue(out)
             self.assertNotIn(b"--review", out)
         self.assertEqual(self.compared(["history"], 0, project, env)[0], b"")
         self.assertEqual(json.loads(self.compared(["list", "--json"], 0, project, env)[0]), [])
         self.assertEqual(files(project.parent), {"project": None})
+
+    def test_accounting_refusal_and_recovery(self):
+        lab = Lab(BINARY)
+        self.addCleanup(lab.close)
+        with selecting(lab) as (_, draft, _):
+            pass
+        finish_orphan(lab)
+        legacy(lab.empty)
+        blocked = invoke(lab.empty, lab.env | {"PATH": str(lab.empty)},
+                         ["run", "proposal.json", "--out", "result", "--detach"], MODES[0])
+        self.assertEqual(blocked[:2], (1, b""), blocked)
+        self.assertIn(f"tho history {draft}".encode(), blocked[2])
+        self.assertFalse((lab.empty / "calls").exists())
+        self.assertFalse((lab.empty / "result").exists())
+        lab.stop()
+        held = held_call(lab, draft)
+        self.assertIn(held["inputs"]["id"].encode(), blocked[2])
+
+        # Each write gets the same closed journal in a fresh private home.
+        # Copy no owner identity, socket, settings or provider.
+        seed = lab.database.read_bytes()
+        expected = None
+        for i, mode in enumerate(MODES):
+            project, env = self.workspace()
+            env.update(HINTS[i % len(HINTS)])
+            home = Path(env["THO_HOME"])
+            home.mkdir(mode=0o700)
+            db = home / lab.database.name
+            db.write_bytes(seed)
+            db.chmod(0o600)
+
+            def call(*args):
+                return invoke(project, env, args, mode)
+
+            flag = "--acknowledge-uncertainty"
+            try:
+                summary = call("history", draft)
+                self.assertEqual((summary[0], summary[2]), (0, b""), summary)
+                request, proposal, view = unsettled(summary[1].decode())
+                self.assertEqual(request, held["inputs"]["id"])
+                missing = call("account", request)
+                self.assertEqual(missing[:2], (2, b""), missing)
+                self.assertEqual(files(home), {db.name: seed})
+                wrong = call("account", "review-" + request.split("-")[1], flag)
+                self.assertEqual(wrong[:2], (1, b""), wrong)
+                self.assertIn(b"no verified unsettled", wrong[2])
+                self.assertEqual(db.read_bytes(), seed)
+                receipt = call("account", request, flag)
+                self.assertEqual((receipt[0], receipt[2]), (0, b""), receipt)
+                self.assertIn(request.encode(), receipt[1])
+                saved = db.read_bytes()
+                self.assertNotEqual(saved, seed)
+                again = call("account", request, flag)
+                self.assertEqual(again, wrong)
+                details = call("history", proposal, view)
+                self.assertEqual((details[0], details[2]), (0, b""), details)
+                self.assertIn(b"unsettled call accounted for", details[1])
+                self.assertIn(b"Settlement, usage and observed model unknown", details[1])
+            finally:
+                if (home / "daemon.sock").exists():
+                    subprocess.run([BINARY, "daemon", "stop"], cwd=project, env=env,
+                                   stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15)
+            self.assertEqual(db.read_bytes(), saved)
+            current = summary, missing, wrong, receipt, again, details, saved, files(project)
+            if expected is None:
+                expected = current
+            self.assertEqual(current, expected, mode)
+        self.assertEqual(len(lab.calls()), 1)
 
     def test_init_validate_and_plan_are_identical_including_files(self):
         expected = None

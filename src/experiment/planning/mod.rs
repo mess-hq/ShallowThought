@@ -41,7 +41,7 @@ pub(crate) use dispatch::Task;
 pub(super) use head::first as first_request;
 pub(super) use head::track;
 pub(super) use history::History;
-pub(super) use hold::{Hold, experiment_busy, kind};
+pub(super) use hold::{Hold, experiment_busy, kind, request_id};
 pub(super) use journal::{held, idle, migrate, reconcile, settle};
 
 const GRANT: &str = "planning-v2";

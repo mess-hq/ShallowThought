@@ -550,6 +550,10 @@ impl Owner {
     // Only the request that holds the slot can be accounted for, and only
     // while no job runs. The hold is read again from the saved record.
     fn settle_planning(&mut self, id: String) -> Result<Reply, Error> {
+        if let Some(hold @ planning::Hold::Unreadable { .. }) = &self.planning_hold {
+            return Err(invalid(hold.to_string()));
+        }
+
         let unsettled = matches!(
             &self.planning_hold,
             Some(planning::Hold::Unsettled { proposal, .. }) if *proposal == id
@@ -557,7 +561,7 @@ impl Owner {
 
         if self.planning.is_some() || !unsettled {
             return Err(invalid(
-                "no unsettled planning call with that ID. Reopen the draft",
+                "no verified unsettled planning call with that ID. Check tho history DRAFT_ID and preserve the journal",
             ));
         }
 

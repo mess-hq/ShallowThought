@@ -4,6 +4,14 @@ pub(super) const REVIEW: &str = "review";
 pub(super) const ROUND: &str = "perspectives";
 pub(super) const PREPARATION: &str = "evaluator";
 
+/// Only these four kinds use the planning owner's accounting operation.
+pub(in crate::experiment) fn request_id(text: &str) -> bool {
+    matches!(
+        text.split_once('-'),
+        Some(("proposal" | "review" | "round" | "prepare", key)) if super::hex(key, 32)
+    )
+}
+
 /// Every ID names its kind of call. Only one can hold the slot.
 pub(in crate::experiment) fn kind(id: &str) -> &'static str {
     match id.split_once('-') {
@@ -50,7 +58,7 @@ impl std::fmt::Display for Hold {
 
                 write!(
                     f,
-                    "an unsettled {kind} call for {draft} holds the execution slot. Inspect tho history {draft} and account for the unsettled work before continuing"
+                    "an unsettled {kind} call for {draft} holds the execution slot. Inspect tho history {draft} for request {proposal}. Check every outstanding process, possible disclosure and charges before accounting"
                 )
             }
             Self::Unreadable { draft, reason } => {
