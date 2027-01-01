@@ -149,6 +149,67 @@ fn settle(f: &Fixture) {
 }
 
 #[test]
+fn saving_a_review_preference_beside_a_live_run_preserves_the_attempt() {
+    let f = super::fixture();
+    fs::create_dir(f.root.path().join("project")).unwrap();
+    let mut owner = f.serve("intent");
+    let receipt = f.json(&format!("{SUBMIT} --json"));
+    let run = receipt["run_id"].as_str().unwrap();
+    let status = || f.json(&format!("tho status {run} --json"));
+
+    // Hold the candidate intent open while the other client edits the draft.
+    for _ in &ALL[..2] {
+        owner.checkpoint("intent");
+        owner.release();
+    }
+
+    owner.checkpoint("intent");
+    let before = status();
+    assert_eq!(before["outstanding"]["step"], "candidate");
+    assert!(before["attempt_id"].is_string());
+    f.calls(&ALL[..2]);
+
+    let mut client = Client::open(&f);
+    client.call(json!({"op":"create", "question":"Why is this slow?", "review":false}));
+    let draft = latest(&f);
+    client.call(json!({"op":"edit", "change":"toggle_review"}));
+    client.submit();
+    client.accepted(&draft);
+    drop(client);
+
+    let read = f.client(&format!("tho history {draft}")).output().unwrap();
+    assert!(read.status.success(), "{read:?}");
+    let text = String::from_utf8(read.stdout).unwrap();
+    assert!(
+        text.contains("Why is this slow?") && text.contains("revision 2"),
+        "{text}"
+    );
+    assert!(text.contains("Evaluator review requested"), "{text}");
+    assert!(text.contains("No planning request recorded"), "{text}");
+
+    let after = status();
+
+    for key in ["run_id", "attempt_id", "outstanding", "deadline_unix_ms"] {
+        assert_eq!(after[key], before[key], "{key}");
+    }
+
+    assert_eq!(f.json("tho list --json").as_array().unwrap().len(), 1);
+    f.calls(&ALL[..2]);
+    owner.release();
+
+    for _ in &ALL[3..] {
+        owner.checkpoint("intent");
+        owner.release();
+    }
+
+    let end = f.wait_state(run, "finished");
+    assert_eq!(end["publication"], "published");
+    assert_eq!(end["cleanup"], "confirmed");
+    f.calls(&ALL);
+    owner.stop(&f);
+}
+
+#[test]
 fn lost_acknowledgement_and_owner_loss_after_selection_never_launch_a_second_call() {
     let f = setup();
     let mut owner = f.configured("planning-selected", &[("THO_TEST_LOSE_REPLY", "1")]);
