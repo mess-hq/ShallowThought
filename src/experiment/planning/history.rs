@@ -8,6 +8,7 @@ use rusqlite::Connection;
 use super::{
     Error,
     head::{Head, Position, position},
+    invalid,
     journal::{exists, fetch, find, open},
     record::{Record, Stop},
     review,
@@ -39,6 +40,12 @@ impl History {
         number: Option<i64>,
     ) -> Result<Option<Self>, Error> {
         if !exists(db)? {
+            // Only the first draft format predates the proposal journal.
+            // Later formats may still have independently held child calls.
+            if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? >= 2 {
+                return Err(invalid("missing proposal journal"));
+            }
+
             return Ok(None);
         }
 
@@ -63,6 +70,14 @@ impl History {
 
     pub fn draft(&self) -> &str {
         &self.record.inputs.draft_id
+    }
+
+    // A missing latest proposal can leave a readable older one. Its
+    // summary will not contain the lost proposal's outstanding calls.
+    pub fn calls_may_be_missing(&self) -> bool {
+        matches!(self.position, Position::Unknown(_))
+            && self.unsettled().is_none()
+            && self.cancellable().is_none()
     }
 
     fn read(db: &Connection, home: &Path, record: Record, sha256: String) -> Result<Self, Error> {

@@ -64,6 +64,39 @@ fn a_lost_owner_owes_an_account_and_its_late_reply_changes_nothing() {
 }
 
 #[test]
+fn a_missing_proposal_leaves_only_accounting_for_the_single_author() {
+    let (lab, journal, _) = started();
+    let owner = HomeLock::held(&lab.home);
+    let db = lab.db();
+    let id = journal.record.inputs.id;
+    db.execute("DELETE FROM proposals WHERE id=?", [&lab.proposal])
+        .unwrap();
+    let calls = || Review::calls_without_plan(&db, &lab.home, &lab.draft).join("\n");
+    let before = lab.saved();
+    let pending = calls();
+    assert!(pending.contains(&format!("Pending evaluator request {id}")));
+    assert!(!pending.contains("Unsettled"));
+    assert!(Review::calls_without_plan(&db, &lab.home, "other").is_empty());
+    drop(owner);
+    let lost = calls();
+    assert!(lost.contains(&format!("Unsettled evaluator request {id}")));
+    assert!(lost.contains("Potentially billed 1"));
+    assert!(lost.contains("Author ") && lost.contains("usage unknown"));
+    assert_eq!(lab.saved(), before);
+
+    let owner = HomeLock::held(&lab.home);
+    assert!(matches!(
+        planning::reconcile(&owner),
+        Some(Hold::Unsettled { .. })
+    ));
+    planning::settle(&owner, &id).unwrap();
+    let saved = calls();
+    assert!(saved.contains(&format!("Accounted evaluator request {id}")));
+    assert!(saved.contains("result and cost stay unknown"));
+    assert!(!saved.contains("Unsettled"));
+}
+
+#[test]
 fn an_owner_lost_before_any_intent_owes_nothing() {
     let lab = approved();
     admit(&lab, &granted(&lab)).unwrap();

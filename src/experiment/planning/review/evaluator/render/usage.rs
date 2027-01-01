@@ -18,6 +18,40 @@ use crate::experiment::{
     worker::Usage,
 };
 
+#[derive(Clone, Copy)]
+enum View<'a> {
+    Summary(&'a Review),
+    Details(&'a Review),
+    Calls { offline: bool },
+}
+
+impl View<'_> {
+    fn offline(self) -> bool {
+        match self {
+            Self::Summary(review) | Self::Details(review) => review.offline,
+            Self::Calls { offline } => offline,
+        }
+    }
+
+    fn missing_reply(self, label: &str, sent: &str, stop: Option<Stop>) -> String {
+        let state = match stop {
+            Some(Stop::Accounted) => "accounted for · result and cost unknown",
+            _ if self.offline() || stop == Some(Stop::Uncertain) => {
+                "owner lost or cleanup uncertain · do not retry"
+            }
+            _ => "pending",
+        };
+
+        let mut line = format!("{label} · {state} · {sent}");
+
+        if matches!(self, Self::Calls { .. }) {
+            line.push_str("\n  Elapsed time, observed model and usage unknown.");
+        }
+
+        line
+    }
+}
+
 impl Record {
     pub(super) fn billed(&self) -> usize {
         self.attempt
@@ -94,6 +128,29 @@ impl Record {
     }
 
     pub(super) fn assignments(&self, review: &Review, details: bool) -> Vec<String> {
+        self.reports(if details {
+            View::Details(review)
+        } else {
+            View::Summary(review)
+        })
+    }
+
+    pub(super) fn author_calls(&self, offline: bool) -> Vec<String> {
+        let Some(terms) = &self.inputs.generated else {
+            return vec![self.single_call(offline, true)];
+        };
+        let mut lines = vec![format!(
+            "Preparation {} · {} · Potentially billed {} · billed amount unknown",
+            self.inputs.number,
+            terms.stage.label(),
+            self.billed()
+        )];
+        lines.extend(recipients(&self.inputs, terms));
+        lines.extend(self.reports(View::Calls { offline }));
+        lines
+    }
+
+    fn reports(&self, view: View<'_>) -> Vec<String> {
         let mut lines = Vec::new();
 
         if self.products.as_ref().is_some_and(|p| p.settings_changed) {
@@ -109,16 +166,10 @@ impl Record {
             _ => Assignment::Evaluator,
         };
 
-        self.report(first, self.attempt.as_ref(), review, details, &mut lines);
+        self.report(first, self.attempt.as_ref(), view, &mut lines);
 
         if self.inputs.stage() == Some(Stage::Both) {
-            self.report(
-                Assignment::ControlAuthor,
-                self.second(),
-                review,
-                details,
-                &mut lines,
-            );
+            self.report(Assignment::ControlAuthor, self.second(), view, &mut lines);
         }
 
         lines
@@ -128,8 +179,7 @@ impl Record {
         &self,
         role: Assignment,
         attempt: Option<&Attempt<Validation>>,
-        review: &Review,
-        details: bool,
+        view: View<'_>,
         lines: &mut Vec<String>,
     ) {
         let label = match role {
@@ -140,10 +190,9 @@ impl Record {
         };
 
         let Some(attempt) = attempt else {
-            let state = if self.stop.is_some() || review.offline {
-                "not sent"
-            } else {
-                "queued"
+            let state = match (self.stop, view.offline()) {
+                (None, false) => "queued",
+                _ => "not sent",
             };
 
             lines.push(format!("{label} · {state}"));
@@ -158,15 +207,7 @@ impl Record {
         };
 
         let Some(done) = &attempt.completion else {
-            let state = if self.stop == Some(Stop::Accounted) {
-                "accounted for · result and cost unknown"
-            } else if review.offline || self.stop == Some(Stop::Uncertain) {
-                "owner lost or cleanup uncertain · do not retry"
-            } else {
-                "pending"
-            };
-
-            lines.push(format!("{label} · {state} · {sent}"));
+            lines.push(view.missing_reply(label, sent, self.stop));
             return;
         };
 
@@ -180,7 +221,7 @@ impl Record {
 
         // Keep provider data, including model identifiers and free text,
         // off the controls summary. Numbered history retains the details.
-        if !details {
+        if let View::Summary(review) = view {
             lines.push(format!(
                 "{label} · {state}{late} · {sent} · {}",
                 done.status
@@ -210,6 +251,11 @@ impl Record {
             Usage::describe(done.observation.usage)
         ));
         done.provider_details(lines);
+
+        // No parent plan means we cannot interpret even a public reply.
+        let View::Details(review) = view else {
+            return;
+        };
 
         match &done.message {
             Err(error) => lines.push(format!("  {error}")),

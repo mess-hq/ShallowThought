@@ -655,6 +655,9 @@ Both reads work offline and leave the record unchanged.
 Match the ID to the affected record. If an earlier round or preparation is
 missing, the reader can still show an intact call under **Call accounting
 only**. That view cannot restore missing history or make the answers usable.
+If the parent proposal is missing or damaged, use `tho history DRAFT_ID`
+itself to inspect the round or preparation attempts and to confirm the
+saved accounting decision. Only independently verified calls appear.
 If the affected call itself is unreadable, preserve the journal and keep
 the slot blocked.
 

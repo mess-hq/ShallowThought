@@ -205,7 +205,9 @@ impl Rounds {
 
         if let Err(error) = rounds.fill(db, review) {
             rounds.problem = Some(error.to_string());
-            rounds.accounting_only = rounds.recover(db, review).unwrap_or_default();
+            rounds.accounting_only =
+                Self::recover(db, review.draft(), Some(review.id()), rounds.list.len())
+                    .unwrap_or_default();
         }
 
         rounds
@@ -238,12 +240,18 @@ impl Rounds {
     // The owner can settle a valid round even if an earlier one disappeared.
     // Its own digest and grant still establish who was asked, before and after
     // accounting. Never restore the broken prefix or display answers from here.
-    fn recover(&self, db: &Connection, review: &Review) -> Result<Vec<Record>, Error> {
+    pub(super) fn recover(
+        db: &Connection,
+        draft: &str,
+        proposal: Option<&str>,
+        after: usize,
+    ) -> Result<Vec<Record>, Error> {
         let mut query = db.prepare(&format!(
             "SELECT {COLUMNS} FROM rounds
-             WHERE proposal=? AND draft=? AND number>? ORDER BY number"
+             WHERE draft=?1 AND (?2 IS NULL OR proposal=?2) AND number>?3
+             ORDER BY proposal,number"
         ))?;
-        let mut rows = query.query((review.id(), review.draft(), self.list.len() as i64))?;
+        let mut rows = query.query((draft, proposal, after as i64))?;
         let mut calls = Vec::new();
 
         while let Some(row) = rows.next()? {

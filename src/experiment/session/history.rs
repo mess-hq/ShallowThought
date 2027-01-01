@@ -210,16 +210,26 @@ fn draft(
 
     // The editable draft has its own record. A damaged latest request
     // cannot erase it or make an older request current.
-    let status = match history {
-        Ok(Some(history)) => history.summary(&saved),
-        Ok(None) => "No planning request recorded.".into(),
-        Err(error) => format!(
-            "Cannot verify planning history ({}).\nInspect an earlier request with tho history {id} request N",
-            diagnostic(&error.to_string(), 512)
+    let (status, check_calls) = match history {
+        Ok(Some(history)) => (history.summary(&saved), history.calls_may_be_missing()),
+        Ok(None) => ("No planning request recorded.".into(), false),
+        Err(error) => (
+            format!(
+                "Cannot verify planning history ({}).\n\
+                 Inspect an earlier request with tho history {id} request N",
+                diagnostic(&error.to_string(), 512)
+            ),
+            true,
         ),
     };
 
-    Ok(format!("{}\n{status}", describe(&saved)))
+    let mut lines = vec![describe(&saved), status];
+
+    if check_calls {
+        lines.extend(Review::calls_without_plan(db, home, id));
+    }
+
+    Ok(lines.join("\n"))
 }
 
 pub(super) fn describe(saved: &Draft) -> String {

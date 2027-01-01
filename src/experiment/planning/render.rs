@@ -86,6 +86,18 @@ impl Preview {
     }
 }
 
+// Only for checked records with an attempt that has no completion.
+pub(super) fn call_label(request: &str, stop: Option<Stop>, offline: bool) -> String {
+    let state = match stop {
+        Some(Stop::Accounted) => "Accounted",
+        Some(Stop::Uncertain) => "Unsettled",
+        _ if offline => "Unsettled",
+        _ => "Pending",
+    };
+
+    format!("{state} {} request {request}", kind(request))
+}
+
 impl History {
     pub fn summary(&self, draft: &Draft) -> String {
         let r = &self.record;

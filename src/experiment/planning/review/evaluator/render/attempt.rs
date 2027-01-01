@@ -1,21 +1,43 @@
 //! Say how an attempt ended, what it may have cost and what to do next.
 
+use rusqlite::Connection;
+
 use super::{
     super::{
         contract::{Reply, Validation},
+        journal::Preparations,
         record::Record,
     },
     CURRENT_PLAN, author, interface,
 };
 use crate::experiment::{
+    Error,
     escape::diagnostic,
     planning::{
         record::Stop,
-        render::{field, short},
+        render::{call_label, field, short},
         review::{Review, attempt::Exposure},
     },
     worker::Usage,
 };
+
+impl Preparations {
+    pub(in crate::experiment::planning::review) fn calls_without_plan(
+        db: &Connection,
+        draft: &str,
+        offline: bool,
+    ) -> Result<Vec<String>, Error> {
+        let mut lines = Vec::new();
+        let calls = Self::recover(db, draft, None, 0)?;
+
+        for record in calls.iter().filter(|r| r.outstanding()) {
+            lines.push(call_label(&record.inputs.id, record.stop, offline));
+            lines.extend(record.author_calls(offline));
+        }
+
+        Ok(lines)
+    }
+}
 
 impl Record {
     /// Without a draft, say what is missing and name one next step.
@@ -164,11 +186,15 @@ impl Record {
             return self.checks_accounting(review, terms).join("\n");
         }
 
+        self.single_call(review.offline, details)
+    }
+
+    pub(super) fn single_call(&self, offline: bool, details: bool) -> String {
         let billed = usize::from(self.exposure() == Exposure::Possible);
         let mut summary = format!(
             "{} · {} · Potentially billed {billed} · billed amount unknown",
             self.inputs.id,
-            self.state(review.offline)
+            self.state(offline)
         );
 
         if details && self.outstanding() {

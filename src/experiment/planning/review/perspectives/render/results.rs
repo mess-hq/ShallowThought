@@ -1,22 +1,44 @@
 //! Compare saved replies in the order asked. Trusted labels stay outside
 //! the indented words of an agent. No call summarizes them.
 
+use rusqlite::Connection;
+
 use super::{
     super::{
         contract::{Basis, Citation, GRANT, Material, Reply, Validation},
+        journal::Rounds,
         record::Record,
     },
     plural,
 };
 use crate::experiment::{
+    Error,
     escape::diagnostic,
     planning::{
         record::Stop,
-        render::{field, short},
+        render::{call_label, field, short},
         review::{Review, attempt::Exposure},
     },
     worker::Usage,
 };
+
+impl Rounds {
+    pub(in crate::experiment::planning::review) fn calls_without_plan(
+        db: &Connection,
+        draft: &str,
+        offline: bool,
+    ) -> Result<Vec<String>, Error> {
+        let mut lines = Vec::new();
+        let calls = Self::recover(db, draft, None, 0)?;
+
+        for round in calls.iter().filter(|r| r.outstanding()) {
+            lines.push(call_label(&round.inputs.id, round.stop, offline));
+            lines.extend(round.accounting(offline));
+        }
+
+        Ok(lines)
+    }
+}
 
 impl Review {
     /// On damage let the reader explain why a later round cannot be read.

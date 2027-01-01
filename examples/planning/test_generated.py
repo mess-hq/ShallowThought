@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+from accounting import check_without_parent
 from evaluator import ask, finished, guard, inert, preparations, shown_source, start
 from generated import (
     QUESTION, ROLES, approve, author, captures, design, exercise, grant, quoted, verify_preparations,
@@ -842,6 +843,7 @@ class Recovery(Case):
             client.checks(error=True)
         client.view("preparations", "Potentially billed 2", number=2)
         request = client.lost()
+        check_without_parent(lab, client.draft_id, self.proposal, request)
         client.discard()
         client.checks(error=True)
         self.assertEqual(client.lost(), request)

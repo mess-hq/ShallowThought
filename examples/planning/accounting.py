@@ -1,12 +1,14 @@
-"""A real owner crash with a single outstanding, offline selection call."""
+"""Offline owner loss, process witnesses and independent ledger checks."""
 
 import fcntl
 import json
+import re
 import signal
 import subprocess
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
-from fixture import MODEL, QUESTION, sha, until
+from client import account
+from fixture import Lab, MODEL, QUESTION, sha, until
 
 
 @contextmanager
@@ -60,3 +62,72 @@ def held_call(lab, draft):
     assert record["inputs"]["id"] == key and record["stop"] == "uncertain"
     assert len(record["attempts"]) == 1 and record["attempts"][0]["completion"] is None
     return record
+
+
+def check_without_parent(lab, draft, proposal, expected):
+    """Losing a plan cannot hide a separately checkable child or its receipt."""
+    table, kind, recipients = {
+        "round": ("rounds", "perspectives", ("codex-astra",)),
+        "prepare": ("preparations", "evaluator", ("codex-sol", "claude-fable")),
+    }[expected.split("-")[0]]
+
+    def record(home, held):
+        with home.connection() as db:
+            [(slot, body, digest)] = db.execute(
+                f"SELECT held,body,sha256 FROM {table} WHERE id=?", (expected,)
+            )
+        assert slot == held and sha(body) == digest
+        return json.loads(body)
+
+    for fault in ("parent", "missing", "journal", "both"):
+        with closing(Lab(lab.binary)) as copy:
+            with lab.connection() as source, copy.connection() as db:
+                source.backup(db)
+                parents = "proposals"
+                if fault == "missing":
+                    db.execute("DELETE FROM proposals WHERE id=?", (proposal,))
+                elif fault == "journal":
+                    db.execute("ALTER TABLE proposals RENAME TO lost_proposals")
+                    parents = "lost_proposals"
+                else:
+                    db.execute("UPDATE proposals SET sha256='damaged' WHERE id=?", (proposal,))
+                if fault == "both":
+                    db.execute(f"UPDATE {table} SET sha256='damaged' WHERE id=?", (expected,))
+                parent = db.execute(f"SELECT * FROM {parents}").fetchall()
+            copy.database.chmod(0o600)
+            assert copy.daemon("start").returncode == 0
+            before = copy.database.read_bytes()
+            summary = copy.history(draft)
+            assert "Cannot verify planning history" in summary
+            assert copy.database.read_bytes() == before
+            args = copy.binary, copy.env, copy.empty
+            if fault == "both":
+                assert expected not in summary
+                assert account(*args, expected).returncode == 1
+                assert copy.database.read_bytes() == before
+                assert not copy.calls()
+                continue
+
+            [request] = re.findall(rf"^Unsettled {kind} request (\S+)$", summary, re.M)
+            assert request == expected and "Call accounting only" in summary
+            assert all(name in summary for name in recipients)
+            assert summary.count("owner lost or cleanup uncertain") == len(recipients)
+            assert "Potentially billed 2" in summary and "No per-thread samples" not in summary
+            assert copy.history(proposal, error=True)
+            held = record(copy, 1)
+            assert held["stop"] == "uncertain"
+            assert account(*args, request).returncode == 0
+            copy.stop()
+            saved = copy.database.read_bytes()
+            receipt = copy.history(draft)
+            assert f"Accounted {kind} request {request}" in receipt and "Unsettled" not in receipt
+            assert receipt.count("accounted for") == len(recipients)
+            assert receipt.count("observed model and usage unknown") == len(recipients)
+            assert copy.database.read_bytes() == saved
+            assert record(copy, 0) == dict(held, stop="accounted")
+            assert not copy.calls()
+            with copy.connection() as db:
+                assert db.execute(f"SELECT * FROM {parents}").fetchall() == parent
+                if kind == "evaluator":
+                    db.execute("UPDATE preparation_outcomes SET sha256='damaged' WHERE id=?", (request,))
+                    assert request not in copy.history(draft)

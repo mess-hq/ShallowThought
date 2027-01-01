@@ -8,6 +8,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from accounting import check_without_parent
 from perspectives import (
     ASTRA, FABLE, MODELS, QUESTION, SOL, ask, attempts, check_inputs, comparison,
     exercise, finished, rounds, start,
@@ -574,6 +575,7 @@ class Perspectives(unittest.TestCase):
         self.assertEqual(self.spent(), (2, 0))
         lab.release(ASTRA)
         self.orphaned()
+        check_without_parent(lab, back.draft_id, self.proposal, back.lost())
         back.account(back.lost())
         record = finished(lab, self.proposal)
         self.assertEqual((record["stop"], len(record["attempts"])), ("accounted", 2))

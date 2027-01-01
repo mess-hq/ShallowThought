@@ -270,7 +270,9 @@ impl Preparations {
 
         if let Err(error) = saved.fill(db, review) {
             saved.problem = Some(error.to_string());
-            saved.accounting_only = saved.recover(db, review).unwrap_or_default();
+            saved.accounting_only =
+                Self::recover(db, review.draft(), Some(review.id()), saved.list.len())
+                    .unwrap_or_default();
         }
 
         saved.assignments = super::assignment::Assignments::read(db, review, &saved.list);
@@ -279,13 +281,19 @@ impl Preparations {
 
     // Settlement releases the slot. A lost receipt must still be checkable
     // without treating the preparation or its products as verified history.
-    fn recover(&self, db: &Connection, review: &Review) -> Result<Vec<Record>, Error> {
+    pub(super) fn recover(
+        db: &Connection,
+        draft: &str,
+        proposal: Option<&str>,
+        after: usize,
+    ) -> Result<Vec<Record>, Error> {
         let current = slot::active(db)?;
         let mut query = db.prepare(&format!(
             "SELECT {COLUMNS} FROM preparations
-             WHERE proposal=? AND draft=? AND number>? AND held=0 ORDER BY number"
+             WHERE draft=?1 AND (?2 IS NULL OR proposal=?2) AND number>?3 AND held=0
+             ORDER BY proposal,number"
         ))?;
-        let mut rows = query.query((review.id(), review.draft(), self.list.len() as i64))?;
+        let mut rows = query.query((draft, proposal, after as i64))?;
         let mut calls = Vec::new();
 
         while let Some(row) = rows.next()? {
@@ -298,8 +306,8 @@ impl Preparations {
         }
 
         if let Some((record, _)) = current
-            && record.basis.source.proposal == review.id()
-            && record.basis.source.draft == review.draft()
+            && record.basis.source.draft == draft
+            && proposal.is_none_or(|id| record.basis.source.proposal == id)
         {
             calls.push(record);
         }
