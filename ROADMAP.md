@@ -5,15 +5,16 @@ Rust library, thin CLI and CI checks. **ST.0** establishes the `tho` command,
 project identity and engineering principles. The stages below describe the
 evidence needed to decide what to build next.
 
-**Current product focus** — [Ask a question and read the proposed plan](#gpui--investigate-on-the-desktop).
-Start [GPUI.1](https://github.com/mess-hq/ShallowThought/issues/122)
-with an existing provider profile. Use a native GPUI app for interactive
-research. Retire the TUI and keep [`tho` non-interactive](#cli--develop-and-test-the-core)
-for development, automation and testing.
+**Current product focus** — [Reach a reviewed plan on the desktop](#gpui--investigate-on-the-desktop).
+Build on [GPUI.1](https://github.com/mess-hq/ShallowThought/pull/135)
+with agent setup and plan decisions. Retire the TUI and keep
+[`tho` non-interactive](#cli--develop-and-test-the-core) for development,
+automation and testing. Use [`thod`](#runtime--one-daemon-for-both-clients)
+as the shared local daemon so either client can follow the same work.
 
 The [README](README.md) describes the current build. Terminal prompts in
-the ST milestones below record earlier workflows. The desktop and CLI
-sections describe the intended replacement.
+the ST milestones below record earlier workflows. The desktop, CLI and
+runtime sections describe the transition.
 
 ## ST.1 · Trust one result
 
@@ -633,8 +634,9 @@ remains independent.
 The [desktop workstream](https://github.com/mess-hq/ShallowThought/issues/121)
 owns the interactive experience on macOS and Linux. Build one increment
 at a time and try it in the desktop app before widening scope. Share the
-Rust library, private home and process owner with the CLI. Keep workflows
-and permissions out of the rendering layer.
+Rust library and private home with the CLI. Both clients will use
+[`thod`](#runtime--one-daemon-for-both-clients) for managed work.
+Keep workflows and permissions out of the rendering layer.
 
 ### First milestone · From question to reviewed plan
 
@@ -690,7 +692,9 @@ Open the optional [Dev Panel](https://github.com/mess-hq/ShallowThought/issues/1
 to see how many agents are running and investigate a failure. Separate
 active agents from queued work, retries and stale observations. Show
 attempt history, last activity, limits and redacted failure details.
-Lost contact means the count is unknown. Keep inspection read-only.
+Read live counts from the owner and saved history from the journal.
+Lost contact means the count is unknown. Opening the panel must never
+start the daemon or change a run.
 
 ## CLI · Develop and test the core
 
@@ -706,6 +710,40 @@ the terminal. Keep scripts, JSON, diagnostics, exit codes, foreground
 and detached ownership predictable. Port the core checks behind the
 terminal tests before removing the old presentation. Test the same
 commands with a TTY, closed stdin and redirected streams on both systems.
+
+## Runtime · One daemon for both clients
+
+**DAEMON.1 · Give managed work a dedicated `thod` executable.** Today
+each client can start a headless copy of itself with `daemon serve`.
+Move that entry point into a small binary backed by the existing Rust
+service. A user should be able to start work on the desktop, quit the
+app, check progress with `tho` and reopen the same investigation.
+
+Schedule this separately after [CLI.1](https://github.com/mess-hq/ShallowThought/issues/123).
+Aim to prove the handoff before [GPUI.5](https://github.com/mess-hq/ShallowThought/issues/127).
+Settings and plan review can proceed with the current service.
+
+- **Start on demand.** Ship a compatible `thod` with each client on
+  macOS and Linux. Both connect over the existing Unix socket to one
+  owner per `THO_HOME` (default `~/.tho`). Keep `tho daemon start`,
+  `tho daemon status` and `tho daemon stop`. The owner exits after ten
+  idle minutes. No display or login service is required.
+- **Work offline.** Let people edit drafts, save settings and read saved
+  evidence with the daemon stopped. Preserve CLI foreground
+  behavior. The daemon owns admitted planning and managed experiments,
+  including agent lifetimes, grant checks, deadlines and recovery.
+- **Protect active work.** Verify the daemon's identity and protocol.
+  Hand off from an older owner only when idle. A missing or incompatible
+  helper must leave existing work intact and explain how to recover.
+  Reuse the private journals, configuration and evidence in place.
+
+**Exit test.** With offline doubles on macOS and Linux, request startup
+from both clients simultaneously. Verify one owner. Submit one managed
+job, close both clients and reconnect while it runs. A busy owner must
+survive an attempted upgrade. Confirm the same ID, attempts, deadline
+and charges, with no extra grant or provider call on reconnect. After
+completion and idle exit, read the evidence without starting `thod`.
+Start it again and verify that both clients see the same result.
 
 ## Later · Forge
 
