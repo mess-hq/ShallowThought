@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::experiment::planning::{Submission, contract::Role, desktop::Phase, journal, review};
+use crate::experiment::private_dir;
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/question-attachments");
 const PATHS: [&str; 3] = [
@@ -36,7 +37,7 @@ fn copy_project(dir: &Path) {
 #[test]
 fn offline_attachments() {
     for omit in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = private_dir(&env::temp_dir()).unwrap();
         let root = tmp.path().canonicalize().unwrap();
         let home = root.join("state");
         let project = root.join("project");
@@ -366,7 +367,7 @@ fn reopen(home: &Path) {
     );
 
     for (old, new) in [("CHECK31", "ALTERED"), (&*missing, ""), ("C23", "C24")] {
-        let copy = tempfile::tempdir().unwrap();
+        let copy = private_dir(home.parent().unwrap()).unwrap();
         fs::copy(
             home.join("drafts.sqlite3"),
             copy.path().join("drafts.sqlite3"),
