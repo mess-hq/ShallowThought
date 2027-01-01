@@ -17,20 +17,32 @@ fn main() -> ExitCode {
     // The evaluator has its own process group. Let its owner stop and reap
     // that group before returning on a terminal hangup or interruption.
     let cancel = Arc::new(AtomicBool::new(false));
+    // Only a passive observer can leave inside a blocked write. No owner
+    // operation, child or result publication depends on that write.
+    let observing = Arc::new(AtomicBool::new(false));
 
     for signal in [SIGINT, SIGTERM, SIGHUP] {
-        if let Err(err) = signal_hook::flag::register(signal, Arc::clone(&cancel)) {
+        let installed = signal_hook::flag::register(signal, Arc::clone(&cancel)).and_then(|_| {
+            signal_hook::flag::register_conditional_shutdown(
+                signal,
+                cli::EXIT_OK,
+                Arc::clone(&observing),
+            )
+        });
+
+        if let Err(err) = installed {
             eprintln!("tho: cannot listen for cancellation: {err}");
             return ExitCode::FAILURE;
         }
     }
 
-    let code = cli::run_with_cancel(
+    let code = cli::run_with_signals(
         std::env::args_os(),
         &version,
-        &mut cli::stdout(&cancel),
+        &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
         &cancel,
+        &observing,
     );
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

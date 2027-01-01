@@ -89,9 +89,20 @@ pub(crate) fn detach(
 }
 
 /// Return false once nobody can read the next snapshot.
-fn display(out: &mut impl Write, text: &str, cancel: &AtomicBool) -> Result<bool, Error> {
+fn display(
+    out: &mut impl Write,
+    text: &str,
+    cancel: &AtomicBool,
+    observing: &AtomicBool,
+) -> Result<bool, Error> {
     let text = format!("{text}\n");
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+    // A concurrent writer can take the last space even after a readiness
+    // check. Arm the executable's signal handler only after the RPC is over.
+    observing.store(true, Ordering::SeqCst);
+    let result = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    observing.store(false, Ordering::SeqCst);
+
+    match result {
         Ok(()) => Ok(true),
         Err(e)
             if e.kind() == io::ErrorKind::BrokenPipe
@@ -106,7 +117,12 @@ fn display(out: &mut impl Write, text: &str, cancel: &AtomicBool) -> Result<bool
 
 /// The first contact may reconcile an interrupted run or finish publication.
 /// Later reads must not replace a lost owner with a new one.
-pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Error> {
+pub(crate) fn attach(
+    id: String,
+    out: &mut impl Write,
+    cancel: &AtomicBool,
+    observing: &AtomicBool,
+) -> Result<(), Error> {
     let request = Request::Attach(id.clone());
     let mut first = true;
 
@@ -146,7 +162,7 @@ pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> R
             ));
         }
 
-        if !display(out, &text, cancel)? || !snapshot.watching() {
+        if !display(out, &text, cancel, observing)? || !snapshot.watching() {
             return Ok(());
         }
 
@@ -157,6 +173,7 @@ pub(crate) fn attach(id: String, out: &mut impl Write, cancel: &AtomicBool) -> R
         out,
         &format!("Detached from {id}. Reattach with tho attach {id}"),
         cancel,
+        observing,
     )?;
     Ok(())
 }

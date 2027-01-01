@@ -13,7 +13,7 @@ use std::sync::atomic::AtomicBool;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 
-pub use output::stdout;
+pub use output::run_with_signals;
 
 use crate::experiment::{
     VerifyView,
@@ -396,12 +396,27 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    dispatch(args, version, out, err, cancel, &AtomicBool::new(false))
+}
+
+fn dispatch<I, T>(
+    args: I,
+    version: &Version,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    cancel: &AtomicBool,
+    observing: &AtomicBool,
+) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error) => return usage(&error, out, err),
     };
 
-    match execute(cli.command, version, out, cancel) {
+    match execute(cli.command, version, out, cancel, observing) {
         Ok(()) => EXIT_OK,
         Err(error) => {
             // An error can quote a damaged file, a path or a tool's output.
@@ -431,6 +446,7 @@ fn execute(
     version: &Version,
     out: &mut impl Write,
     cancel: &AtomicBool,
+    observing: &AtomicBool,
 ) -> Result<(), Error> {
     let message = match command {
         Command::Version => version.render(),
@@ -543,7 +559,7 @@ fn execute(
             },
             json,
         )?,
-        Command::Attach { run_id } => return Ok(service::attach(run_id, out, cancel)?),
+        Command::Attach { run_id } => return Ok(service::attach(run_id, out, cancel, observing)?),
         Command::Pause { run_id } => {
             service::request(Request::control(run_id, Control::Pause), false)?
         }

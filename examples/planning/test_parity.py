@@ -117,6 +117,52 @@ def files(project):
             for p in project.rglob("*")}
 
 
+def stall_observer(project, env, run, terminal, sig):
+    with contextlib.ExitStack() as stack:
+        # Fill from an independent open so the child's stdout stays blocking.
+        if terminal:
+            reader, writer = pair(stack, True)
+            filler = os.open(os.ttyname(writer), os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)
+            stack.callback(os.close, filler)
+        else:
+            path = project / "output"
+            os.mkfifo(path, 0o600)
+            stack.callback(path.unlink)
+            filler = reader = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+            stack.callback(os.close, reader)
+            writer = os.open(path, os.O_WRONLY)
+            stack.callback(os.close, writer)
+
+        with subprocess.Popen([BINARY, "attach", run], cwd=project, env=env, stdin=subprocess.DEVNULL,
+                              stdout=writer, stderr=subprocess.PIPE) as observer:
+            try:
+                frame = bytearray()
+                end = time.monotonic() + 10
+                while not frame.replace(b"\r\n", b"\n").endswith(f"tho cancel {run}.\n".encode()):
+                    assert time.monotonic() < end, frame
+                    if select.select([reader], [], [], .1)[0]:
+                        frame.extend(os.read(reader, 4096))
+                assert run.encode() in frame
+                for chunk in (b"x" * 4096, b"x"):
+                    try:
+                        while os.write(filler, chunk):
+                            pass
+                    except BlockingIOError:
+                        pass
+                assert os.get_blocking(writer)
+                if sig == signal.SIGINT:
+                    # Exercise a stalled refresh too. The other signal
+                    # can arrive before the final notice is written.
+                    assert not select.select([observer.stderr], [], [], .8)[0]
+                observer.send_signal(sig)
+                _, err = observer.communicate(timeout=5)
+                assert observer.returncode == 0 and not err, (observer.returncode, err)
+                assert os.get_blocking(writer)
+            finally:
+                if observer.poll() is None:
+                    observer.kill()
+
+
 def legacy(project):
     # Only the shell builtins in this double run. The tools are frozen
     # inputs and PATH has no host tools, Go or providers.
@@ -301,6 +347,16 @@ class Parity(unittest.TestCase):
         while not (project / "ready").exists():
             self.assertLess(time.monotonic(), end)
             time.sleep(.02)
+        status_args = ["status", run, "--json"]
+        active = json.loads(invoke(project, env, status_args, MODES[0])[1])
+        self.assertIsNotNone(active["outstanding"])
+        for terminal in [False, True]:
+            for sig in [signal.SIGINT, signal.SIGHUP]:
+                with self.subTest(terminal=terminal, signal=sig):
+                    stall_observer(project, env, run, terminal, sig)
+                    after = json.loads(invoke(project, env, status_args, MODES[0])[1])
+                    self.assertEqual(after["outstanding"], active["outstanding"])
+                    self.assertFalse(after["cancel_requested"])
         code, live, err = invoke(project, env, ["attach", run], MODES[-1], release)
         self.assertEqual((code, err), (0, b""), live)
         self.assertTrue(sent)
