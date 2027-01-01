@@ -360,7 +360,7 @@ fn decode(row: &rusqlite::Row<'_>) -> Result<(Record, String), Error> {
 
     let seen: Versioned = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
 
-    if !matches!(seen.version, 1 | 2) {
+    if !matches!(seen.version, 1..=3) {
         return Err(unsupported());
     }
 

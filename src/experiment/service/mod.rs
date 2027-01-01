@@ -34,7 +34,7 @@ const SOCKET: &str = "daemon.sock";
 const MAX_REQUEST: usize = 64 * 1024;
 // Planning carries the escaped preview in memory over the private socket.
 // Keep the existing bound for every other request.
-const MAX_FRAME: usize = 256 * 1024;
+pub(super) const MAX_FRAME: usize = 256 * 1024;
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub(crate) const DEFAULT_LIST_LIMIT: u16 = 25;
 pub(crate) const MAX_LIST_LIMIT: u16 = 100;
@@ -51,15 +51,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 22 carries adaptive
-// research turns, role charges and director decisions in run snapshots.
+// of a Request, Reply or Snapshot changes. Version 23 carries explicit
+// question snapshots in private planning submissions.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
-        return 21;
+        return 22;
     }
 
-    22
+    23
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

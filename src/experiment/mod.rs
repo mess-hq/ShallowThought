@@ -12,6 +12,7 @@ mod execution;
 mod investigation;
 mod plan;
 mod planning;
+pub use planning::questions;
 mod process;
 pub(crate) use process::go::boundary_operation;
 mod recovery;

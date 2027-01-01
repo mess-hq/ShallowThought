@@ -21,7 +21,7 @@ pub(crate) mod history;
 mod library;
 
 use super::Error;
-pub(super) use brief::Brief;
+pub(super) use brief::{Brief, QuestionFile};
 pub(super) use drafts::{Draft, Drafts, Origin};
 
 fn invalid(reason: impl Into<String>) -> Error {

@@ -11,6 +11,7 @@ mod history;
 mod hold;
 mod inventory;
 mod journal;
+pub mod questions;
 mod record;
 mod render;
 pub(super) mod review;
@@ -45,6 +46,7 @@ pub(super) use hold::{Hold, experiment_busy, kind, request_id};
 pub(super) use journal::{held, idle, migrate, reconcile, settle};
 
 const GRANT: &str = "planning-v2";
+const ATTACHED_GRANT: &str = "planning-v3";
 const ORIGINAL_GRANT: &str = "codex-planning-v1";
 
 /// The client and the owner check the same immutable identity. Paths for
@@ -72,9 +74,23 @@ struct Inputs {
     profile: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reviewer: Option<Recipient>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachments: Option<questions::Snapshot>,
 }
 
 impl Inputs {
+    fn record_version(&self) -> u32 {
+        if self.attachments.is_some() { 3 } else { 2 }
+    }
+
+    fn grant_name(&self) -> &'static str {
+        if self.attachments.is_some() {
+            ATTACHED_GRANT
+        } else {
+            GRANT
+        }
+    }
+
     fn matches(&self, draft: &Draft) -> bool {
         self.draft_id == draft.id
             && self.revision == draft.revision
@@ -102,7 +118,14 @@ impl Inputs {
                 .as_ref()
                 .is_none_or(|p| Path::new(p).is_absolute())
             && self.directory_id.as_deref().is_none_or(|id| hex(id, 32))
-            && (!self.inventory.inspected || self.directory.is_some())
+            && match &self.attachments {
+                None => !self.inventory.inspected || self.directory.is_some(),
+                Some(snapshot) => {
+                    self.directory.is_none()
+                        && self.directory_id.is_none()
+                        && snapshot.consistent(&self.settings(), &self.inventory)
+                }
+            }
             && match &self.origin {
                 Origin::Typed => true,
                 Origin::File { sha256: hash, .. } => sha256(hash),
@@ -119,6 +142,10 @@ impl Inputs {
     fn admissible(&self) -> bool {
         Brief::frozen(&self.brief).is_ok()
             && self.inventory.admissible()
+            && self
+                .attachments
+                .as_ref()
+                .is_none_or(questions::Snapshot::admissible)
             && self.runtime.valid()
             && self.seconds <= process::BUDGET.as_secs()
     }
@@ -139,7 +166,7 @@ impl Inputs {
     }
 }
 
-/// Exists only until consent. Never stage unselected content on disk.
+/// Exists only until consent. Never stage preview content on disk.
 pub(super) struct Preview {
     inputs: Inputs,
     standing: Standing,
@@ -162,24 +189,37 @@ impl Preview {
         launch: Launches,
         path: OsString,
     ) -> Result<Self, Error> {
-        let assigned =
-            DraftSettings::preview(home, &journal::open(home)?, &draft.id, Need::Both, &path)?;
-        let settings = Settings::bind(&assigned, Need::Both, &launch, &path)?;
+        Self::with_sources(draft, home, launch, path, |launch, _| {
+            if !inspect {
+                return Ok((Frozen::default(), None));
+            }
 
-        let frozen = if inspect {
             let directory = draft
                 .directory
                 .as_deref()
                 .ok_or_else(|| invalid("no original directory"))?;
             let dirs = launch.private_dirs(home);
-            Frozen::read(
+            let frozen = Frozen::read(
                 Path::new(directory),
                 draft.directory_id.as_deref(),
                 &dirs.iter().map(|p| p.as_path()).collect::<Vec<_>>(),
-            )?
-        } else {
-            Frozen::default()
-        };
+            )?;
+            Ok((frozen, None))
+        })
+    }
+
+    fn with_sources(
+        draft: &Draft,
+        home: &Path,
+        launch: Launches,
+        path: OsString,
+        read: impl FnOnce(&Launches, &Settings) -> Result<(Frozen, Option<questions::Snapshot>), Error>,
+    ) -> Result<Self, Error> {
+        let assigned =
+            DraftSettings::preview(home, &journal::open(home)?, &draft.id, Need::Both, &path)?;
+        let settings = Settings::bind(&assigned, Need::Both, &launch, &path)?;
+
+        let (frozen, attachments) = read(&launch, &settings)?;
 
         // One snapshot supplies the number and the approval on display.
         let mut db = journal::open(home)?;
@@ -202,6 +242,7 @@ impl Preview {
             runtime: settings.runtime,
             profile: settings.profile,
             reviewer: settings.reviewer,
+            attachments,
             environment_sha256: settings.environment_sha256,
             launch_sha256: settings.launch_sha256,
             seconds: settings.seconds,
@@ -219,7 +260,7 @@ impl Preview {
     pub fn grant(self) -> Result<Submission, Error> {
         Ok(Submission {
             grant: Grant {
-                name: GRANT.into(),
+                name: self.inputs.grant_name().into(),
                 inputs_sha256: hash(&self.inputs)?,
             },
             inputs: self.inputs,
@@ -241,8 +282,8 @@ struct Grant {
 impl Grant {
     fn check(&self, inputs: &Inputs) -> bool {
         let expected = match self.name.as_str() {
-            ORIGINAL_GRANT => author_calls(&inputs.inventory),
-            GRANT => calls(&inputs.inventory),
+            ORIGINAL_GRANT if inputs.attachments.is_none() => author_calls(&inputs.inventory),
+            name if name == inputs.grant_name() => calls(&inputs.inventory),
             _ => return false,
         };
 
@@ -284,7 +325,9 @@ impl Submission {
 
         if !input.consistent()
             || !input.admissible()
-            || self.grant.name != GRANT
+            || self.grant.name != input.grant_name()
+            || (input.attachments.is_some()
+                && serde_json::to_vec(self)?.len() > questions::MAX_SUBMISSION)
             || !self.grant.check(input)
             || input.settings() != settings
             || !input.inventory.check(&self.excerpts)

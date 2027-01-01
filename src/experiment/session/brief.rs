@@ -3,6 +3,7 @@
 
 use crate::experiment::{
     definition::agents::{Pool, Roles, Selection},
+    questions::Attachment,
     worker::Profile,
 };
 use std::collections::BTreeMap;
@@ -130,6 +131,15 @@ impl Brief {
         let (file, sha256) = definition::definition::<Definition>(path)?;
         definition::version(path, file.version)?;
 
+        if file.attachments.is_some() {
+            return Err(invalid("attachments require question version 2"));
+        }
+
+        let (brief, selected) = Self::validate(path, file)?;
+        Ok((brief, sha256, selected))
+    }
+
+    fn validate(path: &Path, file: Definition) -> Result<(Self, Option<Selection>), Error> {
         if file.kind != KIND {
             return Err(definition::invalid(path, "kind", "use kind = \"question\""));
         }
@@ -146,11 +156,7 @@ impl Brief {
             pools: file.pools,
         };
         selected.validate()?;
-        Ok((
-            brief,
-            sha256,
-            (!selected.agents.is_empty()).then_some(selected),
-        ))
+        Ok((brief, (!selected.agents.is_empty()).then_some(selected)))
     }
 
     /// A frozen v1 brief must round-trip byte for byte, including defaults.
@@ -204,12 +210,41 @@ impl Brief {
             agents: selected.map(|s| s.agents.clone()).unwrap_or_default(),
             roles: selected.map(|s| s.roles.clone()),
             pools: selected.map(|s| s.pools.clone()).unwrap_or_default(),
+            attachments: None,
         })
         .map_err(|_| invalid("cannot write this question as TOML"))
     }
 }
 
-/// The portable format. It has no place for paths, IDs or session state.
+/// Keep file declarations out of the canonical brief and v1 exports.
+pub(in crate::experiment) struct QuestionFile {
+    pub brief: Brief,
+    pub selected: Option<Selection>,
+    pub attachments: Vec<Attachment>,
+}
+
+impl QuestionFile {
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        let bad =
+            || invalid("invalid question TOML. Check the version, fields and attachment purposes");
+        let text = std::str::from_utf8(bytes).map_err(|_| bad())?;
+        let mut file: Definition = toml::from_str(text).map_err(|_| bad())?;
+
+        let attachments = match (file.version, file.attachments.take()) {
+            (1 | 2, None) => Vec::new(),
+            (2, Some(files)) => files,
+            _ => return Err(bad()),
+        };
+
+        let (brief, selected) = Brief::validate(Path::new("question"), file)?;
+        Ok(Self {
+            brief,
+            selected,
+            attachments,
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Definition {
@@ -226,6 +261,8 @@ struct Definition {
     roles: Option<Roles>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pools: BTreeMap<String, Pool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attachments: Option<Vec<Attachment>>,
 }
 
 // Name the field and never quote it. A question can be sensitive.
