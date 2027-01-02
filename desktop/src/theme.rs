@@ -120,15 +120,13 @@ impl Art {
     pub fn load() -> Self {
         let png = |bytes: &[u8]| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()));
         Self {
-            idle: png(include_bytes!("../../assets/brand/exports/idle.png")),
+            idle: png(include_bytes!("../assets/portraits/idle.png")),
             seal: png(include_bytes!(
                 "../../assets/brand/exports/MESS-sunburst.png"
             )),
             hero: png(include_bytes!("../assets/shallow-thought-hero.png")),
-            working: png(include_bytes!(
-                "../../assets/brand/exports/investigating.png"
-            )),
-            review: png(include_bytes!("../../assets/brand/exports/reviewing.png")),
+            working: png(include_bytes!("../assets/portraits/investigating.png")),
+            review: png(include_bytes!("../assets/portraits/reviewing.png")),
         }
     }
 }

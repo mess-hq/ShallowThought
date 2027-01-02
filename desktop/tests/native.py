@@ -109,6 +109,12 @@ def journey(captures, show):
             marker = lab.home / "daemon.identity"
             owner = marker.read_bytes()
             assert request and lab.launched() == 1
+            if captures:
+                w.capture(captures, "active-planning")
+                with Window(lab, "dark") as observer:
+                    observer.phase("Planning in progress")
+                    observer.capture(captures, "active-planning")
+                assert bookmark(lab) == request and lab.launched() == 1
             w.settings()
             w.leave("key escape")
             assert bookmark(lab) == request and lab.launched() == 1
@@ -149,6 +155,11 @@ def journey(captures, show):
             w.send("key home")
             assert w.find('label:"First test"')["visible"]
             assert not w.element("start")
+            if captures:
+                w.send("resize 640 940")
+                until(lambda: w.send("windows")["windows"][0]["width"] == 640)
+                assert w.element("phase")["visible"] and w.element("settings")["visible"]
+                w.capture(captures, "narrow-reader")
         assert not lab.socket.exists()
         assert verify(lab, 2) == request
         verify_disclosure(lab, shown)
@@ -432,7 +443,7 @@ def other_outcomes():
     print("The recorded critique required changes.")
 
 
-def owner_loss():
+def owner_loss(captures):
     with offline() as lab:
         lab.hold("methodology")
         owner = subprocess.Popen([BINARY, "daemon", "serve"], cwd=lab.checkout, env=lab.env,
@@ -454,6 +465,7 @@ def owner_loss():
                 w.phase("Do not retry")
                 assert "uncertain" in w.element("explanation")["label"]
                 assert w.find('label:"First test"')["visible"]
+                w.capture(captures, "uncertain")
 
                 def exited():
                     try:
@@ -470,9 +482,11 @@ def owner_loss():
             # Only the successor may reconcile the uncompleted intent.
             subprocess.run([CLI, "daemon", "start"], env=lab.env, cwd=lab.checkout,
                            capture_output=True, check=True, timeout=15)
-        with Window(lab) as w:
+        with Window(lab, "dark") as w:
             w.phase("Do not retry")
             assert not w.element("start")
+            assert w.find('label:"First test"')["visible"]
+            w.capture(captures, "uncertain")
         assert lab.launched() == 2 and bookmark(lab) == request
         events = rows(lab.db, "SELECT body FROM review_events ORDER BY number")
         [intent, lost] = [json.loads(raw)["entry"] for raw, in events]
@@ -522,4 +536,4 @@ if __name__ == "__main__":
     pending_save()
     write_failure()
     other_outcomes()
-    owner_loss()
+    owner_loss(folder)
