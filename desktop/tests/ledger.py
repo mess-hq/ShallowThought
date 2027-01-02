@@ -6,7 +6,7 @@ import sqlite3
 import tomllib
 from contextlib import closing
 
-from double import MEASURE, NOTE, proposal
+from double import MEASURE, NOTE, STOP, STOP_NOTE, proposal
 from offline import QUESTION, SENTINEL
 
 
@@ -275,7 +275,11 @@ def audit(lab, calls, *, offers=(), decisions=(), setup=False, skipped=None, los
             assert request["plan"] == plan and request["corrections"] == corrections
             assert request["excerpts"] == [] and "inventory" not in request
             if change:
-                assert request["version"] == 2 and inputs["message"] == request["message"] == NOTE
+                note = NOTE if revision == 1 else STOP_NOTE
+                assert request["version"] == 2 and inputs["message"] == request["message"] == note
+                if revision == 2:
+                    assert request["previous"]["message"] == NOTE
+                    assert json.loads(request["previous"]["reply"])["answer"]["plan"] == plan
                 assert request.get("methodology") == critique
                 assert config["reviewer"]["profile"] == profiles[1]
                 assert config["reviewer"]["runtime"]["codex"]["model"] == reviewer
@@ -309,9 +313,13 @@ def audit(lab, calls, *, offers=(), decisions=(), setup=False, skipped=None, los
                 if data["revision_sha256"]:
                     assert answer["kind"] == "revision"
                     parent_sha, parent = plan_sha, intent
-                    plan["comparisons"][0]["measure"] = MEASURE
+                    if revision == 1:
+                        plan["comparisons"][0]["measure"] = MEASURE
+                    else:
+                        assert revision == 2
+                        plan["stop"] = STOP
                     assert answer["plan"] == plan
-                    corrections.append(NOTE)
+                    corrections.append(intent["inputs"]["message"])
                     revision += 1
                     assert data["revision_sha256"] == digest(dict(
                         version=1, source=source, parent_sha256=parent_sha,

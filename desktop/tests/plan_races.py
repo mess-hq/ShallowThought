@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 
-from double import NOTE
+from double import NOTE, STOP_NOTE
 from ledger import audit, journal, no_execution, review_bookmark, sha
 from offline import offline, until
 from plans import (INITIAL, REVISED, accept, accepted, inspect, note, offline_only, read_only,
@@ -294,3 +294,40 @@ def damaged_draft():
         assert sha(lab.db.read_bytes()) == contents
         assert lab.launches() == launches and not lab.socket.exists()
     print("Unreadable draft blocked withdrawal. Offline reopen preserved the plan, critique and receipt.")
+
+
+def unavailable_revision():
+    with offline() as lab, Window(lab) as w:
+        start(w)
+        offers = []
+        for n, message in ((2, NOTE), (3, STOP_NOTE)):
+            note(w, message)
+            offers.append(inspect(w))
+            w.send("click id:send-review")
+            revision(w, f"Revision {n} of {n}")
+            w.phase("Method reviewed")
+        audit(lab, (*REVISED, "change", "methodology"), offers=offers)
+        latest = offers[-1]["Request ID"]
+        launches = offline_only(lab)
+
+        # The first replacement is lost while v3 is on screen. An old click
+        # for v2 must retain v1 and the actual unresolved follow-up identity.
+        with closing(sqlite3.connect(lab.db)) as db:
+            db.execute("UPDATE review_events SET body=X'00' WHERE number=4")
+            db.commit()
+        before = journal(lab)
+        w.send("click id:earlier")
+        w.phase("Delivery unknown")
+        detail = w.element("explanation")["label"]
+        assert "Revision 2" in detail and latest in detail, detail
+        revision(w, "Revision 1")
+        read_only(w)
+        assert w.field("First test") and w.element("critique") and w.enabled("reload-plan")
+        w.send("click id:reload-plan")
+        until(lambda: w.enabled("reload-plan"))
+        assert latest in w.element("explanation")["label"]
+        read_only(w)
+        assert journal(lab) == before and review_bookmark(lab) == latest
+        assert lab.launches() == launches and not lab.socket.exists()
+        no_execution(lab)
+    print("Lost middle revision kept verified v1 and the exact later request on hold. 6 calls total.")

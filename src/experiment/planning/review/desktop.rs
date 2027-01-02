@@ -43,11 +43,14 @@ impl Review {
         follow_up: Option<&str>,
         standalone: bool,
     ) -> Result<(Phase, String, Plan), Error> {
-        let n = match selection {
+        let requested = match selection {
             Selection::Latest => self.number(),
             Selection::Earlier(n) => n,
         };
 
+        // Damage between opening the selector and reading the journal can
+        // shorten the verified prefix without losing the original receipt.
+        let n = requested.min(self.number());
         let revision = self.revision(n).ok_or_else(stale)?;
         let mut plan = self.document(n, revision)?;
         let mut status = self.status(n);
@@ -64,6 +67,14 @@ impl Review {
                 Actions::held("Read-only history. Return to the latest plan to make a decision.");
         } else if !self.current() {
             status.1 = format!("Historical or unverified proposal. {}", status.1);
+        }
+
+        if n != requested {
+            status.1 = format!(
+                "Revision {requested} is unavailable. Showing verified revision {n} read-only. {}",
+                status.1
+            );
+            plan.actions = Actions::held("Check the saved history before making a decision.");
         }
 
         Ok((status.0, status.1, plan))

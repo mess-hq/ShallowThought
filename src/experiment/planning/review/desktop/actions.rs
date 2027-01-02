@@ -32,6 +32,8 @@ impl Target {
 pub struct Actions {
     /// Both calls must start from the same displayed tip.
     pub change: Option<Target>,
+    /// Explain a missing correction alongside a still-available review or approval.
+    pub change_limit: Option<&'static str>,
     pub retry: Option<Target>,
     pub decision: Option<Decision>,
     pub reason: &'static str,
@@ -41,6 +43,7 @@ impl Actions {
     pub(super) fn held(reason: &'static str) -> Self {
         Self {
             change: None,
+            change_limit: None,
             retry: None,
             decision: None,
             reason,
@@ -100,6 +103,8 @@ impl Review {
         // can disclose. Even the shortest possible correction must fit.
         let change = self.target(Role::Change, "x");
         let retry = self.target(Role::Methodology, "");
+        let change_limit = (!approved && change.is_none() && (retry.is_some() || decision.is_some()))
+            .then_some("The saved discussion exceeds the disclosure limit for changes. Keep this history and request a fresh proposal to change the plan.");
 
         let reason = if approved {
             "Withdraw acceptance before requesting changes."
@@ -115,6 +120,7 @@ impl Review {
 
         Actions {
             change,
+            change_limit,
             retry,
             decision,
             reason,

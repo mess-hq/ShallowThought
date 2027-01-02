@@ -296,10 +296,7 @@ fn charge_uncertainty_applies_only_to_possibly_delivered_reviewer_prompts() {
     }
 }
 
-#[test]
-fn a_verified_replacement_can_outgrow_its_reviewer_request() {
-    use crate::experiment::desktop::{Phase, Selection};
-
+fn large_replacement(clarifications: usize) -> (Lab, Review) {
     let lab = Lab::new();
     let question = json!({
         "kind":"clarification", "question":"Which order?", "why":"Two choices."
@@ -307,7 +304,7 @@ fn a_verified_replacement_can_outgrow_its_reviewer_request() {
 
     // Each clarification is valid and retained. Escaping makes the accumulated
     // input large while leaving room for a final short correction.
-    for _ in 0..22 {
+    for _ in 0..clarifications {
         lab.send(Role::Change, &"\\".repeat(4096), question.clone());
     }
 
@@ -330,7 +327,15 @@ fn a_verified_replacement_can_outgrow_its_reviewer_request() {
 
     let saved = lab.send(Role::Change, "Keep both.", answer);
     assert_eq!(saved.number(), 2);
-    assert_eq!(saved.latest().corrections.len(), 23);
+    assert_eq!(saved.latest().corrections.len(), clarifications + 1);
+    (lab, saved)
+}
+
+#[test]
+fn a_verified_replacement_can_outgrow_its_reviewer_request() {
+    use crate::experiment::desktop::{Phase, Selection};
+
+    let (lab, saved) = large_replacement(22);
     assert!(matches!(
         calls::bounded(&saved, Role::Methodology, ""),
         Err(Error::ReviewInputTooLarge)
@@ -343,5 +348,35 @@ fn a_verified_replacement_can_outgrow_its_reviewer_request() {
     assert!(plan.actions.retry.is_none());
     assert!(plan.actions.change.is_none());
     assert!(plan.actions.reason.contains("limits"));
+    assert_eq!(lab.read().stamp(), tip);
+}
+
+#[test]
+fn a_long_discussion_can_rule_out_changes_while_review_and_approval_still_fit() {
+    use crate::experiment::desktop::{Phase, Selection};
+
+    let (lab, saved) = large_replacement(20);
+    calls::bounded(&saved, Role::Methodology, "").unwrap();
+    assert!(matches!(
+        calls::bounded(&saved, Role::Change, "x"),
+        Err(Error::ReviewInputTooLarge)
+    ));
+    let tip = saved.stamp();
+    let (phase, _, plan) = saved.reading(Selection::Latest, None, true).unwrap();
+    assert_eq!(phase, Phase::ReviewMissing);
+    assert!(plan.actions.retry.is_some());
+    assert!(plan.actions.decision.is_none());
+    assert!(plan.actions.change.is_none());
+    let reason = plan.actions.change_limit.unwrap();
+    assert!(reason.contains("limit for changes") && reason.contains("fresh proposal"));
+    assert_eq!(lab.read().stamp(), tip);
+
+    let assessed = lab.send(Role::Methodology, "", supported(&saved));
+    let tip = assessed.stamp();
+    let (phase, _, plan) = assessed.reading(Selection::Latest, None, true).unwrap();
+    assert_eq!(phase, Phase::Supported);
+    assert!(plan.actions.decision.is_some());
+    assert!(plan.actions.retry.is_none() && plan.actions.change.is_none());
+    assert_eq!(plan.actions.change_limit, Some(reason));
     assert_eq!(lab.read().stamp(), tip);
 }

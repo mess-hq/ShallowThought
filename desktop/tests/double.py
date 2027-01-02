@@ -7,6 +7,8 @@ NOTE = ("Please report the median CPU savings and the change in wall time separa
 MEASURE = ("Report median CPU savings and median change in wall time separately, "
            "even if neither candidate meets both targets.")
 SUMMARY = "Report CPU savings and elapsed time separately."
+STOP_NOTE = "Stop immediately on the first scan failure."
+STOP = "Stop after one failed scan or a totals mismatch. Confirm any pass with fresh pairs."
 
 
 def observe_launch():
@@ -67,8 +69,10 @@ def poll_answer(request):
         return proposal()
     expected = proposal()
     del expected["kind"]
-    if request["revision"] == 2:
+    if request["revision"] >= 2:
         expected["comparisons"][0]["measure"] = MEASURE
+    if request["revision"] == 3:
+        expected["stop"] = STOP
     assert request["plan"] == expected
     if role == "change":
         return replacement(home, request)
@@ -81,6 +85,10 @@ def replacement(home, request):
     if (home / "clarify").exists():
         return {"kind": "clarification", "question": "Which intervals need separate medians?",
                 "why": "The reporting rule must name the comparisons it covers."}
+    if request["revision"] == 2 and request["message"] == STOP_NOTE:
+        plan = request["plan"]
+        plan["stop"] = STOP
+        return {"kind": "revision", "summary": "Stop on the first scan failure.", "plan": plan}
     if (home / "decline").exists() or request["message"] != NOTE:
         return {"kind": "unchanged", "reason": "This sample supports the separate medians request."}
     plan = request["plan"]
@@ -91,7 +99,7 @@ def replacement(home, request):
 
 def assessment(home, request):
     missing = (home / "missing-decision").exists()
-    revised = request["revision"] == 2
+    revised = request["revision"] >= 2
     blocker = (home / "blocker").exists()
     return {
         "kind": "assessment",

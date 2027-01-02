@@ -29,13 +29,13 @@ def revision(w, title):
     until(lambda: w.element("revision").get("label") == title)
 
 
-def note(w):
+def note(w, message=NOTE):
     w.send("click id:change")
     field = w.field("Requested changes")
     assert field["focused"] and not field["value"] and not w.enabled("send-review")
-    w.type(NOTE)
+    w.type(message)
     until(lambda: w.enabled("send-review"))
-    assert w.field("Requested changes")["value"] == NOTE
+    assert w.field("Requested changes")["value"] == message
 
 
 def inspect(w, *, retry=False, reviewer=SOL, planner="offline-planner", seconds=300):

@@ -276,11 +276,13 @@ impl Cursor {
         };
         let key = draft_id(&id).ok_or_else(conflict)?;
 
-        if let Some(proposal) = &request {
-            if !proposal.starts_with("proposal-") || !planning::request_id(proposal) {
-                return Err(conflict());
-            }
+        if let Some(proposal) = &request
+            && (!proposal.starts_with("proposal-") || !planning::request_id(proposal))
+        {
+            return Err(conflict());
+        }
 
+        if request.is_some() {
             return Ok(Some(Self {
                 anchor: Anchor::Submitted { id, revision },
                 text: editor.unwrap_or_default(),

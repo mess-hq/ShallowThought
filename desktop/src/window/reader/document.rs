@@ -70,13 +70,7 @@ impl Investigation {
         let mut summary = row().w_full().flex_wrap().gap(px(11.)).child(chip);
 
         if let Some(p) = &r.plan {
-            let revision = if p.latest == 1 {
-                "Revision 1".to_owned()
-            } else if p.revision == p.latest {
-                format!("Revision {} of {}", p.revision, p.latest)
-            } else {
-                format!("Revision {} of {} · Earlier version", p.revision, p.latest)
-            };
+            let revision = revision_label(p);
 
             summary = summary.child(
                 div()
@@ -120,10 +114,16 @@ impl Investigation {
             }
 
             if p.revision == p.latest
-                && (p.actions.change.is_some() || p.actions.decision.is_some())
+                && (p.actions.change.is_some()
+                    || p.actions.retry.is_some()
+                    || p.actions.decision.is_some())
             {
                 summary = summary.child(self.control(Control::Reload, "Reload", Style::Link, cx));
             }
+        }
+
+        if let Some(reason) = r.plan.as_ref().and_then(|p| p.actions.change_limit) {
+            header = header.child(message(c.primary, "change-limit", reason));
         }
 
         column().gap(px(6.)).child(summary).child(header)
@@ -190,6 +190,16 @@ impl Investigation {
         }
 
         page.child(self.more(p, cx))
+    }
+}
+
+fn revision_label(p: &Plan) -> String {
+    if p.latest == 1 {
+        "Revision 1".to_owned()
+    } else if p.revision == p.latest {
+        format!("Revision {} of {}", p.revision, p.latest)
+    } else {
+        format!("Revision {} of {} · Earlier version", p.revision, p.latest)
     }
 }
 

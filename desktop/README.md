@@ -179,15 +179,19 @@ own request ID before dispatch. While delivery or cleanup is uncertain,
 **Check again** only reads local history. Inspect the attempt and possible
 charges before any [human accounting](../docs/questions.md#account-for-a-lost-call).
 A missing receipt alone cannot establish that nothing ran.
+If a requested revision can no longer be verified, the reader identifies
+it and keeps the last verifiable revision on screen, read-only.
 
 **Retry review** appears only for an eligible missing, skipped or failed
 assessment. Check the reviewer, cost warning and fresh limit before **Send
 review**. That authorizes one reviewer call. **Requests and possible
 charges** distinguishes a prompt withheld before launch from a call that
 may have incurred charges. A provider estimate is separate from billed
-cost. If the saved material alone exceeds the disclosure limit, keep
-the history and request a fresh proposal. A valid critique, including
-a blocker or request for a decision, stands until the plan changes. See
+cost. If the discussion is too long for another correction, the reader
+explains why. A review that still fits and an eligible local decision remain
+available. Keep the history and request a fresh proposal if the design
+needs to change. A valid critique, including a blocker or request for a
+decision, stands until the plan changes. See
 [Review a plan](../docs/questions.md#review-a-plan) for details.
 
 There is one bookmark per home. Advanced profile and pool management,
@@ -241,9 +245,10 @@ The plan cases in [plans.py](tests/plans.py) and
 [plan_races.py](tests/plan_races.py) include cancelled edits, replacement,
 unchanged replies, a failed login check, recovery after a launched review
 failed, decisions in competing windows, an unconfirmed send, competing
-review retries, a damaged draft and loss of the owner. [ledger.py](tests/ledger.py)
-recomputes event links, grant inputs, plan identities and assessment
-digests from saved bytes. It checks the recipients, schemas, deadlines,
+review retries, a damaged draft, an unavailable middle revision and loss
+of the owner. The [independent ledger](tests/ledger.py) recomputes event
+links, grant inputs, plan identities and assessment digests from saved
+bytes. It checks the recipients, schemas, deadlines,
 withdrawal targets and absence of execution independently of the window.
 These checks cover campaign runs, evaluator preparations, qualification
 reservations and the experiment journal, including tables created on demand.

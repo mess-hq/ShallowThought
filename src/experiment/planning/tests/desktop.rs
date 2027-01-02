@@ -285,7 +285,25 @@ fn an_outstanding_follow_up_holds_an_earlier_decision_inside_its_write_transacti
     assert_eq!(damaged.phase, Phase::Unconfirmed);
     assert!(!damaged.detail.contains("untrusted cell"));
     assert!(history.reading_at(Selection::Earlier(0), None).is_err());
-    assert!(history.reading_at(Selection::Earlier(2), None).is_err());
+    for tracked in [None, Some(pending.as_str())] {
+        let held = history.reading_at(Selection::Earlier(2), tracked).unwrap();
+        assert_eq!(held.follow_up.as_deref(), tracked);
+        assert!(held.detail.contains("Revision 2 is unavailable"));
+
+        if let Some(id) = tracked {
+            assert_eq!(held.phase, Phase::Unconfirmed);
+            assert!(held.detail.contains(id));
+        } else {
+            assert_eq!(held.phase, Phase::Supported);
+        }
+
+        let verified = held.plan.unwrap();
+        assert_eq!(verified.revision, 1);
+        assert!(verified.assessment.is_some());
+        assert!(verified.actions.decision.is_none());
+        assert!(verified.actions.change.is_none());
+        assert!(verified.actions.retry.is_none());
+    }
 }
 
 #[test]
