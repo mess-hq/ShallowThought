@@ -203,6 +203,13 @@ If the qualification slot verifies but its history does not, `qualification`
 contains only the held `id` and `execution`. Preserve the journal and
 resolve the hold before any further work.
 
+If a replacement owner starts but cannot finish recovery, the original
+provider call can still be unsettled. Use its `unsettled_id` and follow
+the human reconciliation action. A replacement cannot deliver the old
+worker's reply or cancel its comparison. Accounting for a missing reply
+clears the call hold. The attempt still counts, the receipt stays absent
+and its cost and usage remain unknown.
+
 When qualification Q2 replaces Q1, comparison A can have
 `comparison.historical = true` while `qualification_id` names Q2. Use
 `comparison.qualification_id` for A. Review Q2 separately, then request a

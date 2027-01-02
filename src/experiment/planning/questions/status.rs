@@ -311,6 +311,23 @@ pub(crate) fn experiment(
 }
 
 #[cfg(test)]
+pub(in crate::experiment::planning) fn check_provider_successor(home: &Path, id: &str, job: &str) {
+    service::before_recovery(home, |_| {
+        let held = check_blocked_status(home, id, "unresolved");
+        assert_eq!(held["phase"], "delivery_unknown");
+        assert_eq!(held["reason_code"], "provider_unsettled");
+        assert_eq!(held["job_id"], job);
+        assert_eq!(held["unsettled_id"], job);
+        assert_eq!(held["action"]["kind"], "reconcile");
+        assert_eq!(held["action"]["actor"], "human");
+        assert_eq!(held["providers"]["held"]["id"], job);
+        let total = &held["providers"]["total"];
+        assert_eq!(total["attempts"], total["receipts"].as_u64().unwrap() + 1);
+        assert!(total["estimated_cost_usd"].is_null());
+    });
+}
+
+#[cfg(test)]
 pub(in crate::experiment::planning) fn check_blocked_status(
     home: &Path,
     id: &str,

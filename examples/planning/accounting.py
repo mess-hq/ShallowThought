@@ -11,12 +11,16 @@ from client import account
 from fixture import Lab, MODEL, QUESTION, sha, until
 
 
-def block_selector(lab):
+def witness_provider(lab):
     # The double alone holds this descriptor for its entire lifetime. Its
     # last write, a PID and the owner's exit cannot establish that it stopped.
     lab.install("""import fcntl, os
 life = os.open(os.path.join(os.environ['CODEX_HOME'], 'life'), os.O_CREAT | os.O_WRONLY, 0o600)
 fcntl.flock(life, fcntl.LOCK_SH)""")
+
+
+def block_selector(lab):
+    witness_provider(lab)
     for marker in ("release", f"ready-{MODEL}"):
         (lab.login / marker).unlink(missing_ok=True)
     lab.mode("block-select")

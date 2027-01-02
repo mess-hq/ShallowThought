@@ -65,7 +65,9 @@ impl History {
 
         Some(Holder {
             draft: draft.into(),
-            cancellable: run.cancellable() && matches!(service::owner_absent(home), Ok(false)),
+            cancellable: run.cancellable()
+                && matches!(service::owner_absent(home), Ok(false))
+                && !service::owner_replaced(home, &run.owner),
         })
     }
 }

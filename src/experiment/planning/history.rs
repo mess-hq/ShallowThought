@@ -156,7 +156,8 @@ impl History {
             Err(error) => return Err(error),
         };
 
-        let offline = record.held() && service::owner_absent(home)?;
+        let offline = record.held()
+            && (service::owner_absent(home)? || service::owner_replaced(home, &record.owner));
         Ok(Self {
             has_reviews,
             record,

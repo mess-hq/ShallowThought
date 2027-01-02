@@ -48,7 +48,9 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
         .unwrap()
         .accept(&lab.home)
         .unwrap();
-    let job = claim_experiment(&lock, grant(&home).unwrap()).unwrap();
+    let consent = grant(&home).unwrap();
+    let id = consent.id().to_owned();
+    let job = claim_experiment(&lock, consent).unwrap();
 
     let blocked = |can_cancel| {
         let before = lab.saved();
@@ -75,7 +77,12 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
         assert_eq!(status["action"]["kind"], "reconcile");
         assert_eq!(status["action"]["actor"], "human");
         assert_eq!(status["action"]["target"], "draft");
-        assert!(status["reason"].as_str().unwrap().contains(&lab.draft));
+        let reason = status["reason"].as_str().unwrap();
+        assert!(reason.contains(&lab.draft));
+        assert_eq!(
+            reason.contains("Cancellation can still be requested"),
+            can_cancel
+        );
         let error = blocked_continuation(lab, competing.id());
         assert_eq!(error["reason_code"], "slot_unavailable");
         assert_eq!(error["blocking_draft_id"], lab.draft);
@@ -93,6 +100,10 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
     job.drop_after_scan_intent();
     drop(lock);
     blocked(false);
+    crate::experiment::service::before_recovery(&lab.home, |_| {
+        questions::check_lost_comparison(lab, &id);
+        blocked(false);
+    });
     let _successor = HomeLock::held(&lab.home);
     assert!(experiment::recover(&mut lab.db()).is_err());
     blocked(false);
@@ -114,10 +125,19 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
     assert!(!error.to_string().contains(&lab.draft));
 }
 
-fn blocked_continuation(lab: &Lab, request: &str) -> Value {
+pub(super) fn blocked_continuation(lab: &Lab, request: &str) -> Value {
+    use std::os::unix::fs::MetadataExt;
+
+    let listener = || {
+        std::fs::symlink_metadata(lab.home.join("daemon.sock"))
+            .ok()
+            .map(|m| (m.dev(), m.ino()))
+    };
+
+    let listening = listener();
+    let before = std::fs::read(lab.home.join("drafts.sqlite3")).unwrap();
     // Invoke the shared dispatcher in the library test executable so a
     // simulation can reach the same slot check as an isolated installation.
-    let before = std::fs::read(lab.home.join("drafts.sqlite3")).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -143,7 +163,7 @@ fn blocked_continuation(lab: &Lab, request: &str) -> Value {
         before
     );
     assert!(!lab.db().table_exists(None, "experiment_previews").unwrap());
-    assert!(!lab.home.join("daemon.sock").exists());
+    assert_eq!(listener(), listening);
     error
 }
 

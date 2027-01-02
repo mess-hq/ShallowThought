@@ -297,6 +297,10 @@ impl Rounds {
         self.pending().is_some()
     }
 
+    pub(in super::super) fn pending_owner(&self) -> Option<&str> {
+        self.pending().map(|record| record.owner.as_str())
+    }
+
     fn pending(&self) -> Option<&Record> {
         if self.problem.is_some() {
             return self.accounting_only.iter().find(|r| r.held());

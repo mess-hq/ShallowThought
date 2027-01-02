@@ -29,7 +29,7 @@ pub(crate) use file::{plan, submit};
 pub(super) use snapshot::MAX_SUBMISSION;
 pub use snapshot::{Attachment, Entry, Purpose, Recipients, Snapshot};
 #[cfg(test)]
-pub(super) use status::{check_blocked_status, check_status};
+pub(super) use status::{check_blocked_status, check_provider_successor, check_status};
 pub(crate) use status::{experiment, status};
 
 pub struct Question {

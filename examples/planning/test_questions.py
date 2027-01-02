@@ -12,9 +12,10 @@ import evaluator
 import question_investigation as investigation
 import question_caller as caller
 import review
-from accounting import block_selector, finish_orphan, held_call
+from accounting import block_selector, finish_orphan, held_call, witness_provider
 from client import worker
 from fixture import HERE, Lab, MODEL, sha, until
+from test_methodology import owner
 
 BINARY = Path(sys.argv.pop(1)).resolve(strict=True)
 UNKNOWN = "proposal-" + "0" * 32
@@ -462,7 +463,7 @@ class Questions(unittest.TestCase):
         self.assertIn("already admitted", invoke(lab, *submit(path, request), code=1))
         self.assertEqual((count(lab, "proposals"), len(lab.calls())), (1, 3))
 
-    def test_evaluator_author_outcomes_remain_distinct_without_a_qualification(self):
+    def approved_sweep(self):
         lab = self.lab
         path = investigation.sweep(lab)
         p = plan(lab, path)
@@ -471,6 +472,60 @@ class Questions(unittest.TestCase):
         investigation.revise(lab, request, lab.assessed(p["draft_id"]))
         client = lab.open(lab.empty, review=True, saved=request)
         client.commit(client.decision("approve"), "Plan v2 · approved")
+        return request, client
+
+    def test_accounting_for_a_lost_evaluator_call_keeps_the_missing_receipt(self):
+        lab = self.lab
+        witness_provider(lab)
+        request, client = self.approved_sweep()
+        lab.stop()
+        lab.mode("block-evaluator")
+        with owner(lab):
+            prep = evaluator.start(client, evaluator.ask(client, 2))
+            until(lambda: len(lab.calls()) == 6)
+        finish_orphan(lab)
+
+        def check(held):
+            before = lab.database.read_bytes()
+            report = status(lab, request, "unresolved" if held else "evaluator_unavailable")
+            blocked = json.loads(invoke(lab, "experiment", request, "--json", code=1))
+            expected = ("delivery_unknown", "provider_unsettled") if held else ("stopped", "call_accounted")
+            for reply in (report, blocked):
+                self.assertEqual((reply["phase"], reply["reason_code"]), expected)
+                self.assertEqual(reply["action"]["kind"], "reconcile" if held else "inspect")
+                self.assertEqual(reply["action"]["actor"], "human" if held else "caller")
+            self.assertEqual(report["unsettled_id"], prep if held else None)
+            self.assertEqual(report["job_id"], prep)
+            providers = report["providers"]
+            self.assertEqual(providers["preparation_id"], prep)
+            self.assertEqual(providers["held"] is not None, held)
+            if held:
+                self.assertEqual(providers["held"]["id"], prep)
+            total = providers["total"]
+            self.assertEqual((total["attempts"], total["receipts"]), (6, 5))
+            self.assertIsNone(total["estimated_cost_usd"])
+            self.assertIsNone(total["input_tokens"])
+            self.assertIsNone(total["output_tokens"])
+            self.assertEqual((len(lab.calls()), count(lab, "experiment_events")), (6, 0))
+            self.assertEqual(lab.database.read_bytes(), before)
+
+        check(True)
+        self.assertEqual(lab.daemon("start").returncode, 0)
+        check(True)
+        # Only the human fixture can acknowledge the missing receipt.
+        client.reload()
+        self.assertEqual(client.lost(), prep)
+        client.account(prep)
+        record = evaluator.finished(lab, request)
+        self.assertEqual(record["stop"], "accounted")
+        self.assertIsNone(record["attempt"]["completion"])
+        check(False)
+        lab.stop()
+        check(False)
+
+    def test_evaluator_author_outcomes_remain_distinct_without_a_qualification(self):
+        lab = self.lab
+        request, client = self.approved_sweep()
         for number, (mode, stop, phase, reason) in enumerate([
             ("block-evaluator", "cancelled", "cancelled", "provider_cancelled"),
             ("fail-evaluator", None, "failed", "preparation_failed"),

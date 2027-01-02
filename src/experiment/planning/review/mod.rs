@@ -243,8 +243,18 @@ impl Review {
     }
 
     pub(super) fn check_owner(&mut self, home: &Path) -> Result<(), Error> {
-        let open = self.pending().is_some() || self.rounds.open() || self.preparations.open();
-        self.offline = open && crate::experiment::service::owner_absent(home)?;
+        use crate::experiment::service;
+        // Only the instance that recorded an intent can deliver its reply.
+        // Recovery may stop on a different journal before marking this loss.
+        let provider = self
+            .pending()
+            .map(|turn| turn.intent.owner.as_str())
+            .or_else(|| self.rounds.pending_owner())
+            .or_else(|| self.preparations.pending_owner());
+        let open = provider.is_some() || self.preparations.open();
+        self.offline = open
+            && (service::owner_absent(home)?
+                || provider.is_some_and(|owner| service::owner_replaced(home, owner)));
 
         // Keep this hint inside the journal read transaction. After it closes
         // the owner could commit a review intent and die before we render.

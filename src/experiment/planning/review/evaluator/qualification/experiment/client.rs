@@ -55,7 +55,16 @@ impl Review {
                 let record = self
                     .preparation(None)
                     .ok_or_else(|| invalid("missing preparation"))?;
-                return Ok(Readiness::PreparationStopped(record.interrupted()));
+
+                // Accounting releases the slot without inventing a reply.
+                // Infer a stop only while the abandoned job is still held.
+                let stop = if record.held() {
+                    record.interrupted()
+                } else {
+                    record.stop
+                };
+
+                return Ok(Readiness::PreparationStopped(stop));
             }
             Err(Failure::Blocked(Obstacle::Unassigned)) => return Ok(Readiness::Assignment),
             Err(Failure::QualificationRequired) => return Ok(Readiness::Qualification),

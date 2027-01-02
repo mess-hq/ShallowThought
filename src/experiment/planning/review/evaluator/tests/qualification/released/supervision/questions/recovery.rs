@@ -1,7 +1,30 @@
 //! A prior qualification can explain an earlier comparison without
 //! establishing authority for a new one.
 
+use super::super::authority::blocked_continuation;
 use super::*;
+use crate::experiment::{planning, service};
+
+// Experiment recovery fails before the replacement can mark the
+// provider call lost. The new lock does not revive that call.
+pub(super) fn check_failed_reconciliation(lab: &Lab, damaged: &Value) {
+    service::before_recovery(&lab.home, |successor| {
+        let before = lab.saved();
+        assert!(matches!(
+            planning::reconcile(successor),
+            Some(planning::Hold::Unreadable { .. })
+        ));
+        let after = check_blocked_status(&lab.home, &lab.proposal, "unresolved");
+        assert_eq!(&after, damaged);
+        let error = blocked_continuation(lab, &lab.proposal);
+        assert_eq!(error["phase"], damaged["phase"]);
+        assert_eq!(error["reason_code"], damaged["reason_code"]);
+        assert_eq!(error["action"]["actor"], "human");
+        assert_eq!(error["action"]["kind"], "reconcile");
+        assert_eq!(error["action"]["target"], "status");
+        assert_eq!(lab.saved(), before);
+    });
+}
 
 #[test]
 fn reapproval_requires_preparation_even_after_a_passing_qualification() {

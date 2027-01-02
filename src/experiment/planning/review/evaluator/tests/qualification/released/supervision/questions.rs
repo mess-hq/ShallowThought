@@ -300,6 +300,11 @@ fn a_later_review_call_preserves_the_comparison_but_controls_the_next_step() {
     let reason = damaged["reason"].as_str().unwrap();
     assert!(reason.contains("Cannot verify"));
     assert_eq!(damaged["history_problem"], "history_unverified");
+    assert_eq!(damaged["phase"], "delivery_unknown");
+    assert_eq!(damaged["reason_code"], "provider_unsettled");
+    assert_eq!(damaged["action"]["kind"], "reconcile");
+    assert_eq!(damaged["action"]["actor"], "human");
+    recovery::check_failed_reconciliation(lab, &damaged);
 }
 
 #[test]
