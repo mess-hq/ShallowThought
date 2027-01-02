@@ -31,7 +31,10 @@ impl Investigation {
             .when_some(self.page.notice.as_ref(), |d, notice| {
                 d.child(message(c.primary, "decision-notice", notice))
             })
-            .child(self.byline(r, badge, cx));
+            .child(self.byline(r, badge, cx))
+            .when_some(self.review.held_note.as_ref(), |d, note| {
+                d.child(section(c, "held-note", note))
+            });
 
         if let Some(plan) = plan {
             page = page.child(self.proposal(plan, cx));

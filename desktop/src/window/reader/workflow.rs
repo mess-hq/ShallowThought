@@ -93,11 +93,7 @@ impl Investigation {
             }
             Control::Recheck => self.prepare_form(window, cx),
             Control::Send => {
-                if let Some(id) = self.review.send_id(cx) {
-                    if let Some(note) = self.review.note() {
-                        note.update(cx, |n, cx| n.set_disabled(true, cx));
-                    }
-
+                if let Some(id) = self.review.begin_send(cx) {
                     self.dispatch(Work::Send(id), window, cx);
                 }
             }
@@ -336,13 +332,19 @@ impl Investigation {
     ) -> bool {
         self.review.invalidate();
         let submitted = std::mem::take(&mut self.review.submitting);
+        let refused = matches!(page.review_error, Some(ReviewSendError::NotSent(_)));
+        let reading = page.reading.as_ref();
 
-        if let Some(ReviewSendError::NotSent(_)) = &page.review_error
-            && let Some(form) = &mut self.review.form
-        {
+        if refused || reading.is_none_or(|r| r.phase != Phase::Unconfirmed) {
+            self.review.held_note = None;
+        } else if self.review.held_note.is_some() {
+            self.closing = false;
+        }
+
+        if refused && let Some(form) = &mut self.review.form {
             // Keep the exact target and editor even if the reread failed.
             // A competing reservation only adds context to the refusal.
-            let guidance = match &page.reading {
+            let guidance = match reading {
                 Some(r) if r.phase == Phase::Unconfirmed && r.follow_up.is_some() => {
                     format!("Another request is on hold. {}", r.detail)
                 }
@@ -374,9 +376,7 @@ impl Investigation {
             .as_ref()
             .and_then(|r| r.plan.as_ref())
             .map_or(0, |p| p.revision);
-        let after = page
-            .reading
-            .as_ref()
+        let after = reading
             .and_then(|r| r.plan.as_ref())
             .map_or(0, |p| p.revision);
         self.review.select(before, after);

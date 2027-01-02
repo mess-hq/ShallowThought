@@ -7,7 +7,7 @@ import os
 import sqlite3
 
 from double import NOTE, STOP_NOTE
-from ledger import audit, bookmark, journal, no_execution, review_bookmark, sha
+from ledger import audit, bookmark, journal, no_execution, review_bookmark, sha, verify
 from offline import offline, until
 from plans import (INITIAL, REVISED, accept, accepted, inspect, note, offline_only, read_only,
                    revision, start)
@@ -278,6 +278,56 @@ def changed_target(lab, stale, original):
     assert before == journal(lab) and lab.launches() == launches
     audit(lab, REVISED, offers=[shown])
     print("Recheck kept the unsent note and refused to retarget it to the other window’s v2.")
+
+
+def blocked_release():
+    with offline() as lab, Window(lab) as w:
+        start(w)
+        note(w)
+        shown = inspect(w)
+        before, launches, proposal = journal(lab), lab.launches(), bookmark(lab)
+        lab.stop()
+        until(lambda: not lab.socket.exists())
+        # Refuse owner startup before sending a frame, then fail only the
+        # cleanup write. The earlier ID reservation must still be durable.
+        with closing(sqlite3.connect(lab.db)) as db:
+            db.executescript("""
+                ALTER TABLE desktop_session ADD COLUMN follow_up TEXT;
+                CREATE TRIGGER retain BEFORE UPDATE OF follow_up ON desktop_session
+                WHEN OLD.follow_up IS NOT NULL AND NEW.follow_up IS NULL
+                BEGIN SELECT RAISE(ABORT, 'cleanup unavailable'); END;
+            """)
+            db.commit()
+        lab.socket.touch(exist_ok=False)
+        try:
+            w.send("click id:send-review count=2")
+            w.phase("Delivery unknown")
+            assert review_bookmark(lab) == shown["Request ID"]
+        finally:
+            lab.socket.unlink()
+        with closing(sqlite3.connect(lab.db)) as db:
+            db.execute("DROP TRIGGER retain")
+            db.commit()
+        # Even after both fixture faults are gone, a missing receipt alone
+        # cannot authorize another request or release this reservation.
+        for _ in range(2):
+            read_only(w)
+            assert shown["Request ID"] in w.element("explanation")["label"]
+            held = w.element("held-note")
+            assert held.get("value") == NOTE and shown["Request ID"] in held["label"]
+            assert not w.element("terms") and not w.element("refresh-review")
+            w.send("click id:reload-plan")
+            until(lambda: w.enabled("reload-plan"))
+        with Window(lab) as other:
+            other.phase("Delivery unknown")
+            read_only(other)
+            assert shown["Request ID"] in other.element("explanation")["label"]
+            assert not other.element("held-note")
+        assert proposal == bookmark(lab) == verify(lab, 2)
+        assert review_bookmark(lab) == shown["Request ID"]
+        assert before == journal(lab) and launches == lab.launches()
+        assert not lab.socket.exists()
+    print("Failed reservation cleanup kept a selectable note and the exact hold. Reload and reopen spent nothing.")
 
 
 def unconfirmed():

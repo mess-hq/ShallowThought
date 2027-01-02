@@ -12,10 +12,10 @@ mod workflow;
 use std::collections::BTreeMap;
 
 use gpui_kit::{
-    Context, Div, FontWeight, ScrollHandle, TestSupportExt, Window, base::Scrollbar, div, img,
+    App, Context, Div, FontWeight, ScrollHandle, TestSupportExt, Window, base::Scrollbar, div, img,
     prelude::*, px, rgb,
 };
-use shallowthought::experiment::desktop::{Phase, Reading};
+use shallowthought::experiment::desktop::{Phase, Reading, Section};
 
 use super::Investigation;
 use crate::{
@@ -40,6 +40,7 @@ pub(super) struct Reader {
     position: Position,
     history: BTreeMap<usize, Position>,
     form: Option<Form>,
+    held_note: Option<Section>,
     epoch: u64,
     navigation: navigation::Navigation,
     press: Activation<(u64, Control)>,
@@ -56,6 +57,22 @@ impl Reader {
         self.form
             .as_ref()
             .map_or(&self.position.scroll, |f| &f.scroll)
+    }
+
+    fn begin_send(&mut self, cx: &mut App) -> Option<String> {
+        let id = self.send_id(cx)?;
+
+        if let Some(note) = self.note() {
+            note.update(cx, |n, cx| n.set_disabled(true, cx));
+            // The reservation stores only the ID. Keep a copy in this
+            // window in case neither admission nor release can be verified.
+            self.held_note = Some(Section {
+                label: format!("Correction for {id} · Copy before closing"),
+                body: note.read(cx).value().to_string(),
+            });
+        }
+
+        Some(id)
     }
 
     fn select(&mut self, before: usize, after: usize) {

@@ -188,6 +188,10 @@ own request ID before dispatch. While delivery or cleanup is uncertain,
 **Check again** only reads local history. Inspect the attempt and possible
 charges before any [human accounting](../docs/questions.md#account-for-a-lost-call).
 A missing receipt alone cannot establish that nothing ran.
+If the owner cannot be reached and the reservation cannot be cleared,
+the sending window keeps a selectable copy of your correction beside its
+request ID. Copy it before closing. The bookmark holds the ID alone.
+Checking again or reopening never resubmits the note.
 
 If the window confirms that your correction was never sent, your note
 stays in the editor even when local history is unavailable. **Check terms
@@ -260,9 +264,10 @@ The plan cases in [plans.py](tests/plans.py) and
 [plan_races.py](tests/plan_races.py) include cancelled edits, replacement,
 unchanged replies, a failed login check, recovery after a launched review
 failed, unavailable history during Send and the next read, a changed target
-during recheck, competing decisions and retries, a crash between reservation
-and admission, a damaged draft, a missing review index or journal, an
-unavailable middle revision and loss of the owner.
+during recheck, competing decisions and retries, a failed reservation
+release, a crash between reservation and admission, a damaged draft,
+a missing review index or journal, an unavailable middle revision and
+loss of the owner.
 The [independent ledger](tests/ledger.py) recomputes event
 links, grant inputs, plan identities and assessment digests from saved
 bytes. It checks the recipients, schemas, deadlines,
@@ -277,10 +282,23 @@ X11 support. For example, on ARM64 or with a matching linker and sysroot,
 run `cargo build --locked --manifest-path desktop/Cargo.toml --target aarch64-unknown-linux-gnu`.
 The window needs a graphical session and supported graphics backend. On
 Linux, a launch without Wayland or X11 exits with a diagnostic. The owner
-still runs without a display. For a scripted check under X11, run the
-same native exercise inside `xvfb-run -a -s "-screen 0 1600x1080x24"`.
-In a container, use an init process that reaps orphaned children so the
-owner-loss case can verify that the double exited.
+still runs without a display. The tested Linux X11 backend does not support
+GPUI screenshot export. Run the walkthrough without `--captures`. In a
+container, use an init process that reaps orphaned children so the owner-loss
+case can verify that the double exited.
+
+```sh
+xvfb-run -a -s "-screen 0 1600x1080x24" env -u WAYLAND_DISPLAY \
+  python3 -B desktop/tests/native.py --show
+```
+
+To test Copy and Paste after a local refusal, use a **private display**
+with its own clipboard. This extra check replaces the clipboard contents.
+
+```sh
+xvfb-run -a -s "-screen 0 1600x1080x24" env -u WAYLAND_DISPLAY PYTHONPATH=desktop/tests \
+  python3 -B -c 'import plan_races as p; p.local_refusal(private_clipboard=True)'
+```
 
 ### Uncoached milestone check
 
