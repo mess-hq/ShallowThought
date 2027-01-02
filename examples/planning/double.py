@@ -49,6 +49,10 @@ def wait(home, model):
 
 
 def select(request):
+    if "Can a shorter polling interval save CPU" in request["brief"]:
+        return {"version": 1, "ids": [
+            e["id"] for e in request["inventory"] if e["path"] == "notes/method.md"
+        ]}
     wanted = (
         ("handbook.md",)
         if "winter hours" in request["brief"]
@@ -253,7 +257,21 @@ def userspace(plan):
 
 def propose(request, mode):
     files = {Path(x["source"]["path"]).name: x for x in request.get("excerpts", [])}
-    if "handbook.md" in files:
+    if "method.md" in files:
+        answer = {
+            "kind": "proposal", "decision": "Does a shorter interval warrant confirmation?",
+            "constraints": "Keep totals equal.", "user_statements": "No slower scans.",
+            "observations": [cite(files["method.md"], "Alternate the order",
+                                  "The method recommends alternating order.")],
+            "hypotheses": ["Less busy polling.", "More wakeups."], "unknowns": "CPU cost.",
+            "first_test": "Compare two intervals in pairs.", "rationale": "Control drift.",
+            "comparisons": [{"vary": "Interval", "hold_fixed": "Tree", "measure": "CPU and time",
+                             "correctness": "Equal totals", "predictions": ["Less CPU", "More CPU"]}],
+            "stop": "Stop on a mismatch.", "reuse": "None.", "evaluator_work": "Check totals.",
+            "resources": "One host.", "assumptions": "Stable load.", "permissions": "Ask first.",
+            "suggested_thresholds": "None.",
+        }
+    elif "handbook.md" in files:
         answer = handbook(files["handbook.md"])
     elif {"issue.md", "coordinator.rs", "synthetic.md"} <= files.keys():
         answer = sweep(files)

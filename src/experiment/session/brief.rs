@@ -135,6 +135,10 @@ impl Brief {
             return Err(invalid("attachments require question version 2"));
         }
 
+        if file.planning_seconds.is_some() {
+            return Err(invalid("planning_seconds requires question version 2"));
+        }
+
         let (brief, selected) = Self::validate(path, file)?;
         Ok((brief, sha256, selected))
     }
@@ -211,6 +215,7 @@ impl Brief {
             roles: selected.map(|s| s.roles.clone()),
             pools: selected.map(|s| s.pools.clone()).unwrap_or_default(),
             attachments: None,
+            planning_seconds: None,
         })
         .map_err(|_| invalid("cannot write this question as TOML"))
     }
@@ -221,6 +226,7 @@ pub(in crate::experiment) struct QuestionFile {
     pub brief: Brief,
     pub selected: Option<Selection>,
     pub attachments: Vec<Attachment>,
+    pub planning_seconds: Option<u64>,
 }
 
 impl QuestionFile {
@@ -236,11 +242,22 @@ impl QuestionFile {
             _ => return Err(bad()),
         };
 
+        let planning_seconds = file.planning_seconds;
+
+        let maximum = crate::experiment::process::BUDGET.as_secs();
+
+        if planning_seconds.is_some_and(|n| file.version != 2 || !(1..=maximum).contains(&n)) {
+            return Err(invalid(format!(
+                "planning_seconds requires question version 2 and an integer from 1 to {maximum} within the operator ceiling"
+            )));
+        }
+
         let (brief, selected) = Brief::validate(Path::new("question"), file)?;
         Ok(Self {
             brief,
             selected,
             attachments,
+            planning_seconds,
         })
     }
 }
@@ -263,6 +280,8 @@ struct Definition {
     pools: BTreeMap<String, Pool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachments: Option<Vec<Attachment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    planning_seconds: Option<u64>,
 }
 
 // Name the field and never quote it. A question can be sensitive.

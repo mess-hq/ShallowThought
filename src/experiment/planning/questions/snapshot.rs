@@ -223,7 +223,7 @@ impl Snapshot {
     }
 }
 
-fn validate<'a>(files: impl Iterator<Item = &'a Attachment>) -> Result<(), Error> {
+pub(super) fn validate<'a>(files: impl Iterator<Item = &'a Attachment>) -> Result<(), Error> {
     let mut seen = std::collections::BTreeSet::new();
 
     for file in files {

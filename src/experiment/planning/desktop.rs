@@ -9,7 +9,7 @@ use super::{
     review::{self, Standing},
 };
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct Agent {
     pub profile: String,
     pub assignment: String,
@@ -111,7 +111,7 @@ impl Preview {
             && hash(&self.inputs)? == hash(&fresh.inputs)?)
     }
 
-    fn agent(&self, profile: &str, runtime: &Runtime) -> Result<Agent, Error> {
+    pub(super) fn agent(&self, profile: &str, runtime: &Runtime) -> Result<Agent, Error> {
         Agent::configured(
             profile,
             runtime,
@@ -260,6 +260,13 @@ impl History {
                     .into(),
             );
         };
+
+        if self.record.next().is_some() {
+            return (
+                Phase::Planning,
+                "Selection finished. Waiting for the planning attempt.".into(),
+            );
+        }
 
         let reason = match (&done.message, &done.validation) {
             (Err(reason), _) => format!("The planner returned no usable reply. {reason}."),

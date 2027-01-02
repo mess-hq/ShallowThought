@@ -27,6 +27,18 @@ preview allows three calls with inventory, or two with only a brief.
 The edit makes the candidate historical before review. Only selection
 and proposal run here, preserving the original two-call evidence.
 
+## Submit a TOML question
+
+Follow the [disposable CLI example](../../docs/questions.md#submit-a-question-file)
+to inspect the eligible text, grant planning in another process and recover
+by ID. The [file tests](test_questions.py) check both the three-call
+attachment example and a separate Sweep question. The latter reuses the
+typed client for design decisions and evaluator preparation. The library
+test executable supplies simulated installation, clock, collector and guard
+observations. The release reader verifies a cold copy against separate
+attachment and experiment digests. A simulation cannot authorize a release
+experiment.
+
 ## Reproduce the session
 
 Use Linux or macOS with Python 3.11+ and the pinned Rust
@@ -38,6 +50,7 @@ cargo build --locked --release --offline
 python3 -B examples/planning/walkthrough.py target/release/tho target/planning-92
 cmp examples/planning/proposal.json target/planning-92/proposal.json
 python3 -B examples/planning/test_workflow.py target/release/tho
+python3 -B examples/planning/test_questions.py target/release/tho
 python3 -B examples/planning/test_profiles.py target/release/tho
 python3 -B examples/planning/test_history.py target/release/tho
 python3 -B examples/planning/test_parity.py target/release/tho

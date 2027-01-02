@@ -106,9 +106,10 @@ fn client() {
     assert_eq!(Some(x.text), expected.text(PATHS[0]));
     assert_eq!(expected.manifest().len(), 3);
     parity(&expected);
+    bounds::owner_commitment(&home);
     bounds::private_only(&home);
     bounds::retired_revision(&home);
-    assert!(offer.0.disclosure().is_err());
+    assert!(offer.preview.disclosure().is_err());
     assert!(!Path::new("login/1.stdin").exists());
     assert!(History::load(&home, d.draft, None).unwrap().is_none());
 
@@ -177,7 +178,7 @@ fn stale(home: &Path) {
         .preview()
         .unwrap();
     let draft = preview.disclosure().draft.to_owned();
-    let submission = preview.0.grant().unwrap();
+    let submission = preview.preview.grant().unwrap();
     let job = serde_json::to_value(&submission).unwrap();
 
     for (pointer, replacement) in [

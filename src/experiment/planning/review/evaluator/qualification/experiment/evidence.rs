@@ -38,6 +38,10 @@ impl Run {
         self.settled_us.is_none()
     }
 
+    pub fn complete(&self) -> Result<bool> {
+        Ok(self.replay()?.complete(self))
+    }
+
     pub fn cancellable(&self) -> bool {
         self.held()
             && self.stop.is_none()
@@ -287,6 +291,14 @@ struct Analysis {
 }
 
 impl Analysis {
+    fn complete(&self, run: &Run) -> bool {
+        !run.held()
+            && run.stop.is_none()
+            && !self.late
+            && self.failure.is_none()
+            && self.answers.is_some()
+    }
+
     fn action(&self, run: &Run, index: usize) -> Result<Option<Action>> {
         if self.late || self.failure.is_some() || self.answers.is_some() {
             return Ok(None);

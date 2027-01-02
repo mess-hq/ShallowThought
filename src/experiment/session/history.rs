@@ -24,6 +24,7 @@ const PAGE: usize = 25;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum View {
     Request,
+    Attachments,
     Plan,
     Method,
     Diff,
@@ -294,6 +295,10 @@ fn proposal(
     pin: Option<&str>,
 ) -> Result<String, Error> {
     let history = History::for_proposal(&tx, home, id)?;
+
+    if view == Some(View::Attachments) {
+        return history.attachments(pin);
+    }
 
     if view == Some(View::Request) || (view.is_none() && history.review.is_none()) {
         let saved = drafts::read(&tx, history.draft()).ok().flatten();

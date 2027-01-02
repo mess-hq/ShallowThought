@@ -1290,11 +1290,12 @@ Both runtimes use v11 for [adaptive direction](investigations.md#let-a-director-
 The owner binds each role charge to its v3 request. The same candidate
 attempt can parent a director reply and a subsequent rival request. Each
 turn also binds the preceding response. The private journal pins the
-approved installation across restarts for both roles. Service protocol 23
-adds [explicit question snapshots](questions.md#explicit-attachments-in-version-2)
-to planning submissions. It keeps the adaptive turns and decisions in
-status snapshots introduced in protocol 22. Earlier observers refuse the
-handshake before requesting a snapshot.
+approved installation across restarts for both roles. Service protocol 24
+adds the reviewed disclosure digest for a [file submission](questions.md#submit-a-question-file).
+It retains the explicit question snapshots from protocol 23 and adaptive
+turns and decisions in status snapshots from protocol 22. Earlier observers
+refuse the handshake before requesting a snapshot. A new client can replace
+an idle owner through the existing handoff. Let active work settle first.
 
 Single attempts and chains are mutually exclusive. Only a brief policy
 permits a synthesis checkpoint and publication requires it to be settled.

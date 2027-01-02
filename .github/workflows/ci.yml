@@ -67,6 +67,8 @@ jobs:
         run: cargo build --locked --release
       - name: Offline planning from saved questions
         run: python3 -B examples/planning/test_workflow.py target/release/tho
+      - name: Cross-process TOML submission and synthetic experiment replay
+        run: python3 -B examples/planning/test_questions.py target/release/tho
       - name: Offline review and approval of one design
         run: python3 -B examples/planning/test_review.py target/release/tho
       - name: Offline methodology review and recovery

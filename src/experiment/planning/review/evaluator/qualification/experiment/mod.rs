@@ -1,6 +1,7 @@
 //! One approval of tested bytes and a separate grant for a bounded experiment.
 //! Cold verification takes only the private journal. It never resolves a tool.
 
+mod client;
 mod collector;
 mod evidence;
 mod job;
@@ -30,10 +31,12 @@ use evidence::Run;
 use journal::History;
 use tested::Tested;
 
+pub(in crate::experiment::planning) use client::{Action as Next, Progress, Settlement, advance};
 pub(in crate::experiment::planning) use job::Job;
 pub(crate) use preview::Confirmation;
 #[cfg(test)]
-pub(in crate::experiment) use preview::{Inspection, Preview};
+pub(in crate::experiment) use preview::Inspection;
+pub(in crate::experiment) use preview::Preview;
 
 impl Review {
     pub(in crate::experiment::planning) fn read_experiments(&mut self, db: &Connection) {

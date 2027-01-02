@@ -62,8 +62,11 @@ fn walkthrough_in(required: bool, earlier: Option<Lab>) -> Home {
 }
 
 fn policy(home: &Home) -> Policy {
-    let mut policy =
-        Policy::installed(&home.lab.home, 0, 0, selection(), |_| Ok(selection())).unwrap();
+    policy_at(&home.lab.home)
+}
+
+fn policy_at(home: &std::path::Path) -> Policy {
+    let mut policy = Policy::installed(home, 0, 0, selection(), |_| Ok(selection())).unwrap();
     policy.pins.mode = Mode::Simulated;
     policy
 }

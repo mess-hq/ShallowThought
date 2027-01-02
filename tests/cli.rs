@@ -537,6 +537,84 @@ fn an_extensionless_file_is_never_guessed_against_a_project() {
 }
 
 #[test]
+fn question_suffix_is_reserved_before_campaign_discovery_or_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    inspect(root, &["init"]);
+    let id = "proposal-00000000000000000000000000000000";
+    let grant = ["--request", id, "--grant-planning", "--detach"];
+    fs::write(
+        root.join("ordered"),
+        "version=2\nkind='question'\nquestion='Why?'",
+    )
+    .unwrap();
+    assert!(inspect(root, &["plan", "ordered", "--json"]).contains("ordered"));
+
+    fs::write(root.join("ordered.toml"), "wrong = 'PRIVATE_MARKER'").unwrap();
+    let bad = offline(root, &["plan", "ordered.toml", "--json"]);
+    assert_eq!(bad.status.code(), Some(1));
+    let diagnostic = String::from_utf8(bad.stderr).unwrap();
+    assert!(bad.stdout.is_empty() && diagnostic.contains("question TOML"));
+    assert!(!diagnostic.contains("PRIVATE_MARKER"));
+    let explicit = offline(root, &["run", "./ordered", "--out", "result"]);
+    assert_eq!(explicit.status.code(), Some(1));
+    assert!(explicit.stdout.is_empty() && !explicit.stderr.is_empty());
+
+    for args in [
+        vec!["run", "ordered"],
+        vec!["run", "ordered.toml", "--out", "result"],
+        vec!["run", "ordered.toml", "--request", id, "--detach"],
+        vec!["run", "ordered.toml", "--grant-planning", "--detach"],
+        vec!["run", "ordered.toml", "--request", id, "--grant-planning"],
+        vec![
+            "run",
+            "ordered.toml",
+            "--request",
+            "bad",
+            "--grant-planning",
+            "--detach",
+        ],
+        vec!["plan", "ordered.toml", "--project", "tho.toml"],
+        vec!["plan", "ordered.toml", "--environment", "env.toml"],
+        vec!["experiment", id, "--detach"],
+        vec!["experiment", id, "--grant-experiment", "bad"],
+        vec!["experiment", id, "--grant-planning"],
+        vec!["status", id, "--grant-planning"],
+    ] {
+        usage_without_output(root, &args);
+    }
+
+    for other in ["ordered", "./ordered", "ordered.json"] {
+        usage_without_output(root, &[&["run", other][..], &grant].concat());
+    }
+
+    for option in [
+        &["--out", "result"][..],
+        &["--project", "tho.toml"],
+        &["--environment", "env.toml"],
+        &["--allow-codex"],
+        &["--allow-provider", "codex"],
+        &["--approve-plan", &"a".repeat(64)],
+        &["--foreground"],
+    ] {
+        usage_without_output(
+            root,
+            &[&["run", "./ordered.toml"][..], &grant, option].concat(),
+        );
+    }
+
+    for absent in [".tho", ".result.tho", "result"] {
+        assert!(!root.join(absent).exists());
+    }
+}
+
+fn usage_without_output(root: &Path, args: &[&str]) {
+    let output = offline(root, args);
+    assert_eq!(output.status.code(), Some(2), "{args:?} {output:?}");
+    assert!(output.stdout.is_empty() && !output.stderr.is_empty());
+}
+
+#[test]
 fn definition_errors_name_only_the_lines_they_concern() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
