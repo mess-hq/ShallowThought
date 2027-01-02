@@ -292,12 +292,10 @@ pub(crate) fn experiment(
     })?;
 
     match experiment::advance(&home, &review, grant)? {
-        Next::Disclosed(value) => Step::new(
-            "awaiting_approval",
-            "experiment_grant_required",
-            Action::Decide("experiment_grant"),
-        )
-        .render("preview", value, json),
+        Next::Disclosed(value) => {
+            Step::awaiting_approval("experiment_grant_required", "experiment_grant")
+                .render("preview", value, json)
+        }
         Next::Granted(confirmation) => {
             let receipt = accepted(
                 id,

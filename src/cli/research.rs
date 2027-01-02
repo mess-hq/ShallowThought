@@ -105,11 +105,7 @@ impl Request {
                 if self.id.is_some() && !args.iter().any(|s| s == "--grant-planning") =>
             {
                 (
-                    Step::new(
-                        "awaiting_approval",
-                        "planning_grant_required",
-                        Action::Decide("planning_grant"),
-                    ),
+                    Step::awaiting_approval("planning_grant_required", "planning_grant"),
                     "Planning requires separate permission for the reviewed disclosure.",
                 )
             }
@@ -121,11 +117,7 @@ impl Request {
                     }) =>
             {
                 (
-                    Step::new(
-                        "awaiting_approval",
-                        "experiment_grant_required",
-                        Action::Decide("experiment_grant"),
-                    ),
+                    Step::awaiting_approval("experiment_grant_required", "experiment_grant"),
                     "Execution requires separate permission for the reviewed comparison.",
                 )
             }

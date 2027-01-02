@@ -78,7 +78,7 @@ fn disclose(offer: &Offer, sha: &str, json: bool) -> Result<String, Error> {
     let snapshot = i.attachments.as_ref();
     let selection = (!preview.excerpts.is_empty())
         .then(|| Request::new(Role::Select, &i.brief, &i.inventory, &[]));
-    Step::new("awaiting_approval", "planning_grant_required", Action::Decide("planning_grant")).render(
+    Step::awaiting_approval("planning_grant_required", "planning_grant").render(
         "preview",
         json!({
             "state": "preview", "request_id": i.id,

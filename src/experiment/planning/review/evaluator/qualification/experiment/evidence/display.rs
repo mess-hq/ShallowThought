@@ -181,12 +181,6 @@ impl Run {
     }
 }
 
-fn elapsed(at: u64, since: u64) -> String {
-    measured_us(at)
-        .and_then(|n| n.checked_sub(since))
-        .map_or_else(|| "unknown".into(), |n| format!("{n} µs"))
-}
-
 impl Intent {
     fn observation(&self, lines: &mut Vec<String>) {
         let state = match (&self.receipt, &self.loss) {
@@ -317,4 +311,10 @@ pub(in super::super) fn inspect(
     }
 
     Ok(lines.join("\n"))
+}
+
+fn elapsed(at: u64, since: u64) -> String {
+    measured_us(at)
+        .and_then(|n| n.checked_sub(since))
+        .map_or_else(|| "unknown".into(), |n| format!("{n} µs"))
 }

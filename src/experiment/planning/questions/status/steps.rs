@@ -121,11 +121,7 @@ impl Status {
             ),
             Phase::ChangesNeeded => Self::new(
                 "review_required",
-                Step::new(
-                    "awaiting_approval",
-                    "revision_required",
-                    Action::Decide("revision"),
-                ),
+                Step::awaiting_approval("revision_required", "revision"),
                 "The design needs revision and a valid methodology review.",
                 method,
             ),
@@ -162,21 +158,13 @@ impl Status {
             ),
             Readiness::Approval => Self::new(
                 "design_approval_required",
-                Step::new(
-                    "awaiting_approval",
-                    "design_approval_required",
-                    Action::Decide("design"),
-                ),
+                Step::awaiting_approval("design_approval_required", "design"),
                 "A human must accept the current reviewed design in a compatible client.",
                 format!("tho history {id} review"),
             ),
             Readiness::Preparation => Self::new(
                 "evaluator_unavailable",
-                Step::new(
-                    "awaiting_approval",
-                    "preparation_required",
-                    Action::Decide("preparation"),
-                ),
+                Step::awaiting_approval("preparation_required", "preparation"),
                 "An evaluator must be prepared for this design under a separate grant.",
                 format!("tho history {id} review"),
             ),
@@ -191,21 +179,13 @@ impl Status {
             }
             Readiness::Assignment => Self::new(
                 "evaluator_unavailable",
-                Step::new(
-                    "awaiting_approval",
-                    "assignment_required",
-                    Action::Decide("assignment"),
-                ),
+                Step::awaiting_approval("assignment_required", "assignment"),
                 "A trusted assignment is required for this evaluator.",
                 format!("tho history {id} checks"),
             ),
             Readiness::Qualification => Self::new(
                 "evaluator_unavailable",
-                Step::new(
-                    "awaiting_approval",
-                    "qualification_required",
-                    Action::Decide("qualification"),
-                ),
+                Step::awaiting_approval("qualification_required", "qualification"),
                 "A completed isolated qualification is required first.",
                 format!("tho history {id} checks"),
             ),
@@ -217,11 +197,7 @@ impl Status {
             ),
             Readiness::HumanReview => Self::new(
                 "evaluator_review_required",
-                Step::new(
-                    "awaiting_approval",
-                    "evaluator_review_required",
-                    Action::Decide("evaluator"),
-                ),
+                Step::awaiting_approval("evaluator_review_required", "evaluator"),
                 "A human must review and accept the exact qualified evaluator.",
                 format!("tho history {id} source"),
             ),

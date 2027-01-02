@@ -42,6 +42,34 @@ pub(in crate::experiment) use preview::Inspection;
 pub(in crate::experiment) use preview::Preview;
 pub(in crate::experiment::planning) use progress::{Comparison, Qualification, Settlement};
 
+pub(in crate::experiment::planning) struct Holder {
+    pub draft: String,
+    cancellable: bool,
+}
+
+impl Holder {
+    pub fn message(&self) -> String {
+        experiment_busy(&self.draft, self.cancellable)
+    }
+}
+
+impl History {
+    fn holder(&self, home: &Path, expected: Option<(&str, &str)>) -> Option<Holder> {
+        use crate::experiment::{service, session::drafts};
+        let run = self.active()?;
+        let draft = drafts::draft_id(&run.tested().basis.source.draft)?;
+
+        if expected.is_some_and(|pair| pair != (run.id(), draft)) {
+            return None;
+        }
+
+        Some(Holder {
+            draft: draft.into(),
+            cancellable: run.cancellable() && matches!(service::owner_absent(home), Ok(false)),
+        })
+    }
+}
+
 impl Review {
     pub(in crate::experiment::planning) fn read_experiments(&mut self, db: &Connection) {
         let Ok(history) = History::read(db) else {
@@ -143,34 +171,6 @@ pub(in crate::experiment::planning) fn active_hint(
     let tx = db.transaction().ok()?;
     let history = History::read(&tx).ok()?;
     Some(history.holder(home, expected)?.message())
-}
-
-pub(in crate::experiment::planning) struct Holder {
-    pub draft: String,
-    cancellable: bool,
-}
-
-impl Holder {
-    pub fn message(&self) -> String {
-        experiment_busy(&self.draft, self.cancellable)
-    }
-}
-
-impl History {
-    fn holder(&self, home: &Path, expected: Option<(&str, &str)>) -> Option<Holder> {
-        use crate::experiment::{service, session::drafts};
-        let run = self.active()?;
-        let draft = drafts::draft_id(&run.tested().basis.source.draft)?;
-
-        if expected.is_some_and(|pair| pair != (run.id(), draft)) {
-            return None;
-        }
-
-        Some(Holder {
-            draft: draft.into(),
-            cancellable: run.cancellable() && matches!(service::owner_absent(home), Ok(false)),
-        })
-    }
 }
 
 pub(in crate::experiment::planning) fn held_draft(db: &Connection) -> Option<String> {

@@ -49,6 +49,10 @@ impl Step {
         }
     }
 
+    pub(crate) fn awaiting_approval(code: &'static str, decision: &'static str) -> Self {
+        Self::new("awaiting_approval", code, Action::Decide(decision))
+    }
+
     pub(crate) fn render(
         &self,
         kind: &'static str,
