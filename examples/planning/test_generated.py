@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+import question_caller
 from accounting import check_older_receipt, check_without_parent
 from evaluator import ask, finished, guard, inert, preparations, shown_source, start
 from generated import (
@@ -892,10 +893,16 @@ class Recovery(Case):
             if outcome == "expired":
                 lab.config.write_text(lab.config.read_text().replace("seconds = 300", "seconds = 2"))
             lab.mode("block-evaluator", SOL)
-            grant(client, pair_prompt(client))
+            held = grant(client, pair_prompt(client))
             lab.ready(SOL)
             if outcome == "cancelled":
                 client.reload("Evaluator · pending")
+                active = question_caller.read(lab.binary, self.proposal, cwd=lab.empty, env=lab.env)
+                self.assertEqual((active["reason_code"], active["job_id"]), ("provider_pending", held))
+                job = active["providers"]["held"]
+                self.assertEqual((job["id"], job["call_limit"], job["attempts"], job["receipts"], job["remaining_calls"]),
+                                 (held, 2, 1, 0, 1))
+                self.assertEqual(active["providers"]["total"]["attempts"], self.offset + 2)
                 client.cancel()
             pair = self.saved()
             self.assertEqual(pair["stop"], outcome)

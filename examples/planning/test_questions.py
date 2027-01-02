@@ -140,13 +140,17 @@ class Questions(unittest.TestCase):
         lab, path = self.lab, self.path
         p = plan(lab, path)
         lab.mode("block-select")
-        invoke(lab, *submit(path, p["request_id"]))
+        # Cancellation must come from the same executable as the owner.
+        # Keep the release binary as an independent reader.
+        accepted = worker_cli(lab, submit(path, p["request_id"]))
+        self.assertEqual(accepted["job_id"], p["request_id"])
         lab.ready("gpt-6.2-sol")
         client = lab.open(saved=p["draft_id"])
         self.assertEqual(client.cancel(), p["request_id"])
         client.close()
         record = lab.settled(p["draft_id"])
         self.assertEqual(record["stop"], "cancelled")
+        self.assertEqual(record["attempts"][0]["completion"]["status"], "cancelled")
         stopped = status(lab, p["request_id"], "stopped")
         self.assertEqual((stopped["phase"], stopped["reason_code"]), ("cancelled", "provider_cancelled"))
         self.assertEqual(stopped["providers"]["planning"]["remaining_calls"], 2)

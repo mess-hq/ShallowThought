@@ -8,6 +8,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+import question_caller
 from accounting import check_older_receipt, check_without_parent
 from client import account
 from perspectives import (
@@ -508,8 +509,17 @@ class Perspectives(unittest.TestCase):
 
         # With both slots busy, the third agent never starts.
         lab.hold(SOL, ASTRA)
-        start(back, ask(back, "all"))
+        held = start(back, ask(back, "all"))
         lab.ready(ASTRA, SOL)
+        active = question_caller.read(lab.binary, self.proposal, cwd=lab.empty, env=lab.env)
+        self.assertEqual((active["reason_code"], active["job_id"]), ("provider_pending", held))
+        providers = active["providers"]
+        job = providers["held"]
+        self.assertEqual((job["id"], job["call_limit"], job["attempts"], job["receipts"], job["remaining_calls"]),
+                         (held, 3, 2, 0, 1))
+        self.assertEqual(providers["total"]["attempts"], self.offset + 5)
+        self.assertEqual(providers["planning"]["attempts"], self.offset)
+        self.assertIsNone(providers["total"]["input_tokens"])
         back.cancel()
         record = finished(lab, self.proposal, 2)
         self.assertEqual(len(record["attempts"]), 2)

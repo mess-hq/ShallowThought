@@ -19,6 +19,16 @@ struct Row {
     wall: u32,
 }
 
+impl Row {
+    fn observation(&self, index: usize) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id, "warm_up": index < 2, "poll_us": self.poll,
+            "allocated_bytes": self.bytes, "user_us": self.user,
+            "system_us": self.system, "wall_us": self.wall,
+        })
+    }
+}
+
 #[derive(Serialize)]
 struct Input<'a> {
     version: u8,
@@ -219,10 +229,11 @@ impl Progress {
             .iter()
             .zip(self.rows.as_chunks::<SCANS>().0)
             .map(|((cap, score, answers), rows)| {
-                let observations = rows.iter().enumerate().map(|(i, r)| json!({
-                "id": r.id, "warm_up": i < 2, "poll_us": r.poll, "allocated_bytes": r.bytes,
-                "user_us": r.user, "system_us": r.system, "wall_us": r.wall,
-            })).collect::<Vec<_>>();
+                let observations = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| row.observation(i))
+                    .collect::<Vec<_>>();
                 json!({
                     "cap_us": cap, "observations": observations,
                     "pairs": score.counts.iter().sum::<usize>(), "category": score.category,
