@@ -67,18 +67,7 @@ fn lost_owner_without_a_launch_witness_leaves_an_unknown_charge() {
         .unwrap()
         .drop_after_scan_intent();
     assert!(experiment::recover(&mut lab.db()).is_err());
-    // A successor holds the home lock after recovery. That does not mean
-    // the worker which recorded the intent is still running.
-    assert!(matches!(
-        lab.read()
-            .experiment_progress(&lab.db(), &lab.home)
-            .unwrap(),
-        experiment::Progress::Recorded {
-            state: experiment::Settlement::Unresolved,
-            sha256: None,
-            ..
-        }
-    ));
+    questions::check_lost_comparison(lab, consent.id());
     let report = lab.read().experiment_evidence(&lab.home, false);
 
     for fact in ["OwnerLost", "possible charge", "0/4 confirmed", "HOLD"] {

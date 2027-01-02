@@ -379,11 +379,30 @@ class Questions(unittest.TestCase):
         ])
         self.assertFalse((lab.login / "forbidden").exists())
         investigation.cold(lab, request, p, digest)
+        self.check_retired_receipt(done)
         approval = review.events(lab, request)[-1]["entry"]["decision"]
         print(json.dumps(dict(request=request, draft=p["draft_id"], manifest=p["manifest_sha256"],
                               review=approval["action"]["approve"]["assessment"]["review"], design=approval["id"],
                               preparation=prep, qualification=qualification, experiment=done["experiment_id"],
                               grant=pin, evidence=digest, synthetic=True)))
+
+    def check_retired_receipt(self, done):
+        request = done["request_id"]
+        with investigation.copied_home(self.lab) as copy:
+            editor = copy.open(copy.empty, saved=done["draft_id"])
+            editor.save_edit("toggle_review")
+            editor.close()
+            before = copy.database.read_bytes()
+            retired = status(copy, request, "historical")
+            for key in ("draft_id", "revision", "experiment_id", "synthetic", "evidence_sha256"):
+                self.assertEqual(retired[key], done[key])
+            pin = done["evidence_sha256"]
+            self.assertEqual(retired["next"], f"tho history {request} evidence --sha256 {pin}")
+            self.assertIn(pin, copy.history(request, "evidence", "--sha256", pin))
+            invoke(copy, "experiment", request, "--json", code=1)
+            self.assertEqual(copy.database.read_bytes(), before)
+            self.assertEqual(copy.calls(), [])
+            self.assertFalse((copy.home / "daemon.sock").exists())
 
     def test_owner_loss_with_active_call(self):
         lab, path = self.lab, self.path

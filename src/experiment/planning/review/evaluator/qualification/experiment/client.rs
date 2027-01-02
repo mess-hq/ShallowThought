@@ -15,14 +15,17 @@ pub(in crate::experiment::planning) enum Settlement {
     Stopped,
 }
 
-pub(in crate::experiment::planning) enum Progress {
+pub(in crate::experiment::planning) enum Readiness {
     Unsupported,
     Approval,
     Evaluator(String),
-    Qualifying,
-    QualificationHold(String),
     HumanReview,
     Eligible,
+}
+
+pub(in crate::experiment::planning) enum Progress {
+    Qualifying,
+    QualificationHold(String),
     Recorded {
         id: String,
         sha256: Option<String>,
@@ -37,48 +40,61 @@ pub(in crate::experiment::planning) enum Action {
 }
 
 impl Review {
-    /// A single, host-independent snapshot. Never resolve a collector or
-    /// claim readiness of an installation while looking up an ID.
+    /// A hold survives withdrawal or revision. A newer qualification can
+    /// also be in flight when this proposal already has a settled run.
     pub(in crate::experiment::planning) fn experiment_progress(
         &self,
         db: &Connection,
         home: &Path,
-    ) -> std::result::Result<Progress, Error> {
-        let history = History::read(db).map_err(|e| invalid(&refusal(e)))?;
-
-        if let Some((run, sha)) = history.last_run(self.id()) {
-            return Ok(Progress::Recorded {
-                id: run.id().into(),
-                sha256: (!run.held()).then(|| sha.to_owned()),
-                state: settlement(&history, run, home)?,
-                synthetic: run.tested().mode == Mode::Simulated,
-            });
+    ) -> std::result::Result<Option<Progress>, Error> {
+        if let Some(hold) = self.qualification_hold(db, home)? {
+            return Ok(Some(hold));
         }
 
+        let history = History::read(db).map_err(|e| invalid(&refusal(e)))?;
+        let Some((run, sha)) = history.last_run(self.id()) else {
+            return Ok(None);
+        };
+
+        Ok(Some(Progress::Recorded {
+            id: run.id().into(),
+            sha256: (!run.held()).then(|| sha.to_owned()),
+            state: settlement(&history, run, home)?,
+            synthetic: run.tested().mode == Mode::Simulated,
+        }))
+    }
+
+    /// Only for a current, supported design. Never resolve a collector or
+    /// claim readiness of an installation while looking up an ID.
+    pub(in crate::experiment::planning) fn experiment_readiness(
+        &self,
+        db: &Connection,
+    ) -> std::result::Result<Readiness, Error> {
         if !reviewed_controls::matching(&hash(&self.latest().plan)?)
             .is_some_and(|c| c.verified().is_ok_and(|i| i.executable()))
         {
-            return Ok(Progress::Unsupported);
+            return Ok(Readiness::Unsupported);
         }
 
         if self.handoff().is_err() {
-            return Ok(Progress::Approval);
-        }
-
-        if let Some(hold) = self.qualification_hold(db, home)? {
-            return Ok(hold);
+            return Ok(Readiness::Approval);
         }
 
         let tested = match Tested::current(db, self) {
             Ok(tested) => tested,
-            Err(error) => return Ok(Progress::Evaluator(refusal(error))),
+            Err(error) => return Ok(Readiness::Evaluator(refusal(error))),
         };
 
-        if tested.needs_review() && history.approval(&tested).is_none() {
-            return Ok(Progress::HumanReview);
+        if tested.needs_review()
+            && History::read(db)
+                .map_err(|e| invalid(&refusal(e)))?
+                .approval(&tested)
+                .is_none()
+        {
+            return Ok(Readiness::HumanReview);
         }
 
-        Ok(Progress::Eligible)
+        Ok(Readiness::Eligible)
     }
 
     fn qualification_hold(

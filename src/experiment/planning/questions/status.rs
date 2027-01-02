@@ -8,7 +8,7 @@ use super::super::{
     desktop::Phase,
     head,
     review::Review,
-    review::evaluator::qualification::experiment::{self, Next, Progress, Settlement},
+    review::evaluator::qualification::experiment::{self, Next, Progress, Readiness, Settlement},
 };
 use super::*;
 use crate::experiment::session::drafts;
@@ -71,7 +71,20 @@ impl Report {
 
         if let Some(held) = saved.unsettled() {
             self.unsettled = Some(held.into());
-            self.set("unresolved", "Possible disclosure or charge. Do not retry. Only a human can check and account for outstanding calls.", format!("tho history {}", self.draft));
+            self.set(
+                "unresolved",
+                "Possible disclosure or charge. Do not retry. Only a human can check and account for outstanding calls.",
+                format!("tho history {}", self.draft),
+            );
+            return Ok(None);
+        }
+
+        // Changing a design can retire its authority, but cannot erase
+        // an admitted comparison or settle a missing receipt.
+        if let Some(review) = &saved.review
+            && let Some(progress) = review.experiment_progress(db, home)?
+        {
+            self.progress(id, progress);
             return Ok(None);
         }
 
@@ -109,9 +122,9 @@ impl Report {
             }
             Phase::Supported => {
                 let review = saved.review.ok_or_else(|| invalid("no verified plan"))?;
-                let progress = review.experiment_progress(db, home)?;
-                let eligible = matches!(progress, Progress::Eligible);
-                self.progress(id, progress);
+                let readiness = review.experiment_readiness(db)?;
+                let eligible = matches!(readiness, Readiness::Eligible);
+                self.readiness(id, readiness);
                 return Ok(eligible.then_some(review));
             }
             Phase::Uncertain | Phase::Unconfirmed => {
@@ -129,21 +142,38 @@ impl Report {
         Ok(None)
     }
 
-    fn progress(&mut self, id: &str, progress: Progress) {
-        let checks = format!("tho history {id} checks");
-
-        match progress {
-            Progress::Unsupported => self.set(
+    fn readiness(&mut self, id: &str, readiness: Readiness) {
+        match readiness {
+            Readiness::Unsupported => self.set(
                 "unsupported",
                 "No reviewed experiment matches this exact design. Do not substitute another plan.",
                 format!("tho history {id} plan"),
             ),
-            Progress::Approval => self.set(
+            Readiness::Approval => self.set(
                 "design_approval_required",
                 "A human must accept the current reviewed design in a compatible client.",
                 format!("tho history {id} review"),
             ),
-            Progress::Evaluator(reason) => self.set("evaluator_unavailable", &reason, checks),
+            Readiness::Evaluator(reason) => self.set(
+                "evaluator_unavailable",
+                &reason,
+                format!("tho history {id} checks"),
+            ),
+            Readiness::HumanReview => self.set(
+                "evaluator_review_required",
+                "A human must review and accept the exact qualified evaluator.",
+                format!("tho history {id} source"),
+            ),
+            Readiness::Eligible => self.set(
+                "experiment_grant_required",
+                "Preview on the reviewed installation. Execution requires a separate grant.",
+                format!("tho experiment {id} --json"),
+            ),
+        }
+    }
+
+    fn progress(&mut self, id: &str, progress: Progress) {
+        match progress {
             Progress::Qualifying => self.set(
                 "accepted",
                 "Evaluator qualification is in progress. Wait for settlement.",
@@ -151,18 +181,12 @@ impl Report {
             ),
             Progress::QualificationHold(held) => {
                 self.unsettled = Some(held);
-                self.set("unresolved", "Qualification effects or cleanup are unresolved. Preserve the journal. Do not retry.", checks);
+                self.set(
+                    "unresolved",
+                    "Qualification effects or cleanup are unresolved. Preserve the journal. Do not retry.",
+                    format!("tho history {id} checks"),
+                );
             }
-            Progress::HumanReview => self.set(
-                "evaluator_review_required",
-                "A human must review and accept the exact qualified evaluator.",
-                format!("tho history {id} source"),
-            ),
-            Progress::Eligible => self.set(
-                "experiment_grant_required",
-                "Preview on the reviewed installation. Execution requires a separate grant.",
-                format!("tho experiment {id} --json"),
-            ),
             Progress::Recorded {
                 id: experiment,
                 state,
@@ -294,4 +318,22 @@ pub(crate) fn experiment(
             Ok(receipt)
         }
     }
+}
+
+#[cfg(test)]
+pub(in crate::experiment::planning) fn check_blocked_status(
+    home: &Path,
+    id: &str,
+    state: &str,
+) -> serde_json::Value {
+    let file = home.join("drafts.sqlite3");
+    let before = std::fs::read(&file).unwrap();
+    let (report, eligible) = lookup(home, id).unwrap();
+    assert!(eligible.is_none());
+    let output: serde_json::Value =
+        serde_json::from_str(&report.render(id, true).unwrap()).unwrap();
+    assert_eq!(output["request_id"], id);
+    assert_eq!(output["state"], state);
+    assert_eq!(std::fs::read(file).unwrap(), before);
+    output
 }

@@ -3,7 +3,7 @@
 import json
 import shutil
 import subprocess
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import assignment
 import evaluator
@@ -111,7 +111,8 @@ def experiment(lab, screen, preparation, committed=False):
     return pin, identifier
 
 
-def cold(lab, request, disclosure, pin):
+@contextmanager
+def copied_home(lab):
     """Only the journal goes to a second private home, with no project or configuration."""
     with closing(Lab(lab.binary)) as copy:
         shutil.rmtree(copy.project)
@@ -120,6 +121,11 @@ def cold(lab, request, disclosure, pin):
         with lab.connection() as source, copy.connection() as db:
             source.backup(db)
         copy.database.chmod(0o600)
+        yield copy
+
+
+def cold(lab, request, disclosure, pin):
+    with copied_home(lab) as copy:
         before = copy.database.read_bytes()
         manifest = disclosure["manifest_sha256"]
         for _ in range(2):

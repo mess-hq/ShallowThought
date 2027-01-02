@@ -107,17 +107,51 @@ fn the_same_unsettled_qualification_needs_a_hold_after_owner_loss() {
     let consent = disclosed(&home).confirm();
     let job = claim(&home, &lock, &consent).unwrap();
 
-    let read = || {
-        lab.read()
-            .experiment_progress(&lab.db(), &lab.home)
-            .unwrap()
-    };
-
-    assert!(matches!(read(), experiment::Progress::Qualifying));
+    let active = check_blocked_status(&lab.home, &lab.proposal, "accepted");
+    assert!(active["reason"].as_str().unwrap().contains("qualification"));
+    lab.decide(Choice::Withdraw);
     drop(job);
     drop(lock);
-    assert!(matches!(read(), experiment::Progress::QualificationHold(id) if id == consent.id()));
+    let report = check_blocked_status(&lab.home, &lab.proposal, "unresolved");
+    assert_eq!(report["unsettled_id"], consent.id());
+    assert_eq!(
+        report["next"],
+        format!("tho history {} checks", lab.proposal)
+    );
+    assert!(report["reason"].as_str().unwrap().contains("Do not retry"));
     assert_eq!(home.counts(), (1, 18, 1));
+}
+
+#[test]
+fn editing_the_draft_cannot_hide_a_lost_scan_on_either_side_of_recovery() {
+    let (home, lock) = reviewed();
+    let lab = &home.lab;
+    let consent = grant(&home).unwrap();
+    claim_experiment(&lock, consent.clone())
+        .unwrap()
+        .drop_after_scan_intent();
+    lab.edit_preference();
+    drop(lock);
+    check_lost_comparison(lab, consent.id());
+
+    // A successor locks the home without owning the previous scan.
+    let successor = Arc::new(HomeLock::held(&lab.home));
+    assert!(experiment::recover(&mut lab.db()).is_err());
+    check_lost_comparison(lab, consent.id());
+    assert!(claim_experiment(&successor, consent).is_err());
+    assert!(slot_free(&lab.db()).is_err());
+}
+
+pub(super) fn check_lost_comparison(lab: &Lab, id: &str) {
+    let status = check_blocked_status(&lab.home, &lab.proposal, "unresolved");
+    assert_eq!(status["experiment_id"], id);
+    assert_eq!(status["synthetic"], true);
+    assert!(status["evidence_sha256"].is_null());
+    assert_eq!(
+        status["next"],
+        format!("tho history {} evidence", lab.proposal)
+    );
+    assert!(status["reason"].as_str().unwrap().contains("Do not retry"));
 }
 
 /// Independent scripted decisions, on the proposal and evaluator actually
