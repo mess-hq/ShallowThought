@@ -163,9 +163,9 @@ impl Run {
             );
         }
 
-        if let Some(answers) = analysis.answers.filter(|_| {
-            !self.held() && self.stop.is_none() && !analysis.late && analysis.failure.is_none()
-        }) {
+        if analysis.complete(self)
+            && let Some(answers) = analysis.answers
+        {
             if let Plan::Poll(setup) = &self.grant.terms.setup {
                 analysis.poll.conclusions(setup, lines);
                 return;

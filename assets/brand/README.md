@@ -13,8 +13,10 @@ and [joint map](proofs/contacts.png).
 
 ## Choosing a portrait
 
-Use the linked transparent **512 × 512 PNGs** for illustration and native
-terminal graphics. Each portrait reserves at least 24 transparent pixels
+The [desktop](../../desktop/README.md#desktop-portraits) uses its own
+[smooth portraits](../../desktop/assets/portraits/). The table below links
+to the **512 × 512 pixel art PNGs** for native terminal graphics. Each
+pixel portrait reserves at least 24 transparent pixels
 on every side. Keep the whole square. For Unicode, use the same ID in
 [poses.json](poses.json). Use empty alt text when an image repeats nearby text.
 
@@ -49,8 +51,9 @@ median CPU time on **each** layout.
 
 Keep the cream drive level as the orange CRT turns and tilts. Preserve the
 half-lidded amber eyes, four stripes, brass elbows, small bezel dial and
-tiny tray. Both shoulder mounts hide behind the drive. Use one portrait in
-a spacious header alongside the product, local context and status. Keep
+tiny tray. The shoulders slide independently on the [rear of the drive](DESIGN.md#draw-the-arms-behind-the-drive).
+Keep both mounts hidden in front and three-quarter views. Use one portrait
+in a spacious header alongside the product, local context and status. Keep
 orange for identity, amber for attention, teal for confirmed success and
 muted gray for context. Keep all states legible without color.
 
@@ -163,14 +166,16 @@ separate art license or individual credits. This guide grants no new rights.
 
 ## Website handoff
 
-[BRAND.2](https://github.com/mess-hq/mess-hq.github.io/issues/3) uses its
-own approved illustration for Fig. 01. Keep the arch, skyline, railway,
+The [desktop question page](../../desktop/assets/shallow-thought-hero.png)
+and [Fig. 01](https://github.com/mess-hq/mess-hq.github.io/issues/3)
+share the same 1337 × 1177 scene. The desktop embeds a PNG and the site
+serves a WebP with identical alpha. Keep the arch, skyline, railway,
 sunset, keyboard, loose cable, supporting hand and printed texture in
 frame. Preserve the caption, motto and Case 001. Keep the employee in
 one place. Do not add a second portrait or replace the scene with a
 product export.
 
-For visual comparison, pin the product commit and verify
+For the historical pixel art comparisons, pin the product commit and verify
 `assets/brand/exports/idle.png` against [manifest.tsv](manifest.tsv)
 from that revision. These SHA-256 values identify the **product** references.
 

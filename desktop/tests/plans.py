@@ -1,12 +1,13 @@
 """Exercise only the real window and the isolated owner's public planning path."""
 
 import json
+import subprocess
 
 from double import MEASURE, NOTE, proposal
 from first_run import SOL, configure, configured, fresh
-from ledger import (audit, bookmark, journal, review_bookmark, verify, verify_disclosure,
+from ledger import (audit, bookmark, journal, no_execution, review_bookmark, sha, verify, verify_disclosure,
                     verify_withheld)
-from offline import QUESTION, offline, until
+from offline import CLI, QUESTION, offline, until
 from window import Window
 
 INITIAL = ("propose", "methodology")
@@ -84,6 +85,27 @@ def offline_only(lab):
     return lab.launches()
 
 
+def pending_status(lab, proposal_id, shown):
+    """Read the admitted change by the original proposal ID while its reply is held."""
+    before, launches = journal(lab), lab.launches()
+    assert len(before) == 3 and lab.launched() == 3
+    change = json.loads(before[-1][2])["entry"]["intent"]
+    assert change["inputs"]["id"] == shown["Request ID"] == review_bookmark(lab)
+    assert change["inputs"]["role"] == "change" and change["grant"]["name"] == shown["Grant"]
+    saved = sha(lab.db.read_bytes())
+    result = subprocess.run([CLI, "status", proposal_id, "--json"], cwd=lab.checkout, env=lab.env,
+                            stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=10)
+    assert not result.stderr
+    status = json.loads(result.stdout)
+    assert status["request_id"] == proposal_id == bookmark(lab)
+    assert status["state"] == "accepted" and status["reason"] == "Planning or review has not settled."
+    assert status["next"] == f"tho status {proposal_id} --json"
+    assert status["unsettled_id"] is status["experiment_id"] is status["evidence_sha256"] is None
+    assert sha(lab.db.read_bytes()) == saved and journal(lab) == before
+    assert lab.launches() == launches and lab.launched() == 3
+    no_execution(lab)
+
+
 def correction(captures, theme, show):
     with offline(first_run=True) as lab:
         with Window(lab, theme, foreground=show) as w:
@@ -124,7 +146,7 @@ def correction(captures, theme, show):
             w.send("click id:send-review count=2")
             w.phase("Change in progress")
             lab.ready("change")
-            assert review_bookmark(lab) == shown["Request ID"] and bookmark(lab) == proposal_id
+            pending_status(lab, proposal_id, shown)
             assert w.field("First test")["visible"] and w.enabled("critique")
             read_only(w)
             w.close()

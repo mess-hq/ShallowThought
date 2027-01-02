@@ -78,6 +78,18 @@ impl History {
         }
     }
 
+    pub fn last_run(&self, proposal: &str) -> Option<(&Run, &str)> {
+        for (link, sha) in self.links.iter().rev() {
+            if let Entry::Experiment(run) = &link.entry
+                && run.tested().basis.source.proposal == proposal
+            {
+                return Some((run, sha));
+            }
+        }
+
+        None
+    }
+
     pub fn read(db: &Connection) -> Result<Self> {
         let mut history = Self::default();
 

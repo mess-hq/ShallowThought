@@ -13,7 +13,7 @@ use crate::experiment::{
     worker::{Observation, Usage},
 };
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct Agent {
     pub profile: String,
     pub assignment: String,
@@ -115,7 +115,7 @@ impl Preview {
             && hash(&self.inputs)? == hash(&fresh.inputs)?)
     }
 
-    fn agent(&self, profile: &str, runtime: &Runtime) -> Result<Agent, Error> {
+    pub(super) fn agent(&self, profile: &str, runtime: &Runtime) -> Result<Agent, Error> {
         Agent::configured(
             profile,
             runtime,
@@ -207,7 +207,6 @@ impl Reading {
 }
 
 impl History {
-    #[cfg(test)]
     pub(in crate::experiment) fn reading(&self) -> Result<Reading, Error> {
         self.reading_at(Selection::Latest, None)
     }
@@ -319,6 +318,13 @@ impl History {
                     .into(),
             );
         };
+
+        if self.record.next().is_some() {
+            return (
+                Phase::Planning,
+                "Selection finished. Waiting for the planning attempt.".into(),
+            );
+        }
 
         if let Some(reason) = done.unsent() {
             return (Phase::Stopped, reason.into());

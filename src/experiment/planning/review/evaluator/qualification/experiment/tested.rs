@@ -34,6 +34,13 @@ impl Tested {
             "a completed qualification is required first",
         ))?;
         let (tested, current) = Self::read(db, review, preparation, &id)?;
+        // Offline replay can explain a simulation. It can never qualify
+        // an installation for a new release preview or human acceptance.
+        #[cfg(not(test))]
+        ensure(
+            tested.mode == Mode::Isolated,
+            "synthetic evidence only. A reviewed isolated qualification is required",
+        )?;
         ensure(
             current && tested.assignment == assigned.id,
             "assignment or qualification is historical",
@@ -65,9 +72,6 @@ impl Tested {
         };
         let boundary = terms.boundary.as_ref().ok_or_else(incomplete)?;
         let mode = terms.assignment.pins.mode;
-        let accepted = mode == Mode::Isolated;
-        #[cfg(test)]
-        let accepted = accepted || mode == Mode::Simulated;
 
         let assigned = review
             .preparations
@@ -75,7 +79,7 @@ impl Tested {
             .get(terms.number)
             .ok_or_else(incomplete)?;
 
-        if !accepted
+        if !matches!(mode, Mode::Isolated | Mode::Simulated)
             || !terms.timed()
             || terms.assignment_id.as_ref() != Some(&assigned.id)
             || state.held()

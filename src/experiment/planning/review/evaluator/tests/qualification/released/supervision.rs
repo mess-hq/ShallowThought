@@ -8,11 +8,13 @@ mod checkpoints;
 mod deadline;
 mod drain;
 pub(super) mod poll;
+mod questions;
 mod stops;
 mod timing;
 
 use super::*;
 use crate::experiment::{
+    planning::questions::check_blocked_status,
     planning::review::evaluator::qualification::experiment::{
         self, Collect, Inspection, Scan, Setup,
     },

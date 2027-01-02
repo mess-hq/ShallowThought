@@ -12,7 +12,8 @@ from pathlib import Path
 import plans
 import plan_races
 from first_run import configure_first, keyboard_setup, write_first
-from ledger import audit, bookmark, check_work_detector, no_start, rows, verify, verify_disclosure
+from ledger import (audit, bookmark, check_work_detector, journal, no_start, review_bookmark,
+                    rows, verify, verify_disclosure)
 from offline import CLI, QUESTION, offline, until
 from repairs import (busy_settings, pending_reviewer, pin_bare_command, planner_after_clear,
                      planner_precedence, repair_installations, replacement_during_save,
@@ -98,7 +99,7 @@ def keyboard_scroll():
 def journey(captures, show):
     with offline() as lab:
         edit(lab)
-        with Window(lab, "dark") as w:
+        with Window(lab, "dark", foreground=show) as w:
             inspect(w, captures)
         lab.hold("propose")
         lab.hold("methodology")
@@ -111,6 +112,12 @@ def journey(captures, show):
             marker = lab.home / "daemon.identity"
             owner = marker.read_bytes()
             assert request and lab.launched() == 1
+            if captures:
+                w.capture(captures, "active-planning")
+                with Window(lab, "dark", foreground=show) as observer:
+                    observer.phase("Planning in progress")
+                    observer.capture(captures, "active-planning")
+                assert bookmark(lab) == request and lab.launched() == 1
             w.settings()
             w.leave("key escape")
             assert bookmark(lab) == request and lab.launched() == 1
@@ -124,7 +131,7 @@ def journey(captures, show):
         busy = subprocess.run([CLI, "daemon", "start"], cwd=lab.checkout, env=lab.env,
                               timeout=15, capture_output=True)
         assert busy.returncode == 1 and marker.read_bytes() == owner
-        with Window(lab, "dark") as w:
+        with Window(lab, "dark", foreground=show) as w:
             w.phase("Review in progress")
             assert marker.read_bytes() == owner and bookmark(lab) == request
             w.capture(captures, "03-planning")
@@ -140,7 +147,7 @@ def journey(captures, show):
         lab.stop()
         lab.config.unlink()
         (lab.home.parent / "bin" / "codex").unlink()
-        with Window(lab) as w:
+        with Window(lab, foreground=show) as w:
             w.phase("Method reviewed")
             assert w.find('label:"First test"')["visible"]
             assert w.find('label:"Decision rule"')["visible"]
@@ -150,6 +157,11 @@ def journey(captures, show):
             w.send("key home")
             assert w.find('label:"First test"')["visible"]
             assert not w.element("start")
+            if captures:
+                w.send("resize 640 940")
+                until(lambda: w.send("windows")["windows"][0]["width"] == 640)
+                assert w.element("phase")["visible"] and w.element("settings")["visible"]
+                w.capture(captures, "narrow-reader")
         assert not lab.socket.exists()
         assert verify(lab, 2) == request
         verify_disclosure(lab, shown)
@@ -436,7 +448,7 @@ def other_outcomes():
     print("The recorded critique required changes.")
 
 
-def owner_loss(role):
+def owner_loss(role, captures=None, show=False):
     correction = role == "change"
     slot = 3 if correction else 2
     offers = []
@@ -446,10 +458,11 @@ def owner_loss(role):
                                  stdin=subprocess.DEVNULL)
         try:
             until((lab.home / "daemon.identity").exists)
-            with Window(lab) as w:
+            with Window(lab, foreground=show) as w:
                 w.type(QUESTION)
                 w.ready()
                 w.send("click id:inspect")
+                request = w.field("Request ID")["value"]
                 w.send("click id:start")
                 if correction:
                     w.phase("Method reviewed")
@@ -461,14 +474,23 @@ def owner_loss(role):
                     w.phase("Review in progress")
                 lab.ready(role)
                 pid, _ = json.loads((lab.login / f"{slot}.process").read_bytes())
-                request = bookmark(lab)
+                assert bookmark(lab) == request and lab.launched() == slot
+                intent = json.loads(journal(lab)[-1][2])["entry"]["intent"]
+                pending = intent["inputs"]["id"]
+                assert intent["inputs"]["role"] == role
+                if correction:
+                    assert pending == offers[0]["Request ID"] == review_bookmark(lab)
+                else:
+                    assert intent["parent"] == request and not review_bookmark(lab)
                 owner.kill()
                 owner.wait(timeout=10)
                 lab.release(role)
                 w.phase("Do not retry")
                 plans.read_only(w)
                 assert "uncertain" in w.element("explanation")["label"]
+                assert pending in w.element("explanation")["label"]
                 assert w.find('label:"First test"')["visible"]
+                w.capture(captures, "uncertain")
 
                 def exited():
                     try:
@@ -485,12 +507,15 @@ def owner_loss(role):
             # Only the successor may reconcile the uncompleted intent.
             subprocess.run([CLI, "daemon", "start"], env=lab.env, cwd=lab.checkout,
                            capture_output=True, check=True, timeout=15)
-        with Window(lab) as w:
+        with Window(lab, "dark", foreground=show) as w:
             w.phase("Do not retry")
             plans.read_only(w)
+            assert pending in w.element("explanation")["label"]
+            assert w.find('label:"First test"')["visible"]
+            w.capture(captures, "uncertain")
         assert bookmark(lab) == request
         audit(lab, plans.REVISED[:slot], offers=offers, lost=True)
-    print(f"Owner death during {role} preserved the request and unsettled call across recovery.")
+    print(f"Owner death during {role} preserved the exact unsettled call across recovery. {slot} prompts.")
 
 
 if __name__ == "__main__":
@@ -555,5 +580,5 @@ if __name__ == "__main__":
     plan_races.damaged_draft()
     plan_races.missing_review_table()
     plan_races.unavailable_revision()
-    owner_loss("methodology")
+    owner_loss("methodology", folder, options.show)
     owner_loss("change")

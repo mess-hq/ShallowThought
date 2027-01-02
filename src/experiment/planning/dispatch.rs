@@ -98,6 +98,11 @@ impl Active {
                 return Self::own(id, draft, operation, move || job.run());
             }
             Task::Experiment(confirmed) => {
+                #[cfg(test)]
+                if let Some(active) = Self::rehearse(lock, &confirmed, owner) {
+                    return active;
+                }
+
                 let job = Arc::new(experiment::Job::admit(lock, *confirmed, owner)?);
                 let operation = Operation::Experiment(Arc::clone(&job));
                 return Self::own(id, job.draft.clone(), operation, move || job.run());

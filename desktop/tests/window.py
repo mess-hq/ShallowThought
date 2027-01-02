@@ -182,6 +182,7 @@ class Window:
             self.send("wait 1500" if name == "first-launch" else "wait 400")
             self.send("frame 2")
             path = folder / f"{self.appearance}-{name}.png"
+            assert not path.exists(), f"Duplicate capture: {path.name}"
             self.send("screenshot " + json.dumps(str(path)))
             assert path.stat().st_size > 1000
             [viewport] = [v for v in self.send("windows")["windows"] if v["target"]]

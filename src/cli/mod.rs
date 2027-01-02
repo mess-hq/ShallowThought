@@ -3,6 +3,8 @@
 //! [`run`] takes its arguments and output streams explicitly so that every
 //! command can be tested in-process without spawning the binary.
 
+mod submission;
+
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -13,8 +15,9 @@ use clap::{Parser, Subcommand};
 
 use crate::experiment::{
     VerifyView,
-    definition::{self, Selected, Source},
+    definition::{self, Selected},
     escape::displayed,
+    questions,
     service::{self, Control, Request},
     session::history,
     worker::Provider,
@@ -63,6 +66,9 @@ impl Version {
 /// Errors a command can fail with at runtime.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Question and campaign flags do not confer authority on each other.
+    #[error("{0}")]
+    SubmissionUsage(&'static str),
     /// No record was opened.
     #[error(
         "use tho history DRAFT_ID [request [N]] or tho history PROPOSAL_ID [VIEW [N]]. See tho history --help"
@@ -71,6 +77,11 @@ pub enum Error {
     /// The experiment could not be completed or verified.
     #[error(transparent)]
     Experiment(#[from] crate::experiment::Error),
+    /// The caller lost the receipt after a confirmed admission.
+    #[error(
+        "receipt output failed ({source}). The owner accepted this step. Check tho status {request} --json. Do not retry"
+    )]
+    ReceiptOutput { request: String, source: io::Error },
     /// The owner may already have recorded this decision.
     #[error(
         "accounting receipt unconfirmed for {0}. Check tho history DRAFT_ID and the saved attempt details. Do not repeat the command"
@@ -90,7 +101,7 @@ pub enum Error {
 #[command(
     name = "tho",
     about = "The second greatest computer of all time.",
-    after_help = "Commands never prompt. Use the desktop to start a question, or tho history to inspect saved work offline.\nRun waits by default. Use --detach for a receipt, then tho status RUN_ID --json for one snapshot.",
+    after_help = "Commands never prompt. Preview a question with tho plan FILE.toml --json. Inspect saved work with tho history.\nCampaigns wait by default. Questions require --detach. Use tho status ID --json for one snapshot.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -200,46 +211,28 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         environment: Option<PathBuf>,
     },
-    /// Preview a named campaign without running any code.
+    /// Preview a named campaign or a question FILE.toml locally.
+    ///
+    /// A question saves a private draft. Inspect the brief, eligible text,
+    /// recipients and limits before separately authorizing planning.
     ///
     /// With challenge-v1, synthesis = "brief-v1" adds one optional final
     /// interpretation. With adaptive-v1, a director can propose testing surviving
     /// predictions, requesting one rival or stopping. Review both roles and limits.
-    Plan {
-        campaign: String,
-        #[command(flatten)]
-        selection: Selection,
-        /// Print a deterministic JSON preview.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Run one trusted local campaign or JSON submission and save its evidence.
+    Plan(submission::Plan),
+    /// Run a campaign or JSON submission, or submit a reviewed question.
     ///
-    /// Waits for the result by default. Interruption requests cancellation.
-    /// With --detach, save the receipt and use tho attach RUN_ID to observe.
-    Run {
-        #[arg(value_name = "CAMPAIGN_OR_JSON")]
-        submission: PathBuf,
-        #[command(flatten)]
-        selection: Selection,
-        #[command(flatten)]
-        generation: Generation,
-        /// Approve all local probes of a bounded investigation by its reviewed plan ID.
-        #[arg(long, conflicts_with = "allow_codex", value_name = "ID", value_parser=parse_digest)]
-        approve_plan: Option<String>,
-        /// New directory for the completed evidence bundle.
-        #[arg(long)]
-        out: PathBuf,
-        /// Submit once and print the accepted run ID without watching.
-        #[arg(long)]
-        detach: bool,
-        /// Wait for the result (the default). Interrupting requests cancellation.
-        #[arg(long, conflicts_with_all = ["detach","json"])]
-        foreground: bool,
-        /// Print the detached acceptance receipt as JSON.
-        #[arg(long, requires = "detach")]
-        json: bool,
-    },
+    /// Campaigns and JSON files require --out and wait by default. With
+    /// --detach, save the receipt and use tho attach RUN_ID to observe.
+    /// A question requires FILE.toml --request ID --grant-planning --detach.
+    /// Use tho status ID --json even if the receipt was lost.
+    Run(submission::Run),
+    /// Preview one eligible Sweep experiment or authorize that exact preview.
+    ///
+    /// Requires a current approved design, qualified evaluator, any required
+    /// human review and the reviewed installation. The deadline starts at
+    /// preview. After review, use --grant-experiment SHA256 --detach.
+    Experiment(submission::Experiment),
     /// Troubleshoot the user-local service.
     Daemon {
         #[command(subcommand)]
@@ -251,6 +244,8 @@ enum Command {
     /// its current status. Plan, method and diff take an optional revision.
     /// Perspectives needs a round number. Evaluator views take an optional
     /// preparation number. Controls, validation and raw evidence are private.
+    /// Check attachments --sha256 against the preview manifest. Check
+    /// evidence --sha256 against a separately saved experiment digest.
     /// Qualification checks this installation and discards the preview.
     /// For a lost call, inspect DRAFT_ID and the attempts it names before
     /// considering tho account. A live call cannot be accounted for.
@@ -268,7 +263,7 @@ enum Command {
         /// List older drafts, excluding this draft.
         #[arg(long,conflicts_with="id",value_name="DRAFT_ID",value_parser=history::draft_id)]
         before: Option<String>,
-        /// Check the evidence view against a separately saved digest.
+        /// Check evidence or the attachment manifest against a saved digest.
         #[arg(long,requires="view", value_parser=parse_digest)]
         sha256: Option<String>,
     },
@@ -319,9 +314,9 @@ enum Command {
         #[arg(value_parser=parse_run_id)]
         run_id: String,
     },
-    /// Inspect a destination or managed run ID without executing code.
+    /// Inspect a destination, managed run or question request ID without execution.
     Status {
-        #[arg(value_name = "OUT_OR_RUN_ID")]
+        #[arg(value_name = "OUT_OR_ID")]
         out: PathBuf,
         /// Print a machine-readable snapshot.
         #[arg(long)]
@@ -463,7 +458,7 @@ where
 
             // Resolved by changing the arguments rather than the inputs.
             match error {
-                Error::HistoryUsage => EXIT_USAGE,
+                Error::HistoryUsage | Error::SubmissionUsage(_) => EXIT_USAGE,
                 Error::Experiment(
                     crate::experiment::Error::CampaignOptionsOnFile
                     | crate::experiment::Error::PlanApproval
@@ -511,40 +506,9 @@ fn execute(
             provider,
             environment,
         } => definition::launch(&Selected::resolve(environment)?, provider)?.preflight(cancel)?,
-        Command::Plan {
-            campaign,
-            selection,
-            json,
-        } => definition::preview(
-            selection.project,
-            &Selected::resolve(selection.environment)?,
-            &campaign,
-            json,
-        )?,
-        Command::Run {
-            submission,
-            selection,
-            generation,
-            approve_plan,
-            out: destination,
-            detach,
-            foreground: _,
-            json,
-        } => {
-            let source = Source::select(
-                submission,
-                selection.project,
-                selection.environment,
-                generation.grant(),
-                approve_plan,
-            )?;
-
-            if detach {
-                return Ok(service::detach(source, destination, json, out)?);
-            }
-
-            crate::experiment::run_source(source, &destination, &version.render(), cancel)?
-        }
+        Command::Plan(plan) => plan.preview()?,
+        Command::Run(run) => return run.submit(version, out, cancel),
+        Command::Experiment(comparison) => return comparison.execute(out, cancel),
         Command::Daemon { action } => match action {
             Daemon::Start => service::admin(Request::Start)?,
             Daemon::Stop => service::admin(Request::Stop)?,
@@ -565,10 +529,10 @@ fn execute(
                 || (number.is_some()
                     && (matches!(
                         view,
-                        Some(Sources | Review | Raw | Evidence | Qualification)
+                        Some(Sources | Review | Raw | Evidence | Qualification | Attachments)
                     ) || (!draft && view == Some(Request))))
                 || (view == Some(Perspectives) && number.is_none())
-                || (sha256.is_some() && view != Some(Evidence))
+                || (sha256.is_some() && !matches!(view, Some(Evidence | Attachments)))
             {
                 return Err(Error::HistoryUsage);
             }
@@ -606,6 +570,13 @@ fn execute(
         }
         Command::Cancel { run_id } => {
             service::request(Request::control(run_id, Control::Cancel), false)?
+        }
+        Command::Status { ref out, json }
+            if out
+                .to_str()
+                .is_some_and(|s| submission::proposal_id(s).is_ok()) =>
+        {
+            questions::status(&out.to_string_lossy(), json)?
         }
         Command::Status { out, json } => match service::run_id(&out) {
             Some(id) => service::request(Request::Status(id), json)?,
@@ -858,6 +829,27 @@ mod tests {
             let (code, out, err) = call(args);
             assert_eq!(code, EXIT_USAGE);
             assert!(out.is_empty() && !err.is_empty());
+        }
+    }
+
+    #[test]
+    fn help_separates_planning_consent_from_experiment_consent() {
+        for (command, required) in [
+            ("plan", &["FILE.toml", "--json"][..]),
+            (
+                "run",
+                &["--request", "--grant-planning", "--detach", "--out"],
+            ),
+            ("experiment", &["--grant-experiment", "SHA256", "--detach"]),
+            ("history", &["attachments", "evidence", "--sha256"]),
+        ] {
+            let (code, help, err) = call(&[command, "--help"]);
+            assert_eq!(code, EXIT_OK);
+            assert!(err.is_empty());
+
+            for option in required {
+                assert!(help.contains(option), "{command} omits {option}");
+            }
         }
     }
 

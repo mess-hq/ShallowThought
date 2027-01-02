@@ -176,6 +176,13 @@ impl Review {
             .or_else(|| self.preparations.unsettled(self.offline))
     }
 
+    pub(super) fn provider_pending(&self) -> bool {
+        !self.offline
+            && (self.pending().is_some()
+                || self.rounds.open()
+                || self.preparations.blocks(self.offline))
+    }
+
     pub(super) fn read(
         db: &Connection,
         record: &Record,
