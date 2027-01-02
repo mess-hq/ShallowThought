@@ -238,6 +238,27 @@ GPUI.1 baseline and GPUI.2. RUSTSEC-2026-0751 applies to `zgvariant 2.0.0`
 and RUSTSEC-2026-0752 appears for `zbus 5.19.2` and `zbus 6.11.0`. The
 desktop lockfile and repository policy are unchanged.
 
+## Desktop portraits
+
+The question page keeps the [full scene](assets/shallow-thought-hero.png)
+and motto. Settings shows Idle. The reader shows the magnifier only during
+confirmed planning. The question slip accompanies a saved proposal while
+it awaits review, during review and when inspecting the reviewed method.
+Even a supported method is still a proposal.
+
+When delivery is uncertain, work stops or review is unavailable, read the
+status and explanation. A saved plan can remain visible without a portrait.
+The stamp is for a determinate research decision, including rejection.
+The receipt is for completed research that leaves the question open.
+This window reaches neither outcome.
+
+This **asset proof** shows all five [installed PNGs](assets/portraits/)
+on the light and dark sidebar colors. It uses 148 points for Idle and 146
+for the other poses. See the [rear mounting study](../assets/brand/DESIGN.md#draw-the-arms-behind-the-drive)
+for the two hidden shoulder tracks.
+
+![Desktop asset proof on cream and charcoal. Idle leans on a glove, Investigating magnifies one eye, Reviewing holds a question slip, Concluded stamps an empty outline and Inconclusive prints IT DEPENDS.](screens/portrait-proof.png)
+
 ## Native captures
 
 These are GPUI-rendered window contents from the scripted macOS exercise
@@ -254,13 +275,16 @@ Window-server controls are outside these frames.
 Also see [configure before typing](screens/light-ready-to-write.png)
 and [narrow Settings](screens/dark-narrow-settings.png).
 
-The original GPUI.1 walkthrough shows the rest of the investigation.
+The walkthrough holds the planner and reviewer separately to capture each step.
 
 | Stage | Light | Dark |
 | --- | --- | --- |
 | Question | [Composer](screens/light-01-question.png) | [Composer](screens/dark-01-question.png) |
 | Review request | [Expanded](screens/light-02-request.png) | [Expanded](screens/dark-02-request.png) |
-| Planning | [Waiting for review](screens/light-03-planning.png) | [Waiting for review](screens/dark-03-planning.png) |
+| Planning | [Planner active](screens/light-active-planning.png) | [Planner active](screens/dark-active-planning.png) |
+| Checking the proposal | [Review in progress](screens/light-03-planning.png) | [Review in progress](screens/dark-03-planning.png) |
 | Proposed plan | [Method and critique](screens/light-04-plan.png) | [Method and critique](screens/dark-04-plan.png) |
+| Owner lost during review | [Uncertain call](screens/light-uncertain.png) | [After recovery](screens/dark-uncertain.png) |
 
-[See the narrow layout at 640 points wide.](screens/light-narrow.png)
+At 640 points wide, inspect the [request](screens/light-narrow.png)
+and [plan](screens/light-narrow-reader.png) without sidebar artwork.

@@ -1,15 +1,17 @@
 # Drawing Shallow Thought
 
 Register the drive first. Turn the monitor toward the object he’s holding,
-then check where the glove meets the case. The same [editable drawing](source/character.cjs)
-produces the illustrations and native terminal portraits. The
-[Unicode reductions](poses.json) follow the gesture by hand.
+then check where the glove meets the case. The [desktop portraits](../../desktop/assets/portraits/)
+use smooth outlines. The [editable pixel drawing](source/character.cjs)
+produces the native terminal portraits. The [Unicode reductions](poses.json)
+follow the gesture by hand.
 
 ![Five expressions on paper and charcoal with the drives aligned. The bottom row shows the 64 px minimum.](proofs/illustrations.png)
 
 | Where it appears | Artwork | Space to reserve |
 | --- | --- | --- |
-| Product illustration | One [transparent PNG](exports/) with a text label | Keep the whole square. Use integer multiples of 64 px, from 64 to 512 px. |
+| Desktop | One [smooth portrait](../../desktop/README.md#desktop-portraits) alongside the text | Keep the full square at 148 pt in Settings or 146 pt in the reader. |
+| Pixel illustration | One [transparent PNG](exports/) with a text label | Keep the whole square. Use integer multiples of 64 px, from 64 to 512 px. |
 | Color terminal with native graphics | The same PNG and a separate [192 px seal](exports/MESS-sunburst.png) | Center the square in 22 columns × 8 lines. Leave a gutter before the copy. |
 | Unicode terminal | The matching named frame in [poses.json](poses.json) | 22 columns × 8 lines in color or single ink |
 | Narrow pane or unavailable record | Upright, armless [compact mark](exports/small-mark.svg) | 15 columns × 6 lines. Use the grid in a terminal. |
@@ -73,11 +75,41 @@ behind the lens without moving the lens or the hand.
 
 ## Draw the arms behind the drive
 
-**Use option B in every pose.** Start the arms at **(16, 46)** and
-**(47, 46)**. Draw each upper arm and forearm, then add one brass pivot at
-the elbow. Leave the shoulder ends plain. Paint the drive over both roots
-so the ink edges run uninterrupted down the sides. Each arm should meet
-the outside edge without a gap. The crosses below are measuring marks.
+**Both shoulders ride on the back panel of the cream drive.** Each brass
+pivot slides independently in a short vertical track inset from its end
+of the panel. The upper arm turns on this pivot. A second pivot at the
+elbow joins it to the forearm. The glove fits over the wrist.
+
+![Idle in three-quarter view beside a rear study with the monitor removed and both arms raised. The shoulder pivots sit at different heights in two vertical tracks.](references/rear-mounts.png)
+
+The two drawings show different gestures. The rear study exposes the
+mechanism. The idle portrait shows how much of it the viewer should see.
+
+- **Front and three-quarter views.** Follow each upper arm inward from
+  its elbow. The rod should disappear behind the drive. Trace the edge
+  of the drive through that crossing in one unbroken stroke. Keep both
+  shoulder discs hidden and both elbows clear of the housing.
+- **Side detail.** Preserve the top plane and vented side in perspective.
+  Let the rear corner overlap the rod. A short shadow on the rod can
+  suggest depth. Keep the side panel free of sockets and the top free of
+  shoulder caps.
+- **Rear view.** Show the two recessed tracks and round pivots. Place
+  each pivot where the gesture needs it. Keep both rods clear of the
+  housing as they swing outward.
+
+Use this construction for all five poses, including desktop portraits
+and the website illustration. The scene can change while the mechanical
+connections stay the same. In a new pose, check that both elbows clear
+the case and each forearm reaches its glove before adding a prop.
+
+### Pixel portraits
+
+Keep **option B** for the existing 64 × 64 artwork. The fixed points
+**(16, 46)** and **(47, 46)** mark where the arms meet the silhouette
+in this projection. The actual tracks sit farther inboard on the back.
+Draw each upper arm and forearm, then add one brass pivot at the elbow.
+Leave the shoulder ends plain. Paint the drive over both roots so the
+ink edges run uninterrupted down the sides, with no gap at either arm.
 
 ![Joint map with five pairs of wrists, hidden shoulder origins and elbows. A close-up shows the review arms before and after the drive covers the roots.](proofs/contacts.png)
 
@@ -93,6 +125,12 @@ are **elbow → wrist**. Reusing a grip reuses the entire arm.
 | `lens` | (6, 48) → (13, 42) | Grip the shaft. Leave its tip below the glove and one enlarged eye inside the ring. |
 | `slip` | (56, 47) → (54, 39) | Pinch the slip below the question mark. Keep the dot visible. |
 | `press` | (9, 40) → (8, 46) | Close the fist around the stem. Seat the stamp on paper. Leave the impression empty. |
+
+### Check the five poses
+
+Use the grips below to check hand placement from the viewer’s side.
+Keep each elbow visible and each shoulder hidden, even when the hand
+or its prop crosses the front of the machine.
 
 | Pose and export | Left / right grip | Use | Standalone alt text |
 | --- | --- | --- | --- |
@@ -140,8 +178,8 @@ and available action. Use one portrait in a fixed area so the
 input and reading order stay still. Put the Ministry’s [24-ray seal](source/MESS-sunburst.svg)
 in the page furniture, away from the bezel. Write **MESS** if it cannot fit.
 
-The [website scene](README.md#website-handoff) has its own illustration and
-typography. Its title pairs Fraunces 800 with 650 italic and the copy uses
+The [website scene](README.md#website-handoff) also appears in the desktop
+composer. The website title pairs Fraunces 800 with 650 italic and the copy uses
 DM Sans. Use the host monospace in a terminal. Keep the name readable
 with all artwork hidden. Never put a check mark on the stamp or use a
 color, prop or joke to grant permission, certify evidence or explain an error.

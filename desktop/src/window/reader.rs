@@ -9,6 +9,23 @@ use shallowthought::experiment::desktop::{Phase, Plan, Reading, Section};
 use super::Investigation;
 use crate::theme::{Palette, column, heading, label, row, stripe};
 
+#[derive(Debug, PartialEq, Eq)]
+enum Portrait {
+    Investigating,
+    Reviewing,
+}
+
+// A plan can remain readable after the review stops or its outcome becomes uncertain.
+fn portrait(phase: Phase, has_plan: bool) -> Option<Portrait> {
+    match (phase, has_plan) {
+        (Phase::Planning, false) => Some(Portrait::Investigating),
+        (Phase::PlanSaved | Phase::Reviewing | Phase::Supported | Phase::ChangesNeeded, true) => {
+            Some(Portrait::Reviewing)
+        }
+        _ => None,
+    }
+}
+
 impl Investigation {
     pub(super) fn reading(&self, record: &Reading, width: f32) -> Div {
         let c = self.color;
@@ -64,12 +81,10 @@ impl Investigation {
 
     fn sidebar(&self, r: &Reading) -> Div {
         let c = self.color;
-
-        let portrait = if r.plan.is_some() {
-            &self.art.review
-        } else {
-            &self.art.working
-        };
+        let image = portrait(r.phase, r.plan.is_some()).map(|pose| match pose {
+            Portrait::Investigating => &self.art.working,
+            Portrait::Reviewing => &self.art.review,
+        });
 
         column()
             .h_full()
@@ -102,7 +117,7 @@ impl Investigation {
                 column()
                     .items_center()
                     .gap(px(12.))
-                    .child(img(portrait.clone()).w(px(194.)).h(px(146.)))
+                    .when_some(image, |d, image| d.child(img(image.clone()).size(px(146.))))
                     .child(
                         row()
                             .gap(px(10.))
@@ -278,4 +293,37 @@ fn subhead(c: Palette, text: &'static str) -> Div {
         .gap(px(18.))
         .child(heading(24.).child(text))
         .child(div().flex_1().h(px(1.)).bg(rgb(c.rule)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Phase, Portrait, portrait};
+
+    #[test]
+    fn reader_portrait_requires_a_matching_phase_and_plan_state() {
+        use Portrait::{Investigating, Reviewing};
+
+        for (phase, without_plan, with_plan) in [
+            (Phase::Admitted, None, None),
+            (Phase::Planning, Some(Investigating), None),
+            (Phase::PlanSaved, None, Some(Reviewing)),
+            (Phase::Reviewing, None, Some(Reviewing)),
+            (Phase::Cancelling, None, None),
+            (Phase::Supported, None, Some(Reviewing)),
+            (Phase::ChangesNeeded, None, Some(Reviewing)),
+            (Phase::Clarification, None, None),
+            (Phase::ReviewMissing, None, None),
+            (Phase::Refused, None, None),
+            (Phase::Stopped, None, None),
+            (Phase::Uncertain, None, None),
+            (Phase::Unconfirmed, None, None),
+        ] {
+            assert_eq!(
+                portrait(phase, false),
+                without_plan,
+                "{phase:?} without plan"
+            );
+            assert_eq!(portrait(phase, true), with_plan, "{phase:?} with plan");
+        }
+    }
 }
