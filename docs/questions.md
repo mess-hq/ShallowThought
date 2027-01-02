@@ -130,10 +130,13 @@ Keep `request_id`, `draft_id`, `revision` and, once admitted,
 marks a recorded simulation. Use the complete proposal ID for status.
 Prefix a same-named output directory with `./`.
 
-Changing the draft or withdrawing approval cannot clear a hold. The
-original ID still identifies the admitted experiment. A settled historical
-comparison keeps its evidence digest. A missing receipt or uncertain
-cleanup has no final digest and blocks new work.
+Changing the draft or withdrawing approval cannot clear a hold. An active
+planner or reviewer stays visible until settlement. If a later call or
+qualification holds the slot, `state`, `reason` and `next` describe that
+work. The same lookup still gives the last verified comparison's
+`experiment_id`, `synthetic` flag and settled `evidence_sha256`, even
+when historical. A comparison with a missing receipt or uncertain cleanup
+has no final digest and blocks new work.
 
 | State | Action |
 | --- | --- |

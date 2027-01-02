@@ -23,15 +23,16 @@ pub(in crate::experiment::planning) enum Readiness {
     Eligible,
 }
 
-pub(in crate::experiment::planning) enum Progress {
-    Qualifying,
-    QualificationHold(String),
-    Recorded {
-        id: String,
-        sha256: Option<String>,
-        state: Settlement,
-        synthetic: bool,
-    },
+pub(in crate::experiment::planning) enum Qualification {
+    Running,
+    Unresolved(String),
+}
+
+pub(in crate::experiment::planning) struct Comparison {
+    pub id: String,
+    pub sha256: Option<String>,
+    pub state: Settlement,
+    pub synthetic: bool,
 }
 
 pub(in crate::experiment::planning) enum Action {
@@ -40,23 +41,19 @@ pub(in crate::experiment::planning) enum Action {
 }
 
 impl Review {
-    /// A hold survives withdrawal or revision. A newer qualification can
-    /// also be in flight when this proposal already has a settled run.
-    pub(in crate::experiment::planning) fn experiment_progress(
+    /// A later call or qualification can hold the slot while this
+    /// proposal still has a verifiable comparison receipt.
+    pub(in crate::experiment::planning) fn last_experiment(
         &self,
         db: &Connection,
         home: &Path,
-    ) -> std::result::Result<Option<Progress>, Error> {
-        if let Some(hold) = self.qualification_hold(db, home)? {
-            return Ok(Some(hold));
-        }
-
+    ) -> std::result::Result<Option<Comparison>, Error> {
         let history = History::read(db).map_err(|e| invalid(&refusal(e)))?;
         let Some((run, sha)) = history.last_run(self.id()) else {
             return Ok(None);
         };
 
-        Ok(Some(Progress::Recorded {
+        Ok(Some(Comparison {
             id: run.id().into(),
             sha256: (!run.held()).then(|| sha.to_owned()),
             state: settlement(&history, run, home)?,
@@ -97,11 +94,11 @@ impl Review {
         Ok(Readiness::Eligible)
     }
 
-    fn qualification_hold(
+    pub(in crate::experiment::planning) fn qualification_hold(
         &self,
         db: &Connection,
         home: &Path,
-    ) -> std::result::Result<Option<Progress>, Error> {
+    ) -> std::result::Result<Option<Qualification>, Error> {
         let Some(record) = self.preparation(None) else {
             return Ok(None);
         };
@@ -116,10 +113,10 @@ impl Review {
         }
 
         if saved.end.is_some() || service::owner_departed(home, &saved.owner) {
-            return Ok(Some(Progress::QualificationHold(id)));
+            return Ok(Some(Qualification::Unresolved(id)));
         }
 
-        Ok(Some(Progress::Qualifying))
+        Ok(Some(Qualification::Running))
     }
 }
 

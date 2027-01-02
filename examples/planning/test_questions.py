@@ -157,6 +157,34 @@ class Questions(unittest.TestCase):
         self.assertEqual((count(lab, "proposals"), count(lab, "experiment_events")), (1, 0))
         self.assertEqual(lab.calls(), calls)
 
+    def test_edited_draft_keeps_an_active_planner_visible(self):
+        self.check_active_edit("propose", "gpt-6.2-sol", ["select", "propose"])
+
+    def test_edited_draft_keeps_an_active_reviewer_visible(self):
+        self.check_active_edit("methodology", "gpt-6.3-astra", ["select", "propose", "methodology"])
+
+    def check_active_edit(self, role, model, expected):
+        lab, path = self.lab, self.path
+        p = plan(lab, path)
+        request = p["request_id"]
+        lab.mode("block-" + role)
+        invoke(lab, *submit(path, request))
+        lab.ready(model)
+        editor = lab.open(saved=p["draft_id"])
+        editor.save_edit("toggle_review")
+        editor.close()
+        before = lab.database.read_bytes()
+        active = status(lab, request, "accepted")
+        self.assertEqual(active["next"], f"tho status {request} --json")
+        invoke(lab, "experiment", request, code=1)
+        self.assertEqual(before, lab.database.read_bytes())
+        lab.release(model)
+        lab.settled(p["draft_id"])
+        lab.stop()
+        status(lab, request, "historical")
+        self.assertEqual([c["role"] for c in lab.calls()], expected)
+        self.assertEqual((count(lab, "proposals"), count(lab, "experiment_events")), (1, 0))
+
     def test_stale(self):
         lab, path = self.lab, self.path
         path.write_text(path.read_text().replace("version = 2", "version = 2\nplanning_seconds = 90"))

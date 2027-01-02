@@ -32,7 +32,7 @@ use journal::History;
 use tested::Tested;
 
 pub(in crate::experiment::planning) use client::{
-    Action as Next, Progress, Readiness, Settlement, advance,
+    Action as Next, Qualification, Readiness, Settlement, advance,
 };
 pub(in crate::experiment::planning) use job::Job;
 pub(crate) use preview::Confirmation;

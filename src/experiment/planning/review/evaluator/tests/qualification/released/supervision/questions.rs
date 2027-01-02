@@ -122,6 +122,94 @@ fn the_same_unsettled_qualification_needs_a_hold_after_owner_loss() {
     assert_eq!(home.counts(), (1, 18, 1));
 }
 
+fn settled_comparison() -> (Home, Arc<HomeLock>, Value) {
+    let (home, lock) = reviewed();
+    let consent = grant(&home).unwrap();
+    let job = claim_experiment(&lock, consent.clone()).unwrap();
+    let mut guard = Guard {
+        clock: Some(job.clock()),
+        id: consent.id().into(),
+        ..Default::default()
+    };
+    job.execute(&Scans::default(), &mut guard).unwrap();
+    let lab = &home.lab;
+    let receipt = check_blocked_status(&lab.home, &lab.proposal, "complete");
+    assert_eq!(receipt["experiment_id"], consent.id());
+    assert_eq!(receipt["synthetic"], true);
+    assert!(receipt["evidence_sha256"].is_string());
+    (home, lock, receipt)
+}
+
+fn check_retained(lab: &Lab, receipt: &Value, state: &str) -> Value {
+    let report = check_blocked_status(&lab.home, &lab.proposal, state);
+
+    for key in ["experiment_id", "evidence_sha256", "synthetic"] {
+        assert_eq!(report[key], receipt[key], "{key}");
+    }
+
+    let pin = receipt["evidence_sha256"].as_str().unwrap();
+    let evidence = lab.read().verify_experiment(&lab.home, pin);
+    assert!(evidence.contains("Verified observations"), "{evidence}");
+    let admissions: i64 = lab
+        .db()
+        .query_row(
+            "SELECT count(*) FROM experiment_events WHERE id LIKE 'experiment-%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(admissions, 1);
+    report
+}
+
+#[test]
+fn requalification_preserves_the_settled_comparison_even_after_owner_loss() {
+    let (home, lock, receipt) = settled_comparison();
+    let lab = &home.lab;
+    let consent = disclosed(&home).confirm();
+    let job = claim(&home, &lock, &consent).unwrap();
+    let active = check_retained(lab, &receipt, "accepted");
+    assert!(active["reason"].as_str().unwrap().contains("qualification"));
+    drop(job);
+    drop(lock);
+    let held = check_retained(lab, &receipt, "unresolved");
+    assert_eq!(held["unsettled_id"], consent.id());
+    assert_eq!(held["next"], format!("tho history {} checks", lab.proposal));
+    assert_eq!(home.counts(), (2, 36, 1));
+}
+
+#[test]
+fn a_later_review_call_preserves_the_comparison_but_controls_the_next_step() {
+    let (home, lock, receipt) = settled_comparison();
+    let lab = &home.lab;
+    let call = lab.admit(lab.preview(Role::Ask, "Why?").unwrap()).unwrap();
+    let active = check_retained(lab, &receipt, "accepted");
+    assert_eq!(
+        active["next"],
+        format!("tho status {} --json", lab.proposal)
+    );
+    drop(lock);
+    let held = check_retained(lab, &receipt, "unresolved");
+    assert_eq!(held["unsettled_id"], call.id);
+    assert_eq!(held["next"], format!("tho history {}", lab.draft));
+    assert!(held["reason"].as_str().unwrap().contains("Do not retry"));
+
+    // A damaged comparison cannot supply a digest or hide a separately
+    // verified outstanding provider call.
+    lab.db()
+        .execute("UPDATE experiment_head SET sha256='damaged'", [])
+        .unwrap();
+    let damaged = check_blocked_status(&lab.home, &lab.proposal, "unresolved");
+    assert_eq!(damaged["unsettled_id"], call.id);
+    assert!(damaged["experiment_id"].is_null() && damaged["evidence_sha256"].is_null());
+    assert!(
+        damaged["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Cannot verify")
+    );
+}
+
 #[test]
 fn editing_the_draft_cannot_hide_a_lost_scan_on_either_side_of_recovery() {
     let (home, lock) = reviewed();

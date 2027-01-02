@@ -8,7 +8,9 @@ use super::super::{
     desktop::Phase,
     head,
     review::Review,
-    review::evaluator::qualification::experiment::{self, Next, Progress, Readiness, Settlement},
+    review::evaluator::qualification::experiment::{
+        self, Next, Qualification, Readiness, Settlement,
+    },
 };
 use super::*;
 use crate::experiment::session::drafts;
@@ -67,24 +69,22 @@ impl Report {
         let id = &saved.record.inputs.id;
         let inspect = format!("tho history {id} request");
         let method = format!("tho history {id} method");
-        let status = format!("tho status {id} --json");
 
-        if let Some(held) = saved.unsettled() {
-            self.unsettled = Some(held.into());
-            self.set(
-                "unresolved",
-                "Possible disclosure or charge. Do not retry. Only a human can check and account for outstanding calls.",
-                format!("tho history {}", self.draft),
-            );
+        // Current holds determine the next action independently of the
+        // last comparison. Neither can be retired by editing the draft.
+        let comparison = self.comparison(db, home, saved.review.as_ref());
+
+        if self.pending(db, home, &saved)? {
+            if comparison.is_err() {
+                self.reason
+                    .push_str(" Cannot verify experiment history. Preserve the journal.");
+            }
+
             return Ok(None);
         }
 
-        // Changing a design can retire its authority, but cannot erase
-        // an admitted comparison or settle a missing receipt.
-        if let Some(review) = &saved.review
-            && let Some(progress) = review.experiment_progress(db, home)?
-        {
-            self.progress(id, progress);
+        if let Some(state) = comparison? {
+            self.recorded(id, state);
             return Ok(None);
         }
 
@@ -102,9 +102,7 @@ impl Report {
             | Phase::Planning
             | Phase::PlanSaved
             | Phase::Reviewing
-            | Phase::Cancelling => {
-                self.set("accepted", "Planning or review has not settled.", status);
-            }
+            | Phase::Cancelling => self.awaiting_provider(id),
             Phase::Clarification => {
                 let next = saved.review.as_ref().map_or(inspect, |_| method);
                 self.set(
@@ -172,14 +170,58 @@ impl Report {
         }
     }
 
-    fn progress(&mut self, id: &str, progress: Progress) {
-        match progress {
-            Progress::Qualifying => self.set(
+    fn comparison(
+        &mut self,
+        db: &Connection,
+        home: &Path,
+        review: Option<&Review>,
+    ) -> Result<Option<Settlement>, Error> {
+        let Some(review) = review else {
+            return Ok(None);
+        };
+        let Some(previous) = review.last_experiment(db, home)? else {
+            return Ok(None);
+        };
+        self.experiment = Some(previous.id);
+        self.synthetic = previous.synthetic;
+        self.evidence = previous.sha256;
+        Ok(Some(previous.state))
+    }
+
+    fn pending(&mut self, db: &Connection, home: &Path, saved: &History) -> Result<bool, Error> {
+        let id = &saved.record.inputs.id;
+
+        if let Some(held) = saved.unsettled() {
+            self.unsettled = Some(held.into());
+            self.set(
+                "unresolved",
+                "Possible disclosure or charge. Do not retry. Only a human can check and account for outstanding calls.",
+                format!("tho history {}", self.draft),
+            );
+            return Ok(true);
+        }
+
+        if (saved.record.held() && !saved.offline)
+            || saved.review.as_ref().is_some_and(Review::provider_pending)
+        {
+            self.awaiting_provider(id);
+            return Ok(true);
+        }
+
+        let Some(review) = &saved.review else {
+            return Ok(false);
+        };
+        let Some(hold) = review.qualification_hold(db, home)? else {
+            return Ok(false);
+        };
+
+        match hold {
+            Qualification::Running => self.set(
                 "accepted",
                 "Evaluator qualification is in progress. Wait for settlement.",
                 format!("tho status {id} --json"),
             ),
-            Progress::QualificationHold(held) => {
+            Qualification::Unresolved(held) => {
                 self.unsettled = Some(held);
                 self.set(
                     "unresolved",
@@ -187,32 +229,25 @@ impl Report {
                     format!("tho history {id} checks"),
                 );
             }
-            Progress::Recorded {
-                id: experiment,
-                state,
-                sha256,
-                synthetic,
-            } => self.recorded(id, experiment, state, sha256, synthetic),
         }
+
+        Ok(true)
     }
 
-    fn recorded(
-        &mut self,
-        id: &str,
-        experiment: String,
-        state: Settlement,
-        sha256: Option<String>,
-        synthetic: bool,
-    ) {
-        self.experiment = Some(experiment);
-        self.synthetic = synthetic;
+    fn awaiting_provider(&mut self, id: &str) {
+        self.set(
+            "accepted",
+            "Planning or review has not settled.",
+            format!("tho status {id} --json"),
+        );
+    }
+
+    fn recorded(&mut self, id: &str, state: Settlement) {
         let mut next = format!("tho history {id} evidence");
 
-        if let Some(sha) = &sha256 {
+        if let Some(sha) = &self.evidence {
             next.push_str(&format!(" --sha256 {sha}"));
         }
-
-        self.evidence = sha256;
 
         let (state, reason) = match state {
             Settlement::Unresolved => (
@@ -227,7 +262,7 @@ impl Report {
                 "historical",
                 "This evidence belongs to an earlier approval or qualification.",
             ),
-            Settlement::Complete if synthetic => {
+            Settlement::Complete if self.synthetic => {
                 ("complete", "Simulation complete. No real measurements.")
             }
             Settlement::Complete => (
