@@ -99,7 +99,7 @@ impl Review {
             return Ok(None);
         }
 
-        if saved.end.is_some() || service::owner_absent(home)? {
+        if saved.end.is_some() || service::owner_departed(home, &saved.owner) {
             return Ok(Some(Progress::QualificationHold(id)));
         }
 
@@ -109,7 +109,8 @@ impl Review {
 
 fn settlement(history: &History, run: &Run, home: &Path) -> std::result::Result<Settlement, Error> {
     if run.held() {
-        let uncertain = service::owner_absent(home)?
+        let uncertain = service::owner_departed(home, &run.owner)
+            || matches!(run.stop, Some(evidence::Stop::OwnerLost))
             || run.attempts.last().is_some_and(|a| a.loss.is_some())
             || matches!(run.disposal, Some(evidence::Disposal::Lost(_)));
 
