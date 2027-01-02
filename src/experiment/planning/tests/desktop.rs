@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::experiment::{
-    desktop::{Phase, Reading, ReceiptAction, Selection, Verdict},
+    desktop::{Phase, Plan, Reading, ReceiptAction, Selection, Verdict},
     session::drafts::Cursor,
 };
 
@@ -20,6 +20,13 @@ fn standalone() -> Lab {
 
 fn reading(lab: &Lab) -> Reading {
     lab.history().unwrap().unwrap().reading().unwrap()
+}
+
+#[track_caller]
+fn assert_read_only(plan: &Plan) {
+    assert!(plan.actions.decision.is_none());
+    assert!(plan.actions.change.is_none());
+    assert!(plan.actions.retry.is_none());
 }
 
 #[test]
@@ -249,9 +256,7 @@ fn an_unreviewed_plan_stays_readable_and_a_damaged_review_cannot_endorse_it() {
     assert_eq!(damaged.phase, Phase::ReviewMissing);
     let proposal = damaged.plan.unwrap();
     assert!(proposal.critique.is_empty());
-    assert!(proposal.actions.decision.is_none());
-    assert!(proposal.actions.change.is_none());
-    assert!(proposal.actions.retry.is_none());
+    assert_read_only(&proposal);
     assert!(old.commit(&lab.home, &id).is_err());
     assert_eq!(proposal.method[1].body, "Stop if either is missing.");
 }
@@ -277,14 +282,22 @@ fn an_outstanding_follow_up_holds_an_earlier_decision_inside_its_write_transacti
     assert!(page.detail.contains(&pending));
     let plan = page.plan.unwrap();
     assert!(plan.assessment.is_some() && plan.decisions.is_empty());
-    assert!(plan.actions.decision.is_none() && plan.actions.change.is_none());
-    assert!(plan.actions.retry.is_none());
+    assert_read_only(&plan);
     let damaged = history
         .reading_at(Selection::Latest, Some("untrusted cell"))
         .unwrap();
     assert_eq!(damaged.phase, Phase::Unconfirmed);
     assert!(damaged.follow_up.is_none());
     assert!(!damaged.detail.contains("untrusted cell"));
+    assert_read_only(&damaged.plan.unwrap());
+}
+
+#[test]
+fn a_missing_revision_keeps_verified_text_and_the_outstanding_identity() {
+    let (lab, id) = saved_plan();
+    review::seed(&lab.home, &id);
+    let history = lab.history().unwrap().unwrap();
+    let pending = format!("review-{}", "b".repeat(32));
     assert!(history.reading_at(Selection::Earlier(0), None).is_err());
     for tracked in [None, Some(pending.as_str())] {
         let held = history.reading_at(Selection::Earlier(2), tracked).unwrap();
@@ -301,9 +314,7 @@ fn an_outstanding_follow_up_holds_an_earlier_decision_inside_its_write_transacti
         let verified = held.plan.unwrap();
         assert_eq!(verified.revision, 1);
         assert!(verified.assessment.is_some());
-        assert!(verified.actions.decision.is_none());
-        assert!(verified.actions.change.is_none());
-        assert!(verified.actions.retry.is_none());
+        assert_read_only(&verified);
     }
 }
 
@@ -325,12 +336,8 @@ fn reapproval_retains_the_original_stricter_evaluator_review_choice() {
     withdraw.commit(&lab.home, &id).unwrap();
     let plan = reading(&lab).plan.unwrap();
     assert!(plan.accepted.is_none() && plan.actions.change.is_some());
-    let next = plan
-        .actions
-        .decision
-        .unwrap()
-        .commit(&lab.home, &id)
-        .unwrap();
+    let approve = plan.actions.decision.unwrap();
+    let next = approve.commit(&lab.home, &id).unwrap();
     assert_ne!(first, next);
     let plan = reading(&lab).plan.unwrap();
     assert_eq!(plan.decisions.len(), 3);
@@ -365,9 +372,7 @@ fn a_damaged_draft_cannot_hide_or_reopen_a_submitted_plan_for_editing() {
 
     let recovered = reading(&lab).plan.unwrap();
     assert_eq!(recovered.sha256, plan.sha256);
-    assert!(recovered.actions.decision.is_none());
-    assert!(recovered.actions.change.is_none());
-    assert!(recovered.actions.retry.is_none());
+    assert_read_only(&recovered);
     assert!(recovered.actions.reason.contains("Cannot verify"));
 }
 
@@ -387,8 +392,8 @@ fn a_bookmark_can_read_a_verified_prefix_without_the_draft_review_index() {
     let saved = history.reading().unwrap().plan.unwrap();
     assert_eq!(saved.sha256, plan.sha256);
     assert!(saved.assessment.is_some());
-    assert!(saved.actions.decision.is_none() && saved.actions.change.is_none());
-    assert!(saved.actions.retry.is_none() && saved.accepted.is_none());
+    assert!(saved.accepted.is_none());
+    assert_read_only(&saved);
     let decision = plan.actions.decision.unwrap();
     assert!(decision.commit(&lab.home, &id).is_err());
 }
