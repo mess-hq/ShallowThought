@@ -97,8 +97,32 @@ if the files disappear.
 
 ### JSON and recovery
 
-`tho plan FILE.toml --json` returns one object. For `state = "preview"`
-the remaining fields are as follows.
+Question `plan`, `run`, `status`, `experiment` and pinned `history … evidence`
+use **research JSON v1** with `--json`. A successful command writes one
+object to stdout and exits 0, including a status on hold or a verified
+rejection. A runtime failure (1) or usage error (2) leaves stdout empty
+and writes one `error` object to stderr. Explicit help still uses stdout.
+Campaigns and `tho verify BUNDLE --json` keep their existing formats.
+
+Read the integer `schema_version` (1), `kind` (`preview`, `receipt`, `status`,
+`result` or `error`), `phase`, `reason_code` and `action` first. Use the codes
+and identifiers for decisions. Treat `reason`, `next` and `message` as display
+text. Never execute a returned string. Ignore additional fields. On a
+missing or unknown version, unfamiliar action, actor, target or decision,
+stop and keep the original receipt. An unversioned CLI.2 receipt still
+supplies a locator for a **new status read**. It grants no action.
+
+The [five redacted examples](../examples/planning/question_examples.json)
+show excerpts from the [tested workflow](../examples/planning/test_questions.py).
+It checks every shown field against output after substituting the request ID
+and evidence pin. The [example caller](../examples/planning/question_caller.py)
+uses only process status and JSON. It has no command for writing, granting,
+accounting or retrying.
+
+#### Preview and receipt
+
+`tho plan FILE.toml --json` returns a private disclosure. For
+`state = "preview"` the planning fields are as follows.
 
 | Fields | Meaning |
 | --- | --- |
@@ -123,12 +147,41 @@ returns null `request_id`, `draft_id`, `revision`, `brief`, `declarations`,
 requested `planning_seconds` or null, `reason` and `next`. Attachments stay
 unopened until a new preview can exclude private directories.
 
-A detached receipt and `tho status REQUEST_ID --json` have the same keys.
-Keep `request_id`, `draft_id`, `revision` and, once admitted,
-`experiment_id`. Read `state`, `reason` and `next`. The nullable fields are
-`unsettled_id`, `experiment_id` and `evidence_sha256`. The `synthetic` flag
-marks a recorded simulation. Use the complete proposal ID for status.
-Prefix a same-named output directory with `./`.
+Keep the pre-admission `request_id`, `draft_id` and draft `revision`. A
+detached receipt has phase `accepted`, reason code `owner_accepted` and a
+`wait` action. Its `job_id` is the proposal ID for planning or the
+`experiment_id` for a comparison. It reports admission only. Read
+`tho status REQUEST_ID --json` with the complete proposal ID in the same
+home. Prefix a same-named campaign output directory with `./`.
+
+#### One status snapshot
+
+`state` keeps the CLI.2 labels. `phase` separates `accepted` from `active`,
+`awaiting_clarification` from `awaiting_approval`, and `cancelled`, `failed`,
+`stopped` and `completed` from `delivery_unknown`. Also handle `setup_required`,
+`preview`, `stale`, `unsupported` and `historical`. Null means unavailable or
+inapplicable. Never infer zero spend or a free slot from null.
+
+| Field | What the journal establishes |
+| --- | --- |
+| `plan_revision`, `job_id`, `unsettled_id` | Current plan number, job being reported and held job, each nullable. The request ID stays fixed across jobs. |
+| `providers.planning` | Original grant, including its conditional methodology review. `call_limit`, `attempts`, `receipts`, `remaining_calls`, `time_limit_ms`, `elapsed_ms`, `remaining_ms`, `deadline_unix_ms`. |
+| `providers.total` | Attempts and receipts across this proposal, including separate review, perspective and evaluator grants. `input_tokens`, `output_tokens` and `estimated_cost_usd` are individually null if any contribution is unknown. `providers` also links available `review_id`, `decision_id` and `preparation_id`. |
+| `providers.held` | Nullable reserved provider job with its `id`, deadline, call limit, attempts, receipts and remaining calls. Each review intent represents one call. Its deadline can be shared with a parent grant. |
+| `qualification_id`, `qualification` | Latest qualification for this preparation. Includes `execution`, `synthetic`, `trials`, `matched`, `passed`, attempt counts and time limits in ms. A match on synthetic controls cannot establish installation readiness. |
+| `experiment_id`, `comparison` | Last comparison, with its own `id`, `qualification_id`, `execution`, `historical`, `synthetic`, `sha256` and `progress`. Execution can be `running`, `unresolved`, `completed`, `cancelled`, `failed` or `stopped`. |
+| `evidence_sha256`, `synthetic` | Settled comparison pin or null, and simulation flag. Save the pair with the experiment ID. A status snapshot alone gives no recommendation. |
+
+The three progress objects are null on admission receipts and absent work.
+Qualification and comparison count `attempts` and `receipts` against
+`attempt_limit`. Each durable intent reduces `remaining_attempts`, even
+if the effect is unknown. Comparison progress includes `confirmed_scans`
+and `confirmed_tool_starts` against `scan_limit` and `tool_start_limit`.
+These are confirmed counts only. The build can start two tools.
+`time_limit_us`, `elapsed_us` and `remaining_us` include comparison preview
+time. Deadlines are Unix milliseconds. Remaining amounts are arithmetic
+headroom at the last recorded event, never a live countdown or permission
+to spend the balance. A missing receipt leaves remaining time unknown.
 
 Changing the draft or withdrawing approval cannot clear a hold. An active
 planner or reviewer stays visible until settlement. If a later call or
@@ -136,7 +189,35 @@ qualification holds the slot, `state`, `reason` and `next` describe that
 work. The same lookup still gives the last verified comparison's
 `experiment_id`, `synthetic` flag and settled `evidence_sha256`, even
 when historical. A comparison with a missing receipt or uncertain cleanup
-has no final digest and blocks new work.
+has no final digest and blocks new work. If another record is damaged,
+the independently verified hold takes priority. A non-null
+`history_problem` warns that part of the history could not be verified.
+
+When qualification Q2 replaces Q1, comparison A can have
+`comparison.historical = true` while `qualification_id` names Q2. Use
+`comparison.qualification_id` for A. Review Q2 separately, then request a
+fresh preview if permitted. A's grant cannot admit B. After B settles, its
+pin becomes the latest. Both saved pins still select their own comparisons.
+An unchanged qualification with a settled comparison offers no repeat.
+
+#### Acting on a response
+
+`action` contains `kind`, `actor` and `target`. The following codes are
+stable within v1. Check the actor as well as the action.
+
+| Kind · actor | Target and examples of `reason_code` |
+| --- | --- |
+| `wait` · `caller` | Read `status` later by request ID on `owner_accepted`, `provider_pending`, `qualification_running` or `experiment_running`. |
+| `human_decision` · `human` | Stop for `setup`, `planning_grant`, `clarification`, `revision`, `design`, `preparation`, `assignment`, `qualification`, `evaluator` or `experiment_grant`. Examples include `agents_unavailable`, `clarification_required`, `design_approval_required` and `evaluator_review_required`. Use the exact plan revision and qualification where given. |
+| `preview` · `caller` | `experiment_preview_available` permits only `tho experiment REQUEST_ID --json`. This private disclosure has its own clock. |
+| `verify` · `caller` | `evidence` requires the request ID and the saved settled pin. Examples include `comparison_complete`, `comparison_retired` and `experiment_cancelled`. |
+| `inspect` · `caller` | Check the named `request`, `method`, `plan`, `checks`, `evidence`, `question`, `home`, `journal`, `output`, `help` or `status`. Examples include `unsupported_plan`, `deadline_expired`, `review_missing`, `qualification_failed` and `synthetic_qualification`. Keep private views local. |
+| `reconcile` · `human` | Preserve the original ID and inspect `status`, `draft`, `checks`, `evidence` or `home`. Examples include `not_admitted`, `provider_unsettled`, `qualification_unsettled` and `experiment_unsettled`. No automatic retry or accounting. |
+
+The `preparation_required`, `assignment_required` and `qualification_required`
+steps need a compatible client and separate decisions. A receipt never
+authorizes an evaluator call or qualification. For clients still displaying
+`state`, the recovery steps are unchanged.
 
 | State | Action |
 | --- | --- |
@@ -150,12 +231,27 @@ has no final digest and blocks new work.
 | `unresolved` | Preserve the evidence. Do not retry. Only a human can [account for a lost provider call](#account-for-a-lost-call). An uncertain execution or cleanup remains on hold. |
 | `complete` | Check the saved evidence against its digest before drawing conclusions. |
 
-Exit 0 means the requested read, preview or admission succeeded. A read can
-describe a blocker. A runtime refusal or failure exits 1 and a usage error
-exits 2. Errors go to stderr. If a receipt is missing, use the **original**
-request ID and home first. Check the draft and attempts if the state is
-unclear. Do not authorize another preview to resolve uncertainty. A
-duplicate submission cannot launch the same request twice.
+#### Errors and delivery
+
+An error includes `exit_code`, `message`, a validated `request_id` when
+available and `verification` (`failed` for an evidence check that failed,
+null for usage, transport and other errors). There is no evidence-backed
+recommendation on an error.
+
+- `usage`, `planning_grant_required` or `experiment_grant_required` on exit 2
+  means stop. A missing grant requires an explicit human decision.
+- `request_not_found`, `preview_failed`, `stale_preview`, `unknown_terms`,
+  `stale_terms` and `expired_terms` require checking the original home,
+  input or terms. `already_admitted` means read status. A refused
+  continuation can repeat the current blocking reason or give
+  `request_refused`. Inspect the original status before acting.
+- For `receipt_output_failed` the owner accepted. For `receipt_unconfirmed`
+  delivery is unknown. If output breaks entirely, including a partial
+  object or `output_failed`, use the **original** ID and home first. Do
+  not authorize a replacement to resolve uncertainty. Check the draft
+  and attempts. Only a person can decide how to handle outstanding work.
+- `history_unverified` means preserve the journal. See
+  [verified results](#verify-a-saved-result) for evidence errors.
 
 ## Find a saved question
 
@@ -602,7 +698,8 @@ This checks readiness and saves a private preview reference. It launches
 no comparison. Read `summary` and `details` in private, including the exact
 source, setup, order, permissions, limits and cleanup obligations. The
 JSON also contains `state` (`experiment_preview`), `request_id`, `draft_id`,
-`revision`, `experiment_id`, `terms_sha256`, `budget_ms`, `expires_unix_ms`,
+`revision`, `plan_revision`, `qualification_id`, `experiment_id`,
+`terms_sha256`, `budget_ms`, `expires_unix_ms`,
 `synthetic`, `reason` and `next`. The budget runs from preview, including review time.
 
 **Only with separate approval of that exact comparison**, pass its
@@ -638,6 +735,76 @@ copy, close the clients and stop the owner after work has settled.
 Use a consistent SQLite backup in a new private home. Set `THO_HOME`
 to that directory and verify the evidence with the original digest.
 A matching digest identifies the record. Adoption stays a human decision.
+
+### Verify a saved result
+
+Use the request ID and the **settled evidence digest** from the same
+comparison. Run either the CLI or the example reader from the repository
+root against the copied home.
+
+```sh
+tho history "$REQUEST_ID" evidence --sha256 "$EVIDENCE_SHA256" --json
+python3 -B examples/planning/question_caller.py target/release/tho "$REQUEST_ID" "$EVIDENCE_SHA256"
+```
+
+Omit the digest from the Python command to read status only. The CLI
+requires a pin for a JSON result. It verifies the journal chain, qualification,
+approval where required, grant and replayed observations without launching
+the owner, providers, collector, project or saved evaluator. A review digest,
+manifest or newer run cannot replace the selected evidence. The response
+links `request_id`, `draft_id`, `revision`, `plan_revision`, `decision_id`,
+`preparation_id`, `qualification_id` and `experiment_id` with `plan_sha256`,
+`qualification_sha256`, nullable `evaluator_review_sha256`, `grant_sha256` and
+`evidence_sha256`. Check `historical` and `synthetic` before interpretation.
+
+Read these four fields independently.
+
+| Field | Meaning |
+| --- | --- |
+| `execution` | `completed`, `cancelled`, `failed` or `stopped`. `progress` accounts for attempts even on a stop. |
+| `verification` | `verified` means the saved evidence replayed. A verified stop may lack a usable comparison. |
+| `outcome` | `hold` or `rejected` means `recommendation: keep_baseline`. `confirmation_required` means `confirm_independently` for `candidate_poll_us`. `unavailable` leaves `recommendation` and `evidence` null. |
+| `publication` | `not_published`. The evidence remains private. No action here adopts a candidate. |
+
+`reason_code` equals `stop_reason` on results. The display `reason` and
+`limitations` explain scope. `agent_interpretation` is null. Under `evidence`,
+observations are measured inputs, or fixture inputs if synthetic. The
+separate `evaluator_judgments` cite observation IDs and report states and
+quantities with units. An evaluator's claim alone cannot establish a finding.
+
+- **Sweep profiling** compares Sweep minus gdu once per workload. Check
+  `baseline`, `comparator`, `pairs_per_workload`, `thresholds` and
+  `observations`. CPU and wall times are microseconds. The sample labels
+  are counts. In the second synthetic example the tree user difference is
+  +18 µs, system −16 µs, wall −8 µs and unattributed CPU +2 µs. The wide
+  frame check fails. One pair per workload cannot justify tuning
+  (`tuning_blocked`). This is a verified HOLD on simulated inputs.
+- **Polling** compares each cap with stock 50 µs. Each `blocks` entry
+  identifies two warm-up scans and 12 measured pairs. Read the observations,
+  judgments and exact medians (integer or fraction strings). CPU saved is
+  stock minus candidate. Wall ratio is candidate over stock. The thresholds
+  require at least 20,000 µs saved, wall ratio at most 21/20, at least 10
+  agreeing pairs and agreement across order medians. Categories are pass
+  (`P`), latency miss (`L`), insufficient savings (`B`) or `inconclusive`.
+  A passing block needs independent confirmation (`passing_block`).
+  `two_misses` rejects the candidates. `inconclusive_block` yields HOLD.
+- **No complete result** can follow cancellation, retirement, owner loss,
+  budget expiry, installation or collector failure, insufficient budget,
+  a late receipt or an unsuccessful observation. Use `stop_reason`,
+  `late_receipt` and nullable `observation_failure`. Preserve partial work.
+
+On `evidence_not_found`, `pin_mismatch`, `evidence_unsettled` or
+`verification_failed`, preserve the journal and compare the original locator
+and digest with a trusted copy. Never fall back to the latest finding or
+rerun work to fill a gap.
+
+The offline [question rehearsal](../examples/planning/test_questions.py)
+uses typed fixtures for design and evaluator decisions, assignment and
+simulated qualification. Its test-only CLI uses the shared dispatcher and
+owner admission with simulated clocks and collectors. It exercises two
+separate grants, stops the owner, copies the journal alone and uses the
+release reader on both pins and altered copies. The release client still
+refuses simulated qualifications for execution.
 
 ## Save a reusable copy
 

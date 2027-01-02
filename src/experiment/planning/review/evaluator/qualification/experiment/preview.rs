@@ -233,6 +233,14 @@ impl Confirmation {
         self.terms.tested.mode == Mode::Simulated
     }
 
+    pub(in crate::experiment::planning) fn qualification_id(&self) -> &str {
+        &self.terms.tested.qualification
+    }
+
+    pub(in crate::experiment::planning) fn plan_revision(&self) -> usize {
+        self.terms.tested.basis.revision
+    }
+
     #[cfg(test)]
     pub(in super::super::super) fn rehash(&mut self) {
         self.sha256 = hash(&self.terms).unwrap();
@@ -247,6 +255,7 @@ impl Confirmation {
 pub(in crate::experiment) struct Preview {
     pub summary: String,
     pub details: String,
+    pub(super) compared: bool,
     pub(super) confirmed: Confirmation,
 }
 
@@ -322,9 +331,13 @@ impl Preview {
             quote(&serde_json::to_string_pretty(&terms)?)
         );
         let summary = describe(&terms, &sha256)?;
+        let compared = history
+            .runs(current.id())
+            .any(|(run, _)| run.tested() == &terms.tested);
         Ok(Self {
             summary,
             details,
+            compared,
             confirmed: Confirmation { terms, sha256 },
         })
     }

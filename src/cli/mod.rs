@@ -3,6 +3,7 @@
 //! [`run`] takes its arguments and output streams explicitly so that every
 //! command can be tested in-process without spawning the binary.
 
+mod research;
 mod submission;
 
 use std::ffi::OsString;
@@ -214,7 +215,8 @@ enum Command {
     /// Preview a named campaign or a question FILE.toml locally.
     ///
     /// A question saves a private draft. Inspect the brief, eligible text,
-    /// recipients and limits before separately authorizing planning.
+    /// recipients and limits before separately authorizing planning. Save
+    /// request_id from --json before disclosure. Treat the preview as private.
     ///
     /// With challenge-v1, synthesis = "brief-v1" adds one optional final
     /// interpretation. With adaptive-v1, a director can propose testing surviving
@@ -225,13 +227,15 @@ enum Command {
     /// Campaigns and JSON files require --out and wait by default. With
     /// --detach, save the receipt and use tho attach RUN_ID to observe.
     /// A question requires FILE.toml --request ID --grant-planning --detach.
-    /// Use tho status ID --json even if the receipt was lost.
+    /// Use tho status ID --json even if the receipt was lost. Do not retry.
+    /// Question --json writes one v1 receipt to stdout or one error to stderr.
     Run(submission::Run),
     /// Preview one eligible Sweep experiment or authorize that exact preview.
     ///
     /// Requires a current approved design, qualified evaluator, any required
     /// human review and the reviewed installation. The deadline starts at
-    /// preview. After review, use --grant-experiment SHA256 --detach.
+    /// preview. After review and separate permission, use --grant-experiment
+    /// SHA256 --detach. A question ID alone never grants execution.
     Experiment(submission::Experiment),
     /// Troubleshoot the user-local service.
     Daemon {
@@ -246,6 +250,8 @@ enum Command {
     /// preparation number. Controls, validation and raw evidence are private.
     /// Check attachments --sha256 against the preview manifest. Check
     /// evidence --sha256 against a separately saved experiment digest.
+    /// Add --json to that pinned evidence read for the verified result,
+    /// including a HOLD or rejection. No provider, collector or saved code runs.
     /// Qualification checks this installation and discards the preview.
     /// For a lost call, inspect DRAFT_ID and the attempts it names before
     /// considering tho account. A live call cannot be accounted for.
@@ -266,6 +272,9 @@ enum Command {
         /// Check evidence or the attachment manifest against a saved digest.
         #[arg(long,requires="view", value_parser=parse_digest)]
         sha256: Option<String>,
+        /// Print research JSON v1. Requires PROPOSAL_ID evidence --sha256 SHA256.
+        #[arg(long, requires = "sha256")]
+        json: bool,
     },
     /// Record a human accounting decision for one unsettled planning request.
     ///
@@ -318,7 +327,8 @@ enum Command {
     Status {
         #[arg(value_name = "OUT_OR_ID")]
         out: PathBuf,
-        /// Print a machine-readable snapshot.
+        /// Print a machine-readable snapshot. For a proposal ID, research JSON v1
+        /// reports progress, next action and the last comparison pin.
         #[arg(long)]
         json: bool,
     },
@@ -432,16 +442,35 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let cli = match Cli::try_parse_from(args) {
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+
+    let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
+        Err(error)
+            if !matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            if let Some(request) = research::Request::rejected(&args) {
+                return request.usage(&args, err);
+            }
+
+            return usage(&error, out, err);
+        }
         Err(error) => return usage(&error, out, err),
     };
 
     let attaching = matches!(cli.command, Command::Attach { .. });
+    let research = research::Request::parsed(&cli.command);
 
     match execute(cli.command, version, out, cancel, observing) {
         Ok(()) => EXIT_OK,
         Err(error) => {
+            if let Some(request) = research {
+                return request.failure(&error, &args, err);
+            }
+
             // An error can quote a damaged file, a path or a tool's output.
             let diagnostic = format!("tho: {}", displayed(&error.to_string()));
 
@@ -516,11 +545,21 @@ fn execute(
             Daemon::Serve => return Ok(service::serve(&version.render(), cancel)?),
         },
         Command::History {
+            id: Some(id),
+            view: Some(history::View::Evidence),
+            number: None,
+            before: None,
+            sha256: Some(pin),
+            json: true,
+        } if id.starts_with("proposal-") => history::result(&id, &pin)?,
+        Command::History { json: true, .. } => return Err(Error::HistoryUsage),
+        Command::History {
             id,
             view,
             number,
             before,
             sha256,
+            json: false,
         } => {
             use history::View::*;
             let draft = id.as_deref().is_some_and(|id| id.starts_with("draft-"));

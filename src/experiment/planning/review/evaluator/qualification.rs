@@ -39,6 +39,8 @@ pub(super) enum Failure {
     Blocked(#[from] Obstacle),
     #[error("Experiment on hold · {0}")]
     Experiment(&'static str),
+    #[error("Experiment on hold · a completed qualification is required first")]
+    QualificationRequired,
     #[error("qualification refused · {0}")]
     Refused(&'static str),
     #[error(

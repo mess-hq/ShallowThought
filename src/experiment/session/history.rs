@@ -112,6 +112,28 @@ pub(crate) fn accounting_id(text: &str) -> Result<String, &'static str> {
         .ok_or("expected the full unsettled proposal-, review-, round- or prepare- ID from tho history DRAFT_ID")
 }
 
+/// A machine result must identify one settled comparison. Never project a
+/// raw history view or substitute another entry when verification fails.
+pub(crate) fn result(id: &str, pin: &str) -> Result<String, Error> {
+    let home = service::home_path()?;
+
+    let missing = || {
+        planning::questions::Problem::refusal(
+            "evidence_not_found",
+            "home",
+            "No comparison here. Check the original ID and private home.",
+        )
+    };
+
+    let mut db = Drafts::new(home.clone())
+        .inspection()?
+        .ok_or_else(missing)?;
+    let tx = db.transaction()?;
+    let saved = History::for_question(&tx, &home, id)?;
+    let review = saved.review.ok_or_else(missing)?;
+    review.verified_result(&tx, pin)
+}
+
 pub(crate) fn inspect(
     id: Option<&str>,
     before: Option<&str>,

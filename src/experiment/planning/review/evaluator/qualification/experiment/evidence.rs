@@ -2,6 +2,7 @@
 //! report come from the same replay of observations, never a stored verdict.
 
 mod display;
+mod finding;
 mod replay;
 
 pub(super) use display::inspect;
@@ -77,6 +78,17 @@ impl Run {
                 || matches!(&self.disposal, Some(Disposal::Confirmed(c)) if c.confirmed(self.id())))
     }
 
+    pub(super) fn attempt_limit(&self) -> usize {
+        // In addition to the scans, reserve one build and at most one
+        // evaluator invocation per block.
+        self.grant.terms.order.len()
+            + if self.tested().poll_plan.is_some() {
+                3
+            } else {
+                2
+            }
+    }
+
     pub fn verify(&self, prior: &Option<String>, approval: &Option<String>) -> Result<()> {
         self.grant.verify()?;
         let terms = &self.grant.terms;
@@ -85,13 +97,7 @@ impl Run {
                 && terms.previous == *prior
                 && terms.reviewed == *approval
                 && self.admitted_us < terms.window_us()
-                && self.attempts.len()
-                    <= terms.order.len()
-                        + if self.tested().poll_plan.is_some() {
-                            3
-                        } else {
-                            2
-                        }
+                && self.attempts.len() <= self.attempt_limit()
                 && self
                     .disposal
                     .as_ref()

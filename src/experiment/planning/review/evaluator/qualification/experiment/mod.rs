@@ -8,6 +8,7 @@ mod job;
 mod journal;
 pub(in super::super) mod poll;
 mod preview;
+mod progress;
 mod protocol;
 mod tested;
 #[cfg(test)]
@@ -31,14 +32,15 @@ use evidence::Run;
 use journal::History;
 use tested::Tested;
 
-pub(in crate::experiment::planning) use client::{
-    Action as Next, Qualification, Readiness, Settlement, advance,
-};
+#[cfg(test)]
+pub(in super::super) use client::choose;
+pub(in crate::experiment::planning) use client::{Action as Next, Readiness, advance};
 pub(in crate::experiment::planning) use job::Job;
 pub(crate) use preview::Confirmation;
 #[cfg(test)]
 pub(in crate::experiment) use preview::Inspection;
 pub(in crate::experiment) use preview::Preview;
+pub(in crate::experiment::planning) use progress::{Comparison, Qualification, Settlement};
 
 impl Review {
     pub(in crate::experiment::planning) fn read_experiments(&mut self, db: &Connection) {
@@ -107,9 +109,10 @@ fn ensure(ok: bool, reason: &'static str) -> Result<()> {
 
 fn refusal(error: Failure) -> String {
     match error {
-        Failure::Experiment(_) | Failure::Blocked(_) | Failure::ReadOnlyJournal => {
-            error.to_string()
-        }
+        Failure::Experiment(_)
+        | Failure::QualificationRequired
+        | Failure::Blocked(_)
+        | Failure::ReadOnlyJournal => error.to_string(),
         _ => "Cannot verify the private journal, authority or setup. Preserve the evidence.".into(),
     }
 }

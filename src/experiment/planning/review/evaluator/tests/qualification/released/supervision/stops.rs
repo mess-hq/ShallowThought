@@ -227,6 +227,10 @@ fn refused_before_send_spends_the_attempt_but_only_a_real_guard_owes_disposal() 
             assert!(last.contains("phase refused before dispatch"), "{last}");
             assert_eq!(last.contains("late receipt"), !cancel);
             assert!(last.contains(if cancel { "Cancelled" } else { "Expired" }));
+            let result = questions::verified(lab);
+            let expected = if cancel { "cancelled" } else { "stopped" };
+            assert_eq!(result["execution"], expected);
+            assert_eq!(result["recommendation"], Value::Null);
             assert!(!last.contains("Verified observations") && !last.contains("HOLD"));
         }
     }

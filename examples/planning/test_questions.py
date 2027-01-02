@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 import question_investigation as investigation
+import question_caller as caller
 import review
 from accounting import block_selector, finish_orphan, held_call
 from client import worker
@@ -25,6 +26,15 @@ def invoke(lab, *args, cwd=None, code=0, env=None):
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25,
     )
     assert result.returncode == code, (args, result.returncode, result.stderr, result.stdout[:200])
+    if "--json" in args:
+        reply = caller.decode(code, result.stdout, result.stderr)
+        for marker in (*PRIVATE, str(lab.base), "PRIVATE_DIAGNOSTIC", "PRIVATE_INVALID_REPLY",
+                       "SECRET_PATH", "PRIVATE_CREDENTIAL"):
+            assert marker not in (result.stdout + result.stderr), marker
+        if reply["kind"] != "preview":
+            for marker in ("checks/expected", "baseline.csv", "B17", "C23", "method.md",
+                           "tree-failed-then-ok", "expected_sha256", "stdout", "stderr"):
+                assert marker not in (result.stdout + result.stderr), marker
     if code:
         assert result.stderr and not result.stdout, result
         return result.stderr
@@ -68,14 +78,12 @@ def worker_cli(lab, args, code=0, **settings):
     result = subprocess.run(
         worker(), cwd=lab.empty,
         env=dict(lab.env, THO_TEST_MODE="cli", THO_TEST_ARGS="tho " + " ".join(map(str, args)), **settings),
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == code, (result.returncode, result.stdout, result.stderr)
-    if code:
-        assert result.stderr
-        return result.stderr
-    assert not result.stderr, result.stderr
-    return json.loads(result.stdout.strip().splitlines()[-1])
+    # The Rust test executable prints a harness banner before entering cli::run.
+    stdout = result.stdout.removeprefix("\nrunning 1 test\n")
+    return caller.decode(code, stdout, result.stderr)
 
 
 class Questions(unittest.TestCase):
@@ -92,6 +100,57 @@ class Questions(unittest.TestCase):
         self.assertFalse(list(lab.login.glob("*.launch")))
         self.assertEqual((lab.calls(), lab.checks(), lab.logins()), ([], [], []))
         self.assertEqual(count(lab, "proposals"), 0)
+
+    def test_caller_stops_on_unfamiliar_contracts_and_ambiguous_delivery(self):
+        preview = plan(self.lab, self.path)
+        encoded = json.dumps(preview)
+        for change in [
+            dict(schema_version=2), dict(schema_version=True), dict(schema_version=None),
+            dict(kind="unexpected"), dict(action=dict(kind="execute", actor="caller", target="experiment")),
+            dict(action=dict(kind="human_decision", actor="caller", target="planning_grant")),
+            dict(action=dict(kind="preview", actor="caller", target="unrecognized")),
+        ]:
+            with self.assertRaises(ValueError):
+                caller.decode(0, json.dumps(preview | change), "")
+        for code, out, err in [(1, encoded, ""), (0, encoded, "unexpected"), (1, "", encoded), (-1, "", "")]:
+            with self.assertRaises(ValueError):
+                caller.decode(code, out, err)
+        self.no_launch()
+
+    def test_provider_failure_redacts_private_input_and_reply(self):
+        lab, path = self.lab, self.path
+        p = plan(lab, path)
+        request = p["request_id"]
+        lab.mode("malformed")
+        invoke(lab, *submit(path, request))
+        record = lab.settled(p["draft_id"])
+        self.assertIn("PRIVATE_INVALID_REPLY", json.dumps(record))
+        lab.stop()
+        before = lab.database.read_bytes()
+        stopped = status(lab, request, "stopped")
+        self.assertEqual((stopped["phase"], stopped["reason_code"]), ("failed", "planning_failed"))
+        self.assertEqual(stopped["providers"]["total"]["attempts"], 1)
+        self.assertEqual(stopped["providers"]["total"]["receipts"], 1)
+        self.assertIsNone(stopped["providers"]["total"]["estimated_cost_usd"])
+        invoke(lab, "experiment", request, "--json", code=1)
+        self.assertEqual(before, lab.database.read_bytes())
+        self.assertEqual(len(lab.calls()), 1)
+
+    def test_cancelled_provider_run_retains_its_spent_attempt(self):
+        lab, path = self.lab, self.path
+        p = plan(lab, path)
+        lab.mode("block-select")
+        invoke(lab, *submit(path, p["request_id"]))
+        lab.ready("gpt-6.2-sol")
+        client = lab.open(saved=p["draft_id"])
+        self.assertEqual(client.cancel(), p["request_id"])
+        client.close()
+        record = lab.settled(p["draft_id"])
+        self.assertEqual(record["stop"], "cancelled")
+        stopped = status(lab, p["request_id"], "stopped")
+        self.assertEqual((stopped["phase"], stopped["reason_code"]), ("cancelled", "provider_cancelled"))
+        self.assertEqual(stopped["providers"]["planning"]["remaining_calls"], 2)
+        self.assertEqual(len(lab.calls()), 1)
 
     def test_cross_process_review(self):
         lab, path = self.lab, self.path
@@ -118,7 +177,13 @@ class Questions(unittest.TestCase):
         self.assertEqual(first["eligible"][0]["text"], (path.parent / "notes/method.md").read_text())
         self.assertEqual(first["selection"]["inventory"], [first["eligible"][0]["source"]])
         invoke(lab, "run", path, "--request", request, "--detach", code=2)
-        invoke(lab, *submit(path, UNKNOWN), code=1)
+        missing = json.loads(invoke(lab, "run", path, "--request", request, "--detach", "--json", code=2))
+        self.assertEqual(missing["reason_code"], "planning_grant_required")
+        self.assertEqual(missing["action"], first["action"])
+        self.assertEqual(missing["request_id"], request)
+        self.assertEqual(first["action"]["actor"], "human")
+        unknown = json.loads(invoke(lab, *submit(path, UNKNOWN), code=1))
+        self.assertEqual(unknown["reason_code"], "request_not_found")
         invoke(lab, "experiment", request, code=1)
         self.no_launch()
 
@@ -126,7 +191,14 @@ class Questions(unittest.TestCase):
         receipt = json.loads(invoke(lab, *submit(path, request)))
         self.assertEqual((receipt["request_id"], receipt["draft_id"], receipt["state"]), (request, draft, "accepted"))
         lab.ready("gpt-6.2-sol")
-        status(lab, request, "accepted")
+        active = status(lab, receipt["request_id"], "accepted")
+        self.assertEqual((active["phase"], active["action"]["kind"]), ("active", "wait"))
+        self.assertEqual(active["providers"]["planning"]["remaining_calls"], 2)
+        self.assertEqual(active["providers"]["held"]["id"], request)
+        self.assertEqual(active["providers"]["held"]["attempts"], 1)
+        self.assertIsNone(active["providers"]["planning"]["remaining_ms"])
+        self.assertEqual(active["providers"]["total"]["receipts"], 0)
+        self.assertIsNone(active["providers"]["total"]["estimated_cost_usd"])
         shutil.rmtree(path.parent)
         (lab.login / "release").touch()
         record = lab.assessed(draft)
@@ -146,7 +218,14 @@ class Questions(unittest.TestCase):
             self.assertNotIn(marker, json.dumps(calls))
         lab.stop()
         before = lab.database.read_bytes()
-        self.assertIn("plan", status(lab, request, "unsupported")["next"])
+        done = status(lab, request, "unsupported")
+        self.assertIn("plan", done["next"])
+        self.assertEqual(done["reason_code"], "unsupported_plan")
+        self.assertEqual(done["plan_revision"], 1)
+        self.assertEqual(done["providers"]["planning"]["remaining_calls"], 0)
+        self.assertEqual(done["providers"]["total"]["receipts"], 3)
+        self.assertEqual(done["providers"]["total"]["input_tokens"], 3 * 23)
+        self.assertEqual(done["providers"]["total"]["output_tokens"], 3 * 11)
         self.assertIn("Do not substitute", invoke(lab, "experiment", request, code=1))
         manifest = json.loads(lab.history(request, "attachments", "--sha256", first["manifest_sha256"]))
         self.assertEqual(manifest["attachments"], first["attachments"])
@@ -192,7 +271,9 @@ class Questions(unittest.TestCase):
         self.assertEqual(p["planning_seconds"], 90)
 
         def reject():
-            self.assertIn("fresh preview", invoke(lab, *submit(path, p["request_id"]), code=1))
+            error = json.loads(invoke(lab, *submit(path, p["request_id"]), code=1))
+            self.assertIn("fresh preview", error["message"])
+            self.assertEqual(error["reason_code"], "stale_preview")
             self.no_launch()
 
         for file, old, new in [
@@ -267,7 +348,9 @@ class Questions(unittest.TestCase):
         self.assertEqual(record["stop"], "expired")
         self.assertEqual([a["completion"]["status"] for a in record["attempts"]], ["timeout"])
         self.assertEqual([c["role"] for c in lab.calls()], ["propose"])
-        status(lab, p["request_id"], "stopped")
+        stopped = status(lab, p["request_id"], "stopped")
+        self.assertEqual((stopped["phase"], stopped["reason_code"]), ("stopped", "deadline_expired"))
+        self.assertEqual(stopped["providers"]["planning"]["time_limit_ms"], 4000)
 
     def test_setup_and_v1(self):
         lab, path = self.lab, self.path
@@ -284,7 +367,9 @@ class Questions(unittest.TestCase):
         self.no_launch()
         invoke(lab, *submit(path, p["request_id"])[:-1])
         lab.settled(p["draft_id"])
-        status(lab, p["request_id"], "clarification")
+        waiting = status(lab, p["request_id"], "clarification")
+        self.assertEqual(waiting["phase"], "awaiting_clarification")
+        self.assertEqual(waiting["action"]["actor"], "human")
         self.assertIn("clarification", invoke(lab, "experiment", p["request_id"], code=1))
         self.assertEqual([c["role"] for c in lab.calls()], ["propose"])
 
@@ -320,6 +405,8 @@ class Questions(unittest.TestCase):
                 stdin=subprocess.DEVNULL, stdout=broken, stderr=subprocess.PIPE, text=True, timeout=20,
             )
         self.assertEqual(result.returncode, 1)
+        error = caller.decode(1, "", result.stderr)
+        self.assertEqual((error["reason_code"], error["request_id"]), ("receipt_output_failed", request))
         self.assertIn(f"tho status {request}", result.stderr)
         self.assertIn("Do not retry", result.stderr)
         lab.assessed(p["draft_id"])
@@ -332,9 +419,13 @@ class Questions(unittest.TestCase):
         request = p["request_id"]
         lab.mode("block-select")
         refused = worker_cli(lab, submit(path, request), code=1, THO_TEST_LOSE_REPLY="1")
-        self.assertIn(f"tho status {request}", refused)
+        self.assertIn(f"tho status {request}", refused["message"])
+        self.assertEqual(refused["phase"], "delivery_unknown")
+        self.assertEqual(refused["action"]["kind"], "reconcile")
         lab.ready("gpt-6.2-sol")
-        status(lab, request, "accepted")
+        resumed = caller.read(lab.binary, refused["request_id"], cwd=lab.empty, env=lab.env)
+        self.assertEqual(resumed["action"]["kind"], "wait")
+        self.assertEqual((count(lab, "proposals"), len(lab.calls())), (1, 1))
         (lab.login / "release").touch()
         lab.assessed(p["draft_id"])
         lab.stop()
@@ -349,83 +440,176 @@ class Questions(unittest.TestCase):
         p = plan(lab, path)
         request = p["request_id"]
         self.no_launch()
-        invoke(lab, *submit(path, request))
+        receipt = json.loads(invoke(lab, *submit(path, request)))
+        self.assertEqual((receipt["kind"], receipt["job_id"]), ("receipt", request))
+        investigation.example(p, request)
+        investigation.example(receipt, request)
+        # Save only what a CLI.2 caller could have retained. Reconnect
+        # after disconnect without any new field or in-memory offer.
+        legacy = dict(request_id=request, draft_id=p["draft_id"], revision=p["revision"],
+                      state="accepted", reason="The owner recorded the request.",
+                      next=f"tho status {request} --json", unsettled_id=None,
+                      experiment_id=None, evidence_sha256=None, synthetic=False)
+        self.assertEqual({key: receipt[key] for key in legacy}, legacy)
+        saved = lab.base / "receipt.json"
+        saved.write_text(json.dumps(legacy))
+        request = json.loads(saved.read_text())["request_id"]
         record = lab.assessed(p["draft_id"])
         lab.check_wire(record)
-        status(lab, request, "review_required")
+        restored = caller.read(lab.binary, request, cwd=lab.empty, env=lab.env)
+        self.assertEqual((restored["state"], restored["reason_code"]), ("review_required", "revision_required"))
+        self.assertEqual(restored["providers"]["planning"]["attempts"], 3)
         invoke(lab, "experiment", request, code=1)
         investigation.revise(lab, request, record)
         status(lab, request, "design_approval_required")
         invoke(lab, "experiment", request, code=1)
         client = lab.open(lab.empty, review=True, saved=request)
         client.commit(client.decision("approve"), "Plan v2 · approved")
-        status(lab, request, "evaluator_unavailable")
+        self.assertEqual(status(lab, request, "evaluator_unavailable")["reason_code"], "preparation_required")
         prep = investigation.assign(lab, client, request)
         self.assertEqual(len(lab.calls()), 6)
-        status(lab, request, "evaluator_unavailable")
-        investigation.step(lab, request, "qualify")
-        self.assertEqual(count(lab, "reservations"), 18)
-        self.assertEqual(count(lab, "experiment_events"), 0)
-        preview = ["experiment", request, "--json"]
+        self.assertEqual(status(lab, request, "evaluator_unavailable")["reason_code"], "qualification_required")
+        first = self.compare(request, prep)
+        last = self.compare(request, prep, previous=first)
+        self.assertNotEqual(first["qualification"], last["qualification"])
+        self.assertNotEqual(first["experiment"], last["experiment"])
+        self.assertNotEqual(first["grant"], last["grant"])
+        self.assertNotEqual(first["pin"], last["pin"])
+        self.assertEqual((count(lab, "proposals"), count(lab, "preparations"), count(lab, "simulations")), (1, 1, 2))
+        self.assertEqual([call["role"] for call in lab.calls()], [
+            "select", "propose", "methodology", "change", "methodology", "evaluator"
+        ])
+        self.assertFalse((lab.login / "forbidden").exists())
+        summaries = investigation.cold(lab, request, p, first, last)
+        self.check_retired_receipt(status(lab, request, "complete"))
+        approval = review.events(lab, request)[-1]["entry"]["decision"]
+        print(json.dumps(dict(request=request, draft=p["draft_id"], manifest=p["manifest_sha256"],
+                              review=approval["action"]["approve"]["assessment"]["review"], design=approval["id"],
+                              preparation=prep, calls=len(lab.calls()), results=summaries,
+                              receipts=[{k: r[k] for k in ("qualification", "review", "grant", "experiment", "pin")}
+                                        for r in (first, last)])))
+
+    def compare(self, request, prep, previous=None):
+        lab = self.lab
+        number = 2 if previous else 1
         options = {"THO_TEST_SWEEP": request}
+        if previous:
+            options["THO_TEST_SECOND_COMPARISON"] = "1"
+        preview = ["experiment", request, "--json"]
         query = ["status", request, "--json"]
-        self.assertEqual(worker_cli(lab, query, **options)["state"], "evaluator_review_required")
-        self.assertIn("review", worker_cli(lab, preview, code=1, **options))
+        authorize = [*preview, "--detach", "--grant-experiment"]
+        # Only the typed fixture can authorize qualification and review.
+        investigation.step(lab, request, "qualify")
+        self.assertEqual(count(lab, "reservations"), 18 * number)
+        self.assertEqual(count(lab, "experiment_events"), 2 * (number - 1))
+        before = lab.database.read_bytes()
+        pending = worker_cli(lab, query, **options)
+        self.assertEqual(pending["state"], "evaluator_review_required")
+        self.assertEqual(pending["action"], dict(kind="human_decision", actor="human", target="evaluator"))
+        self.assertEqual(pending["plan_revision"], 2)
+        self.assertEqual(pending["providers"]["total"]["attempts"], 6)
+        self.assertEqual(pending["providers"]["planning"]["attempts"], 3)
+        self.assertEqual(pending["providers"]["preparation_id"], prep)
+        self.assertEqual(pending["qualification"]["receipts"], 18)
+        self.assertEqual(pending["qualification"]["matched"], 17)
+        self.assertEqual(pending["qualification"]["trials"], 17)
+        self.assertEqual(pending["qualification"]["remaining_attempts"], 0)
+        self.assertTrue(pending["qualification"]["passed"])
+        self.assertEqual(worker_cli(lab, preview, code=1, **options)["reason_code"], "evaluator_review_required")
+        if previous:
+            self.assertEqual(pending["evidence_sha256"], previous["pin"])
+            self.assertEqual(pending["experiment_id"], previous["experiment"])
+            self.assertEqual(pending["comparison"]["qualification_id"], previous["qualification"])
+            self.assertTrue(pending["synthetic"] and pending["comparison"]["historical"])
+            self.assertNotEqual(pending["qualification_id"], previous["qualification"])
+            investigation.verified(lab, request, previous, True)
+        self.assertEqual(before, lab.database.read_bytes())
+
         investigation.step(lab, request, "accept")
-        self.assertEqual(count(lab, "experiment_events"), 1)
-        self.assertIn("synthetic", invoke(lab, *preview, env=dict(lab.env, **options), code=1))
+        expected = 2 * number - 1
+        self.assertEqual(count(lab, "experiment_events"), expected)
+        before = lab.database.read_bytes()
+        ready = worker_cli(lab, query, **options)
+        self.assertEqual(ready["state"], "experiment_grant_required")
+        self.assertEqual(ready["action"], dict(kind="preview", actor="caller", target="experiment"))
+        self.assertEqual(ready["qualification_id"], pending["qualification_id"])
+        # Test-only permission never reaches a release installation.
+        refused = json.loads(invoke(lab, *preview, env=dict(lab.env, **options), code=1))
+        self.assertEqual(refused["reason_code"], "synthetic_qualification")
+        self.assertIn("synthetic", refused["message"])
+        if previous:
+            self.assertEqual(ready["evidence_sha256"], previous["pin"])
+            self.assertEqual(ready["comparison"]["historical"], True)
+            error = worker_cli(lab, [*authorize, previous["grant"]], code=1, **options)
+            self.assertEqual(error["reason_code"], "stale_terms")
+        self.assertEqual(before, lab.database.read_bytes())
+        self.assertFalse((lab.home / "daemon.sock").exists())
+
         screen = worker_cli(lab, preview, **options)
         self.assertIn(prep, screen["details"])
         self.assertEqual(screen["budget_ms"], 90_000)
-
-        self.assertEqual(worker_cli(lab, query, **options)["state"], "experiment_grant_required")
-        invoke(lab, *preview, "--detach", code=2)
+        self.assertEqual(screen["qualification_id"], ready["qualification_id"])
+        self.assertEqual(screen["action"]["actor"], "human")
+        missing = json.loads(invoke(lab, *preview, "--detach", code=2))
+        self.assertEqual(missing["reason_code"], "experiment_grant_required")
         pin = screen["terms_sha256"]
-        authorize = [*preview, "--detach", "--grant-experiment"]
         invoke(lab, *authorize, pin, env=dict(lab.env, **options), code=1)
-        self.assertIn("unknown experiment", worker_cli(lab, [*authorize, "0" * 64], code=1, **options))
-        self.assertIn("expired", worker_cli(lab, [*authorize, pin], code=1, THO_TEST_EXPIRED="1", **options))
-        self.assertIn("preview changed", worker_cli(lab, [*authorize, pin], code=1, THO_TEST_DRIFT="1", **options))
-        self.assertEqual(count(lab, "experiment_events"), 1)
+        for label, grant, settings in [
+            ("unknown_terms", "0" * 64, {}),
+            ("expired_terms", pin, {"THO_TEST_EXPIRED": "1"}),
+            ("stale_terms", pin, {"THO_TEST_DRIFT": "1"}),
+        ]:
+            refused = worker_cli(lab, [*authorize, grant], code=1, **settings, **options)
+            self.assertEqual(refused["reason_code"], label)
+        self.assertEqual(count(lab, "experiment_events"), expected)
         self.assertFalse((lab.home / "daemon.sock").exists())
         fresh = worker_cli(lab, preview, **options)
         self.assertNotEqual(fresh["terms_sha256"], pin)
         refused = worker_cli(lab, [*authorize, fresh["terms_sha256"]], code=1, THO_TEST_OWNER_DRIFT="1", **options)
-        self.assertIn("simulated claim refused", refused)
+        self.assertEqual(refused["reason_code"], "request_refused")
+        self.assertNotIn("simulated claim refused", refused["message"])
         lab.stop()
-        self.assertEqual(count(lab, "experiment_events"), 1)
+        self.assertEqual(count(lab, "experiment_events"), expected)
+        # Fresh approval is supplied explicitly only at this test boundary.
         screen = worker_cli(lab, preview, **options)
         pin = screen["terms_sha256"]
+        release = lab.home / "release-comparison"
+        release.unlink(missing_ok=True)
         try:
             accepted = worker_cli(lab, [*authorize, pin], **options)
             self.assertEqual(accepted["state"], "accepted")
             self.assertTrue(accepted["synthetic"] and screen["synthetic"])
             self.assertEqual(accepted["experiment_id"], screen["experiment_id"])
-            investigation.experiment(lab, screen, prep)
-            status(lab, request, "experiment_running")
-            worker_cli(lab, [*authorize, pin], code=1, **options)
+            self.assertEqual(accepted["qualification_id"], screen["qualification_id"])
+            provisional = investigation.experiment(lab, screen, prep)
+            investigation.failed(lab, request, provisional, "evidence_unsettled")
+            for _ in range(2):
+                active = status(lab, accepted["request_id"], "experiment_running")
+                self.assertEqual(active["job_id"], accepted["job_id"])
+                self.assertEqual(active["comparison"]["progress"]["attempts"], 0)
+                self.assertIsNone(active["evidence_sha256"])
+            self.assertEqual(worker_cli(lab, [*authorize, pin], code=1, **options)["reason_code"],
+                             "experiment_running")
         finally:
-            (lab.home / "release-comparison").touch()
-            until(lambda: not count_active(lab))
+            release.touch()
+            until(lambda: not count_active(lab), timeout=120)
         lab.stop()
-        digest, qualification = investigation.experiment(lab, screen, prep, committed=True)
-        done = status(lab, request, "complete")
-        self.assertTrue(done["synthetic"])
-        self.assertEqual(done["evidence_sha256"], digest)
+        record = investigation.experiment(lab, screen, prep, committed=True)
+        before = lab.database.read_bytes()
+        for _ in range(2):
+            done = status(lab, request, "complete")
+            self.assertTrue(done["synthetic"])
+            self.assertEqual(done["action"]["kind"], "verify")
+            self.assertEqual(done["evidence_sha256"], record["pin"])
+            self.assertEqual(done["qualification_id"], record["qualification"])
+            self.assertFalse(done["comparison"]["historical"])
+        self.assertEqual(worker_cli(lab, preview, code=1, **options)["reason_code"], "comparison_complete")
         worker_cli(lab, [*authorize, pin], code=1, **options)
-        self.assertEqual(count(lab, "experiment_events"), 2)
-        self.assertEqual((count(lab, "proposals"), count(lab, "preparations"), count(lab, "simulations")), (1, 1, 1))
-        self.assertEqual([call["role"] for call in lab.calls()], [
-            "select", "propose", "methodology", "change", "methodology", "evaluator"
-        ])
-        self.assertFalse((lab.login / "forbidden").exists())
-        investigation.cold(lab, request, p, digest)
-        self.check_retired_receipt(done)
-        approval = review.events(lab, request)[-1]["entry"]["decision"]
-        print(json.dumps(dict(request=request, draft=p["draft_id"], manifest=p["manifest_sha256"],
-                              review=approval["action"]["approve"]["assessment"]["review"], design=approval["id"],
-                              preparation=prep, qualification=qualification, experiment=done["experiment_id"],
-                              grant=pin, evidence=digest, synthetic=True)))
+        self.assertEqual(count(lab, "experiment_events"), 2 * number)
+        self.assertEqual(len(lab.calls()), 6)
+        self.assertEqual(before, lab.database.read_bytes())
+        self.assertFalse((lab.home / "daemon.sock").exists())
+        return record
 
     def check_retired_receipt(self, done):
         request = done["request_id"]
@@ -462,7 +646,17 @@ class Questions(unittest.TestCase):
             owner.wait(timeout=10)
         finish_orphan(lab)
         before = lab.database.read_bytes()
-        self.assertEqual(status(lab, request, "unresolved")["unsettled_id"], request)
+        for _ in range(2):
+            hold = caller.read(lab.binary, request, cwd=lab.empty, env=lab.env)
+            self.assertEqual((hold["state"], hold["unsettled_id"]), ("unresolved", request))
+            self.assertEqual((hold["phase"], hold["action"]["kind"]), ("delivery_unknown", "reconcile"))
+            self.assertEqual(hold["action"]["actor"], "human")
+            calls = hold["providers"]["total"]
+            self.assertEqual((calls["attempts"], calls["receipts"]), (1, 0))
+            self.assertEqual(hold["providers"]["held"]["remaining_calls"], 2)
+            self.assertIsNone(calls["estimated_cost_usd"])
+            self.assertIsNone(calls["input_tokens"])
+            self.assertNotIn("recommendation", caller.explain(hold))
         self.assertEqual(lab.database.read_bytes(), before)
         self.assertEqual(lab.daemon("start").returncode, 0)
         held_call(lab, p["draft_id"])

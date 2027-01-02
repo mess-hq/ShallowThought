@@ -27,10 +27,16 @@ struct Input<'a> {
     observations: &'a [Row],
 }
 
+pub(in super::super) enum Decision {
+    Confirm(u8),
+    Hold,
+    Reject,
+}
+
 #[derive(Default)]
 pub(in super::super) struct Progress {
     rows: Vec<Row>,
-    accepted: Vec<(u8, paired::Scores)>,
+    accepted: Vec<(u8, paired::Scores, Answers)>,
 }
 
 impl Progress {
@@ -149,8 +155,9 @@ impl Progress {
         let cap = setup.caps().map_err(|_| mismatch)?[self.accepted.len()];
         let answers = corroborate(&score, output).ok_or(mismatch)?;
         let finished = !self.accepted.is_empty() || matches!(score.category, "P" | "inconclusive");
-        self.accepted.push((cap, score));
-        Ok(finished.then_some(answers))
+        let result = finished.then(|| answers.clone());
+        self.accepted.push((cap, score, answers));
+        Ok(result)
     }
 
     pub(in super::super) fn describe(&self, setup: &Setup, lines: &mut Vec<String>) -> Result<()> {
@@ -172,7 +179,7 @@ impl Progress {
         let predictions = setup.predictions();
         let mut checked = Vec::new();
 
-        for (index, (cap, score)) in self.accepted.iter().enumerate() {
+        for (index, (cap, score, _)) in self.accepted.iter().enumerate() {
             lines.push(format!(
                 "cap-{cap} · {} · P/L/B {:?} · median CPU saved (µs), wall ratio · all {}, {} · stock first {}, {} · cap first {}, {}",
                 score.category,score.counts,score.all.saved_us[1],score.all.wall_ratio[1],
@@ -195,22 +202,48 @@ impl Progress {
                 lines.push("Decisive miss · the first block selected the other cap within the same grant, regardless of survivors.".into());
             }
         }
-
-        lines.push(self.decision());
     }
 
-    fn decision(&self) -> String {
+    pub(in super::super) fn decision(&self) -> Option<Decision> {
         match self.accepted.last() {
-            Some((cap, score)) if score.category == "P" => {
-                format!("Pass · independently confirm {cap} µs before any adoption.")
-            }
-            Some((_, score)) if score.category == "inconclusive" => {
-                "HOLD · inconclusive block. No prediction tested by this block.".into()
-            }
-            Some(_) if self.accepted.len() == 2 => "Two misses · keep stock 50 µs for now.".into(),
-            _ => "HOLD · no complete decision.".into(),
+            Some((cap, score, _)) if score.category == "P" => Some(Decision::Confirm(*cap)),
+            Some((_, score, _)) if score.category == "inconclusive" => Some(Decision::Hold),
+            Some(_) if self.accepted.len() == 2 => Some(Decision::Reject),
+            _ => None,
         }
     }
+
+    pub(in super::super) fn blocks(&self) -> Vec<serde_json::Value> {
+        use serde_json::json;
+        self.accepted
+            .iter()
+            .zip(self.rows.as_chunks::<SCANS>().0)
+            .map(|((cap, score, answers), rows)| {
+                let observations = rows.iter().enumerate().map(|(i, r)| json!({
+                "id": r.id, "warm_up": i < 2, "poll_us": r.poll, "allocated_bytes": r.bytes,
+                "user_us": r.user, "system_us": r.system, "wall_us": r.wall,
+            })).collect::<Vec<_>>();
+                json!({
+                    "cap_us": cap, "observations": observations,
+                    "pairs": score.counts.iter().sum::<usize>(), "category": score.category,
+                    "medians": {
+                        "all": median(&score.all),
+                        "stock_first": median(&score.stock_first),
+                        "cap_first": median(&score.variant_first),
+                    },
+                    "evaluator_judgments": answers,
+                })
+            })
+            .collect()
+    }
+}
+
+fn median(summary: &paired::Summary) -> serde_json::Value {
+    serde_json::json!({
+        "cpu_saved_us": summary.saved_us[1],
+        "wall_ratio": summary.wall_ratio[1],
+        "category": summary.label,
+    })
 }
 
 fn corroborate(score: &paired::Scores, output: &[u8]) -> Option<Answers> {
@@ -316,7 +349,7 @@ mod tests {
             let verdict = progress
                 .accept(&setup, &serde_json::to_vec(&output).unwrap())
                 .unwrap();
-            let [(selected, scores)] = progress.accepted.as_slice() else {
+            let [(selected, scores, _)] = progress.accepted.as_slice() else {
                 panic!()
             };
             assert_eq!(*selected, cap);

@@ -101,12 +101,22 @@ tho status "$REQUEST_ID" --json
 tho history "$REQUEST_ID" attachments --sha256 "$MANIFEST_SHA256"
 ```
 
-Read `state`, `reason` and `next` for the current step. A stale request
-needs a fresh preview. Leave unresolved calls on hold for human review.
-Only an eligible approved design with a qualified evaluator can reach
-`tho experiment "$REQUEST_ID" --json`. That preview starts no experiment.
-See the [JSON contract and recovery steps](docs/questions.md#submit-a-question-file)
-and [separate experiment grant](docs/questions.md#supervise-one-comparison).
+Check `schema_version` (1), `kind`, `phase`, `reason_code` and `action`.
+Leave unresolved calls on hold for human review. Only an eligible approved
+design with a qualified evaluator can reach a
+[separate experiment preview and grant](docs/questions.md#supervise-one-comparison).
+Save each settled comparison's `evidence_sha256` alongside its request ID.
+You can check that exact comparison offline, even after requalification.
+
+```sh
+tho history "$REQUEST_ID" evidence --sha256 "$EVIDENCE_SHA256" --json
+```
+
+A verified HOLD means keep the baseline. A verification failure exits 1
+without a recommendation. See the [research JSON contract](docs/questions.md#json-and-recovery),
+[redacted examples](examples/planning/question_examples.json) and
+[read-only caller](examples/planning/question_caller.py). Campaigns continue
+to use `tho verify BUNDLE --json`.
 
 ### From the desktop
 

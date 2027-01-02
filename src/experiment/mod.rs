@@ -85,6 +85,8 @@ pub enum Error {
     DeadlineExpired,
     #[error("{0}")]
     PlanningReceiptUnconfirmed(&'static str),
+    #[error(transparent)]
+    Question(#[from] questions::Problem),
     #[error("This draft changed elsewhere. Copy your edit before reopening the saved question.")]
     DraftConflict,
     #[error(

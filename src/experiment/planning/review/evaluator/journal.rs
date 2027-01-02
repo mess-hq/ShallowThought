@@ -265,6 +265,28 @@ pub(in crate::experiment::planning::review) struct Preparations {
 }
 
 impl Preparations {
+    pub(in super::super) fn count_calls(&self, progress: &mut super::super::progress::Providers) {
+        for record in &self.list {
+            progress.preparation_id = Some(record.inputs.id.clone());
+            let attempts = record.attempt.iter().chain(record.second());
+
+            if record.held() {
+                let both = record.inputs.stage() == Some(super::generated::Stage::Both);
+                progress.held = Some(super::super::progress::Job::new(
+                    &record.inputs.id,
+                    record.deadline_ms,
+                    1 + usize::from(both),
+                    attempts.clone().count(),
+                    attempts.clone().filter(|a| a.completion.is_some()).count(),
+                ));
+            }
+
+            for attempt in attempts {
+                progress.total.add(attempt.completion.as_ref());
+            }
+        }
+    }
+
     pub fn read(db: &Connection, review: &Review) -> Self {
         let mut saved = Self::default();
 

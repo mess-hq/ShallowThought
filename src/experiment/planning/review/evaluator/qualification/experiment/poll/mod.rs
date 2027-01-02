@@ -15,7 +15,7 @@ use super::*;
 use crate::experiment::{execution::valid_hash, investigation::selection, process::ChildUsage};
 
 pub(super) use collect::Images;
-pub(super) use score::Progress;
+pub(super) use score::{Decision, Progress};
 
 pub(super) const PURPOSE: &str = "sweep-poll-blocks-v1";
 pub(super) const PREFIX: &str = "experiment-poll-";

@@ -14,6 +14,27 @@ fn blocked_previews(home: &std::path::Path, review: &Review) -> [String; 2] {
 }
 
 #[test]
+fn a_comparison_settled_after_lookup_cannot_invite_another_preview() {
+    let (home, lock) = reviewed();
+    let lab = &home.lab;
+    let eligible = lab.read();
+    let grant = grant(&home).unwrap();
+    let job = claim_experiment(&lock, grant.clone()).unwrap();
+    let mut guard = Guard {
+        clock: Some(job.clock()),
+        id: grant.id().into(),
+        ..Default::default()
+    };
+    job.execute(&Scans::default(), &mut guard).unwrap();
+    let before = lab.saved();
+    let preview =
+        experiment::Preview::freeze(&lab.home, &eligible, setup(), &home.signals).unwrap();
+    assert!(experiment::choose(&lab.home, preview, None, &home.signals).is_err());
+    assert!(!lab.db().table_exists(None, "experiment_previews").unwrap());
+    assert_eq!(lab.saved(), before);
+}
+
+#[test]
 fn a_competing_draft_can_identify_the_holder_without_a_grant() {
     let (earlier, first) = reviewed();
     let competing = earlier.lab.read();

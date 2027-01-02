@@ -30,9 +30,7 @@ impl Tested {
             "only the reviewed Sweep #92 comparison is supported",
         )?;
         let preparation = &record.inputs.id;
-        let id = storage::latest(db, preparation)?.ok_or(Failure::Experiment(
-            "a completed qualification is required first",
-        ))?;
+        let id = storage::latest(db, preparation)?.ok_or(Failure::QualificationRequired)?;
         let (tested, current) = Self::read(db, review, preparation, &id)?;
         // Offline replay can explain a simulation. It can never qualify
         // an installation for a new release preview or human acceptance.

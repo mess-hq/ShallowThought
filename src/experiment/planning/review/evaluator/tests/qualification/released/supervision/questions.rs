@@ -69,7 +69,10 @@ impl Active {
             |_| Ok(selection()),
         ) {
             Ok(job) => Arc::new(job),
-            Err(_) => return Some(Err(invalid("simulated claim refused"))),
+            Err(Failure::Experiment("stale experiment preview")) => {
+                return Some(Err(invalid("simulated claim refused")));
+            }
+            Err(error) => panic!("unexpected simulated refusal: {error}"),
         };
 
         let release = lock.dir().join("release-comparison");
@@ -81,18 +84,40 @@ impl Active {
     }
 }
 
+pub(super) fn verified(lab: &Lab) -> Value {
+    let db = lab.db();
+    let query = "SELECT sha256 FROM experiment_head WHERE singleton=1 AND active IS NULL";
+    let pin: String = db.query_row(query, [], |row| row.get(0)).unwrap();
+    let result = lab.read().verified_result(&db, &pin).unwrap();
+    serde_json::from_str(&result).unwrap()
+}
+
 fn simulate(release: &Path, job: &experiment::Job, id: String) {
     let start = Instant::now();
 
     while !release.exists() {
-        assert!(start.elapsed() < Duration::from_secs(30));
+        assert!(start.elapsed() < Duration::from_secs(120));
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let scans = Scans::default();
+    // Distinguishable measurements catch a reader that substitutes the
+    // latest comparison when asked for an older pin on this same plan.
+    let adjusted = env::var_os("THO_TEST_SECOND_COMPARISON").is_some();
+
+    let change = |_: usize, reply: &mut Value| {
+        if adjusted && reply["observation"]["tool"] == "sweep" {
+            reply["observation"]["user_us"] = json!(28);
+        }
+    };
+
+    let scans = Scans {
+        change: Some(&change),
+        ..Default::default()
+    };
     let mut guard = Guard {
         clock: Some(job.clock()),
         id,
+        adjusted,
         ..Default::default()
     };
     job.execute(&scans, &mut guard).unwrap();
@@ -136,6 +161,12 @@ fn settled_comparison() -> (Home, Arc<HomeLock>, Value) {
     let receipt = check_blocked_status(&lab.home, &lab.proposal, "complete");
     assert_eq!(receipt["experiment_id"], consent.id());
     assert_eq!(receipt["synthetic"], true);
+    assert_eq!(receipt["comparison"]["historical"], false);
+    assert_eq!(
+        receipt["comparison"]["qualification_id"],
+        receipt["qualification_id"]
+    );
+    assert_eq!(receipt["action"]["kind"], "verify");
     assert!(receipt["evidence_sha256"].is_string());
     (home, lock, receipt)
 }
@@ -170,6 +201,9 @@ fn requalification_preserves_the_settled_comparison_even_after_owner_loss() {
     let job = claim(&home, &lock, &consent).unwrap();
     let active = check_retained(lab, &receipt, "accepted");
     assert!(active["reason"].as_str().unwrap().contains("qualification"));
+    assert_eq!(active["qualification_id"], consent.id());
+    assert_eq!(active["comparison"]["historical"], true);
+    assert_eq!(active["action"]["kind"], "wait");
     drop(job);
     drop(lock);
     let held = check_retained(lab, &receipt, "unresolved");
@@ -179,11 +213,87 @@ fn requalification_preserves_the_settled_comparison_even_after_owner_loss() {
 }
 
 #[test]
+fn successful_requalification_requires_fresh_review_on_the_same_proposal() {
+    let (home, lock, receipt) = settled_comparison();
+    let lab = &home.lab;
+    check_retained(lab, &receipt, "complete");
+    let q2 = qualify(&home, &lock, false);
+    assert!(grant(&home).is_err());
+    let pending = check_retained(lab, &receipt, "evaluator_review_required");
+    assert_eq!(pending["qualification_id"], q2);
+    assert_eq!(pending["action"]["actor"], "human");
+    assert_eq!(pending["comparison"]["historical"], true);
+    assert_eq!(
+        pending["comparison"]["qualification_id"],
+        receipt["qualification_id"]
+    );
+    Inspection::open(&lab.home, &lab.read())
+        .unwrap()
+        .accept(&lab.home)
+        .unwrap();
+    let next = crate::experiment::planning::questions::check_status(
+        &lab.home,
+        &lab.proposal,
+        "experiment_grant_required",
+        true,
+    );
+    assert_eq!(next["experiment_id"], receipt["experiment_id"]);
+    assert_eq!(next["evidence_sha256"], receipt["evidence_sha256"]);
+    assert_eq!(next["action"]["kind"], "preview");
+    assert_eq!(next["qualification_id"], q2);
+    assert!(!lab.db().table_exists(None, "experiment_previews").unwrap());
+    let consent = grant(&home).unwrap();
+    assert_ne!(consent.id(), receipt["experiment_id"]);
+    let job = claim_experiment(&lock, consent.clone()).unwrap();
+    let mut guard = Guard {
+        clock: Some(job.clock()),
+        id: consent.id().into(),
+        ..Default::default()
+    };
+    let scans = Scans::default();
+    job.execute(&scans, &mut guard).unwrap();
+    assert_eq!((scans.calls.get(), guard.calls, guard.closes), (4, 2, 1));
+    assert!(claim_experiment(&lock, consent.clone()).is_err());
+    drop(lock);
+    let second = check_blocked_status(&lab.home, &lab.proposal, "complete");
+    assert_eq!(second["experiment_id"], consent.id());
+    assert_eq!(second["comparison"]["qualification_id"], q2);
+    assert_eq!(second["comparison"]["historical"], false);
+    assert_ne!(second["evidence_sha256"], receipt["evidence_sha256"]);
+    for saved in [receipt, second] {
+        let pin = saved["evidence_sha256"].as_str().unwrap();
+        let report = lab.read().verify_experiment(&lab.home, pin);
+        assert!(report.contains(saved["experiment_id"].as_str().unwrap()));
+        assert!(report.contains("Verified observations"));
+    }
+}
+
+#[test]
+fn a_failed_requalification_or_withdrawal_never_falls_back_to_the_first_pass() {
+    let (home, lock, receipt) = settled_comparison();
+    let lab = &home.lab;
+    let failed = qualify(&home, &lock, true);
+    let report = check_retained(lab, &receipt, "evaluator_unavailable");
+    assert_eq!(report["qualification_id"], failed);
+    assert_eq!(report["reason_code"], "qualification_failed");
+    assert_eq!(report["comparison"]["historical"], true);
+    assert!(grant(&home).is_err());
+    lab.decide(Choice::Withdraw);
+    check_retained(lab, &receipt, "design_approval_required");
+    lab.decide(Choice::Approve);
+    check_retained(lab, &receipt, "evaluator_unavailable");
+    assert!(grant(&home).is_err());
+}
+
+#[test]
 fn a_later_review_call_preserves_the_comparison_but_controls_the_next_step() {
     let (home, lock, receipt) = settled_comparison();
     let lab = &home.lab;
     let call = lab.admit(lab.preview(Role::Ask, "Why?").unwrap()).unwrap();
     let active = check_retained(lab, &receipt, "accepted");
+    assert_eq!(active["job_id"], call.id);
+    assert_eq!(active["providers"]["held"]["remaining_calls"], 0);
+    assert_eq!(active["action"]["kind"], "wait");
     assert_eq!(
         active["next"],
         format!("tho status {} --json", lab.proposal)
@@ -202,12 +312,9 @@ fn a_later_review_call_preserves_the_comparison_but_controls_the_next_step() {
     let damaged = check_blocked_status(&lab.home, &lab.proposal, "unresolved");
     assert_eq!(damaged["unsettled_id"], call.id);
     assert!(damaged["experiment_id"].is_null() && damaged["evidence_sha256"].is_null());
-    assert!(
-        damaged["reason"]
-            .as_str()
-            .unwrap()
-            .contains("Cannot verify")
-    );
+    let reason = damaged["reason"].as_str().unwrap();
+    assert!(reason.contains("Cannot verify"));
+    assert_eq!(damaged["history_problem"], "history_unverified");
 }
 
 #[test]

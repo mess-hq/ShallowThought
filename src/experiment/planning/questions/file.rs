@@ -33,8 +33,9 @@ pub(crate) fn plan(path: &Path, json: bool) -> Result<String, Error> {
     let Ok(launches) = Launches::prepare(&home, &draft.id, Need::Both) else {
         // Without the resolved login directories we cannot safely open
         // attachments. Do not issue an ID that could acquire recipients later.
-        return render(
-            &json!({
+        return Step::new("setup_required", "agents_unavailable", Action::Decide("setup")).render(
+            "preview",
+            json!({
                 "state": "setup_required", "request_id": null,
                 "draft_id": draft.id, "revision": draft.revision,
                 "brief": draft.brief.definition()?,
@@ -77,8 +78,9 @@ fn disclose(offer: &Offer, sha: &str, json: bool) -> Result<String, Error> {
     let snapshot = i.attachments.as_ref();
     let selection = (!preview.excerpts.is_empty())
         .then(|| Request::new(Role::Select, &i.brief, &i.inventory, &[]));
-    render(
-        &json!({
+    Step::new("awaiting_approval", "planning_grant_required", Action::Decide("planning_grant")).render(
+        "preview",
+        json!({
             "state": "preview", "request_id": i.id,
             "draft_id": i.draft_id, "revision": i.revision,
             "terms_sha256": sha, "brief": i.brief,
@@ -121,24 +123,17 @@ fn remember(home: &Path, i: &Inputs, sha: &str) -> Result<(), Error> {
 
 pub(super) fn reopen(home: &Path, path: &Path, id: &str) -> Result<Submission, Error> {
     let drafts = Drafts::new(home.to_owned());
-    let mut db = drafts.inspection()?.ok_or_else(stale)?;
+    let mut db = drafts.inspection()?.ok_or_else(Problem::missing)?;
     let tx = db.transaction()?;
     let Some(pending) = pending(&tx, id)? else {
-        if journal::exists(&tx)?
-            && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?)",
-                [id],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            return Err(invalid(&format!(
-                "already admitted. Check tho status {id} --json. Do not retry"
-            )));
+        if admitted(&tx, id)? {
+            return Err(Problem::report(
+                Step::new("accepted", "already_admitted", Action::Inspect("status")),
+                format!("already admitted. Check tho status {id} --json. Do not retry"),
+            ));
         }
 
-        return Err(invalid(
-            "no such preview in this private home. Check the ID and home before any new grant",
-        ));
+        return Err(Problem::missing());
     };
     let draft = drafts::read(&tx, &pending.draft)?.ok_or_else(stale)?;
 
@@ -167,6 +162,15 @@ pub(super) fn reopen(home: &Path, path: &Path, id: &str) -> Result<Submission, E
     let mut job = preview.grant()?;
     job.reviewed_sha256 = Some(pending.sha256);
     Ok(job)
+}
+
+pub(super) fn admitted(db: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(journal::exists(db)?
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )?)
 }
 
 pub(super) fn pending(db: &Connection, id: &str) -> Result<Option<Pending>, Error> {
@@ -248,26 +252,23 @@ fn terms(inputs: &Inputs, standing: &Standing) -> Result<String, Error> {
 }
 
 fn stale() -> Error {
-    invalid(
+    Problem::refusal(
+        "stale_preview",
+        "status",
         "unknown request or changed question, files, revision or settings. Check the ID and request a fresh preview",
     )
 }
 
 pub(super) fn dispatch(job: Task, id: &str, cancel: &AtomicBool) -> Result<(), Error> {
     match service::plan(job, cancel) {
-        Err(Error::PlanningReceiptUnconfirmed(_)) => Err(invalid(&format!(
-            "receipt unconfirmed. Check tho status {id} --json in this home. Do not retry"
-        ))),
+        Err(Error::PlanningReceiptUnconfirmed(_)) => Err(Problem::report(
+            Step::new(
+                "delivery_unknown",
+                "receipt_unconfirmed",
+                Action::Reconcile("status"),
+            ),
+            format!("receipt unconfirmed. Check tho status {id} --json in this home. Do not retry"),
+        )),
         other => other,
-    }
-}
-
-pub(super) fn render(value: &serde_json::Value, json: bool) -> Result<String, Error> {
-    if json {
-        Ok(serde_json::to_string(value)?)
-    } else {
-        Ok(crate::experiment::escape::displayed(
-            &serde_json::to_string_pretty(value)?,
-        ))
     }
 }

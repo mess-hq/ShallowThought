@@ -78,16 +78,20 @@ impl History {
         }
     }
 
-    pub fn last_run(&self, proposal: &str) -> Option<(&Run, &str)> {
-        for (link, sha) in self.links.iter().rev() {
-            if let Entry::Experiment(run) = &link.entry
-                && run.tested().basis.source.proposal == proposal
-            {
-                return Some((run, sha));
-            }
-        }
-
-        None
+    /// Only experiment entries can supply a comparison pin. Review
+    /// digests share the chain but never identify measurements.
+    pub fn runs<'a>(
+        &'a self,
+        proposal: &'a str,
+    ) -> impl DoubleEndedIterator<Item = (&'a Run, &'a str)> {
+        self.links
+            .iter()
+            .filter_map(move |(link, sha)| match &link.entry {
+                Entry::Experiment(run) if run.tested().basis.source.proposal == proposal => {
+                    Some((run.as_ref(), sha.as_str()))
+                }
+                _ => None,
+            })
     }
 
     pub fn read(db: &Connection) -> Result<Self> {

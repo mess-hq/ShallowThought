@@ -12,6 +12,7 @@ pub(in crate::experiment) mod evaluator;
 mod journal;
 mod method;
 pub(in crate::experiment) mod perspectives;
+pub(super) mod progress;
 mod render;
 mod standing;
 mod turns;
