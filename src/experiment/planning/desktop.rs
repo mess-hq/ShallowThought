@@ -258,7 +258,7 @@ impl History {
 
         Ok(Reading {
             id: i.id.clone(),
-            follow_up: follow_up.map(str::to_owned),
+            follow_up: follow_up.and_then(visible_follow_up).map(str::to_owned),
             question: question.question().into(),
             phase,
             detail,
@@ -346,6 +346,12 @@ impl<V> Completion<V> {
             None
         }
     }
+}
+
+// Even an unreadable bookmark holds the plan. Only a well-formed ID may
+// be displayed or identified as belonging to a different request.
+pub(super) fn visible_follow_up(id: &str) -> Option<&str> {
+    (id.starts_with("review-") && super::request_id(id)).then_some(id)
 }
 
 pub(super) fn charges(observation: Option<&Observation>) -> String {

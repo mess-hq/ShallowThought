@@ -553,6 +553,7 @@ if __name__ == "__main__":
     plan_races.unconfirmed()
     plan_races.historical()
     plan_races.damaged_draft()
+    plan_races.missing_review_table()
     plan_races.unavailable_revision()
     owner_loss("methodology")
     owner_loss("change")

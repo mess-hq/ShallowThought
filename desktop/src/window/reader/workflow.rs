@@ -21,7 +21,7 @@ pub(super) struct Form {
     pub intent: Intent,
     pub scroll: ScrollHandle,
     pub offer: Option<ReviewDisclosure>,
-    pub error: Option<&'static str>,
+    pub error: Option<String>,
     pub expanded: bool,
     dirty: bool,
 }
@@ -234,7 +234,7 @@ impl Investigation {
                 } else if let Some(form) = form {
                     match result {
                         Ok(offer) => form.offer = Some(offer),
-                        Err(reason) => form.error = Some(reason),
+                        Err(reason) => form.error = Some(reason.into()),
                     }
                 }
 
@@ -335,7 +335,7 @@ impl Investigation {
         self.review.invalidate();
         let submitted = std::mem::take(&mut self.review.submitting);
 
-        if page.notice.is_some()
+        if let Some(notice) = &page.notice
             && self
                 .review
                 .form
@@ -348,9 +348,10 @@ impl Investigation {
 
             if let Some(f) = &mut self.review.form {
                 f.offer = None;
-                f.error = Some(
-                    "Request refused or changed. Check the terms again. If the plan changed, copy your note and cancel to reload.",
-                );
+                f.error = Some(match f.intent {
+                    Intent::Change(..) => format!("{notice} Copy your note before cancelling."),
+                    _ => notice.clone(),
+                });
             }
 
             self.closing = false;

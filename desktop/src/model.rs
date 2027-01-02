@@ -126,12 +126,20 @@ impl Client {
                 let result = desktop.send_review(&id, &AtomicBool::new(false));
                 let mut page = Page::current(desktop, None, Selection::Latest);
 
-                if result.is_err()
-                    && page.reading.as_ref().is_some_and(|r| {
-                        r.follow_up.as_deref() != Some(&id) && r.phase != Phase::Unconfirmed
-                    })
+                if let Err(error) = result
+                    && !matches!(error, Error::PlanningReceiptUnconfirmed(_))
+                    && let Some(r) = &page.reading
+                    && r.follow_up.as_deref() != Some(&id)
                 {
-                    page.notice = Some("Request unavailable. Check the saved plan and recipients. Copy your note before cancelling.".into());
+                    // A competing reservation leaves this note unsent. An
+                    // unreadable bookmark cannot establish whose send it was.
+                    page.notice = match r.phase {
+                        Phase::Unconfirmed if r.follow_up.is_some() => {
+                            Some(format!("Another request is on hold. {}", r.detail))
+                        }
+                        Phase::Unconfirmed => None,
+                        _ => Some("Request refused or changed. Check the terms again or cancel to reload.".into()),
+                    };
                 }
 
                 return page;

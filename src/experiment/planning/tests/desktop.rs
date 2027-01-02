@@ -283,6 +283,7 @@ fn an_outstanding_follow_up_holds_an_earlier_decision_inside_its_write_transacti
         .reading_at(Selection::Latest, Some("untrusted cell"))
         .unwrap();
     assert_eq!(damaged.phase, Phase::Unconfirmed);
+    assert!(damaged.follow_up.is_none());
     assert!(!damaged.detail.contains("untrusted cell"));
     assert!(history.reading_at(Selection::Earlier(0), None).is_err());
     for tracked in [None, Some(pending.as_str())] {
@@ -368,4 +369,26 @@ fn a_damaged_draft_cannot_hide_or_reopen_a_submitted_plan_for_editing() {
     assert!(recovered.actions.change.is_none());
     assert!(recovered.actions.retry.is_none());
     assert!(recovered.actions.reason.contains("Cannot verify"));
+}
+
+#[test]
+fn a_bookmark_can_read_a_verified_prefix_without_the_draft_review_index() {
+    let (lab, id) = saved_plan();
+    review::seed(&lab.home, &id);
+    let plan = reading(&lab).plan.unwrap();
+    let db = journal::open(&lab.home).unwrap();
+    db.execute("ALTER TABLE review_heads RENAME TO missing", [])
+        .unwrap();
+    assert!(History::for_proposal(&db, &lab.home, &id).is_err());
+    assert!(lab.history().is_err());
+
+    let history = History::for_bookmark(&db, &lab.home, &id).unwrap();
+    assert!(history.has_reviews.is_none());
+    let saved = history.reading().unwrap().plan.unwrap();
+    assert_eq!(saved.sha256, plan.sha256);
+    assert!(saved.assessment.is_some());
+    assert!(saved.actions.decision.is_none() && saved.actions.change.is_none());
+    assert!(saved.actions.retry.is_none() && saved.accepted.is_none());
+    let decision = plan.actions.decision.unwrap();
+    assert!(decision.commit(&lab.home, &id).is_err());
 }

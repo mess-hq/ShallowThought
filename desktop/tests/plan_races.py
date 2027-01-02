@@ -203,12 +203,16 @@ def stale_correction():
 def unconfirmed():
     with offline() as lab, Window(lab) as stale:
         start(stale)
-        with Window(lab) as sender:
+        with Window(lab) as sender, Window(lab) as contender:
             sender.phase("Method reviewed")
             note(sender)
             shown = inspect(sender)
+            contender.phase("Method reviewed")
+            note(contender, STOP_NOTE)
+            assert inspect(contender)["Request ID"] != shown["Request ID"]
             lab.stop()
             before = journal(lab)
+            launches = lab.launches()
             home = os.open(lab.home, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 fcntl.flock(home, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -217,6 +221,17 @@ def unconfirmed():
                 sender.crash()
             finally:
                 os.close(home)
+            contender.send("click id:send-review")
+            until(lambda: contender.element("review-error"))
+            refusal = contender.element("review-error")["label"]
+            assert "Another request" in refusal and shown["Request ID"] in refusal
+            field = contender.field("Requested changes")
+            assert field["value"] == STOP_NOTE and field["focused"] and not field["disabled"]
+            assert not contender.enabled("send-review") and not contender.element("terms")
+            contender.send("key escape")
+            contender.phase("Delivery unknown")
+            read_only(contender)
+            assert shown["Request ID"] in contender.element("explanation")["label"]
         stale.send("click id:accept")
         until(lambda: stale.element("decision-notice"))
         read_only(stale)
@@ -228,9 +243,10 @@ def unconfirmed():
             until(lambda: observer.enabled("reload-plan"))
             read_only(observer)
         assert journal(lab) == before and lab.launched() == 2 and not lab.socket.exists()
+        assert lab.launches() == launches
         assert review_bookmark(lab) == shown["Request ID"]
         no_execution(lab)
-    print("Client crash before admission kept the exact identity on hold, even for an older decision.")
+    print("Crash before admission held the exact ID, preserved a competing note and blocked an old decision.")
 
 
 def historical():
@@ -294,6 +310,54 @@ def damaged_draft():
         assert sha(lab.db.read_bytes()) == contents
         assert lab.launches() == launches and not lab.socket.exists()
     print("Unreadable draft blocked withdrawal. Offline reopen preserved the plan, critique and receipt.")
+
+
+def missing_review_table():
+    for table in ("review_heads", "review_events"):
+        with offline() as lab, Window(lab) as stale:
+            start(stale)
+            note(stale)
+            shown = inspect(stale)
+            stale.send("click id:send-review")
+            revision(stale, "Revision 2 of 2")
+            stale.phase("Method reviewed")
+            accept(stale, 2)
+            stale.send("click id:receipts")
+            receipt = stale.field("Accepted")["value"]
+            stale.send("click id:withdraw")
+            launches = offline_only(lab)
+            [decision], _ = audit(lab, REVISED, offers=[shown], decisions=["approve"])
+            assert decision["id"] in receipt
+            with closing(sqlite3.connect(lab.db)) as db:
+                db.execute(f"ALTER TABLE {table} RENAME TO missing")
+                db.commit()
+            contents = sha(lab.db.read_bytes())
+            stale.send("click id:confirm-withdraw")
+            until(lambda: stale.element("decision-notice"))
+            with Window(lab) as fresh:
+                for w in (stale, fresh):
+                    until(lambda: w.element("phase"))
+                    read_only(w)
+                    assert w.field("First test") and w.enabled("reload-plan")
+                    assert not w.element("accepted")
+                    detail = w.element("explanation")["label"]
+                    if table == "review_heads":
+                        revision(w, "Revision 2 of 2")
+                        assert "cannot be verified" in detail and w.element("critique")
+                        if not w.element("receipts")["expanded"]:
+                            w.send("key end")
+                            w.send("click id:receipts")
+                        assert w.field("Accepted")["value"] == receipt
+                    else:
+                        w.phase("Delivery unknown")
+                        revision(w, "Revision 1")
+                        assert shown["Request ID"] in detail
+                        assert not w.element("critique") and not w.element("receipts")
+            assert review_bookmark(lab) == shown["Request ID"]
+            assert sha(lab.db.read_bytes()) == contents
+            assert lab.launches() == launches and not lab.socket.exists()
+            no_execution(lab)
+    print("Lost review index retained the v2 receipt. Lost events retained v1 and the exact request on hold.")
 
 
 def unavailable_revision():

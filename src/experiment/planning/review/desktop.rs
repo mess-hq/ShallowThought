@@ -7,7 +7,7 @@ mod document;
 mod history;
 
 use super::{Error, Mark, Position, Review, Role, Turn, invalid, method::Outcome, stale};
-use crate::experiment::planning::desktop::{Phase, Section, Selection};
+use crate::experiment::planning::desktop::{Phase, Section, Selection, visible_follow_up};
 
 pub use actions::{Actions, Decision, Target};
 pub use disclosure::{FollowUp, ReviewDisclosure};
@@ -181,10 +181,7 @@ impl Review {
 }
 
 fn unconfirmed(id: &str) -> (Phase, String) {
-    let valid = id
-        .strip_prefix("review-")
-        .is_some_and(|suffix| super::super::hex(suffix, 32));
-    let request = if valid { id } else { "this request" };
+    let request = visible_follow_up(id).unwrap_or("this request");
 
     (
         Phase::Unconfirmed,

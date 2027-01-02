@@ -55,7 +55,7 @@ impl History {
             Head::read(db, draft)?;
             return Ok(None);
         };
-        Self::read(db, home, record, sha256).map(Some)
+        Self::read(db, home, record, sha256)?.indexed(db).map(Some)
     }
 
     pub fn by_id(home: &Path, id: &str) -> Result<Self, Error> {
@@ -65,6 +65,12 @@ impl History {
     }
 
     pub fn for_proposal(db: &Connection, home: &Path, id: &str) -> Result<Self, Error> {
+        Self::for_bookmark(db, home, id)?.indexed(db)
+    }
+
+    /// A bookmark needs only this proposal. Replay checks its own head and
+    /// preserves the verified prefix read-only if the index is damaged.
+    pub fn for_bookmark(db: &Connection, home: &Path, id: &str) -> Result<Self, Error> {
         let (record, sha256) = find(db, id)?;
         Self::read(db, home, record, sha256)
     }
@@ -126,24 +132,27 @@ impl History {
             review.check_owner(home)?;
         }
 
-        // An incomplete attempt and its accounting decision are verified
-        // by the planning record alone. An unreadable review index cannot
-        // establish that no earlier approval exists.
-        let has_reviews = match review::has_history(db, &record.inputs.draft_id) {
-            Ok(present) => Some(present),
-            Err(_) if record.outstanding() => None,
-            Err(error) => return Err(error),
-        };
-
         let offline = record.held() && service::owner_absent(home)?;
         Ok(Self {
-            has_reviews,
+            has_reviews: None,
             record,
             review,
             sha256,
             offline,
             position,
         })
+    }
+
+    fn indexed(mut self, db: &Connection) -> Result<Self, Error> {
+        // An incomplete attempt and its accounting decision are verified
+        // by the planning record alone. An unreadable review index cannot
+        // establish that no earlier approval exists.
+        self.has_reviews = match review::has_history(db, self.draft()) {
+            Ok(present) => Some(present),
+            Err(_) if self.record.outstanding() => None,
+            Err(error) => return Err(error),
+        };
+        Ok(self)
     }
 
     pub fn cancellable(&self) -> Option<&str> {

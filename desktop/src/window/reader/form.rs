@@ -92,7 +92,7 @@ impl Investigation {
     fn terms(&self, form: &Form, cx: &Context<Self>) -> Div {
         let c = self.color;
 
-        if let Some(error) = form.error {
+        if let Some(error) = &form.error {
             return column()
                 .items_start()
                 .gap(px(12.))
