@@ -8,36 +8,10 @@ use super::{
     record::{Completion, Stop},
     review::{self, Standing, desktop::Plan},
 };
-
 use crate::experiment::{
     investigation::research::FailureKind,
     worker::{Observation, Usage},
 };
-
-impl<V> Completion<V> {
-    // An authentication error from a running worker is different from a
-    // failed login check that withheld the prompt before launch.
-    pub(super) fn unsent(&self) -> Option<&'static str> {
-        if self.preflight_confirmed == Some(false) {
-            Some("The login check failed. No prompt was sent.")
-        } else if matches!(self.message, Err(FailureKind::Launch)) {
-            Some("The model command did not start. No prompt was sent.")
-        } else {
-            None
-        }
-    }
-}
-
-pub(super) fn charges(observation: Option<&Observation>) -> String {
-    let usage = Usage::describe(observation.and_then(|o| o.usage));
-
-    match observation.and_then(|o| o.estimated_cost_usd.as_ref()) {
-        Some(estimate) => {
-            format!("{usage} · provider estimate USD {estimate} · billed cost unknown")
-        }
-        None => format!("{usage} · billed cost unknown"),
-    }
-}
 
 #[derive(Debug)]
 pub struct Agent {
@@ -357,6 +331,31 @@ impl History {
         };
 
         (Phase::Stopped, reason)
+    }
+}
+
+impl<V> Completion<V> {
+    // An authentication error from a running worker is different from a
+    // failed login check that withheld the prompt before launch.
+    pub(super) fn unsent(&self) -> Option<&'static str> {
+        if self.preflight_confirmed == Some(false) {
+            Some("The login check failed. No prompt was sent.")
+        } else if matches!(self.message, Err(FailureKind::Launch)) {
+            Some("The model command did not start. No prompt was sent.")
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) fn charges(observation: Option<&Observation>) -> String {
+    let usage = Usage::describe(observation.and_then(|o| o.usage));
+
+    match observation.and_then(|o| o.estimated_cost_usd.as_ref()) {
+        Some(estimate) => {
+            format!("{usage} · provider estimate USD {estimate} · billed cost unknown")
+        }
+        None => format!("{usage} · billed cost unknown"),
     }
 }
 
