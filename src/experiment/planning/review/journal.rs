@@ -376,7 +376,13 @@ fn apply(review: &mut Review, event: Event, link: &Link) -> Result<(), Error> {
         Entry::Mark { id, kind, .. } => review.mark(&id, kind)?,
         Entry::Decision(decision) => review.record(decision, link, legacy)?,
         Entry::Skipped(reason) if !legacy && review.permit.is_some() => {
-            review.skipped = Some(reason)
+            // Only the first event can consume the proposal's permit.
+            // A later, separately funded review resets the current skip.
+            if review.tip.is_none() {
+                review.initial_review_expired = matches!(reason, Reason::Deadline);
+            }
+
+            review.skipped = Some(reason);
         }
         Entry::Skipped(_) => return Err(damaged()),
     }

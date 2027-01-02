@@ -16,6 +16,11 @@ use super::{
 };
 use crate::experiment::service;
 
+enum Detail {
+    Planning,
+    WithEvidenceSummaries,
+}
+
 /// A reader keeps working without the service, operator or checkout.
 pub(in crate::experiment) struct History {
     pub review: Option<review::Review>,
@@ -55,7 +60,7 @@ impl History {
             Head::read(db, draft)?;
             return Ok(None);
         };
-        Self::read(db, home, record, sha256).map(Some)
+        Self::read(db, home, record, sha256, Detail::WithEvidenceSummaries).map(Some)
     }
 
     pub fn by_id(home: &Path, id: &str) -> Result<Self, Error> {
@@ -66,7 +71,14 @@ impl History {
 
     pub fn for_proposal(db: &Connection, home: &Path, id: &str) -> Result<Self, Error> {
         let (record, sha256) = find(db, id)?;
-        Self::read(db, home, record, sha256)
+        Self::read(db, home, record, sha256, Detail::WithEvidenceSummaries)
+    }
+
+    /// Question readers replay typed evidence in this same transaction.
+    /// Skip the private history summaries and their separate replay.
+    pub fn for_question(db: &Connection, home: &Path, id: &str) -> Result<Self, Error> {
+        let (record, sha256) = find(db, id)?;
+        Self::read(db, home, record, sha256, Detail::Planning)
     }
 
     pub fn draft(&self) -> &str {
@@ -112,7 +124,13 @@ impl History {
             .collect()
     }
 
-    fn read(db: &Connection, home: &Path, record: Record, sha256: String) -> Result<Self, Error> {
+    fn read(
+        db: &Connection,
+        home: &Path,
+        record: Record,
+        sha256: String,
+        detail: Detail,
+    ) -> Result<Self, Error> {
         // The editable draft is separate from the verified request. Its
         // loss precludes current status, but cannot erase the frozen calls.
         let position = position(db, &record).unwrap_or_else(|_| {
@@ -121,8 +139,11 @@ impl History {
         let mut review = review::Review::read(db, &record, &sha256, position.clone())?;
 
         if let Some(review) = &mut review {
-            review.read_qualifications(db);
-            review.read_experiments(db);
+            if matches!(detail, Detail::WithEvidenceSummaries) {
+                review.read_qualifications(db);
+                review.read_experiments(db);
+            }
+
             review.check_owner(home)?;
         }
 
@@ -135,7 +156,8 @@ impl History {
             Err(error) => return Err(error),
         };
 
-        let offline = record.held() && service::owner_absent(home)?;
+        let offline = record.held()
+            && (service::owner_absent(home)? || service::owner_replaced(home, &record.owner));
         Ok(Self {
             has_reviews,
             record,

@@ -12,6 +12,7 @@ pub(in crate::experiment) mod evaluator;
 mod journal;
 mod method;
 pub(in crate::experiment) mod perspectives;
+pub(super) mod progress;
 mod render;
 mod standing;
 mod turns;
@@ -131,6 +132,7 @@ pub(in crate::experiment) struct Review {
     requires_v2: bool,
     permit: Option<Permit>,
     skipped: Option<continuation::Reason>,
+    initial_review_expired: bool,
     position: Position,
     offline: bool,
     awaiting_intent: bool,
@@ -219,6 +221,7 @@ impl Review {
             requires_v2: record.version >= 2,
             permit: Permit::proposal(record, sha256),
             skipped: None,
+            initial_review_expired: false,
             rounds: Rounds::default(),
             preparations: Preparations::default(),
             offline: false,
@@ -240,8 +243,18 @@ impl Review {
     }
 
     pub(super) fn check_owner(&mut self, home: &Path) -> Result<(), Error> {
-        let open = self.pending().is_some() || self.rounds.open() || self.preparations.open();
-        self.offline = open && crate::experiment::service::owner_absent(home)?;
+        use crate::experiment::service;
+        // Only the instance that recorded an intent can deliver its reply.
+        // Recovery may stop on a different journal before marking this loss.
+        let provider = self
+            .pending()
+            .map(|turn| turn.intent.owner.as_str())
+            .or_else(|| self.rounds.pending_owner())
+            .or_else(|| self.preparations.pending_owner());
+        let open = provider.is_some() || self.preparations.open();
+        self.offline = open
+            && (service::owner_absent(home)?
+                || provider.is_some_and(|owner| service::owner_replaced(home, owner)));
 
         // Keep this hint inside the journal read transaction. After it closes
         // the owner could commit a review intent and die before we render.

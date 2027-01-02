@@ -14,6 +14,27 @@ fn blocked_previews(home: &std::path::Path, review: &Review) -> [String; 2] {
 }
 
 #[test]
+fn a_comparison_settled_after_lookup_cannot_invite_another_preview() {
+    let (home, lock) = reviewed();
+    let lab = &home.lab;
+    let eligible = lab.read();
+    let grant = grant(&home).unwrap();
+    let job = claim_experiment(&lock, grant.clone()).unwrap();
+    let mut guard = Guard {
+        clock: Some(job.clock()),
+        id: grant.id().into(),
+        ..Default::default()
+    };
+    job.execute(&Scans::default(), &mut guard).unwrap();
+    let before = lab.saved();
+    let preview =
+        experiment::Preview::freeze(&lab.home, &eligible, setup(), &home.signals).unwrap();
+    assert!(experiment::choose(&lab.home, preview, None, &home.signals).is_err());
+    assert!(!lab.db().table_exists(None, "experiment_previews").unwrap());
+    assert_eq!(lab.saved(), before);
+}
+
+#[test]
 fn a_competing_draft_can_identify_the_holder_without_a_grant() {
     let (earlier, first) = reviewed();
     let competing = earlier.lab.read();
@@ -27,7 +48,9 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
         .unwrap()
         .accept(&lab.home)
         .unwrap();
-    let job = claim_experiment(&lock, grant(&home).unwrap()).unwrap();
+    let consent = grant(&home).unwrap();
+    let id = consent.id().to_owned();
+    let job = claim_experiment(&lock, consent).unwrap();
 
     let blocked = |can_cancel| {
         let before = lab.saved();
@@ -47,6 +70,29 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
             assert_eq!(message.contains("compatible client"), can_cancel);
         }
 
+        let status = check_blocked_status(&lab.home, competing.id(), "unresolved");
+        assert_eq!(status["draft_id"], competing.draft());
+        assert_eq!(status["blocking_draft_id"], lab.draft);
+        assert_eq!(status["reason_code"], "slot_unavailable");
+        assert_eq!(status["action"]["kind"], "reconcile");
+        assert_eq!(status["action"]["actor"], "human");
+        assert_eq!(status["action"]["target"], "draft");
+        let reason = status["reason"].as_str().unwrap();
+        assert!(reason.contains(&lab.draft));
+        assert_eq!(
+            reason.contains("Cancellation can still be requested"),
+            can_cancel
+        );
+        let error = blocked_continuation(lab, competing.id());
+        assert_eq!(error["reason_code"], "slot_unavailable");
+        assert_eq!(error["blocking_draft_id"], lab.draft);
+        assert_eq!(error["action"], status["action"]);
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(&lab.draft));
+        assert_eq!(
+            message.contains("Cancellation can still be requested"),
+            can_cancel
+        );
         assert_eq!(lab.saved(), before);
     };
 
@@ -54,6 +100,10 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
     job.drop_after_scan_intent();
     drop(lock);
     blocked(false);
+    crate::experiment::service::before_recovery(&lab.home, |_| {
+        questions::check_lost_comparison(lab, &id);
+        blocked(false);
+    });
     let _successor = HomeLock::held(&lab.home);
     assert!(experiment::recover(&mut lab.db()).is_err());
     blocked(false);
@@ -68,6 +118,53 @@ fn a_competing_draft_can_identify_the_holder_without_a_grant() {
                 && !message.contains("Cancellation can still be requested")
         );
     }
+
+    let error = blocked_continuation(lab, competing.id());
+    assert_eq!(error["reason_code"], "history_unverified");
+    assert!(error["blocking_draft_id"].is_null());
+    assert!(!error.to_string().contains(&lab.draft));
+}
+
+pub(super) fn blocked_continuation(lab: &Lab, request: &str) -> Value {
+    use std::os::unix::fs::MetadataExt;
+
+    let listener = || {
+        std::fs::symlink_metadata(lab.home.join("daemon.sock"))
+            .ok()
+            .map(|m| (m.dev(), m.ino()))
+    };
+
+    let listening = listener();
+    let before = std::fs::read(lab.home.join("drafts.sqlite3")).unwrap();
+    // Invoke the shared dispatcher in the library test executable so a
+    // simulation can reach the same slot check as an isolated installation.
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "experiment::tests::interruptions::worker",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("PATH", "")
+        .env("HOME", &lab.home)
+        .env("THO_HOME", &lab.home)
+        .env("THO_TEST_MODE", "cli")
+        .env("THO_TEST_ARGS", format!("tho experiment {request} --json"))
+        .current_dir(&lab.home)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert_eq!(result.stdout, b"\nrunning 1 test\n");
+    let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["kind"], "error");
+    assert_eq!(error["request_id"], request);
+    assert_eq!(
+        std::fs::read(lab.home.join("drafts.sqlite3")).unwrap(),
+        before
+    );
+    assert!(!lab.db().table_exists(None, "experiment_previews").unwrap());
+    assert_eq!(listener(), listening);
+    error
 }
 
 #[test]

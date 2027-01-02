@@ -3,6 +3,60 @@
 
 use super::*;
 
+#[test]
+fn a_regressed_clock_expires_the_grant_without_inventing_elapsed_time() {
+    for before_first in [true, false] {
+        let (home, lock) = reviewed();
+        let lab = &home.lab;
+        home.signals.ms.store(50, Ordering::SeqCst);
+        let consent = grant(&home).unwrap();
+        let signals = Signals::default();
+        signals.ms.store(50, Ordering::SeqCst);
+        let job =
+            experiment::Job::claim(
+                &lock,
+                consent,
+                "test",
+                setup(),
+                signals,
+                |_| Ok(selection()),
+            )
+            .unwrap();
+        let regress = |_: usize, _: &mut Value| job.clock().store(49, Ordering::SeqCst);
+
+        if before_first {
+            job.clock().store(49, Ordering::SeqCst);
+        }
+
+        let scans = Scans {
+            change: Some(&regress),
+            ..Default::default()
+        };
+        let mut guard = Guard::default();
+        job.execute(&scans, &mut guard).unwrap();
+        assert_eq!(scans.calls.get(), usize::from(!before_first));
+        assert_eq!((guard.calls, guard.closes), (0, 0));
+        let status = check_blocked_status(&lab.home, &lab.proposal, "stopped");
+        let result = questions::verified(lab);
+        assert_eq!(result["verification"], "verified");
+        assert_eq!(result["execution"], "stopped");
+        assert_eq!(result["outcome"], "unavailable");
+        assert_eq!(result["stop_reason"], "deadline_expired");
+        assert!(result["recommendation"].is_null());
+
+        for progress in [&status["comparison"]["progress"], &result["progress"]] {
+            assert_eq!(progress["elapsed_us"], Value::Null);
+            assert_eq!(progress["remaining_us"], 0);
+        }
+
+        let report = lab
+            .read()
+            .verify_experiment(&lab.home, result["evidence_sha256"].as_str().unwrap());
+        assert!(report.contains("elapsed since preview unknown"), "{report}");
+        assert!(!report.contains(&u64::MAX.to_string()));
+    }
+}
+
 struct Pause<'a> {
     ms: &'a AtomicU64,
     started: bool,

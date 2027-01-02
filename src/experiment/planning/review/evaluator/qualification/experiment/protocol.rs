@@ -108,6 +108,11 @@ pub(super) struct Observations {
 }
 
 impl Observations {
+    /// Only the checked, fixed-label observations may leave the journal.
+    pub(super) fn rows(&self) -> impl Serialize + '_ {
+        &self.observations
+    }
+
     pub fn empty() -> Self {
         Self {
             version: 1,

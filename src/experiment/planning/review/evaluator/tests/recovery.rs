@@ -18,8 +18,9 @@ fn started() -> (Lab, Journal, Request) {
 #[test]
 fn a_lost_owner_owes_an_account_and_its_late_reply_changes_nothing() {
     let (lab, mut journal, request) = started();
-    let owner = HomeLock::held(&lab.home);
     let id = journal.record.inputs.id.clone();
+    planning::questions::check_provider_successor(&lab.home, &lab.proposal, &id);
+    let owner = HomeLock::held(&lab.home);
     let hold = planning::reconcile(&owner);
     assert_eq!(
         hold,

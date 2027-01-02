@@ -101,6 +101,7 @@ struct Guard<'a> {
     id: String,
     calls: usize,
     forged: bool,
+    adjusted: bool,
     lost: bool,
     rejected: bool,
     reused: bool,
@@ -150,7 +151,7 @@ impl go::Runner for Guard<'_> {
             let observations: Value = serde_json::from_str(payload).unwrap();
             assert_eq!(observations["observations"].as_array().unwrap().len(), 4);
             assert!(!payload.contains("sha256") && !payload.contains("setup"));
-            answers(self.forged)
+            answers(self.forged, self.adjusted)
         };
 
         let mut row = measured(request, output);
@@ -281,7 +282,7 @@ fn reviewed() -> (Home, Arc<HomeLock>) {
     (home, lock)
 }
 
-fn answers(forged: bool) -> Vec<u8> {
+fn answers(forged: bool, adjusted: bool) -> Vec<u8> {
     let mut checks = vec![];
 
     for (name, ids) in [("tree", ["o1", "o2"]), ("wide", ["o3", "o4"])] {
@@ -301,10 +302,10 @@ fn answers(forged: bool) -> Vec<u8> {
         checks.push(
             json!({"name":format!("{name}_times_paired"),"observations":ids,"state":"holds",
             "quantities":[
-                {"name":"user_cpu_difference","unit":"us","value":11},
+                {"name":"user_cpu_difference","unit":"us","value":if adjusted {18} else {11}},
                 {"name":"system_cpu_difference","unit":"us","value":-16},
                 {"name":"wall_difference","unit":"us","value":-8},
-                {"name":"unattributed_cpu","unit":"us","value":if forged {0} else {-5}}
+                {"name":"unattributed_cpu","unit":"us","value":if forged {0} else if adjusted {2} else {-5}}
             ]}),
         );
     }

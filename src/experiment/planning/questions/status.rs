@@ -1,30 +1,37 @@
 //! A receipt is a locator. Derive each next step afresh from one inspected
 //! snapshot, without implicit watch, repair, disclosure or retry.
 
+mod steps;
+
 use rusqlite::Connection;
 use serde_json::json;
 
 use super::super::{
     desktop::Phase,
     head,
-    review::Review,
-    review::evaluator::qualification::experiment::{
-        self, Next, Qualification, Readiness, Settlement,
+    review::{
+        Review,
+        evaluator::qualification::experiment::{
+            self, Comparison, Next, Qualification, Readiness, Settlement,
+        },
+        progress::Providers,
     },
 };
 use super::*;
 use crate::experiment::session::drafts;
+use steps::Status;
 
 struct Report {
     draft: String,
     revision: i64,
-    state: &'static str,
-    reason: String,
-    next: String,
-    experiment: Option<String>,
-    evidence: Option<String>,
+    plan_revision: Option<usize>,
+    status: Status,
+    job: Option<String>,
     unsettled: Option<String>,
-    synthetic: bool,
+    history_problem: Option<&'static str>,
+    providers: Option<Providers>,
+    qualification: Option<Qualification>,
+    comparison: Option<Comparison>,
 }
 
 impl Report {
@@ -32,29 +39,32 @@ impl Report {
         Self {
             draft: draft.into(),
             revision,
-            state: "preview",
-            reason: "No admission recorded. This ID alone grants nothing.".into(),
-            next: "Review the original disclosure and check for any outstanding submitter before deciding.".into(),
-            experiment: None,
-            evidence: None,
+            plan_revision: None,
+            status: Status::preview(),
+            job: None,
             unsettled: None,
-            synthetic: false,
+            history_problem: None,
+            providers: None,
+            qualification: None,
+            comparison: None,
         }
     }
 
-    fn set(&mut self, state: &'static str, reason: &str, next: impl Into<String>) {
-        self.state = state;
-        self.reason = reason.into();
-        self.next = next.into();
-    }
-
     fn render(&self, id: &str, json: bool) -> Result<String, Error> {
-        file::render(
-            &json!({
+        let previous = self.comparison.as_ref();
+        self.status.step.render(
+            "status",
+            json!({
                 "request_id": id, "draft_id": self.draft, "revision": self.revision,
-                "state": self.state, "reason": self.reason, "next": self.next,
-                "unsettled_id": self.unsettled, "experiment_id": self.experiment,
-                "evidence_sha256": self.evidence, "synthetic": self.synthetic
+                "plan_revision": self.plan_revision, "job_id": self.job,
+                "state": self.status.state, "reason": self.status.reason, "next": self.status.next,
+                "unsettled_id": self.unsettled, "history_problem": self.history_problem,
+                "qualification_id": self.qualification.as_ref().map(|q| &q.id),
+                "experiment_id": previous.map(|c| &c.id),
+                "evidence_sha256": previous.and_then(|c| c.sha256.as_ref()),
+                "synthetic": previous.is_some_and(|c| c.synthetic),
+                "providers": self.providers, "qualification": self.qualification,
+                "comparison": previous,
             }),
             json,
         )
@@ -67,215 +77,132 @@ impl Report {
         saved: History,
     ) -> Result<Option<Review>, Error> {
         let id = &saved.record.inputs.id;
-        let inspect = format!("tho history {id} request");
-        let method = format!("tho history {id} method");
+        self.providers = saved.providers();
+        self.plan_revision = saved.review.as_ref().map(Review::number);
 
-        // Current holds determine the next action independently of the
-        // last comparison. Neither can be retired by editing the draft.
-        let comparison = self.comparison(db, home, saved.review.as_ref());
+        // A damaged experiment must not suppress a verified outstanding
+        // provider call. Conversely, a hold never discards an intact pin.
+        let comparison = saved
+            .review
+            .as_ref()
+            .map_or(Ok(None), |r| r.last_experiment(db, home));
+        let qualification = saved
+            .review
+            .as_ref()
+            .map_or(Ok(None), |r| r.last_qualification(db, home));
+        let damaged = comparison.is_err()
+            || qualification.is_err()
+            || self.providers.is_none()
+            || matches!(&qualification, Ok(Some(q)) if q.details.is_none());
+        self.comparison = comparison.ok().flatten();
+        self.qualification = qualification.ok().flatten();
 
-        if self.pending(db, home, &saved)? {
-            if comparison.is_err() {
-                self.reason
-                    .push_str(" Cannot verify experiment history. Preserve the journal.");
-            }
+        let pending = self.pending(&saved);
 
+        if pending && damaged {
+            self.history_problem = Some("history_unverified");
+            self.status
+                .reason
+                .push_str(" Cannot verify all history. Preserve the journal.");
+        }
+
+        if pending {
             return Ok(None);
         }
 
-        if let Some(state) = comparison? {
-            self.recorded(id, state);
+        if damaged {
+            return Err(Problem::refusal(
+                "history_unverified",
+                "journal",
+                "Cannot verify the request history. Preserve the journal.",
+            ));
+        }
+
+        // A superseded binding remains verifiable. It cannot hide a newer
+        // qualification, satisfy its review, or invite another run under Q1.
+        if let Some(last) = &self.comparison
+            && (!last.historical || saved.position != head::Position::Current)
+        {
+            self.job = Some(last.id.clone());
+            self.status = Status::recorded(id, last);
             return Ok(None);
         }
 
         if saved.position != head::Position::Current {
-            self.set(
-                "historical",
-                "This request cannot establish a current design.",
-                inspect,
-            );
+            self.status = Status::historical(id);
             return Ok(None);
         }
 
-        match saved.reading()?.phase {
-            Phase::Admitted
-            | Phase::Planning
-            | Phase::PlanSaved
-            | Phase::Reviewing
-            | Phase::Cancelling => self.awaiting_provider(id),
-            Phase::Clarification => {
-                let next = saved.review.as_ref().map_or(inspect, |_| method);
-                self.set(
-                    "clarification",
-                    "Read the clarification and resolve it before further work.",
-                    next,
-                );
-            }
-            Phase::ChangesNeeded | Phase::ReviewMissing => {
-                self.set(
-                    "review_required",
-                    "The design needs revision or a valid methodology review.",
-                    method,
-                );
-            }
-            Phase::Supported => {
-                let review = saved.review.ok_or_else(|| invalid("no verified plan"))?;
-                let readiness = review.experiment_readiness(db)?;
-                let eligible = matches!(readiness, Readiness::Eligible);
-                self.readiness(id, readiness);
-                return Ok(eligible.then_some(review));
-            }
-            Phase::Uncertain | Phase::Unconfirmed => {
-                self.set("unresolved", "Unconfirmed attempt. Do not retry.", inspect);
-            }
-            Phase::Refused | Phase::Stopped => {
-                self.set(
-                    "stopped",
-                    "Planning stopped. Inspect the recorded attempts and charges.",
-                    inspect,
-                );
-            }
+        let phase = saved.reading()?.phase;
+
+        if phase == Phase::Supported {
+            let review = saved.review.ok_or_else(|| invalid("no verified plan"))?;
+            let readiness = review.experiment_readiness(db, home)?;
+            let eligible = matches!(readiness, Readiness::Eligible);
+
+            self.job = match readiness {
+                Readiness::PreparationStopped(_) => self
+                    .providers
+                    .as_ref()
+                    .and_then(|p| p.preparation_id.clone()),
+                Readiness::Evaluator(_) | Readiness::HumanReview | Readiness::Eligible => {
+                    self.qualification.as_ref().map(|q| q.id.clone())
+                }
+                _ => None,
+            };
+
+            self.status = Status::readiness(id, readiness, self.qualification.as_ref());
+            return Ok(eligible.then_some(review));
         }
 
+        self.status = Status::planning(&saved, phase);
         Ok(None)
     }
 
-    fn readiness(&mut self, id: &str, readiness: Readiness) {
-        match readiness {
-            Readiness::Unsupported => self.set(
-                "unsupported",
-                "No reviewed experiment matches this exact design. Do not substitute another plan.",
-                format!("tho history {id} plan"),
-            ),
-            Readiness::Approval => self.set(
-                "design_approval_required",
-                "A human must accept the current reviewed design in a compatible client.",
-                format!("tho history {id} review"),
-            ),
-            Readiness::Evaluator(reason) => self.set(
-                "evaluator_unavailable",
-                &reason,
-                format!("tho history {id} checks"),
-            ),
-            Readiness::HumanReview => self.set(
-                "evaluator_review_required",
-                "A human must review and accept the exact qualified evaluator.",
-                format!("tho history {id} source"),
-            ),
-            Readiness::Eligible => self.set(
-                "experiment_grant_required",
-                "Preview on the reviewed installation. Execution requires a separate grant.",
-                format!("tho experiment {id} --json"),
-            ),
-        }
-    }
-
-    fn comparison(
-        &mut self,
-        db: &Connection,
-        home: &Path,
-        review: Option<&Review>,
-    ) -> Result<Option<Settlement>, Error> {
-        let Some(review) = review else {
-            return Ok(None);
-        };
-        let Some(previous) = review.last_experiment(db, home)? else {
-            return Ok(None);
-        };
-        self.experiment = Some(previous.id);
-        self.synthetic = previous.synthetic;
-        self.evidence = previous.sha256;
-        Ok(Some(previous.state))
-    }
-
-    fn pending(&mut self, db: &Connection, home: &Path, saved: &History) -> Result<bool, Error> {
+    fn pending(&mut self, saved: &History) -> bool {
         let id = &saved.record.inputs.id;
 
         if let Some(held) = saved.unsettled() {
-            self.unsettled = Some(held.into());
-            self.set(
-                "unresolved",
-                "Possible disclosure or charge. Do not retry. Only a human can check and account for outstanding calls.",
-                format!("tho history {}", self.draft),
-            );
-            return Ok(true);
+            self.job = Some(held.into());
+            self.unsettled = self.job.clone();
+            self.status = Status::lost_provider(&self.draft);
+            return true;
         }
 
         if (saved.record.held() && !saved.offline)
             || saved.review.as_ref().is_some_and(Review::provider_pending)
         {
-            self.awaiting_provider(id);
-            return Ok(true);
+            self.job = self
+                .providers
+                .as_ref()
+                .and_then(|p| p.held.as_ref().map(|job| job.id.clone()))
+                .or_else(|| saved.cancellable().map(str::to_owned))
+                .or_else(|| saved.record.held().then(|| id.clone()));
+            let admitted = saved.record.held() && saved.record.attempts.is_empty();
+            self.status = Status::provider(id, admitted);
+            return true;
         }
 
-        let Some(review) = &saved.review else {
-            return Ok(false);
-        };
-        let Some(hold) = review.qualification_hold(db, home)? else {
-            return Ok(false);
-        };
-
-        match hold {
-            Qualification::Running => self.set(
-                "accepted",
-                "Evaluator qualification is in progress. Wait for settlement.",
-                format!("tho status {id} --json"),
-            ),
-            Qualification::Unresolved(held) => {
-                self.unsettled = Some(held);
-                self.set(
-                    "unresolved",
-                    "Qualification effects or cleanup are unresolved. Preserve the journal. Do not retry.",
-                    format!("tho history {id} checks"),
-                );
-            }
+        if let Some(q) = &self.qualification
+            && matches!(q.execution, Settlement::Running | Settlement::Unresolved)
+        {
+            self.job = Some(q.id.clone());
+            let lost = q.execution == Settlement::Unresolved;
+            self.unsettled = lost.then(|| q.id.clone());
+            self.status = Status::qualifying(id, lost);
+            return true;
         }
 
-        Ok(true)
-    }
-
-    fn awaiting_provider(&mut self, id: &str) {
-        self.set(
-            "accepted",
-            "Planning or review has not settled.",
-            format!("tho status {id} --json"),
-        );
-    }
-
-    fn recorded(&mut self, id: &str, state: Settlement) {
-        let mut next = format!("tho history {id} evidence");
-
-        if let Some(sha) = &self.evidence {
-            next.push_str(&format!(" --sha256 {sha}"));
+        if let Some(last) = &self.comparison
+            && matches!(last.execution, Settlement::Running | Settlement::Unresolved)
+        {
+            self.job = Some(last.id.clone());
+            self.unsettled = (last.execution == Settlement::Unresolved).then(|| last.id.clone());
+            self.status = Status::recorded(id, last);
+            return true;
         }
 
-        let (state, reason) = match state {
-            Settlement::Unresolved => (
-                "unresolved",
-                "Experiment effects or cleanup are unresolved. Preserve the journal. Do not retry.",
-            ),
-            Settlement::Running => (
-                "experiment_running",
-                "Experiment admitted. Wait for settlement.",
-            ),
-            Settlement::Historical => (
-                "historical",
-                "This evidence belongs to an earlier approval or qualification.",
-            ),
-            Settlement::Complete if self.synthetic => {
-                ("complete", "Simulation complete. No real measurements.")
-            }
-            Settlement::Complete => (
-                "complete",
-                "Experiment settled. Verify the saved evidence before interpreting it.",
-            ),
-            Settlement::Stopped => (
-                "stopped",
-                "Experiment stopped without a complete result. Inspect the recorded charges.",
-            ),
-        };
-
-        self.set(state, reason, next);
+        false
     }
 }
 
@@ -286,25 +213,28 @@ pub(super) fn accepted(
     comparison: Option<&experiment::Confirmation>,
     json: bool,
 ) -> Result<String, Error> {
-    let mut report = Report::new(draft, revision);
-
-    if let Some(grant) = comparison {
-        report.experiment = Some(grant.id().into());
-        report.synthetic = grant.synthetic();
-    }
-
-    report.set(
-        "accepted",
-        "The owner recorded the request.",
-        format!("tho status {id} --json"),
-    );
-    report.render(id, json)
+    let experiment = comparison.map(|grant| grant.id());
+    Step::new("accepted", "owner_accepted", Action::Wait).render(
+        "receipt",
+        json!({
+            "request_id": id, "draft_id": draft, "revision": revision,
+            "state": "accepted", "reason": "The owner recorded the request.",
+            "next": format!("tho status {id} --json"),
+            "job_id": experiment.unwrap_or(id),
+            "plan_revision": comparison.map(|grant| grant.plan_revision()),
+            "qualification_id": comparison.map(|grant| grant.qualification_id()),
+            "experiment_id": experiment, "unsettled_id": null, "history_problem": null,
+            "providers": null, "qualification": null, "comparison": null,
+            "evidence_sha256": null, "synthetic": comparison.is_some_and(|grant| grant.synthetic()),
+        }),
+        json,
+    )
 }
 
 fn lookup(home: &Path, id: &str) -> Result<(Report, Option<Review>), Error> {
     let mut db = Drafts::new(home.into())
         .inspection()?
-        .ok_or_else(|| invalid("no saved questions in this private home"))?;
+        .ok_or_else(Problem::missing)?;
     let tx = db.transaction()?;
 
     if let Some(pending) = file::pending(&tx, id)? {
@@ -313,13 +243,17 @@ fn lookup(home: &Path, id: &str) -> Result<(Report, Option<Review>), Error> {
         if !drafts::read(&tx, &pending.draft)?.is_some_and(|d| d.revision == pending.revision)
             || head::next(&tx, &pending.draft)? != 1
         {
-            report.set("stale", "The draft changed.", "Request a fresh preview.");
+            report.status = Status::stale();
         }
 
         return Ok((report, None));
     }
 
-    let saved = History::for_proposal(&tx, home, id)?;
+    if !file::admitted(&tx, id)? {
+        return Err(Problem::missing());
+    }
+
+    let saved = History::for_question(&tx, home, id)?;
     let mut report = Report::new(saved.draft(), saved.record.inputs.revision);
     let eligible = report.planning(&tx, home, saved)?;
     Ok((report, eligible))
@@ -337,10 +271,31 @@ pub(crate) fn experiment(
 ) -> Result<String, Error> {
     let home = service::home_path()?;
     let (report, eligible) = lookup(&home, id)?;
-    let review = eligible.ok_or_else(|| invalid(&format!("{} {}", report.reason, report.next)))?;
+    let review = eligible.ok_or_else(|| {
+        let status = report.status;
+
+        // Only status carries a complete snapshot. Preserve a verified
+        // competing draft locator when that is the recovery target.
+        let action = match status.step.action {
+            Action::Reconcile("draft") if status.step.blocking_draft_id.is_some() => {
+                status.step.action
+            }
+            Action::Reconcile(_) => Action::Reconcile("status"),
+            _ => Action::Inspect("status"),
+        };
+
+        let step = Step {
+            action,
+            ..status.step
+        };
+        Problem::report(step, format!("{} {}", status.reason, status.next))
+    })?;
 
     match experiment::advance(&home, &review, grant)? {
-        Next::Disclosed(value) => file::render(&value, json),
+        Next::Disclosed(value) => {
+            Step::awaiting_approval("experiment_grant_required", "experiment_grant")
+                .render("preview", value, json)
+        }
         Next::Granted(confirmation) => {
             let receipt = accepted(
                 id,
@@ -356,15 +311,42 @@ pub(crate) fn experiment(
 }
 
 #[cfg(test)]
+pub(in crate::experiment::planning) fn check_provider_successor(home: &Path, id: &str, job: &str) {
+    service::before_recovery(home, |_| {
+        let held = check_blocked_status(home, id, "unresolved");
+        assert_eq!(held["phase"], "delivery_unknown");
+        assert_eq!(held["reason_code"], "provider_unsettled");
+        assert_eq!(held["job_id"], job);
+        assert_eq!(held["unsettled_id"], job);
+        assert_eq!(held["action"]["kind"], "reconcile");
+        assert_eq!(held["action"]["actor"], "human");
+        assert_eq!(held["providers"]["held"]["id"], job);
+        let total = &held["providers"]["total"];
+        assert_eq!(total["attempts"], total["receipts"].as_u64().unwrap() + 1);
+        assert!(total["estimated_cost_usd"].is_null());
+    });
+}
+
+#[cfg(test)]
 pub(in crate::experiment::planning) fn check_blocked_status(
     home: &Path,
     id: &str,
     state: &str,
 ) -> serde_json::Value {
+    check_status(home, id, state, false)
+}
+
+#[cfg(test)]
+pub(in crate::experiment::planning) fn check_status(
+    home: &Path,
+    id: &str,
+    state: &str,
+    ready: bool,
+) -> serde_json::Value {
     let file = home.join("drafts.sqlite3");
     let before = std::fs::read(&file).unwrap();
     let (report, eligible) = lookup(home, id).unwrap();
-    assert!(eligible.is_none());
+    assert_eq!(eligible.is_some(), ready);
     let output: serde_json::Value =
         serde_json::from_str(&report.render(id, true).unwrap()).unwrap();
     assert_eq!(output["request_id"], id);

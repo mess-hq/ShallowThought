@@ -141,6 +141,20 @@ fn cancellation_and_expiry_do_not_replenish_any_attempt() {
                 let read = reopen(&home.lab.home, &ticket.preparation, &ticket.id).unwrap();
                 assert_eq!(read.state.end.as_ref(), Some(&expected));
                 assert!(read.result.is_none() && !read.current);
+                let lab = &home.lab;
+                let progress = lab
+                    .read()
+                    .last_qualification(&lab.db(), &lab.home)
+                    .unwrap()
+                    .unwrap();
+                let progress = serde_json::to_value(progress).unwrap();
+
+                if progress["attempts"] != progress["receipts"] {
+                    assert!(progress["remaining_ms"].is_null());
+                } else if expire {
+                    assert_eq!(progress["remaining_ms"], 0, "{point:?}");
+                }
+
                 assert!(successor.admit(&consent).is_err());
                 assert!(successor.drive(&ticket, &mut double, |_| Ok(())).is_err());
                 assert_eq!(double.calls.len(), dispatches);

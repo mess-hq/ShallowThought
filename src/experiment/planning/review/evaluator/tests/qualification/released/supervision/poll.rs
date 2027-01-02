@@ -171,6 +171,15 @@ fn poll_catalog_coexists_with_the_retained_v1_assignment() {
 fn decisive_miss_releases_only_the_other_cap_and_replays_cold() {
     let (home, lock) = reviewed();
     execute(&home, &lock, Scenario::Second, 52, 3);
+    let result = questions::verified(&home.lab);
+    assert_eq!(result["candidate_poll_us"], 25);
+    assert_eq!(result["outcome"], "confirmation_required");
+    assert_eq!(result["recommendation"], "confirm_independently");
+    assert_eq!(result["progress"]["confirmed_tool_starts"], 4);
+    let block = &result["evidence"]["blocks"][1];
+    assert_eq!(block["category"], "P");
+    assert_eq!(block["medians"]["all"]["cpu_saved_us"], "20000");
+    assert_eq!(block["medians"]["all"]["wall_ratio"], "21/20");
     let copy = proof::copy(&home);
     let db = copy.path().join("drafts.sqlite3");
     let original = std::fs::read(&db).unwrap();
@@ -231,9 +240,48 @@ fn decisive_miss_releases_only_the_other_cap_and_replays_cold() {
 }
 
 #[test]
+fn a_verified_rejection_keeps_stock_after_two_decisive_misses() {
+    let (home, lock) = reviewed();
+    execute(&home, &lock, Scenario::Reject, 52, 3);
+    let result = questions::verified(&home.lab);
+    assert_eq!(result["verification"], "verified");
+    assert_eq!(result["execution"], "completed");
+    assert_eq!(result["outcome"], "rejected");
+    assert_eq!(result["recommendation"], "keep_baseline");
+    assert_eq!(result["stop_reason"], "two_misses");
+    assert_eq!(result["progress"]["attempts"], 55);
+    let facts = &result["evidence"];
+    assert_eq!(facts["baseline"]["poll_us"], 50);
+    assert_eq!(facts["thresholds"]["min_agreeing_pairs"], 10);
+    assert_eq!(facts["thresholds"]["min_cpu_saved_us"], 20_000);
+    assert_eq!(
+        facts["thresholds"]["max_wall_ratio"],
+        json!({"numerator":21,"denominator":20})
+    );
+    let blocks = facts["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2);
+    for block in blocks {
+        assert_eq!(block["pairs"], 12);
+        assert_eq!(block["category"], "L");
+        assert_eq!(block["observations"].as_array().unwrap().len(), 26);
+        assert_eq!(
+            block["evaluator_judgments"]["latency_miss"]["state"],
+            "holds"
+        );
+        assert_eq!(block["medians"]["all"]["wall_ratio"], "105001/100000");
+    }
+}
+
+#[test]
 fn a_late_reply_cannot_eliminate_predictions_or_release_a_second_block() {
     let (home, lock) = reviewed();
     execute(&home, &lock, Scenario::Late, 26, 2);
+    let result = questions::verified(&home.lab);
+    assert_eq!(result["verification"], "verified");
+    assert_eq!(result["outcome"], "unavailable");
+    assert_eq!(result["late_receipt"], true);
+    assert_eq!(result["recommendation"], Value::Null);
+    assert_eq!(result["evidence"], Value::Null);
     let copy = proof::copy(&home);
 
     for path in [home.lab.home.as_path(), copy.path()] {

@@ -200,6 +200,28 @@ pub(in crate::experiment::planning::review) struct Rounds {
 }
 
 impl Rounds {
+    pub(in super::super) fn count_calls(&self, progress: &mut super::super::progress::Providers) {
+        for round in &self.list {
+            if round.held() {
+                progress.held = Some(super::super::progress::Job::new(
+                    &round.inputs.id,
+                    round.deadline_ms,
+                    round.inputs.terms.assignments.len(),
+                    round.attempts.len(),
+                    round
+                        .attempts
+                        .iter()
+                        .filter(|a| a.completion.is_some())
+                        .count(),
+                ));
+            }
+
+            for attempt in &round.attempts {
+                progress.total.add(attempt.completion.as_ref());
+            }
+        }
+    }
+
     pub fn read(db: &Connection, review: &Review) -> Self {
         let mut rounds = Self::default();
 
@@ -273,6 +295,10 @@ impl Rounds {
 
     pub fn open(&self) -> bool {
         self.pending().is_some()
+    }
+
+    pub(in super::super) fn pending_owner(&self) -> Option<&str> {
+        self.pending().map(|record| record.owner.as_str())
     }
 
     fn pending(&self) -> Option<&Record> {

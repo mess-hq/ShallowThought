@@ -7,6 +7,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+use super::research::{Operation, Request};
 use super::{Error, Generation, Selection, Version, parse_digest};
 use crate::experiment::{
     definition::{self, Selected, Source},
@@ -20,12 +21,17 @@ pub(super) struct Plan {
     campaign: String,
     #[command(flatten)]
     selection: Selection,
-    /// Print a JSON preview. Each question gets a fresh request ID.
+    /// Print a JSON preview. Save each question's fresh request ID (research JSON v1).
     #[arg(long)]
     json: bool,
 }
 
 impl Plan {
+    pub(super) fn research(&self) -> Option<Request> {
+        (self.json && question_file(Path::new(&self.campaign)))
+            .then(|| Request::new(Operation::Plan, None))
+    }
+
     pub(super) fn preview(self) -> Result<String, Error> {
         let path = Path::new(&self.campaign);
 
@@ -81,6 +87,11 @@ pub(super) struct Run {
 }
 
 impl Run {
+    pub(super) fn research(&self) -> Option<Request> {
+        (self.json && (question_file(&self.submission) || self.request.is_some()))
+            .then(|| Request::new(Operation::Submit, self.request.as_deref()))
+    }
+
     pub(super) fn submit(
         self,
         version: &Version,
@@ -135,12 +146,17 @@ pub(super) struct Experiment {
     /// Return after durable acceptance without watching.
     #[arg(long, requires = "grant_experiment")]
     detach: bool,
-    /// Print the disclosure or receipt as JSON.
+    /// Print the private disclosure or receipt as research JSON v1.
     #[arg(long)]
     json: bool,
 }
 
 impl Experiment {
+    pub(super) fn research(&self) -> Option<Request> {
+        self.json
+            .then(|| Request::new(Operation::Experiment, Some(&self.request)))
+    }
+
     pub(super) fn execute(self, out: &mut impl Write, cancel: &AtomicBool) -> Result<(), Error> {
         let message = questions::experiment(
             &self.request,
@@ -167,7 +183,7 @@ pub(super) fn proposal_id(text: &str) -> Result<String, &'static str> {
 
 // Reserve this suffix before any project discovery. Extensionless paths
 // retain Source::select's existing campaign/JSON ambiguity rules.
-fn question_file(path: &Path) -> bool {
+pub(super) fn question_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
 }

@@ -3,6 +3,10 @@
 
 use serde::Serialize;
 
+pub(in crate::experiment) const MIN_SAVED_US: i128 = 20_000;
+pub(in crate::experiment) const MAX_WALL_RATIO: (i128, i128) = (21, 20);
+pub(in crate::experiment) const MIN_AGREEMENT: usize = 10;
+
 #[derive(Debug, Serialize, PartialEq)]
 pub(in crate::experiment) struct Scores {
     pub category: &'static str,
@@ -126,7 +130,7 @@ fn score(pairs: &[Pair]) -> Scores {
         .into_iter()
         .zip(counts)
         .find(|&(label, count)| {
-            count >= 10 && stock_first.label == label && variant_first.label == label
+            count >= MIN_AGREEMENT && stock_first.label == label && variant_first.label == label
         })
         .map_or("inconclusive", |(label, _)| label);
 
@@ -164,9 +168,9 @@ fn range(mut values: Vec<Fraction>) -> [Fraction; 3] {
 }
 
 fn category(saved: Fraction, ratio: Fraction) -> &'static str {
-    if saved.0 < 20_000 * saved.1 {
+    if saved.0 < MIN_SAVED_US * saved.1 {
         "B"
-    } else if 20 * ratio.0 > 21 * ratio.1 {
+    } else if MAX_WALL_RATIO.1 * ratio.0 > MAX_WALL_RATIO.0 * ratio.1 {
         "L"
     } else {
         "P"

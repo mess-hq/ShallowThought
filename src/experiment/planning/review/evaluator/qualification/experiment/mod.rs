@@ -8,6 +8,7 @@ mod job;
 mod journal;
 pub(in super::super) mod poll;
 mod preview;
+mod progress;
 mod protocol;
 mod tested;
 #[cfg(test)]
@@ -22,7 +23,7 @@ use super::{
     Basis, Digests, Error, Failure, Mode, Result, Review, SWEEP, Signals, controls, digest, events,
     go, hash, planning, replay, storage, store,
 };
-use crate::experiment::planning::{hex, invalid, review::slot_free};
+use crate::experiment::planning::{experiment_busy, hex, invalid, review::slot_free};
 use collector::Plan;
 pub(in super::super) use collector::Setup;
 #[cfg(test)]
@@ -31,14 +32,45 @@ use evidence::Run;
 use journal::History;
 use tested::Tested;
 
-pub(in crate::experiment::planning) use client::{
-    Action as Next, Qualification, Readiness, Settlement, advance,
-};
+#[cfg(test)]
+pub(in super::super) use client::choose;
+pub(in crate::experiment::planning) use client::{Action as Next, Readiness, advance};
 pub(in crate::experiment::planning) use job::Job;
 pub(crate) use preview::Confirmation;
 #[cfg(test)]
 pub(in crate::experiment) use preview::Inspection;
 pub(in crate::experiment) use preview::Preview;
+pub(in crate::experiment::planning) use progress::{Comparison, Qualification, Settlement};
+
+pub(in crate::experiment::planning) struct Holder {
+    pub draft: String,
+    cancellable: bool,
+}
+
+impl Holder {
+    pub fn message(&self) -> String {
+        experiment_busy(&self.draft, self.cancellable)
+    }
+}
+
+impl History {
+    fn holder(&self, home: &Path, expected: Option<(&str, &str)>) -> Option<Holder> {
+        use crate::experiment::{service, session::drafts};
+        let run = self.active()?;
+        let draft = drafts::draft_id(&run.tested().basis.source.draft)?;
+
+        if expected.is_some_and(|pair| pair != (run.id(), draft)) {
+            return None;
+        }
+
+        Some(Holder {
+            draft: draft.into(),
+            cancellable: run.cancellable()
+                && matches!(service::owner_absent(home), Ok(false))
+                && !service::owner_replaced(home, &run.owner),
+        })
+    }
+}
 
 impl Review {
     pub(in crate::experiment::planning) fn read_experiments(&mut self, db: &Connection) {
@@ -101,15 +133,22 @@ impl Review {
     }
 }
 
+// Job::now closes the grant on clock failure by recording the maximum
+// offset. That stop is authoritative, but the offset is not a measurement.
+fn measured_us(at: u64) -> Option<u64> {
+    (at != u64::MAX).then_some(at)
+}
+
 fn ensure(ok: bool, reason: &'static str) -> Result<()> {
     ok.then_some(()).ok_or(Failure::Experiment(reason))
 }
 
 fn refusal(error: Failure) -> String {
     match error {
-        Failure::Experiment(_) | Failure::Blocked(_) | Failure::ReadOnlyJournal => {
-            error.to_string()
-        }
+        Failure::Experiment(_)
+        | Failure::QualificationRequired
+        | Failure::Blocked(_)
+        | Failure::ReadOnlyJournal => error.to_string(),
         _ => "Cannot verify the private journal, authority or setup. Preserve the evidence.".into(),
     }
 }
@@ -129,24 +168,11 @@ pub(in crate::experiment::planning) fn active_hint(
     home: &Path,
     expected: Option<(&str, &str)>,
 ) -> Option<String> {
-    use crate::experiment::{
-        planning::experiment_busy,
-        service,
-        session::{Drafts, drafts},
-    };
-
+    use crate::experiment::session::Drafts;
     let mut db = Drafts::new(home.into()).inspection().ok()??;
     let tx = db.transaction().ok()?;
     let history = History::read(&tx).ok()?;
-    let run = history.active()?;
-    let draft = drafts::draft_id(&run.tested().basis.source.draft)?;
-
-    if expected.is_some_and(|pair| pair != (run.id(), draft)) {
-        return None;
-    }
-
-    let cancellable = run.cancellable() && matches!(service::owner_absent(home), Ok(false));
-    Some(experiment_busy(draft, cancellable))
+    Some(history.holder(home, expected)?.message())
 }
 
 pub(in crate::experiment::planning) fn held_draft(db: &Connection) -> Option<String> {

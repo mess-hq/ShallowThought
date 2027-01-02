@@ -28,6 +28,7 @@ fn only_a_recorded_accounting_releases_an_unsettled_call() {
     // An offline reader already shows the call as lost. Only the next
     // owner's reconciliation makes that durable and open to accounting.
     assert_eq!(lab.history().unwrap().unwrap().unsettled(), Some(&*id));
+    questions::check_provider_successor(&lab.home, &id, &id);
     assert!(settle(&lab.home, &id).is_err());
     assert!(lab.reconcile().is_some());
     assert!(settle(&lab.home, &format!("proposal-{}", "0".repeat(32))).is_err());

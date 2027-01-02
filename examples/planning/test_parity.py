@@ -14,6 +14,7 @@ import termios
 import time
 import unittest
 
+import question_caller
 from accounting import finish_orphan, held_call, selecting
 from client import unsettled
 from fixture import Lab
@@ -262,11 +263,7 @@ class Parity(unittest.TestCase):
             def command(args, expected=0):
                 code, out, err = invoke(lab.project, env, args, mode)
                 self.assertEqual(code, expected, (args, mode, err))
-                if code:
-                    self.assertTrue(err and not out)
-                    return
-                self.assertTrue(out and not err)
-                return json.loads(out)
+                return question_caller.decode(code, out, err)
 
             preview = command(["plan", name, "--json"])
             request = preview["request_id"]
@@ -274,12 +271,20 @@ class Parity(unittest.TestCase):
                 first = preview["terms_sha256"]
             self.assertEqual(first, preview["terms_sha256"])
             run = ["run", name, "--request", request, "--detach", "--json"]
-            command(run, 2)
+            self.assertEqual(command(run, 2)["reason_code"], "planning_grant_required")
             self.assertEqual(command(["status", request, "--json"])["state"], "preview")
             self.assertEqual(command(run + ["--grant-planning"])["request_id"], request)
             lab.settled(preview["draft_id"])
-            self.assertEqual(command(["status", request, "--json"])["state"], "clarification")
-            command(["experiment", request, "--json"], 1)
+            status = command(["status", request, "--json"])
+            self.assertEqual(status["state"], "clarification")
+            self.assertEqual(status["phase"], "awaiting_clarification")
+            self.assertEqual(status["action"]["actor"], "human")
+            self.assertEqual(command(["experiment", request, "--json"], 1)["reason_code"], "clarification_required")
+            history = ["history", request, "evidence", "--json"]
+            self.assertEqual(command(history, 2)["reason_code"], "usage")
+            result = command([*history, "--sha256", "0" * 64], 1)
+            self.assertEqual(result["reason_code"], "evidence_not_found")
+            self.assertNotIn("recommendation", result)
             self.assertEqual(len(lab.calls()), i + 1)
 
     def test_accounting_refusal_and_recovery(self):
@@ -384,6 +389,13 @@ class Parity(unittest.TestCase):
                 check = invoke(project, env, ["verify", "result"], mode)
                 self.assertEqual((check[0], check[2]), (0, b""), check)
                 self.assertIn(b"REJECTED", check[1])
+                verified = invoke(project, env, ["verify", "result", "--json"], mode)
+                self.assertEqual((verified[0], verified[2]), (0, b""))
+                campaign = json.loads(verified[1])
+                self.assertEqual(campaign["verdict"], "rejected")
+                self.assertIn("version", campaign)
+                self.assertNotIn("schema_version", campaign)
+                self.assertNotIn("action", campaign)
                 self.assertEqual((project / "calls").read_text().splitlines(), ["version", "check", "check"])
                 self.assertFalse(Path(env["THO_HOME"]).exists())
                 if expected is None:

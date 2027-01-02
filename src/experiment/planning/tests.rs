@@ -3,6 +3,7 @@
 mod compat;
 mod desktop;
 mod options;
+mod progress;
 mod recovery;
 mod responses;
 

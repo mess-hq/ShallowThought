@@ -10,6 +10,7 @@ use crate::experiment::{
 #[derive(Clone, Copy)]
 pub(super) enum Scenario {
     Pass,
+    Reject,
     Second,
     Invalid,
     Drift,
@@ -56,7 +57,9 @@ impl Collect for Meters<'_> {
 
         let wall = if stock {
             100_000
-        } else if cap == 10 && !matches!(self.scenario, Scenario::Pass) {
+        } else if matches!(self.scenario, Scenario::Reject)
+            || cap == 10 && !matches!(self.scenario, Scenario::Pass)
+        {
             105_001
         } else {
             105_000
@@ -122,8 +125,8 @@ impl go::Runner for Blocks<'_> {
             let input: Value = serde_json::from_str(payload).unwrap();
             assert_eq!(input["observations"].as_array().unwrap().len(), 26);
             assert_eq!(input["cap"], if self.calls == 2 { 10 } else { 25 });
-            let pass =
-                self.calls == 3 || matches!(self.scenario, Scenario::Pass | Scenario::Disagree);
+            let pass = self.calls == 3 && !matches!(self.scenario, Scenario::Reject)
+                || matches!(self.scenario, Scenario::Pass | Scenario::Disagree);
             verdict(pass)
         };
 

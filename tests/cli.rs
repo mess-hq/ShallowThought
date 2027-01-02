@@ -4,6 +4,8 @@
 mod environment;
 #[path = "cli/investigation.rs"]
 mod investigation;
+#[path = "cli/questions.rs"]
+mod questions;
 
 use std::fs;
 use std::path::Path;

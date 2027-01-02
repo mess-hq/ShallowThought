@@ -24,14 +24,14 @@ impl Run {
                 self.tested().describe()
             ),
             format!(
-                "Setup SHA-256 {} · admitted at +{} µs · elapsed since preview {} µs · {} ms budget",
+                "Setup SHA-256 {} · admitted at +{} µs · elapsed since preview {} · {} ms budget",
                 hash(&terms.setup)?,
                 self.admitted_us,
-                self.settled_us.unwrap_or(analysis.latest),
+                elapsed(self.settled_us.unwrap_or(analysis.latest), 0),
                 terms.setup.total_ms()
             ),
         ];
-        self.charges(&mut lines, &analysis.records);
+        self.charges(&mut lines, &analysis.records)?;
 
         if let Plan::Poll(setup) = &terms.setup {
             analysis.poll.describe(setup, &mut lines)?;
@@ -42,31 +42,21 @@ impl Run {
             ));
         }
 
+        let finding = finding::Finding::from_replay(self, &analysis)?;
         self.outcome(&mut lines, analysis);
-
-        if matches!(&terms.setup, Plan::Poll(_)) {
-            lines.push("One warm tree on one host. Repeatability, other workloads and the wider CPU gap remain open. See the raw view for private records.".into());
-        } else {
-            lines.push("One pair per workload only. Collector attestations remain assumptions. Kernel attribution and generalization remain open. Hold tuning. See the raw view for private records.".into());
-        }
+        lines.push(finding.reason);
+        lines.push(self.limitations().join(" "));
+        lines.push("See the raw view for private records.".into());
 
         Ok(displayed(&lines.join("\n")))
     }
 
-    fn charges(&self, lines: &mut Vec<String>, records: &[Record]) {
-        let mut scans = 0;
-        let mut tools = 0;
-
+    fn charges(&self, lines: &mut Vec<String>, records: &[Record]) -> Result<()> {
         for attempt in &self.attempts {
-            scans += attempt.observation(lines);
+            attempt.observation(lines);
 
             if let Some(progress) = &attempt.progress {
                 let row = &progress.row;
-                tools += row
-                    .steps
-                    .iter()
-                    .filter(|s| s.executed_sha256.is_some())
-                    .count();
 
                 if let Some(record) = records.iter().find(|r| r.attempt == attempt.id) {
                     lines.push(format!(
@@ -125,17 +115,12 @@ impl Run {
             }
         }
 
-        let max_scans = self.grant.terms.order.len();
-
-        let max_tools = if self.tested().poll_plan.is_some() {
-            4
-        } else {
-            3
-        };
-
+        let activity = self.activity()?;
         lines.push(format!(
-            "{scans}/{max_scans} confirmed collector starts · {tools}/{max_tools} confirmed tool starts · 0 model calls · no retry"
+            "{}/{} confirmed collector starts · {}/{} confirmed tool starts · 0 model calls · no retry",
+            activity.confirmed_scans, activity.scan_limit, activity.confirmed_tool_starts, activity.tool_start_limit,
         ));
+        Ok(())
     }
 
     fn outcome(&self, lines: &mut Vec<String>, analysis: Analysis) {
@@ -155,12 +140,14 @@ impl Run {
             lines.push("LostDisposal · guard exit or disposal unconfirmed".into());
         }
 
-        if let Some(at) = self.settled_us {
-            lines.push(format!("Settled at +{at} µs · cleanup confirmed"));
-        } else {
-            lines.push(
+        match self.settled_us {
+            Some(at) if measured_us(at).is_some() => {
+                lines.push(format!("Settled at +{at} µs · cleanup confirmed"));
+            }
+            Some(_) => lines.push("Settled · time unknown · cleanup confirmed".into()),
+            None => lines.push(
                 "HOLD · execution slot reserved. Effects or cleanup may be outstanding.".into(),
-            );
+            ),
         }
 
         if analysis.complete(self)
@@ -190,17 +177,15 @@ impl Run {
 
                 lines.push(line);
             }
-        } else {
-            lines.push("No complete result. Preserve partial and late evidence.".into());
         }
     }
 }
 
 impl Intent {
-    fn observation(&self, lines: &mut Vec<String>) -> usize {
+    fn observation(&self, lines: &mut Vec<String>) {
         let state = match (&self.receipt, &self.loss) {
-            (Some(r), _) => format!("{} µs", r.at_us - self.at_us),
-            (_, Some(loss)) => format!("pending after {} µs", loss.at_us - self.at_us),
+            (Some(r), _) => elapsed(r.at_us, self.at_us),
+            (_, Some(loss)) => format!("pending after {}", elapsed(loss.at_us, self.at_us)),
             _ => "pending · possible charge".into(),
         };
 
@@ -209,13 +194,14 @@ impl Intent {
             self.id, self.payload_sha256
         ));
 
-        let (started, capture) = match self.receipt.as_ref().map(|r| &r.outcome) {
+        let capture = match self.receipt.as_ref().map(|r| &r.outcome) {
             Some(Outcome::Scan(scan)) => {
                 if let Some(check) = &scan.recheck {
                     let result = if check.matched { "matched" } else { "failed" };
                     lines.push(format!(
-                        "  After scan +{} µs · fixture recheck {result}",
-                        check.scan_end_us
+                        "  After scan {} · fixture recheck {result}",
+                        measured_us(check.scan_end_us)
+                            .map_or_else(|| "time unknown".into(), |at| format!("+{at} µs"))
                     ));
                 }
 
@@ -224,7 +210,7 @@ impl Intent {
                     lines.push(format!("  {} µs poll · child {} · user {} µs · system {} µs · wall {} µs · peak {} B",m.poll,u.pid,u.user_us,u.system_us,u.wall_us,u.max_rss_bytes));
                 }
 
-                (scan.started, &scan.capture)
+                &scan.capture
             }
             _ => match self.loss.as_ref().map(|loss| &loss.cause) {
                 Some(Cause::LostCollector(partial)) => {
@@ -232,19 +218,19 @@ impl Intent {
                         "  LostCollector · start confirmed · partial output · cleanup unknown"
                             .into(),
                     );
-                    (true, partial)
+                    partial
                 }
                 Some(Cause::Rejected { sha256, .. }) => {
                     lines.push(format!(
                         "  Rejected guard evidence · possible charge · SHA-256 {sha256}"
                     ));
-                    return 0;
+                    return;
                 }
                 Some(Cause::LostGuard) => {
                     lines.push("  LostGuard · possible charge".into());
-                    return 0;
+                    return;
                 }
-                None => return 0,
+                None => return,
             },
         };
 
@@ -260,7 +246,6 @@ impl Intent {
             capture.stdout.len(),
             capture.stderr.len()
         ));
-        usize::from(started)
     }
 }
 
@@ -326,4 +311,10 @@ pub(in super::super) fn inspect(
     }
 
     Ok(lines.join("\n"))
+}
+
+fn elapsed(at: u64, since: u64) -> String {
+    measured_us(at)
+        .and_then(|n| n.checked_sub(since))
+        .map_or_else(|| "unknown".into(), |n| format!("{n} µs"))
 }

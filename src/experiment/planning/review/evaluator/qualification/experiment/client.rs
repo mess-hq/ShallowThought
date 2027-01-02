@@ -4,35 +4,21 @@
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
+use super::super::{super::basis::Loss, Obstacle};
 use super::*;
-use crate::experiment::{reviewed_controls, service};
-
-pub(in crate::experiment::planning) enum Settlement {
-    Unresolved,
-    Running,
-    Historical,
-    Complete,
-    Stopped,
-}
+use crate::experiment::{planning::record::Stop, questions::Problem, reviewed_controls};
 
 pub(in crate::experiment::planning) enum Readiness {
     Unsupported,
     Approval,
+    Preparation,
+    PreparationStopped(Option<Stop>),
+    Assignment,
+    Qualification,
     Evaluator(String),
     HumanReview,
+    Busy(Option<Holder>),
     Eligible,
-}
-
-pub(in crate::experiment::planning) enum Qualification {
-    Running,
-    Unresolved(String),
-}
-
-pub(in crate::experiment::planning) struct Comparison {
-    pub id: String,
-    pub sha256: Option<String>,
-    pub state: Settlement,
-    pub synthetic: bool,
 }
 
 pub(in crate::experiment::planning) enum Action {
@@ -41,31 +27,12 @@ pub(in crate::experiment::planning) enum Action {
 }
 
 impl Review {
-    /// A later call or qualification can hold the slot while this
-    /// proposal still has a verifiable comparison receipt.
-    pub(in crate::experiment::planning) fn last_experiment(
-        &self,
-        db: &Connection,
-        home: &Path,
-    ) -> std::result::Result<Option<Comparison>, Error> {
-        let history = History::read(db).map_err(|e| invalid(&refusal(e)))?;
-        let Some((run, sha)) = history.last_run(self.id()) else {
-            return Ok(None);
-        };
-
-        Ok(Some(Comparison {
-            id: run.id().into(),
-            sha256: (!run.held()).then(|| sha.to_owned()),
-            state: settlement(&history, run, home)?,
-            synthetic: run.tested().mode == Mode::Simulated,
-        }))
-    }
-
     /// Only for a current, supported design. Never resolve a collector or
     /// claim readiness of an installation while looking up an ID.
     pub(in crate::experiment::planning) fn experiment_readiness(
         &self,
         db: &Connection,
+        home: &Path,
     ) -> std::result::Result<Readiness, Error> {
         if !reviewed_controls::matching(&hash(&self.latest().plan)?)
             .is_some_and(|c| c.verified().is_ok_and(|i| i.executable()))
@@ -79,70 +46,43 @@ impl Review {
 
         let tested = match Tested::current(db, self) {
             Ok(tested) => tested,
+            Err(Failure::Blocked(Obstacle::Missing | Obstacle::Historical(Loss::Reapproved))) => {
+                return Ok(Readiness::Preparation);
+            }
+            Err(Failure::Blocked(Obstacle::NoDraft | Obstacle::Unsettled)) => {
+                // Live calls and missing receipts take precedence in status.
+                // Only the current preparation explains this obstacle.
+                let record = self
+                    .preparation(None)
+                    .ok_or_else(|| invalid("missing preparation"))?;
+
+                // Accounting releases the slot without inventing a reply.
+                // Infer a stop only while the abandoned job is still held.
+                let stop = if record.held() {
+                    record.interrupted()
+                } else {
+                    record.stop
+                };
+
+                return Ok(Readiness::PreparationStopped(stop));
+            }
+            Err(Failure::Blocked(Obstacle::Unassigned)) => return Ok(Readiness::Assignment),
+            Err(Failure::QualificationRequired) => return Ok(Readiness::Qualification),
             Err(error) => return Ok(Readiness::Evaluator(refusal(error))),
         };
 
-        if tested.needs_review()
-            && History::read(db)
-                .map_err(|e| invalid(&refusal(e)))?
-                .approval(&tested)
-                .is_none()
-        {
+        let history = History::read(db).map_err(|e| invalid(&refusal(e)))?;
+
+        if tested.needs_review() && history.approval(&tested).is_none() {
             return Ok(Readiness::HumanReview);
+        }
+
+        if slot_free(db).is_err() {
+            return Ok(Readiness::Busy(history.holder(home, None)));
         }
 
         Ok(Readiness::Eligible)
     }
-
-    pub(in crate::experiment::planning) fn qualification_hold(
-        &self,
-        db: &Connection,
-        home: &Path,
-    ) -> std::result::Result<Option<Qualification>, Error> {
-        let Some(record) = self.preparation(None) else {
-            return Ok(None);
-        };
-        let preparation = &record.inputs.id;
-        let Some(id) = storage::latest(db, preparation).map_err(|e| invalid(&refusal(e)))? else {
-            return Ok(None);
-        };
-        let saved = storage::State::load(db, preparation, &id).map_err(|e| invalid(&refusal(e)))?;
-
-        if !saved.held() {
-            return Ok(None);
-        }
-
-        if saved.end.is_some() || service::owner_departed(home, &saved.owner) {
-            return Ok(Some(Qualification::Unresolved(id)));
-        }
-
-        Ok(Some(Qualification::Running))
-    }
-}
-
-fn settlement(history: &History, run: &Run, home: &Path) -> std::result::Result<Settlement, Error> {
-    if run.held() {
-        let uncertain = service::owner_departed(home, &run.owner)
-            || matches!(run.stop, Some(evidence::Stop::OwnerLost))
-            || run.attempts.last().is_some_and(|a| a.loss.is_some())
-            || matches!(run.disposal, Some(evidence::Disposal::Lost(_)));
-
-        return Ok(if uncertain {
-            Settlement::Unresolved
-        } else {
-            Settlement::Running
-        });
-    }
-
-    if !history.current(run.tested()) {
-        return Ok(Settlement::Historical);
-    }
-
-    if run.complete().map_err(|e| invalid(&refusal(e)))? {
-        return Ok(Settlement::Complete);
-    }
-
-    Ok(Settlement::Stopped)
 }
 
 pub(in crate::experiment::planning) fn advance(
@@ -153,22 +93,29 @@ pub(in crate::experiment::planning) fn advance(
     #[cfg(test)]
     if let Some(pair) = Preview::rehearsal(home, review) {
         let (preview, signals) = pair.map_err(|e| invalid(&refusal(e)))?;
-        return choose(home, preview, approved, &signals).map_err(|e| invalid(&refusal(e)));
+        return choose(home, preview, approved, &signals);
     }
 
     let preview = Preview::open(home, review).map_err(|s| invalid(&s))?;
     let signals = Signals::system().map_err(|e| invalid(&refusal(e)))?;
-    choose(home, preview, approved, &signals).map_err(|e| invalid(&refusal(e)))
+    choose(home, preview, approved, &signals)
 }
 
 /// Sharing this boundary with the offline rehearsal keeps simulations out
 /// of the release client's installation and clock selection.
-fn choose(
+pub(in super::super::super) fn choose(
     home: &Path,
     preview: Preview,
     approved: Option<&str>,
     signals: &Signals,
-) -> Result<Action> {
+) -> std::result::Result<Action, Error> {
+    // A concurrent caller can finish a comparison between lookup and
+    // freeze. Its new journal tip must not invite a second grant under
+    // the same qualification. Admission still rechecks the frozen terms.
+    if preview.compared {
+        return Err(changed());
+    }
+
     if let Some(pin) = approved {
         return reopen(home, preview.confirm(), pin, signals)
             .map(|grant| Action::Granted(Box::new(grant)));
@@ -191,14 +138,16 @@ fn choose(
             &terms.id,
             &source.proposal,
             &confirmation.sha256,
-            i64::try_from(terms.issued_ms).map_err(|_| Failure::Missing)?,
-            i64::try_from(terms.issued_tick).map_err(|_| Failure::Missing)?,
+            i64::try_from(terms.issued_ms).map_err(|_| changed())?,
+            i64::try_from(terms.issued_tick).map_err(|_| changed())?,
         ),
     )?;
     tx.commit()?;
     Ok(Action::Disclosed(json!({
         "state": "experiment_preview", "request_id": source.proposal,
         "draft_id": source.draft, "revision": source.draft_revision,
+        "plan_revision": terms.tested.basis.revision,
+        "qualification_id": terms.tested.qualification,
         "experiment_id": terms.id, "terms_sha256": confirmation.sha256,
         "synthetic": confirmation.synthetic(),
         "expires_unix_ms": terms.until(), "budget_ms": terms.setup.total_ms(),
@@ -213,10 +162,13 @@ fn reopen(
     mut fresh: Confirmation,
     pin: &str,
     signals: &Signals,
-) -> Result<Confirmation> {
+) -> std::result::Result<Confirmation, Error> {
     let db = planning::open(home)?;
-    let missing =
-        Failure::Experiment("unknown experiment approval. Check the proposal and preview again");
+    let missing = Problem::refusal(
+        "unknown_terms",
+        "status",
+        "unknown experiment approval. Check the proposal and preview again",
+    );
     let terms = &mut fresh.terms;
 
     if !db.table_exists(None, "experiment_previews")? {
@@ -232,16 +184,30 @@ fn reopen(
     // All other fields, including the journal tip, are freshly derived.
     // A new random ID or a restarted deadline would authorize different work.
     terms.id = id;
-    terms.issued_ms = issued_ms.try_into().map_err(|_| Failure::Missing)?;
-    terms.issued_tick = issued_tick.try_into().map_err(|_| Failure::Missing)?;
+    terms.issued_ms = issued_ms.try_into().map_err(|_| changed())?;
+    terms.issued_tick = issued_tick.try_into().map_err(|_| changed())?;
     fresh.sha256 = pin.into();
-    fresh.verify()?;
+    fresh.verify().map_err(|_| changed())?;
     let terms = &fresh.terms;
-    ensure(
-        terms
-            .elapsed_us(signals)
-            .is_some_and(|elapsed| elapsed < terms.window_us()),
-        "expired experiment preview or changed clock. Preview again",
-    )?;
+
+    if terms
+        .elapsed_us(signals)
+        .is_none_or(|elapsed| elapsed >= terms.window_us())
+    {
+        return Err(Problem::refusal(
+            "expired_terms",
+            "status",
+            "expired experiment preview or changed clock. Preview again",
+        ));
+    }
+
     Ok(fresh)
+}
+
+fn changed() -> Error {
+    Problem::refusal(
+        "stale_terms",
+        "status",
+        "Experiment preview changed. Check status and review fresh terms.",
+    )
 }

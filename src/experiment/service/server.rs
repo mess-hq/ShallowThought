@@ -98,6 +98,14 @@ impl Drop for Endpoint {
     }
 }
 
+/// A replacement has installed its identity, but has not yet recovered
+/// the old owner's jobs. Keep the real endpoint bound across inspection.
+#[cfg(test)]
+pub(in crate::experiment) fn before_recovery(dir: &Path, inspect: impl FnOnce(&HomeLock)) {
+    let endpoint = Endpoint::bind(dir).unwrap().unwrap();
+    inspect(&endpoint.lock);
+}
+
 #[test]
 fn failed_bind_leaves_a_replacement_socket_alone() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();

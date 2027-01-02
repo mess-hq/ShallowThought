@@ -22,9 +22,10 @@ fn a_lost_owner_keeps_valid_answers_and_never_starts_the_queue() {
         1,
         reply(hypothesis("From the end.")),
     );
+    let id = journal.record.inputs.id.clone();
+    planning::questions::check_provider_successor(&lab.home, &lab.proposal, &id);
     let owner = HomeLock::held(&lab.home);
     let hold = planning::reconcile(&owner).unwrap();
-    let id = journal.record.inputs.id.clone();
     assert_eq!(
         hold,
         Hold::Unsettled {

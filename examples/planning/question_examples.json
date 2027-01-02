@@ -1,0 +1,44 @@
+{
+  "preview": {
+    "schema_version": 1, "kind": "preview", "request_id": "$REQUEST_ID",
+    "state": "preview", "phase": "awaiting_approval", "reason_code": "planning_grant_required",
+    "action": {"kind": "human_decision", "actor": "human", "target": "planning_grant"},
+    "max_calls": 3, "planning_seconds": 300
+  },
+  "receipt": {
+    "schema_version": 1, "kind": "receipt", "request_id": "$REQUEST_ID",
+    "state": "accepted", "phase": "accepted", "reason_code": "owner_accepted",
+    "action": {"kind": "wait", "actor": "caller", "target": "status"},
+    "job_id": "$REQUEST_ID", "plan_revision": null, "evidence_sha256": null
+  },
+  "status": {
+    "schema_version": 1, "kind": "status", "request_id": "$REQUEST_ID",
+    "state": "complete", "phase": "completed", "reason_code": "comparison_complete",
+    "action": {"kind": "verify", "actor": "caller", "target": "evidence"},
+    "plan_revision": 2, "synthetic": true, "evidence_sha256": "$EVIDENCE_SHA256",
+    "providers": {"planning": {"call_limit": 3, "attempts": 3, "remaining_calls": 0},
+                  "total": {"attempts": 6, "receipts": 6, "estimated_cost_usd": null}},
+    "comparison": {"historical": false, "execution": "completed", "sha256": "$EVIDENCE_SHA256"}
+  },
+  "result": {
+    "schema_version": 1, "kind": "result", "request_id": "$REQUEST_ID",
+    "phase": "completed", "reason_code": "tuning_blocked",
+    "action": {"kind": "inspect", "actor": "caller", "target": "evidence"},
+    "evidence_sha256": "$EVIDENCE_SHA256", "synthetic": true,
+    "execution": "completed", "verification": "verified", "outcome": "hold",
+    "publication": "not_published", "recommendation": "keep_baseline", "agent_interpretation": null,
+    "evidence": {
+      "baseline": {"tool": "sweep"}, "difference": "sweep_minus_gdu", "pairs_per_workload": 1,
+      "evaluator_judgments": {
+        "tree_times_paired": {"quantities": {"unattributed_cpu": {"value": 2, "unit": "us"}}},
+        "wide_frames_distinguishable": {"state": "fails"}, "tuning_justified": {"state": "blocked"}
+      }
+    }
+  },
+  "error": {
+    "schema_version": 1, "kind": "error", "request_id": "$REQUEST_ID",
+    "phase": "failed", "reason_code": "verification_failed",
+    "action": {"kind": "inspect", "actor": "caller", "target": "journal"},
+    "exit_code": 1, "verification": "failed"
+  }
+}
