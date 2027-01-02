@@ -401,6 +401,18 @@ def owner(lab, binary):
         assert proc.wait(timeout=15) == 0
 
 
+def initial_clarification(w):
+    w.phase("Question for you")
+    assert w.element("explanation")["label"] == (
+        "Which polling intervals do you want to compare?\n"
+        "This offline fixture only proposes a method for the Sweep example.\n"
+        "You can copy your question, but you can’t edit it or reply here. "
+        "A new request would need the detail above. There is no plan to accept or review."
+    )
+    plans.read_only(w)
+    assert not w.editor() and not w.element("revision") and not w.element("receipts")
+
+
 def other_outcomes():
     with offline() as lab, owner(lab, BINARY) as (server, marker):
         with Window(lab) as w:
@@ -410,14 +422,16 @@ def other_outcomes():
             assert not w.editor()["focused"]
             assert lab.launched() == 0
             w.send("key enter")
-            w.phase("Question for you")
-            plans.read_only(w)
-            assert "Which polling intervals" in w.element("explanation")["label"]
-            assert "no plan to accept" in w.element("explanation")["label"]
+            initial_clarification(w)
+            request = verify(lab, 1, "Which intervals?")
+            launches = lab.launches()
+        with Window(lab) as w:
+            initial_clarification(w)
+            assert request == bookmark(lab) == verify(lab, 1, "Which intervals?")
+            assert not review_bookmark(lab) and lab.launches() == launches
             assert (lab.home / "daemon.identity").read_bytes() == marker
             assert server.poll() is None
-        verify(lab, 1, "Which intervals?")
-    print("Keyboard Start reused the existing desktop owner. Clarification took one call.")
+    print("Keyboard Start reused the desktop owner. Reopened the same clarification, 1 call, 0 reviews or decisions.")
 
     with offline() as lab, owner(lab, CLI) as (server, marker):
         (lab.login / "mode-gpt-6.2-sol").write_text("fail-methodology")

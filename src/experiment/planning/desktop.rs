@@ -247,7 +247,8 @@ impl History {
             (
                 Phase::Clarification,
                 format!(
-                    "{question}\n{why}\nSupply this detail in the question. There is no plan to accept or review."
+                    "{question}\n{why}\nYou can copy your question, but you can’t edit it or reply here. \
+                     A new request would need the detail above. There is no plan to accept or review."
                 ),
                 None,
             )

@@ -55,8 +55,11 @@ At narrow widths the disclosure follows the editor. Escape closes it. Return
 in the question adds a line. Tab and Shift-Tab move among the controls.
 
 Choose **Start investigation** once. The offline planner answers this
-question with a sample design. Other questions get a clarification. A valid
-proposal permits a single conditional review within the same deadline.
+question with a sample design. Other questions get a clarification. You can
+copy the original question, but you cannot edit it or reply in this window.
+A valid proposal permits a single conditional review within the same deadline.
+If the planner asks for detail during a correction, **Request changes**
+remains available on the saved plan.
 The replies are synthetic and no scan takes place.
 
 ## Decide on the plan
