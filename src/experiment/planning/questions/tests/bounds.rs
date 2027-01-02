@@ -246,6 +246,31 @@ pub(super) fn owner_commitment(home: &Path) {
     assert!(!Path::new("login/1.stdin").exists());
 }
 
+pub(super) fn minimum_budget(home: &Path) {
+    let path = Path::new("project/minimum.toml");
+    fs::write(
+        path,
+        "version = 2\nkind = 'question'\nquestion = 'Why?'\nplanning_seconds = 1\n",
+    )
+    .unwrap();
+    let disclosure: serde_json::Value =
+        serde_json::from_str(&file::plan(path, true).unwrap()).unwrap();
+    let id = disclosure["request_id"].as_str().unwrap();
+    let job = file::reopen(home, path, id).unwrap();
+    let owner = service::HomeLock::held(home);
+    journal::Journal::admit(home, &job, "offline", "fixture").unwrap();
+
+    // Measure the durable deadline without depending on process startup.
+    let db = journal::open(home).unwrap();
+    let (record, _) = journal::find(&db, id).unwrap();
+    assert_eq!(record.inputs.seconds, 1);
+    assert_eq!(record.deadline_ms - record.accepted_ms, 1000);
+    assert!(file::pending(&db, id).unwrap().is_none());
+    assert!(record.attempts.is_empty());
+    assert!(journal::reconcile(&owner).is_none());
+    assert!(!Path::new("login/1.stdin").exists());
+}
+
 pub(super) fn private_only(home: &Path) {
     let files = vec![
         Attachment {

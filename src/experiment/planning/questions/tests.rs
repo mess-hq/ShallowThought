@@ -107,6 +107,7 @@ fn client() {
     assert_eq!(expected.manifest().len(), 3);
     parity(&expected);
     bounds::owner_commitment(&home);
+    bounds::minimum_budget(&home);
     bounds::private_only(&home);
     bounds::retired_revision(&home);
     assert!(offer.preview.disclosure().is_err());

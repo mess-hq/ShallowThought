@@ -221,11 +221,24 @@ class Questions(unittest.TestCase):
             p = plan(lab, path)
             self.assertEqual((p["ceiling_seconds"], p["planning_seconds"]), (30, seconds or 30))
         self.no_launch()
+
+    def test_question_deadline_stops_a_blocked_call(self):
+        lab, path = self.lab, self.path
+        lab.configure(30)
+        # Leave room for interpreter startup. The owner test covers the
+        # exact one-second minimum without scheduling a child process.
+        path.write_text('version = 2\nkind = "question"\nquestion = "Why?"\nplanning_seconds = 4\n')
+        p = plan(lab, path)
+        self.assertEqual((p["ceiling_seconds"], p["planning_seconds"]), (30, 4))
         lab.mode("block-propose")
         invoke(lab, *submit(path, p["request_id"]))
+        lab.ready(MODEL)
         record = lab.settled(p["draft_id"])
-        self.assertEqual(record["inputs"]["seconds"], 1)
-        self.assertEqual(len(lab.calls()), 1)
+        self.assertEqual(record["inputs"]["seconds"], 4)
+        self.assertEqual(record["deadline_ms"] - record["accepted_ms"], 4000)
+        self.assertEqual(record["stop"], "expired")
+        self.assertEqual([a["completion"]["status"] for a in record["attempts"]], ["timeout"])
+        self.assertEqual([c["role"] for c in lab.calls()], ["propose"])
         status(lab, p["request_id"], "stopped")
 
     def test_setup_and_v1(self):
