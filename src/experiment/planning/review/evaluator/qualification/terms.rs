@@ -22,7 +22,7 @@ const PURPOSE: &str = "simulated-qualification-v3";
 const ISOLATED_V1: &str = "isolated-sweep-qualification-v1";
 const ISOLATED_POLL: &str = "isolated-sweep-poll-qualification-v1";
 const ISOLATED: &str = "isolated-sweep-qualification-v2";
-#[cfg(test)]
+// A release reader can verify this label. Only the test harness can issue it.
 const SYNTHETIC: &str = "synthetic-sweep-qualification-v2";
 
 impl super::Policy {
@@ -263,12 +263,7 @@ impl Terms {
     }
 
     pub(super) fn timed(&self) -> bool {
-        #[cfg(test)]
-        if self.purpose == SYNTHETIC {
-            return true;
-        }
-
-        matches!(self.purpose.as_str(), ISOLATED | ISOLATED_POLL)
+        matches!(self.purpose.as_str(), ISOLATED | ISOLATED_POLL | SYNTHETIC)
     }
 
     fn supported(&self) -> bool {
@@ -283,12 +278,17 @@ impl Terms {
                 } else {
                     matches!(purpose, ISOLATED | ISOLATED_V1)
                 };
-            #[cfg(test)]
-            let isolated = isolated
-                || (pins.mode == Mode::Simulated
-                    && matches!(purpose, SYNTHETIC | "synthetic-sweep-qualification-v1"));
+            // Cold replay covers the original four scans only. Paired and
+            // legacy simulations remain fixtures for the test reader.
+            let synthetic = pins.mode == Mode::Simulated
+                && match purpose {
+                    SYNTHETIC => !poll || cfg!(test),
+                    #[cfg(test)]
+                    "synthetic-sweep-qualification-v1" => true,
+                    _ => false,
+                };
 
-            return isolated
+            return (isolated || synthetic)
                 && self
                     .id
                     .strip_prefix("qualification-")

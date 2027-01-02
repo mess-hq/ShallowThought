@@ -2,9 +2,9 @@
 
 The second greatest computer of all time.
 
-Ask a standalone question in the [experimental desktop](desktop/README.md).
-Save the draft locally, inspect the planning request and decide whether to
-send it. A proposed method and its critique appear in the same window.
+Ask a question from a [TOML file](docs/questions.md#submit-a-question-file)
+or the [experimental desktop](desktop/README.md). Save the draft locally,
+inspect the planning request and decide whether to send it.
 Try it with the disposable offline profile or read the
 [Sweep #92 methodology example](examples/planning/methodology-92/).
 
@@ -64,6 +64,52 @@ The rehearsal runs no scanner or saved program.
 
 ## Start with a question
 
+From the repository root, try the complete offline rehearsal on Linux or
+macOS with Python 3.11+. It uses temporary homes, scripted providers and
+simulated runner observations. No credentials, scanner or Go compiler are
+needed. The attachment example stops at an unsupported design. A separate
+Sweep question reaches a bounded comparison and cold verification.
+
+```sh
+cargo build --locked --release
+python3 -B examples/planning/test_questions.py target/release/tho
+```
+
+With your own [operator settings](#set-your-operator-defaults-once) and the
+[example files](examples/question-attachments/) together in a project, start
+with a local preview. Name the question file `polling.toml`.
+
+```sh
+tho plan ./polling.toml --json
+```
+
+Inspect the brief, eligible text, recipients, time limit and maximum calls.
+Save the returned `request_id` and `manifest_sha256`. **Only after separate
+permission to spend those planning calls**, substitute that ID, including
+the `proposal-` prefix. Never pipe a preview into a grant.
+
+```sh
+tho run ./polling.toml --request "$REQUEST_ID" --grant-planning --detach --json
+```
+
+The receipt gives the same `request_id`, its `draft_id` and `revision`.
+Close the shell. Even if the reply was lost, check the original ID in the
+same private home before considering any further action.
+
+```sh
+tho status "$REQUEST_ID" --json
+tho history "$REQUEST_ID" attachments --sha256 "$MANIFEST_SHA256"
+```
+
+Read `state`, `reason` and `next` for the current step. A stale request
+needs a fresh preview. Leave unresolved calls on hold for human review.
+Only an eligible approved design with a qualified evaluator can reach
+`tho experiment "$REQUEST_ID" --json`. That preview starts no experiment.
+See the [JSON contract and recovery steps](docs/questions.md#submit-a-question-file)
+and [separate experiment grant](docs/questions.md#supervise-one-comparison).
+
+### From the desktop
+
 Follow the [offline desktop walkthrough](desktop/README.md) on macOS.
 The first nonblank edit saves a private draft. **Review request** shows the
 brief and recipients. **Start investigation** grants one proposal call and,
@@ -95,8 +141,9 @@ Use `tho --help` for commands, `tho list` for runs and
 | Record or permission | What it allows |
 | --- | --- |
 | Saved question, agent profile or proposal | Local inspection. None permits a call. |
-| Planning grant | The frozen request, recipients, conditional review and deadline shown before Start. |
+| Planning grant | Only the reviewed request, recipients, conditional review and shared deadline. |
 | Design approval in a saved review | Identifies the agreed design. It cannot satisfy `tho run --approve-plan`. |
+| `--grant-experiment TERMS_SHA256` | One bounded comparison for the exact tested evaluator, current approvals, installation and unexpired terms. |
 | Campaign plan ID from `tho plan` | Names the exact checks, tools and budget. Pass the reviewed ID to `--approve-plan` for an investigation. A provider requires its own `--allow-provider`. |
 | Accepted submission | A managed run has its own `run-` ID. Additional provider, local execution and candidate digest checks still apply. |
 
@@ -337,6 +384,8 @@ tho run examples/dedup/sorted.json --out "$results/sorted" --detach --json
 
 | Invocation | Behavior |
 | --- | --- |
+| `tho run FILE.toml --request ID --grant-planning --detach --json` | Submit the reviewed question to the private owner. No output directory or watch. |
+| `tho status PROPOSAL_ID --json` | Read a planning or experiment snapshot, including any hold. |
 | `tho run … --out DIR` | Wait for the result. Interrupting the foreground client requests cancellation. |
 | `tho run … --out DIR --foreground` | The same foreground behavior. |
 | `tho run … --out DIR --detach` | Return the durable ID on acceptance. Add `--json` for the receipt with its deadline. |

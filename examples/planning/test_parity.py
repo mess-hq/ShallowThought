@@ -242,13 +242,45 @@ class Parity(unittest.TestCase):
             self.assertIn(b"desktop", err.lower(), args)
         for args in [["--help"], ["version"], ["help"], ["run", "--help"],
                      ["attach", "--help"], ["history", "--help"], ["account", "--help"],
-                     ["plan", "--help"]]:
+                     ["plan", "--help"], ["experiment", "--help"], ["status", "--help"]]:
             out, _ = self.compared(args, 0, project, env)
             self.assertTrue(out)
             self.assertNotIn(b"--review", out)
         self.assertEqual(self.compared(["history"], 0, project, env)[0], b"")
         self.assertEqual(json.loads(self.compared(["list", "--json"], 0, project, env)[0]), [])
         self.assertEqual(files(project.parent), {"project": None})
+
+    def test_question_clients_never_read_input(self):
+        lab = Lab(BINARY)
+        self.addCleanup(lab.close)
+        name = "question.toml"
+        (lab.project / name).write_text('version = 1\nkind = "question"\nquestion = "Why?"\n')
+        first = None
+        for i, mode in enumerate(MODES):
+            env = lab.env | HINTS[i % len(HINTS)]
+
+            def command(args, expected=0):
+                code, out, err = invoke(lab.project, env, args, mode)
+                self.assertEqual(code, expected, (args, mode, err))
+                if code:
+                    self.assertTrue(err and not out)
+                    return
+                self.assertTrue(out and not err)
+                return json.loads(out)
+
+            preview = command(["plan", name, "--json"])
+            request = preview["request_id"]
+            if first is None:
+                first = preview["terms_sha256"]
+            self.assertEqual(first, preview["terms_sha256"])
+            run = ["run", name, "--request", request, "--detach", "--json"]
+            command(run, 2)
+            self.assertEqual(command(["status", request, "--json"])["state"], "preview")
+            self.assertEqual(command(run + ["--grant-planning"])["request_id"], request)
+            lab.settled(preview["draft_id"])
+            self.assertEqual(command(["status", request, "--json"])["state"], "clarification")
+            command(["experiment", request, "--json"], 1)
+            self.assertEqual(len(lab.calls()), i + 1)
 
     def test_accounting_refusal_and_recovery(self):
         lab = Lab(BINARY)
@@ -451,7 +483,8 @@ class Parity(unittest.TestCase):
 
     def test_release_has_no_library_test_driver(self):
         image = BINARY.read_bytes()
-        for marker in (b"THO_TEST_MODE", b"THO_TEST_ARGS", b"THO_TEST_TERMINAL"):
+        for marker in (b"THO_TEST_MODE", b"THO_TEST_ARGS", b"THO_TEST_TERMINAL",
+                       b"THO_TEST_SWEEP", b"THO_TEST_EXPIRED", b"THO_TEST_DRIFT", b"THO_TEST_OWNER_DRIFT"):
             self.assertFalse(marker in image, marker)
         project, env = self.workspace()
         env.update(THO_TEST_MODE="planning", THO_TEST_ARGS="tho daemon serve")

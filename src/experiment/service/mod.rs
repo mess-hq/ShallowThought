@@ -51,15 +51,15 @@ pub(super) enum HomeAccess {
 
 // Inspection skips the executable check, so this number alone tells a client
 // whether it can decode the owner's replies. Bump it whenever the wire shape
-// of a Request, Reply or Snapshot changes. Version 23 carries explicit
-// question snapshots in private planning submissions.
+// of a Request, Reply or Snapshot changes. Version 24 carries the optional
+// cross-process disclosure digest in private planning submissions.
 fn protocol() -> u32 {
     #[cfg(test)]
     if std::env::var_os("THO_TEST_OLD_PROTOCOL").is_some() {
-        return 22;
+        return 23;
     }
 
-    23
+    24
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]

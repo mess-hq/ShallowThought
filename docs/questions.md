@@ -1,10 +1,161 @@
 # Questions, drafts and plan review
 
-Use the [desktop](../desktop/README.md) to save a standalone question and
-request a proposal and methodology review. Use `tho history` on Linux or
-macOS to read private work, including questions outside the desktop
-bookmark. These commands work with redirected input or output. They never
-open a window, wait for a reply, launch a provider or grant permission.
+Use a TOML file on Linux or macOS, or the [desktop](../desktop/README.md)
+for a standalone question. The CLI never reads answers from stdin, opens
+a window or watches automatically. `status` and `history` grant nothing.
+
+## Submit a question file
+
+Try an offline project from the repository root with Python 3.11+ and a
+[release build](../README.md#build-and-run-from-source). This setup copies
+the [attachment example](../examples/question-attachments/) and installs
+the existing provider doubles in a temporary directory. Only those doubles
+are on the command's search path. Keep the private home and login directory
+outside the project.
+
+```sh
+demo=$(cd -P "$(mktemp -d)" && pwd)
+binary="$PWD/target/release/tho"
+python3 -B - "$demo" "$binary" <<'PY'
+from contextlib import closing
+from pathlib import Path
+import shutil, sys
+sys.path.insert(0, "examples/planning")
+from fixture import HERE, Lab
+
+demo = Path(sys.argv[1])
+with closing(Lab(sys.argv[2])) as lab:
+    lab.profiles("codex-sol", "codex-astra")
+    for folder in (lab.home, lab.login, lab.bin):
+        shutil.copytree(folder, demo / folder.name)
+project = shutil.copytree(HERE.parent / "question-attachments", demo / "project")
+(project / "question.toml").rename(project / "polling.toml")
+PY
+offline_tho() {
+    env -i HOME="$demo" THO_HOME="$demo/state" CODEX_HOME="$demo/double" \
+        PATH="$demo/bin" "$binary" "$@"
+}
+(cd "$demo/project" && offline_tho plan ./polling.toml --json)
+```
+
+This is a local disclosure. Keep its contents private and read the exact
+eligible text. Each preview saves a new draft and issues a distinct
+`request_id` before any launch. Copy the full `proposal-…` ID into
+`REQUEST_ID` and the manifest digest into `MANIFEST_SHA256`. The example
+allows one selection, one proposal and one conditional review. An ordinary
+configured provider can charge for each call. Never pipe preview output
+into approval.
+
+**Only after explicit permission for these planning calls**, submit in a
+new process. Use the same home, version, provider settings and search path.
+The file can be named by an absolute or relative path.
+
+```sh
+offline_tho run "$demo/project/polling.toml" --request "$REQUEST_ID" --grant-planning --detach --json
+```
+
+Acceptance commits the proposal ID, frozen inputs and one grant before the
+caller returns. The owner can finish after that client exits. Read from
+another process, including after a lost reply or an owner restart.
+
+```sh
+offline_tho status "$REQUEST_ID" --json
+offline_tho history "$REQUEST_ID" request
+offline_tho history "$REQUEST_ID" attachments --sha256 "$MANIFEST_SHA256"
+```
+
+Once settled, the polling example reports `unsupported`. Its proposal has no
+reviewed execution contract. Stop the disposable owner with
+`offline_tho daemon stop` after settlement. The exercise leaves the
+temporary directory for inspection. For an automated rehearsal including a
+separate eligible Sweep design, use the [offline test](../examples/planning/test_questions.py)
+from the repository root.
+
+```sh
+python3 -B examples/planning/test_questions.py target/release/tho
+```
+
+### File and grant rules
+
+With a configured private home use `tho` in place of `offline_tho`. An
+explicit `.toml` suffix, ignoring ASCII case, selects a question for both
+`plan` and `run`. A malformed document fails there. Use the registered
+campaign name for a campaign. JSON and extensionless submissions retain
+their existing rules. If a bare name can mean a campaign or a file, specify
+`--project` for the campaign or prefix the file with `./`. Campaign and
+JSON runs require `--out` and wait by default. Question submissions require
+the reviewed ID, `--grant-planning` and `--detach`. Omit `--out`, project
+and environment overrides, campaign grants and `--foreground`.
+
+Every submitting process rereads the [question](#file-format), all named
+files and the assigned profiles. The owner rechecks the revision, exact
+grant and settings and consumes the preview in the admission transaction.
+Changing even a private check, a description, a role, the executable or
+the deadline invalidates that disclosure. Preview and review again after
+a **confirmed refusal**. After admission, the retained bytes suffice even
+if the files disappear.
+
+### JSON and recovery
+
+`tho plan FILE.toml --json` returns one object. For `state = "preview"`
+the remaining fields are as follows.
+
+| Fields | Meaning |
+| --- | --- |
+| `request_id`, `draft_id`, `revision` | One prospective proposal and the private draft revision. No field authorizes a call. |
+| `terms_sha256` | Comparable across equivalent previews. Binds the document bytes, full manifest and contents, recipients, launch identities, settings, limits and provider contracts. Excludes random draft and request IDs. |
+| `brief` | Exact provider-facing v1 TOML text. |
+| `manifest_sha256`, `attachments` | Digest and sorted entries. Each has `file` with `path`, `purpose`, `description`, plus `bytes`, `sha256` and `recipients`. No files gives null and an empty array. |
+| `eligible`, `selection` | Every eligible `source` with `id`, `path`, `first`, `last` and its full `text`. The selector request contains `version`, `role`, `instructions`, `brief` and `inventory`, or is null when skipped. Actual selection happens only after admission. |
+| `planner`, `methodology_reviewer` | Each has `profile`, `assignment`, `cli_version`, `cost_rating` and an optional warning in `warning`. Credentials and billing are unchecked. |
+| `max_calls`, `planning_seconds`, `ceiling_seconds` | Call bound, total planning deadline in seconds from admission and operator ceiling. |
+| `reason`, `next` | Disclosure scope and the separate decision required. |
+
+An entry's `recipients` is `retained_only`, `local_evaluation_only` or a
+`planning` object with `selector`, `planner_if_selected` and
+`reviewer_if_selected_and_proposed` profile names. The local attachment
+view rechecks the retained bytes and returns only `request_id`,
+`manifest_sha256` and `attachments`. Check it separately from experiment
+evidence.
+
+If recipients or login locations cannot be resolved, `setup_required`
+returns null `request_id`, `draft_id`, `revision`, `brief`, `declarations`,
+requested `planning_seconds` or null, `reason` and `next`. Attachments stay
+unopened until a new preview can exclude private directories.
+
+A detached receipt and `tho status REQUEST_ID --json` have the same keys.
+Keep `request_id`, `draft_id`, `revision` and, once admitted,
+`experiment_id`. Read `state`, `reason` and `next`. The nullable fields are
+`unsettled_id`, `experiment_id` and `evidence_sha256`. The `synthetic` flag
+marks a recorded simulation. Use the complete proposal ID for status.
+Prefix a same-named output directory with `./`.
+
+Changing the draft or withdrawing approval cannot clear a hold. An active
+planner or reviewer stays visible until settlement. If a later call or
+qualification holds the slot, `state`, `reason` and `next` describe that
+work. The same lookup still gives the last verified comparison's
+`experiment_id`, `synthetic` flag and settled `evidence_sha256`, even
+when historical. A comparison with a missing receipt or uncertain cleanup
+has no final digest and blocks new work.
+
+| State | Action |
+| --- | --- |
+| `preview`, `stale` | No admission recorded for this preview. Reconcile any outstanding submitter first. Review a new preview if stale. |
+| `accepted`, `experiment_running` | The owner admitted work. Read another snapshot later. There is no implicit watch. |
+| `clarification`, `review_required` | Read the request or method. Resolve missing information or request revision and review in a compatible client. |
+| `unsupported`, `historical`, `stopped` | Inspect the saved record. No automatic substitution, resumption or retry. |
+| `design_approval_required` | A human must accept the reviewed design. |
+| `evaluator_unavailable`, `evaluator_review_required` | Inspect checks or source. Preparation, assignment, qualification and human review have separate requirements. |
+| `experiment_grant_required` | [Preview the comparison](#supervise-one-comparison) on the reviewed installation. |
+| `unresolved` | Preserve the evidence. Do not retry. Only a human can [account for a lost provider call](#account-for-a-lost-call). An uncertain execution or cleanup remains on hold. |
+| `complete` | Check the saved evidence against its digest before drawing conclusions. |
+
+Exit 0 means the requested read, preview or admission succeeded. A read can
+describe a blocker. A runtime refusal or failure exits 1 and a usage error
+exits 2. Errors go to stderr. If a receipt is missing, use the **original**
+request ID and home first. Check the draft and attempts if the state is
+unclear. Do not authorize another preview to resolve uncertainty. A
+duplicate submission cannot launch the same request twice.
 
 ## Find a saved question
 
@@ -49,12 +200,12 @@ relying on it. A successful read confers no approval.
 | Earlier interaction | Available now |
 | --- | --- |
 | Welcome screen and recent items | `tho history` for questions and `tho list` for runs. Bare `tho` prints usage and exits 2. |
-| Quoted question, prompt or `--review` session | Type a standalone question in the desktop. Inspect the request and decide whether to start. A plan gets a fresh methodology review. |
+| Quoted question, prompt or `--review` session | Type a standalone question in the desktop or [submit a TOML question](#submit-a-question-file). A plan gets a fresh methodology review. |
 | Interactive `setup`, role and pool choices | Use the [private settings file](#choose-agents). The separate desktop Settings work is tracked in [GPUI.2](https://github.com/mess-hq/ShallowThought/pull/136). |
 | Return to an earlier draft or review | Reopen the bookmarked question in the desktop or use the IDs above. History is read-only. |
-| Copy, import, extra context, checkout selection and the evaluator review preference | Existing files and drafts are preserved. These editing actions await a desktop path. |
+| Copy, import, extra context, checkout selection and the evaluator review preference | A file preview creates a new draft with the supplied context and review preference. Specify individual attachments in v2. Copy writing and draft editing remain separate. |
 | Ask, correct, request missing reviews, approve, withdraw and seek perspectives | Read the [versioned plan and decisions](#review-a-plan). New actions await a desktop path. |
-| Author, assign or validate checks, qualify, review an evaluator or supervise a comparison | Read the [preparations](#inspect-evaluator-checks) and [experiment evidence](#supervise-one-comparison). New actions await a desktop path. |
+| Author, assign or validate checks, qualify or review an evaluator | Read the [preparations](#inspect-evaluator-checks). These decisions still require a compatible client. Use `tho experiment` only for an already eligible comparison. |
 | Cancel live planning | Wait for completion or use a compatible client. The CLI cannot cancel planning. |
 | Account for a lost call | [Inspect every attempt](#account-for-a-lost-call) and record a human decision with `tho account REQUEST_ID --acknowledge-uncertainty`. |
 | Run watch and keys | [Submit explicitly](../README.md#terminals-and-scripts) with `--detach`, then use `tho attach RUN_ID` or `tho status RUN_ID --json`. Run controls require a run ID. |
@@ -437,6 +588,38 @@ bytes to the qualification. It grants no experiment.
 
 ### Supervise one comparison
 
+Only an exact supported Sweep #92 design can continue here. Its current
+design approval, reviewed assignment, passing isolated qualification,
+any required human evaluator review, reviewed installation and collector
+must all match. Planning consent grants none of these. A synthetic journal
+can be verified offline but cannot qualify a release experiment.
+
+```sh
+tho experiment "$REQUEST_ID" --json
+```
+
+This checks readiness and saves a private preview reference. It launches
+no comparison. Read `summary` and `details` in private, including the exact
+source, setup, order, permissions, limits and cleanup obligations. The
+JSON also contains `state` (`experiment_preview`), `request_id`, `draft_id`,
+`revision`, `experiment_id`, `terms_sha256`, `budget_ms`, `expires_unix_ms`,
+`synthetic`, `reason` and `next`. The budget runs from preview, including review time.
+
+**Only with separate approval of that exact comparison**, pass its
+`terms_sha256` as `EXPERIMENT_SHA256`. Keep the original proposal ID.
+
+```sh
+tho experiment "$REQUEST_ID" --grant-experiment "$EXPERIMENT_SHA256" --detach --json
+tho status "$REQUEST_ID" --json
+```
+
+Confirmation rederives the request with the original ID and clocks. The
+owner verifies the current authority, journal predecessor and setup again
+when it reserves the slot. A changed or expired grant cannot start work.
+Reconcile any missing reply by proposal ID. Use the accepted
+`experiment_id` to identify the comparison. Save its settled
+`evidence_sha256` independently and supply that digest as `SHA256` below.
+
 ```sh
 tho history PROPOSAL_ID evidence
 tho history PROPOSAL_ID evidence --sha256 SHA256
@@ -488,17 +671,21 @@ methodology_reviewer = "fable"
 
 | Field | Rule |
 | --- | --- |
-| `version` | Required. Saved question exports use `1`. The Rust library also reads [version 2](#explicit-attachments-in-version-2). |
+| `version` | Required. Saved question exports use `1`. The CLI and Rust question reader also accept [version 2](#explicit-attachments-in-version-2). |
 | `kind` | Required. Use `"question"`. |
 | `question` | Required. At most 4,096 bytes after trimming spaces at each end. |
 | `context` | Optional. The same limit. Blank means none. |
 | `review_required` | Optional. The default is `false`. |
+| `planning_seconds` | Optional in v2 only. A positive integer no greater than the operator's `max_elapsed_seconds` or the built-in 300-second maximum. Omission keeps the operator default. |
+| `attachments` | Optional in v2 only. See the purposes and limits below. |
 | `agents` | Optional. Only referenced named profiles with a registered provider, requested model and supported options. |
 | `roles` | Optional. Each named profile must be in this file. An omitted reviewer follows the saved planner. `research_pool` names the saved pool. |
 | `pools` | Optional. Only the pool named by `research_pool`, with its `agents` in order and `max_parallel`. |
 
-Unknown or repeated fields are errors. The file can be at most 64 KiB. It is
-not a campaign, so `tho plan` and `tho run` do not accept it.
+Unknown or repeated fields are errors. The file can be at most 64 KiB.
+Place `planning_seconds = 60`, for example, before the first table.
+Selection, proposal and conditional methodology review share that total.
+The file cannot grant access, choose an executable or change later budgets.
 
 ### Explicit attachments in version 2
 
@@ -511,10 +698,8 @@ Unknown fields, repeated keys and recipient overrides fail. Version 1
 rejects even an empty attachment list. Both versions allow a file-free
 question.
 
-Only the shared [Rust library](../src/experiment/planning/questions/mod.rs)
-supports v2 today. Desktop Start accepts only standalone questions.
-This format adds no command, project browser, access permission,
-evaluator or experiment.
+The CLI uses the shared [Rust library](../src/experiment/planning/questions/mod.rs).
+Desktop Start accepts only standalone questions.
 
 | Purpose | During this planning request |
 | --- | --- |
@@ -541,7 +726,7 @@ The preview budgets 128 KiB for the serialized submission including JSON
 escaping, profiles and search path, within the 256 KiB service frame.
 The owner checks the submission and the 1 MiB journal limit before committing.
 
-**For GPUI.4 and CLI.2.** Use `shallowthought::experiment::questions`.
+**In-process clients.** Use `shallowthought::experiment::questions`.
 `Question::open(path)` pins the document's parent. For an editor use
 `Question::new(directory, question, context, review_required, attachments)`
 with typed `Attachment` values. Both use `preview()` to save a new editable
@@ -590,7 +775,8 @@ types, names, links and byte limits.
 Read the TOML file as data. A prior import created a separate draft
 and recorded the path and SHA-256 of the original bytes. Use
 `tho history DRAFT_ID` to check the provenance even after later edits or
-removal of the original file. No release command imports a new copy.
+removal of the original file. A new `tho plan FILE.toml` records the
+document digest without retaining a host path or enabling project discovery.
 Keep question files distinct from executable campaign definitions.
 
 ## Where drafts live

@@ -268,6 +268,7 @@ impl Preview {
             launch: self.launch,
             path: self.path,
             excerpts: self.excerpts,
+            reviewed_sha256: None,
         })
     }
 }
@@ -304,6 +305,10 @@ pub(crate) struct Submission {
     launch: Launches,
     path: Vec<u8>,
     excerpts: Vec<Excerpt>,
+    /// A separate client re-opened a local file preview. Consumed by the
+    /// owner in the admission transaction. Never stored as a grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewed_sha256: Option<String>,
     grant: Grant,
 }
 
@@ -323,6 +328,11 @@ impl Submission {
             OsStr::from_bytes(&self.path),
         )?;
 
+        let settings = match input.origin {
+            Origin::File { path: None, .. } => settings.limited(input.seconds)?,
+            _ => settings,
+        };
+
         if !input.consistent()
             || !input.admissible()
             || self.grant.name != input.grant_name()
@@ -337,6 +347,7 @@ impl Submission {
             ));
         }
 
+        questions::consume(db, self)?;
         preview.pin(db)
     }
 }

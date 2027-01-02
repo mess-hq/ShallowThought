@@ -160,7 +160,8 @@ impl Continuation {
             }
 
             let current = agents::DraftSettings::load(&self.home, db, review.draft())
-                .and_then(|p| Settings::single(&p, agents::Role::Reviewer, launch, path));
+                .and_then(|p| Settings::single(&p, agents::Role::Reviewer, launch, path))
+                .and_then(|s| s.limited(permit.settings.seconds));
 
             if current.as_ref().ok() != Some(&permit.settings) {
                 return Ok((Entry::Skipped(Reason::Settings), None));

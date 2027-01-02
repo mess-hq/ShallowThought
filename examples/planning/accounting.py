@@ -11,8 +11,7 @@ from client import account
 from fixture import Lab, MODEL, QUESTION, sha, until
 
 
-@contextmanager
-def selecting(lab):
+def block_selector(lab):
     # The double alone holds this descriptor for its entire lifetime. Its
     # last write, a PID and the owner's exit cannot establish that it stopped.
     lab.install("""import fcntl, os
@@ -21,6 +20,11 @@ fcntl.flock(life, fcntl.LOCK_SH)""")
     for marker in ("release", f"ready-{MODEL}"):
         (lab.login / marker).unlink(missing_ok=True)
     lab.mode("block-select")
+
+
+@contextmanager
+def selecting(lab):
+    block_selector(lab)
     owner = lab.serve(stderr=subprocess.DEVNULL)
     try:
         until(lambda: (lab.home / "daemon.identity").exists())

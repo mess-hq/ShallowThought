@@ -86,6 +86,7 @@ python3 -B examples/prov-5/test_trial.py
 python3 -B examples/prov-7/test_transcripts.py
 cargo build --locked --release
 python3 -B examples/planning/test_workflow.py target/release/tho
+python3 -B examples/planning/test_questions.py target/release/tho
 python3 -B examples/planning/test_review.py target/release/tho
 python3 -B examples/planning/test_methodology.py target/release/tho
 python3 -B examples/planning/test_profiles.py target/release/tho

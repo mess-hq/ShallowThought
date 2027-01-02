@@ -285,13 +285,23 @@ fn all_receipts_without_confirmed_guard_exit_cannot_release_the_slot() {
     assert_eq!(driver.attempts.len(), 18);
     drop(job);
     drop(lock);
-    for _ in 0..2 {
+    for restart in 0..2 {
+        if restart == 1 {
+            home.lab.decide(Choice::Withdraw);
+        }
+
         let _successor = HomeLock::held(&home.lab.home);
         recover(&mut home.lab.db()).unwrap();
         let reading = reopen(&home.lab.home, &home.trust.preparation, consent.id()).unwrap();
         assert!(reading.state.held() && !reading.state.pending() && reading.result.is_none());
         assert_eq!(reading.state.end, Some(End::DisposalLost));
         assert_eq!(home.counts(), (1, 18, 1));
+        let status = crate::experiment::planning::questions::check_blocked_status(
+            &home.lab.home,
+            &home.lab.proposal,
+            "unresolved",
+        );
+        assert_eq!(status["unsettled_id"], consent.id());
     }
 }
 

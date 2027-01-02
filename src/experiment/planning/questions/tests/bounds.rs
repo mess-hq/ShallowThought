@@ -9,7 +9,7 @@ use super::super::{
 };
 use super::{AtomicBool, History, PATHS, Submission, Task, service};
 use crate::experiment::planning::record::Record;
-use crate::experiment::planning::{hash, review::Standing};
+use crate::experiment::planning::{hash, journal, questions::file, review::Standing};
 
 fn capture(dir: &Path, files: Vec<Attachment>) -> Result<Snapshot, crate::experiment::Error> {
     let record: Record =
@@ -65,6 +65,13 @@ fn versions_purposes_and_agent_settings_are_strict() {
     for invalid in [
         format!("{first}{declaration}"),
         format!("{first}attachments=[]"),
+        format!("{first}planning_seconds=1"),
+        format!("{second}planning_seconds=0"),
+        format!("{second}planning_seconds=301"),
+        format!("{second}planning_seconds=1.0"),
+        format!("{second}planning_seconds=-1"),
+        format!("{second}grant_planning=true"),
+        format!("{second}executable='PRIVATE_UNKNOWN'"),
         valid.replace("version=2", "version=3"),
         valid.replace("planning", "PRIVATE_UNKNOWN"),
         valid.replace("purpose='planning'", ""),
@@ -205,6 +212,65 @@ fn no_aliases_discovery_links_or_private_trees() {
     }
 }
 
+pub(super) fn owner_commitment(home: &Path) {
+    let path = Path::new("project/question.toml");
+    let disclosure: serde_json::Value =
+        serde_json::from_str(&file::plan(path, true).unwrap()).unwrap();
+    let id = disclosure["request_id"].as_str().unwrap();
+    let db = journal::open(home).unwrap();
+    let admit = |job: &Submission| journal::Journal::admit(home, job, "offline", "fixture");
+    let reopen = || file::reopen(home, path, id).unwrap();
+
+    let mut changed = reopen();
+    changed.inputs.seconds -= 1;
+    changed.grant.inputs_sha256 = hash(&changed.inputs).unwrap();
+    assert!(changed.grant.check(&changed.inputs));
+    assert!(admit(&changed).is_err());
+    let mut missing = reopen();
+    missing.reviewed_sha256 = None;
+    assert!(admit(&missing).is_err());
+
+    // Failure after validation rolls the preview consumption back together
+    // with the grant. No daemon or second journal participates.
+    db.execute_batch(
+        "CREATE TRIGGER fail_admission BEFORE INSERT ON proposals
+         BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END;",
+    )
+    .unwrap();
+    let failed = admit(&reopen()).err().unwrap();
+    assert!(failed.to_string().contains("fixture rollback"), "{failed}");
+    db.execute_batch("DROP TRIGGER fail_admission").unwrap();
+    let pending = file::pending(&db, id).unwrap().unwrap();
+    assert_eq!(disclosure["terms_sha256"], pending.sha256);
+    assert!(History::load(home, &pending.draft, None).unwrap().is_none());
+    assert!(!Path::new("login/1.stdin").exists());
+}
+
+pub(super) fn minimum_budget(home: &Path) {
+    let path = Path::new("project/minimum.toml");
+    fs::write(
+        path,
+        "version = 2\nkind = 'question'\nquestion = 'Why?'\nplanning_seconds = 1\n",
+    )
+    .unwrap();
+    let disclosure: serde_json::Value =
+        serde_json::from_str(&file::plan(path, true).unwrap()).unwrap();
+    let id = disclosure["request_id"].as_str().unwrap();
+    let job = file::reopen(home, path, id).unwrap();
+    let owner = service::HomeLock::held(home);
+    journal::Journal::admit(home, &job, "offline", "fixture").unwrap();
+
+    // Measure the durable deadline without depending on process startup.
+    let db = journal::open(home).unwrap();
+    let (record, _) = journal::find(&db, id).unwrap();
+    assert_eq!(record.inputs.seconds, 1);
+    assert_eq!(record.deadline_ms - record.accepted_ms, 1000);
+    assert!(file::pending(&db, id).unwrap().is_none());
+    assert!(record.attempts.is_empty());
+    assert!(journal::reconcile(&owner).is_none());
+    assert!(!Path::new("login/1.stdin").exists());
+}
+
 pub(super) fn private_only(home: &Path) {
     let files = vec![
         Attachment {
@@ -224,9 +290,9 @@ pub(super) fn private_only(home: &Path) {
     assert_eq!(shown.calls, 2);
     assert_eq!(shown.eligible().count(), 0);
     assert_eq!(shown.snapshot.unwrap().manifest().len(), 2);
-    assert!(offer.0.disclosure().is_err());
+    assert!(offer.preview.disclosure().is_err());
     let draft = shown.draft.to_owned();
-    let mut preview = offer.0;
+    let mut preview = offer.preview;
     preview.path = vec![b'x'; MAX_SUBMISSION / 3];
     assert!(Offer::new(preview).is_err());
     assert!(History::load(home, &draft, None).unwrap().is_none());

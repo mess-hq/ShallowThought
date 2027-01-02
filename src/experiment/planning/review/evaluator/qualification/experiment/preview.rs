@@ -229,6 +229,10 @@ impl Confirmation {
         &self.terms.id
     }
 
+    pub(in crate::experiment::planning) fn synthetic(&self) -> bool {
+        self.terms.tested.mode == Mode::Simulated
+    }
+
     #[cfg(test)]
     pub(in super::super::super) fn rehash(&mut self) {
         self.sha256 = hash(&self.terms).unwrap();
@@ -240,26 +244,12 @@ impl Confirmation {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "The full disclosure remains available to clients before consent"
-    )
-)]
 pub(in crate::experiment) struct Preview {
     pub summary: String,
     pub details: String,
-    confirmed: Confirmation,
+    pub(super) confirmed: Confirmation,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "The offline client still exercises the complete disclosure and grant path"
-    )
-)]
 impl Preview {
     pub fn open(home: &Path, review: &Review) -> std::result::Result<Self, String> {
         Self::prepare(home, review).map_err(|err| with_hold(home, refusal(err)))

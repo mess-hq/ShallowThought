@@ -130,6 +130,14 @@ pub(super) struct Settings {
 }
 
 impl Settings {
+    /// The launch binding retains the operator ceiling even when the
+    /// question requests less time. Every stage uses the shorter deadline.
+    pub fn limited(mut self, seconds: u64) -> Result<Self, Error> {
+        check_limit(seconds, self.seconds)?;
+        self.seconds = seconds;
+        Ok(self)
+    }
+
     pub fn bind(
         preview: &DraftSettings,
         need: Need,
@@ -256,7 +264,9 @@ impl Binding {
     pub fn check(&self, db: &Connection, launch: &Launches, path: &OsStr) -> Result<(), Error> {
         let preview = DraftSettings::load(&self.home, db, &self.draft)?;
 
-        if Settings::bind(&preview, self.need, launch, path)? != self.approved {
+        let current = Settings::bind(&preview, self.need, launch, path)?;
+
+        if current.limited(self.approved.seconds)? != self.approved {
             return Err(changed());
         }
 
@@ -266,6 +276,16 @@ impl Binding {
 
 fn describe(role: Role, profile: &str, runtime: &Runtime) -> String {
     format!("{:<21} {profile} · {}", role.label(), runtime.description())
+}
+
+pub(super) fn check_limit(seconds: u64, ceiling: u64) -> Result<(), Error> {
+    if !(1..=ceiling).contains(&seconds) {
+        return Err(invalid(&format!(
+            "request 1–{ceiling} planning_seconds or omit the field"
+        )));
+    }
+
+    Ok(())
 }
 
 pub(super) fn unbound() -> Error {

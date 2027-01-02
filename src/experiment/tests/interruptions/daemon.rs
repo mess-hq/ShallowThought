@@ -970,7 +970,7 @@ fn exchange(f: &Fixture, message: serde_json::Value) -> serde_json::Value {
 fn incompatible_clients_only_replace_an_idle_verified_owner() {
     let f = fixture();
     let mut owner = f.serve("candidate");
-    assert_eq!(advertised_protocol(&f), 23);
+    assert_eq!(advertised_protocol(&f), 24);
     let receipt = f.json(&format!("{SUBMIT} --json"));
     let different = || {
         let mut c = f.client("tho daemon start");
@@ -1004,11 +1004,11 @@ fn incompatible_clients_only_replace_an_idle_verified_owner() {
     let end = f.wait_state(id, "finished");
     finish(&mut different(), "");
     owner.exited();
-    assert_eq!(advertised_protocol(&f), 22);
+    assert_eq!(advertised_protocol(&f), 23);
     // A submission from the original client takes the owner back through the
     // same cooperative handoff. The already accepted work stays untouched.
     assert_eq!(f.json(&format!("{SUBMIT} --json")), receipt);
-    assert_eq!(advertised_protocol(&f), 23);
+    assert_eq!(advertised_protocol(&f), 24);
     assert_eq!(f.json(&format!("tho status {id} --json")), end);
     f.calls(&ALL);
     finish(&mut f.client("tho daemon stop"), "");

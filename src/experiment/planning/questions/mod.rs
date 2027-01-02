@@ -1,15 +1,18 @@
 //! Shared entry point for portable questions and explicit in-memory selections.
-//! A preview saves the editable brief in the private home. Only consuming
-//! that exact offer can submit the frozen attachments to the planning owner.
+//! A client can consume an in-memory offer or bind its digest to the private
+//! draft for revalidation by a separate submitting process.
 
+mod file;
 mod snapshot;
+mod status;
 
 use std::fmt;
 use std::path::{Path, PathBuf, absolute};
 use std::sync::atomic::AtomicBool;
 
 use super::{
-    Brief, Drafts, Error, Frozen, History, Launches, Need, Origin, Preview, Task, digest, invalid,
+    Brief, Draft, Drafts, Error, Frozen, History, Launches, Need, Origin, Preview, Task, digest,
+    invalid,
     inventory::{Excerpt, Root},
 };
 use crate::experiment::{
@@ -18,8 +21,13 @@ use crate::experiment::{
     session::{QuestionFile, drafts::Local},
 };
 
+pub(super) use file::consume;
+pub(crate) use file::{plan, submit};
 pub(super) use snapshot::MAX_SUBMISSION;
 pub use snapshot::{Attachment, Entry, Purpose, Recipients, Snapshot};
+#[cfg(test)]
+pub(super) use status::check_blocked_status;
+pub(crate) use status::{experiment, status};
 
 pub struct Question {
     file: QuestionFile,
@@ -47,6 +55,7 @@ impl Question {
             .read(Path::new(name), DEFINITION_LIMIT)
             .map_err(|_| unavailable())?;
         let file = QuestionFile::parse(&bytes)?;
+        snapshot::validate(file.attachments.iter())?;
 
         if file
             .attachments
@@ -82,6 +91,7 @@ impl Question {
                 brief: Brief::new(question, context, review_required)?,
                 selected: None,
                 attachments,
+                planning_seconds: None,
             },
             origin: Origin::Typed,
             root: Root::open(&directory, None, &[]).map_err(|_| unavailable())?,
@@ -92,23 +102,31 @@ impl Question {
 
     pub fn preview(self) -> Result<Offer, Error> {
         let home = service::home_path()?;
-        let selected = Selection::initial(&home, self.file.selected.as_ref());
+        let draft = self.save(&home)?;
+        let launches = Launches::prepare(&home, &draft.id, Need::Both)?;
+        self.freeze(&home, &draft, launches)
+    }
+
+    fn save(&self, home: &Path) -> Result<Draft, Error> {
+        let selected = Selection::initial(home, self.file.selected.as_ref());
         // A later session must never interpret this project as permission
         // to offer directory discovery for the imported draft.
         let local = Local {
             directory: None,
             greeting: "question",
         };
-        let draft = Drafts::new(home.clone()).create_with(
+        Drafts::new(home.to_owned()).create_with(
             &self.file.brief,
             &self.origin,
             &local,
             selected.as_ref(),
-        )?;
-        let launches = Launches::prepare(&home, &draft.id, Need::Both)?;
+        )
+    }
+
+    fn freeze(self, home: &Path, draft: &Draft, launches: Launches) -> Result<Offer, Error> {
         let preview = Preview::with_sources(
-            &draft,
-            &home,
+            draft,
+            home,
             launches,
             process::search_path(),
             |launch, settings| {
@@ -116,7 +134,7 @@ impl Question {
                     return Ok((Frozen::default(), None));
                 }
 
-                let private = launch.private_dirs(&home);
+                let private = launch.private_dirs(home);
                 let root = Root::open(
                     &self.directory,
                     Some(&self.root.identity()?),
@@ -133,16 +151,22 @@ impl Question {
             },
         )?;
 
-        Offer::new(preview)
+        let mut offer = Offer::new(preview)?;
+
+        if let Some(seconds) = self.file.planning_seconds {
+            super::settings::check_limit(seconds, offer.ceiling)?;
+            offer.preview.inputs.seconds = seconds;
+        }
+
+        Ok(offer)
     }
 }
 
-fn unavailable() -> Error {
-    invalid("cannot safely open the question or its original directory")
-}
-
 /// Read-only offer. Dropping it discards the only submission capability.
-pub struct Offer(Preview);
+pub struct Offer {
+    preview: Preview,
+    ceiling: u64,
+}
 
 impl fmt::Debug for Offer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -167,11 +191,12 @@ impl Offer {
             return Err(invalid("the complete planning submission exceeds 128 KiB"));
         }
 
-        Ok(Self(preview))
+        let ceiling = preview.inputs.seconds;
+        Ok(Self { preview, ceiling })
     }
 
     pub fn disclosure(&self) -> Disclosure<'_> {
-        let i = &self.0.inputs;
+        let i = &self.preview.inputs;
         Disclosure {
             id: &i.id,
             draft: &i.draft_id,
@@ -179,20 +204,20 @@ impl Offer {
             brief: &i.brief,
             calls: i.calls,
             seconds: i.seconds,
-            agents: i.settings().disclosure(Need::Both, &self.0.costs),
+            agents: i.settings().disclosure(Need::Both, &self.preview.costs),
             snapshot: i.attachments.as_ref(),
-            eligible: &self.0.excerpts,
+            eligible: &self.preview.excerpts,
         }
     }
 
     /// Call only after explicit consent to this disclosure. The existing
     /// owner checks the revision, grant, settings and evidence in one write.
     pub fn submit(self, reviewed_id: &str, cancel: &AtomicBool) -> Result<(), Error> {
-        if self.0.inputs.id != reviewed_id {
+        if self.preview.inputs.id != reviewed_id {
             return Err(invalid("the planning offer changed. Preview again"));
         }
 
-        service::plan(Task::Propose(Box::new(self.0.grant()?)), cancel)
+        service::plan(Task::Propose(Box::new(self.preview.grant()?)), cancel)
     }
 }
 
@@ -232,6 +257,27 @@ pub struct PlanningText<'a> {
     pub text: &'a str,
 }
 
+impl History {
+    /// Decoding the record already checked every retained body, its purpose,
+    /// recipients and projection. Display metadata only, even for local use.
+    pub(in crate::experiment) fn attachments(&self, pin: Option<&str>) -> Result<String, Error> {
+        let snapshot = self.record.inputs.attachments.as_ref();
+        let sha = snapshot.map(Snapshot::manifest_sha256);
+
+        if pin.is_some() && sha != pin {
+            return Err(invalid(
+                "attachment manifest SHA-256 does not match this request",
+            ));
+        }
+
+        Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "request_id": self.record.inputs.id,
+            "manifest_sha256": sha,
+            "attachments": snapshot.map(Snapshot::manifest).unwrap_or_default(),
+        }))?)
+    }
+}
+
 /// Verify from the private journal alone. A file-free proposal has no
 /// attachment snapshot. Missing or damaged evidence is an error.
 pub fn verify(id: &str) -> Result<Option<Snapshot>, Error> {
@@ -239,6 +285,10 @@ pub fn verify(id: &str) -> Result<Option<Snapshot>, Error> {
         .record
         .inputs
         .attachments)
+}
+
+fn unavailable() -> Error {
+    invalid("cannot safely open the question or its original directory")
 }
 
 #[cfg(test)]
