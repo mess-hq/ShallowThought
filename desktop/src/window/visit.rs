@@ -118,6 +118,7 @@ impl Investigation {
     }
 
     pub(super) fn withdraw(&mut self) {
+        self.withdraw_review();
         self.keyboard_offer = None;
         self.press.clear();
 
@@ -156,7 +157,9 @@ impl Investigation {
         if self.starting {
             // Admission can still be refused while the window is away.
             self.refresh_needed = true;
-        } else if self.page.reading.is_none() {
+        } else if self.page.reading.is_some() {
+            self.return_to_reader(window, cx);
+        } else {
             let editor = self.editor.focus_handle(cx);
             window.focus(&editor, cx);
             // Preserve the live scroll position, even after keyboard navigation.

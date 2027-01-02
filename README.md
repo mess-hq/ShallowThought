@@ -4,7 +4,9 @@ The second greatest computer of all time.
 
 Ask a question from a [TOML file](docs/questions.md#submit-a-question-file)
 or the [experimental desktop](desktop/README.md). Save the draft locally,
-inspect the planning request and decide whether to send it.
+inspect the planning request and decide whether to send it. For a standalone
+question started in the desktop, review the method, request changes, compare
+revisions and accept or withdraw the current plan in the same window.
 Try it with the disposable offline profile or read the
 [Sweep #92 methodology example](examples/planning/methodology-92/).
 
@@ -59,7 +61,7 @@ challenge policy and a fixed schedule.
 
 The [Sweep #92 poll rehearsal](examples/sweep-92/poll/) uses synthetic
 observations to exercise evaluator review, independent controls and a
-separate experiment grant. The desktop stops at methodology review.
+separate experiment grant. The desktop stops at a local plan decision.
 The rehearsal runs no scanner or saved program.
 
 ## Start with a question
@@ -117,6 +119,12 @@ only for a valid plan, one fresh methodology review. Real profiles can
 incur charges. The request shares no checkout and grants no experiment.
 Reopening the window resumes the saved question or displays its journal.
 
+**Request changes** previews a separate grant for one correction and a
+conditional review. When a review is missing, **Retry review** lets you
+inspect a fresh request before sending it. **Accept plan** records the displayed
+revision and assessment locally. It starts no experiment. You can inspect
+the receipt offline and [withdraw acceptance](docs/questions.md#recover-decide-and-withdraw).
+
 Read existing work from any directory with a [release build](#build-and-run-from-source)
 of `tho` on your PATH. Use the same private home as the original client.
 Replace the capitalized IDs with the full values in the output.
@@ -125,6 +133,7 @@ Replace the capitalized IDs with the full values in the output.
 tho history
 tho history DRAFT_ID
 tho history DRAFT_ID request 1
+tho status PROPOSAL_ID --json
 tho history PROPOSAL_ID plan
 tho history PROPOSAL_ID method
 tho history PROPOSAL_ID review
@@ -142,6 +151,7 @@ Use `tho --help` for commands, `tho list` for runs and
 | --- | --- |
 | Saved question, agent profile or proposal | Local inspection. None permits a call. |
 | Planning grant | Only the reviewed request, recipients, conditional review and shared deadline. |
+| Correction or review grant | One disclosed change and at most one fresh review, or a single reviewer-only retry. |
 | Design approval in a saved review | Identifies the agreed design. It cannot satisfy `tho run --approve-plan`. |
 | `--grant-experiment TERMS_SHA256` | One bounded comparison for the exact tested evaluator, current approvals, installation and unexpired terms. |
 | Campaign plan ID from `tho plan` | Names the exact checks, tools and budget. Pass the reviewed ID to `--approve-plan` for an investigation. A provider requires its own `--allow-provider`. |

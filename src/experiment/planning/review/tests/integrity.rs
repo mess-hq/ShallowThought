@@ -235,8 +235,18 @@ fn an_admission_limit_cannot_silently_discard_a_constraint() {
     assert!(source.inspect().unwrap().contains("second"));
     let bytes = serde_json::to_vec(&contract::Request::new(&review, Role::Ask, "Why?")).unwrap();
     assert!(bytes.len() > 192 * 1024);
-    assert!(calls::bounded(&review, Role::Ask, "Why?").is_err());
-    assert!(calls::bounded(&lab.read(), Role::Change, "").is_err());
+    assert!(matches!(
+        calls::bounded(&review, Role::Ask, "Why?"),
+        Err(Error::ReviewInputTooLarge)
+    ));
+
+    for note in ["", "bad\u{1b}", &"µ".repeat(2049)] {
+        assert!(matches!(
+            calls::bounded(&lab.read(), Role::Change, note),
+            Err(Error::InvalidReviewMessage)
+        ));
+    }
+
     assert!(calls::bounded(&lab.read(), Role::Ask, "bad\u{1b}").is_err());
     let mut retained = lab.read();
     retained.selected[0].source.path = ".git/auth.json".into();

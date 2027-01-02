@@ -77,13 +77,6 @@ pub(in crate::experiment) struct Preview {
     path: Vec<u8>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "The offline client still exercises the complete disclosure and grant path"
-    )
-)]
 impl Preview {
     pub fn prepare(review: &Review, home: &Path, role: Role, message: &str) -> Result<Self, Error> {
         review.check_turn(role)?;
@@ -366,18 +359,14 @@ pub(super) fn bounded(review: &Review, role: Role, message: &str) -> Result<Requ
     }
 
     if role != Role::Methodology && !contract::prose(message) {
-        return Err(invalid(
-            "use a nonempty review message of at most 4096 bytes without hidden controls",
-        ));
+        return Err(Error::InvalidReviewMessage);
     }
 
     review.disclosable()?;
     let request = Request::new(review, role, message);
 
     if serde_json::to_vec(&request)?.len() > MAX_INPUT {
-        return Err(invalid(
-            "review inputs exceed 192 KiB. Nothing was dropped. Edit the draft and request a fresh proposal",
-        ));
+        return Err(Error::ReviewInputTooLarge);
     }
 
     Ok(request)

@@ -231,7 +231,8 @@ def write_first(captures, appearance, show):
 
 def keyboard_setup(captures, show):
     model = "claude-fable-5"
-    with offline(first_run=True) as lab:
+    # Force the long-path hint even on systems where /tmp has no prefix.
+    with offline(first_run=True, prefix="st-gpui-keyboard-") as lab:
         with Window(lab, "dark", foreground=show) as w:
             fresh(w)
             w.settings("key secondary-,")

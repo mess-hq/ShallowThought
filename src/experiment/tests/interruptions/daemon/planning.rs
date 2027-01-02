@@ -3,7 +3,7 @@
 
 mod client;
 mod evaluator;
-mod methodology;
+pub(super) mod methodology;
 mod perspectives;
 
 use super::*;

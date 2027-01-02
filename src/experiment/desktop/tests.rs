@@ -26,12 +26,12 @@ fn opening_is_read_only_and_an_unconfigured_draft_round_trips_exactly() {
 
     let question = "  What about 25 µs?\nΔ時間 🧪  \n";
     d.edit(question).unwrap();
-    let saved = d.cursor.as_ref().unwrap();
-    assert_eq!(saved.draft.brief.question(), question.trim());
-    assert_eq!(saved.draft.directory, None);
-    assert_eq!(saved.draft.directory_id, None);
-    assert_eq!(saved.draft.brief.context(), None);
-    assert_eq!(saved.draft.origin, Origin::Typed);
+    let saved = d.cursor.as_ref().unwrap().draft().unwrap();
+    assert_eq!(saved.brief.question(), question.trim());
+    assert_eq!(saved.directory, None);
+    assert_eq!(saved.directory_id, None);
+    assert_eq!(saved.brief.context(), None);
+    assert_eq!(saved.origin, Origin::Typed);
     assert_eq!(open(&root).text(), question);
     assert!(matches!(d.preview(), Err(Error::EnvironmentRequired)));
     assert!(d.drafts.greeting().unwrap().is_none());
@@ -74,7 +74,7 @@ fn neither_an_existing_cli_draft_nor_a_competing_window_is_an_autosave_target() 
     assert!(matches!(b.request(), Err(Error::DraftConflict)));
     assert!(matches!(b.edit("Stale"), Err(Error::DraftConflict)));
     assert_eq!(open(&root).text(), "Newer");
-    let draft = &a.cursor.as_ref().unwrap().draft;
+    let draft = a.cursor.as_ref().unwrap().draft().unwrap();
     a.drafts
         .save(
             draft,
@@ -148,7 +148,7 @@ fn a_definite_refusal_after_a_concurrent_edit_keeps_the_new_revision() {
     desktop
         .drafts
         .save(
-            &cursor.draft,
+            cursor.draft().unwrap(),
             &Brief::new("Newer", None, false).unwrap(),
             &Standing::Absent,
             &local,
@@ -184,7 +184,7 @@ fn an_unconfirmed_request_never_claims_a_later_edit_was_sent() {
     desktop
         .drafts
         .save(
-            &cursor.draft,
+            cursor.draft().unwrap(),
             &Brief::new("Second", None, false).unwrap(),
             &Standing::Absent,
             &local,
@@ -202,7 +202,7 @@ fn an_unconfirmed_request_never_claims_a_later_edit_was_sent() {
     assert_eq!(
         desktop
             .drafts
-            .load(&cursor.draft.id)
+            .load(cursor.draft_id())
             .unwrap()
             .brief
             .question(),
@@ -224,7 +224,7 @@ fn extended_drafts_remain_visible_without_overwriting_the_other_client() {
         let saved = desktop
             .drafts
             .save(
-                &original.draft,
+                original.draft().unwrap(),
                 &Brief::new("Extended", context, review).unwrap(),
                 &Standing::Absent,
                 &local,

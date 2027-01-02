@@ -1,7 +1,7 @@
-//! One standalone question, with no access to project selection, plan
-//! decisions or execution. All operations here are synchronous. The desktop
-//! client serializes them off its render thread.
+//! One standalone question and local design decision. The desktop client
+//! serializes these operations off its render thread. No execution grants.
 
+mod follow_up;
 mod request;
 mod settings;
 
@@ -14,13 +14,18 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use super::{
     Error,
     definition::agents::Setup,
-    planning::{History, Preview, Task},
+    planning::{History, Preview, Task, review},
     service,
     session::{Drafts, drafts::Cursor},
 };
 
-pub use super::planning::desktop::{Agent, Disclosure, Phase, Plan, Reading, Section};
+pub use super::planning::desktop::{Agent, Disclosure, Phase, Reading, Section, Selection};
+pub use follow_up::ReviewSendError;
 pub use request::{Recipients, Request, SetupNeed};
+pub use review::desktop::{
+    Actions, Assessment, Concern, Decision, DecisionReceipt, FollowUp, Plan, ReceiptAction,
+    ReviewDisclosure, RevisionChange, Target, Verdict,
+};
 pub use settings::{
     AgentSettings, Change, Cli, Defaults, Difference, Edit, Field, InstallationEdit, Problem,
     Program, Provider, SaveError, VersionRead,
@@ -33,6 +38,10 @@ pub struct Desktop {
     drafts: Drafts,
     cursor: Option<Cursor>,
     offer: Option<Preview>,
+    follow_up: Option<review::Preview>,
+    // A display hint if even the journal is unreadable. Only the bookmark
+    // and journal in a single snapshot can authorize any further action.
+    last_review: Option<String>,
     unsaved: bool,
 }
 
@@ -53,7 +62,7 @@ impl Desktop {
 
     /// Even a failed write withdraws the previous offer.
     pub fn edit(&mut self, text: &str) -> Result<(), Error> {
-        self.offer = None;
+        self.withdraw();
         self.unsaved = true;
         self.cursor = Cursor::save(&self.drafts, self.cursor.as_ref(), text)?;
         self.unsaved = false;
@@ -63,10 +72,11 @@ impl Desktop {
     /// Withdraw even an unchanged request when the settings window opens.
     pub fn withdraw(&mut self) {
         self.offer = None;
+        self.follow_up = None;
     }
 
     fn verify(&mut self) -> Result<(), Error> {
-        self.offer = None;
+        self.withdraw();
 
         if self.unsaved {
             return Err(stale());
@@ -97,7 +107,7 @@ impl Desktop {
 
     fn prepare(&mut self) -> Result<Disclosure, Error> {
         let cursor = self.cursor.as_ref().ok_or_else(stale)?;
-        let preview = Preview::prepare(&cursor.draft, &self.home, false)?;
+        let preview = Preview::prepare(cursor.draft()?, &self.home, false)?;
         let display = preview.disclosure()?;
         self.offer = Some(preview);
         Ok(display)
@@ -111,7 +121,7 @@ impl Desktop {
         let offer = self.offer.take().ok_or_else(stale)?;
         let cursor = self.cursor.as_mut().ok_or_else(stale)?;
         cursor.verify(&self.drafts)?;
-        let fresh = Preview::prepare(&cursor.draft, &self.home, false)?;
+        let fresh = Preview::prepare(cursor.draft()?, &self.home, false)?;
 
         if !offer.still_current(id, fresh)? {
             return Err(stale());
@@ -135,20 +145,29 @@ impl Desktop {
     /// Observe this exact identity from the private journal. An absent or
     /// unverifiable receipt is a stop, never an invitation to send again.
     pub fn reading(&self) -> Option<Reading> {
+        self.revision(Selection::Latest)
+    }
+
+    pub fn revision(&self, selection: Selection) -> Option<Reading> {
         let cursor = self.cursor.as_ref()?;
         let id = cursor.request.as_deref()?;
-        let reading = History::by_id(&self.home, id)
-            .ok()
-            .filter(|history| history.draft() == cursor.draft.id)
-            .and_then(|history| history.reading().ok());
 
-        Some(match reading {
-            Some(reading) => reading,
-            None if matches!(cursor.release_confirmed(&self.drafts), Ok(true)) => {
+        Some(match self.snapshot(selection) {
+            Ok(reading) => reading,
+            Err(_) if matches!(cursor.release_confirmed(&self.drafts), Ok(true)) => {
                 Reading::refused(id, &cursor.text)
             }
-            None => Reading::unconfirmed(id, &cursor.text),
+            Err(_) => Reading::unconfirmed(id, &cursor.text, self.last_review.as_deref()),
         })
+    }
+
+    fn snapshot(&self, selection: Selection) -> Result<Reading, Error> {
+        let mut db = self.drafts.inspection()?.ok_or_else(stale)?;
+        let tx = db.transaction()?;
+        let history = self.history(&tx)?;
+        let id = self.proposal()?;
+        let follow_up = Cursor::follow_up(&tx, history.draft(), id)?;
+        history.reading_at(selection, follow_up.as_deref())
     }
 
     fn at(home: PathBuf) -> Result<Self, Error> {
@@ -159,6 +178,8 @@ impl Desktop {
             drafts,
             cursor,
             offer: None,
+            follow_up: None,
+            last_review: None,
             unsaved: false,
         })
     }

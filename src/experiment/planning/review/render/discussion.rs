@@ -186,7 +186,7 @@ impl Review {
 }
 
 impl Turn {
-    pub(super) fn status(&self, offline: bool) -> String {
+    pub(in crate::experiment::planning::review) fn status(&self, offline: bool) -> String {
         let action = match self.intent.inputs.role {
             Role::Ask => "Question",
             Role::Change => "Correction",

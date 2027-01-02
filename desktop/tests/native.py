@@ -9,8 +9,11 @@ import subprocess
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
+import plans
+import plan_races
 from first_run import configure_first, keyboard_setup, write_first
-from ledger import bookmark, no_start, rows, verify, verify_disclosure
+from ledger import (audit, bookmark, check_work_detector, journal, no_start, review_bookmark,
+                    rows, verify, verify_disclosure)
 from offline import CLI, QUESTION, offline, until
 from repairs import (busy_settings, pending_reviewer, pin_bare_command, planner_after_clear,
                      planner_precedence, repair_installations, replacement_during_save,
@@ -96,7 +99,7 @@ def keyboard_scroll():
 def journey(captures, show):
     with offline() as lab:
         edit(lab)
-        with Window(lab, "dark") as w:
+        with Window(lab, "dark", foreground=show) as w:
             inspect(w, captures)
         lab.hold("propose")
         lab.hold("methodology")
@@ -111,7 +114,7 @@ def journey(captures, show):
             assert request and lab.launched() == 1
             if captures:
                 w.capture(captures, "active-planning")
-                with Window(lab, "dark") as observer:
+                with Window(lab, "dark", foreground=show) as observer:
                     observer.phase("Planning in progress")
                     observer.capture(captures, "active-planning")
                 assert bookmark(lab) == request and lab.launched() == 1
@@ -128,13 +131,12 @@ def journey(captures, show):
         busy = subprocess.run([CLI, "daemon", "start"], cwd=lab.checkout, env=lab.env,
                               timeout=15, capture_output=True)
         assert busy.returncode == 1 and marker.read_bytes() == owner
-        with Window(lab, "dark") as w:
+        with Window(lab, "dark", foreground=show) as w:
             w.phase("Review in progress")
             assert marker.read_bytes() == owner and bookmark(lab) == request
             w.capture(captures, "03-planning")
             lab.release("methodology")
             w.phase("Method reviewed")
-            w.capture(captures, "04-plan")
             w.settings()
             w.send("click id:defaults")
             w.send("click id:reviewer")
@@ -145,11 +147,11 @@ def journey(captures, show):
         lab.stop()
         lab.config.unlink()
         (lab.home.parent / "bin" / "codex").unlink()
-        with Window(lab) as w:
+        with Window(lab, foreground=show) as w:
             w.phase("Method reviewed")
             assert w.find('label:"First test"')["visible"]
             assert w.find('label:"Decision rule"')["visible"]
-            w.capture(captures, "04-plan")
+            w.send("click id:details")
             w.send("key end")
             assert not w.find('label:"First test"').get("visible")
             w.send("key home")
@@ -399,6 +401,18 @@ def owner(lab, binary):
         assert proc.wait(timeout=15) == 0
 
 
+def initial_clarification(w):
+    w.phase("Question for you")
+    assert w.element("explanation")["label"] == (
+        "Which polling intervals do you want to compare?\n"
+        "This offline fixture only proposes a method for the Sweep example.\n"
+        "You can copy your question, but you can’t edit it or reply here. "
+        "A new request would need the detail above. There is no plan to accept or review."
+    )
+    plans.read_only(w)
+    assert not w.editor() and not w.element("revision") and not w.element("receipts")
+
+
 def other_outcomes():
     with offline() as lab, owner(lab, BINARY) as (server, marker):
         with Window(lab) as w:
@@ -408,11 +422,16 @@ def other_outcomes():
             assert not w.editor()["focused"]
             assert lab.launched() == 0
             w.send("key enter")
-            w.phase("Question for you")
+            initial_clarification(w)
+            request = verify(lab, 1, "Which intervals?")
+            launches = lab.launches()
+        with Window(lab) as w:
+            initial_clarification(w)
+            assert request == bookmark(lab) == verify(lab, 1, "Which intervals?")
+            assert not review_bookmark(lab) and lab.launches() == launches
             assert (lab.home / "daemon.identity").read_bytes() == marker
             assert server.poll() is None
-        verify(lab, 1, "Which intervals?")
-    print("Keyboard Start reused the existing desktop owner. Clarification took one call.")
+    print("Keyboard Start reused the desktop owner. Reopened the same clarification, 1 call, 0 reviews or decisions.")
 
     with offline() as lab, owner(lab, CLI) as (server, marker):
         (lab.login / "mode-gpt-6.2-sol").write_text("fail-methodology")
@@ -420,13 +439,13 @@ def other_outcomes():
             w.type(QUESTION)
             w.ready()
             w.send("click id:start")
-            w.phase("Review unavailable")
+            w.phase("Review incomplete")
             until(lambda: "failed" in w.element("explanation").get("label", ""))
             assert "PRIVATE" not in w.element("explanation")["label"]
             assert server.wait(timeout=15) == 0
             assert (lab.home / "daemon.identity").read_bytes() != marker
         with Window(lab) as w:
-            w.phase("Review unavailable")
+            w.phase("Review incomplete")
             assert w.find('label:"First test"')["visible"]
             assert not w.element("start")
         verify(lab, 2)
@@ -443,27 +462,47 @@ def other_outcomes():
     print("The recorded critique required changes.")
 
 
-def owner_loss(captures):
+def owner_loss(role, captures=None, show=False):
+    correction = role == "change"
+    slot = 3 if correction else 2
+    offers = []
     with offline() as lab:
-        lab.hold("methodology")
+        lab.hold(role)
         owner = subprocess.Popen([BINARY, "daemon", "serve"], cwd=lab.checkout, env=lab.env,
                                  stdin=subprocess.DEVNULL)
         try:
             until((lab.home / "daemon.identity").exists)
-            with Window(lab) as w:
+            with Window(lab, foreground=show) as w:
                 w.type(QUESTION)
                 w.ready()
                 w.send("click id:inspect")
+                request = w.field("Request ID")["value"]
                 w.send("click id:start")
-                w.phase("Review in progress")
-                lab.ready("methodology")
-                pid, _ = json.loads((lab.login / "2.process").read_bytes())
-                request = bookmark(lab)
+                if correction:
+                    w.phase("Method reviewed")
+                    plans.note(w)
+                    offers.append(plans.inspect(w))
+                    w.send("click id:send-review")
+                    w.phase("Change in progress")
+                else:
+                    w.phase("Review in progress")
+                lab.ready(role)
+                pid, _ = json.loads((lab.login / f"{slot}.process").read_bytes())
+                assert bookmark(lab) == request and lab.launched() == slot
+                intent = json.loads(journal(lab)[-1][2])["entry"]["intent"]
+                pending = intent["inputs"]["id"]
+                assert intent["inputs"]["role"] == role
+                if correction:
+                    assert pending == offers[0]["Request ID"] == review_bookmark(lab)
+                else:
+                    assert intent["parent"] == request and not review_bookmark(lab)
                 owner.kill()
                 owner.wait(timeout=10)
-                lab.release("methodology")
+                lab.release(role)
                 w.phase("Do not retry")
+                plans.read_only(w)
                 assert "uncertain" in w.element("explanation")["label"]
+                assert pending in w.element("explanation")["label"]
                 assert w.find('label:"First test"')["visible"]
                 w.capture(captures, "uncertain")
 
@@ -476,23 +515,21 @@ def owner_loss(captures):
                 until(exited)
         finally:
             if owner.poll() is None:
-                lab.release("methodology")
+                lab.release(role)
                 owner.terminate()
                 owner.wait(timeout=15)
             # Only the successor may reconcile the uncompleted intent.
             subprocess.run([CLI, "daemon", "start"], env=lab.env, cwd=lab.checkout,
                            capture_output=True, check=True, timeout=15)
-        with Window(lab, "dark") as w:
+        with Window(lab, "dark", foreground=show) as w:
             w.phase("Do not retry")
-            assert not w.element("start")
+            plans.read_only(w)
+            assert pending in w.element("explanation")["label"]
             assert w.find('label:"First test"')["visible"]
             w.capture(captures, "uncertain")
-        assert lab.launched() == 2 and bookmark(lab) == request
-        events = rows(lab.db, "SELECT body FROM review_events ORDER BY number")
-        [intent, lost] = [json.loads(raw)["entry"] for raw, in events]
-        assert lost["mark"]["kind"] == "lost"
-        assert lost["mark"]["id"] == intent["intent"]["inputs"]["id"]
-    print("Owner death during review preserved the request and an unsettled call across recovery.")
+        assert bookmark(lab) == request
+        audit(lab, plans.REVISED[:slot], offers=offers, lost=True)
+    print(f"Owner death during {role} preserved the exact unsettled call across recovery. {slot} prompts.")
 
 
 if __name__ == "__main__":
@@ -500,6 +537,7 @@ if __name__ == "__main__":
     args.add_argument("--captures", type=Path, help="New directory for GPUI-rendered PNGs")
     args.add_argument("--show", action="store_true", help="Require visible walkthrough windows")
     options = args.parse_args()
+    check_work_detector()
     folder = options.captures.resolve() if options.captures else None
     if folder:
         folder.mkdir(parents=True)
@@ -536,4 +574,28 @@ if __name__ == "__main__":
     pending_save()
     write_failure()
     other_outcomes()
-    owner_loss(folder)
+    for theme in ("light", "dark"):
+        plans.correction(folder, theme, options.show)
+        plans.retry(folder, theme, options.show)
+    plans.narrow_keyboard()
+    plans.decision_history()
+    plans.withheld_review()
+    plans.failed_replacement()
+    plans.skipped_review()
+    plans.unchanged()
+    plans.critique()
+    plan_races.reaccept()
+    plan_races.superseded()
+    plan_races.changed_terms()
+    plan_races.stale_retry()
+    plan_races.stale_correction()
+    plan_races.local_refusal()
+    plan_races.local_refusal(supersede=True)
+    plan_races.blocked_release()
+    plan_races.unconfirmed()
+    plan_races.historical()
+    plan_races.damaged_draft()
+    plan_races.missing_review_table()
+    plan_races.unavailable_revision()
+    owner_loss("methodology", folder, options.show)
+    owner_loss("change")

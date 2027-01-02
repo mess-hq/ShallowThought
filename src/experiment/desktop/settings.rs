@@ -314,7 +314,7 @@ impl AgentSettings {
 
         let pinned = if let Some(cursor) = Cursor::load(&drafts)? {
             let db = drafts.history()?.ok_or_else(stale)?;
-            Stored::read(&db, &cursor.draft.id)?
+            Stored::read(&db, cursor.draft_id())?
                 .selection
                 .unwrap_or_default()
                 .agents

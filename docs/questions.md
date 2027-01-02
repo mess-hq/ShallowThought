@@ -1,8 +1,10 @@
 # Questions, drafts and plan review
 
-Use a TOML file on Linux or macOS, or the [desktop](../desktop/README.md)
-for a standalone question. The CLI never reads answers from stdin, opens
-a window or watches automatically. `status` and `history` grant nothing.
+Use a TOML file on Linux or macOS, or start a standalone question in the
+[desktop](../desktop/README.md) to [review the method](#review-a-plan),
+request changes and accept the reviewed plan there. The CLI never reads
+answers from stdin, opens a window or watches automatically. Use `tho status`
+and `tho history` to inspect either journey by ID. Neither grants permission.
 
 ## Submit a question file
 
@@ -201,11 +203,12 @@ relying on it. A successful read confers no approval.
 | --- | --- |
 | Welcome screen and recent items | `tho history` for questions and `tho list` for runs. Bare `tho` prints usage and exits 2. |
 | Quoted question, prompt or `--review` session | Type a standalone question in the desktop or [submit a TOML question](#submit-a-question-file). A plan gets a fresh methodology review. |
-| Interactive `setup`, role and pool choices | Use the [private settings file](#choose-agents). The separate desktop Settings work is tracked in [GPUI.2](https://github.com/mess-hq/ShallowThought/pull/136). |
-| Return to an earlier draft or review | Reopen the bookmarked question in the desktop or use the IDs above. History is read-only. |
+| Interactive `setup`, role and pool choices | Use **Settings** for provider setup and role defaults. See [Choose agents](#choose-agents) for the private settings file and pools. |
+| Return to an earlier draft or review | Reopen the bookmarked question, choose **Earlier revision** or use the read-only history commands above. |
 | Copy, import, extra context, checkout selection and the evaluator review preference | A file preview creates a new draft with the supplied context and review preference. Specify individual attachments in v2. Copy writing and draft editing remain separate. |
-| Ask, correct, request missing reviews, approve, withdraw and seek perspectives | Read the [versioned plan and decisions](#review-a-plan). New actions await a desktop path. |
-| Author, assign or validate checks, qualify or review an evaluator | Read the [preparations](#inspect-evaluator-checks). These decisions still require a compatible client. Use `tho experiment` only for an already eligible comparison. |
+| Correct, request missing reviews, approve or withdraw | Use the desktop on the current [standalone plan](#review-a-plan). |
+| Ask about a plan or seek perspectives | Inspect earlier replies and [perspectives](#ask-for-separate-perspectives). New requests await a desktop path. |
+| Author, assign or validate checks, qualify or review an evaluator | Read the [preparations](#inspect-evaluator-checks). These decisions still require a compatible client. Use [`tho experiment`](#supervise-one-comparison) only for an already eligible comparison. |
 | Cancel live planning | Wait for completion or use a compatible client. The CLI cannot cancel planning. |
 | Account for a lost call | [Inspect every attempt](#account-for-a-lost-call) and record a human decision with `tho account REQUEST_ID --acknowledge-uncertainty`. |
 | Run watch and keys | [Submit explicitly](../README.md#terminals-and-scripts) with `--detach`, then use `tho attach RUN_ID` or `tho status RUN_ID --json`. Run controls require a run ID. |
@@ -224,10 +227,10 @@ Clearing the editor prevents the previous text from being submitted.
 A concurrent change blocks stale edits and starts, even if the latest
 text looks identical. Preserve any unsaved text and reopen before deciding.
 
-The desktop has one bookmark per home. It can reopen another client's
-work on that question read-only. A question with context, a review request
-or an existing proposal can have more history than the window displays.
-Inspect it by ID. Reading it leaves the bookmark alone.
+The desktop has one bookmark per home. It stays on the proposal started
+there, even when you compare revisions. If a different client started
+another proposal, inspect that record by ID. Reading it leaves the
+bookmark alone.
 
 ## Choose agents
 
@@ -370,6 +373,30 @@ reads one snapshot. A later command can see new events.
 
 ## Review a plan
 
+Start with the comparison, suggested thresholds, stopping rule and what
+the test could establish. **Full critique** shows a competing explanation
+and what would change the reviewer's conclusion. **Plan details and
+assumptions** includes the proposed resources and remaining permissions.
+These are measurement instructions. No experiment has started.
+
+Choose **Request changes** to correct the current revision. The planner
+receives the brief, plan, applicable corrections, your note and, when
+present, the previous exchange, unresolved requests and current critique.
+Inspect **Exact request** before **Send changes**. A valid replacement
+alone permits a second call under the same deadline. A fresh reviewer
+receives the brief, replacement and applicable corrections without the
+previous discussion or critique. Both calls may be billed.
+
+**Cancel** returns to the same reading position without recording a
+request. Visiting Settings keeps the unsent note and refreshes the
+disclosure. A clarification, decline or identical proposal keeps the
+current revision and its critique. For a replacement, use **Compare
+revisions** to check the planner's summary against the recorded before
+and after values. Earlier versions are read-only. **Back to latest**
+returns to the current record without transferring a decision.
+
+For a read-only alternative, use the proposal ID in the CLI.
+
 ```sh
 tho history PROPOSAL_ID plan
 tho history PROPOSAL_ID method
@@ -424,17 +451,30 @@ The explanation and prediction remain claims.
 
 ### Recover, decide and withdraw
 
-The journal can contain a plan with no assessment if the reviewer never
-started or its response failed. Inspect `method` and `review` before
-interpreting an approval. A receipt identifies the human decision, time,
-reviewer call, assessment, plan and proposal digests. Any requirement
-for later evaluator review stays with that decision.
+A blocker or missing researcher decision calls for a correction. A valid
+critique stands until the plan changes. **Review incomplete** can mean the
+reviewer failed or never started. Once the attempt is reconciled, **Retry
+review** previews the reviewer, exact input, schema and fresh limit.
+**Send review** grants one new reviewer call. The planner stays idle.
+Inspect **Requests and possible charges** for failed attempts and unknown
+usage. A failed attempt may still be billable.
 
-Changing a draft or submitting a replacement retires only the decision
-named at confirmation. A conflicting edit or a new approval invalidates
-that preview. Withdrawing an approval preserves its receipt and retires
-its evaluator drafts. Approving identical bytes again would create a
-new decision. No proposal ID, critique or design approval satisfies a
+While a request is outstanding, **Check again** reads local history. An
+unconfirmed receipt or unsettled call blocks a new send or decision. Keep
+the request ID and [check any lost call](#account-for-a-lost-call) before
+acting. Closing and reopening never resends the request.
+
+**Accept plan** records a local decision on the displayed, supported
+revision. **Decision receipt** shows the decision ID, time, reviewer call
+and assessment, plan and proposal digests. A concurrent edit, new attempt
+or intervening decision invalidates the old confirmation. Reload and
+read the current record. Any requirement for later evaluator review stays
+in force.
+
+Use **Withdraw acceptance** before correcting an accepted plan. Confirming
+retires the named approval and its dependent evaluator drafts. Their
+history remains readable. Accepting identical bytes again creates a
+distinct decision. No proposal ID, critique or design approval satisfies a
 campaign's `--approve-plan`, `--allow-provider`, `--trust-local` or
 `--candidate-sha256` requirement.
 

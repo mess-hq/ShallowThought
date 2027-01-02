@@ -340,6 +340,8 @@ impl Job {
                     #[cfg(test)]
                     if request.role == review::Role::Methodology {
                         crate::experiment::tests::checkpoint("methodology-intent");
+                    } else if request.role == review::Role::Change {
+                        crate::experiment::tests::checkpoint("change-intent");
                     }
 
                     let launch = if job.conditional {

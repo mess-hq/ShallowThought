@@ -51,7 +51,7 @@ impl Review {
 
     // Historical approvals keep the rule for their own plan even after
     // a withdrawal and a change to a different experiment.
-    fn approval_requirement(&self, revision: usize, requested: bool) -> &'static str {
+    pub(super) fn approval_requirement(&self, revision: usize, requested: bool) -> &'static str {
         let Some(plan) = self
             .revision(revision)
             .and_then(|r| super::hash(&r.plan).ok())

@@ -210,6 +210,43 @@ fn offline_recheck_is_independent_of_reader_order_and_thread_count() {
 }
 
 #[test]
+fn a_selected_file_keeps_planning_pending_until_the_planner_settles() {
+    use crate::experiment::{desktop::Phase, investigation::research::FailureKind};
+
+    let lab = Lab::new();
+    let mut job = lab.request();
+    let mut journal = lab.admit(&job).unwrap();
+    let _owner = HomeLock::held(&lab.home);
+    let start = journal.record.accepted_ms;
+    journal.record.begin(Role::Select, start).unwrap();
+    let selection = journal.record.attempts[0].id.clone();
+    journal
+        .record
+        .complete(&selection, reply(CHOICE), 1, start + 1, &mut job.excerpts)
+        .unwrap();
+    journal.save().unwrap();
+    let read = || lab.history().unwrap().unwrap().reading().unwrap();
+    assert_eq!(read().phase, Phase::Planning);
+
+    journal.record.begin(Role::Propose, start + 2).unwrap();
+    let planner = journal.record.attempts[1].id.clone();
+    let failure = ReadOnlyReply {
+        preflight_confirmed: None,
+        status: Status::Io("worker I/O failed".into()),
+        observation: Observation::default(),
+        message: Err(FailureKind::Launch),
+    };
+    journal
+        .record
+        .complete(&planner, failure, 1, start + 3, &mut job.excerpts)
+        .unwrap();
+    journal.save().unwrap();
+    let stopped = read();
+    assert_eq!(stopped.phase, Phase::Stopped);
+    assert!(stopped.detail.contains("No prompt was sent"));
+}
+
+#[test]
 fn a_late_selection_is_accounted_for_but_never_releases_another_call() {
     let lab = Lab::new();
     let mut job = lab.request();

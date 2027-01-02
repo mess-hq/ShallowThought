@@ -75,7 +75,7 @@ pub(super) struct Finding {
 impl Finding {
     fn valid(&self, review: &Review, plan: &Value, brief: &Brief) -> bool {
         if !text(&self.target)
-            || !target(plan, "plan", &self.target)
+            || at_target(plan, "plan", &self.target).is_none()
             || !text(&self.consequence)
             || !text(&self.repair)
         {
@@ -215,26 +215,23 @@ fn text(value: &str) -> bool {
 
 // Use exactly the paths the local structural diff displays. An empty
 // observation list cannot be cited in place of an observation.
-fn target(value: &Value, path: &str, wanted: &str) -> bool {
-    if !wanted.starts_with(path) {
-        return false;
+pub(super) fn at_target<'a>(value: &'a Value, path: &str, wanted: &str) -> Option<&'a Value> {
+    if !wanted.starts_with(path) || value.as_array().is_some_and(Vec::is_empty) {
+        return None;
+    }
+
+    if path == wanted && path != "plan" {
+        return Some(value);
     }
 
     match value {
-        Value::Object(fields) => {
-            (path != "plan" && path == wanted)
-                || fields
-                    .iter()
-                    .any(|(key, v)| target(v, &format!("{path}.{key}"), wanted))
-        }
-        Value::Array(items) => {
-            !items.is_empty()
-                && (path == wanted
-                    || items
-                        .iter()
-                        .enumerate()
-                        .any(|(i, v)| target(v, &format!("{path}[{}]", i + 1), wanted)))
-        }
-        _ => path == wanted,
+        Value::Object(fields) => fields
+            .iter()
+            .find_map(|(key, v)| at_target(v, &format!("{path}.{key}"), wanted)),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(i, v)| at_target(v, &format!("{path}[{}]", i + 1), wanted)),
+        _ => None,
     }
 }

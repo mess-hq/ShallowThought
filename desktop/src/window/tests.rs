@@ -184,3 +184,68 @@ fn keyboard_start_requires_fresh_visible_terms_and_a_clean_press(cx: &mut TestAp
     })
     .unwrap();
 }
+
+// Every action in the reader uses the same press/release path. Reload
+// exercises it without manufacturing a privileged confirmation or grant.
+#[gpui_kit::test]
+fn reader_activation_requires_a_new_press_after_repeat_or_refresh(cx: &mut TestAppContext) {
+    use shallowthought::experiment::desktop::{Phase, Reading};
+
+    let (handle, view) = composer(cx);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |this, cx| {
+            this.page.reading = Some(Reading {
+                id: "offline".into(),
+                follow_up: None,
+                question: "Why?".into(),
+                phase: Phase::Unconfirmed,
+                detail: "Receipt unconfirmed".into(),
+                plan: None,
+            });
+            cx.notify();
+        });
+        let focus = view.read(cx).reader.clone();
+        window.focus(&focus, cx);
+        window.render_frame(cx);
+        window.focus_next(cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("reload-plan").focused(), Some(true));
+
+        let enter = Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap();
+
+        let down = |is_held| {
+            KeyDownEvent {
+                keystroke: enter.clone(),
+                is_held,
+                prefer_character_input: false,
+            }
+            .to_platform_input()
+        };
+
+        let up = || {
+            KeyUpEvent {
+                keystroke: enter.clone(),
+            }
+            .to_platform_input()
+        };
+
+        window.dispatch_event(down(false), cx);
+        window.dispatch_event(down(true), cx);
+        window.dispatch_event(up(), cx);
+        assert!(view.read(cx).client.is_some());
+
+        window.dispatch_event(down(false), cx);
+        view.update(cx, |this, cx| {
+            this.withdraw();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.dispatch_event(up(), cx);
+        assert!(view.read(cx).client.is_some());
+
+        window.dispatch_event(down(false), cx);
+        window.dispatch_event(up(), cx);
+        assert!(view.read(cx).client.is_none());
+    })
+    .unwrap();
+}

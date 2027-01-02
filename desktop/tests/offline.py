@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from double import QUESTION
+from double import NOTE, QUESTION
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -128,10 +128,10 @@ methodology_reviewer = "offline-reviewer"
 
 
 @contextlib.contextmanager
-def offline(*, first_run=False):
+def offline(*, first_run=False, prefix="st-gpui-"):
     if not CLI.is_file():
         raise SystemExit("Build the headless owner client with cargo build --locked --release")
-    with tempfile.TemporaryDirectory(prefix="st-gpui-", dir="/tmp") as root:
+    with tempfile.TemporaryDirectory(prefix=prefix, dir="/tmp") as root:
         lab = Lab(Path(root).resolve(), first_run)
         try:
             yield lab
@@ -155,6 +155,8 @@ if __name__ == "__main__":
                   "Read version and select gpt-6.2-sol. Use only the disposable CLIs.", flush=True)
         print("Offline tryout. Use this exact question for the sample proposal.", flush=True)
         print(QUESTION, flush=True)
+        print("For a replacement, use Request changes with this note.", flush=True)
+        print(NOTE, flush=True)
         for _ in range(2 if args.reopen else 1):
             subprocess.run([binary], env=lab.env, cwd=lab.checkout, check=True)
             print(f"Version probes: {len(lab.probes())}. Total offline calls so far: {lab.launched()}", flush=True)

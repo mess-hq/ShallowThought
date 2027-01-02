@@ -101,6 +101,7 @@ impl Report {
             Phase::Admitted
             | Phase::Planning
             | Phase::PlanSaved
+            | Phase::Changing
             | Phase::Reviewing
             | Phase::Cancelling => self.awaiting_provider(id),
             Phase::Clarification => {

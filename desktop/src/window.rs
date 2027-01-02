@@ -2,18 +2,15 @@
 //! into a background task while saving, preparing or reading an offer.
 
 mod composer;
+mod keyboard;
 mod reader;
 #[cfg(all(test, feature = "native-test"))]
 mod tests;
 mod visit;
 
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Role, ScrollHandle, Window,
-    base::input::{
-        Escape, IndentInline, InputAccessibility, InputEvent, MovePageDown, MovePageUp,
-        OutdentInline, TextareaState,
-    },
-    point,
+    App, Context, Entity, FocusHandle, Focusable, Role, ScrollHandle, Task, Window,
+    base::input::{InputAccessibility, InputEvent, TextareaState},
     prelude::*,
     px, rgb,
 };
@@ -21,13 +18,14 @@ use shallowthought::experiment::desktop::Disclosure;
 
 use crate::{
     model::{Action, Activation, Client, Page, Work},
-    theme::{Art, Palette, column},
+    theme::{Art, Palette},
 };
 
 pub struct Investigation {
     settings: Option<visit::Visit>,
     settings_failed: bool,
     refresh_needed: bool,
+    observation: Option<Task<()>>,
     client: Option<Client>,
     page: Page,
     editor: Entity<TextareaState>,
@@ -45,6 +43,7 @@ pub struct Investigation {
     last_focus: Option<FocusHandle>,
     keyboard_offer: Option<Action>,
     reader: FocusHandle,
+    review: reader::Reader,
     color: Palette,
     art: Art,
 }
@@ -87,17 +86,22 @@ impl Investigation {
             cx.notify();
         })
         .detach();
-        cx.observe_window_activation(window, |this, _, _| this.press.clear())
-            .detach();
+        cx.observe_window_activation(window, |this, _, cx| {
+            this.press.clear();
+            this.review.invalidate();
+            cx.notify();
+        })
+        .detach();
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             view.update(cx, |this, cx| this.try_close(cx))
                 .unwrap_or(true)
         });
-        let this = Self {
+        let mut this = Self {
             settings: None,
             settings_failed: false,
             refresh_needed: false,
+            observation: None,
             client: Some(client),
             page,
             editor,
@@ -115,6 +119,7 @@ impl Investigation {
             last_focus: None,
             keyboard_offer: None,
             reader,
+            review: reader::Reader::default(),
             color,
             art,
         };
@@ -165,6 +170,10 @@ impl Investigation {
             return;
         };
 
+        self.observation = None;
+        self.review.invalidate();
+        self.review.submitting = matches!(work, Work::Send(_) | Work::Decide(_));
+
         if matches!(work, Work::Start(_)) {
             self.starting = true;
             self.editor
@@ -196,6 +205,10 @@ impl Investigation {
             return;
         }
 
+        if self.page.reading.is_some() && self.finish_reader(&page, window, cx) {
+            return;
+        }
+
         self.page = page;
 
         if self.settings.is_some() {
@@ -219,7 +232,7 @@ impl Investigation {
 
         if self.refresh_needed {
             self.refresh_needed = false;
-            if !self.page.unsaved && self.page.reading.is_none() {
+            if !self.page.unsaved {
                 self.dispatch(Work::Refresh, window, cx);
                 return;
             }
@@ -244,19 +257,22 @@ impl Investigation {
         }
     }
 
-    fn observe(&self, window: &Window, cx: &Context<Self>) {
+    fn observe(&mut self, window: &Window, cx: &Context<Self>) {
         let Some(interval) = self.page.refresh_after() else {
             return;
         };
 
         let delay = cx.background_executor().timer(interval);
-        cx.spawn_in(window, async move |view, cx| {
+        // A newer read retires the old timer. It must never dismiss an
+        // editor or replace the terms the researcher has started reading.
+        self.observation = Some(cx.spawn_in(window, async move |view, cx| {
             delay.await;
             let _ = view.update_in(cx, |this, window, cx| {
-                this.dispatch(Work::Refresh, window, cx)
+                if this.settings.is_none() {
+                    this.dispatch(Work::Refresh, window, cx);
+                }
             });
-        })
-        .detach();
+        }));
     }
 
     fn try_close(&mut self, cx: &mut Context<Self>) -> bool {
@@ -264,7 +280,7 @@ impl Investigation {
             return false;
         }
 
-        if self.client.is_none() && self.page.reading.is_none() {
+        if self.client.is_none() && (self.page.reading.is_none() || self.review.submitting) {
             self.closing = true;
             return false;
         }
@@ -279,60 +295,6 @@ impl Investigation {
 
         true
     }
-
-    fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-        let modifiers = event.keystroke.modifiers;
-
-        if modifiers.secondary(cx) && key == "," {
-            if !event.is_held {
-                self.open_settings(window, cx);
-            }
-
-            cx.stop_propagation();
-            return;
-        }
-
-        if modifiers.secondary(cx) && matches!(key, "w" | "q") {
-            if !event.is_held && self.try_close(cx) {
-                window.remove_window();
-            }
-
-            cx.stop_propagation();
-            return;
-        }
-
-        if key == "escape" && self.expanded && !self.editor.read(cx).is_composing() {
-            self.toggle(window, cx);
-            cx.stop_propagation();
-            return;
-        }
-
-        if self.expanded && matches!(key, "pageup" | "pagedown") {
-            self.page_request(key, cx);
-        } else if self.page.reading.is_some() {
-            Self::scroll(&self.document, key, cx);
-        }
-    }
-
-    fn scroll(scroll: &ScrollHandle, key: &str, cx: &mut Context<Self>) {
-        let page = scroll.bounds().size.height * 0.85;
-        let y = scroll.offset().y;
-
-        let next = match key {
-            "up" => y + px(48.),
-            "down" => y - px(48.),
-            "pageup" => y + page,
-            "pagedown" => y - page,
-            "home" => px(0.),
-            "end" => -scroll.max_offset().y,
-            _ => return,
-        };
-
-        scroll.set_offset(point(px(0.), next.clamp(-scroll.max_offset().y, px(0.))));
-        cx.stop_propagation();
-        cx.notify();
-    }
 }
 
 impl Render for Investigation {
@@ -342,46 +304,21 @@ impl Render for Investigation {
 
         if self.page.reading.is_none() {
             self.reveal_focus(window, cx);
+        } else {
+            self.reveal_control(window, cx);
         }
 
         let content = match &self.page.reading {
-            Some(record) => self.reading(record, width).into_any_element(),
+            Some(record) => self.reading(record, width, window, cx).into_any_element(),
             None => self.composer(width, height, window, cx).into_any_element(),
         };
 
-        column()
+        self.keyboard(cx)
             .size_full()
             .bg(rgb(self.color.canvas))
             .text_color(rgb(self.color.ink))
             .text_size(px(16.))
             .line_height(px(24.))
-            .capture_action(|_: &IndentInline, window, cx| {
-                window.focus_next(cx);
-                cx.stop_propagation();
-            })
-            .capture_action(|_: &OutdentInline, window, cx| {
-                window.focus_prev(cx);
-                cx.stop_propagation();
-            })
-            // Textarea translates keys into actions before raw key dispatch.
-            .when(
-                self.expanded && !self.editor.read(cx).is_composing(),
-                |root| {
-                    root.capture_action(cx.listener(|this, _: &MovePageDown, _, cx| {
-                        this.page_request("pagedown", cx)
-                    }))
-                    .capture_action(
-                        cx.listener(|this, _: &MovePageUp, _, cx| this.page_request("pageup", cx)),
-                    )
-                    .capture_action(cx.listener(
-                        |this, _: &Escape, window, cx| {
-                            this.toggle(window, cx);
-                            cx.stop_propagation();
-                        },
-                    ))
-                },
-            )
-            .capture_key_down(cx.listener(Self::keys))
             .child(self.header(width, cx))
             .when(self.settings_failed, |root| {
                 root.child(self.settings_error())
