@@ -7,7 +7,7 @@ mod calls;
 mod continuation;
 mod contract;
 pub(in crate::experiment) mod decision;
-mod desktop;
+pub(in crate::experiment) mod desktop;
 pub(in crate::experiment) mod evaluator;
 mod journal;
 mod method;

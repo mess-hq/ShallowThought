@@ -72,6 +72,7 @@ fn an_unsupported_design_has_no_approval_route_or_fresh_vote() {
 
     for assessment in [None, Some(after.assessment(1).unwrap().id)] {
         let forged = decision::Confirmation {
+            desktop: false,
             stamp: after.stamp(),
             action: decision::Action::Approve {
                 evaluator_review_required: true,

@@ -1,6 +1,12 @@
-"""Question-only answers for the 'poll' mode in examples/planning/double.py."""
+"""Standalone proposal, change and review answers for the 'poll' mode in examples/planning/double.py."""
 
 QUESTION = "Can Sweep poll every 10 or 25 µs instead of 50 µs and use less CPU without slowing down scans?"
+
+NOTE = ("Please report the median CPU savings and the change in wall time separately, "
+        "even if neither candidate meets both targets.")
+MEASURE = ("Report median CPU savings and median change in wall time separately, "
+           "even if neither candidate meets both targets.")
+SUMMARY = "Report CPU savings and elapsed time separately."
 
 
 def observe_launch():
@@ -47,7 +53,7 @@ def poll_answer(request):
     # The shared double supplies the isolated home, CLI checks and call ledger.
     home = Path(os.environ.get("CODEX_HOME") or os.environ["CLAUDE_CONFIG_DIR"])
     role = request["role"]
-    assert role in ("propose", "methodology") and not request.get("excerpts")
+    assert role in ("propose", "methodology", "change") and not request.get("excerpts")
     assert "inventory" not in request
     if (home / f"hold-{role}").exists():
         wait(home, role)
@@ -59,26 +65,53 @@ def poll_answer(request):
                 "why": "This offline fixture only proposes a method for the Sweep example.",
             }
         return proposal()
-    assert request["plan"] == {k: v for k, v in proposal().items() if k != "kind"}
+    expected = proposal()
+    del expected["kind"]
+    if request["revision"] == 2:
+        expected["comparisons"][0]["measure"] = MEASURE
+    assert request["plan"] == expected
+    if role == "change":
+        return replacement(home, request)
+    for key in ("message", "previous", "awaiting_clarification", "methodology"):
+        assert key not in request
+    return assessment(home, request)
+
+
+def replacement(home, request):
+    if (home / "clarify").exists():
+        return {"kind": "clarification", "question": "Which intervals need separate medians?",
+                "why": "The reporting rule must name the comparisons it covers."}
+    if (home / "decline").exists() or request["message"] != NOTE:
+        return {"kind": "unchanged", "reason": "This sample supports the separate medians request."}
+    plan = request["plan"]
+    if not (home / "identical").exists():
+        plan["comparisons"][0]["measure"] = MEASURE
+    return {"kind": "revision", "summary": SUMMARY, "plan": plan}
+
+
+def assessment(home, request):
+    missing = (home / "missing-decision").exists()
+    revised = request["revision"] == 2
     blocker = (home / "blocker").exists()
     return {
         "kind": "assessment",
         "decision": request["plan"]["decision"],
-        "outcome": "revision_needed" if blocker else "supported",
-        "conclusion": "A paired comparison can identify a candidate worth confirming.",
+        "outcome": "clarification" if missing else "revision_needed" if blocker else "supported",
+        "conclusion": ("Separate medians show each trade-off, even when the pair test fails."
+                       if revised else "A paired comparison can identify a candidate worth confirming."),
         "limits": "This applies to one warm workload. Other trees and machines may behave differently.",
         "alternative": "A changing cache could produce an apparent saving.",
         "decision_test": "Disagreeing scan totals invalidate the comparison regardless of speed.",
-        "question": "",
+        "question": "Which host should we use?" if missing else "",
         "findings": [{
-            "severity": "blocker",
+            "severity": "missing_decision" if missing else "blocker",
             "target": "plan.resources",
             "constraint": "",
             "consequence": "The proposed host is unavailable.",
             "repair": "Choose a test host before comparing intervals.",
             "basis": "design",
             "citations": [],
-        }] if blocker else [],
+        }] if blocker or missing else [],
     }
 
 

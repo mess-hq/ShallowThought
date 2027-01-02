@@ -1,177 +1,183 @@
-//! The same replay that qualifies a methodology assessment for the CLI
-//! supplies the desktop. A missing or late critique never hides the method.
+//! One verified projection for the selected revision. Delivery, assessment
+//! and acceptance are independent facts, including during a correction.
 
-use super::{
-    Mark, Position, Proposal, Review,
-    method::{Assessment, Outcome, Severity},
-};
-use crate::experiment::planning::desktop::{Phase, Plan, Section};
+mod actions;
+mod disclosure;
+mod document;
+mod history;
+
+use super::{Error, Mark, Position, Review, Role, Turn, invalid, method::Outcome, stale};
+use crate::experiment::planning::desktop::{Phase, Section, Selection};
+
+pub use actions::{Actions, Decision, Target};
+pub use disclosure::{FollowUp, ReviewDisclosure};
+pub use document::{Assessment, Concern, Verdict};
+pub use history::{DecisionReceipt, ReceiptAction, RevisionChange};
+
+#[derive(Debug)]
+pub struct Plan {
+    pub revision: usize,
+    pub latest: usize,
+    pub sha256: String,
+    pub source_sha256: String,
+    pub method: Vec<Section>,
+    pub measurements: Vec<Section>,
+    pub details: Vec<Section>,
+    pub assessment: Option<Assessment>,
+    pub critique: Vec<Section>,
+    pub change: Option<RevisionChange>,
+    pub reply: Option<Section>,
+    pub decisions: Vec<DecisionReceipt>,
+    pub calls: Vec<Section>,
+    pub accepted: Option<String>,
+    pub evaluator_review: &'static str,
+    pub experiment_history: bool,
+    pub actions: Actions,
+}
 
 impl Review {
-    pub(in crate::experiment::planning) fn reading(&self) -> (Phase, String, Plan) {
-        let mut plan = project(&self.latest().plan, self.number());
+    pub(in crate::experiment::planning) fn reading(
+        &self,
+        selection: Selection,
+        follow_up: Option<&str>,
+        standalone: bool,
+    ) -> Result<(Phase, String, Plan), Error> {
+        let n = match selection {
+            Selection::Latest => self.number(),
+            Selection::Earlier(n) => n,
+        };
 
+        let revision = self.revision(n).ok_or_else(stale)?;
+        let mut plan = self.document(n, revision)?;
+        let mut status = self.status(n);
+
+        if let Some(id) = follow_up.filter(|id| !self.received(id)) {
+            status = unconfirmed(id);
+            plan.actions =
+                Actions::held("Keep the private history. Check delivery before taking any action.");
+        } else if !standalone {
+            plan.actions =
+                Actions::held("Only standalone questions can be changed or accepted here.");
+        } else if selection != Selection::Latest {
+            plan.actions =
+                Actions::held("Read-only history. Return to the latest plan to make a decision.");
+        } else if !self.current() {
+            status.1 = format!("Historical or unverified proposal. {}", status.1);
+        }
+
+        Ok((status.0, status.1, plan))
+    }
+
+    fn status(&self, n: usize) -> (Phase, String) {
         if self.problem.is_some() || matches!(self.position, Position::Unknown(_)) {
-            return (
-                Phase::ReviewMissing,
-                "The current review history could not be verified. Only the verified plan is shown.".into(),
-                plan,
+            return unavailable(
+                "Current history cannot be verified. Only verified records are shown.",
             );
         }
 
-        let (phase, mut detail) = if let Some(verified) = self.assessment(self.number()) {
-            let assessment = verified.assessment;
-            plan.critique = critique(assessment);
-            match assessment.outcome {
-                Outcome::Supported => (Phase::Supported, "No blocking issues found".into()),
-                Outcome::RevisionNeeded => (
-                    Phase::ChangesNeeded,
-                    "The reviewer found a blocking concern.".into(),
-                ),
-                Outcome::Clarification => (Phase::Clarification, assessment.question.clone()),
-            }
-        } else {
-            self.missing_review()
-        };
-
-        if !self.current() {
-            detail = format!("Historical proposal. The draft or latest request changed. {detail}");
-        } else if self.receipt().is_ok() {
-            detail.push_str(" A separate design approval is on record.");
+        if n == self.number()
+            && let Some(turn) = self.pending()
+        {
+            return self.turn_progress(turn);
         }
 
-        (phase, detail, plan)
+        let Some(verified) = self.assessment(n) else {
+            return self.missing_review(n);
+        };
+
+        match verified.assessment.outcome {
+            Outcome::Supported => (Phase::Supported, "No blocking issues found".into()),
+            Outcome::RevisionNeeded => (
+                Phase::ChangesNeeded,
+                "The reviewer found a blocking concern.".into(),
+            ),
+            Outcome::Clarification => (Phase::Clarification, verified.assessment.question.clone()),
+        }
     }
 
-    fn missing_review(&self) -> (Phase, String) {
-        let Some(turn) = self.methodology(self.number()) else {
-            return self.before_review();
+    fn turn_progress(&self, turn: &Turn) -> (Phase, String) {
+        if self.offline || turn.mark == Some(Mark::Lost) {
+            return (
+                Phase::Uncertain,
+                format!(
+                    "Delivery or cleanup is uncertain for {}. The call may have incurred charges. Check the process and cost before human accounting.",
+                    turn.id()
+                ),
+            );
+        }
+
+        if turn.mark == Some(Mark::Cancel) {
+            return (Phase::Cancelling, "Waiting for the attempt to stop.".into());
+        }
+
+        match turn.intent.inputs.role {
+            Role::Methodology => (
+                Phase::Reviewing,
+                "Plan saved. Waiting for a fresh assessment of this method.".into(),
+            ),
+            Role::Change => (
+                Phase::Changing,
+                "Waiting for the planner. This revision stays in place until a replacement is saved.".into(),
+            ),
+            Role::Ask => (Phase::Changing, "Waiting for a reply about this plan.".into()),
+        }
+    }
+
+    fn missing_review(&self, n: usize) -> (Phase, String) {
+        let Some(turn) = self.methodology(n) else {
+            return self.before_review(n);
         };
 
         match (turn.mark, &turn.completion) {
-            (Some(Mark::Account), _) => {
-                unavailable("The lost review was accounted for. Its cost and result remain unknown.")
-            }
-            (_, None) if self.offline || turn.mark == Some(Mark::Lost) => (
-                Phase::Uncertain,
-                "Review delivery or cleanup is uncertain. The call may have incurred charges. Do not retry.".into(),
+            (Some(Mark::Account), _) => unavailable(
+                "The lost review was accounted for. Its cost and result remain unknown.",
             ),
-            (Some(Mark::Cancel), None) => {
-                (Phase::Cancelling, "Waiting for the reviewer to stop.".into())
-            }
-            (_, None) => (
-                Phase::Reviewing,
-                "The planner has finished. Waiting for a fresh review of the method.".into(),
-            ),
-            (Some(Mark::Cancel), _) => unavailable("The review was cancelled."),
+            (_, None) => self.turn_progress(turn),
+            (Some(Mark::Cancel), _) => unavailable("The review attempt was cancelled."),
             (_, Some(done)) if turn.expired(done) => {
-                unavailable("The review missed the shared deadline.")
+                unavailable("The review attempt missed the shared deadline.")
             }
             (_, Some(done)) if done.superseded => {
                 unavailable("The plan changed before review finished.")
             }
-            (_, Some(done)) => {
-                let reason = match &done.result.message {
-                    Err(reason) => format!("The review failed. {reason}."),
-                    Ok(_) => "The critique did not pass the review checks.".into(),
-                };
-
-                unavailable(reason)
-            }
+            (_, Some(done)) => match &done.result.message {
+                Err(reason) => unavailable(format!(
+                    "No critique was saved ({reason}). The attempt may still incur charges."
+                )),
+                Ok(_) => {
+                    unavailable("The reviewer replied, but the critique did not pass validation.")
+                }
+            },
         }
     }
 
-    // Saving the plan and admitting its conditional review are separate
-    // commits. Never imply a call in the gap between them.
-    fn before_review(&self) -> (Phase, String) {
-        if let Some(reason) = self.skipped {
-            return unavailable(reason.describe());
+    // A saved plan precedes the owner's decision about a conditional call.
+    fn before_review(&self, n: usize) -> (Phase, String) {
+        match (n == self.number(), self.skipped, self.awaiting_intent) {
+            (true, Some(reason), _) => unavailable(format!(
+                "The reviewer did not start ({}).",
+                reason.describe()
+            )),
+            (true, None, true) => (Phase::PlanSaved, "Waiting for a review record.".into()),
+            _ => unavailable("No review attempt is recorded."),
         }
-
-        if self.awaiting_intent {
-            return (Phase::PlanSaved, "Waiting for a review record.".into());
-        }
-
-        unavailable("No review has been recorded.")
     }
+}
+
+fn unconfirmed(id: &str) -> (Phase, String) {
+    let valid = id
+        .strip_prefix("review-")
+        .is_some_and(|suffix| super::super::hex(suffix, 32));
+    let request = if valid { id } else { "this request" };
+
+    (
+        Phase::Unconfirmed,
+        format!(
+            "Delivery of {request} is unconfirmed. Charges are possible. Check again locally. Do not resend."
+        ),
+    )
 }
 
 fn unavailable(reason: impl Into<String>) -> (Phase, String) {
     (Phase::ReviewMissing, reason.into())
-}
-
-fn project(p: &Proposal, revision: usize) -> Plan {
-    let method = vec![
-        Section::new("First test", &p.first_test),
-        Section::new("Decision rule", &p.stop),
-        Section::new("Suggested thresholds", &p.suggested_thresholds),
-    ];
-    let mut details = vec![
-        Section::new("Decision", &p.decision),
-        Section::new("Why this test", &p.rationale),
-        Section::new("Constraints", &p.constraints),
-        Section::new("Planner’s summary of your question", &p.user_statements),
-    ];
-
-    for (index, test) in p.comparisons.iter().enumerate() {
-        details.extend([
-            Section::new(format!("Comparison {}", index + 1), &test.0.vary),
-            Section::new("Hold fixed", &test.0.hold_fixed),
-            Section::new("Measure", &test.0.measure),
-            Section::new("Check correctness", &test.0.correctness),
-        ]);
-
-        for (hypothesis, prediction) in p.hypotheses.iter().zip(&test.0.predictions) {
-            details.push(Section::new("Hypothesis", hypothesis));
-            details.push(Section::new("Prediction", prediction));
-        }
-    }
-
-    details.extend([
-        Section::new("Still unknown", &p.unknowns),
-        Section::new("Assumptions", &p.assumptions),
-        Section::new("Reusable evidence", &p.reuse),
-        Section::new("Evaluation needed", &p.evaluator_work),
-        Section::new("Estimated resources", &p.resources),
-        Section::new("Permissions needed", &p.permissions),
-    ]);
-    Plan {
-        revision,
-        method,
-        critique: Vec::new(),
-        details,
-    }
-}
-
-fn critique(a: &Assessment) -> Vec<Section> {
-    let mut sections = Vec::new();
-
-    for finding in &a.findings {
-        let f = &finding.0;
-
-        let kind = match f.severity {
-            Severity::Blocker => "Blocker",
-            Severity::MissingDecision => "Missing decision",
-            Severity::Limitation => "Limitation",
-        };
-
-        sections.push(Section::new(
-            format!("{kind} · {}", f.target),
-            &f.consequence,
-        ));
-
-        if !f.constraint.is_empty() {
-            sections.push(Section::new("Researcher’s constraint", &f.constraint));
-        }
-
-        sections.push(Section::new("Smallest repair", &f.repair));
-    }
-
-    sections.extend([
-        Section::new("What this can tell you", &a.conclusion),
-        Section::new("Limits", &a.limits),
-        Section::new("Competing explanation", &a.alternative),
-        Section::new("What would change the decision", &a.decision_test),
-    ]);
-    sections
 }

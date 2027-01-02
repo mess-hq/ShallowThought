@@ -289,7 +289,7 @@ def repair_reviewer():
 def admitted_call():
     # The two calls share one grant but have distinct admission points.
     for held, phase, outcome, count in (
-        ("propose", "Planning in progress", "Review unavailable", 1),
+        ("propose", "Planning in progress", "Review incomplete", 1),
         ("methodology", "Review in progress", "Method reviewed", 2),
     ):
         with offline() as lab:
@@ -347,7 +347,7 @@ def newer_edit():
             w.type(" latest µs")
             assert w.element("save-status")["label"] == "Saving locally…"
             assert not w.enabled("start")
-            w.send("target Settings")
+            w.target_settings()
             w.send("click id:save-settings")
             until(lambda: len(w.send("windows")["windows"]) == 1)
             w.composer()

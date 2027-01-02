@@ -1,19 +1,90 @@
-//! The document is read-only, including while a saved proposal is awaiting
-//! its critique. A provider's prose cannot add actions to this view.
+//! The plan and its per-revision reading position survive a trip to the
+//! change editor. The journal, never a button label, determines eligibility.
+
+mod controls;
+mod document;
+mod footer;
+mod form;
+mod history;
+mod navigation;
+mod workflow;
+
+use std::collections::BTreeMap;
 
 use gpui_kit::{
-    Div, FontWeight, Role, TestSupportExt, base::Scrollbar, div, img, prelude::*, px, rgb,
+    Context, Div, FontWeight, ScrollHandle, TestSupportExt, Window, base::Scrollbar, div, img,
+    prelude::*, px, rgb,
 };
-use shallowthought::experiment::desktop::{Phase, Plan, Reading, Section};
+use shallowthought::experiment::desktop::Reading;
 
 use super::Investigation;
-use crate::theme::{Palette, column, heading, label, row, stripe};
+use crate::{
+    model::Activation,
+    theme::{column, label, row, stripe},
+};
+use controls::Control;
+use workflow::Form;
+
+#[derive(Default)]
+struct Position {
+    scroll: ScrollHandle,
+    comparison: bool,
+    details: bool,
+    critique: bool,
+    receipts: bool,
+    calls: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Reader {
+    position: Position,
+    history: BTreeMap<usize, Position>,
+    form: Option<Form>,
+    epoch: u64,
+    navigation: navigation::Navigation,
+    press: Activation<(u64, Control)>,
+    pub(super) submitting: bool,
+}
+
+impl Reader {
+    pub(super) fn invalidate(&mut self) {
+        self.press.clear();
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        self.form
+            .as_ref()
+            .map_or(&self.position.scroll, |f| &f.scroll)
+    }
+
+    fn select(&mut self, before: usize, after: usize) {
+        if before != after {
+            let next = self.history.remove(&after).unwrap_or_default();
+            self.history
+                .insert(before, std::mem::replace(&mut self.position, next));
+        }
+    }
+}
 
 impl Investigation {
-    pub(super) fn reading(&self, record: &Reading, width: f32) -> Div {
-        let c = self.color;
+    pub(super) fn reading(
+        &self,
+        record: &Reading,
+        width: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let wide = width >= 940.;
         let margin = if wide { 52. } else { (width * 0.055).min(40.) };
+        let available = width - 2. * margin - if wide { 272. } else { 0. };
+        let scroll = self.review.scroll();
+
+        let body = match &self.review.form {
+            Some(form) => self.form(form, record, available, window, cx),
+            None => self.document(record, cx),
+        };
+
         let page = column()
             .track_focus(&self.reader)
             .size_full()
@@ -31,27 +102,14 @@ impl Investigation {
                             .test_support()
                             .size_full()
                             .overflow_y_scroll()
-                            .track_scroll(&self.document)
-                            .child(
-                                document(c, record)
-                                    .w_full()
-                                    .max_w(px(940.))
-                                    .flex_none()
-                                    .pr(px(14.)),
-                            ),
+                            .track_scroll(scroll)
+                            .child(body.w_full().max_w(px(940.)).flex_none().pr(px(14.))),
                     )
-                    .child(Scrollbar::vertical(&self.document)),
+                    .child(Scrollbar::vertical(scroll)),
             )
-            .child(
-                div()
-                    .w_full()
-                    .border_t_1()
-                    .border_color(rgb(c.rule))
-                    .py(px(if wide { 27. } else { 16. }))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(c.accent))
-                    .child("Planning only. The plan and any experiment require separate approval."),
-            );
+            .when(self.review.form.is_none(), |page| {
+                page.child(self.reader_footer(record, available, cx))
+            });
 
         row()
             .items_start()
@@ -125,157 +183,4 @@ fn short_question(question: &str) -> String {
         "{}…",
         prefix.rsplit_once(' ').map_or(prefix, |(words, _)| words)
     )
-}
-
-fn document(c: Palette, r: &Reading) -> Div {
-    let (title, badge) = status(r.phase);
-    let mut page = column()
-        .pt(px(32.))
-        .pb(px(38.))
-        .gap(px(18.))
-        .child(heading(36.).child(title))
-        .child(
-            div()
-                .text_color(rgb(c.muted))
-                .text_size(px(18.))
-                .line_height(px(27.))
-                .child(r.question.clone()),
-        );
-
-    let color = match r.phase {
-        Phase::Supported
-        | Phase::PlanSaved
-        | Phase::Reviewing
-        | Phase::Planning
-        | Phase::Admitted => c.accent,
-        _ => c.primary,
-    };
-
-    let chip = div()
-        .id("phase")
-        .test_support()
-        .role(Role::Status)
-        .aria_label(badge)
-        .font_weight(FontWeight::SEMIBOLD)
-        .rounded(px(7.))
-        .text_color(rgb(color))
-        .px(px(12.))
-        .py(px(4.))
-        .when(color == c.accent, |d| d.bg(rgb(c.wash)))
-        .when(color != c.accent, |d| d.bg(rgb(c.field)))
-        .child(badge);
-    let mut summary = row().flex_wrap().gap(px(13.)).child(chip);
-
-    if let Some(plan) = &r.plan {
-        summary = summary.child(
-            div()
-                .text_color(rgb(c.muted))
-                .child(format!("Revision {}", plan.revision)),
-        );
-    }
-
-    summary = summary.child(
-        div()
-            .id("explanation")
-            .test_support()
-            .aria_label(r.detail.clone())
-            .child(r.detail.clone()),
-    );
-    page = page.child(summary);
-
-    if let Some(plan) = &r.plan {
-        page = page.child(proposal(c, plan, r.phase));
-    }
-
-    page.child(
-        label(c.muted)
-            .mt(px(18.))
-            .child(format!("Request {}", r.id)),
-    )
-}
-
-fn status(phase: Phase) -> (&'static str, &'static str) {
-    match phase {
-        Phase::Admitted => ("Preparing to plan", "Request saved"),
-        Phase::Planning => ("Planning the investigation", "Planning in progress"),
-        Phase::PlanSaved => ("Proposed plan", "Plan saved"),
-        Phase::Reviewing => ("Checking the proposed plan", "Review in progress"),
-        Phase::Cancelling => ("Cancellation requested", "Cleanup pending"),
-        Phase::Supported => ("Proposed plan", "Method reviewed"),
-        Phase::ChangesNeeded => ("Proposed plan", "Changes needed"),
-        Phase::Clarification => ("Clarification needed", "Question for you"),
-        Phase::ReviewMissing => ("Proposed plan", "Review unavailable"),
-        Phase::Refused => ("Request refused", "Not started"),
-        Phase::Stopped => ("Planning stopped", "No plan saved"),
-        Phase::Uncertain => ("Call outcome uncertain", "Do not retry"),
-        Phase::Unconfirmed => ("Receipt unconfirmed", "Delivery unknown"),
-    }
-}
-
-fn proposal(c: Palette, plan: &Plan, phase: Phase) -> Div {
-    let mut content = column().gap(px(22.)).pt(px(12.));
-
-    if phase == Phase::Reviewing {
-        content = content.child(subhead(c, "Plan saved"));
-    }
-
-    for (i, item) in plan.method.iter().enumerate() {
-        content = content.child(
-            row()
-                .id(("method", i))
-                .test_support()
-                .role(Role::Group)
-                .aria_label(item.label.clone())
-                .items_start()
-                .gap(px(18.))
-                .child(
-                    row()
-                        .flex_none()
-                        .size(px(34.))
-                        .justify_center()
-                        .rounded_full()
-                        .bg(rgb(c.wash))
-                        .text_color(rgb(c.accent))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child((i + 1).to_string()),
-                )
-                .child(section(c, item).flex_1().min_w_0()),
-        );
-    }
-
-    if !plan.critique.is_empty() {
-        content = content
-            .child(subhead(c, "Methodology review"))
-            .children(plan.critique.iter().map(|s| section(c, s)));
-    }
-
-    content
-        .child(subhead(c, "Plan details"))
-        .children(plan.details.iter().map(|s| section(c, s)))
-}
-
-fn section(c: Palette, item: &Section) -> Div {
-    column()
-        .gap(px(6.))
-        .child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(18.))
-                .child(item.label.clone()),
-        )
-        .child(
-            div()
-                .text_color(rgb(c.muted))
-                .text_size(px(17.))
-                .line_height(px(26.))
-                .child(item.body.clone()),
-        )
-}
-
-fn subhead(c: Palette, text: &'static str) -> Div {
-    row()
-        .mt(px(10.))
-        .gap(px(18.))
-        .child(heading(24.).child(text))
-        .child(div().flex_1().h(px(1.)).bg(rgb(c.rule)))
 }

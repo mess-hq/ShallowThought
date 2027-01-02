@@ -85,6 +85,12 @@ pub enum Error {
     DeadlineExpired,
     #[error("{0}")]
     PlanningReceiptUnconfirmed(&'static str),
+    #[error("use a nonempty review message of at most 4096 bytes without hidden controls")]
+    InvalidReviewMessage,
+    #[error(
+        "review inputs exceed 192 KiB. Nothing was dropped. Edit the draft and request a fresh proposal"
+    )]
+    ReviewInputTooLarge,
     #[error("This draft changed elsewhere. Copy your edit before reopening the saved question.")]
     DraftConflict,
     #[error(

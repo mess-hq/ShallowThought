@@ -14,13 +14,6 @@ use super::{
 use crate::experiment::{planning::hex, store};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Approval and withdrawal require different confirmations"
-    )
-)]
 pub(in crate::experiment) enum Choice {
     Approve,
     Withdraw,
@@ -61,25 +54,15 @@ pub(in crate::experiment) enum Actor {
 pub(in crate::experiment) struct Confirmation {
     pub(super) stamp: Stamp,
     pub(super) action: Action,
+    // A desktop request is bookmarked before the owner admits it.
+    pub(super) desktop: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "A local decision still consumes its frozen confirmation"
-    )
-)]
 impl Confirmation {
     pub fn commit(self, home: &Path) -> Result<String, Error> {
-        journal::append(home, &self.stamp.source.proposal, |review, db| {
-            if !review.current()
-                || self.stamp != review.stamp()
-                || !review.permits(&self.action, false)
-            {
-                return Err(stale());
-            }
-
+        let proposal = self.stamp.source.proposal.clone();
+        journal::append(home, &proposal, |review, db| {
+            self.check(review, db)?;
             let id = format!("decision-{}", store::random_id(db)?);
             let decision = Decision {
                 actor: Actor::LocalHuman,
@@ -91,6 +74,24 @@ impl Confirmation {
             };
             Ok((Entry::Decision(decision), id))
         })
+    }
+
+    pub(super) fn on_desktop(mut self) -> Self {
+        self.desktop = true;
+        self
+    }
+
+    fn check(&self, review: &Review, db: &rusqlite::Connection) -> Result<(), Error> {
+        if self.desktop {
+            review.check_desktop(db)?;
+        }
+
+        if !review.current() || self.stamp != review.stamp() || !review.permits(&self.action, false)
+        {
+            return Err(stale());
+        }
+
+        Ok(())
     }
 }
 
@@ -188,10 +189,6 @@ impl Review {
         Ok((decision, link))
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Design approval remains separate from execution")
-    )]
     pub fn confirm(&self, choice: Choice, review_flag: bool) -> Result<Confirmation, Error> {
         self.writable()?;
 
@@ -218,6 +215,7 @@ impl Review {
         Ok(Confirmation {
             stamp: self.stamp(),
             action,
+            desktop: false,
         })
     }
 

@@ -1,4 +1,4 @@
-//! Blocking operations for the window. Only Start can spend an offer.
+//! Blocking operations for the window. Consent never comes from a refresh.
 //! Moving this client to one background task at a time preserves edit order.
 
 #[cfg(all(test, feature = "native-test"))]
@@ -9,29 +9,37 @@ use std::time::Duration;
 
 use shallowthought::experiment::{
     Error,
-    desktop::{Desktop, Disclosure, Phase, Reading, Request},
+    desktop::{
+        Decision, Desktop, Disclosure, FollowUp, Phase, Reading, Request, ReviewDisclosure,
+        Selection, Target,
+    },
 };
 
 pub enum Work {
     Save(String),
     Start(String),
     Refresh,
+    Select(Selection),
+    Send(String),
+    Decide(Box<Decision>),
 }
 
 #[derive(Default)]
 pub struct Client {
     desktop: Option<Desktop>,
     start_error: Option<Error>,
+    selection: Selection,
 }
 
 impl Client {
     pub fn open() -> (Self, Page) {
         match Desktop::open() {
             Ok(mut desktop) => {
-                let page = Page::current(&mut desktop, None);
+                let page = Page::current(&mut desktop, None, Selection::Latest);
                 let client = Self {
                     desktop: Some(desktop),
                     start_error: None,
+                    selection: Selection::Latest,
                 };
                 (client, page)
             }
@@ -54,6 +62,24 @@ impl Client {
     pub fn run(mut self, work: Work) -> (Self, Page) {
         let page = self.apply(work);
         (self, page)
+    }
+
+    pub fn preview(
+        mut self,
+        target: Target,
+        request: FollowUp,
+    ) -> (Self, Result<ReviewDisclosure, &'static str>) {
+        let Some(desktop) = self.desktop.as_mut() else {
+            return (self, Err("Reopen the saved proposal."));
+        };
+
+        let result = desktop.preview_review(&target, request).map_err(|error| match error {
+            Error::InvalidReviewMessage => "Use at most 4,096 UTF-8 bytes without hidden controls.",
+            Error::ReviewInputTooLarge => "This request exceeds 192 KiB. Nothing was dropped. Shorten the note or start with a new question.",
+            _ => "Cannot prepare this request. Check both assignments in Settings or copy your note and reload the saved plan.",
+        });
+
+        (self, result)
     }
 
     fn apply(&mut self, work: Work) -> Page {
@@ -83,9 +109,34 @@ impl Client {
             // Returning from Settings may refresh immediately after a refusal.
             // Keep its explanation until the next edit or deliberate Start.
             Work::Refresh => {}
+            Work::Select(selection) => self.selection = selection,
+            Work::Decide(decision) => {
+                let result = desktop.decide(*decision);
+                let mut page = Page::current(desktop, None, Selection::Latest);
+
+                if result.is_err() {
+                    page.notice = Some("The decision could not be confirmed. Check the latest plan and its receipts before deciding again.".into());
+                }
+
+                return page;
+            }
+            Work::Send(id) => {
+                let result = desktop.send_review(&id, &AtomicBool::new(false));
+                let mut page = Page::current(desktop, None, Selection::Latest);
+
+                if result.is_err()
+                    && page.reading.as_ref().is_some_and(|r| {
+                        r.follow_up.as_deref() != Some(&id) && r.phase != Phase::Unconfirmed
+                    })
+                {
+                    page.notice = Some("Request unavailable. Check the saved plan and recipients. Copy your note before cancelling.".into());
+                }
+
+                return page;
+            }
         }
 
-        Page::current(desktop, self.start_error.as_ref())
+        Page::current(desktop, self.start_error.as_ref(), self.selection)
     }
 }
 
@@ -121,9 +172,11 @@ impl Page {
 
     pub fn refresh_after(&self) -> Option<Duration> {
         match self.reading.as_ref()?.phase {
-            Phase::Admitted | Phase::Planning | Phase::Reviewing | Phase::Cancelling => {
-                Some(Duration::from_millis(350))
-            }
+            Phase::Admitted
+            | Phase::Planning
+            | Phase::Changing
+            | Phase::Reviewing
+            | Phase::Cancelling => Some(Duration::from_millis(350)),
             // The journal may still be waiting for the owner's decision.
             // Check less often without inferring a call or timing it out here.
             Phase::PlanSaved => Some(Duration::from_secs(1)),
@@ -134,10 +187,10 @@ impl Page {
         }
     }
 
-    fn current(desktop: &mut Desktop, notice: Option<&Error>) -> Self {
+    fn current(desktop: &mut Desktop, notice: Option<&Error>, selection: Selection) -> Self {
         let text = desktop.text().to_owned();
 
-        if let Some(reading) = desktop.reading() {
+        if let Some(reading) = desktop.revision(selection) {
             return Self {
                 text,
                 reading: Some(reading),
@@ -192,15 +245,20 @@ pub enum Action {
 
 /// A press belongs to the particular disclosure visible on key or mouse
 /// down. Repeats, redisplay and a stale release must not start a newer one.
-#[derive(Default)]
-pub struct Activation(Option<(Action, bool)>);
+pub struct Activation<T = Action>(Option<(T, bool)>);
 
-impl Activation {
-    pub fn press(&mut self, id: Option<&Action>, keyboard: bool, repeated: bool) {
+impl<T> Default for Activation<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: Clone + PartialEq> Activation<T> {
+    pub fn press(&mut self, id: Option<&T>, keyboard: bool, repeated: bool) {
         self.0 = id.filter(|_| !repeated).map(|id| (id.clone(), keyboard));
     }
 
-    pub fn release(&mut self, current: Option<&Action>, keyboard: bool) -> Option<Action> {
+    pub fn release(&mut self, current: Option<&T>, keyboard: bool) -> Option<T> {
         let (id, from_key) = self.0.take()?;
         (current == Some(&id) && keyboard == from_key).then_some(id)
     }

@@ -3,6 +3,7 @@
 import json
 import select
 import subprocess
+import sys
 
 from offline import DESKTOP, until
 
@@ -11,6 +12,7 @@ BINARY = DESKTOP / "debug" / "shallowthought-desktop"
 
 class Window:
     def __init__(self, lab, appearance="light", *, foreground=False):
+        self.crashed = False
         self.lab = lab
         self.appearance = appearance
         self.foreground = foreground
@@ -25,8 +27,9 @@ class Window:
     def __enter__(self):
         try:
             windows = self.send("windows")["windows"]
-            assert len(windows) == 1 and windows[0]["title"] == "Shallow Thought", windows
-            self.require_visible("Shallow Thought")
+            [main] = windows
+            self.main = main["id"]
+            self.require_visible(self.main, "Shallow Thought")
             return self
         except BaseException:
             self.process.kill()
@@ -38,7 +41,7 @@ class Window:
             if self.process.poll() is None:
                 self.send("quit")
             code = self.process.wait(timeout=8)
-            if exc_type is None:
+            if exc_type is None and not self.crashed:
                 assert code == 0, code
         finally:
             if self.process.poll() is None:
@@ -58,6 +61,12 @@ class Window:
         assert reply["ok"], (command, reply)
         return reply
 
+    def crash(self):
+        assert self.process.poll() is None
+        self.process.kill()
+        assert self.process.wait(timeout=10) < 0
+        self.crashed = True
+
     def close(self):
         # The native close may complete before the driver's acknowledgement.
         self.process.stdin.write("key secondary-w\n")
@@ -73,24 +82,33 @@ class Window:
     def element(self, name):
         return self.find(f"id:{name}")
 
-    def require_visible(self, title):
-        if self.foreground:
-            until(lambda: any(w["visible"] and w["title"] == title
-                              for w in self.send("windows")["windows"]))
+    def require_visible(self, identity, title):
+        # X11 and Wayland implement set_title but GPUI returns an empty
+        # get_title. Select the exact window ID on every platform.
+        def matches():
+            [item] = [w for w in self.send("windows")["windows"] if w["id"] == identity]
+            assert item["title"] == title or (sys.platform == "linux" and not item["title"]), item
+            return item["visible"] or not self.foreground
+
+        until(matches)
+
+    def target_settings(self):
+        [child] = [w for w in self.send("windows")["windows"] if w["id"] != self.main]
+        self.send(f"target {child['id']}")
+        [selected] = [w for w in self.send("windows")["windows"] if w["target"]]
+        assert selected["id"] == child["id"]
+        self.require_visible(child["id"], "Settings")
+        return selected
 
     def settings(self, action="click id:settings"):
         self.send(action)
         until(lambda: len(self.send("windows")["windows"]) == 2)
-        self.send("target Settings")
-        windows = self.send("windows")["windows"]
-        [child] = [item for item in windows if item["target"]]
-        assert child["title"] == "Settings"
-        self.require_visible("Settings")
+        child = self.target_settings()
         until(lambda: self.field("Executable") or self.element("settings-error"))
         return child
 
     def composer(self):
-        self.send('target "Shallow Thought"')
+        self.send(f"target {self.main}")
 
     def leave(self, action="click id:save-settings"):
         if action == "click id:save-settings":
@@ -98,7 +116,7 @@ class Window:
         self.send(action)
         until(lambda: len(self.send("windows")["windows"]) == 1)
         self.composer()
-        self.require_visible("Shallow Thought")
+        self.require_visible(self.main, "Shallow Thought")
         until(lambda: self.element("save-status").get("label") != "Saving locally…")
 
     def field(self, label):
@@ -118,7 +136,10 @@ class Window:
         return self.find('label:"Research question"')
 
     def type(self, text):
-        self.send("type " + json.dumps(text, ensure_ascii=False))
+        # Each simulated keystroke can render a frame. Bound the work in a
+        # single driver command even when exercising the full byte limit.
+        for start in range(0, len(text), 128):
+            self.send("type " + json.dumps(text[start:start + 128], ensure_ascii=False))
 
     def saved(self):
         until(lambda: self.element("save-status").get("label") == "✓  Saved locally")
@@ -148,7 +169,7 @@ class Window:
             if status == expected:
                 return True
             if status and status not in ("Request saved", "Planning in progress",
-                                         "Plan saved", "Review in progress"):
+                                         "Plan saved", "Change in progress", "Review in progress"):
                 raise AssertionError((status, self.element("explanation")))
             if notice := self.element("notice"):
                 raise AssertionError(notice)

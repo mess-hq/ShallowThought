@@ -6,7 +6,7 @@ use super::{
     contract::{Answer, Request, Role, Validation},
     hash, invalid,
     record::Stop,
-    review::{self, Standing},
+    review::{self, Standing, desktop::Plan},
 };
 
 #[derive(Debug)]
@@ -126,6 +126,7 @@ pub enum Phase {
     Planning,
     PlanSaved,
     Reviewing,
+    Changing,
     Cancelling,
     Supported,
     ChangesNeeded,
@@ -153,17 +154,17 @@ impl Section {
     }
 }
 
-#[derive(Debug)]
-pub struct Plan {
-    pub revision: usize,
-    pub method: Vec<Section>,
-    pub critique: Vec<Section>,
-    pub details: Vec<Section>,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Selection {
+    #[default]
+    Latest,
+    Earlier(usize),
 }
 
 #[derive(Debug)]
 pub struct Reading {
     pub id: String,
+    pub follow_up: Option<String>,
     pub question: String,
     pub phase: Phase,
     pub detail: String,
@@ -174,6 +175,7 @@ impl Reading {
     pub(in crate::experiment) fn refused(id: &str, text: &str) -> Self {
         Self {
             id: id.into(),
+            follow_up: None,
             question: text.into(),
             phase: Phase::Refused,
             detail: "This request was not admitted. Reopen the window to see the current draft or investigation.".into(),
@@ -191,6 +193,7 @@ impl Reading {
         detail.push_str(" It may have reached a provider and incurred charges. Preserve the private history. Do not retry.");
         Self {
             id: id.into(),
+            follow_up: None,
             question: text.into(),
             phase: Phase::Unconfirmed,
             detail,
@@ -200,27 +203,82 @@ impl Reading {
 }
 
 impl History {
+    #[cfg(test)]
     pub(in crate::experiment) fn reading(&self) -> Result<Reading, Error> {
+        self.reading_at(Selection::Latest, None)
+    }
+
+    pub(in crate::experiment) fn standalone(&self) -> bool {
+        let i = &self.record.inputs;
+        i.origin == Origin::Typed
+            && i.number == 1
+            && i.directory.is_none()
+            && i.directory_id.is_none()
+            && i.attachments.is_none()
+            && !i.inventory.inspected
+            && i.inventory.entries.is_empty()
+            && self.record.selected.is_empty()
+            && Brief::recorded(&i.brief).is_ok_and(|b| b.context().is_none())
+    }
+
+    pub(in crate::experiment) fn reading_at(
+        &self,
+        selection: Selection,
+        follow_up: Option<&str>,
+    ) -> Result<Reading, Error> {
         let i = &self.record.inputs;
         let question = Brief::recorded(&i.brief)?;
 
-        let (phase, detail, plan) = if let Some(review) = &self.review {
-            let (phase, detail, plan) = review.reading();
+        let (phase, detail, mut plan) = if let Some(review) = &self.review {
+            let (phase, detail, plan) = review.reading(selection, follow_up, self.standalone())?;
             (phase, detail, Some(plan))
         } else if let Some(Answer::Clarification { question, why }) = self.record.answer() {
-            (Phase::Clarification, format!("{question}\n{why}"), None)
+            (
+                Phase::Clarification,
+                format!(
+                    "{question}\n{why}\nSupply this detail in the question. There is no plan to accept or review."
+                ),
+                None,
+            )
         } else {
             let (phase, detail) = self.planning_status();
             (phase, detail, None)
         };
 
+        if let Some(p) = &mut plan
+            && p.revision == 1
+            && let Some(call) = self.original_call()
+        {
+            p.calls.insert(0, call);
+        }
+
         Ok(Reading {
             id: i.id.clone(),
+            follow_up: follow_up.map(str::to_owned),
             question: question.question().into(),
             phase,
             detail,
             plan,
         })
+    }
+
+    fn original_call(&self) -> Option<Section> {
+        let i = &self.record.inputs;
+        let attempt = self.record.attempts.last()?;
+        let usage = attempt
+            .completion
+            .as_ref()
+            .and_then(|c| c.observation.usage);
+        Some(Section::new(
+            "Original planner",
+            &format!(
+                "{} · {}\n{} · {} · billed cost unknown",
+                i.profile,
+                i.runtime.description(),
+                attempt.id,
+                crate::experiment::worker::Usage::describe(usage)
+            ),
+        ))
     }
 
     fn planning_status(&self) -> (Phase, String) {

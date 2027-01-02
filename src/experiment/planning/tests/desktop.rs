@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::experiment::{
-    desktop::{Phase, Reading},
+    desktop::{Phase, Reading, ReceiptAction, Selection, Verdict},
     session::drafts::Cursor,
 };
 
@@ -171,10 +171,13 @@ fn only_the_exact_standalone_offer_can_be_consumed() {
     assert!(!d.planner_input.contains("offline"));
 }
 
-#[test]
-fn an_unreviewed_plan_stays_readable_and_a_damaged_review_cannot_endorse_it() {
+fn saved_plan() -> (Lab, String) {
     let lab = standalone();
-    let mut journal = lab.admit(&lab.preview(false).grant().unwrap()).unwrap();
+    let request = lab.preview(false).grant().unwrap();
+    let drafts = Drafts::new(lab.home.clone());
+    let mut cursor = Cursor::load(&drafts).unwrap().unwrap();
+    cursor.reserve(&drafts, &request.inputs.id).unwrap();
+    let mut journal = lab.admit(&request).unwrap();
     let mut plan = responses::proposal();
     plan["answer"]["observations"] = json!([]);
     let r = &mut journal.record;
@@ -190,13 +193,51 @@ fn an_unreviewed_plan_stays_readable_and_a_damaged_review_cannot_endorse_it() {
     )
     .unwrap();
     journal.save().unwrap();
+    (lab, id)
+}
+
+#[test]
+fn a_correction_target_and_a_review_target_are_distinct_even_at_the_same_tip() {
+    let (lab, id) = saved_plan();
+    let actions = reading(&lab).plan.unwrap().actions;
+    let saved = review::Review::load(&lab.home, &id).unwrap();
+    let change = actions.change.unwrap();
+    let retry = actions.retry.unwrap();
+
+    change.check(&saved, review::Role::Change).unwrap();
+    retry.check(&saved, review::Role::Methodology).unwrap();
+    assert!(change.check(&saved, review::Role::Methodology).is_err());
+    assert!(retry.check(&saved, review::Role::Change).is_err());
+
+    review::seed(&lab.home, &id);
+    let updated = review::Review::load(&lab.home, &id).unwrap();
+    assert!(change.check(&updated, review::Role::Change).is_err());
+    assert!(retry.check(&updated, review::Role::Methodology).is_err());
+    assert!(!lab.home.join("daemon.sock").exists());
+}
+
+#[test]
+fn an_unreviewed_plan_stays_readable_and_a_damaged_review_cannot_endorse_it() {
+    let (lab, id) = saved_plan();
     let saved = reading(&lab);
     assert_eq!(saved.phase, Phase::ReviewMissing);
-    assert_eq!(saved.plan.unwrap().method[0].body, "Compare orders.");
+    let plan = saved.plan.unwrap();
+    assert_eq!(plan.method[0].body, "Compare orders.");
+    assert!(plan.actions.retry.is_some());
+    assert!(plan.actions.decision.is_none());
     review::seed(&lab.home, &id);
     let checked = reading(&lab);
     assert_eq!(checked.phase, Phase::Supported);
-    assert!(!checked.plan.unwrap().critique.is_empty());
+    let supported = checked.plan.unwrap();
+    assert!(!supported.critique.is_empty());
+    let assessment = supported.assessment.unwrap();
+    assert_eq!(assessment.verdict, Verdict::Supported);
+    let issue = &assessment.concerns[0];
+    assert_eq!(issue.severity, "Limitation");
+    assert_eq!(issue.target, "plan.comparisons[1].measure");
+    assert_eq!(issue.proposal, supported.measurements[0].body);
+    assert!(supported.actions.retry.is_none());
+    let old = supported.actions.decision.unwrap();
 
     journal::open(&lab.home)
         .unwrap()
@@ -206,5 +247,80 @@ fn an_unreviewed_plan_stays_readable_and_a_damaged_review_cannot_endorse_it() {
     assert_eq!(damaged.phase, Phase::ReviewMissing);
     let proposal = damaged.plan.unwrap();
     assert!(proposal.critique.is_empty());
+    assert!(proposal.actions.decision.is_none());
+    assert!(proposal.actions.change.is_none());
+    assert!(proposal.actions.retry.is_none());
+    assert!(old.commit(&lab.home, &id).is_err());
     assert_eq!(proposal.method[1].body, "Stop if either is missing.");
+}
+
+#[test]
+fn an_outstanding_follow_up_holds_an_earlier_decision_inside_its_write_transaction() {
+    let (lab, id) = saved_plan();
+    review::seed(&lab.home, &id);
+    let confirm = reading(&lab).plan.unwrap().actions.decision.unwrap();
+    let db = journal::open(&lab.home).unwrap();
+    let draft = &lab.draft.id;
+    assert_eq!(Cursor::follow_up(&db, draft, &id).unwrap(), None);
+    let pending = format!("review-{}", "b".repeat(32));
+    Cursor::track(&db, draft, &id, Some(&pending)).unwrap();
+    assert!(Cursor::follow_up(&db, "different", &id).is_err());
+    assert!(Cursor::track(&db, draft, "different", None).is_err());
+    assert!(confirm.commit(&lab.home, &id).is_err());
+    let history = lab.history().unwrap().unwrap();
+    let page = history
+        .reading_at(Selection::Latest, Some(&pending))
+        .unwrap();
+    assert_eq!(page.phase, Phase::Unconfirmed);
+    assert!(page.detail.contains(&pending));
+    let plan = page.plan.unwrap();
+    assert!(plan.assessment.is_some() && plan.decisions.is_empty());
+    assert!(plan.actions.decision.is_none() && plan.actions.change.is_none());
+    assert!(plan.actions.retry.is_none());
+    let damaged = history
+        .reading_at(Selection::Latest, Some("untrusted cell"))
+        .unwrap();
+    assert_eq!(damaged.phase, Phase::Unconfirmed);
+    assert!(!damaged.detail.contains("untrusted cell"));
+    assert!(history.reading_at(Selection::Earlier(0), None).is_err());
+    assert!(history.reading_at(Selection::Earlier(2), None).is_err());
+}
+
+#[test]
+fn reapproval_retains_the_original_stricter_evaluator_review_choice() {
+    let (lab, id) = saved_plan();
+    review::seed(&lab.home, &id);
+    let first = review::Review::load(&lab.home, &id)
+        .unwrap()
+        .confirm(review::Choice::Approve, true)
+        .unwrap()
+        .commit(&lab.home)
+        .unwrap();
+    let plan = reading(&lab).plan.unwrap();
+    assert_eq!(plan.accepted.as_ref(), Some(&first));
+    assert!(plan.actions.change.is_none() && plan.actions.retry.is_none());
+    let withdraw = plan.actions.decision.unwrap();
+    assert_eq!(withdraw.withdrawal(), Some(first.as_str()));
+    withdraw.commit(&lab.home, &id).unwrap();
+    let plan = reading(&lab).plan.unwrap();
+    assert!(plan.accepted.is_none() && plan.actions.change.is_some());
+    let next = plan
+        .actions
+        .decision
+        .unwrap()
+        .commit(&lab.home, &id)
+        .unwrap();
+    assert_ne!(first, next);
+    let plan = reading(&lab).plan.unwrap();
+    assert_eq!(plan.decisions.len(), 3);
+    assert!(matches!(
+        plan.decisions[2].action,
+        ReceiptAction::Accepted {
+            review_required: true,
+            requested: true,
+            ..
+        }
+    ));
+    let review = review::Review::load(&lab.home, &id).unwrap();
+    assert!(review.handoff().unwrap().evaluator_review_required);
 }

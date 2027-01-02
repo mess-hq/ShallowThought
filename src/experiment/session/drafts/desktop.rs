@@ -62,7 +62,7 @@ impl Cursor {
             ) STRICT;",
         )?;
         tx.execute(
-            "INSERT OR REPLACE INTO desktop_session VALUES(1,?,?,?,NULL)",
+            "INSERT OR REPLACE INTO desktop_session(one,draft,revision,editor,request) VALUES(1,?,?,?,NULL)",
             (
                 &draft.id,
                 draft.revision,
@@ -140,6 +140,47 @@ impl Cursor {
         // or a replacement verified in the same snapshot as the journal.
         let first = planning::first_request(&tx, &self.draft.id)?;
         Ok(first.as_deref() != Some(id) && (saved.request.is_none() || saved.request == first))
+    }
+
+    /// Only the last follow-up identity lives here. The proposal remains
+    /// bookmarked and the review journal alone proves admission or settlement.
+    pub fn follow_up(
+        db: &Connection,
+        draft: &str,
+        proposal: &str,
+    ) -> Result<Option<String>, Error> {
+        let query = if tracks_follow_up(db)? {
+            "SELECT follow_up FROM desktop_session WHERE one=1 AND draft=? AND request=?"
+        } else {
+            "SELECT NULL FROM desktop_session WHERE one=1 AND draft=? AND request=?"
+        };
+
+        db.query_row(query, [draft, proposal], |row| row.get(0))
+            .optional()?
+            .ok_or_else(conflict)
+    }
+
+    /// Called in the immediate transaction that checked the previous ID.
+    /// A read (including opening a pre-GPUI.3 home) never upgrades storage.
+    pub fn track(
+        db: &Connection,
+        draft: &str,
+        proposal: &str,
+        id: Option<&str>,
+    ) -> Result<(), Error> {
+        if !tracks_follow_up(db)? {
+            db.execute_batch("ALTER TABLE desktop_session ADD COLUMN follow_up TEXT")?;
+        }
+
+        if db.execute(
+            "UPDATE desktop_session SET follow_up=? WHERE one=1 AND draft=? AND request=?",
+            (id, draft, proposal),
+        )? != 1
+        {
+            return Err(conflict());
+        }
+
+        Ok(())
     }
 
     pub fn verify(&self, drafts: &Drafts) -> Result<(), Error> {
@@ -225,6 +266,14 @@ impl Cursor {
             request,
         }))
     }
+}
+
+fn tracks_follow_up(db: &Connection) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('desktop_session') WHERE name='follow_up')",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 fn conflict() -> Error {

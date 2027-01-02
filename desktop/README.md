@@ -1,8 +1,9 @@
 # Ask a question in Shallow Thought
 
-This experimental GPUI window follows one standalone question through a
-proposed method and a fresh methodology review. It stops there. Starting
-does not approve the plan, share a checkout or authorize an experiment.
+Use the experimental GPUI window to ask a standalone question, inspect the
+proposed test and its review, request a correction and accept an exact
+revision. Acceptance is a local design decision. It grants no evaluator work,
+file access, experiment or publication.
 
 ## Try it without a provider
 
@@ -52,7 +53,37 @@ question with a sample design. Other questions get a clarification. A valid
 proposal permits a single conditional review within the same deadline.
 The replies are synthetic and no scan takes place.
 
-Close the window and the helper opens the same home once more. You can
+## Decide on the plan
+
+Read **Revision 1**. In this example, 10 of 12 pairs must save at least
+20 ms of CPU without taking longer. Check the stopping rule, then open
+**Full critique** to see what would change the decision. **Plan details
+and assumptions** includes correctness checks, resources and permissions.
+The reviewer is assessing a proposed method. No measurements exist.
+
+Choose **Request changes** and use this exact note.
+
+> Please report the median CPU savings and the change in wall time separately, even if neither candidate meets both targets.
+
+1. Check the planner and reviewer, shared deadline and possible charges.
+   Open **Exact request** to inspect the input and schemas. Try **Cancel**.
+   You return to the same reading position. The total remains two calls.
+2. Reopen **Request changes**, enter the note and choose **Send changes**.
+   The planner receives the note and current design. Only a valid replacement
+   gets an independent review. That costs up to two additional calls within
+   the new shared deadline. Check **Compare revisions** for the actual change
+   to the measurement instructions. Visit **Earlier revision**, then **Back
+   to latest**. The earlier plan and its critique remain available.
+3. On the reviewed replacement, choose **Accept plan**. Look for **Plan
+   accepted · Revision 2** and **No experiment has started.** Open **Decision
+   receipt** to inspect the local decision and its assessment. The total is
+   still four calls. Accepting the first design directly takes two calls total.
+4. Close and reopen to check the same receipt. **Withdraw acceptance** shows
+   which decision and dependent evaluator drafts will retire. Cancel keeps
+   the acceptance. Confirming preserves their history, enables corrections
+   and allows a distinct new acceptance. Neither action contacts an agent.
+
+With `--reopen`, closing the window opens the same home once more. You can
 also close it before starting and come back to the saved draft. Omit
 `--reopen` for a single launch. Omit `--first-run` to use the original
 preconfigured fixture. The helper supplies a separate working directory,
@@ -135,7 +166,7 @@ unconfirmed delivery never triggers a retry.
 
 Saving settings cannot redirect a call already in progress. The owner
 checks the settings again before admitting the conditional review. If they
-have changed, the plan stays readable and **Review unavailable** explains
+have changed, the plan stays readable and **Review incomplete** explains
 the skipped call. A review already under way keeps its original recipient.
 
 The window may still be waiting for the owner's decision when the deadline
@@ -143,9 +174,20 @@ passes. A review accepted just before expiry can appear in the journal
 afterward. Checking for that record never extends the deadline or authorizes
 another call.
 
-There is one desktop bookmark per home in this version. Plan decisions,
-corrections, advanced profile and pool management, attachments and
-execution are outside this window.
+The bookmark stays on the same proposal. A change or retry records its
+own request ID before dispatch. While delivery or cleanup is uncertain,
+**Check again** only reads local history. Inspect the attempt and possible
+charges before any [human accounting](../docs/questions.md#account-for-a-lost-call).
+A missing receipt alone cannot establish that nothing ran.
+
+**Retry review** appears only for an eligible missing, skipped or failed
+assessment. Check the reviewer, cost warning and fresh limit before **Send
+review**. That authorizes one reviewer call. A valid critique, including a
+blocker or request for a decision, stands until the plan changes. See
+[Review a plan](../docs/questions.md#review-a-plan) for details.
+
+There is one bookmark per home. Advanced profile and pool management,
+attachments, evaluator work and execution remain outside this window.
 
 ## Verify the desktop
 
@@ -190,7 +232,15 @@ each call is in progress and reopens the resulting history offline.
 It also opens a second window during submission and verifies that it
 recognizes a definitive refusal without starting anything. All provider
 processes are doubles.
-Only test setup and teardown use administrative commands from `tho`.
+
+The plan cases in [plans.py](tests/plans.py) and
+[plan_races.py](tests/plan_races.py) include cancelled edits, replacement,
+unchanged replies, review recovery, decisions in competing windows, an
+unconfirmed send, competing review retries and loss of the owner. [ledger.py](tests/ledger.py)
+recomputes event links, grant inputs, plan identities and assessment
+digests from saved bytes. It checks the recipients, schemas, deadlines,
+withdrawal targets and absence of execution independently of the window.
+Only the test harness uses administrative commands from `tho`.
 
 On Linux, build from the root with the platform development libraries
 available, including fontconfig, FreeType, Wayland, XCB and xkbcommon with
@@ -198,7 +248,19 @@ X11 support. For example, on ARM64 or with a matching linker and sysroot,
 run `cargo build --locked --manifest-path desktop/Cargo.toml --target aarch64-unknown-linux-gnu`.
 The window needs a graphical session and supported graphics backend. On
 Linux, a launch without Wayland or X11 exits with a diagnostic. The owner
-still runs without a display.
+still runs without a display. For a scripted check under X11, run the
+same native exercise inside `xvfb-run -a -s "-screen 0 1600x1080x24"`.
+In a container, use an init process that reaps orphaned children so the
+owner-loss case can verify that the double exited.
+
+### Uncoached milestone check
+
+Separately on macOS and Linux, give a participant the question in an
+unrelated checkout with the offline app ready. Keep the walkthrough out of
+view. Ask them to explain the recipients and cost, reach a reviewed design,
+describe what would change their decision and say whether anything ran.
+Record the first hesitation and any assistance. Scripted runs leave that
+observation pending.
 
 ## Dependency decision before merge
 
@@ -233,8 +295,8 @@ maintainer before merge.
 Running the desktop command without target filters adds one Windows-only
 dependency, `dwrote` (MPL-2.0). The headless policy check passes separately.
 
-The same filtered desktop check also reports three advisory errors on the
-GPUI.1 baseline and GPUI.2. RUSTSEC-2026-0751 applies to `zgvariant 2.0.0`
+The filtered desktop check reports the same three advisory errors on
+GPUI.1, GPUI.2 and GPUI.3. RUSTSEC-2026-0751 applies to `zgvariant 2.0.0`
 and RUSTSEC-2026-0752 appears for `zbus 5.19.2` and `zbus 6.11.0`. The
 desktop lockfile and repository policy are unchanged.
 
@@ -254,13 +316,18 @@ Window-server controls are outside these frames.
 Also see [configure before typing](screens/light-ready-to-write.png)
 and [narrow Settings](screens/dark-narrow-settings.png).
 
-The original GPUI.1 walkthrough shows the rest of the investigation.
+The remaining frames show the question, the saved plan and its possible outcomes.
 
 | Stage | Light | Dark |
 | --- | --- | --- |
 | Question | [Composer](screens/light-01-question.png) | [Composer](screens/dark-01-question.png) |
 | Review request | [Expanded](screens/light-02-request.png) | [Expanded](screens/dark-02-request.png) |
 | Planning | [Waiting for review](screens/light-03-planning.png) | [Waiting for review](screens/dark-03-planning.png) |
-| Proposed plan | [Method and critique](screens/light-04-plan.png) | [Method and critique](screens/dark-04-plan.png) |
+| Proposed plan | [Revision 1](screens/light-04-plan.png) | [Revision 1](screens/dark-04-plan.png) |
+| Request changes | [Correction](screens/light-correction.png) | [Correction](screens/dark-correction.png) |
+| Compare revisions | [Revision 2](screens/light-revised.png) | [Revision 2](screens/dark-revised.png) |
+| Review incomplete | [Retry available](screens/light-failed-review.png) | [Retry available](screens/dark-failed-review.png) |
+| Plan accepted | [Local decision](screens/light-accepted.png) | [Local decision](screens/dark-accepted.png) |
 
-[See the narrow layout at 640 points wide.](screens/light-narrow.png)
+See the [composer at 640 points](screens/light-narrow.png) and
+[review recovery at 390 points](screens/light-narrow-review.png).

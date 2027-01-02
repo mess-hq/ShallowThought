@@ -6,6 +6,7 @@ import sqlite3
 import tomllib
 from contextlib import closing
 
+from double import MEASURE, NOTE, proposal
 from offline import QUESTION, SENTINEL
 
 
@@ -16,6 +17,20 @@ def sha(data):
 def rows(path, sql, *parameters):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         return db.execute(sql, parameters).fetchall()
+
+
+def digest(value):
+    return sha(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def no_execution(lab):
+    assert not rows(lab.home / "runs.sqlite3", "SELECT * FROM runs")
+    for table in ("rounds", "preparations", "preparation_heads", "preparation_hold"):
+        assert not rows(lab.db, f"SELECT * FROM {table}")
+    assert rows(lab.db, "SELECT directory,context FROM drafts") == [(None, None)]
+    assert sorted(path.name for path in lab.checkout.iterdir()) == [".git", "README.md"]
+    assert not list((lab.checkout / ".git").iterdir())
+    assert (lab.checkout / "README.md").read_text() == SENTINEL
 
 
 def no_start(lab):
@@ -46,13 +61,17 @@ def verify_disclosure(lab, shown):
         assert digest == (lab.login / f"{slot}.schema").read_text()
 
 
-def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol",
-           planner="offline-planner", profiles=("offline-planner", "offline-reviewer"),
-           provider="codex", skipped=None):
+def proposal_record(lab, count, question=QUESTION, *, seconds=300, lost=False,
+                    planner="offline-planner", profiles=("offline-planner", "offline-reviewer"),
+                    provider="codex"):
     assert lab.launched() == count
     assert len([item for item in lab.launches() if item.startswith("call ")]) == count
-    assert not (lab.login / "double-error").exists()
-    assert not rows(lab.home / "runs.sqlite3", "SELECT * FROM runs")
+    failure = lab.login / "double-error"
+    # In the owner-loss case the double can still try to write to the
+    # deliberately closed response pipe. Only an exact lost mark settles this test.
+    if failure.exists():
+        assert lost and failure.read_text().startswith("BrokenPipeError on double line "), failure.read_text()
+    no_execution(lab)
     [(identity, body, checksum)] = rows(lab.db, "SELECT id,body,sha256 FROM proposals")
     assert sha(body) == checksum and identity == bookmark(lab)
     record = json.loads(body)
@@ -63,6 +82,7 @@ def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol"
     assert inputs["directory"] is None and inputs["directory_id"] is None
     assert not inputs["inventory"]["inspected"] and not inputs["inventory"]["entries"]
     assert record["selected"] == [] and record["grant"]["name"] == "planning-v2"
+    assert record["grant"]["inputs_sha256"] == digest(inputs)
     assert (inputs["profile"], inputs["reviewer"]["profile"]) == profiles
     assert tomllib.loads(inputs["brief"]) == {
         "question": question, "kind": "question", "version": 1, "review_required": False,
@@ -71,6 +91,15 @@ def verify(lab, count, question=QUESTION, *, seconds=300, reviewer="gpt-6.2-sol"
     prompt = sent(lab, 1, attempt, planner, provider)
     assert prompt == attempt["request"] and prompt["brief"] == inputs["brief"]
     assert prompt["role"] == "propose" and "inventory" not in prompt and "excerpts" not in prompt
+    return record, checksum
+
+
+def verify(lab, count, question=QUESTION, *, reviewer="gpt-6.2-sol", provider="codex",
+           skipped=None, **settings):
+    record, checksum = proposal_record(lab, count, question, provider=provider, **settings)
+    inputs = record["inputs"]
+    identity = inputs["id"]
+    [attempt] = record["attempts"]
     events = rows(lab.db, "SELECT proposal,body,sha256 FROM review_events ORDER BY number")
     if count == 1 and skipped is None:
         assert not events
@@ -105,3 +134,172 @@ def sent(lab, index, attempt, model, provider):
     for marker in (SENTINEL, str(lab.checkout), str(lab.login), str(lab.home)):
         assert marker.encode() not in raw
     return json.loads(raw)
+
+
+def journal(lab):
+    return rows(lab.db, "SELECT number,proposal,body,sha256 FROM review_events ORDER BY number")
+
+
+def review_bookmark(lab):
+    columns = rows(lab.db, "SELECT name FROM pragma_table_info('desktop_session')")
+    if ("follow_up",) in columns:
+        [(request,)] = rows(lab.db, "SELECT follow_up FROM desktop_session")
+        return request
+
+
+def check_offer(lab, slot, captured, stamp, intent, request):
+    inputs = intent["inputs"]
+    role = "Planner" if request["role"] == "change" else "Reviewer"
+    grant = "review-change-v2" if role == "Planner" else "methodology-v1"
+    assert intent["grant"] == {"name": grant, "inputs_sha256": digest([stamp, inputs])}
+    assert intent["deadline_ms"] == intent["accepted_ms"] + 1000 * inputs["settings"]["seconds"]
+    assert "parent" not in intent
+    assert captured["Request ID"] == inputs["id"] and captured["Grant"] == grant
+    assert captured["Plan SHA-256"] == stamp["plan_sha256"]
+    assert captured[f"Exact {role.lower()} input"].encode() == (lab.login / f"{slot}.stdin").read_bytes()
+    assert sha(captured[f"{role} response schema"].encode()) == inputs["schema_sha256"]
+    if role == "Reviewer":
+        assert request["instructions"] == captured["Reviewer instructions"]
+
+
+def check_child(lab, slot, parent, intent, request, shown):
+    assert intent["parent"] == parent["inputs"]["id"]
+    for key in ("owner", "grant", "deadline_ms"):
+        assert intent[key] == parent[key]
+    assert parent["accepted_ms"] <= intent["accepted_ms"] < intent["deadline_ms"]
+    assert intent["reviewer_stdin"].encode() == (lab.login / f"{slot}.stdin").read_bytes()
+    if shown:
+        assert request["instructions"] == shown["Reviewer instructions"]
+        assert sha(shown["Reviewer response schema"].encode()) == intent["inputs"]["schema_sha256"]
+
+
+def check_decision(entry, stamp, assessment, active):
+    assert entry["actor"] == "local_human" and entry["decided_ms"] > 0
+    for key in ("revision", "plan_sha256"):
+        assert entry[key] == stamp[key]
+    if active is None:
+        assert assessment
+        assert entry["action"] == {"approve": {
+            "review_flag": False, "evaluator_review_required": False, "assessment": assessment,
+        }}
+    else:
+        assert entry["action"] == {"withdraw": {
+            "approval": active[0], "approval_sha256": active[1],
+        }}
+
+
+def audit(lab, calls, *, offers=(), decisions=(), setup=False, skipped=None, lost=False,
+          reviewer="gpt-6.2-sol", seconds=300):
+    """Recompute every link, revision, assessment and local decision from recorded bytes."""
+    planner = "gpt-6.2-sol" if setup else "offline-planner"
+    profiles = ("codex-sol", "codex-sol") if setup else ("offline-planner", "offline-reviewer")
+    record, checksum = proposal_record(lab, len(calls), planner=planner, profiles=profiles, lost=lost)
+    start = record["inputs"]
+    [attempt] = record["attempts"]
+    initial = json.loads(attempt["completion"]["message"]["Ok"])["answer"]
+    assert initial == proposal() and calls[0] == "propose"
+    source = dict(proposal=start["id"], number=1, record_sha256=checksum,
+                  draft=start["draft_id"], draft_revision=start["revision"],
+                  brief_sha256=sha(start["brief"].encode()), review_required=False,
+                  inventory_sha256=start["snapshot_sha256"], selected_sha256=digest([]))
+    previous = assessment = active = intent = prior_offer = last = parent_sha = None
+    parent = record
+    revision, slot = 1, 1
+    corrections, receipts, outcomes = [], [], []
+    expected = iter(offers)
+    turn_ids = {attempt["id"], start["id"]}
+    del initial["kind"]
+    plan = initial
+    critique = None
+    for number, proposal_id, raw, checksum in journal(lab):
+        assert number == (previous["number"] if previous else 0) + 1
+        assert proposal_id == start["id"] and sha(raw) == checksum
+        event = json.loads(raw)
+        stamp = event["stamp"]
+        plan_sha = digest(dict(version=1, source=source, parent_sha256=parent_sha,
+                               corrections=corrections, plan=plan))
+        assert stamp == dict(source=source, revision=revision, plan_sha256=plan_sha, previous=previous)
+        previous = dict(number=number, sha256=checksum)
+        [(kind, data)] = event["entry"].items()
+        if kind == "skipped":
+            assert data == skipped and intent is None
+            parent = skipped = None
+        elif kind == "intent":
+            assert intent is None and not active
+            intent = data
+            slot += 1
+            inputs = intent["inputs"]
+            assert inputs["id"] not in turn_ids
+            turn_ids.add(inputs["id"])
+            config = inputs["settings"]
+            change = inputs["role"] == "change"
+            assert config["profile"] == profiles[0 if change else 1]
+            assert config["seconds"] == (300 if parent is record else seconds)
+            model = planner if change else ("gpt-6.2-sol" if parent is record else reviewer)
+            assert config["runtime"]["codex"]["model"] == model
+            request = sent(lab, slot, inputs, model, "codex")
+            assert request["role"] == inputs["role"] == calls[slot-1]
+            assert request["brief"] == start["brief"] and request["revision"] == revision
+            assert request["plan"] == plan and request["corrections"] == corrections
+            assert request["excerpts"] == [] and "inventory" not in request
+            if change:
+                assert request["version"] == 2 and inputs["message"] == request["message"] == NOTE
+                assert request.get("methodology") == critique
+                assert config["reviewer"]["profile"] == profiles[1]
+                assert config["reviewer"]["runtime"]["codex"]["model"] == reviewer
+            else:
+                assert request["version"] == 1 and not inputs["message"]
+                assert not {"methodology", "message", "awaiting_clarification", "previous"} & request.keys()
+            if parent:
+                assert not change
+                check_child(lab, slot, parent, intent, request, prior_offer)
+                parent = None
+            else:
+                prior_offer = next(expected)
+                check_offer(lab, slot, prior_offer, stamp, intent, request)
+                last = inputs["id"]
+        elif kind == "completion":
+            assert intent and data["id"] == intent["inputs"]["id"] and not data["superseded"]
+            result = data["result"]
+            outcomes.append(result["validation"])
+            if "Err" in result["message"]:
+                assert result["validation"] == "failed" and not data.get("assessment_sha256")
+            else:
+                answer = json.loads(result["message"]["Ok"])["answer"]
+                assert result["observation"]["usage"]["input_tokens"] == 23
+                if data.get("assessment_sha256"):
+                    assert answer.pop("kind") == "assessment"
+                    critique = answer
+                    observed = digest([1, source, revision, plan_sha, intent, result])
+                    assert observed == data["assessment_sha256"]
+                    if answer["outcome"] == "supported":
+                        assessment = dict(review=data["id"], sha256=observed)
+                if data["revision_sha256"]:
+                    assert answer["kind"] == "revision"
+                    parent_sha, parent = plan_sha, intent
+                    plan["comparisons"][0]["measure"] = MEASURE
+                    assert answer["plan"] == plan
+                    corrections.append(NOTE)
+                    revision += 1
+                    assert data["revision_sha256"] == digest(dict(
+                        version=1, source=source, parent_sha256=parent_sha,
+                        corrections=corrections, plan=plan))
+                    assessment = critique = None
+            intent = None
+        elif kind == "decision":
+            assert not intent and not parent
+            check_decision(data, stamp, assessment, active)
+            active = (data["id"], checksum) if active is None else None
+            receipts.append(data)
+        else:
+            assert lost and kind == "mark" and data["kind"] == "lost"
+            assert data["id"] == intent["inputs"]["id"] and data["at_ms"] >= intent["accepted_ms"]
+            lost = False
+            intent = None
+    assert not lost and not skipped and not intent and not parent
+    assert slot == len(calls) and next(expected, None) is None and review_bookmark(lab) == last
+    assert [next(iter(item["action"])) for item in receipts] == list(decisions)
+    assert len({item["id"] for item in receipts}) == len(receipts)
+    assert rows(lab.db, "SELECT proposal,number,sha256 FROM review_heads") == [
+        (start["id"], previous["number"], previous["sha256"])]
+    return receipts, outcomes

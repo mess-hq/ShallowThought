@@ -7,7 +7,7 @@ use crate::experiment::desktop::Phase;
 
 // A brief-only request gets a valid design on the first call. Reuse the
 // pinned proposal shape without claiming any project observations.
-fn candidate() -> Fixture {
+pub(in super::super) fn candidate() -> Fixture {
     let f = setup();
     let root = f.root.path();
     fs::remove_file(root.join("project/question.md")).unwrap();

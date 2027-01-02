@@ -9,8 +9,10 @@ import subprocess
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
+import plans
+import plan_races
 from first_run import configure_first, keyboard_setup, write_first
-from ledger import bookmark, no_start, rows, verify, verify_disclosure
+from ledger import audit, bookmark, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
 from repairs import (busy_settings, pending_reviewer, pin_bare_command, planner_after_clear,
                      planner_precedence, repair_installations, replacement_during_save,
@@ -128,7 +130,6 @@ def journey(captures, show):
             w.capture(captures, "03-planning")
             lab.release("methodology")
             w.phase("Method reviewed")
-            w.capture(captures, "04-plan")
             w.settings()
             w.send("click id:defaults")
             w.send("click id:reviewer")
@@ -143,7 +144,7 @@ def journey(captures, show):
             w.phase("Method reviewed")
             assert w.find('label:"First test"')["visible"]
             assert w.find('label:"Decision rule"')["visible"]
-            w.capture(captures, "04-plan")
+            w.send("click id:details")
             w.send("key end")
             assert not w.find('label:"First test"').get("visible")
             w.send("key home")
@@ -398,6 +399,9 @@ def other_outcomes():
             assert lab.launched() == 0
             w.send("key enter")
             w.phase("Question for you")
+            plans.read_only(w)
+            assert "Which polling intervals" in w.element("explanation")["label"]
+            assert "no plan to accept" in w.element("explanation")["label"]
             assert (lab.home / "daemon.identity").read_bytes() == marker
             assert server.poll() is None
         verify(lab, 1, "Which intervals?")
@@ -409,13 +413,13 @@ def other_outcomes():
             w.type(QUESTION)
             w.ready()
             w.send("click id:start")
-            w.phase("Review unavailable")
+            w.phase("Review incomplete")
             until(lambda: "failed" in w.element("explanation").get("label", ""))
             assert "PRIVATE" not in w.element("explanation")["label"]
             assert server.wait(timeout=15) == 0
             assert (lab.home / "daemon.identity").read_bytes() != marker
         with Window(lab) as w:
-            w.phase("Review unavailable")
+            w.phase("Review incomplete")
             assert w.find('label:"First test"')["visible"]
             assert not w.element("start")
         verify(lab, 2)
@@ -432,9 +436,12 @@ def other_outcomes():
     print("The recorded critique required changes.")
 
 
-def owner_loss():
+def owner_loss(role):
+    correction = role == "change"
+    slot = 3 if correction else 2
+    offers = []
     with offline() as lab:
-        lab.hold("methodology")
+        lab.hold(role)
         owner = subprocess.Popen([BINARY, "daemon", "serve"], cwd=lab.checkout, env=lab.env,
                                  stdin=subprocess.DEVNULL)
         try:
@@ -444,14 +451,22 @@ def owner_loss():
                 w.ready()
                 w.send("click id:inspect")
                 w.send("click id:start")
-                w.phase("Review in progress")
-                lab.ready("methodology")
-                pid, _ = json.loads((lab.login / "2.process").read_bytes())
+                if correction:
+                    w.phase("Method reviewed")
+                    plans.note(w)
+                    offers.append(plans.inspect(w))
+                    w.send("click id:send-review")
+                    w.phase("Change in progress")
+                else:
+                    w.phase("Review in progress")
+                lab.ready(role)
+                pid, _ = json.loads((lab.login / f"{slot}.process").read_bytes())
                 request = bookmark(lab)
                 owner.kill()
                 owner.wait(timeout=10)
-                lab.release("methodology")
+                lab.release(role)
                 w.phase("Do not retry")
+                plans.read_only(w)
                 assert "uncertain" in w.element("explanation")["label"]
                 assert w.find('label:"First test"')["visible"]
 
@@ -464,7 +479,7 @@ def owner_loss():
                 until(exited)
         finally:
             if owner.poll() is None:
-                lab.release("methodology")
+                lab.release(role)
                 owner.terminate()
                 owner.wait(timeout=15)
             # Only the successor may reconcile the uncompleted intent.
@@ -472,13 +487,10 @@ def owner_loss():
                            capture_output=True, check=True, timeout=15)
         with Window(lab) as w:
             w.phase("Do not retry")
-            assert not w.element("start")
-        assert lab.launched() == 2 and bookmark(lab) == request
-        events = rows(lab.db, "SELECT body FROM review_events ORDER BY number")
-        [intent, lost] = [json.loads(raw)["entry"] for raw, in events]
-        assert lost["mark"]["kind"] == "lost"
-        assert lost["mark"]["id"] == intent["intent"]["inputs"]["id"]
-    print("Owner death during review preserved the request and an unsettled call across recovery.")
+            plans.read_only(w)
+        assert bookmark(lab) == request
+        audit(lab, plans.REVISED[:slot], offers=offers, lost=True)
+    print(f"Owner death during {role} preserved the request and unsettled call across recovery.")
 
 
 if __name__ == "__main__":
@@ -522,4 +534,21 @@ if __name__ == "__main__":
     pending_save()
     write_failure()
     other_outcomes()
-    owner_loss()
+    for theme in ("light", "dark"):
+        plans.correction(folder, theme, options.show)
+        plans.retry(folder, theme, options.show)
+    plans.narrow_keyboard()
+    plans.decision_history()
+    plans.failed_replacement()
+    plans.skipped_review()
+    plans.unchanged()
+    plans.critique()
+    plan_races.reaccept()
+    plan_races.superseded()
+    plan_races.changed_terms()
+    plan_races.stale_retry()
+    plan_races.stale_correction()
+    plan_races.unconfirmed()
+    plan_races.historical()
+    owner_loss("methodology")
+    owner_loss("change")
