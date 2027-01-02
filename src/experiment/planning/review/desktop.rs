@@ -29,6 +29,7 @@ pub struct Plan {
     pub reply: Option<Section>,
     pub decisions: Vec<DecisionReceipt>,
     pub calls: Vec<Section>,
+    pub prior_review_may_cost: bool,
     pub accepted: Option<String>,
     pub evaluator_review: &'static str,
     pub experiment_history: bool,
@@ -127,6 +128,10 @@ impl Review {
         let Some(turn) = self.methodology(n) else {
             return self.before_review(n);
         };
+
+        if let Some(reason) = turn.unsent() {
+            return unavailable(reason);
+        }
 
         match (turn.mark, &turn.completion) {
             (Some(Mark::Account), _) => unavailable(

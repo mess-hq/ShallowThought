@@ -5,9 +5,39 @@ use super::{
     Brief, Error, GRANT, History, Origin, Preview, Runtime,
     contract::{Answer, Request, Role, Validation},
     hash, invalid,
-    record::Stop,
+    record::{Completion, Stop},
     review::{self, Standing, desktop::Plan},
 };
+
+use crate::experiment::{
+    investigation::research::FailureKind,
+    worker::{Observation, Usage},
+};
+
+impl<V> Completion<V> {
+    // An authentication error from a running worker is different from a
+    // failed login check that withheld the prompt before launch.
+    pub(super) fn unsent(&self) -> Option<&'static str> {
+        if self.preflight_confirmed == Some(false) {
+            Some("The login check failed. No prompt was sent.")
+        } else if matches!(self.message, Err(FailureKind::Launch)) {
+            Some("The model command did not start. No prompt was sent.")
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) fn charges(observation: Option<&Observation>) -> String {
+    let usage = Usage::describe(observation.and_then(|o| o.usage));
+
+    match observation.and_then(|o| o.estimated_cost_usd.as_ref()) {
+        Some(estimate) => {
+            format!("{usage} · provider estimate USD {estimate} · billed cost unknown")
+        }
+        None => format!("{usage} · billed cost unknown"),
+    }
+}
 
 #[derive(Debug)]
 pub struct Agent {
@@ -265,18 +295,15 @@ impl History {
     fn original_call(&self) -> Option<Section> {
         let i = &self.record.inputs;
         let attempt = self.record.attempts.last()?;
-        let usage = attempt
-            .completion
-            .as_ref()
-            .and_then(|c| c.observation.usage);
+        let observation = attempt.completion.as_ref().map(|c| &c.observation);
         Some(Section::new(
             "Original planner",
             &format!(
-                "{} · {}\n{} · {} · billed cost unknown",
+                "{} · {}\n{} · {}",
                 i.profile,
                 i.runtime.description(),
                 attempt.id,
-                crate::experiment::worker::Usage::describe(usage)
+                charges(observation)
             ),
         ))
     }
@@ -318,6 +345,10 @@ impl History {
                     .into(),
             );
         };
+
+        if let Some(reason) = done.unsent() {
+            return (Phase::Stopped, reason.into());
+        }
 
         let reason = match (&done.message, &done.validation) {
             (Err(reason), _) => format!("The planner returned no usable reply. {reason}."),

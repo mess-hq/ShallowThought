@@ -73,8 +73,10 @@ impl Client {
             return (self, Err("Reopen the saved proposal."));
         };
 
+        let retry = matches!(request, FollowUp::Retry);
         let result = desktop.preview_review(&target, request).map_err(|error| match error {
             Error::InvalidReviewMessage => "Use at most 4,096 UTF-8 bytes without hidden controls.",
+            Error::ReviewInputTooLarge if retry => "This review exceeds 192 KiB. Keep this history and request a fresh proposal.",
             Error::ReviewInputTooLarge => "This request exceeds 192 KiB. Nothing was dropped. Shorten the note or start with a new question.",
             _ => "Cannot prepare this request. Check both assignments in Settings or copy your note and reload the saved plan.",
         });

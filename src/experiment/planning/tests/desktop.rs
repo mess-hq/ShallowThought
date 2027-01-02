@@ -12,7 +12,9 @@ fn standalone() -> Lab {
     lab.draft = Cursor::save(&Drafts::new(lab.home.clone()), None, "Why?")
         .unwrap()
         .unwrap()
-        .draft;
+        .draft()
+        .unwrap()
+        .clone();
     lab
 }
 
@@ -323,4 +325,29 @@ fn reapproval_retains_the_original_stricter_evaluator_review_choice() {
     ));
     let review = review::Review::load(&lab.home, &id).unwrap();
     assert!(review.handoff().unwrap().evaluator_review_required);
+}
+
+#[test]
+fn a_damaged_draft_cannot_hide_or_reopen_a_submitted_plan_for_editing() {
+    let (lab, proposal) = saved_plan();
+    let drafts = Drafts::new(lab.home.clone());
+    let plan = reading(&lab).plan.unwrap();
+    journal::open(&lab.home)
+        .unwrap()
+        .execute("UPDATE drafts SET question=''", [])
+        .unwrap();
+
+    let saved = Cursor::load(&drafts).unwrap().unwrap();
+    assert_eq!(saved.draft_id(), lab.draft.id);
+    assert_eq!(saved.request.as_ref(), Some(&proposal));
+    assert!(saved.draft().is_err());
+    assert!(saved.verify(&drafts).is_err());
+    assert!(Cursor::save(&drafts, Some(&saved), "Replacement?").is_err());
+
+    let recovered = reading(&lab).plan.unwrap();
+    assert_eq!(recovered.sha256, plan.sha256);
+    assert!(recovered.actions.decision.is_none());
+    assert!(recovered.actions.change.is_none());
+    assert!(recovered.actions.retry.is_none());
+    assert!(recovered.actions.reason.contains("Cannot verify"));
 }

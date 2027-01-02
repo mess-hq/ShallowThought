@@ -23,8 +23,38 @@ def digest(value):
     return sha(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
+# These journals are created lazily. An absent table and an empty table
+# both mean no work. A campaign count alone cannot detect local experiments.
+WORK_TABLES = ("simulations", "reservations", "simulation_slot", "experiment_events", "experiment_head")
+
+
+def no_plan_work(db):
+    tables = {name for name, in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    for table in WORK_TABLES:
+        if table in tables:
+            assert db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is None, table
+
+
+def check_work_detector():
+    with closing(sqlite3.connect(":memory:")) as db:
+        no_plan_work(db)
+        for table in WORK_TABLES:
+            db.execute(f"CREATE TABLE {table}(event INTEGER)")
+            no_plan_work(db)
+            db.execute(f"INSERT INTO {table} VALUES(1)")
+            try:
+                no_plan_work(db)
+            except AssertionError as detected:
+                assert str(detected) == table
+            else:
+                raise AssertionError(f"Missed work in {table}")
+            db.execute(f"DELETE FROM {table}")
+
+
 def no_execution(lab):
     assert not rows(lab.home / "runs.sqlite3", "SELECT * FROM runs")
+    with closing(sqlite3.connect(lab.db.as_uri() + "?mode=ro", uri=True)) as db:
+        no_plan_work(db)
     for table in ("rounds", "preparations", "preparation_heads", "preparation_hold"):
         assert not rows(lab.db, f"SELECT * FROM {table}")
     assert rows(lab.db, "SELECT directory,context FROM drafts") == [(None, None)]
@@ -39,6 +69,8 @@ def no_start(lab):
     if (lab.home / "runs.sqlite3").exists():
         assert not rows(lab.home / "runs.sqlite3", "SELECT * FROM runs")
     if lab.db.exists():
+        with closing(sqlite3.connect(lab.db.as_uri() + "?mode=ro", uri=True)) as db:
+            no_plan_work(db)
         assert not rows(lab.db, "SELECT id FROM proposals")
         assert not rows(lab.db, "SELECT * FROM review_events")
         assert not rows(lab.db, "SELECT request FROM desktop_session WHERE request IS NOT NULL")
@@ -303,3 +335,45 @@ def audit(lab, calls, *, offers=(), decisions=(), setup=False, skipped=None, los
     assert rows(lab.db, "SELECT proposal,number,sha256 FROM review_heads") == [
         (start["id"], previous["number"], previous["sha256"])]
     return receipts, outcomes
+
+
+def verify_withheld(lab, model, shown):
+    """A failed login settles one intent without consuming a prompt slot."""
+    record, source = proposal_record(lab, 2, planner=model, provider="claude",
+                                     profiles=("claude-fable", "claude-fable"))
+    assert [s.split()[0] for s in lab.launches()] == ["login", "call", "login", "login", "call"]
+    for n in range(1, 4):
+        assert json.loads((lab.login / f"{n}.login").read_text())["stdin"] == 0
+    previous = None
+    events = []
+    for number, proposal_id, raw, checksum in journal(lab):
+        event = json.loads(raw)
+        assert number == len(events) + 1 and sha(raw) == checksum
+        assert proposal_id == record["inputs"]["id"]
+        assert event["stamp"]["source"]["record_sha256"] == source
+        assert event["stamp"]["previous"] == previous
+        previous = {"number": number, "sha256": checksum}
+        events.append(event)
+    first, refused, retry, success = events
+    early = first["entry"]["intent"]
+    later = retry["entry"]["intent"]
+    assert early["parent"] == record["inputs"]["id"]
+    for key in ("owner", "grant", "deadline_ms"):
+        assert early[key] == record[key]
+    assert early["inputs"]["id"] != later["inputs"]["id"] == review_bookmark(lab)
+    for intent, event in ((early, refused), (later, success)):
+        inputs = intent["inputs"]
+        assert inputs["role"] == "methodology" and not inputs["message"]
+        assert inputs["settings"]["runtime"]["provider"]["model"] == model
+        assert event["entry"]["completion"]["id"] == inputs["id"]
+    withheld = refused["entry"]["completion"]["result"]
+    assert withheld["preflight_confirmed"] is False and withheld["validation"] == "failed"
+    assert withheld["message"] == {"Err": "unauthenticated"} and withheld["observation"] == {"usage": None}
+    request = sent(lab, 2, later["inputs"], model, "claude")
+    assert request["role"] == "methodology" and request["brief"] == record["inputs"]["brief"]
+    assert request == json.loads(early["reviewer_stdin"])
+    check_offer(lab, 2, shown, retry["stamp"], later, request)
+    completed = success["entry"]["completion"]["result"]
+    assert completed["preflight_confirmed"] is True
+    assert completed["validation"] == {"assessment": "supported"}
+    assert completed["observation"]["estimated_cost_usd"] == 0.017

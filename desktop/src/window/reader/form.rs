@@ -50,10 +50,16 @@ impl Investigation {
                     .child(title(c, format!("Changes to revision {n}")));
             }
             Intent::Retry(_) => {
-                body = body.child(heading(34.).child("Retry review"))
+                let cost = if plan.prior_review_may_cost {
+                    "Any earlier attempt may have incurred charges. This sends only a fresh review request."
+                } else {
+                    "No reviewer prompt was sent for this revision. A fresh review may incur charges."
+                };
+
+                body = body
+                    .child(heading(34.).child("Retry review"))
                     .child(title(c, format!("Review of revision {n}")))
-                    .child(message(c.primary, "prior-cost",
-                        "Any earlier attempt may have incurred charges. This sends only a fresh review request."))
+                    .child(message(c.primary, "prior-cost", cost))
                     .child(SelectableText::new("reason", record.detail.clone()));
             }
             Intent::Withdraw(id) => {

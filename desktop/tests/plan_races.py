@@ -7,7 +7,7 @@ import os
 import sqlite3
 
 from double import NOTE
-from ledger import audit, journal, review_bookmark
+from ledger import audit, journal, no_execution, review_bookmark, sha
 from offline import offline, until
 from plans import (INITIAL, REVISED, accept, accepted, inspect, note, offline_only, read_only,
                    revision, start)
@@ -229,6 +229,7 @@ def unconfirmed():
             read_only(observer)
         assert journal(lab) == before and lab.launched() == 2 and not lab.socket.exists()
         assert review_bookmark(lab) == shown["Request ID"]
+        no_execution(lab)
     print("Client crash before admission kept the exact identity on hold, even for an older decision.")
 
 
@@ -259,4 +260,37 @@ def historical():
                     assert "cannot be verified" in w.element("explanation")["label"]
                     assert not w.element("critique")
             assert journal(lab) == before and lab.launched() == 2 and not lab.socket.exists()
+            no_execution(lab)
     print("Superseded and damaged records retained verified prose and refused stale decisions.")
+
+
+def damaged_draft():
+    with offline() as lab, Window(lab) as stale:
+        start(stale)
+        accept(stale, 1)
+        stale.send("click id:receipts")
+        receipt = stale.field("Accepted")["value"]
+        stale.send("click id:withdraw")
+        launches = offline_only(lab)
+        with closing(sqlite3.connect(lab.db)) as db:
+            db.execute("UPDATE drafts SET question=''")
+            db.commit()
+        before = journal(lab)
+        contents = sha(lab.db.read_bytes())
+        stale.send("click id:confirm-withdraw")
+        until(lambda: stale.element("decision-notice"))
+        read_only(stale)
+        with Window(lab) as w:
+            until(lambda: w.element("phase"))
+            read_only(w)
+            assert w.field("First test") and w.enabled("reload-plan")
+            assert "cannot be verified" in w.element("explanation")["label"]
+            assert not w.element("accepted") and w.element("critique")
+            w.send("key end")
+            w.send("click id:receipts")
+            assert w.field("Accepted")["value"] == receipt
+        [decision], _ = audit(lab, INITIAL, decisions=["approve"])
+        assert decision["id"] in receipt and journal(lab) == before
+        assert sha(lab.db.read_bytes()) == contents
+        assert lab.launches() == launches and not lab.socket.exists()
+    print("Unreadable draft blocked withdrawal. Offline reopen preserved the plan, critique and receipt.")

@@ -45,7 +45,7 @@ impl Desktop {
 
         let preferences = if let Some(cursor) = &self.cursor {
             let db = self.drafts.history()?.ok_or_else(stale)?;
-            DraftSettings::preview(&self.home, &db, &cursor.draft.id, Need::Both, &path)?
+            DraftSettings::preview(&self.home, &db, cursor.draft_id(), Need::Both, &path)?
                 .preferences
         } else {
             let mut settings = Preferences::load(&self.home)?;

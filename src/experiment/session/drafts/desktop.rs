@@ -6,9 +6,17 @@ use super::{
     TransactionBehavior, draft_id, invalid, planning, prepare, read, write,
 };
 
+// Cold reads of a submitted request need no editable draft. The verified
+// planning record supplies its own brief, even if the draft was lost.
+#[derive(PartialEq, Eq)]
+enum Anchor {
+    Editor(Box<Draft>),
+    Submitted { id: String, revision: i64 },
+}
+
 #[derive(PartialEq, Eq)]
 pub(in crate::experiment) struct Cursor {
-    pub draft: Draft,
+    anchor: Anchor,
     pub text: String,
     pub request: Option<String>,
 }
@@ -20,6 +28,20 @@ impl Cursor {
         };
         let tx = db.transaction()?;
         Self::read(&tx)
+    }
+
+    pub fn draft_id(&self) -> &str {
+        match &self.anchor {
+            Anchor::Editor(draft) => &draft.id,
+            Anchor::Submitted { id, .. } => id,
+        }
+    }
+
+    pub fn draft(&self) -> Result<&Draft, Error> {
+        match &self.anchor {
+            Anchor::Editor(draft) => Ok(draft),
+            Anchor::Submitted { .. } => Err(conflict()),
+        }
     }
 
     /// Commit the text and the pointer together. Brief normalizes surrounding
@@ -46,8 +68,9 @@ impl Cursor {
         let draft = match (seen, brief) {
             (None, Some(brief)) => write::insert(&tx, &brief, &Origin::Typed, None, None)?,
             (Some(old), brief) if old.request.is_none() => {
-                let brief = brief.as_ref().unwrap_or(&old.draft.brief);
-                write::replace(&tx, &old.draft, brief, &Standing::Absent)?.ok_or_else(conflict)?
+                let draft = old.draft()?;
+                let brief = brief.as_ref().unwrap_or(&draft.brief);
+                write::replace(&tx, draft, brief, &Standing::Absent)?.ok_or_else(conflict)?
             }
             _ => return Err(conflict()),
         };
@@ -71,7 +94,7 @@ impl Cursor {
         )?;
         tx.commit()?;
         Ok(Some(Self {
-            draft,
+            anchor: Anchor::Editor(Box::new(draft)),
             text: text.into(),
             request: None,
         }))
@@ -104,13 +127,14 @@ impl Cursor {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let id = self.request.as_deref().ok_or_else(conflict)?;
+        let original = self.draft()?;
 
         // A different first request rules out this reservation. Preserve our
         // own admission and any reservation whose history cannot be verified.
-        if planning::first_request(&tx, &self.draft.id)?.as_deref() == Some(id)
+        if planning::first_request(&tx, &original.id)?.as_deref() == Some(id)
             || tx.execute(
                 "UPDATE desktop_session SET request=NULL WHERE one=1 AND draft=? AND request=?",
-                (&self.draft.id, id),
+                (&original.id, id),
             )? != 1
         {
             return Err(conflict());
@@ -129,8 +153,8 @@ impl Cursor {
         let tx = db.transaction()?;
         let saved = Self::read(&tx)?.ok_or_else(conflict)?;
 
-        if saved.draft.id != self.draft.id
-            || saved.draft.revision < self.draft.revision
+        if saved.draft_id() != self.draft_id()
+            || saved.revision() < self.revision()
             || saved.request == self.request
         {
             return Ok(false);
@@ -138,7 +162,7 @@ impl Cursor {
 
         // Never follow a replacement request. Require a cleared bookmark
         // or a replacement verified in the same snapshot as the journal.
-        let first = planning::first_request(&tx, &self.draft.id)?;
+        let first = planning::first_request(&tx, self.draft_id())?;
         Ok(first.as_deref() != Some(id) && (saved.request.is_none() || saved.request == first))
     }
 
@@ -193,6 +217,13 @@ impl Cursor {
         Self::check(&tx, Some(self))
     }
 
+    fn revision(&self) -> i64 {
+        match &self.anchor {
+            Anchor::Editor(draft) => draft.revision,
+            Anchor::Submitted { revision, .. } => *revision,
+        }
+    }
+
     fn check(db: &Connection, seen: Option<&Self>) -> Result<(), Error> {
         if Self::read(db)?.as_ref() != seen {
             return Err(conflict());
@@ -202,11 +233,13 @@ impl Cursor {
             return Ok(());
         };
 
-        if let Some(id) = planning::first_request(db, &old.draft.id)? {
+        let draft = old.draft()?;
+
+        if let Some(id) = planning::first_request(db, &draft.id)? {
             return Err(Error::DraftAlreadyPlanned(id));
         }
 
-        if old.draft.brief.context().is_some() || old.draft.brief.review_required() {
+        if draft.brief.context().is_some() || draft.brief.review_required() {
             return Err(Error::DraftScopeChanged);
         }
 
@@ -241,29 +274,37 @@ impl Cursor {
         let Some((id, revision, editor, request)) = row else {
             return Ok(None);
         };
-        let draft = read(db, draft_id(&id).ok_or_else(conflict)?)?.ok_or_else(conflict)?;
+        let key = draft_id(&id).ok_or_else(conflict)?;
 
-        // A later CLI edit must never be described as the text of a
-        // possibly delivered request. A verified receipt has its own brief.
-        let text = match (editor, request.is_some(), draft.revision == revision) {
-            (Some(text), true, _) | (Some(text), _, true) => text,
-            (None, true, false) => String::new(),
-            _ => draft.brief.question().to_owned(),
-        };
+        if let Some(proposal) = &request {
+            if !proposal.starts_with("proposal-") || !planning::request_id(proposal) {
+                return Err(conflict());
+            }
 
-        if request.is_none()
-            && (draft.origin != Origin::Typed
-                || draft.directory.is_some()
-                || draft.directory_id.is_some()
-                || (!text.trim().is_empty() && text.trim() != draft.brief.question()))
+            return Ok(Some(Self {
+                anchor: Anchor::Submitted { id, revision },
+                text: editor.unwrap_or_default(),
+                request,
+            }));
+        }
+
+        let draft = read(db, key)?.ok_or_else(conflict)?;
+        let text = editor
+            .filter(|_| draft.revision == revision)
+            .unwrap_or_else(|| draft.brief.question().to_owned());
+
+        if draft.origin != Origin::Typed
+            || draft.directory.is_some()
+            || draft.directory_id.is_some()
+            || (!text.trim().is_empty() && text.trim() != draft.brief.question())
         {
             return Err(conflict());
         }
 
         Ok(Some(Self {
-            draft,
+            anchor: Anchor::Editor(Box::new(draft)),
             text,
-            request,
+            request: None,
         }))
     }
 }

@@ -4,7 +4,8 @@ import json
 
 from double import MEASURE, NOTE, proposal
 from first_run import SOL, configure, configured, fresh
-from ledger import (audit, bookmark, journal, review_bookmark, verify, verify_disclosure)
+from ledger import (audit, bookmark, journal, review_bookmark, verify, verify_disclosure,
+                    verify_withheld)
 from offline import QUESTION, offline, until
 from window import Window
 
@@ -220,6 +221,38 @@ def retry(captures, theme, show):
         _, results = audit(lab, (*INITIAL, "methodology"), offers=[shown])
         assert results == ["failed", {"assessment": "supported"}]
     print(f"{theme}: failed review retained. One new reviewer grant, 3 calls total, no second planner.")
+
+
+def withheld_review():
+    model = "claude-fable-5"
+    with offline(first_run=True) as lab, Window(lab) as w:
+        fresh(w)
+        w.settings()
+        w.send("click id:claude")
+        w.replace("CLI version", "2.1.353")
+        w.replace("Model ID", model)
+        w.leave()
+        (lab.login / "mode-claude").write_text("deny-check-2")
+        start(w, "Review incomplete")
+        assert "No prompt was sent" in w.element("explanation")["label"]
+        assert not w.element("accept") and w.enabled("retry")
+        assert [s.split()[0] for s in lab.launches()] == ["login", "call", "login"]
+        assert not (lab.login / "2.stdin").exists()
+        before = journal(lab)
+        w.send("click id:retry")
+        assert "No reviewer prompt was sent" in w.element("prior-cost")["label"]
+        shown = inspect(w, retry=True, reviewer=model)
+        w.send("click id:send-review")
+        until(lambda: w.enabled("accept"))
+        w.send("key end")
+        w.send("click id:calls")
+        failed = w.field("Methodology review about v1 · provider attempt failed")["value"]
+        assert "No prompt was sent" in failed and "cost unknown" not in failed
+        successful = w.field("Methodology review about v1 · assessment saved")["value"]
+        assert "estimate USD 0.017" in successful and "billed cost unknown" in successful
+        assert journal(lab)[:2] == before
+        verify_withheld(lab, model, shown)
+    print("Denied reviewer login sent no prompt. Retry used a fresh grant. 3 checks, 2 prompts total.")
 
 
 def failed_replacement():

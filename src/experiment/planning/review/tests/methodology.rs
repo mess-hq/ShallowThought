@@ -252,3 +252,96 @@ fn a_late_cancelled_or_superseded_critique_cannot_change_the_plan() {
         }
     }
 }
+
+#[test]
+fn charge_uncertainty_applies_only_to_possibly_delivered_reviewer_prompts() {
+    use crate::experiment::{desktop::Selection, investigation::research::FailureKind};
+
+    let lab = Lab::new();
+
+    for (failure, status, may_cost) in [
+        (
+            FailureKind::Launch,
+            Status::Io("worker I/O failed".into()),
+            false,
+        ),
+        (FailureKind::Unauthenticated, Status::Exit(1), true),
+        // Failing to launch a retry cannot erase a previous possible charge.
+        (
+            FailureKind::Launch,
+            Status::Io("worker I/O failed".into()),
+            true,
+        ),
+    ] {
+        let job = lab
+            .admit(lab.preview(Role::Methodology, "").unwrap())
+            .unwrap();
+        let reply = ReadOnlyReply {
+            preflight_confirmed: None,
+            status,
+            observation: Observation::default(),
+            message: Err(failure),
+        };
+        job.finish(reply, 2, job.deadline_ms - 1, false).unwrap();
+        let (_, detail, plan) = lab.read().reading(Selection::Latest, None, true).unwrap();
+
+        assert_eq!(plan.prior_review_may_cost, may_cost);
+        assert!(plan.actions.retry.is_some());
+        let withheld = failure == FailureKind::Launch;
+        let call = &plan.calls.last().unwrap().body;
+        assert_eq!(call.contains("No prompt was sent"), withheld);
+        assert_eq!(call.contains("billed cost unknown"), !withheld);
+        assert_eq!(detail.contains("No prompt was sent"), withheld);
+        assert_eq!(detail.contains("charges"), !withheld);
+    }
+}
+
+#[test]
+fn a_verified_replacement_can_outgrow_its_reviewer_request() {
+    use crate::experiment::desktop::{Phase, Selection};
+
+    let lab = Lab::new();
+    let question = json!({
+        "kind":"clarification", "question":"Which order?", "why":"Two choices."
+    });
+
+    // Each clarification is valid and retained. Escaping makes the accumulated
+    // input large while leaving room for a final short correction.
+    for _ in 0..22 {
+        lab.send(Role::Change, &"\\".repeat(4096), question.clone());
+    }
+
+    let mut answer = replacement(&lab.read());
+
+    for key in [
+        "decision",
+        "rationale",
+        "constraints",
+        "user_statements",
+        "first_test",
+        "suggested_thresholds",
+        "stop",
+        "assumptions",
+        "unknowns",
+        "permissions",
+    ] {
+        answer["plan"][key] = json!("\\".repeat(1024));
+    }
+
+    let saved = lab.send(Role::Change, "Keep both.", answer);
+    assert_eq!(saved.number(), 2);
+    assert_eq!(saved.latest().corrections.len(), 23);
+    assert!(matches!(
+        calls::bounded(&saved, Role::Methodology, ""),
+        Err(Error::ReviewInputTooLarge)
+    ));
+    let tip = saved.stamp();
+    let (phase, _, plan) = saved.reading(Selection::Latest, None, true).unwrap();
+    assert_eq!(phase, Phase::ReviewMissing);
+    assert_eq!(plan.revision, 2);
+    assert!(plan.actions.decision.is_none());
+    assert!(plan.actions.retry.is_none());
+    assert!(plan.actions.change.is_none());
+    assert!(plan.actions.reason.contains("limits"));
+    assert_eq!(lab.read().stamp(), tip);
+}

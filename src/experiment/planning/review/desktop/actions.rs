@@ -6,7 +6,7 @@ use std::{fmt, path::Path};
 use rusqlite::Connection;
 
 use super::super::{
-    Error, Position, Stamp,
+    Error, Position, Stamp, calls,
     decision::{Action, Choice, Confirmation},
 };
 use super::{Review, Role, invalid, stale};
@@ -96,19 +96,17 @@ impl Review {
             .ok()
             .map(|c| Decision(c.on_desktop()));
 
-        let target = |role| {
-            self.check_turn(role).is_ok().then(|| Target {
-                stamp: self.stamp(),
-                role,
-            })
-        };
-
-        let retry = target(Role::Methodology);
+        // A skipped continuation can leave more history than the next call
+        // can disclose. Even the shortest possible correction must fit.
+        let change = self.target(Role::Change, "x");
+        let retry = self.target(Role::Methodology, "");
 
         let reason = if approved {
             "Withdraw acceptance before requesting changes."
         } else if retry.is_some() {
             "A completed review is required before acceptance."
+        } else if change.is_none() || self.assessment(self.number()).is_none() {
+            "Saved material exceeds disclosure limits. Keep this history and request a fresh proposal."
         } else if decision.is_none() {
             "Address the critique in a correction. A new plan needs its own review."
         } else {
@@ -116,11 +114,21 @@ impl Review {
         };
 
         Actions {
-            change: target(Role::Change),
+            change,
             retry,
             decision,
             reason,
         }
+    }
+
+    fn target(&self, role: Role, message: &str) -> Option<Target> {
+        self.check_turn(role).ok()?;
+        calls::bounded(self, role, message).ok()?;
+
+        Some(Target {
+            stamp: self.stamp(),
+            role,
+        })
     }
 
     fn hold(&self) -> Option<&'static str> {

@@ -12,7 +12,7 @@ from pathlib import Path
 import plans
 import plan_races
 from first_run import configure_first, keyboard_setup, write_first
-from ledger import audit, bookmark, no_start, rows, verify, verify_disclosure
+from ledger import audit, bookmark, check_work_detector, no_start, rows, verify, verify_disclosure
 from offline import CLI, QUESTION, offline, until
 from repairs import (busy_settings, pending_reviewer, pin_bare_command, planner_after_clear,
                      planner_precedence, repair_installations, replacement_during_save,
@@ -498,6 +498,7 @@ if __name__ == "__main__":
     args.add_argument("--captures", type=Path, help="New directory for GPUI-rendered PNGs")
     args.add_argument("--show", action="store_true", help="Require visible walkthrough windows")
     options = args.parse_args()
+    check_work_detector()
     folder = options.captures.resolve() if options.captures else None
     if folder:
         folder.mkdir(parents=True)
@@ -539,6 +540,7 @@ if __name__ == "__main__":
         plans.retry(folder, theme, options.show)
     plans.narrow_keyboard()
     plans.decision_history()
+    plans.withheld_review()
     plans.failed_replacement()
     plans.skipped_review()
     plans.unchanged()
@@ -550,5 +552,6 @@ if __name__ == "__main__":
     plan_races.stale_correction()
     plan_races.unconfirmed()
     plan_races.historical()
+    plan_races.damaged_draft()
     owner_loss("methodology")
     owner_loss("change")

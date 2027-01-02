@@ -91,6 +91,7 @@ impl Review {
             reply: self.reply(n),
             decisions: self.receipts(n),
             calls: self.calls(n),
+            prior_review_may_cost: self.prior_review_may_cost(n),
             accepted,
             evaluator_review: self
                 .approval_requirement(n, self.source.review_required || additional),

@@ -81,7 +81,7 @@ impl Desktop {
     pub(super) fn history(&self, db: &Connection) -> Result<History, Error> {
         let history = History::for_proposal(db, &self.home, self.proposal()?)?;
 
-        if history.draft() != self.cursor.as_ref().ok_or_else(stale)?.draft.id {
+        if history.draft() != self.cursor.as_ref().ok_or_else(stale)?.draft_id() {
             return Err(stale());
         }
 

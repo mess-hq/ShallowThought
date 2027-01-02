@@ -3,7 +3,7 @@
 
 use super::super::{contract::Reply, decision::Action};
 use super::{Mark, Review, Role, Section, Turn};
-use crate::experiment::worker::Usage;
+use crate::experiment::planning::desktop::charges;
 
 #[derive(Debug)]
 pub struct DecisionReceipt {
@@ -106,6 +106,14 @@ impl Review {
         t.correction(self.offline)
     }
 
+    pub(super) fn prior_review_may_cost(&self, n: usize) -> bool {
+        self.turns.iter().any(|turn| {
+            turn.revision == n
+                && turn.intent.inputs.role == Role::Methodology
+                && turn.unsent().is_none()
+        })
+    }
+
     pub(super) fn calls(&self, n: usize) -> Vec<Section> {
         let mut calls = Vec::new();
 
@@ -118,21 +126,26 @@ impl Review {
 }
 
 impl Turn {
+    pub(super) fn unsent(&self) -> Option<&'static str> {
+        self.completion.as_ref()?.result.unsent()
+    }
+
     fn describe_call(&self, offline: bool, calls: &mut Vec<Section>) {
         let i = &self.intent.inputs;
-        let usage = self
-            .completion
-            .as_ref()
-            .and_then(|d| d.result.observation.usage);
+
+        let exposure = match self.unsent() {
+            Some(reason) => reason.to_owned(),
+            None => charges(self.completion.as_ref().map(|d| &d.result.observation)),
+        };
+
         calls.push(Section::new(
             self.status(offline),
             &format!(
-                "{} · {}\n{} · {}\n{} · billed cost unknown",
+                "{} · {}\n{} · {}\n{exposure}",
                 i.settings.profile,
                 i.settings.runtime.description(),
                 i.id,
-                self.intent.grant.name,
-                Usage::describe(usage)
+                self.intent.grant.name
             ),
         ));
 
@@ -150,6 +163,10 @@ impl Turn {
                 .is_some_and(|c| c.revision_sha256.is_some())
         {
             return None;
+        }
+
+        if let Some(reason) = self.unsent() {
+            return Some(Section::new("No replacement saved", reason));
         }
 
         Some(match &self.reply {

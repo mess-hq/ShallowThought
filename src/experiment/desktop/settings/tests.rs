@@ -114,7 +114,7 @@ fn settings_and_requests_share_the_private_catalogue() {
 fn first_save_and_draft_override(home: &Path, bin: &Path, file: &str) {
     let mut desktop = Desktop::at(home.into()).unwrap();
     desktop.edit("Keep 25 µs?").unwrap();
-    let draft = desktop.cursor.as_ref().unwrap().draft.id.clone();
+    let draft = desktop.cursor.as_ref().unwrap().draft_id().to_owned();
     let db = desktop.drafts.history().unwrap().unwrap();
     let selected = Selection {
         roles: Roles {

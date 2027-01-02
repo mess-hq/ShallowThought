@@ -103,7 +103,7 @@ impl Desktop {
 
     fn prepare(&mut self) -> Result<Disclosure, Error> {
         let cursor = self.cursor.as_ref().ok_or_else(stale)?;
-        let preview = Preview::prepare(&cursor.draft, &self.home, false)?;
+        let preview = Preview::prepare(cursor.draft()?, &self.home, false)?;
         let display = preview.disclosure()?;
         self.offer = Some(preview);
         Ok(display)
@@ -117,7 +117,7 @@ impl Desktop {
         let offer = self.offer.take().ok_or_else(stale)?;
         let cursor = self.cursor.as_mut().ok_or_else(stale)?;
         cursor.verify(&self.drafts)?;
-        let fresh = Preview::prepare(&cursor.draft, &self.home, false)?;
+        let fresh = Preview::prepare(cursor.draft()?, &self.home, false)?;
 
         if !offer.still_current(id, fresh)? {
             return Err(stale());
