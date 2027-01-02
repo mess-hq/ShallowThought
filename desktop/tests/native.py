@@ -575,6 +575,8 @@ if __name__ == "__main__":
     plan_races.changed_terms()
     plan_races.stale_retry()
     plan_races.stale_correction()
+    plan_races.local_refusal()
+    plan_races.local_refusal(supersede=True)
     plan_races.unconfirmed()
     plan_races.historical()
     plan_races.damaged_draft()

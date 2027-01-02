@@ -185,8 +185,12 @@ own request ID before dispatch. While delivery or cleanup is uncertain,
 **Check again** only reads local history. Inspect the attempt and possible
 charges before any [human accounting](../docs/questions.md#account-for-a-lost-call).
 A missing receipt alone cannot establish that nothing ran.
-If another window reserved a different request, the editor keeps your
-unsent correction. Copy it before cancelling to see the request on hold.
+
+If the window confirms that your correction was never sent, your note
+stays in the editor even when local history is unavailable. **Check terms
+again** prepares a fresh request for that same revision. Only **Send
+changes** submits it. If another window changed the plan or reserved a
+request, copy your note before cancelling to see the current record.
 If a requested revision can no longer be verified, the reader identifies
 it and keeps the last verifiable revision on screen, read-only.
 
@@ -252,9 +256,10 @@ processes are doubles.
 The plan cases in [plans.py](tests/plans.py) and
 [plan_races.py](tests/plan_races.py) include cancelled edits, replacement,
 unchanged replies, a failed login check, recovery after a launched review
-failed, competing decisions and retries, a crash between reservation and
-admission, a damaged draft, a missing review index or journal, an unavailable
-middle revision and loss of the owner.
+failed, unavailable history during Send and the next read, a changed target
+during recheck, competing decisions and retries, a crash between reservation
+and admission, a damaged draft, a missing review index or journal, an
+unavailable middle revision and loss of the owner.
 The [independent ledger](tests/ledger.py) recomputes event
 links, grant inputs, plan identities and assessment digests from saved
 bytes. It checks the recipients, schemas, deadlines,

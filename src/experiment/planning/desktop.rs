@@ -187,8 +187,16 @@ impl Reading {
         }
     }
 
-    pub(in crate::experiment) fn unconfirmed(id: &str, text: &str) -> Self {
+    pub(in crate::experiment) fn unconfirmed(
+        id: &str,
+        text: &str,
+        last_review: Option<&str>,
+    ) -> Self {
         let mut detail = String::from("The saved request could not be verified.");
+
+        if let Some(request) = last_review {
+            detail.push_str(&format!(" This window last requested {request}."));
+        }
 
         if text.is_empty() {
             detail.push_str(" The original question is unavailable.");

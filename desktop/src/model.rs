@@ -11,7 +11,7 @@ use shallowthought::experiment::{
     Error,
     desktop::{
         Decision, Desktop, Disclosure, FollowUp, Phase, Reading, Request, ReviewDisclosure,
-        Selection, Target,
+        ReviewSendError, Selection, Target,
     },
 };
 
@@ -125,23 +125,7 @@ impl Client {
             Work::Send(id) => {
                 let result = desktop.send_review(&id, &AtomicBool::new(false));
                 let mut page = Page::current(desktop, None, Selection::Latest);
-
-                if let Err(error) = result
-                    && !matches!(error, Error::PlanningReceiptUnconfirmed(_))
-                    && let Some(r) = &page.reading
-                    && r.follow_up.as_deref() != Some(&id)
-                {
-                    // A competing reservation leaves this note unsent. An
-                    // unreadable bookmark cannot establish whose send it was.
-                    page.notice = match r.phase {
-                        Phase::Unconfirmed if r.follow_up.is_some() => {
-                            Some(format!("Another request is on hold. {}", r.detail))
-                        }
-                        Phase::Unconfirmed => None,
-                        _ => Some("Request refused or changed. Check the terms again or cancel to reload.".into()),
-                    };
-                }
-
+                page.review_error = result.err();
                 return page;
             }
         }
@@ -155,6 +139,7 @@ pub struct Page {
     pub text: String,
     pub request: Request,
     pub notice: Option<String>,
+    pub review_error: Option<ReviewSendError>,
     pub unsaved: bool,
     pub read_only: bool,
     pub reading: Option<Reading>,

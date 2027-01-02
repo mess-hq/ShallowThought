@@ -7,7 +7,7 @@ import os
 import sqlite3
 
 from double import NOTE, STOP_NOTE
-from ledger import audit, journal, no_execution, review_bookmark, sha
+from ledger import audit, bookmark, journal, no_execution, review_bookmark, sha
 from offline import offline, until
 from plans import (INITIAL, REVISED, accept, accepted, inspect, note, offline_only, read_only,
                    revision, start)
@@ -200,6 +200,86 @@ def stale_correction():
     print("An intervening acceptance invalidated a correction. Cancel returned to the actual plan.")
 
 
+def local_refusal(*, supersede=False, private_clipboard=False):
+    with offline() as lab, Window(lab) as w:
+        start(w)
+        revision(w, "Revision 1")
+        note(w)
+        original = inspect(w)
+        proposal = bookmark(lab)
+        before, launches = journal(lab), lab.launches()
+        audit(lab, INITIAL)
+        lab.stop()
+        until(lambda: not lab.socket.exists())
+        saved = lab.db.with_suffix(".saved")
+        lab.db.rename(saved)
+        try:
+            w.send("click id:send-review count=2")
+            until(lambda: w.element("review-error") or w.element("phase"))
+            field = w.field("Requested changes")
+            assert field.get("value") == NOTE, (field, w.element("phase"), w.element("explanation"))
+            assert field["focused"] and not field["disabled"]
+            assert "correction was not sent" in w.element("review-error")["label"]
+            assert w.element("send-review")["disabled"] and not w.element("terms")
+            assert not w.field("Request ID") and not lab.db.exists()
+            if not supersede:
+                # Only exercise Copy on an explicitly isolated test display.
+                w.send("key secondary-a secondary-c" if private_clipboard else "key secondary-a")
+                w.type("Edited")
+                assert w.field("Requested changes")["value"] == "Edited"
+                if private_clipboard:
+                    w.send("key secondary-a secondary-v")
+                else:
+                    w.replace("Requested changes", NOTE)
+                until(lambda: w.enabled("refresh-review"))
+                assert w.field("Requested changes")["value"] == NOTE
+                assert not w.enabled("send-review") and not lab.db.exists()
+        finally:
+            saved.rename(lab.db)
+        assert bookmark(lab) == proposal and not review_bookmark(lab)
+        assert before == journal(lab) and lab.launches() == launches and not lab.socket.exists()
+        audit(lab, INITIAL)
+        if supersede:
+            return changed_target(lab, w, original)
+        w.send("click id:refresh-review")
+        fresh = inspect(w)
+        assert original["Request ID"] != fresh["Request ID"]
+        assert original["Plan SHA-256"] == fresh["Plan SHA-256"]
+        assert w.field("Requested changes")["value"] == NOTE
+        assert bookmark(lab) == proposal and not review_bookmark(lab)
+        assert before == journal(lab) and lab.launches() == launches and not lab.socket.exists()
+        w.send("click id:send-review count=2")
+        revision(w, "Revision 2 of 2")
+        w.phase("Method reviewed")
+        _, results = audit(lab, REVISED, offers=[fresh])
+        assert results == [{"assessment": "supported"}, "revision", {"assessment": "supported"}]
+    print("Local refusal kept the note through a failed read. Only the fresh Send made v2, 4 calls total.")
+
+
+def changed_target(lab, stale, original):
+    with Window(lab) as second:
+        second.phase("Method reviewed")
+        note(second)
+        shown = inspect(second)
+        assert shown["Request ID"] != original["Request ID"]
+        second.send("click id:send-review")
+        revision(second, "Revision 2 of 2")
+        second.phase("Method reviewed")
+        assert second.enabled("change")
+    before, launches = journal(lab), lab.launches()
+    stale.send("click id:refresh-review")
+    until(lambda: stale.enabled("refresh-review"))
+    assert "Cannot prepare" in stale.element("review-error")["label"]
+    assert not stale.enabled("send-review") and not stale.element("terms")
+    field = stale.field("Requested changes")
+    assert field["value"] == NOTE and not field["disabled"]
+    stale.send("key escape")
+    revision(stale, "Revision 2 of 2")
+    assert before == journal(lab) and lab.launches() == launches
+    audit(lab, REVISED, offers=[shown])
+    print("Recheck kept the unsent note and refused to retarget it to the other window’s v2.")
+
+
 def unconfirmed():
     with offline() as lab, Window(lab) as stale:
         start(stale)
@@ -242,6 +322,7 @@ def unconfirmed():
             observer.send("click id:reload-plan")
             until(lambda: observer.enabled("reload-plan"))
             read_only(observer)
+            assert shown["Request ID"] in observer.element("explanation")["label"]
         assert journal(lab) == before and lab.launched() == 2 and not lab.socket.exists()
         assert lab.launches() == launches
         assert review_bookmark(lab) == shown["Request ID"]

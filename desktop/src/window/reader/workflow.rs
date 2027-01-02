@@ -6,7 +6,9 @@ use gpui_kit::{
     base::input::{InputAccessibility, InputEvent, TextareaState},
     prelude::*,
 };
-use shallowthought::experiment::desktop::{FollowUp, ReviewDisclosure, Selection, Target};
+use shallowthought::experiment::desktop::{
+    FollowUp, Phase, ReviewDisclosure, ReviewSendError, Selection, Target,
+};
 
 use super::{Control, Investigation, Reader};
 use crate::model::{Page, Work};
@@ -335,24 +337,30 @@ impl Investigation {
         self.review.invalidate();
         let submitted = std::mem::take(&mut self.review.submitting);
 
-        if let Some(notice) = &page.notice
-            && self
-                .review
-                .form
-                .as_ref()
-                .is_some_and(|f| !matches!(f.intent, Intent::Withdraw(_)))
+        if let Some(ReviewSendError::NotSent(_)) = &page.review_error
+            && let Some(form) = &mut self.review.form
         {
-            if let Some(note) = self.review.note() {
-                note.update(cx, |n, cx| n.set_disabled(false, cx));
-            }
+            // Keep the exact target and editor even if the reread failed.
+            // A competing reservation only adds context to the refusal.
+            let guidance = match &page.reading {
+                Some(r) if r.phase == Phase::Unconfirmed && r.follow_up.is_some() => {
+                    format!("Another request is on hold. {}", r.detail)
+                }
+                _ => "Check the terms again for this revision or cancel to reload.".into(),
+            };
 
-            if let Some(f) = &mut self.review.form {
-                f.offer = None;
-                f.error = Some(match f.intent {
-                    Intent::Change(..) => format!("{notice} Copy your note before cancelling."),
-                    _ => notice.clone(),
-                });
-            }
+            form.offer = None;
+            form.expanded = false;
+            form.scroll.set_offset(Default::default());
+            form.error = Some(match &form.intent {
+                Intent::Change(_, note) => {
+                    note.update(cx, |n, cx| n.set_disabled(false, cx));
+                    format!(
+                        "This correction was not sent. {guidance} Copy your note before cancelling."
+                    )
+                }
+                _ => format!("This review request was not sent. {guidance}"),
+            });
 
             self.closing = false;
             self.focus_reader(window, cx);

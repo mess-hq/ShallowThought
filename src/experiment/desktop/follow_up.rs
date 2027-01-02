@@ -11,6 +11,14 @@ use super::{
     service, stale,
 };
 
+#[derive(Debug, thiserror::Error)]
+pub enum ReviewSendError {
+    #[error("The request was not sent. {0}")]
+    NotSent(#[source] Error),
+    #[error("Check the saved request before taking another action. {0}")]
+    Unconfirmed(#[source] Error),
+}
+
 impl Desktop {
     /// Freeze one correction or review against the exact displayed target.
     /// Opening the editor, editing its note and cancelling all spend nothing.
@@ -27,9 +35,35 @@ impl Desktop {
         Ok(disclosure)
     }
 
-    /// Consume the displayed ID once. After any outcome the caller must
-    /// read the journal. The owner can have committed even on a refusal.
-    pub fn send_review(&mut self, id: &str, cancel: &AtomicBool) -> Result<(), Error> {
+    /// Consume the displayed ID once. Only a known refusal lets the caller
+    /// keep editing. A later read can reconcile delivery, never prove refusal.
+    pub fn send_review(&mut self, id: &str, cancel: &AtomicBool) -> Result<(), ReviewSendError> {
+        let (mut db, job) = self.reserve_review(id).map_err(ReviewSendError::NotSent)?;
+        self.last_review = Some(id.to_owned());
+        let Err(error) = service::plan(job, cancel) else {
+            return Ok(());
+        };
+
+        // A service error can follow journal admission. Require both a
+        // definite refusal and a verified release of our own reservation.
+        if !matches!(error, Error::PlanningReceiptUnconfirmed(_))
+            && self
+                .release_refusal(&mut db, id)
+                .map_err(ReviewSendError::Unconfirmed)?
+        {
+            self.last_review = None;
+            return Err(ReviewSendError::NotSent(error));
+        }
+
+        Err(ReviewSendError::Unconfirmed(error))
+    }
+
+    pub fn decide(&mut self, decision: Decision) -> Result<String, Error> {
+        self.withdraw();
+        decision.commit(&self.home, self.proposal()?)
+    }
+
+    fn reserve_review(&mut self, id: &str) -> Result<(Connection, Task), Error> {
         let offer = self.follow_up.take().ok_or_else(stale)?;
         let mut db = self.drafts.history()?.ok_or_else(stale)?;
         let review = self.current_review(&*db.transaction()?)?;
@@ -40,23 +74,10 @@ impl Desktop {
         Cursor::track(&tx, review.draft(), self.proposal()?, Some(id))?;
         tx.commit()?;
 
-        let result = service::plan(job, cancel);
-
-        if let Err(error) = &result
-            && !matches!(error, Error::PlanningReceiptUnconfirmed(_))
-        {
-            self.release_refusal(&mut db, id)?;
-        }
-
-        result
+        Ok((db, job))
     }
 
-    pub fn decide(&mut self, decision: Decision) -> Result<String, Error> {
-        self.withdraw();
-        decision.commit(&self.home, self.proposal()?)
-    }
-
-    fn release_refusal(&self, db: &mut Connection, id: &str) -> Result<(), Error> {
+    fn release_refusal(&self, db: &mut Connection, id: &str) -> Result<bool, Error> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let proposal = self.proposal()?;
         let history = self.history(&tx)?;
@@ -66,9 +87,10 @@ impl Desktop {
         {
             Cursor::track(&tx, history.draft(), proposal, None)?;
             tx.commit()?;
+            return Ok(true);
         }
 
-        Ok(())
+        Ok(false)
     }
 
     pub(super) fn proposal(&self) -> Result<&str, Error> {

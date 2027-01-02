@@ -20,6 +20,7 @@ use super::{
 };
 
 pub use super::planning::desktop::{Agent, Disclosure, Phase, Reading, Section, Selection};
+pub use follow_up::ReviewSendError;
 pub use request::{Recipients, Request, SetupNeed};
 pub use review::desktop::{
     Actions, Assessment, Concern, Decision, DecisionReceipt, FollowUp, Plan, ReceiptAction,
@@ -38,6 +39,9 @@ pub struct Desktop {
     cursor: Option<Cursor>,
     offer: Option<Preview>,
     follow_up: Option<review::Preview>,
+    // A display hint if even the journal is unreadable. Only the bookmark
+    // and journal in a single snapshot can authorize any further action.
+    last_review: Option<String>,
     unsaved: bool,
 }
 
@@ -153,7 +157,7 @@ impl Desktop {
             Err(_) if matches!(cursor.release_confirmed(&self.drafts), Ok(true)) => {
                 Reading::refused(id, &cursor.text)
             }
-            Err(_) => Reading::unconfirmed(id, &cursor.text),
+            Err(_) => Reading::unconfirmed(id, &cursor.text, self.last_review.as_deref()),
         })
     }
 
@@ -175,6 +179,7 @@ impl Desktop {
             cursor,
             offer: None,
             follow_up: None,
+            last_review: None,
             unsaved: false,
         })
     }

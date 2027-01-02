@@ -112,6 +112,7 @@ def proposal_record(lab, count, question=QUESTION, *, seconds=300, lost=False,
     assert inputs["calls"] == 2 and inputs["seconds"] == seconds
     assert record["deadline_ms"] == record["accepted_ms"] + seconds * 1000
     assert inputs["directory"] is None and inputs["directory_id"] is None
+    assert "attachments" not in inputs
     assert not inputs["inventory"]["inspected"] and not inputs["inventory"]["entries"]
     assert record["selected"] == [] and record["grant"]["name"] == "planning-v2"
     assert record["grant"]["inputs_sha256"] == digest(inputs)
