@@ -180,6 +180,15 @@ impl Status {
                 "An evaluator must be prepared for this design under a separate grant.",
                 format!("tho history {id} review"),
             ),
+            Readiness::PreparationStopped(stop) => {
+                let (phase, code) = stopped(stop, "preparation_failed");
+                Self::new(
+                    "evaluator_unavailable",
+                    Step::new(phase, code, Action::Inspect("preparations")),
+                    "No usable evaluator draft was recorded. Inspect the preparation before deciding.",
+                    format!("tho history {id} preparations"),
+                )
+            }
             Readiness::Assignment => Self::new(
                 "evaluator_unavailable",
                 Step::new(
@@ -216,7 +225,17 @@ impl Status {
                 "A human must review and accept the exact qualified evaluator.",
                 format!("tho history {id} source"),
             ),
-            Readiness::Busy => Self::new(
+            Readiness::Busy(Some(holder)) => {
+                let mut step = Step::new("stopped", "slot_unavailable", Action::Reconcile("draft"));
+                step.blocking_draft_id = Some(holder.draft.clone());
+                Self::new(
+                    "unresolved",
+                    step,
+                    holder.message(),
+                    format!("tho history {}", holder.draft),
+                )
+            }
+            Readiness::Busy(None) => Self::new(
                 "unresolved",
                 Step::new("stopped", "slot_unavailable", Action::Reconcile("home")),
                 "Cannot confirm a free execution slot. Do not retry.",

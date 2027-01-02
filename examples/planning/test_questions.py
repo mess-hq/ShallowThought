@@ -8,6 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
+import evaluator
 import question_investigation as investigation
 import question_caller as caller
 import review
@@ -461,6 +462,57 @@ class Questions(unittest.TestCase):
         self.assertIn("already admitted", invoke(lab, *submit(path, request), code=1))
         self.assertEqual((count(lab, "proposals"), len(lab.calls())), (1, 3))
 
+    def test_evaluator_author_outcomes_remain_distinct_without_a_qualification(self):
+        lab = self.lab
+        path = investigation.sweep(lab)
+        p = plan(lab, path)
+        request = p["request_id"]
+        invoke(lab, *submit(path, request))
+        investigation.revise(lab, request, lab.assessed(p["draft_id"]))
+        client = lab.open(lab.empty, review=True, saved=request)
+        client.commit(client.decision("approve"), "Plan v2 · approved")
+        for number, (mode, stop, phase, reason) in enumerate([
+            ("block-evaluator", "cancelled", "cancelled", "provider_cancelled"),
+            ("fail-evaluator", None, "failed", "preparation_failed"),
+            ("block-evaluator", "expired", "stopped", "deadline_expired"),
+        ], 1):
+            if stop == "expired":
+                config = lab.config.read_text()
+                self.assertIn("max_elapsed_seconds = 300", config)
+                lab.config.write_text(config.replace("max_elapsed_seconds = 300", "max_elapsed_seconds = 3"))
+            lab.mode(mode)
+            prep = evaluator.start(client, evaluator.ask(client, 2))
+            if stop == "cancelled":
+                until(lambda: len(lab.calls()) == 5 + number)
+                client.reload("delivery possible. Waiting for the reply")
+                client.cancel()
+            record = evaluator.finished(lab, request, number)
+            self.assertEqual(record["stop"], stop)
+            self.assertIsNotNone(record["attempt"]["completion"])
+            client.reload()
+            before = lab.database.read_bytes()
+            observed = status(lab, request, "evaluator_unavailable")
+            self.assertEqual((observed["phase"], observed["reason_code"]), (phase, reason))
+            self.assertEqual(observed["action"], dict(kind="inspect", actor="caller", target="preparations"))
+            self.assertEqual(observed["job_id"], prep)
+            self.assertEqual(observed["providers"]["preparation_id"], prep)
+            self.assertIsNone(observed["qualification_id"])
+            totals = observed["providers"]["total"]
+            self.assertEqual((totals["attempts"], totals["receipts"]), (5 + number, 5 + number))
+            refused = json.loads(invoke(lab, "experiment", request, "--json", code=1))
+            self.assertEqual(refused["reason_code"], reason)
+            self.assertEqual(lab.database.read_bytes(), before)
+            self.assertEqual((len(lab.calls()), count(lab, "experiment_events")), (5 + number, 0))
+
+        client.commit(client.decision("withdraw"))
+        client.reload()
+        client.commit(client.decision("approve"), "Plan v2 · approved")
+        current = status(lab, request, "evaluator_unavailable")
+        self.assertEqual(current["reason_code"], "preparation_required")
+        self.assertIsNone(current["job_id"])
+        self.assertEqual(current["providers"]["preparation_id"], prep)
+        self.assertEqual((len(lab.calls()), count(lab, "experiment_events")), (8, 0))
+
     def test_sweep(self):
         lab = self.lab
         path = investigation.sweep(lab)
@@ -631,6 +683,7 @@ class Questions(unittest.TestCase):
             self.assertEqual(done["action"]["kind"], "verify")
             self.assertEqual(done["evidence_sha256"], record["pin"])
             self.assertEqual(done["qualification_id"], record["qualification"])
+            self.assertEqual(done["comparison"]["progress"]["elapsed_us"], 4000)
             self.assertFalse(done["comparison"]["historical"])
         self.assertEqual(worker_cli(lab, preview, code=1, **options)["reason_code"], "comparison_complete")
         worker_cli(lab, [*authorize, pin], code=1, **options)

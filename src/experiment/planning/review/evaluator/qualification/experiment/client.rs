@@ -6,17 +6,18 @@ use serde_json::{Value, json};
 
 use super::super::{super::basis::Loss, Obstacle};
 use super::*;
-use crate::experiment::{questions::Problem, reviewed_controls};
+use crate::experiment::{planning::record::Stop, questions::Problem, reviewed_controls};
 
 pub(in crate::experiment::planning) enum Readiness {
     Unsupported,
     Approval,
     Preparation,
+    PreparationStopped(Option<Stop>),
     Assignment,
     Qualification,
     Evaluator(String),
     HumanReview,
-    Busy,
+    Busy(Option<Holder>),
     Eligible,
 }
 
@@ -31,6 +32,7 @@ impl Review {
     pub(in crate::experiment::planning) fn experiment_readiness(
         &self,
         db: &Connection,
+        home: &Path,
     ) -> std::result::Result<Readiness, Error> {
         if !reviewed_controls::matching(&hash(&self.latest().plan)?)
             .is_some_and(|c| c.verified().is_ok_and(|i| i.executable()))
@@ -47,22 +49,27 @@ impl Review {
             Err(Failure::Blocked(Obstacle::Missing | Obstacle::Historical(Loss::Reapproved))) => {
                 return Ok(Readiness::Preparation);
             }
+            Err(Failure::Blocked(Obstacle::NoDraft | Obstacle::Unsettled)) => {
+                // Live calls and missing receipts take precedence in status.
+                // Only the current preparation explains this obstacle.
+                let record = self
+                    .preparation(None)
+                    .ok_or_else(|| invalid("missing preparation"))?;
+                return Ok(Readiness::PreparationStopped(record.interrupted()));
+            }
             Err(Failure::Blocked(Obstacle::Unassigned)) => return Ok(Readiness::Assignment),
             Err(Failure::QualificationRequired) => return Ok(Readiness::Qualification),
             Err(error) => return Ok(Readiness::Evaluator(refusal(error))),
         };
 
-        if tested.needs_review()
-            && History::read(db)
-                .map_err(|e| invalid(&refusal(e)))?
-                .approval(&tested)
-                .is_none()
-        {
+        let history = History::read(db).map_err(|e| invalid(&refusal(e)))?;
+
+        if tested.needs_review() && history.approval(&tested).is_none() {
             return Ok(Readiness::HumanReview);
         }
 
         if slot_free(db).is_err() {
-            return Ok(Readiness::Busy);
+            return Ok(Readiness::Busy(history.holder(home, None)));
         }
 
         Ok(Readiness::Eligible)

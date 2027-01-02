@@ -203,7 +203,7 @@ pub(in crate::experiment::planning) struct Activity {
     pub confirmed_tool_starts: usize,
     pub deadline_unix_ms: u64,
     pub time_limit_us: u64,
-    pub elapsed_us: u64,
+    pub elapsed_us: Option<u64>,
     pub remaining_us: Option<u64>,
 }
 
@@ -237,10 +237,10 @@ impl Run {
         use evidence::{Cause, Outcome};
         let terms = &self.grant.terms;
 
-        let elapsed_us = match self.settled_us {
+        let elapsed_us = measured_us(match self.settled_us {
             Some(at) => at,
             None => self.latest()?,
-        };
+        });
 
         let scan_limit = terms.order.len();
         let attempt_limit = self.attempt_limit();
@@ -263,7 +263,7 @@ impl Run {
         } else if matches!(self.stop, Some(evidence::Stop::Expired)) {
             Some(0)
         } else {
-            Some(terms.window_us().saturating_sub(elapsed_us))
+            elapsed_us.map(|n| terms.window_us().saturating_sub(n))
         };
 
         Ok(Activity {

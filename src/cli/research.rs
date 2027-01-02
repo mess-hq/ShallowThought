@@ -135,14 +135,14 @@ impl Request {
             ),
         };
 
-        self.write(err, EXIT_USAGE, step, message)
+        self.write(err, EXIT_USAGE, &step, message)
     }
 
     pub(super) fn failure(&self, error: &Error, args: &[OsString], err: &mut impl Write) -> i32 {
         let (step, message) = match error {
             Error::HistoryUsage | Error::SubmissionUsage(_) => return self.usage(args, err),
             Error::Experiment(Failure::Question(problem)) => {
-                return self.write(err, EXIT_ERROR, problem.step, &problem.to_string());
+                return self.write(err, EXIT_ERROR, &problem.step, &problem.to_string());
             }
             Error::ReceiptOutput { request, .. } => {
                 let step = Step::new(
@@ -152,7 +152,7 @@ impl Request {
                 );
                 let message =
                     format!("Owner accepted. Check tho status {request} --json. Do not retry.");
-                return self.write(err, EXIT_ERROR, step, &message);
+                return self.write(err, EXIT_ERROR, &step, &message);
             }
             Error::Output(_) => (
                 Step::new("failed", "output_failed", Action::Inspect("output")),
@@ -161,7 +161,7 @@ impl Request {
             _ => self.fallback(),
         };
 
-        self.write(err, EXIT_ERROR, step, message)
+        self.write(err, EXIT_ERROR, &step, message)
     }
 
     fn fallback(&self) -> (Step, &'static str) {
@@ -191,7 +191,7 @@ impl Request {
         (Step::new("failed", code, Action::Inspect(target)), message)
     }
 
-    fn write(&self, err: &mut impl Write, exit: i32, step: Step, message: &str) -> i32 {
+    fn write(&self, err: &mut impl Write, exit: i32, step: &Step, message: &str) -> i32 {
         let verification = (self.operation == Operation::Result
             && exit == EXIT_ERROR
             && step.code != "output_failed")

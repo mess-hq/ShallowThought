@@ -137,15 +137,19 @@ impl Report {
 
         if phase == Phase::Supported {
             let review = saved.review.ok_or_else(|| invalid("no verified plan"))?;
-            let readiness = review.experiment_readiness(db)?;
+            let readiness = review.experiment_readiness(db, home)?;
             let eligible = matches!(readiness, Readiness::Eligible);
 
-            if matches!(
-                readiness,
-                Readiness::Evaluator(_) | Readiness::HumanReview | Readiness::Eligible
-            ) {
-                self.job = self.qualification.as_ref().map(|q| q.id.clone());
-            }
+            self.job = match readiness {
+                Readiness::PreparationStopped(_) => self
+                    .providers
+                    .as_ref()
+                    .and_then(|p| p.preparation_id.clone()),
+                Readiness::Evaluator(_) | Readiness::HumanReview | Readiness::Eligible => {
+                    self.qualification.as_ref().map(|q| q.id.clone())
+                }
+                _ => None,
+            };
 
             self.status = Status::readiness(id, readiness, self.qualification.as_ref());
             return Ok(eligible.then_some(review));
@@ -270,9 +274,12 @@ pub(crate) fn experiment(
     let review = eligible.ok_or_else(|| {
         let status = report.status;
 
-        // Only status carries a complete snapshot (including pins and job
-        // IDs). Direct a refused continuation back there before any decision.
+        // Only status carries a complete snapshot. Preserve a verified
+        // competing draft locator when that is the recovery target.
         let action = match status.step.action {
+            Action::Reconcile("draft") if status.step.blocking_draft_id.is_some() => {
+                status.step.action
+            }
             Action::Reconcile(_) => Action::Reconcile("status"),
             _ => Action::Inspect("status"),
         };

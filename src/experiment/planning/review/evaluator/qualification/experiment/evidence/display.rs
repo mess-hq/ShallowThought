@@ -24,10 +24,10 @@ impl Run {
                 self.tested().describe()
             ),
             format!(
-                "Setup SHA-256 {} · admitted at +{} µs · elapsed since preview {} µs · {} ms budget",
+                "Setup SHA-256 {} · admitted at +{} µs · elapsed since preview {} · {} ms budget",
                 hash(&terms.setup)?,
                 self.admitted_us,
-                self.settled_us.unwrap_or(analysis.latest),
+                elapsed(self.settled_us.unwrap_or(analysis.latest), 0),
                 terms.setup.total_ms()
             ),
         ];
@@ -140,12 +140,14 @@ impl Run {
             lines.push("LostDisposal · guard exit or disposal unconfirmed".into());
         }
 
-        if let Some(at) = self.settled_us {
-            lines.push(format!("Settled at +{at} µs · cleanup confirmed"));
-        } else {
-            lines.push(
+        match self.settled_us {
+            Some(at) if measured_us(at).is_some() => {
+                lines.push(format!("Settled at +{at} µs · cleanup confirmed"));
+            }
+            Some(_) => lines.push("Settled · time unknown · cleanup confirmed".into()),
+            None => lines.push(
                 "HOLD · execution slot reserved. Effects or cleanup may be outstanding.".into(),
-            );
+            ),
         }
 
         if analysis.complete(self)
@@ -179,11 +181,17 @@ impl Run {
     }
 }
 
+fn elapsed(at: u64, since: u64) -> String {
+    measured_us(at)
+        .and_then(|n| n.checked_sub(since))
+        .map_or_else(|| "unknown".into(), |n| format!("{n} µs"))
+}
+
 impl Intent {
     fn observation(&self, lines: &mut Vec<String>) {
         let state = match (&self.receipt, &self.loss) {
-            (Some(r), _) => format!("{} µs", r.at_us - self.at_us),
-            (_, Some(loss)) => format!("pending after {} µs", loss.at_us - self.at_us),
+            (Some(r), _) => elapsed(r.at_us, self.at_us),
+            (_, Some(loss)) => format!("pending after {}", elapsed(loss.at_us, self.at_us)),
             _ => "pending · possible charge".into(),
         };
 
@@ -197,8 +205,9 @@ impl Intent {
                 if let Some(check) = &scan.recheck {
                     let result = if check.matched { "matched" } else { "failed" };
                     lines.push(format!(
-                        "  After scan +{} µs · fixture recheck {result}",
-                        check.scan_end_us
+                        "  After scan {} · fixture recheck {result}",
+                        measured_us(check.scan_end_us)
+                            .map_or_else(|| "time unknown".into(), |at| format!("+{at} µs"))
                     ));
                 }
 

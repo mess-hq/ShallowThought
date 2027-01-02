@@ -165,6 +165,7 @@ inapplicable. Never infer zero spend or a free slot from null.
 | Field | What the journal establishes |
 | --- | --- |
 | `plan_revision`, `job_id`, `unsettled_id` | Current plan number, job being reported and held job, each nullable. The request ID stays fixed across jobs. |
+| `blocking_draft_id` | Present on status and blocked preview errors only when a verified comparison holds the slot for another draft. Use this ID with `tho history` to locate that comparison. Keep the original request ID for your own status. |
 | `providers.planning` | Original grant, including its conditional methodology review. `call_limit`, `attempts`, `receipts`, `remaining_calls`, `time_limit_ms`, `elapsed_ms`, `remaining_ms`, `deadline_unix_ms`. |
 | `providers.total` | Attempts and receipts across this proposal, including separate review, perspective and evaluator grants. `input_tokens`, `output_tokens` and `estimated_cost_usd` are individually null if any contribution is unknown. `providers` links the current review and decision (`review_id`, `decision_id`) and the latest recorded `preparation_id` when available. |
 | `providers.held` | Nullable reserved provider job with its `id`, deadline, call limit, attempts, receipts and remaining calls. Each review intent represents one call. Its deadline can be shared with a parent grant. |
@@ -186,6 +187,8 @@ With receipts accounted for, recorded expiry means zero remaining time
 even if the last timestamp precedes the deadline. Planning `elapsed_ms`
 is null when the clock or the recorded events cannot establish elapsed
 time. A subsequent review under a separate grant leaves this balance intact.
+Comparison `elapsed_us` is also null if the owner lost its clock. A
+verified deadline stop can still establish zero remaining time.
 
 Changing the draft or withdrawing approval cannot clear a hold. An active
 planner or reviewer stays visible until settlement. If a later call or
@@ -210,6 +213,14 @@ After withdrawal and reapproval, the latest recorded preparation and
 qualification can still belong to the old decision. In that case expect
 `preparation_required` and a null `job_id`. Keep the prior comparison pin.
 
+If the current evaluator author call stops before producing a usable
+draft, `job_id` identifies the preparation. Inspect it with
+`tho history REQUEST_ID preparations`.
+Use `provider_cancelled` for cancellation, `deadline_expired`
+for timeout, `owner_interrupted` for an interrupted job, `call_accounted`
+after human accounting and `preparation_failed` for a failed submission.
+Any outstanding call or uncertain delivery takes priority.
+
 #### Acting on a response
 
 `action` contains `kind`, `actor` and `target`. The following codes are
@@ -221,8 +232,8 @@ stable within v1. Check the actor as well as the action.
 | `human_decision` · `human` | Stop for `setup`, `planning_grant`, `clarification`, `revision`, `design`, `preparation`, `assignment`, `qualification`, `evaluator` or `experiment_grant`. Examples include `agents_unavailable`, `clarification_required`, `design_approval_required` and `evaluator_review_required`. Use the exact plan revision and qualification where given. |
 | `preview` · `caller` | `experiment_preview_available` permits only `tho experiment REQUEST_ID --json`. This private disclosure has its own clock. |
 | `verify` · `caller` | `evidence` requires the request ID and the saved settled pin. Examples include `comparison_complete`, `comparison_retired` and `experiment_cancelled`. |
-| `inspect` · `caller` | Check the named `request`, `method`, `plan`, `checks`, `evidence`, `question`, `home`, `journal`, `output`, `help` or `status`. Examples include `unsupported_plan`, `deadline_expired`, `review_missing`, `qualification_failed` and `synthetic_qualification`. Keep private views local. |
-| `reconcile` · `human` | Preserve the original ID and inspect `status`, `draft`, `checks`, `evidence` or `home`. Examples include `not_admitted`, `provider_unsettled`, `qualification_unsettled` and `experiment_unsettled`. No automatic retry or accounting. |
+| `inspect` · `caller` | Check the named `request`, `method`, `plan`, `preparations`, `checks`, `evidence`, `question`, `home`, `journal`, `output`, `help` or `status`. Examples include `unsupported_plan`, `deadline_expired`, `review_missing`, `qualification_failed` and `synthetic_qualification`. Keep private views local. |
+| `reconcile` · `human` | Preserve the original ID and inspect `status`, `draft`, `checks`, `evidence` or `home`. Examples include `not_admitted`, `slot_unavailable`, `provider_unsettled`, `qualification_unsettled` and `experiment_unsettled`. No automatic retry or accounting. |
 
 The `preparation_required`, `assignment_required` and `qualification_required`
 steps need a compatible client and separate decisions. A receipt never

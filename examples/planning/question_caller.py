@@ -8,7 +8,7 @@ import sys
 # New fields are fine. Unknown instructions never authorize a fallback.
 ACTIONS = {
     "wait": ("caller", {"status"}),
-    "inspect": ("caller", {"question", "request", "plan", "method", "checks", "status",
+    "inspect": ("caller", {"question", "request", "plan", "method", "preparations", "checks", "status",
                            "evidence", "journal", "home", "help", "output"}),
     "human_decision": ("human", {"setup", "planning_grant", "clarification", "revision",
                                  "design", "preparation", "assignment", "qualification",
@@ -66,6 +66,8 @@ def read(binary, request, pin=None, *, cwd=None, env=None):
 def explain(reply):
     """This example understands the profiling HOLD. Defer everything else."""
     summary = {key: reply[key] for key in ("request_id", "phase", "reason_code", "action")}
+    if reply.get("blocking_draft_id") is not None:
+        summary["blocking_draft_id"] = reply["blocking_draft_id"]
     if reply["kind"] == "status":
         summary.update({key: reply[key] for key in ("job_id", "unsettled_id", "history_problem",
                        "qualification_id", "experiment_id",

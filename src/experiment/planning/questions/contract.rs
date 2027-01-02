@@ -31,11 +31,12 @@ impl Action {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) struct Step {
     pub phase: &'static str,
     pub code: &'static str,
     pub action: Action,
+    pub(super) blocking_draft_id: Option<String>,
 }
 
 impl Step {
@@ -44,11 +45,12 @@ impl Step {
             phase,
             code,
             action,
+            blocking_draft_id: None,
         }
     }
 
     pub(crate) fn render(
-        self,
+        &self,
         kind: &'static str,
         fields: Value,
         json: bool,
@@ -59,6 +61,7 @@ impl Step {
             phase: self.phase,
             reason_code: self.code,
             action: self.action.fields(),
+            blocking_draft_id: self.blocking_draft_id.as_deref(),
             fields,
         };
 
@@ -73,12 +76,14 @@ impl Step {
 }
 
 #[derive(Serialize)]
-struct Response {
+struct Response<'a> {
     schema_version: u32,
     kind: &'static str,
     phase: &'static str,
     reason_code: &'static str,
     action: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocking_draft_id: Option<&'a str>,
     #[serde(flatten)]
     fields: Value,
 }
