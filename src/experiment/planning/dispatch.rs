@@ -153,6 +153,11 @@ impl Active {
         operation: Operation,
         run: impl FnOnce() -> Result<(), Error> + Send + 'static,
     ) -> Result<Self, Error> {
+        #[cfg(test)]
+        if std::env::var_os("THO_TEST_FAIL_PLANNING_START").is_some() {
+            return Err(std::io::Error::other("PRIVATE_DIAGNOSTIC at worker startup").into());
+        }
+
         let handle = thread::Builder::new().name("planning".into()).spawn(run)?;
         Ok(Self {
             id,

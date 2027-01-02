@@ -215,6 +215,7 @@ fn first_argument<'a>(command: &str, args: &'a [OsString]) -> Option<&'a OsStr> 
     let root = super::Cli::command();
     let spec = root.find_subcommand(command)?;
     let mut values = args.iter().peekable();
+    let mut ambiguous = false;
 
     while let Some(arg) = values.next() {
         if arg == "--" {
@@ -222,17 +223,37 @@ fn first_argument<'a>(command: &str, args: &'a [OsString]) -> Option<&'a OsStr> 
         }
 
         if !arg.as_encoded_bytes().starts_with(b"-") {
-            return Some(arg);
+            // An unknown option can be followed by its own value. Only
+            // a recognizable question locator resolves that ambiguity.
+            let locator = match command {
+                "plan" | "run" => submission::question_file(Path::new(arg)),
+                _ => arg
+                    .to_str()
+                    .is_some_and(|s| submission::proposal_id(s).is_ok()),
+            };
+
+            if !ambiguous || locator {
+                return Some(arg);
+            }
+
+            continue;
         }
 
-        let Some(name) = arg.to_str().and_then(|s| s.strip_prefix("--")) else {
+        if arg.as_encoded_bytes().contains(&b'=') {
             continue;
-        };
-        if spec
-            .get_arguments()
-            .any(|a| a.get_long() == Some(name) && a.get_action().takes_values())
-        {
-            values.next_if(|s| !s.as_encoded_bytes().starts_with(b"-"));
+        }
+
+        let known = arg
+            .to_str()
+            .and_then(|s| s.strip_prefix("--"))
+            .and_then(|name| spec.get_arguments().find(|a| a.get_long() == Some(name)));
+
+        match known {
+            Some(a) if a.get_action().takes_values() => {
+                values.next_if(|s| !s.as_encoded_bytes().starts_with(b"-"));
+            }
+            Some(_) => {}
+            None => ambiguous = true,
         }
     }
 

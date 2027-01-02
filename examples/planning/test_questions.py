@@ -355,6 +355,7 @@ class Questions(unittest.TestCase):
         stopped = status(lab, p["request_id"], "stopped")
         self.assertEqual((stopped["phase"], stopped["reason_code"]), ("stopped", "deadline_expired"))
         self.assertEqual(stopped["providers"]["planning"]["time_limit_ms"], 4000)
+        self.assertEqual(stopped["providers"]["planning"]["remaining_ms"], 0)
 
     def test_setup_and_v1(self):
         lab, path = self.lab, self.path
@@ -416,6 +417,28 @@ class Questions(unittest.TestCase):
         lab.assessed(p["draft_id"])
         status(lab, request, "unsupported")
         self.assertEqual((count(lab, "proposals"), len(lab.calls())), (1, 3))
+
+    def test_owner_start_failure(self):
+        lab, path = self.lab, self.path
+        p = plan(lab, path)
+        request = p["request_id"]
+        error = worker_cli(lab, submit(path, request), code=1, THO_TEST_FAIL_PLANNING_START="1")
+        self.assertEqual(error["request_id"], request)
+        self.assertEqual((error["phase"], error["reason_code"]), ("delivery_unknown", "dispatch_failed"))
+        self.assertEqual(error["action"], dict(kind="reconcile", actor="human", target="status"))
+        self.assertNotIn("PRIVATE_DIAGNOSTIC", json.dumps(error))
+        lab.stop()
+        self.assertEqual(lab.settled(p["draft_id"])["stop"], "interrupted")
+        db = lab.home / "drafts.sqlite3"
+        before = db.read_bytes()
+        for _ in range(2):
+            observed = status(lab, request, "stopped")
+            self.assertEqual(observed["reason_code"], "owner_interrupted")
+            self.assertEqual(observed["providers"]["planning"]["attempts"], 0)
+            self.assertEqual((count(lab, "proposals"), len(lab.calls())), (1, 0))
+            self.assertEqual(db.read_bytes(), before)
+        self.assertFalse((lab.home / "daemon.sock").exists())
+        self.assertEqual((lab.checks(), lab.logins()), ([], []))
 
     def test_lost_owner_reply(self):
         lab, path = self.lab, self.path
@@ -570,10 +593,12 @@ class Questions(unittest.TestCase):
         fresh = worker_cli(lab, preview, **options)
         self.assertNotEqual(fresh["terms_sha256"], pin)
         refused = worker_cli(lab, [*authorize, fresh["terms_sha256"]], code=1, THO_TEST_OWNER_DRIFT="1", **options)
-        self.assertEqual(refused["reason_code"], "request_refused")
+        self.assertEqual(refused["reason_code"], "dispatch_failed")
+        self.assertEqual(refused["action"], dict(kind="reconcile", actor="human", target="status"))
         self.assertNotIn("simulated claim refused", refused["message"])
         lab.stop()
         self.assertEqual(count(lab, "experiment_events"), expected)
+        self.assertEqual(worker_cli(lab, query, **options)["action"]["kind"], "preview")
         # Fresh approval is supplied explicitly only at this test boundary.
         screen = worker_cli(lab, preview, **options)
         pin = screen["terms_sha256"]

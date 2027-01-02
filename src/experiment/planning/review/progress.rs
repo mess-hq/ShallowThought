@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::{History, Mark, Review, continuation};
-use crate::experiment::planning::record::{Completion, Stop};
+use crate::experiment::planning::record::{Completion, Record, Stop};
 
 #[derive(Serialize)]
 pub(in crate::experiment::planning) struct Providers {
@@ -55,8 +55,38 @@ pub(in crate::experiment::planning) struct Planning {
     pub remaining_calls: usize,
     pub time_limit_ms: u64,
     pub deadline_unix_ms: u64,
-    pub elapsed_ms: u64,
+    pub elapsed_ms: Option<u64>,
     pub remaining_ms: Option<u64>,
+}
+
+impl Planning {
+    fn new(record: &Record, calls: &Calls, last: u64, expired: bool) -> Option<Self> {
+        let time_limit_ms = record.deadline_ms.checked_sub(record.accepted_ms)?;
+        // Monotonic expiry, a skipped review or a backwards clock can
+        // exhaust the grant without a reliable wall-clock end time.
+        let elapsed_ms = last
+            .checked_sub(record.accepted_ms)
+            .filter(|_| !expired || last >= record.deadline_ms);
+
+        let remaining_ms = if calls.attempts != calls.receipts {
+            None
+        } else if expired {
+            Some(0)
+        } else {
+            elapsed_ms.map(|n| time_limit_ms.saturating_sub(n))
+        };
+
+        Some(Self {
+            call_limit: record.inputs.calls,
+            attempts: calls.attempts,
+            receipts: calls.receipts,
+            remaining_calls: record.inputs.calls.saturating_sub(calls.attempts),
+            time_limit_ms,
+            deadline_unix_ms: record.deadline_ms,
+            elapsed_ms,
+            remaining_ms,
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -102,14 +132,17 @@ impl History {
         let record = &self.record;
         let mut total = Calls::new();
         let mut last = record.accepted_ms;
+        let mut expired = record.stop == Some(Stop::Expired);
 
         for attempt in &record.attempts {
             let done = attempt.completion.as_ref();
             total.add(done);
             last = done.map_or(attempt.started_ms, |c| c.settled_ms);
+            expired |= done.is_some_and(|c| c.late(attempt.started_ms, record.deadline_ms));
         }
 
         let review = self.review.as_ref();
+        expired |= review.is_some_and(|r| r.initial_review_expired);
 
         if let Some(turn) = review.and_then(|r| {
             r.turns
@@ -119,19 +152,10 @@ impl History {
             let done = turn.completion.as_ref().map(|c| &c.result);
             total.add(done);
             last = done.map_or(turn.intent.accepted_ms, |c| c.settled_ms);
+            expired |= turn.completion.as_ref().is_some_and(|c| turn.expired(c));
         }
 
-        let planning = Planning {
-            call_limit: record.inputs.calls,
-            attempts: total.attempts,
-            receipts: total.receipts,
-            remaining_calls: record.inputs.calls.saturating_sub(total.attempts),
-            time_limit_ms: record.deadline_ms - record.accepted_ms,
-            deadline_unix_ms: record.deadline_ms,
-            elapsed_ms: last.saturating_sub(record.accepted_ms),
-            remaining_ms: (total.attempts == total.receipts)
-                .then(|| record.deadline_ms.saturating_sub(last)),
-        };
+        let planning = Planning::new(record, &total, last, expired)?;
 
         let held = record.held().then(|| {
             Job::new(

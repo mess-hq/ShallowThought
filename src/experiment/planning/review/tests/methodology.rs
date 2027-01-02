@@ -206,6 +206,13 @@ fn a_late_cancelled_or_superseded_critique_cannot_change_the_plan() {
     ] {
         let lab = Lab::new();
         let review = lab.read();
+
+        let planning = || {
+            let saved = History::by_id(&lab.home, &lab.proposal).unwrap();
+            serde_json::to_value(saved.providers().unwrap().planning).unwrap()
+        };
+
+        let original = planning();
         let job = lab
             .admit(lab.preview(Role::Methodology, "").unwrap())
             .unwrap();
@@ -233,6 +240,7 @@ fn a_late_cancelled_or_superseded_critique_cannot_change_the_plan() {
         .unwrap();
         let after = lab.read();
         assert!(after.assessment(1).is_none(), "{case}");
+        assert_eq!(planning(), original, "{case}");
         assert!(after.confirm(Choice::Approve, false).is_err());
         assert!(
             after.turns[0]

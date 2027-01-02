@@ -1,6 +1,8 @@
 //! Bridge to the disposable cross-process CLI rehearsal. No installed
 //! executable, real collector or execution environment is used here.
 
+mod recovery;
+
 use std::{
     env,
     path::Path,
@@ -266,23 +268,6 @@ fn successful_requalification_requires_fresh_review_on_the_same_proposal() {
         assert!(report.contains(saved["experiment_id"].as_str().unwrap()));
         assert!(report.contains("Verified observations"));
     }
-}
-
-#[test]
-fn a_failed_requalification_or_withdrawal_never_falls_back_to_the_first_pass() {
-    let (home, lock, receipt) = settled_comparison();
-    let lab = &home.lab;
-    let failed = qualify(&home, &lock, true);
-    let report = check_retained(lab, &receipt, "evaluator_unavailable");
-    assert_eq!(report["qualification_id"], failed);
-    assert_eq!(report["reason_code"], "qualification_failed");
-    assert_eq!(report["comparison"]["historical"], true);
-    assert!(grant(&home).is_err());
-    lab.decide(Choice::Withdraw);
-    check_retained(lab, &receipt, "design_approval_required");
-    lab.decide(Choice::Approve);
-    check_retained(lab, &receipt, "evaluator_unavailable");
-    assert!(grant(&home).is_err());
 }
 
 #[test]

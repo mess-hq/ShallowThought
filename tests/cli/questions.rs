@@ -8,10 +8,9 @@ const PRIVATE: &str = "PRIVATE_CREDENTIAL";
 
 #[test]
 fn research_errors_use_only_stderr_and_safe_locators() {
-    let home = tempfile::tempdir().unwrap();
     let digest = "b".repeat(64);
     let path = "SECRET_PATH/question.toml";
-    let cases: &[(i32, &str, &[&str])] = &[
+    check_errors(&[
         (
             2,
             "usage",
@@ -84,14 +83,41 @@ fn research_errors_use_only_stderr_and_safe_locators() {
             "evidence_not_found",
             &["history", ID, "evidence", "--sha256", &digest, "--json"],
         ),
-    ];
+    ]);
+}
+
+#[test]
+fn a_rejected_option_before_the_question_locator_keeps_the_json_boundary() {
+    let digest = "b".repeat(64);
+    let path = "SECRET_PATH/question.toml";
+    check_errors(&[
+        (2, "usage", &["plan", "--json", "--out", "result", path]),
+        (
+            2,
+            "usage",
+            &["plan", "--PRIVATE_CREDENTIAL", "arg", path, "--json"],
+        ),
+        (2, "usage", &["run", "--json", "--out", "result", path]),
+        (2, "usage", &["status", "--json", "--sha256", &digest, ID]),
+        (
+            2,
+            "usage",
+            &["status", "--PRIVATE_CREDENTIAL", "arg", ID, "--json"],
+        ),
+        (2, "usage", &["history", "--bad", "arg", ID, "--json"]),
+        (2, "usage", &["experiment", "--bad", "arg", ID, "--json"]),
+    ]);
+}
+
+fn check_errors(cases: &[(i32, &str, &[&str])]) {
+    let home = tempfile::tempdir().unwrap();
 
     for &(code, reason, args) in cases {
         let out = offline(home.path(), args);
         assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
         assert!(out.stdout.is_empty());
         let text = String::from_utf8(out.stderr).unwrap();
-        assert_eq!(text.lines().count(), 1);
+        assert_eq!(text.lines().count(), 1, "{args:?}");
 
         for private in [PRIVATE, "SECRET_PATH", home.path().to_str().unwrap()] {
             assert!(!text.contains(private));
@@ -127,6 +153,28 @@ fn campaign_flags_and_explicit_help_keep_their_own_output() {
             "--bad",
         ][..],
         &["run", "job.json", "--project", "tho.toml", "--json"],
+        &[
+            "plan",
+            "--json",
+            "--environment",
+            "profile.toml",
+            "ordered",
+            "--bad",
+        ],
+        &[
+            "run",
+            "--json",
+            "--project",
+            "tho.toml",
+            "job.json",
+            "--bad",
+        ],
+        &[
+            "status",
+            "--json",
+            "--bad",
+            "./proposal-0123456789abcdef0123456789abcdef",
+        ],
         &["verify", "bundle", "--json", "--details"],
         &["experiment", ID, "--", "--json"],
     ] {

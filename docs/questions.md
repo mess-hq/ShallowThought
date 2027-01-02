@@ -166,9 +166,9 @@ inapplicable. Never infer zero spend or a free slot from null.
 | --- | --- |
 | `plan_revision`, `job_id`, `unsettled_id` | Current plan number, job being reported and held job, each nullable. The request ID stays fixed across jobs. |
 | `providers.planning` | Original grant, including its conditional methodology review. `call_limit`, `attempts`, `receipts`, `remaining_calls`, `time_limit_ms`, `elapsed_ms`, `remaining_ms`, `deadline_unix_ms`. |
-| `providers.total` | Attempts and receipts across this proposal, including separate review, perspective and evaluator grants. `input_tokens`, `output_tokens` and `estimated_cost_usd` are individually null if any contribution is unknown. `providers` also links available `review_id`, `decision_id` and `preparation_id`. |
+| `providers.total` | Attempts and receipts across this proposal, including separate review, perspective and evaluator grants. `input_tokens`, `output_tokens` and `estimated_cost_usd` are individually null if any contribution is unknown. `providers` links the current review and decision (`review_id`, `decision_id`) and the latest recorded `preparation_id` when available. |
 | `providers.held` | Nullable reserved provider job with its `id`, deadline, call limit, attempts, receipts and remaining calls. Each review intent represents one call. Its deadline can be shared with a parent grant. |
-| `qualification_id`, `qualification` | Latest qualification for this preparation. Includes `execution`, `synthetic`, `trials`, `matched`, `passed`, attempt counts and time limits in ms. A match on synthetic controls cannot establish installation readiness. |
+| `qualification_id`, `qualification` | Latest qualification for this preparation. Includes its own `decision_id`, `preparation_id`, `execution`, `synthetic`, `trials`, `matched`, `passed`, attempt counts and time limits in ms. A match on synthetic controls cannot establish installation readiness. |
 | `experiment_id`, `comparison` | Last comparison, with its own `id`, `qualification_id`, `execution`, `historical`, `synthetic`, `sha256` and `progress`. Execution can be `running`, `unresolved`, `completed`, `cancelled`, `failed` or `stopped`. |
 | `evidence_sha256`, `synthetic` | Settled comparison pin or null, and simulation flag. Save the pair with the experiment ID. A status snapshot alone gives no recommendation. |
 
@@ -182,6 +182,10 @@ These are confirmed counts only. The build can start two tools.
 time. Deadlines are Unix milliseconds. Remaining amounts are arithmetic
 headroom at the last recorded event, never a live countdown or permission
 to spend the balance. A missing receipt leaves remaining time unknown.
+With receipts accounted for, recorded expiry means zero remaining time
+even if the last timestamp precedes the deadline. Planning `elapsed_ms`
+is null when the clock or the recorded events cannot establish elapsed
+time. A subsequent review under a separate grant leaves this balance intact.
 
 Changing the draft or withdrawing approval cannot clear a hold. An active
 planner or reviewer stays visible until settlement. If a later call or
@@ -192,6 +196,9 @@ when historical. A comparison with a missing receipt or uncertain cleanup
 has no final digest and blocks new work. If another record is damaged,
 the independently verified hold takes priority. A non-null
 `history_problem` warns that part of the history could not be verified.
+If the qualification slot verifies but its history does not, `qualification`
+contains only the held `id` and `execution`. Preserve the journal and
+resolve the hold before any further work.
 
 When qualification Q2 replaces Q1, comparison A can have
 `comparison.historical = true` while `qualification_id` names Q2. Use
@@ -199,6 +206,9 @@ When qualification Q2 replaces Q1, comparison A can have
 fresh preview if permitted. A's grant cannot admit B. After B settles, its
 pin becomes the latest. Both saved pins still select their own comparisons.
 An unchanged qualification with a settled comparison offers no repeat.
+After withdrawal and reapproval, the latest recorded preparation and
+qualification can still belong to the old decision. In that case expect
+`preparation_required` and a null `job_id`. Keep the prior comparison pin.
 
 #### Acting on a response
 
@@ -246,10 +256,12 @@ recommendation on an error.
   continuation can repeat the current blocking reason or give
   `request_refused`. Inspect the original status before acting.
 - For `receipt_output_failed` the owner accepted. For `receipt_unconfirmed`
-  delivery is unknown. If output breaks entirely, including a partial
-  object or `output_failed`, use the **original** ID and home first. Do
-  not authorize a replacement to resolve uncertainty. Check the draft
-  and attempts. Only a person can decide how to handle outstanding work.
+  or `dispatch_failed` delivery is unknown. The owner may have committed
+  admission before a worker failed to start. If output breaks entirely,
+  including a partial object or `output_failed`, use the **original** ID
+  and home first. Do not authorize a replacement to resolve uncertainty.
+  Check the draft and attempts. Only a person can decide how to handle
+  outstanding work.
 - `history_unverified` means preserve the journal. See
   [verified results](#verify-a-saved-result) for evidence errors.
 

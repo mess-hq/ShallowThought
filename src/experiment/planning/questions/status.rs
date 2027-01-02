@@ -90,7 +90,10 @@ impl Report {
             .review
             .as_ref()
             .map_or(Ok(None), |r| r.last_qualification(db, home));
-        let damaged = comparison.is_err() || qualification.is_err() || self.providers.is_none();
+        let damaged = comparison.is_err()
+            || qualification.is_err()
+            || self.providers.is_none()
+            || matches!(&qualification, Ok(Some(q)) if q.details.is_none());
         self.comparison = comparison.ok().flatten();
         self.qualification = qualification.ok().flatten();
 
@@ -136,8 +139,15 @@ impl Report {
             let review = saved.review.ok_or_else(|| invalid("no verified plan"))?;
             let readiness = review.experiment_readiness(db)?;
             let eligible = matches!(readiness, Readiness::Eligible);
+
+            if matches!(
+                readiness,
+                Readiness::Evaluator(_) | Readiness::HumanReview | Readiness::Eligible
+            ) {
+                self.job = self.qualification.as_ref().map(|q| q.id.clone());
+            }
+
             self.status = Status::readiness(id, readiness, self.qualification.as_ref());
-            self.job = self.qualification.as_ref().map(|q| q.id.clone());
             return Ok(eligible.then_some(review));
         }
 

@@ -67,7 +67,8 @@ def explain(reply):
     """This example understands the profiling HOLD. Defer everything else."""
     summary = {key: reply[key] for key in ("request_id", "phase", "reason_code", "action")}
     if reply["kind"] == "status":
-        summary.update({key: reply[key] for key in ("job_id", "unsettled_id", "qualification_id", "experiment_id",
+        summary.update({key: reply[key] for key in ("job_id", "unsettled_id", "history_problem",
+                       "qualification_id", "experiment_id",
                        "evidence_sha256", "providers", "qualification", "comparison")})
     if reply["kind"] == "error":
         summary.update(exit_code=reply["exit_code"], verification=reply["verification"])

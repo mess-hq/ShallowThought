@@ -4,7 +4,7 @@
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-use super::super::Obstacle;
+use super::super::{super::basis::Loss, Obstacle};
 use super::*;
 use crate::experiment::{questions::Problem, reviewed_controls};
 
@@ -44,7 +44,9 @@ impl Review {
 
         let tested = match Tested::current(db, self) {
             Ok(tested) => tested,
-            Err(Failure::Blocked(Obstacle::Missing)) => return Ok(Readiness::Preparation),
+            Err(Failure::Blocked(Obstacle::Missing | Obstacle::Historical(Loss::Reapproved))) => {
+                return Ok(Readiness::Preparation);
+            }
             Err(Failure::Blocked(Obstacle::Unassigned)) => return Ok(Readiness::Assignment),
             Err(Failure::QualificationRequired) => return Ok(Readiness::Qualification),
             Err(error) => return Ok(Readiness::Evaluator(refusal(error))),

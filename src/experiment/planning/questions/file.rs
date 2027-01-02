@@ -269,6 +269,19 @@ pub(super) fn dispatch(job: Task, id: &str, cancel: &AtomicBool) -> Result<(), E
             ),
             format!("receipt unconfirmed. Check tho status {id} --json in this home. Do not retry"),
         )),
-        other => other,
+        // An opaque owner error can follow a committed admission if the
+        // worker could not start. Only a journal read can distinguish it
+        // from an error before admission.
+        Err(_) => Err(Problem::report(
+            Step::new(
+                "delivery_unknown",
+                "dispatch_failed",
+                Action::Reconcile("status"),
+            ),
+            format!(
+                "Cannot confirm admission. Check tho status {id} --json in this home. Do not retry."
+            ),
+        )),
+        Ok(()) => Ok(()),
     }
 }

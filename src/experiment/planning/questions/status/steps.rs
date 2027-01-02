@@ -302,12 +302,12 @@ fn stopped(stop: Option<Stop>, failure: &'static str) -> (&'static str, &'static
 }
 
 fn unavailable(q: Option<&Qualification>) -> Step {
-    let (phase, code) = match q {
+    let (phase, code) = match q.and_then(|q| q.details.as_ref().map(|d| (q.execution, d))) {
         None => ("stopped", "evaluator_unavailable"),
-        Some(q) if q.execution == Settlement::Cancelled => ("cancelled", "qualification_cancelled"),
-        Some(q) if q.execution == Settlement::Stopped => ("stopped", "qualification_stopped"),
-        Some(q) if q.passed != Some(true) => ("failed", "qualification_failed"),
-        Some(q) if q.synthetic => ("unsupported", "synthetic_qualification"),
+        Some((Settlement::Cancelled, _)) => ("cancelled", "qualification_cancelled"),
+        Some((Settlement::Stopped, _)) => ("stopped", "qualification_stopped"),
+        Some((_, details)) if details.passed != Some(true) => ("failed", "qualification_failed"),
+        Some((_, details)) if details.synthetic => ("unsupported", "synthetic_qualification"),
         Some(_) => ("stopped", "qualification_unavailable"),
     };
 
